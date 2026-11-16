@@ -13,11 +13,20 @@ async fn run() -> Result<()> {
     let mut config_path = None;
     let mut workspace = std::env::current_dir()?;
     let mut journal_path = None;
+    let mut memory = false;
+    let mut bindings = next_tui::Bindings::default();
     let mut headless = false;
     let mut prompt = "Inspect this workspace".to_string();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--keys" => {
+                bindings = next_tui::Bindings::parse(&std::fs::read_to_string(
+                    args.next()
+                        .ok_or_else(|| Error::Configuration("--keys path".into()))?,
+                )?)?
+            }
+            "--memory" => memory = true,
             "--config" => {
                 config_path =
                     Some(PathBuf::from(args.next().ok_or_else(|| {
@@ -44,12 +53,17 @@ async fn run() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "next-agents [--config config.json] [--workspace PATH] [--journal PATH] [--headless] [--prompt TEXT]\nDefault: offline demo model. TUI: /help, F1 Agents, F2 Tasks, F3 Inbox, Ctrl+D exit."
+                    "next-agents [--config config.json] [--workspace PATH] [--journal PATH | --memory] [--keys keys.json] [--headless] [--prompt TEXT]\nDefault: offline demo model; per-workspace journal in user state directory. TUI: F9 commands, F1 Agents, F2 Tasks, F3 Inbox, Ctrl+D exit."
                 );
                 return Ok(());
             }
             _ => return Err(Error::Configuration(format!("unknown option {arg}"))),
         }
+    }
+    if memory && journal_path.is_some() {
+        return Err(Error::Configuration(
+            "--memory and --journal are mutually exclusive".into(),
+        ));
     }
     let config = if let Some(path) = config_path {
         Config::load(&path)?
@@ -65,6 +79,25 @@ async fn run() -> Result<()> {
         .first()
         .map(|m| m.name.clone())
         .unwrap_or_else(|| "demo".into());
+    if journal_path.is_none() && !memory {
+        let root = workspace_root(&workspace)?;
+        let hash = root
+            .to_string_lossy()
+            .bytes()
+            .fold(0xcbf29ce484222325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+        let state = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+            .ok_or_else(|| {
+                Error::Configuration(
+                    "set --journal PATH or --memory when no user state directory exists".into(),
+                )
+            })?;
+        journal_path = Some(state.join("next-agents").join(format!("{hash:016x}.jsonl")));
+    }
     let (journal, snapshot) = if let Some(path) = journal_path {
         Journal::open(&path)?
     } else {
@@ -116,7 +149,14 @@ async fn run() -> Result<()> {
                         | TaskState::Interrupted
                 ) {
                     println!("{}", serde_json::to_string_pretty(&snapshot.tasks[&task])?);
-                    return Ok::<_, Error>(());
+                    return if *state == TaskState::AwaitingReview {
+                        Ok::<_, Error>(())
+                    } else {
+                        Err(snapshot.tasks[&task]
+                            .error
+                            .clone()
+                            .unwrap_or(Error::Interrupted))
+                    };
                 }
                 if *state == TaskState::AwaitingInput {
                     return Err(Error::PermissionDenied(
@@ -127,10 +167,15 @@ async fn run() -> Result<()> {
             }
         })
         .await
-        .map_err(|_| Error::Model("headless timeout".into()))?;
+        .map_err(|_| Error::Model("headless timeout".into()))
+        .and_then(|r| r);
         client.shutdown().await?;
         result
     } else {
-        next_tui::run(client).await
+        let result = next_tui::run_with_bindings(client.clone(), bindings).await;
+        if result.is_err() {
+            let _ = client.shutdown().await;
+        }
+        result
     }
 }

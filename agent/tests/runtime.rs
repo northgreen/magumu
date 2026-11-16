@@ -91,6 +91,14 @@ async fn tool_loop_records_paired_results_and_role_visibility() {
             let t = task(&client, a, "inspect a").await;
             let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
             assert_eq!(s.tools.len(), 1);
+            assert!(
+                s.runs
+                    .values()
+                    .next()
+                    .unwrap()
+                    .prompt
+                    .contains("read-only reviewer")
+            );
             assert_eq!(s.tools[0].state, "completed");
             assert!(
                 !s.runs
@@ -244,6 +252,7 @@ async fn journal_recovers_unfinished_runs_without_replaying_tools() {
             result: None,
             error: None,
             authority: None,
+            ceiling: None,
         },
     );
     journal.append(&snapshot).unwrap();

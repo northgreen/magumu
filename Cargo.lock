@@ -931,6 +931,7 @@ dependencies = [
  "next_agent",
  "next_tui",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

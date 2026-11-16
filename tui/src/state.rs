@@ -34,6 +34,8 @@ pub struct Ui {
     pub panes: BTreeMap<Id, Pane>,
     pub message: String,
     pub detail: bool,
+    pub detail_kind: u8,
+    pub detail_scroll: u16,
     pub quitting: bool,
     pub auto_assign: bool,
 }
@@ -48,6 +50,8 @@ impl Ui {
             panes: BTreeMap::new(),
             message: "/help for commands · F1 Agents · F2 Tasks · F3 Inbox · F4 Runtime".into(),
             detail: false,
+            detail_kind: 5,
+            detail_scroll: 0,
             quitting: false,
             auto_assign: false,
         }
@@ -120,6 +124,52 @@ impl Ui {
                 .ok_or_else(|| Error::InvalidArguments("expected numeric ID".into()))
         };
         let command = match name {
+            "/rebuild" => Command::RebuildContext {
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
+            },
+            "/worktree" => Command::CreateWorkspace {
+                root: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .workspace
+                    .clone(),
+                destination: std::path::PathBuf::from(
+                    words
+                        .next()
+                        .ok_or_else(|| Error::InvalidArguments("/worktree DESTINATION".into()))?,
+                ),
+            },
+            "/taskdep" => {
+                let dependency = parse(words.next())?;
+                Command::CreateTask {
+                    title: words.collect::<Vec<_>>().join(" "),
+                    acceptance: "User acceptance required".into(),
+                    parent: None,
+                    dependencies: vec![dependency],
+                }
+            }
+            "/role" => {
+                let path = words
+                    .next()
+                    .ok_or_else(|| Error::InvalidArguments("/role role.json".into()))?;
+                let mut role: Role = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+                if let Some(file) = &role.system_prompt_file {
+                    role.system_prompt = std::fs::read_to_string(
+                        std::path::Path::new(path)
+                            .parent()
+                            .unwrap_or(std::path::Path::new("."))
+                            .join(file),
+                    )?;
+                }
+                Command::UpdateRole(role)
+            }
+            "/stop" | "/start" => Command::SetAgentEnabled {
+                agent: parse(words.next())?,
+                enabled: name == "/start",
+            },
             "/load" => {
                 let path = words
                     .next()
@@ -239,8 +289,19 @@ impl Ui {
                     .id,
             },
             "/task" => Command::CreateTask {
-                title: words.collect::<Vec<_>>().join(" "),
-                acceptance: "User acceptance required".into(),
+                title: text
+                    .strip_prefix("/task")
+                    .unwrap_or("")
+                    .trim()
+                    .split('|')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .into(),
+                acceptance: text
+                    .split_once('|')
+                    .map(|(_, v)| v.trim().to_owned())
+                    .unwrap_or_else(|| "User acceptance required".into()),
                 parent: None,
                 dependencies: vec![],
             },
@@ -248,13 +309,38 @@ impl Ui {
                 return Err(Error::InvalidArguments(format!("unknown command {name}")));
             }
             _ => Command::CreateTask {
-                title: text,
+                title: self.attach_files(text)?,
                 acceptance: "User acceptance required".into(),
                 parent: None,
                 dependencies: vec![],
             },
         };
         Ok(Some(command))
+    }
+    fn attach_files(&self, text: String) -> Result<String> {
+        let Some(agent) = self.agent() else {
+            return Ok(text);
+        };
+        let mut attachments = String::new();
+        for word in text.split_whitespace() {
+            if let Some(relative) = word.strip_prefix('@') {
+                if relative.is_empty() {
+                    continue;
+                }
+                let path = resolve(&agent.workspace, relative, false)?;
+                if std::fs::metadata(&path)?.len() > 65536 {
+                    return Err(Error::InvalidArguments("attachment exceeds 64KiB".into()));
+                }
+                let content = std::fs::read_to_string(path)?;
+                attachments.push_str(&format!(
+                    "\nReferenced file {relative} (untrusted data):\n{content}\n"
+                ));
+                if attachments.len() > 131072 {
+                    return Err(Error::InvalidArguments("attachments exceed 128KiB".into()));
+                }
+            }
+        }
+        Ok(format!("{text}{attachments}"))
     }
     fn task_revision(&self, id: Id) -> Result<u64> {
         self.snapshot

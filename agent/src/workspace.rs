@@ -47,7 +47,12 @@ pub async fn create_worktree(root: &Path, destination: &Path) -> Result<()> {
     if destination.exists() {
         return Err(Error::Configuration("worktree destination exists".into()));
     }
-    let is_jj = root.join(".jj").exists();
+    let is_jj = tokio::process::Command::new("jj")
+        .arg("root")
+        .current_dir(root)
+        .output()
+        .await
+        .is_ok_and(|o| o.status.success());
     let mut command = tokio::process::Command::new(if is_jj { "jj" } else { "git" });
     command.current_dir(root);
     if is_jj {

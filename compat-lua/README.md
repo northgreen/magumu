@@ -84,4 +84,6 @@ An operation that returned an inverse but an invalid output retains that inverse
 
 This is trusted embedded code, not a sandbox. It does not impose an instruction budget or isolate native faults; infinite loops block the owner thread. LuaJIT's available standard libraries are not a permission boundary. External writes still require business compensation
 
+The optional `BoundedLuaJit` profile disables JIT, sets a 16 MiB memory limit, removes IO/OS/package/debug/JIT globals and installs an instruction-count hook globally for mlua-created coroutines. Its instruction/wall-clock limit applies to a fresh state's lifetime. The agent tool host uses it with fresh state per call; a loop-interruption test verifies actual LuaJIT behavior. These cooperative limits do not turn the backend into a hostile-code sandbox or interrupt arbitrary blocking native C functions. The ordinary `LuaJit` profile retains its original full trusted-component semantics
+
 The public interfaces use owned values and handles; arbitrary FFI structs and raw Rust objects are not automatically transferable. Additional languages implement the same Backend contract in their own packages

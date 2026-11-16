@@ -2,10 +2,13 @@
 mod config;
 mod context;
 mod coordinator;
+mod dispatch;
 mod journal;
 mod lua;
 mod model;
+mod model_limit;
 mod runner;
+mod scheduler;
 mod schema;
 mod tools;
 mod types;
@@ -23,12 +26,22 @@ pub use types::*;
 pub use workspace::*;
 
 pub type Result<T> = std::result::Result<T, Error>;
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u64::MAX as u128) as u64
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "detail")]
 pub enum Error {
     Configuration(String),
     Unknown(String),
-    Conflict { expected: u64, actual: u64 },
+    Conflict {
+        expected: u64,
+        actual: u64,
+    },
     InvalidTransition(String),
     PermissionDenied(String),
     ToolUnavailable(String),
@@ -38,7 +51,18 @@ pub enum Error {
     Cancelled,
     Model(String),
     Io(String),
+    PartialEffects(String),
+    CommandFailed {
+        code: Option<i32>,
+        stdout: String,
+        stderr: String,
+        truncated: bool,
+    },
     Protocol(String),
+    Language {
+        backend: String,
+        message: String,
+    },
     Interrupted,
 }
 impl std::fmt::Display for Error {

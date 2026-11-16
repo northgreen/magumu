@@ -1,0 +1,335 @@
+use super::{Authorization, Prepared, Worker, WorkerEvent};
+use crate::coordinator::Input;
+use crate::*;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+
+impl Worker {
+    async fn send(&self, event: WorkerEvent) -> Result<()> {
+        self.client
+            .tx
+            .send(Input::Worker(event))
+            .await
+            .map_err(|_| Error::Interrupted)
+    }
+    async fn prepare(&self) -> Result<Prepared> {
+        let (tx, rx) = oneshot::channel();
+        self.send(WorkerEvent::Prepare {
+            run: self.run,
+            reply: tx,
+        })
+        .await?;
+        rx.await.map_err(|_| Error::Interrupted)?
+    }
+    pub async fn execute(self) {
+        let result = self.loop_run().await;
+        let _ = self
+            .send(WorkerEvent::Done {
+                run: self.run,
+                result,
+            })
+            .await;
+    }
+    async fn request(&self, prepared: Prepared) -> Result<Prepared> {
+        if !prepared.compress {
+            return Ok(prepared);
+        }
+        let summary = prepared
+            .builder
+            .compress(
+                &prepared.session,
+                prepared.model.clone(),
+                self.cancel.clone(),
+            )
+            .await?;
+        let Some(summary) = summary else {
+            if prepared.over_budget {
+                return Err(Error::ContextBudgetExceeded);
+            }
+            return Ok(prepared);
+        };
+        let mut candidate = prepared.session.clone();
+        candidate.summaries.push(summary.clone());
+        prepared.builder.build(
+            &candidate,
+            &prepared.system,
+            &prepared.live,
+            &prepared.request.tools,
+            prepared.model.as_ref(),
+        )?;
+        self.send(WorkerEvent::Summary {
+            session: prepared.session.id,
+            revision: prepared.session.context_revision,
+            result: Ok(Some(summary)),
+        })
+        .await?;
+        let next = self.prepare().await?;
+        if next.over_budget {
+            return Err(Error::ContextBudgetExceeded);
+        }
+        Ok(next)
+    }
+    async fn loop_run(&self) -> Result<()> {
+        let mut seen_calls = std::collections::BTreeSet::new();
+        for _ in 0..self.max_steps {
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let prepared = self.request(self.prepare().await?).await?;
+            let request = prepared.request.clone();
+            self.send(WorkerEvent::Request {
+                run: self.run,
+                record: RequestRecord {
+                    model: prepared.model_name.clone(),
+                    system_prompt: request.messages[0].content.clone(),
+                    tools: request.tools.clone(),
+                    context_revision: prepared.session.context_revision,
+                    runtime_context: request
+                        .messages
+                        .get(1)
+                        .map(|m| m.content.clone())
+                        .unwrap_or_default(),
+                },
+            })
+            .await?;
+            let (text, calls) = self.generate(&prepared, request.clone()).await?;
+            if calls.iter().any(|call| !seen_calls.insert(call.id.clone())) {
+                return Err(Error::Protocol("tool call ID reused within a run".into()));
+            }
+            self.send(WorkerEvent::Messages {
+                run: self.run,
+                messages: vec![Message {
+                    role: "assistant".into(),
+                    content: text,
+                    calls: calls.clone(),
+                    call_id: None,
+                }],
+            })
+            .await?;
+            if calls.is_empty() {
+                return Ok(());
+            }
+            let parallel = calls.iter().all(|c| {
+                request
+                    .tools
+                    .iter()
+                    .any(|s| s.name == c.name && s.parallel && s.permission == Permission::Read)
+            });
+            let mut results = futures_util::stream::iter(calls.into_iter().map(|call| {
+                let tools = &request.tools;
+                async move {
+                    let result = self.tool(tools, call.clone()).await;
+                    (call, result)
+                }
+            }))
+            .buffered(if parallel { 4 } else { 1 });
+            // Even cancellation emits one result for every committed tool call.
+            while let Some((call, result)) = results.next().await {
+                self.record_result(call, result).await?;
+            }
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+        }
+        Err(Error::InvalidTransition(
+            "maximum model steps exceeded".into(),
+        ))
+    }
+    async fn generate(
+        &self,
+        prepared: &Prepared,
+        request: ModelRequest,
+    ) -> Result<(String, Vec<ToolCall>)> {
+        let (tx, mut rx) = mpsc::channel(32);
+        let generation =
+            tokio::task::spawn_local(prepared.model.generate(request, tx, self.cancel.clone()));
+        let (mut text, mut calls, mut finished) = (String::new(), Vec::new(), false);
+        while let Some(event) = rx.recv().await {
+            match event {
+                ModelEvent::Text(delta) => {
+                    if text.len() + delta.len() > 2_097_152 {
+                        generation.abort();
+                        return Err(Error::Protocol(
+                            "model text exceeds 2MiB per generation".into(),
+                        ));
+                    }
+                    text.push_str(&delta);
+                    self.send(WorkerEvent::Delta {
+                        run: self.run,
+                        text: delta,
+                    })
+                    .await?;
+                }
+                ModelEvent::Call(call) => {
+                    calls.push(call);
+                    if calls.len() > 64 {
+                        generation.abort();
+                        return Err(Error::Protocol("too many tool calls".into()));
+                    }
+                }
+                ModelEvent::Finished => finished = true,
+                ModelEvent::Usage { input, output } => {
+                    self.send(WorkerEvent::Usage {
+                        run: self.run,
+                        input,
+                        output,
+                    })
+                    .await?
+                }
+            }
+        }
+        generation
+            .await
+            .map_err(|e| Error::Model(e.to_string()))??;
+        if !finished {
+            return Err(Error::Protocol(
+                "model returned without terminal event".into(),
+            ));
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        if calls
+            .iter()
+            .any(|c| c.id.is_empty() || !unique.insert(&c.id))
+        {
+            return Err(Error::Protocol("empty or duplicate tool call IDs".into()));
+        }
+        Ok((text, calls))
+    }
+    async fn record_result(&self, call: ToolCall, result: Result<Value>) -> Result<()> {
+        self.send(WorkerEvent::ToolDone {
+            run: self.run,
+            call: call.clone(),
+            result: result.clone(),
+        })
+        .await?;
+        let full = serde_json::to_string(&match &result {
+            Ok(v) => json!({"ok":true,"result":v}),
+            Err(e) => json!({"ok":false,"error":e}),
+        })?;
+        let content = if full.len() > 8192 {
+            serde_json::to_string(
+                &json!({"ok":result.is_ok(),"truncated":true,"artifact":{"run":self.run,"call":call.id},"preview":full.chars().take(4096).collect::<String>(),"read_with":"history.read"}),
+            )?
+        } else {
+            full
+        };
+        self.send(WorkerEvent::Messages {
+            run: self.run,
+            messages: vec![Message {
+                role: "tool".into(),
+                content,
+                calls: vec![],
+                call_id: Some(call.id),
+            }],
+        })
+        .await
+    }
+    async fn authorize(
+        &self,
+        spec: ToolSpec,
+        call: ToolCall,
+        approved: bool,
+    ) -> Result<Authorization> {
+        let (tx, rx) = oneshot::channel();
+        self.send(WorkerEvent::Authorize {
+            run: self.run,
+            spec,
+            call,
+            approved,
+            reply: tx,
+        })
+        .await?;
+        rx.await.map_err(|_| Error::Interrupted)?
+    }
+    async fn tool(&self, snapshot: &[ToolSpec], call: ToolCall) -> Result<Value> {
+        let spec = snapshot
+            .iter()
+            .find(|s| s.name == call.name)
+            .ok_or_else(|| Error::PermissionDenied(format!("tool {} not visible", call.name)))?
+            .clone();
+        crate::schema::validate(&spec.input, &call.arguments)?;
+        match self.authorize(spec.clone(), call.clone(), false).await? {
+            Authorization::Special(output) => return Ok(output),
+            Authorization::Question(reply) => {
+                return Ok(
+                    json!({"answer":tokio::select!{_ = self.cancel.cancelled()=>return Err(Error::Cancelled),answer=reply=>answer.map_err(|_|Error::Cancelled)?}}),
+                );
+            }
+            Authorization::Wait(reply) => {
+                let answer = tokio::select! {_ = self.cancel.cancelled()=>return Err(Error::Cancelled),answer=reply=>answer.map_err(|_|Error::Cancelled)?};
+                if answer != "allow" {
+                    return Err(Error::PermissionDenied("user denied operation".into()));
+                }
+                match self.authorize(spec.clone(), call.clone(), true).await? {
+                    Authorization::Special(value) => return Ok(value),
+                    Authorization::Allowed => {}
+                    _ => {
+                        return Err(Error::PermissionDenied(
+                            "approval no longer authorizes operation".into(),
+                        ));
+                    }
+                }
+            }
+            Authorization::Allowed => {}
+        }
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let (tx, mut rx) = mpsc::channel(16);
+        let (client, run, call_id) = (self.client.clone(), self.run, call.id.clone());
+        let progress = tokio::task::spawn_local(async move {
+            while let Some(text) = rx.recv().await {
+                let _ = client
+                    .tx
+                    .send(Input::Worker(WorkerEvent::Progress {
+                        run,
+                        call: call_id.clone(),
+                        text,
+                    }))
+                    .await;
+            }
+        });
+        let (client, run, check_spec, check_call) =
+            (self.client.clone(), self.run, spec.clone(), call.clone());
+        let result = self
+            .tools
+            .execute_checked(
+                &spec,
+                ToolContext {
+                    agent: self.agent.id,
+                    task: self.task,
+                    run: self.run,
+                    workspace: self.agent.workspace.clone(),
+                    cancel: self.cancel.clone(),
+                    progress: tx,
+                },
+                call.arguments,
+                move || {
+                    Box::pin(async move {
+                        let (tx, rx) = oneshot::channel();
+                        client
+                            .tx
+                            .send(Input::Worker(WorkerEvent::Authorize {
+                                run,
+                                spec: check_spec,
+                                call: check_call,
+                                approved: true,
+                                reply: tx,
+                            }))
+                            .await
+                            .map_err(|_| Error::Interrupted)?;
+                        match rx.await.map_err(|_| Error::Interrupted)?? {
+                            Authorization::Allowed => Ok(()),
+                            _ => Err(Error::PermissionDenied(
+                                "authorization changed while queued".into(),
+                            )),
+                        }
+                    })
+                },
+            )
+            .await;
+        let _ = progress.await;
+        result
+    }
+}

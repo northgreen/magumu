@@ -120,6 +120,8 @@ impl HttpModel {
         let url = reqwest::Url::parse(&config.endpoint)
             .map_err(|e| Error::Configuration(e.to_string()))?;
         if !matches!(url.scheme(), "http" | "https")
+            || url.query().is_some()
+            || url.fragment().is_some()
             || !url.username().is_empty()
             || url.password().is_some()
         {
@@ -166,12 +168,12 @@ impl HttpModel {
     async fn stream(&self, request: ModelRequest, events: mpsc::Sender<ModelEvent>) -> Result<()> {
         let messages=request.messages.iter().map(|m|{
             let mut value=json!({"role":m.role,"content":m.content});
-            if !m.calls.is_empty(){value["tool_calls"]=json!(m.calls.iter().map(|c|json!({"id":c.id,"type":"function","function":{"name":c.name,"arguments":c.arguments.to_string()}})).collect::<Vec<_>>());}
+            if !m.calls.is_empty(){value["tool_calls"]=json!(m.calls.iter().map(|c|json!({"id":c.id,"type":"function","function":{"name":wire_name(&c.name),"arguments":c.arguments.to_string()}})).collect::<Vec<_>>());}
             if let Some(id)=&m.call_id{value["tool_call_id"]=json!(id);}value
         }).collect::<Vec<_>>();
         let mut body = json!({"model":self.model,"messages":messages,"stream":true,"max_tokens":request.output_limit});
         if !request.tools.is_empty() {
-            body["tools"]=json!(request.tools.iter().map(|t|json!({"type":"function","function":{"name":t.name,"description":t.description,"parameters":t.input}})).collect::<Vec<_>>());
+            body["tools"]=json!(request.tools.iter().map(|t|json!({"type":"function","function":{"name":wire_name(&t.name),"description":t.description,"parameters":t.input}})).collect::<Vec<_>>());
         }
         let mut http = self.client.post(&self.endpoint).json(&body);
         if let Some(key) = &self.key {
@@ -183,7 +185,14 @@ impl HttpModel {
         }
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
-        let mut parser = SseParser::default();
+        let mut parser = SseParser {
+            names: request
+                .tools
+                .iter()
+                .map(|t| (wire_name(&t.name), t.name.clone()))
+                .collect(),
+            ..Default::default()
+        };
         while let Some(chunk) = stream.next().await {
             buffer.extend_from_slice(&chunk.map_err(|e| Error::Model(e.to_string()))?);
             if buffer.len() > 1_048_576 {
@@ -223,6 +232,7 @@ fn boundary(buffer: &[u8]) -> Option<(usize, usize)> {
 }
 #[derive(Default)]
 struct SseParser {
+    names: BTreeMap<String, String>,
     calls: BTreeMap<u64, (String, String, String)>,
     finished: bool,
 }
@@ -281,7 +291,8 @@ impl SseParser {
             return Err(Error::Protocol("duplicate stream finish".into()));
         }
         self.finished = true;
-        for (_, (id, name, args)) in std::mem::take(&mut self.calls) {
+        for (_, (id, wire, args)) in std::mem::take(&mut self.calls) {
+            let name = self.names.get(&wire).cloned().unwrap_or(wire);
             if id.is_empty() || name.is_empty() {
                 return Err(Error::Protocol("incomplete tool call".into()));
             }
@@ -302,5 +313,12 @@ impl SseParser {
             .map_err(|_| Error::Cancelled)?;
         Ok(())
     }
+}
+fn wire_name(name: &str) -> String {
+    // Hex encoding is collision-free and conforms to provider function names.
+    format!(
+        "t_{}",
+        name.bytes().map(|b| format!("{b:02x}")).collect::<String>()
+    )
 }
 pub type Models = BTreeMap<String, Rc<dyn Model>>;

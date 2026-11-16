@@ -46,6 +46,29 @@ pub fn check_schema(schema: &Value) -> Result<()> {
     {
         return Err(Error::Configuration("invalid schema type".into()));
     }
+    if obj.get("description").is_some_and(|v| !v.is_string()) {
+        return Err(Error::Configuration(
+            "schema description must be string".into(),
+        ));
+    }
+    for (key, allowed) in [
+        ("properties", ty == "object"),
+        ("required", ty == "object"),
+        ("additionalProperties", ty == "object"),
+        ("items", ty == "array"),
+        ("minItems", ty == "array"),
+        ("maxItems", ty == "array"),
+        ("minLength", ty == "string"),
+        ("maxLength", ty == "string"),
+        ("minimum", ty == "number" || ty == "integer"),
+        ("maximum", ty == "number" || ty == "integer"),
+    ] {
+        if !allowed && obj.contains_key(key) {
+            return Err(Error::Configuration(format!(
+                "{key} cannot constrain schema type {ty}"
+            )));
+        }
+    }
     if let Some(properties) = obj.get("properties") {
         for s in properties
             .as_object()
@@ -96,6 +119,30 @@ pub fn check_schema(schema: &Value) -> Result<()> {
         .is_some_and(|v| v.as_array().is_none_or(Vec::is_empty))
     {
         return Err(Error::Configuration("enum must be nonempty array".into()));
+    }
+    for (min, max) in [
+        ("minimum", "maximum"),
+        ("minLength", "maxLength"),
+        ("minItems", "maxItems"),
+    ] {
+        if let (Some(a), Some(b)) = (
+            obj.get(min).and_then(Value::as_f64),
+            obj.get(max).and_then(Value::as_f64),
+        ) && a > b
+        {
+            return Err(Error::Configuration(
+                "schema minimum exceeds maximum".into(),
+            ));
+        }
+    }
+    if let Some(values) = obj.get("enum").and_then(Value::as_array) {
+        for (index, value) in values.iter().enumerate() {
+            if values[..index].contains(value) || validate_at(schema, value, "enum").is_err() {
+                return Err(Error::Configuration(
+                    "duplicate or invalid enum entry".into(),
+                ));
+            }
+        }
     }
     Ok(())
 }

@@ -15,3 +15,5 @@ Output conversion must not discard a returned inverse. Return Effect with a fail
 This backend is not a sandbox or preemptive scheduler. Document number precision and nil/container handling accurately. Workspace dependencies and native LuaJIT resolution belong in root Cargo.toml/Cargo.lock
 
 Verify with cargo test -p composition_lua, cargo run -p example --bin lua, and strict workspace Clippy
+
+BoundedLuaJit is a separate trusted tool profile: JIT disabled, memory capped, dangerous globals removed and global instruction hooks inherited by mlua async coroutines. Do not replace set_global_hook with set_hook: the latter only affects the current Lua thread. The coroutine library remains present because mlua async machinery requires it. Per-state deadline/count is not automatically renewed for a long-lived component

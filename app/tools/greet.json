@@ -1,0 +1,17 @@
+{
+  "name": "lua.greet",
+  "description": "Return a greeting using an embedded LuaJIT tool on the agent's owner thread",
+  "input": {
+    "type": "object",
+    "properties": {"name": {"type": "string", "minLength": 1}},
+    "required": ["name"],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {"greeting": {"type": "string"}},
+    "required": ["greeting"],
+    "additionalProperties": false
+  },
+  "source": "return function(args) return {greeting = 'hello ' .. args.name .. ' from Lua'} end"
+}

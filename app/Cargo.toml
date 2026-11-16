@@ -8,3 +8,6 @@ next_agent.workspace = true
 next_tui.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

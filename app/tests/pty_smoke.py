@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BINARY = ROOT / "target/debug/next-agents"
 
 
-def run():
+def run(panic=False):
     with tempfile.TemporaryDirectory(prefix="next-agents-pty-") as directory:
         journal = Path(directory) / "journal.jsonl"
         master, slave = pty.openpty()
@@ -38,7 +38,7 @@ def run():
             stdout=slave,
             stderr=slave,
             preexec_fn=child_setup,
-            env={**os.environ, "TERM": "xterm-256color"},
+            env={**os.environ, "TERM": "xterm-256color", **({"NEXT_AGENTS_TEST_PANIC": "1"} if panic else {})},
         )
         output = bytearray()
 
@@ -77,6 +77,15 @@ def run():
 
         try:
             until(lambda: b"NEXT / AGENTS" in output, "first frame")
+            if panic:
+                process.wait(timeout=8)
+                for _ in range(3):
+                    pump()
+                assert process.returncode != 0
+                assert termios.tcgetattr(slave) == original, "panic left terminal in raw mode"
+                assert b"\x1b[?1049l" in output, "panic did not restore screen"
+                print("PTY PASS: panic restores terminal flags and alternate screen")
+                return
             send("/agent Auditor reviewer\r")
             until(lambda: len(snapshot().get("agents", {})) == 2, "second agent")
             # Bracketed paste must retain literal newline without submitting.
@@ -147,3 +156,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+    run(panic=True)

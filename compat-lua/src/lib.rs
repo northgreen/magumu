@@ -52,6 +52,13 @@ fn load(
             let lua = Lua::new();
             if let Some((instructions, timeout)) = budget {
                 lua.load("jit.off(); jit.flush()").exec().map_err(script)?;
+                lua.set_memory_limit(16 * 1024 * 1024).map_err(script)?;
+                for name in [
+                    "io", "os", "package", "require", "debug", "jit", "ffi", "dofile", "loadfile",
+                    "getfenv", "setfenv",
+                ] {
+                    lua.globals().set(name, mlua::Value::Nil).map_err(script)?;
+                }
                 let count = std::rc::Rc::new(std::cell::Cell::new(0_u64));
                 let deadline = std::time::Instant::now() + timeout;
                 lua.set_global_hook(

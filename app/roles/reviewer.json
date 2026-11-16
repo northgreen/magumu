@@ -1,0 +1,9 @@
+{
+  "name": "reviewer",
+  "system_prompt_file": "../prompts/reviewer.md",
+  "tools": ["fs.read", "fs.list", "fs.search", "agent.send", "agent.ask", "history.read", "component.list"],
+  "write": false,
+  "execute": false,
+  "manage": false,
+  "confirm_write": true
+}

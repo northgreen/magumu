@@ -20,6 +20,8 @@ Each invocation is scheduled cooperatively on that thread. The dispatcher contin
 - `Loader::native`: expose Rust factories capturing `Rc` and other thread-bound objects through the same component contract
 - `GuestContext::call/provide/invoke`: mediated service operations, publication and explicit callback capabilities
 - `Effect`: successful result plus an optional local inverse; `Effect::failed` retains an inverse when output translation failed after acquisition
+- `TaskHandle`: cooperative cancellation and repeatable result observation; cancelled waiters do not abort its local task
+- `StreamHandle` / `StreamSender`: bounded Value stream, backpressure and explicit close; close takes priority over further writes/reads
 
 Interface versions are explicit nominal identities. This version validates registration, duplicate declarations and known interface names; it does not implement a structural schema language. A host must agree on each interface's request/response Value contract with its backends
 

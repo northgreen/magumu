@@ -1,5 +1,6 @@
 use crate::state::{Tab, Ui};
-use next_agent::TaskState;
+mod panels;
+use panels::{inbox, runtime, tasks};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -69,7 +70,13 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
         .enumerate()
         .map(|(i, a)| {
             let unread = ui.panes.get(&a.id).map(|p| p.unread).unwrap_or(0);
-            let state = if a.current.is_some() { "RUN" } else { "IDLE" };
+            let state = if !a.enabled {
+                "OFF"
+            } else if a.current.is_some() {
+                "RUN"
+            } else {
+                "IDLE"
+            };
             let text = format!(
                 "{} {}  {}\n  {} · {}{}",
                 if i == ui.selected_agent { "▸" } else { " " },
@@ -83,7 +90,7 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
                     String::new()
                 }
             );
-            ListItem::new(text).style(Style::default().fg(if i == ui.selected_agent {
+            ListItem::new(safe(&text)).style(Style::default().fg(if i == ui.selected_agent {
                 ACCENT
             } else {
                 MUTED
@@ -120,7 +127,7 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
         rows[2].x + 1 + (col as u16).min(rows[2].width - 3),
         rows[2].y + 1 + (row - editor_scroll) as u16,
     ));
-    frame.render_widget(Paragraph::new(format!("{}\nEnter send · Alt+Enter newline · F1–F4 views · PgUp/PgDn scroll · Ctrl+C cancel · Ctrl+D exit",ui.message)).style(Style::default().fg(MUTED)),rows[3]);
+    frame.render_widget(Paragraph::new(styled_text(&format!("{}\nEnter send · Alt+Enter newline · F1–F4 views · PgUp/PgDn scroll · Ctrl+C cancel · Ctrl+D exit",ui.message))).style(Style::default().fg(MUTED)),rows[3]);
     if ui.detail {
         let rect = Rect::new(
             area.width / 10,
@@ -129,20 +136,86 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
             area.height * 3 / 4,
         );
         frame.render_widget(Clear, rect);
-        let text = serde_json::to_string_pretty(&ui.snapshot.tools).unwrap_or_default();
+        let text = match ui.detail_kind {
+            9=>"COMMAND PALETTE\n/agent NAME ROLE [MODEL] [WORKSPACE]\n/task TITLE (create unassigned)\n/taskdep DEPENDENCY_ID TITLE\nPlain text: create and queue task for focused agent\n/assign TASK AGENT\n/pause TASK · /resume TASK · /cancel TASK\n/handoff TASK AGENT · /accept TASK · /rework TASK TEXT\n/answer REQUEST allow|deny|TEXT\n/send AGENT TEXT · /model MODEL\n/stop AGENT · /start AGENT\n/worktree DESTINATION (creates VCS workspace, no merge)\n/load LUA_DEFINITION.json · /unload TOOL\n/role ROLE.json · /compress\n@relative/path attaches a workspace file\nTab completes command/file prefix\nAlt+Enter newline · Alt+↑↓ switch agent\nF1 Agents · F2 Tasks · F3 Inbox · F4 Runtime\nF5 tool details · F6 diff · F7 compression · F8 prompts\nPgUp/PgDn scroll · Esc close · Ctrl+D shutdown".into(),
+            6 => ui
+                .snapshot
+                .tools
+                .iter()
+                .rev()
+                .find(|t| t.name == "fs.patch")
+                .map(|t| {
+                    let old = t.arguments["expected"].as_str().unwrap_or("");
+                    let new = t.arguments["replacement"].as_str().unwrap_or("");
+                    format!(
+                        "{}\n--- expected\n+++ replacement\n{}\n{}",
+                        t.arguments["path"],
+                        old.lines()
+                            .map(|l| format!("-{l}"))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        new.lines()
+                            .map(|l| format!("+{l}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    )
+                })
+                .unwrap_or_else(|| "No file patch recorded".into()),
+            7 => ui
+                .agent()
+                .and_then(|a| ui.snapshot.sessions.get(&a.session))
+                .map(|s| serde_json::to_string_pretty(&s.summaries).unwrap_or_default())
+                .unwrap_or_default(),
+            8 => ui
+                .agent()
+                .map(|a| {
+                    let role = &ui.snapshot.roles[&a.role];
+                    let actual = ui
+                        .snapshot
+                        .runs
+                        .values()
+                        .filter(|r| r.agent == a.id)
+                        .next_back();
+                    format!(
+                        "Role: {}\n{}\n\nLast actual prompt and tool snapshot:\n{}\n{}",
+                        role.name,
+                        role.system_prompt,
+                        actual.map(|r| r.prompt.as_str()).unwrap_or("No run yet"),
+                        actual
+                            .map(|r| serde_json::to_string_pretty(&r.requests).unwrap_or_default())
+                            .unwrap_or_default()
+                    )
+                })
+                .unwrap_or_default(),
+            _ => serde_json::to_string_pretty(&ui.snapshot.tools).unwrap_or_default(),
+        };
+        let text = if ui.detail_kind == 9 {
+            let query = ui.pane().editor.text.trim().to_lowercase();
+            format!(
+                "COMMAND PALETTE · type to filter, Tab completes, Enter executes\n{}",
+                text.lines()
+                    .filter(|line| query.is_empty() || line.to_lowercase().contains(&query))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        } else {
+            text
+        };
         frame.render_widget(
-            Paragraph::new(text)
+            Paragraph::new(styled_text(&text))
                 .wrap(Wrap { trim: false })
-                .scroll((ui.pane().scroll, 0))
-                .block(panel(" TOOL DETAILS · Esc close ")),
+                .scroll((ui.detail_scroll, 0))
+                .block(panel(
+                    " DETAILS · F5 tools · F6 diff · F7 summaries · F8 prompt · Esc close ",
+                )),
             rect,
         );
     }
 }
-fn panel(title: &str) -> Block<'_> {
+fn panel(title: &str) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
-        .title(title)
+        .title(safe(title))
         .border_style(Style::default().fg(MUTED))
 }
 fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
@@ -154,9 +227,7 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
                     m.role.to_uppercase().to_string(),
                     Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
                 ));
-                for line in m.content.lines() {
-                    lines.push(Line::raw(line.to_owned()));
-                }
+                lines.extend(styled_text(&m.content));
                 for call in &m.calls {
                     lines.push(Line::styled(
                         format!("  → {} {}", call.name, call.arguments),
@@ -186,16 +257,50 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
             && run.state == next_agent::RunState::Generating
         {
             lines.push(Line::styled("GENERATING", Style::default().fg(ACCENT)));
-            lines.extend(run.text.lines().map(|s| Line::raw(s.to_owned())));
+            lines.extend(styled_text(&run.text));
         }
         for mail in ui.snapshot.mail.iter().filter(|m| m.to == agent.id) {
             lines.push(Line::styled(
-                format!(
+                safe(&format!(
                     "Message #{} from agent {}: {}",
                     mail.id, mail.from, mail.text
-                ),
+                )),
                 Style::default().fg(Color::Yellow),
             ));
+        }
+        for execution in ui
+            .snapshot
+            .tools
+            .iter()
+            .rev()
+            .filter(|t| t.agent == agent.id)
+            .take(8)
+        {
+            lines.push(Line::styled(
+                format!(
+                    "TOOL {} · {} · {} · {}ms",
+                    execution.name,
+                    execution.id,
+                    execution.state,
+                    execution
+                        .finished_ms
+                        .unwrap_or_else(|| std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis()
+                            .min(u64::MAX as u128)
+                            as u64)
+                        .saturating_sub(execution.started_ms)
+                ),
+                Style::default().fg(if execution.error.is_some() {
+                    Color::LightRed
+                } else {
+                    MUTED
+                }),
+            ));
+            if let Some(error) = &execution.error {
+                lines.push(Line::raw(error.to_string()));
+            }
         }
     } else {
         lines.push(Line::raw("Create an agent with /agent NAME implementer"));
@@ -227,103 +332,46 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
         area,
     );
 }
-fn tasks(frame: &mut Frame, ui: &Ui, area: Rect) {
-    let items = ui
-        .snapshot
-        .tasks
-        .values()
-        .enumerate()
-        .map(|(i, t)| {
-            let color = match t.state {
-                TaskState::Failed | TaskState::Interrupted => Color::Red,
-                TaskState::AwaitingInput | TaskState::AwaitingReview => Color::Yellow,
-                TaskState::Completed => ACCENT,
-                _ => INK,
+fn styled_text(text: &str) -> Vec<Line<'static>> {
+    let mut code = false;
+    text.lines()
+        .map(|line| {
+            let line = line
+                .chars()
+                .map(|c| {
+                    if c.is_control() && c != '\t' {
+                        '�'
+                    } else {
+                        c
+                    }
+                })
+                .collect::<String>();
+            let style = if line.starts_with("```") {
+                code = !code;
+                Style::default().fg(MUTED)
+            } else if code {
+                Style::default().fg(Color::Rgb(193, 199, 155))
+            } else if line.starts_with('+') {
+                Style::default().fg(ACCENT)
+            } else if line.starts_with('-') {
+                Style::default().fg(Color::LightRed)
+            } else if line.starts_with('#') {
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(INK)
             };
-            ListItem::new(format!(
-                "{} #{} {:?}  agent {:?}  v{}\n  {}\n  acceptance: {}",
-                if i == ui.selected_task { "▸" } else { " " },
-                t.id,
-                t.state,
-                t.assigned,
-                t.revision,
-                t.title,
-                t.acceptance
-            ))
-            .style(Style::default().fg(color))
+            Line::styled(line, style)
         })
-        .collect::<Vec<_>>();
-    frame.render_stateful_widget(
-        List::new(items).block(panel(
-            " TASKS · ↑↓ select · a accept · p pause · r resume · x cancel ",
-        )),
-        area,
-        &mut ListState::default().with_selected(Some(ui.selected_task)),
-    );
+        .collect()
 }
-fn inbox(frame: &mut Frame, ui: &Ui, area: Rect) {
-    let items = ui
-        .snapshot
-        .interactions
-        .values()
-        .filter(|i| !i.expired && i.answer.is_none())
-        .enumerate()
-        .map(|(n, i)| {
-            ListItem::new(format!(
-                "{} #{} agent {} task {}\n  {:?}\n  /answer {} allow|deny or text",
-                if n == ui.selected_interaction {
-                    "▸"
-                } else {
-                    " "
-                },
-                i.id,
-                i.agent,
-                i.task,
-                i.kind,
-                i.id
-            ))
+fn safe(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                '�'
+            } else {
+                c
+            }
         })
-        .collect::<Vec<_>>();
-    frame.render_stateful_widget(
-        List::new(items).block(panel(" INBOX · y allow · n deny · /answer ID TEXT ")),
-        area,
-        &mut ListState::default().with_selected(Some(ui.selected_interaction)),
-    );
-}
-fn runtime(frame: &mut Frame, ui: &Ui, area: Rect) {
-    let mut lines = vec![
-        format!(
-            "{} agents · {} tasks · {} runs",
-            ui.snapshot.agents.len(),
-            ui.snapshot.tasks.len(),
-            ui.snapshot.runs.len()
-        ),
-        "Role capabilities:".into(),
-    ];
-    for role in ui.snapshot.roles.values() {
-        lines.push(format!(
-            "{} write={} exec={} manage={}\n  tools: {:?}\n  prompt: {}",
-            role.name, role.write, role.execute, role.manage, role.tools, role.system_prompt
-        ));
-    }
-    lines.extend(ui.snapshot.notices.iter().cloned());
-    lines.push("Registered tool components:".into());
-    lines.extend(
-        ui.snapshot
-            .components
-            .iter()
-            .map(|c| format!("{} {} epoch={} {:?}", c.name, c.state, c.epoch, c.blockers)),
-    );
-    lines.extend(ui.snapshot.catalog.iter().map(|t| {
-        format!(
-            "{} #{} {:?} parallel={}",
-            t.name, t.generation, t.permission, t.parallel
-        )
-    }));
-    frame.render_widget(
-        Paragraph::new(lines.join("\n\n"))
-            .wrap(Wrap { trim: false })
-            .block(panel(" RUNTIME / ROLE CONTRACTS ")),
-        area,
-    );
+        .collect()
 }

@@ -51,6 +51,11 @@ pub struct Agent {
     pub current: Option<Id>,
     pub queue: Vec<Id>,
     pub revision: u64,
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+}
+fn enabled() -> bool {
+    true
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Task {
@@ -67,6 +72,8 @@ pub struct Task {
     pub result: Option<String>,
     pub error: Option<Error>,
     pub authority: Option<Vec<String>>,
+    #[serde(default)]
+    pub ceiling: Option<Role>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCall {
@@ -100,6 +107,8 @@ pub struct Summary {
     pub source_digest: u64,
     pub text: String,
     pub generator: String,
+    #[serde(default = "enabled")]
+    pub active: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
@@ -121,6 +130,21 @@ pub struct Run {
     pub text: String,
     pub error: Option<Error>,
     pub steps: usize,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub requests: Vec<RequestRecord>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RequestRecord {
+    pub model: String,
+    pub system_prompt: String,
+    pub tools: Vec<ToolSpec>,
+    pub context_revision: u64,
+    #[serde(default)]
+    pub runtime_context: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolSpec {
@@ -180,6 +204,12 @@ pub struct ToolExecution {
     pub state: String,
     pub output: Option<Value>,
     pub error: Option<Error>,
+    #[serde(default)]
+    pub progress: String,
+    #[serde(default)]
+    pub started_ms: u64,
+    #[serde(default)]
+    pub finished_ms: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
@@ -222,6 +252,20 @@ pub struct Event {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    RebuildContext {
+        agent: Id,
+    },
+    CancelCurrent {
+        agent: Id,
+    },
+    CreateWorkspace {
+        root: PathBuf,
+        destination: PathBuf,
+    },
+    SetAgentEnabled {
+        agent: Id,
+        enabled: bool,
+    },
     LoadLua(crate::LuaToolDefinition),
     UnloadTool {
         name: String,

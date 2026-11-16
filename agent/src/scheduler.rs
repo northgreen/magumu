@@ -1,0 +1,135 @@
+use crate::coordinator::{Control, Engine, Input};
+use crate::*;
+use tokio_util::sync::CancellationToken;
+
+impl Engine {
+    pub(crate) fn schedule(&mut self) {
+        if self.stopping {
+            return;
+        }
+        let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
+        for id in agents {
+            if self.controls.len() >= self.config.max_agents {
+                break;
+            }
+            let agent = &self.snapshot.agents[&id];
+            if agent.current.is_some() || !agent.enabled {
+                continue;
+            }
+            if self
+                .snapshot
+                .agents
+                .values()
+                .filter(|a| a.current.is_some() && a.model == agent.model)
+                .count()
+                >= self.config.max_per_model
+            {
+                continue;
+            }
+            let task = agent.queue.iter().copied().find(|id| {
+                let task = &self.snapshot.tasks[id];
+                matches!(task.state, TaskState::Queued | TaskState::Blocked)
+                    && task
+                        .dependencies
+                        .iter()
+                        .all(|dep| self.snapshot.tasks[dep].state == TaskState::Completed)
+            });
+            let Some(task) = task else {
+                continue;
+            };
+            // A writable role owns its canonical root for the whole run.
+            let write = self.snapshot.roles[&agent.role].write;
+            if self.snapshot.agents.values().any(|other| {
+                other.current.is_some()
+                    && (write || self.snapshot.roles[&other.role].write)
+                    && (agent.workspace.starts_with(&other.workspace)
+                        || other.workspace.starts_with(&agent.workspace))
+            }) {
+                continue;
+            }
+            self.start_run(id, task);
+        }
+        let completed = self
+            .snapshot
+            .tasks
+            .values()
+            .filter(|t| t.state == TaskState::Completed)
+            .map(|t| t.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        for task in self.snapshot.tasks.values_mut() {
+            if task.state == TaskState::Queued
+                && !task.dependencies.iter().all(|id| completed.contains(id))
+            {
+                task.state = TaskState::Blocked;
+            }
+        }
+    }
+    fn start_run(&mut self, agent: Id, task: Id) {
+        let id = self.id();
+        let a = self.snapshot.agents[&agent].clone();
+        let role = self.snapshot.roles[&a.role].clone();
+        let t = self.snapshot.tasks.get_mut(&task).unwrap();
+        t.state = TaskState::Running;
+        t.revision += 1;
+        t.attempts.push(id);
+        let (lease, title) = (t.lease, t.title.clone());
+        let session = self.snapshot.sessions.get_mut(&a.session).unwrap();
+        session.messages.push(Message::text("user", title));
+        session.context_revision += 1;
+        let owner = self.snapshot.agents.get_mut(&agent).unwrap();
+        owner.current = Some(task);
+        owner.queue.retain(|t| *t != task);
+        self.snapshot.runs.insert(
+            id,
+            Run {
+                id,
+                agent,
+                task,
+                lease,
+                state: RunState::Generating,
+                prompt: role.system_prompt,
+                tools: vec![],
+                text: String::new(),
+                error: None,
+                steps: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                requests: vec![],
+            },
+        );
+        let cancel = CancellationToken::new();
+        self.controls.insert(
+            id,
+            Control {
+                cancel: cancel.clone(),
+                pause: false,
+                handoff: None,
+            },
+        );
+        let worker = crate::runner::Worker {
+            run: id,
+            agent: a,
+            task,
+            client: self.client.clone(),
+            tools: self.tools.clone(),
+            max_steps: self.config.max_steps,
+            cancel,
+        };
+        self.publish(EventKind::Changed);
+        let supervisor = self.client.clone();
+        let task = tokio::task::spawn_local(async move {
+            worker.execute().await;
+        });
+        tokio::task::spawn_local(async move {
+            if let Err(error) = task.await {
+                let _ = supervisor
+                    .tx
+                    .send(Input::Worker(crate::runner::WorkerEvent::Done {
+                        run: id,
+                        result: Err(Error::Protocol(format!("worker panicked: {error}"))),
+                    }))
+                    .await;
+            }
+        });
+    }
+}

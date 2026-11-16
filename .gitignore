@@ -1,2 +1,4 @@
 **/target/
 /.pi/
+**/.ruff_cache/
+**/__pycache__/

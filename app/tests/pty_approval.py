@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""PTY + loopback model: exact tool approval and real workspace mutation."""
+
+import fcntl
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        calls = [m for m in request["messages"] if m["role"] == "tool"]
+        if calls:
+            delta = {"content": "approved change verified"}
+        else:
+            tool = next(
+                t["function"]["name"]
+                for t in request["tools"]
+                if t["function"]["description"].startswith("Replace exact")
+            )
+            delta = {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "write-proof",
+                        "function": {
+                            "name": tool,
+                            "arguments": json.dumps(
+                                {
+                                    "path": "proof.txt",
+                                    "expected": "",
+                                    "replacement": "approved content",
+                                }
+                            ),
+                        },
+                    }
+                ]
+            }
+        body = (
+            "data: "
+            + json.dumps({"choices": [{"delta": delta}]})
+            + "\n\ndata: [DONE]\n\n"
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    with tempfile.TemporaryDirectory(prefix="next-agents-approval-") as directory:
+        root = Path(directory)
+        config = json.loads((ROOT / "app/config.example.json").read_text())
+        for role in config["roles"]:
+            role["system_prompt"] = (
+                "Test role: validate approval before modifying files"
+            )
+            role.pop("system_prompt_file", None)
+        config["models"] = [
+            {
+                "name": "local",
+                "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
+                "model": "test",
+                "api_key_env": None,
+            }
+        ]
+        path = root / "config.json"
+        path.write_text(json.dumps(config))
+        journal = root / "journal.jsonl"
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 110, 0, 0))
+
+        def setup():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        process = subprocess.Popen(
+            [
+                str(ROOT / "target/debug/next-agents"),
+                "--workspace",
+                directory,
+                "--journal",
+                str(journal),
+                "--config",
+                str(path),
+            ],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            preexec_fn=setup,
+            env={**os.environ, "TERM": "xterm-256color"},
+        )
+        output = bytearray()
+
+        def snapshot():
+            if not journal.exists():
+                return {}
+            for line in reversed(journal.read_bytes().splitlines()):
+                try:
+                    return json.loads(line)
+                except json.JSONDecodeError:
+                    pass
+            return {}
+
+        def until(check):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.03)
+                if ready:
+                    output.extend(os.read(master, 65536))
+                if check():
+                    return
+                assert process.poll() is None, output[-2000:]
+            raise AssertionError(output[-3000:])
+
+        try:
+            until(lambda: b"NEXT / AGENTS" in output)
+            os.write(master, b"write proof\r")
+            until(
+                lambda: any(
+                    t["state"] == "AwaitingInput"
+                    for t in snapshot().get("tasks", {}).values()
+                )
+            )
+            assert not (root / "proof.txt").exists(), "write happened before approval"
+            os.write(master, b"\x1bOR")  # F3
+            until(lambda: b"INBOX" in output and b"proof.txt" in output)
+            os.write(master, b"y")
+            until(
+                lambda: any(
+                    t["state"] == "AwaitingReview"
+                    for t in snapshot().get("tasks", {}).values()
+                )
+            )
+            assert (root / "proof.txt").read_text() == "approved content"
+            assert next(iter(snapshot()["interactions"].values()))["answer"] == "allow"
+            assert snapshot()["tools"][0]["state"] == "completed"
+            os.write(master, b"\x04")
+            process.wait(timeout=8)
+            assert process.returncode == 0
+            assert termios.tcgetattr(slave) == original
+            print(
+                "PTY PASS: local HTTP model -> tool approval Inbox -> actual file write -> model continuation"
+            )
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            os.close(master)
+            os.close(slave)
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    main()

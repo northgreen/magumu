@@ -32,6 +32,11 @@ impl LuaTools {
         })
     }
     pub fn register(&self, tools: &Tools, spec: ToolSpec, source: String) -> Result<Registration> {
+        if source.len() > 131072 {
+            return Err(Error::Configuration(
+                "Lua tool source exceeds 128KiB".into(),
+            ));
+        }
         // The tool chunk returns function(arguments, context). It must not write
         // stdout; log output is rejected rather than corrupting terminal frames.
         let original = source.clone();
@@ -211,7 +216,10 @@ impl Tool for LuaTool {
                 return Err(Error::Cancelled);
             }
             if let Some(error) = error {
-                return Err(Error::Protocol(error.to_string()));
+                return Err(Error::Language {
+                    backend: "luajit".into(),
+                    message: error.to_string(),
+                });
             }
             let value = output
                 .borrow_mut()
@@ -222,7 +230,13 @@ impl Tool for LuaTool {
     }
 }
 fn foreign_error(error: composition_compat::Error) -> Error {
-    Error::Protocol(error.to_string())
+    match error {
+        composition_compat::Error::Script(message) => Error::Language {
+            backend: "luajit".into(),
+            message,
+        },
+        other => Error::Protocol(other.to_string()),
+    }
 }
 fn to_foreign(value: Value) -> Result<Foreign> {
     Ok(match value {

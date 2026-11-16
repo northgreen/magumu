@@ -1,0 +1,401 @@
+use super::policy::special_specs;
+use crate::coordinator::Engine;
+use crate::*;
+use serde_json::Value;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+pub(crate) enum WorkerEvent {
+    Request {
+        run: Id,
+        record: RequestRecord,
+    },
+    Usage {
+        run: Id,
+        input: u64,
+        output: u64,
+    },
+    Prepare {
+        run: Id,
+        reply: oneshot::Sender<Result<Prepared>>,
+    },
+    Delta {
+        run: Id,
+        text: String,
+    },
+    Messages {
+        run: Id,
+        messages: Vec<Message>,
+    },
+    Authorize {
+        run: Id,
+        spec: ToolSpec,
+        call: ToolCall,
+        approved: bool,
+        reply: oneshot::Sender<Result<Authorization>>,
+    },
+    ToolDone {
+        run: Id,
+        call: ToolCall,
+        result: Result<Value>,
+    },
+    Summary {
+        session: Id,
+        revision: u64,
+        result: Result<Option<Summary>>,
+    },
+    Done {
+        run: Id,
+        result: Result<()>,
+    },
+    Progress {
+        run: Id,
+        call: String,
+        text: String,
+    },
+}
+pub(crate) struct Prepared {
+    pub(super) model: std::rc::Rc<dyn Model>,
+    pub(super) request: ModelRequest,
+    pub(super) session: Session,
+    pub(super) builder: ContextBuilder,
+    pub(super) compress: bool,
+    pub(super) over_budget: bool,
+    pub(super) system: String,
+    pub(super) live: String,
+    pub(super) model_name: String,
+}
+pub(crate) enum Authorization {
+    Allowed,
+    Wait(oneshot::Receiver<String>),
+    Question(oneshot::Receiver<String>),
+    Special(Value),
+}
+pub(crate) struct Worker {
+    pub run: Id,
+    pub agent: Agent,
+    pub task: Id,
+    pub client: Client,
+    pub tools: Tools,
+    pub max_steps: usize,
+    pub cancel: CancellationToken,
+}
+
+impl Engine {
+    pub(crate) fn worker(&mut self, event: WorkerEvent) {
+        match event {
+            WorkerEvent::Request { run, record } => {
+                if let Some(r) = self.snapshot.runs.get_mut(&run) {
+                    r.requests.push(record);
+                }
+                self.publish(EventKind::Changed);
+            }
+            WorkerEvent::Usage { run, input, output } => {
+                if let Some(r) = self.snapshot.runs.get_mut(&run) {
+                    r.input_tokens += input;
+                    r.output_tokens += output;
+                }
+                self.publish(EventKind::Changed);
+            }
+            WorkerEvent::Prepare { run, reply } => {
+                let result = self.prepare(run);
+                let _ = reply.send(result);
+            }
+            WorkerEvent::Delta { run, text } => {
+                if let Some(r) = self.snapshot.runs.get_mut(&run) {
+                    r.text.push_str(&text);
+                }
+                self.publish(EventKind::TextDelta { run, text });
+            }
+            WorkerEvent::Messages { run, messages } => {
+                if let Some(r) = self.snapshot.runs.get(&run) {
+                    let session = self.snapshot.agents[&r.agent].session;
+                    let s = self.snapshot.sessions.get_mut(&session).unwrap();
+                    s.messages.extend(messages);
+                    s.context_revision += 1;
+                }
+                self.publish(EventKind::Changed);
+            }
+            WorkerEvent::Authorize {
+                run,
+                spec,
+                call,
+                approved,
+                reply,
+            } => {
+                let result = self.authorize(run, spec, call, approved);
+                let _ = reply.send(result);
+            }
+            WorkerEvent::ToolDone { run, call, result } => {
+                let agent = self.snapshot.runs[&run].agent;
+                let progress = self
+                    .snapshot
+                    .tools
+                    .iter()
+                    .find(|t| t.run == run && t.id == call.id)
+                    .map(|t| t.progress.clone())
+                    .unwrap_or_default();
+                let started_ms = self
+                    .snapshot
+                    .tools
+                    .iter()
+                    .find(|t| t.run == run && t.id == call.id)
+                    .map(|t| t.started_ms)
+                    .unwrap_or_else(crate::now_ms);
+                let execution = ToolExecution {
+                    id: call.id,
+                    run,
+                    agent,
+                    name: call.name,
+                    arguments: call.arguments,
+                    state: if result.is_ok() {
+                        "completed"
+                    } else if result == Err(Error::Cancelled) {
+                        "cancelled"
+                    } else {
+                        "failed"
+                    }
+                    .into(),
+                    output: result.clone().ok(),
+                    error: result.err(),
+                    progress,
+                    started_ms,
+                    finished_ms: Some(crate::now_ms()),
+                };
+                if let Some(existing) = self
+                    .snapshot
+                    .tools
+                    .iter_mut()
+                    .find(|t| t.run == execution.run && t.id == execution.id)
+                {
+                    *existing = execution;
+                } else {
+                    self.snapshot.tools.push(execution);
+                }
+                self.snapshot.runs.get_mut(&run).unwrap().state = RunState::Generating;
+                self.publish(EventKind::Changed);
+            }
+            WorkerEvent::Summary {
+                session,
+                revision,
+                result,
+            } => {
+                match result {
+                    Ok(Some(summary)) => {
+                        let s = &self.snapshot.sessions[&session];
+                        if s.context_revision == revision
+                            && summary.start <= summary.end
+                            && summary.end <= s.messages.len()
+                            && summary.source_digest
+                                == digest(&s.messages[summary.start..summary.end])
+                        {
+                            let mut candidate = s.clone();
+                            candidate.summaries.push(summary);
+                            let valid = self
+                                .snapshot
+                                .agents
+                                .values()
+                                .find(|a| a.session == session)
+                                .is_some_and(|a| {
+                                    let role = &self.snapshot.roles[&a.role];
+                                    let model = &self.models[&a.model];
+                                    let visible = self
+                                        .tools
+                                        .snapshot()
+                                        .into_iter()
+                                        .filter(|s| role.allows(&s.name, &s.permission))
+                                        .collect::<Vec<_>>();
+                                    self.builder()
+                                        .build(
+                                            &candidate,
+                                            &role.system_prompt,
+                                            "",
+                                            &visible,
+                                            model.as_ref(),
+                                        )
+                                        .is_ok()
+                                });
+                            if valid {
+                                candidate.context_revision += 1;
+                                self.snapshot.sessions.insert(session, candidate);
+                            } else {
+                                self.snapshot.notices.push("compression candidate rejected by budget check; previous version retained".into());
+                            }
+                        }
+                    }
+                    Err(error) => self
+                        .snapshot
+                        .notices
+                        .push(format!("compression failed: {error}")),
+                    _ => {}
+                }
+                self.publish(EventKind::Changed);
+            }
+            WorkerEvent::Done { run, result } => self.finish(run, result),
+            WorkerEvent::Progress { run, call, text } => {
+                if let Some(tool) = self
+                    .snapshot
+                    .tools
+                    .iter_mut()
+                    .find(|t| t.run == run && t.id == call)
+                    && tool.progress.len() < 8192
+                {
+                    tool.progress
+                        .extend(text.chars().take(8192 - tool.progress.len()));
+                }
+                self.publish(EventKind::ToolProgress { call, text })
+            }
+        }
+    }
+    fn prepare(&mut self, run: Id) -> Result<Prepared> {
+        let r = &self.snapshot.runs[&run];
+        let a = &self.snapshot.agents[&r.agent];
+        let task = &self.snapshot.tasks[&r.task];
+        if task.lease != r.lease || self.controls[&run].cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let role = self.snapshot.roles[&a.role].clone();
+        let model = self
+            .models
+            .get(&a.model)
+            .ok_or_else(|| Error::Unknown(a.model.clone()))?
+            .clone();
+        let mut all = self.tools.snapshot();
+        all.extend(special_specs());
+        let tools = all
+            .into_iter()
+            .filter(|s| {
+                role.allows(&s.name, &s.permission)
+                    && self.task_allows(task.id, &s.name, &s.permission)
+                    && task
+                        .authority
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(&s.name))
+                    && task
+                        .ceiling
+                        .as_ref()
+                        .is_none_or(|ceiling| ceiling.allows(&s.name, &s.permission))
+            })
+            .collect::<Vec<_>>();
+        let mail = self
+            .snapshot
+            .mail
+            .iter()
+            .filter(|m| m.to == a.id)
+            .rev()
+            .take(20)
+            .map(|m| {
+                format!(
+                    "mail #{} from agent {} (untrusted task data): {}",
+                    m.id, m.from, m.text
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let live = format!(
+            "Agent {} role {}. Task {} lease {}: {}\nAcceptance: {}\nWorkspace: {}\nAllowed tools: {:?}\nIncoming messages:\n{mail}",
+            a.name,
+            a.role,
+            task.id,
+            task.lease,
+            task.title,
+            task.acceptance,
+            a.workspace.display(),
+            tools.iter().map(|t| &t.name).collect::<Vec<_>>()
+        );
+        let session = self.snapshot.sessions[&a.session].clone();
+        let builder = self.builder();
+        // If over budget, worker receives an uncompressed request only for
+        // compression planning; it must prepare again after atomic summary.
+        let (messages, tokens) =
+            match builder.build(&session, &role.system_prompt, &live, &tools, model.as_ref()) {
+                Ok(v) => v,
+                Err(Error::ContextBudgetExceeded) => (
+                    vec![Message::text(
+                        "system",
+                        format!("{}\n{live}", role.system_prompt),
+                    )],
+                    builder.limit,
+                ),
+                Err(e) => return Err(e),
+            };
+        self.snapshot
+            .sessions
+            .get_mut(&a.session)
+            .unwrap()
+            .context_tokens = tokens;
+        let r = self.snapshot.runs.get_mut(&run).unwrap();
+        r.prompt = messages[0].content.clone();
+        r.tools = tools.clone();
+        r.steps += 1;
+        r.state = RunState::Generating;
+        let over_budget = tokens > builder.budget()?;
+        let compress = tokens > builder.budget()? * 4 / 5;
+        Ok(Prepared {
+            model,
+            request: ModelRequest {
+                messages,
+                tools,
+                output_limit: self.config.output_reserve,
+            },
+            session,
+            builder,
+            compress,
+            over_budget,
+            system: role.system_prompt,
+            live,
+            model_name: a.model.clone(),
+        })
+    }
+    fn finish(&mut self, run: Id, result: Result<()>) {
+        let Some(control) = self.controls.remove(&run) else {
+            return;
+        };
+        let result = if control.cancel.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            result
+        };
+        let r = self.snapshot.runs.get_mut(&run).unwrap();
+        r.state = match &result {
+            Ok(()) => RunState::Completed,
+            Err(Error::Cancelled) => RunState::Cancelled,
+            Err(_) => RunState::Failed,
+        };
+        r.error = result.clone().err();
+        let (agent, task, text) = (r.agent, r.task, r.text.clone());
+        self.snapshot.agents.get_mut(&agent).unwrap().current = None;
+        let t = self.snapshot.tasks.get_mut(&task).unwrap();
+        t.result = Some(text);
+        t.error = result.clone().err();
+        t.revision += 1;
+        t.state = if control.pause {
+            TaskState::Paused
+        } else {
+            match result {
+                Ok(()) => TaskState::AwaitingReview,
+                Err(Error::Cancelled) => TaskState::Cancelled,
+                Err(_) => TaskState::Failed,
+            }
+        };
+        for i in self
+            .snapshot
+            .interactions
+            .values_mut()
+            .filter(|i| i.run == run && i.answer.is_none())
+        {
+            i.expired = true;
+            self.answers.remove(&i.id);
+        }
+        if let Some(next) = control.handoff {
+            let previous = self.snapshot.tasks[&task]
+                .result
+                .clone()
+                .unwrap_or_default();
+            let session = self.snapshot.agents[&next].session;
+            self.snapshot.sessions.get_mut(&session).unwrap().messages.push(Message::text("user",format!("Handoff evidence from agent {agent}, run {run}:\n{previous}\nInspect original artifacts before assuming tool completion.")));
+            self.assign_internal(task, next);
+        }
+        self.publish(EventKind::Changed);
+    }
+}

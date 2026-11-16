@@ -1,0 +1,298 @@
+use super::Authorization;
+use crate::coordinator::Engine;
+use crate::*;
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+
+impl Engine {
+    pub(super) fn authorize(
+        &mut self,
+        run: Id,
+        spec: ToolSpec,
+        call: ToolCall,
+        approved: bool,
+    ) -> Result<Authorization> {
+        let r = self.snapshot.runs[&run].clone();
+        let a = self.snapshot.agents[&r.agent].clone();
+        let t = self.snapshot.tasks[&r.task].clone();
+        let role = &self.snapshot.roles[&a.role];
+        if self.controls[&run].cancel.is_cancelled() || t.lease != r.lease {
+            return Err(Error::Cancelled);
+        }
+        if !self.task_allows(t.id, &spec.name, &spec.permission)
+            || !role.allows(&spec.name, &spec.permission)
+            || t.authority
+                .as_ref()
+                .is_some_and(|v| !v.contains(&spec.name))
+            || t.ceiling
+                .as_ref()
+                .is_some_and(|c| !c.allows(&spec.name, &spec.permission))
+        {
+            return Err(Error::PermissionDenied(spec.name));
+        }
+        match spec.name.as_str() {
+            "component.load" | "component.retire" | "agent.create" | "agent.delegate"
+            | "agent.handoff"
+                if !approved =>
+            {
+                return self.interaction(
+                    run,
+                    InteractionKind::Approval {
+                        tool: spec.name,
+                        arguments: call.arguments,
+                    },
+                );
+            }
+            "agent.handoff" => {
+                let target = call.arguments["agent"]
+                    .as_u64()
+                    .ok_or_else(|| Error::InvalidArguments("agent".into()))?;
+                let target_agent = self
+                    .snapshot
+                    .agents
+                    .get(&target)
+                    .ok_or_else(|| Error::Unknown("agent".into()))?;
+                let target_role = &self.snapshot.roles[&target_agent.role];
+                if target_role
+                    .tools
+                    .iter()
+                    .any(|tool| !role.tools.contains(tool))
+                    || (target_role.write && !role.write)
+                    || (target_role.execute && !role.execute)
+                    || (target_role.manage && !role.manage)
+                {
+                    return Err(Error::PermissionDenied(
+                        "handoff exceeds sender authority".into(),
+                    ));
+                }
+                self.command_internal(Command::Handoff {
+                    task: t.id,
+                    agent: target,
+                    revision: t.revision,
+                })?;
+                return Ok(Authorization::Special(json!({"handoff_requested":target})));
+            }
+            "component.load" => {
+                let definition: LuaToolDefinition = serde_json::from_value(call.arguments)?;
+                self.command_internal(Command::LoadLua(definition))?;
+                return Ok(Authorization::Special(
+                    json!({"registered":true,"visible_from":"next model request if allowed by role"}),
+                ));
+            }
+            "component.retire" => {
+                self.command_internal(Command::UnloadTool {
+                    name: call.arguments["name"].as_str().unwrap_or("").into(),
+                })?;
+                return Ok(Authorization::Special(json!({"retired":true})));
+            }
+            "component.list" => {
+                return Ok(Authorization::Special(
+                    json!({"components":self.tools.snapshot()}),
+                ));
+            }
+            "agent.create" => {
+                let name = call.arguments["role"].as_str().unwrap_or("");
+                let target = self
+                    .snapshot
+                    .roles
+                    .get(name)
+                    .ok_or_else(|| Error::Unknown("role".into()))?;
+                if target.tools.iter().any(|tool| !role.tools.contains(tool))
+                    || (target.write && !role.write)
+                    || (target.execute && !role.execute)
+                    || (target.manage && !role.manage)
+                {
+                    return Err(Error::PermissionDenied(
+                        "agent role exceeds creator authority".into(),
+                    ));
+                }
+                let id = self.command_internal(Command::CreateAgent {
+                    name: call.arguments["name"].as_str().unwrap_or("").into(),
+                    role: name.into(),
+                    model: call.arguments["model"].as_str().unwrap_or("").into(),
+                    workspace: std::path::PathBuf::from(
+                        call.arguments["workspace"].as_str().unwrap_or(""),
+                    ),
+                })?;
+                return Ok(Authorization::Special(json!({"agent":id})));
+            }
+            "history.read" => return self.history(&a, &t, call.arguments),
+            "agent.send" => {
+                let to = call.arguments["to"]
+                    .as_u64()
+                    .ok_or_else(|| Error::InvalidArguments("to".into()))?;
+                let id = self.command_internal(Command::Send {
+                    from: a.id,
+                    to,
+                    task: Some(t.id),
+                    reply_to: None,
+                    text: call.arguments["text"].as_str().unwrap_or("").into(),
+                })?;
+                return Ok(Authorization::Special(json!({"message":id})));
+            }
+            "agent.delegate" => {
+                let agent = call.arguments["agent"]
+                    .as_u64()
+                    .ok_or_else(|| Error::InvalidArguments("agent".into()))?;
+                if !self.snapshot.agents.contains_key(&agent) {
+                    return Err(Error::Unknown("delegate target".into()));
+                }
+                let id = self.command_internal(Command::CreateTask {
+                    title: call.arguments["title"].as_str().unwrap_or("").into(),
+                    acceptance: call.arguments["acceptance"].as_str().unwrap_or("").into(),
+                    parent: Some(t.id),
+                    dependencies: vec![],
+                })?;
+                if let Err(error) = self.command_internal(Command::Assign {
+                    task: id,
+                    agent,
+                    revision: 0,
+                }) {
+                    let task = self.snapshot.tasks.get_mut(&id).unwrap();
+                    task.state = TaskState::Failed;
+                    task.error = Some(error.clone());
+                    task.revision += 1;
+                    self.publish(EventKind::Changed);
+                    return Err(error);
+                }
+                return Ok(Authorization::Special(json!({"task":id})));
+            }
+            "agent.ask" => {
+                return self.interaction(
+                    run,
+                    InteractionKind::Question {
+                        question: call.arguments["question"].as_str().unwrap_or("").into(),
+                        options: vec![],
+                    },
+                );
+            }
+            _ => {}
+        }
+        if !self.tools.available(&spec) {
+            return Err(Error::ToolUnavailable(spec.name));
+        }
+        let confirm = spec.permission == Permission::Execute
+            || spec.permission == Permission::Manage
+            || (spec.permission == Permission::Write && role.confirm_write);
+        if !self
+            .snapshot
+            .tools
+            .iter()
+            .any(|t| t.run == run && t.id == call.id)
+        {
+            self.snapshot.tools.push(ToolExecution {
+                id: call.id.clone(),
+                run,
+                agent: a.id,
+                name: call.name,
+                arguments: call.arguments.clone(),
+                state: "running".into(),
+                output: None,
+                error: None,
+                progress: String::new(),
+                started_ms: crate::now_ms(),
+                finished_ms: None,
+            });
+        }
+        self.snapshot.runs.get_mut(&run).unwrap().state = RunState::ExecutingTools;
+        if !approved && confirm {
+            if let Some(execution) = self
+                .snapshot
+                .tools
+                .iter_mut()
+                .find(|t| t.run == run && t.id == call.id)
+            {
+                execution.state = "awaiting_approval".into();
+            }
+            return self.interaction(
+                run,
+                InteractionKind::Approval {
+                    tool: spec.name,
+                    arguments: call.arguments,
+                },
+            );
+        }
+        self.snapshot.tasks.get_mut(&t.id).unwrap().state = TaskState::Running;
+        if let Some(execution) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .find(|t| t.run == run && t.id == call.id)
+        {
+            execution.state = "running".into();
+        }
+        self.publish(EventKind::Changed);
+        Ok(Authorization::Allowed)
+    }
+    fn history(&self, agent: &Agent, task: &Task, args: Value) -> Result<Authorization> {
+        let run = args["run"].as_u64().unwrap_or(0);
+        let source = self
+            .snapshot
+            .runs
+            .get(&run)
+            .ok_or_else(|| Error::Unknown("history run".into()))?;
+        if source.agent != agent.id && source.task != task.id {
+            return Err(Error::PermissionDenied(
+                "history belongs to another task".into(),
+            ));
+        }
+        let text = if let Some(id) = args["call"].as_str() {
+            let execution = self
+                .snapshot
+                .tools
+                .iter()
+                .find(|e| e.run == run && e.id == id)
+                .ok_or_else(|| Error::Unknown("artifact".into()))?;
+            serde_json::to_string(execution)?
+        } else {
+            serde_json::to_string(
+                &self.snapshot.sessions[&self.snapshot.agents[&source.agent].session].messages,
+            )?
+        };
+        let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+        let limit = args["limit"].as_u64().unwrap_or(4096).min(8192) as usize;
+        Ok(Authorization::Special(
+            json!({"text":text.chars().skip(offset).take(limit).collect::<String>(),"offset":offset,"total_chars":text.chars().count()}),
+        ))
+    }
+    fn interaction(&mut self, run: Id, kind: InteractionKind) -> Result<Authorization> {
+        let r = self.snapshot.runs[&run].clone();
+        let id = self.id();
+        let (tx, rx) = oneshot::channel();
+        let question = matches!(kind, InteractionKind::Question { .. });
+        self.snapshot.interactions.insert(
+            id,
+            Interaction {
+                id,
+                agent: r.agent,
+                task: r.task,
+                run,
+                lease: r.lease,
+                kind,
+                answer: None,
+                expired: false,
+            },
+        );
+        self.answers.insert(id, tx);
+        self.snapshot.tasks.get_mut(&r.task).unwrap().state = TaskState::AwaitingInput;
+        self.snapshot.runs.get_mut(&run).unwrap().state = RunState::AwaitingInput;
+        self.publish(EventKind::Changed);
+        Ok(if question {
+            Authorization::Question(rx)
+        } else {
+            Authorization::Wait(rx)
+        })
+    }
+}
+pub(super) fn special_specs() -> Vec<ToolSpec> {
+    [("component.list",Permission::Read,json!({"type":"object","additionalProperties":false})),
+    ("component.load",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"},"input":{"type":"object"},"output":{"type":"object"},"source":{"type":"string","maxLength":131072}},"required":["name","description","input","output","source"],"additionalProperties":false})),
+    ("component.retire",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false})),
+    ("agent.create",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"},"role":{"type":"string"},"model":{"type":"string"},"workspace":{"type":"string"}},"required":["name","role","model","workspace"],"additionalProperties":false})),
+    ("history.read",Permission::Read,json!({"type":"object","properties":{"run":{"type":"integer"},"call":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":8192}},"required":["run"],"additionalProperties":false})),
+    ("agent.handoff",Permission::Manage,json!({"type":"object","properties":{"agent":{"type":"integer"}},"required":["agent"],"additionalProperties":false})),
+    ("agent.send",Permission::Read,json!({"type":"object","properties":{"to":{"type":"integer"},"text":{"type":"string"}},"required":["to","text"],"additionalProperties":false})),
+    ("agent.delegate",Permission::Manage,json!({"type":"object","properties":{"agent":{"type":"integer"},"title":{"type":"string"},"acceptance":{"type":"string"}},"required":["agent","title","acceptance"],"additionalProperties":false})),
+    ("agent.ask",Permission::Read,json!({"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}))]
+    .into_iter().map(|(name,permission,input)|ToolSpec{name:name.into(),description:name.into(),input,output:json!({"type":"object"}),generation:0,permission,parallel:true}).collect()
+}

@@ -1,0 +1,440 @@
+use crate::coordinator::{Engine, Input};
+use crate::*;
+use tokio_util::sync::CancellationToken;
+
+impl Engine {
+    pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
+        match command {
+            Command::RebuildContext { agent } => {
+                let a = self
+                    .snapshot
+                    .agents
+                    .get(&agent)
+                    .ok_or_else(|| Error::Unknown("agent".into()))?;
+                if a.current.is_some() {
+                    return Err(Error::InvalidTransition(
+                        "rebuild context at an idle boundary".into(),
+                    ));
+                }
+                let s = self.snapshot.sessions.get_mut(&a.session).unwrap();
+                for summary in &mut s.summaries {
+                    summary.active = false;
+                }
+                s.context_revision += 1;
+                self.publish(EventKind::Changed);
+                Ok(agent)
+            }
+            Command::CancelCurrent { agent } => {
+                let task = self
+                    .snapshot
+                    .agents
+                    .get(&agent)
+                    .and_then(|a| a.current)
+                    .ok_or_else(|| Error::InvalidTransition("agent has no active run".into()))?;
+                self.cancel(task, false)?;
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::CreateWorkspace { .. } => Err(Error::InvalidTransition(
+                "workspace operation must go through Client".into(),
+            )),
+            Command::CreateAgent {
+                name,
+                role,
+                model,
+                workspace,
+            } => {
+                if !self.snapshot.roles.contains_key(&role)
+                    || !self.models.contains_key(&model)
+                    || name.trim().is_empty()
+                    || name.chars().any(char::is_control)
+                {
+                    return Err(Error::Configuration(
+                        "unknown role/model or invalid agent name".into(),
+                    ));
+                }
+                let workspace = workspace_root(&workspace)?;
+                let session = self.id();
+                let id = self.id();
+                self.snapshot.sessions.insert(
+                    session,
+                    Session {
+                        id: session,
+                        messages: vec![],
+                        summaries: vec![],
+                        context_tokens: 0,
+                        context_revision: 0,
+                    },
+                );
+                self.snapshot.agents.insert(
+                    id,
+                    Agent {
+                        id,
+                        name,
+                        role,
+                        model,
+                        workspace,
+                        session,
+                        current: None,
+                        queue: vec![],
+                        revision: 0,
+                        enabled: true,
+                    },
+                );
+                self.publish(EventKind::Changed);
+                Ok(id)
+            }
+            Command::CreateTask {
+                title,
+                acceptance,
+                parent,
+                dependencies,
+            } => {
+                if title.trim().is_empty()
+                    || parent.is_some_and(|p| !self.snapshot.tasks.contains_key(&p))
+                    || dependencies
+                        .iter()
+                        .any(|id| !self.snapshot.tasks.contains_key(id))
+                {
+                    return Err(Error::Configuration(
+                        "invalid task title/parent/dependency".into(),
+                    ));
+                }
+                let parent_role =
+                    parent.and_then(|p| self.snapshot.tasks[&p].assigned.map(|a| (p, a)));
+                let authority = parent_role.map(|(p, a)| {
+                    let role = &self.snapshot.roles[&self.snapshot.agents[&a].role];
+                    let inherited = self.snapshot.tasks[&p].authority.as_ref();
+                    role.tools
+                        .iter()
+                        .filter(|name| inherited.is_none_or(|v| v.contains(name)))
+                        .cloned()
+                        .collect()
+                });
+                let ceiling = parent_role.map(|(p, a)| {
+                    let mut role = self.snapshot.roles[&self.snapshot.agents[&a].role].clone();
+                    if let Some(parent) = &self.snapshot.tasks[&p].ceiling {
+                        role.write &= parent.write;
+                        role.execute &= parent.execute;
+                        role.manage &= parent.manage;
+                    }
+                    role
+                });
+                let id = self.id();
+                self.snapshot.tasks.insert(
+                    id,
+                    Task {
+                        id,
+                        title,
+                        acceptance,
+                        parent,
+                        dependencies,
+                        assigned: None,
+                        state: TaskState::Unassigned,
+                        revision: 0,
+                        lease: 0,
+                        attempts: vec![],
+                        result: None,
+                        error: None,
+                        authority,
+                        ceiling,
+                    },
+                );
+                self.publish(EventKind::Changed);
+                Ok(id)
+            }
+            Command::Assign {
+                task,
+                agent,
+                revision,
+            } => {
+                let task_state = &self.check_revision(task, revision)?.state;
+                if !matches!(
+                    task_state,
+                    TaskState::Unassigned | TaskState::Blocked | TaskState::Paused
+                ) {
+                    return Err(Error::InvalidTransition(
+                        "task is already owned; use handoff".into(),
+                    ));
+                }
+                self.check_agent(agent, task)?;
+                self.assign(task, agent);
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::Pause { task, revision } => {
+                let t = self.check_revision(task, revision)?;
+                if matches!(t.state, TaskState::Running | TaskState::AwaitingInput) {
+                    let run = *t.attempts.last().unwrap();
+                    if let Some(control) = self.controls.get_mut(&run) {
+                        control.pause = true;
+                        control.cancel.cancel();
+                    }
+                    self.snapshot.tasks.get_mut(&task).unwrap().state = TaskState::Pausing;
+                } else if matches!(t.state, TaskState::Queued | TaskState::Blocked) {
+                    self.snapshot.tasks.get_mut(&task).unwrap().state = TaskState::Paused;
+                } else {
+                    return Err(Error::InvalidTransition("cannot pause".into()));
+                }
+                self.snapshot.tasks.get_mut(&task).unwrap().revision += 1;
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::Resume { task, revision } => {
+                let t = self.check_revision(task, revision)?;
+                if t.state != TaskState::Paused {
+                    return Err(Error::InvalidTransition("task not paused".into()));
+                }
+                let agent = t
+                    .assigned
+                    .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
+                self.check_agent(agent, task)?;
+                self.assign(task, agent);
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::Cancel {
+                task,
+                revision,
+                cascade,
+            } => {
+                self.check_revision(task, revision)?;
+                self.cancel(task, cascade)?;
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::Handoff {
+                task,
+                agent,
+                revision,
+            } => {
+                let t = self.check_revision(task, revision)?;
+                if t.state.terminal() || t.state == TaskState::AwaitingReview {
+                    return Err(Error::InvalidTransition(
+                        "cannot handoff terminal task".into(),
+                    ));
+                }
+                self.check_agent(agent, task)?;
+                if let Some(run) = self.snapshot.tasks[&task]
+                    .attempts
+                    .last()
+                    .copied()
+                    .filter(|r| self.controls.contains_key(r))
+                {
+                    let control = self.controls.get_mut(&run).unwrap();
+                    control.handoff = Some(agent);
+                    control.cancel.cancel();
+                    let t = self.snapshot.tasks.get_mut(&task).unwrap();
+                    t.state = TaskState::Cancelling;
+                    t.revision += 1;
+                } else {
+                    self.assign(task, agent);
+                }
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::Accept { task, revision } => {
+                if self.check_revision(task, revision)?.state != TaskState::AwaitingReview {
+                    return Err(Error::InvalidTransition("task not awaiting review".into()));
+                }
+                let t = self.snapshot.tasks.get_mut(&task).unwrap();
+                t.state = TaskState::Completed;
+                t.revision += 1;
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::Rework {
+                task,
+                revision,
+                instruction,
+            } => {
+                let t = self.check_revision(task, revision)?;
+                if !matches!(
+                    t.state,
+                    TaskState::AwaitingReview | TaskState::Failed | TaskState::Interrupted
+                ) {
+                    return Err(Error::InvalidTransition("cannot rework".into()));
+                }
+                let agent = t
+                    .assigned
+                    .ok_or_else(|| Error::InvalidTransition("unassigned".into()))?;
+                self.check_agent(agent, task)?;
+                self.snapshot
+                    .tasks
+                    .get_mut(&task)
+                    .unwrap()
+                    .title
+                    .push_str(&format!("\nRework: {instruction}"));
+                self.assign(task, agent);
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
+            Command::Answer {
+                interaction,
+                answer,
+            } => self.answer(interaction, answer),
+            Command::Send {
+                from,
+                to,
+                task,
+                reply_to,
+                text,
+            } => {
+                if !self.snapshot.agents.contains_key(&from)
+                    || !self.snapshot.agents.contains_key(&to)
+                    || text.trim().is_empty()
+                {
+                    return Err(Error::InvalidArguments(
+                        "invalid mailbox target/message".into(),
+                    ));
+                }
+                if reply_to.is_some_and(|id| {
+                    !self
+                        .snapshot
+                        .mail
+                        .iter()
+                        .any(|m| m.id == id && m.from == to && m.to == from)
+                }) {
+                    return Err(Error::InvalidArguments("invalid reply association".into()));
+                }
+                let id = self.id();
+                self.snapshot.mail.push(Mail {
+                    id,
+                    from,
+                    to,
+                    task,
+                    reply_to,
+                    text,
+                });
+                self.publish(EventKind::Changed);
+                Ok(id)
+            }
+            Command::SetAgentEnabled { agent, enabled } => {
+                let a = self
+                    .snapshot
+                    .agents
+                    .get_mut(&agent)
+                    .ok_or_else(|| Error::Unknown("agent".into()))?;
+                a.enabled = enabled;
+                a.revision += 1;
+                if !enabled {
+                    let tasks = self
+                        .snapshot
+                        .tasks
+                        .values()
+                        .filter(|t| {
+                            t.assigned == Some(agent)
+                                && !t.state.terminal()
+                                && t.state != TaskState::AwaitingReview
+                        })
+                        .map(|t| t.id)
+                        .collect::<Vec<_>>();
+                    for task in tasks {
+                        self.cancel(task, true)?;
+                    }
+                }
+                self.publish(EventKind::Changed);
+                Ok(agent)
+            }
+            Command::UpdateRole(role) => {
+                role.validate()?;
+                if role.system_prompt.trim().is_empty() {
+                    return Err(Error::Configuration(
+                        "resolve prompt file before role update".into(),
+                    ));
+                }
+                self.snapshot.roles.insert(role.name.clone(), role);
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
+            Command::ChangeModel { agent, model } => {
+                if !self.models.contains_key(&model) {
+                    return Err(Error::Unknown(model));
+                }
+                let a = self
+                    .snapshot
+                    .agents
+                    .get_mut(&agent)
+                    .ok_or_else(|| Error::Unknown("agent".into()))?;
+                a.model = model;
+                a.revision += 1;
+                self.publish(EventKind::Changed);
+                Ok(agent)
+            }
+            Command::Compress { agent } => {
+                let a = self
+                    .snapshot
+                    .agents
+                    .get(&agent)
+                    .ok_or_else(|| Error::Unknown("agent".into()))?;
+                if a.current.is_some() {
+                    return Err(Error::InvalidTransition(
+                        "compress at a model boundary".into(),
+                    ));
+                }
+                let session = a.session;
+                let source = self.snapshot.sessions[&session].clone();
+                let model = self.models[&a.model].clone();
+                let builder = self.builder();
+                let tx = self.client.tx.clone();
+                tokio::task::spawn_local(async move {
+                    let result = builder
+                        .compress(&source, model, CancellationToken::new())
+                        .await;
+                    let _ = tx
+                        .send(Input::Worker(crate::runner::WorkerEvent::Summary {
+                            session,
+                            revision: source.context_revision,
+                            result,
+                        }))
+                        .await;
+                });
+                Ok(agent)
+            }
+            Command::LoadLua(definition) => {
+                let registration =
+                    self.lua
+                        .register(&self.tools, definition.spec(), definition.source.clone())?;
+                self.registrations
+                    .insert(definition.name.clone(), registration);
+                self.snapshot.lua_tools.push(definition);
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
+            Command::UnloadTool { name } => {
+                self.registrations
+                    .remove(&name)
+                    .ok_or_else(|| Error::Unknown(name.clone()))?;
+                self.snapshot.lua_tools.retain(|d| d.name != name);
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
+        }
+    }
+    fn answer(&mut self, id: Id, answer: String) -> Result<Id> {
+        let i = self
+            .snapshot
+            .interactions
+            .get(&id)
+            .ok_or_else(|| Error::Unknown("interaction".into()))?;
+        if i.expired || i.answer.is_some() || self.snapshot.tasks[&i.task].lease != i.lease {
+            return Err(Error::InvalidTransition("interaction expired".into()));
+        }
+        if matches!(i.kind, InteractionKind::Approval { .. })
+            && answer != "allow"
+            && answer != "deny"
+        {
+            return Err(Error::InvalidArguments("answer allow or deny".into()));
+        }
+        let sender = self
+            .answers
+            .remove(&id)
+            .ok_or_else(|| Error::InvalidTransition("interaction no longer waiting".into()))?;
+        sender
+            .send(answer.clone())
+            .map_err(|_| Error::InvalidTransition("interaction cancelled".into()))?;
+        self.snapshot.interactions.get_mut(&id).unwrap().answer = Some(answer);
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
+}

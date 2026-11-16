@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "roles": [
+    {
+      "name": "implementer",
+      "system_prompt_file": "prompts/implementer.md",
+      "tools": ["fs.read", "fs.list", "fs.search", "fs.patch", "process.exec", "agent.send", "agent.delegate", "agent.create", "agent.handoff", "agent.ask", "history.read", "component.list", "component.load", "component.retire", "lua.greet"],
+      "write": true,
+      "execute": true,
+      "manage": true,
+      "confirm_write": true
+    },
+    {
+      "name": "reviewer",
+      "system_prompt_file": "prompts/reviewer.md",
+      "tools": ["fs.read", "fs.list", "fs.search", "agent.send", "agent.ask", "history.read", "component.list"],
+      "write": false,
+      "execute": false,
+      "manage": false,
+      "confirm_write": true
+    }
+  ],
+  "models": [],
+  "max_agents": 4,
+  "max_per_model": 2,
+  "context_limit": 32768,
+  "output_reserve": 4096,
+  "max_steps": 32,
+  "lua_tools": []
+}

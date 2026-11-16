@@ -60,9 +60,16 @@ impl Tools {
         mut spec: ToolSpec,
         implementation: impl Tool + 'static,
     ) -> Result<Registration> {
+        if spec.name.starts_with("agent.")
+            || spec.name.starts_with("component.")
+            || spec.name == "history.read"
+        {
+            return Err(Error::Configuration("reserved host tool namespace".into()));
+        }
         crate::schema::check_schema(&spec.input)?;
         crate::schema::check_schema(&spec.output)?;
         if spec.name.is_empty()
+            || spec.name.len() > 31
             || !spec
                 .name
                 .chars()
@@ -160,7 +167,14 @@ impl Tools {
             return Err(Error::ToolUnavailable(spec.name.clone()));
         }
         check().await?;
-        let output = implementation.execute(context, args).await?;
+        let output =
+            tokio::task::spawn_local(async move { implementation.execute(context, args).await })
+                .await
+                .map_err(|e| {
+                    Error::PartialEffects(format!(
+                        "tool panicked after possible effects: {e}; inspect before retrying"
+                    ))
+                })??;
         crate::schema::validate(&spec.output, &output)
             .map_err(|e| Error::InvalidOutput(e.to_string()))?;
         Ok(output)
@@ -230,6 +244,11 @@ impl Tool for Builtin {
             )?;
             match name {
                 "fs.read" => {
+                    if tokio::fs::metadata(&path).await?.len() > 1_048_576 {
+                        return Err(Error::Io(
+                            "file exceeds 1MiB; use a bounded file adapter".into(),
+                        ));
+                    }
                     let bytes = tokio::fs::read(&path).await?;
                     if bytes.len() > 1_048_576 {
                         return Err(Error::Io(
@@ -267,7 +286,7 @@ impl Tool for Builtin {
                     if ctx.cancel.is_cancelled() {
                         return Err(Error::Cancelled);
                     }
-                    tokio::fs::write(path, args["replacement"].as_str().unwrap_or("")).await?;
+                    tokio::fs::write(&path, args["replacement"].as_str().unwrap_or("")).await.map_err(|e|Error::PartialEffects(format!("write to {} failed after it may have started: {e}; re-read before retrying",path.display())))?;
                     Ok(json!({"written":true}))
                 }
                 "fs.search" => search(&ctx, path, args["query"].as_str().unwrap_or("")).await,
@@ -344,34 +363,71 @@ async fn execute_process(ctx: ToolContext, args: Value) -> Result<Value> {
     let pid = child.id();
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let read = |mut stream: Box<dyn tokio::io::AsyncRead + Unpin>| async move {
-        let mut result = Vec::new();
-        let mut chunk = [0; 4096];
-        let mut truncated = false;
-        loop {
-            let n = stream.read(&mut chunk).await?;
-            if n == 0 {
-                break;
+    let progress = ctx.progress.clone();
+    let read = move |mut stream: Box<dyn tokio::io::AsyncRead + Unpin>| {
+        let progress = progress.clone();
+        async move {
+            let mut result = Vec::new();
+            let mut chunk = [0; 4096];
+            let mut truncated = false;
+            loop {
+                let n = stream.read(&mut chunk).await?;
+                if n == 0 {
+                    break;
+                }
+                let _ = progress.try_send(String::from_utf8_lossy(&chunk[..n]).into_owned());
+                let remain = 262144usize.saturating_sub(result.len());
+                result.extend_from_slice(&chunk[..n.min(remain)]);
+                truncated |= n > remain;
             }
-            let remain = 262144usize.saturating_sub(result.len());
-            result.extend_from_slice(&chunk[..n.min(remain)]);
-            truncated |= n > remain;
+            Ok::<_, std::io::Error>((String::from_utf8_lossy(&result).into_owned(), truncated))
         }
-        Ok::<_, std::io::Error>((String::from_utf8_lossy(&result).into_owned(), truncated))
     };
     let out = tokio::task::spawn_local(read(Box::new(stdout)));
     let err = tokio::task::spawn_local(read(Box::new(stderr)));
-    let status = tokio::select! {_ = ctx.cancel.cancelled()=>{
-        #[cfg(unix)] if let Some(pid)=pid {let _=nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid as i32),nix::sys::signal::Signal::SIGKILL);}
-        #[cfg(windows)] if let Some(pid)=pid {let _=tokio::process::Command::new("taskkill").args(["/PID",&pid.to_string(),"/T","/F"]).output().await;}
+    let status = tokio::select! {biased; _ = ctx.cancel.cancelled()=>{
+        terminate_group(pid).await;
         let _=child.kill().await;child.wait().await?;None
     },status=child.wait()=>Some(status?)};
-    let (stdout, truncated_out) = out.await.map_err(|e| Error::Io(e.to_string()))??;
-    let (stderr, truncated_err) = err.await.map_err(|e| Error::Io(e.to_string()))??;
+    let mut capture = Box::pin(async move {
+        Ok::<_, Error>((
+            out.await.map_err(|e| Error::Io(e.to_string()))??,
+            err.await.map_err(|e| Error::Io(e.to_string()))??,
+        ))
+    });
+    let ((stdout, truncated_out), (stderr, truncated_err)) = tokio::select! {
+        biased;
+        _ = ctx.cancel.cancelled()=>{terminate_group(pid).await;let _=capture.await;return Err(Error::Cancelled);},
+        result=&mut capture=>result?,
+    };
     if status.is_none() {
         return Err(Error::Cancelled);
+    }
+    if !status.as_ref().unwrap().success() {
+        return Err(Error::CommandFailed {
+            code: status.as_ref().unwrap().code(),
+            stdout,
+            stderr,
+            truncated: truncated_out || truncated_err,
+        });
     }
     Ok(
         json!({"exit_code":status.unwrap().code(),"stdout":stdout,"stderr":stderr,"truncated":truncated_out||truncated_err}),
     )
+}
+async fn terminate_group(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid as i32),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    #[cfg(windows)]
+    if let Some(pid) = pid {
+        let _ = tokio::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .output()
+            .await;
+    }
 }

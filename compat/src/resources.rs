@@ -85,12 +85,12 @@ impl StreamHandle {
     }
     pub async fn next(&self) -> Result<Option<Value>> {
         let mut rx = self.rx.lock().await;
-        tokio::select! {_ = self.cancel.cancelled()=>Ok(None),value=rx.recv()=>value.transpose()}
+        tokio::select! {biased; _ = self.cancel.cancelled()=>Ok(None),value=rx.recv()=>value.transpose()}
     }
 }
 impl StreamSender {
     pub async fn send(&self, value: Result<Value>) -> Result<()> {
-        tokio::select! {_ = self.cancel.cancelled()=>Err(Error::Closed),result=self.tx.send(value)=>result.map_err(|_|Error::Closed)}
+        tokio::select! {biased; _ = self.cancel.cancelled()=>Err(Error::Closed),result=self.tx.send(value)=>result.map_err(|_|Error::Closed)}
     }
 }
 #[cfg(test)]

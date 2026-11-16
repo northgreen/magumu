@@ -10,18 +10,34 @@ use std::{
 pub struct Journal {
     path: Option<PathBuf>,
     file: Option<File>,
+    _lock: Option<File>,
 }
 impl Journal {
     pub fn memory() -> Self {
         Self {
             path: None,
             file: None,
+            _lock: None,
         }
     }
     pub fn open(path: &Path) -> Result<(Self, Snapshot)> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let mut options = OpenOptions::new();
+        options.create(true).append(true).read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let lock = options.open(path.with_extension("lock"))?;
+        lock.try_lock().map_err(|e| {
+            crate::Error::Io(format!(
+                "journal is already in use or cannot be locked: {e}"
+            ))
+        })?;
+        let file = options.open(path)?;
         let mut snapshot = Snapshot::default();
         if path.exists() {
             let bytes = std::fs::read(path)?;
@@ -44,6 +60,10 @@ impl Journal {
             }
         }
         for task in snapshot.tasks.values_mut() {
+            if matches!(task.state, TaskState::Queued | TaskState::Blocked) {
+                task.state = TaskState::Paused;
+                task.revision += 1;
+            }
             if matches!(
                 task.state,
                 TaskState::Running
@@ -76,14 +96,15 @@ impl Journal {
             }
         }
         for tool in &mut snapshot.tools {
-            if tool.state == "running" {
+            if tool.state == "running" || tool.state == "awaiting_approval" {
                 tool.state = "interrupted".into();
+                tool.finished_ms = Some(crate::now_ms());
             }
         }
-        let file = OpenOptions::new().create(true).append(true).open(path)?;
         let mut journal = Self {
             path: Some(path.into()),
             file: Some(file),
+            _lock: Some(lock),
         };
         journal.append(&snapshot)?;
         Ok((journal, snapshot))
@@ -94,9 +115,86 @@ impl Journal {
             file.write_all(b"\n")?;
             file.sync_data()?;
         }
+        if self.file.as_ref().is_some_and(|f| {
+            f.metadata()
+                .map(|m| m.len() > 32 * 1024 * 1024)
+                .unwrap_or(false)
+        }) {
+            self.checkpoint(snapshot)?;
+        }
+        Ok(())
+    }
+    fn checkpoint(&mut self, snapshot: &Snapshot) -> Result<()> {
+        let path = self.path.as_ref().expect("file journal");
+        let temporary = path.with_extension("checkpoint.tmp");
+        let mut options = OpenOptions::new();
+        options.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        serde_json::to_writer(&mut file, snapshot)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        drop(file);
+        self.file.take();
+        std::fs::rename(&temporary, path)?;
+        self.file = Some(OpenOptions::new().read(true).append(true).open(path)?);
         Ok(())
     }
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn checkpoint_retains_original_business_history_and_recovery_pauses_queues() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
+        snapshot.sessions.insert(
+            1,
+            crate::Session {
+                id: 1,
+                messages: vec![crate::Message::text("user", "never lose this constraint")],
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+            },
+        );
+        snapshot.tasks.insert(
+            2,
+            crate::Task {
+                id: 2,
+                title: "queued".into(),
+                acceptance: "".into(),
+                assigned: None,
+                parent: None,
+                dependencies: vec![],
+                state: crate::TaskState::Queued,
+                revision: 0,
+                lease: 0,
+                attempts: vec![],
+                result: None,
+                error: None,
+                authority: None,
+                ceiling: None,
+            },
+        );
+        journal.append(&snapshot).unwrap();
+        journal.checkpoint(&snapshot).unwrap();
+        drop(journal);
+        let (_, restored) = Journal::open(&path).unwrap();
+        assert_eq!(
+            restored.sessions[&1].messages[0].content,
+            "never lose this constraint"
+        );
+        assert_eq!(restored.tasks[&2].state, crate::TaskState::Paused);
+        assert!(!path.with_extension("checkpoint.tmp").exists());
     }
 }

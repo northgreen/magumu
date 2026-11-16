@@ -83,6 +83,37 @@ impl Editor {
         }
         self.cursor = self.text.len();
     }
+    pub fn vertical(&mut self, down: bool) {
+        let start = self.text[..self.cursor]
+            .rfind('\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let column = self.text[start..self.cursor].graphemes(true).count();
+        let target = if down {
+            let Some(end) = self.text[self.cursor..]
+                .find('\n')
+                .map(|i| self.cursor + i + 1)
+            else {
+                return;
+            };
+            end
+        } else {
+            if start == 0 {
+                return;
+            }
+            self.text[..start - 1]
+                .rfind('\n')
+                .map(|i| i + 1)
+                .unwrap_or(0)
+        };
+        self.cursor = target;
+        for _ in 0..column {
+            if self.text[self.cursor..].starts_with('\n') || self.cursor == self.text.len() {
+                break;
+            }
+            self.right();
+        }
+    }
     pub fn position(&self, width: usize) -> (usize, usize) {
         let mut row = 0;
         let mut col = 0;
