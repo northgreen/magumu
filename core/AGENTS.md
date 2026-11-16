@@ -1,6 +1,6 @@
 # Rust composition kernel
 
-`core/` is a standalone Rust 2024 crate (`core` package, `composition_core` library), using Tokio for trusted in-process components
+`core/` is a Rust 2024 workspace member (`core` package, `composition_core` library), using Tokio for trusted in-process components. Shared dependency versions, lockfile and build output live at the workspace root
 
 ## Semantic contract
 
@@ -41,17 +41,17 @@ Source: [A Programming Paradigm for Spatiotemporal Composability, v1 (2026)](htt
 - `runtime/state.rs`: target resolution, dependency graph, access checks and pure inspection
 - `runtime/driver.rs`, `runtime/commands.rs`: transition scheduling, command handling and completion events
 - `tests/`: deterministic concurrency scenarios and bounded property-based reference model
-- `examples/composition.rs`: executable listener removal/provider replacement demonstration
+- `../example/src/main.rs`: executable listener removal/provider replacement demonstration (separate workspace member)
 
 ## Verification
 
 Run from the repository root:
 
 ```sh
-cargo fmt --manifest-path core/Cargo.toml --check
-cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path core/Cargo.toml
-cargo run --manifest-path core/Cargo.toml --example composition
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p example
 ```
 
 Use Notify/channels/Barrier to establish test order. Timeouts bound observation only; never infer cleanup from elapsed time. Keep early tests in memory without external services. Test model equivalence only under finite, acyclic, failure-free, total-provision assumptions

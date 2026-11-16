@@ -7,10 +7,10 @@ Components declare dependencies and services, acquire resources through a Contex
 ## Run the demonstration
 
 ```sh
-cargo run --manifest-path core/Cargo.toml --example composition
+cargo run -p example
 ```
 
-The example registers two real event callbacks, removes A while B keeps running at the same activation epoch, replaces the provider (B reactivates), and shuts down with zero listeners
+The separate [`example` workspace member](../example/README.md) registers two real event callbacks, removes A while B keeps running at the same activation epoch, replaces the provider (B reactivates), and shuts down with zero listeners
 
 ```text
 after removing A: 1 real listener remains, B epoch=1
@@ -110,8 +110,8 @@ This is not a sandbox or native-code hot loader. The runtime does not roll back 
 ## Tests
 
 ```sh
-cargo test --manifest-path core/Cargo.toml
-cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 The tests use memory services and controlled asynchronous notifications. A bounded property-based DAG model compares insertion/retirement schedules and actual live resource counts, without treating test coverage as a formal proof

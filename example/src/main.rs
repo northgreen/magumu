@@ -1,4 +1,4 @@
-//! Run with: cargo run --manifest-path core/Cargo.toml --example composition
+//! Run from the workspace root with: cargo run -p example
 use composition_core::*;
 use std::{
     collections::BTreeMap,
@@ -127,6 +127,7 @@ async fn main() -> Result<()> {
     runtime.settle().await?;
     let ctx = saved.lock().unwrap().clone().unwrap();
     assert_eq!(ctx.call(EVENTS, Fire).await?, 1);
+    assert_eq!(runtime.status().await?.get(b_id).unwrap().epoch, 2);
     println!(
         "after provider replacement: B epoch={}",
         runtime.status().await?.get(b_id).unwrap().epoch

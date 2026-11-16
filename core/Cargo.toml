@@ -1,13 +1,13 @@
 [package]
 name = "core"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio.workspace = true
 
 [lib]
 name = "composition_core"
 
 [dev-dependencies]
-proptest = "1"
+proptest.workspace = true
