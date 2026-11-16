@@ -7,53 +7,94 @@ use composition_compat::{
 use mlua::{Function, Lua, UserData, UserDataMethods};
 use std::rc::Rc;
 
+/// Cooperative instruction/wall-clock limits for trusted guest execution.
+/// JIT compilation is disabled for bounded guests so count hooks are observed.
+pub struct BoundedLuaJit {
+    pub instruction_limit: u64,
+    pub timeout: std::time::Duration,
+}
+impl Backend for BoundedLuaJit {
+    fn load(&self, executor: &LocalExecutor, definition: &Definition) -> Result<Endpoint> {
+        load(
+            executor,
+            definition,
+            Some((self.instruction_limit, self.timeout)),
+        )
+    }
+}
+
 #[derive(Default)]
 pub struct LuaJit;
 impl Backend for LuaJit {
     fn load(&self, executor: &LocalExecutor, definition: &Definition) -> Result<Endpoint> {
-        // Compile without executing top-level guest code during registration.
-        Lua::new()
-            .load(&definition.source)
-            .set_name(&definition.name)
-            .into_function()
-            .map_err(script)?;
-        let source = Rc::new(definition.source.clone());
-        let name = definition.name.clone();
-        let executor_clone = executor.clone();
-        executor.endpoint(move |context, _| {
-            let source = source.clone();
-            let name = name.clone();
-            let executor = executor_clone.clone();
-            Box::pin(async move {
-                let lua = Lua::new();
-                let activate: Function = lua
-                    .load(source.as_str())
-                    .set_name(&name)
-                    .eval_async()
-                    .await
-                    .map_err(script)?;
-                let guest = LuaContext {
-                    context,
-                    executor: executor.clone(),
-                };
-                let inverse: Option<Function> = activate.call_async(guest).await.map_err(script)?;
-                match inverse {
-                    None => Ok(Effect::read(Value::Null)),
-                    Some(inverse) => Ok(Effect::new(
-                        Value::Null,
-                        Box::new(move |context| {
-                            Box::pin(async move {
-                                inverse
-                                    .call_async::<()>(LuaContext { context, executor })
-                                    .await
-                                    .map_err(script)
-                            })
-                        }),
-                    )),
-                }
-            })
-        })
+        load(executor, definition, None)
     }
+}
+fn load(
+    executor: &LocalExecutor,
+    definition: &Definition,
+    budget: Option<(u64, std::time::Duration)>,
+) -> Result<Endpoint> {
+    // Compile without executing top-level guest code during registration.
+    Lua::new()
+        .load(&definition.source)
+        .set_name(&definition.name)
+        .into_function()
+        .map_err(script)?;
+    let source = Rc::new(definition.source.clone());
+    let name = definition.name.clone();
+    let executor_clone = executor.clone();
+    executor.endpoint(move |context, _| {
+        let source = source.clone();
+        let name = name.clone();
+        let executor = executor_clone.clone();
+        Box::pin(async move {
+            let lua = Lua::new();
+            if let Some((instructions, timeout)) = budget {
+                lua.load("jit.off(); jit.flush()").exec().map_err(script)?;
+                let count = std::rc::Rc::new(std::cell::Cell::new(0_u64));
+                let deadline = std::time::Instant::now() + timeout;
+                lua.set_global_hook(
+                    mlua::HookTriggers::new().every_nth_instruction(1000),
+                    move |_, _| {
+                        count.set(count.get() + 1000);
+                        if count.get() > instructions || std::time::Instant::now() > deadline {
+                            return Err(mlua::Error::RuntimeError(
+                                "Lua execution budget exceeded".into(),
+                            ));
+                        }
+                        Ok(mlua::VmState::Continue)
+                    },
+                )
+                .map_err(script)?;
+            }
+            let activate: Function = lua
+                .load(source.as_str())
+                .set_name(&name)
+                .eval_async()
+                .await
+                .map_err(script)?;
+            let guest = LuaContext {
+                context,
+                executor: executor.clone(),
+            };
+            let inverse: Option<Function> = activate.call_async(guest).await.map_err(script)?;
+            match inverse {
+                None => Ok(Effect::read(Value::Null)),
+                Some(inverse) => Ok(Effect::new(
+                    Value::Null,
+                    Box::new(move |context| {
+                        Box::pin(async move {
+                            inverse
+                                .call_async::<()>(LuaContext { context, executor })
+                                .await
+                                .map_err(script)
+                        })
+                    }),
+                )),
+            }
+        })
+    })
 }
 
 #[derive(Clone)]

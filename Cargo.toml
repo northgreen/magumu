@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "compat", "compat-lua", "example"]
+members = ["core", "compat", "compat-lua", "agent", "tui", "app", "example"]
 resolver = "3"
 
 [workspace.package]
@@ -13,3 +13,15 @@ proptest = "1"
 composition_compat = { path = "compat" }
 composition_lua = { path = "compat-lua" }
 mlua = { version = "0.11", features = ["luajit", "vendored", "async"] }
+next_agent = { path = "agent" }
+next_tui = { path = "tui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio-util = { version = "0.7", features = ["rt"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "crossterm_0_29"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+unicode-width = "0.2"
+unicode-segmentation = "1"
+tempfile = "3"

@@ -1,0 +1,10 @@
+[package]
+name = "next-agents"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+next_agent.workspace = true
+next_tui.workspace = true
+tokio.workspace = true
+serde_json.workspace = true

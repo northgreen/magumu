@@ -1,0 +1,292 @@
+use crate::{Error, Role};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, path::PathBuf};
+
+pub type Id = u64;
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TaskState {
+    Unassigned,
+    Queued,
+    Running,
+    AwaitingInput,
+    Pausing,
+    Paused,
+    Cancelling,
+    Cancelled,
+    Blocked,
+    AwaitingReview,
+    Completed,
+    Failed,
+    Interrupted,
+}
+impl TaskState {
+    pub fn terminal(&self) -> bool {
+        matches!(
+            self,
+            Self::Cancelled | Self::Completed | Self::Failed | Self::Interrupted
+        )
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RunState {
+    Queued,
+    Generating,
+    ExecutingTools,
+    AwaitingInput,
+    Cancelling,
+    Completed,
+    Cancelled,
+    Failed,
+    Interrupted,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: Id,
+    pub name: String,
+    pub role: String,
+    pub model: String,
+    pub workspace: PathBuf,
+    pub session: Id,
+    pub current: Option<Id>,
+    pub queue: Vec<Id>,
+    pub revision: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Task {
+    pub id: Id,
+    pub title: String,
+    pub acceptance: String,
+    pub assigned: Option<Id>,
+    pub parent: Option<Id>,
+    pub dependencies: Vec<Id>,
+    pub state: TaskState,
+    pub revision: u64,
+    pub lease: u64,
+    pub attempts: Vec<Id>,
+    pub result: Option<String>,
+    pub error: Option<Error>,
+    pub authority: Option<Vec<String>>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: Value,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Message {
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub calls: Vec<ToolCall>,
+    #[serde(default)]
+    pub call_id: Option<String>,
+}
+impl Message {
+    pub fn text(role: &str, content: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            content: content.into(),
+            calls: vec![],
+            call_id: None,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Summary {
+    pub start: usize,
+    pub end: usize,
+    pub source_digest: u64,
+    pub text: String,
+    pub generator: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Session {
+    pub id: Id,
+    pub messages: Vec<Message>,
+    pub summaries: Vec<Summary>,
+    pub context_tokens: usize,
+    pub context_revision: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Run {
+    pub id: Id,
+    pub agent: Id,
+    pub task: Id,
+    pub lease: u64,
+    pub state: RunState,
+    pub prompt: String,
+    pub tools: Vec<ToolSpec>,
+    pub text: String,
+    pub error: Option<Error>,
+    pub steps: usize,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub input: Value,
+    pub output: Value,
+    pub generation: u64,
+    pub permission: Permission,
+    pub parallel: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Permission {
+    Read,
+    Write,
+    Execute,
+    Manage,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum InteractionKind {
+    Approval {
+        tool: String,
+        arguments: Value,
+    },
+    Question {
+        question: String,
+        options: Vec<String>,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Interaction {
+    pub id: Id,
+    pub agent: Id,
+    pub task: Id,
+    pub run: Id,
+    pub lease: u64,
+    pub kind: InteractionKind,
+    pub answer: Option<String>,
+    pub expired: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Mail {
+    pub id: Id,
+    pub from: Id,
+    pub to: Id,
+    pub task: Option<Id>,
+    pub reply_to: Option<Id>,
+    pub text: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolExecution {
+    pub id: String,
+    pub run: Id,
+    pub agent: Id,
+    pub name: String,
+    pub arguments: Value,
+    pub state: String,
+    pub output: Option<Value>,
+    pub error: Option<Error>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct Snapshot {
+    pub sequence: u64,
+    pub next_id: Id,
+    pub agents: BTreeMap<Id, Agent>,
+    pub tasks: BTreeMap<Id, Task>,
+    pub sessions: BTreeMap<Id, Session>,
+    pub runs: BTreeMap<Id, Run>,
+    pub interactions: BTreeMap<Id, Interaction>,
+    pub mail: Vec<Mail>,
+    pub tools: Vec<ToolExecution>,
+    pub roles: BTreeMap<String, Role>,
+    pub notices: Vec<String>,
+    #[serde(default)]
+    pub catalog: Vec<ToolSpec>,
+    #[serde(default)]
+    pub lua_tools: Vec<crate::LuaToolDefinition>,
+    #[serde(default)]
+    pub components: Vec<ComponentStatus>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ComponentStatus {
+    pub name: String,
+    pub state: String,
+    pub epoch: u64,
+    pub blockers: Vec<String>,
+}
+#[derive(Clone, Debug)]
+pub enum EventKind {
+    Changed,
+    TextDelta { run: Id, text: String },
+    ToolProgress { call: String, text: String },
+    Closed,
+}
+#[derive(Clone, Debug)]
+pub struct Event {
+    pub sequence: u64,
+    pub kind: EventKind,
+}
+#[derive(Clone, Debug)]
+pub enum Command {
+    LoadLua(crate::LuaToolDefinition),
+    UnloadTool {
+        name: String,
+    },
+    CreateAgent {
+        name: String,
+        role: String,
+        model: String,
+        workspace: PathBuf,
+    },
+    CreateTask {
+        title: String,
+        acceptance: String,
+        parent: Option<Id>,
+        dependencies: Vec<Id>,
+    },
+    Assign {
+        task: Id,
+        agent: Id,
+        revision: u64,
+    },
+    Pause {
+        task: Id,
+        revision: u64,
+    },
+    Resume {
+        task: Id,
+        revision: u64,
+    },
+    Cancel {
+        task: Id,
+        revision: u64,
+        cascade: bool,
+    },
+    Handoff {
+        task: Id,
+        agent: Id,
+        revision: u64,
+    },
+    Accept {
+        task: Id,
+        revision: u64,
+    },
+    Rework {
+        task: Id,
+        revision: u64,
+        instruction: String,
+    },
+    Answer {
+        interaction: Id,
+        answer: String,
+    },
+    Send {
+        from: Id,
+        to: Id,
+        task: Option<Id>,
+        reply_to: Option<Id>,
+        text: String,
+    },
+    UpdateRole(Role),
+    ChangeModel {
+        agent: Id,
+        model: String,
+    },
+    Compress {
+        agent: Id,
+    },
+}

@@ -6,3 +6,4 @@ edition.workspace = true
 [dependencies]
 composition_core.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true

@@ -1,10 +1,12 @@
 //! Thread-bound language execution with core-owned lifecycle and inverses.
 mod executor;
 mod interface;
+mod resources;
 mod value;
 
 pub use executor::{Effect, Endpoint, LocalExecutor, LocalFuture, LocalUndo};
 pub use interface::{Backend, Definition, GuestContext, Interfaces, Loader};
+pub use resources::{StreamHandle, StreamSender, TaskHandle};
 use std::fmt;
 pub use value::Value;
 

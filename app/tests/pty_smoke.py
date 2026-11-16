@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Real Linux PTY regression: paste, dispatch, resize, cancellation and restore.
+Run after cargo build -p next-agents: python3 app/tests/pty_smoke.py
+"""
+
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import signal
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+BINARY = ROOT / "target/debug/next-agents"
+
+
+def run():
+    with tempfile.TemporaryDirectory(prefix="next-agents-pty-") as directory:
+        journal = Path(directory) / "journal.jsonl"
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
+
+        def child_setup():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        process = subprocess.Popen(
+            [str(BINARY), "--workspace", directory, "--journal", str(journal)],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            preexec_fn=child_setup,
+            env={**os.environ, "TERM": "xterm-256color"},
+        )
+        output = bytearray()
+
+        def pump(timeout=0.05):
+            ready, _, _ = select.select([master], [], [], timeout)
+            if ready:
+                try:
+                    output.extend(os.read(master, 65536))
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+
+        def snapshot():
+            if not journal.exists():
+                return {}
+            lines = journal.read_bytes().splitlines()
+            for line in reversed(lines):
+                try:
+                    return json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+            return {}
+
+        def until(predicate, label, timeout=8):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                pump()
+                if predicate():
+                    return
+                if process.poll() is not None:
+                    raise AssertionError(f"exited during {label}: {output[-2000:]!r}")
+            raise AssertionError(f"timeout during {label}: {output[-2000:]!r}")
+
+        def send(text):
+            os.write(master, text.encode())
+
+        try:
+            until(lambda: b"NEXT / AGENTS" in output, "first frame")
+            send("/agent Auditor reviewer\r")
+            until(lambda: len(snapshot().get("agents", {})) == 2, "second agent")
+            # Bracketed paste must retain literal newline without submitting.
+            send("\x1b[200~中文 pasted\nsecond line\x1b[201~")
+            for _ in range(5):
+                pump()
+            assert len(snapshot().get("tasks", {})) == 0, "paste accidentally submitted"
+            send("\x03")  # clear draft, not quit
+            send("inspect workspace\r")
+            until(
+                lambda: any(
+                    t["state"] == "AwaitingReview"
+                    for t in snapshot().get("tasks", {}).values()
+                ),
+                "tool loop completion",
+            )
+            assert snapshot()["tools"][0]["state"] == "completed"
+            send("\x1bOQ")  # F2 Tasks
+            until(lambda: b"TASKS" in output, "task view")
+            task = next(iter(snapshot()["tasks"].values()))
+            send(f"/accept {task['id']}\r")
+            until(
+                lambda: any(
+                    t["state"] == "Completed" for t in snapshot()["tasks"].values()
+                ),
+                "task acceptance",
+            )
+            # Small and large resizes must not corrupt state or crash rendering.
+            for rows, cols in [(8, 35), (35, 120)]:
+                fcntl.ioctl(
+                    slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
+                )
+                os.kill(process.pid, signal.SIGWINCH)
+                for _ in range(5):
+                    pump()
+            assert process.poll() is None
+            send("\x1bOP")  # F1 Agents
+            send("cancel this run\r")
+            until(
+                lambda: any(
+                    t["state"] == "Running" for t in snapshot()["tasks"].values()
+                ),
+                "run starts",
+            )
+            send("\x03")
+            until(
+                lambda: any(
+                    t["state"] == "Cancelled" for t in snapshot()["tasks"].values()
+                ),
+                "cancel settles",
+            )
+            send("\x04")
+            process.wait(timeout=8)
+            pump()
+            assert process.returncode == 0, output[-2000:]
+            assert termios.tcgetattr(slave) == original, "terminal flags not restored"
+            assert b"\x1b[?1049l" in output, "alternate screen not restored"
+            print(
+                "PTY PASS: two agents, Unicode multiline paste, task execution/acceptance, resize, cancellation, clean terminal restoration"
+            )
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            os.close(master)
+            os.close(slave)
+
+
+if __name__ == "__main__":
+    run()
