@@ -13,12 +13,47 @@ pub struct Context {
     pub(crate) view: View,
     pub(crate) cleanup: bool,
 }
+/// An in-flight exported call pins its owner's episode through completion.
+pub struct CallLease {
+    pub(crate) runtime: Runtime,
+    pub(crate) who: BindingId,
+}
+impl Drop for CallLease {
+    fn drop(&mut self) {
+        let _ = self.runtime.tx.send(Command::Unpin(self.who));
+    }
+}
 impl Context {
     pub fn identity(&self) -> BindingId {
         self.who
     }
     pub fn view(&self) -> View {
         self.view.clone()
+    }
+    /// Validate an exported callable's owner without re-resolving dependencies.
+    /// Old providers remain installed during consumer cleanup, but an endpoint
+    /// from a completed or replaced activation must not run again.
+    pub async fn validate_installed(&self) -> Result<()> {
+        let snapshot = self.runtime.status().await?;
+        let valid = snapshot.get(self.who.fiber).is_some_and(|f| {
+            f.epoch == self.who.epoch
+                && matches!(
+                    f.state,
+                    crate::FiberState::Loading
+                        | crate::FiberState::Active
+                        | crate::FiberState::Unloading
+                )
+        });
+        if valid {
+            Ok(())
+        } else {
+            Err(crate::Error::StaleActivation)
+        }
+    }
+    pub async fn pin_installed(&self) -> Result<CallLease> {
+        self.runtime
+            .request(|reply| Command::Pin(self.who, reply))
+            .await
     }
 
     pub async fn provide<S: Send + Sync + 'static>(&self, key: Key<S>, service: S) -> Result<()> {

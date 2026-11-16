@@ -105,6 +105,8 @@ Once accepted, an acquisition or undo is driven to completion independently of c
 
 Always call and await `shutdown()` before stopping the embedding Tokio runtime. Dropping a Runtime/Context handle does not perform asynchronous cleanup, and dropping Tokio itself can still abort its tasks
 
+For thread-bound embedded languages, use `Runtime::new_local()` inside a Tokio `LocalSet`. All kernel tasks then use `spawn_local` on that owner thread. Core proxies still satisfy Send; actual non-Send interpreter objects, factories and inverses are supported through the [`composition_compat`](../compat/README.md) local registry. The [`LuaJIT backend`](../compat-lua/README.md) and `cargo run -p example --bin lua` demonstrate this path
+
 This is not a sandbox or native-code hot loader. The runtime does not roll back sent messages, committed transactions, or arbitrary global writes. Arbitrary Rust callbacks can bypass Context; guarantees apply to cooperative operations with valid inverses and the required cross-component independence. Panic handling recovers known effects, not untracked external mutations
 
 ## Tests

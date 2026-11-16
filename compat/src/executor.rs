@@ -1,0 +1,267 @@
+use crate::{Error, GuestContext, Result, Value};
+use composition_core::{Context, Undo};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    fmt,
+    future::Future,
+    pin::Pin,
+    rc::Rc,
+    sync::Arc,
+    thread::{self, ThreadId},
+};
+use tokio::sync::{mpsc, oneshot};
+
+pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
+pub type LocalUndo = Box<dyn FnOnce(GuestContext) -> LocalFuture<Result<()>>>;
+type Handler = Rc<dyn Fn(GuestContext, Value) -> LocalFuture<Result<Effect>>>;
+
+/// Local inverses may capture Rc, Lua functions and other !Send resources.
+pub struct Effect {
+    pub value: Result<Value>,
+    pub undo: Option<LocalUndo>,
+}
+impl Effect {
+    pub fn read(value: Value) -> Self {
+        Self {
+            value: Ok(value),
+            undo: None,
+        }
+    }
+    pub fn new(value: Value, undo: LocalUndo) -> Self {
+        Self {
+            value: Ok(value),
+            undo: Some(undo),
+        }
+    }
+    /// Record the inverse before delivering a result-conversion error.
+    pub fn failed(error: Error, undo: Option<LocalUndo>) -> Self {
+        Self {
+            value: Err(error),
+            undo,
+        }
+    }
+}
+struct Lease {
+    id: u64,
+    tx: mpsc::UnboundedSender<Command>,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Command::Release(self.id));
+    }
+}
+/// Sendable identity only. The target closure never leaves its owning thread.
+#[derive(Clone)]
+pub struct Endpoint(Arc<Lease>);
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Endpoint").field(&self.0.id).finish()
+    }
+}
+impl Endpoint {
+    pub(crate) async fn call(
+        &self,
+        context: GuestContext,
+        value: Value,
+    ) -> Result<composition_core::Effect<Result<Value>>> {
+        let (reply, rx) = oneshot::channel();
+        self.0
+            .tx
+            .send(Command::Call {
+                id: self.0.id,
+                context,
+                value,
+                reply,
+            })
+            .map_err(|_| Error::Closed)?;
+        rx.await.map_err(|_| Error::Closed)?
+    }
+}
+type Reply<T> = oneshot::Sender<Result<T>>;
+enum Command {
+    Call {
+        id: u64,
+        context: GuestContext,
+        value: Value,
+        reply: Reply<composition_core::Effect<Result<Value>>>,
+    },
+    Undo(u64, GuestContext, Reply<()>),
+    Release(u64),
+    Close(Reply<()>),
+}
+struct State {
+    next: Cell<u64>,
+    handlers: RefCell<BTreeMap<u64, Handler>>,
+    undos: RefCell<BTreeMap<u64, LocalUndo>>,
+    active: Cell<usize>,
+    faults: Cell<usize>,
+    closed: Cell<bool>,
+    owner: ThreadId,
+}
+impl State {
+    fn id(&self) -> u64 {
+        let id = self.next.get();
+        self.next
+            .set(id.checked_add(1).expect("local identity exhausted"));
+        id
+    }
+}
+/// Create inside a LocalSet and shut down the composition runtime before close.
+/// This Rc-owned executor is deliberately !Send, even on a multithreaded runtime.
+#[derive(Clone)]
+pub struct LocalExecutor {
+    state: Rc<State>,
+    tx: mpsc::UnboundedSender<Command>,
+}
+impl LocalExecutor {
+    pub fn new() -> Self {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let state = Rc::new(State {
+            next: Cell::new(1),
+            handlers: RefCell::new(BTreeMap::new()),
+            undos: RefCell::new(BTreeMap::new()),
+            active: Cell::new(0),
+            faults: Cell::new(0),
+            closed: Cell::new(false),
+            owner: thread::current().id(),
+        });
+        let executor = Self {
+            state: state.clone(),
+            tx: tx.clone(),
+        };
+        tokio::task::spawn_local(async move {
+            while let Some(command) = rx.recv().await {
+                match command {
+                    Command::Call {
+                        id,
+                        context,
+                        value,
+                        reply,
+                    } => dispatch(state.clone(), tx.clone(), id, context, value, reply),
+                    Command::Undo(id, context, reply) => undo(state.clone(), id, context, reply),
+                    Command::Release(id) => {
+                        state.handlers.borrow_mut().remove(&id);
+                    }
+                    Command::Close(reply) => {
+                        let remaining =
+                            state.undos.borrow().len() + state.active.get() + state.faults.get();
+                        if remaining != 0 {
+                            let _ = reply.send(Err(Error::ResidualEffects(remaining)));
+                            continue;
+                        }
+                        state.closed.set(true);
+                        state.handlers.borrow_mut().clear();
+                        let _ = reply.send(Ok(()));
+                        break;
+                    }
+                }
+            }
+        });
+        executor
+    }
+    pub fn owner_thread(&self) -> ThreadId {
+        self.state.owner
+    }
+    pub fn endpoint<F>(&self, handler: F) -> Result<Endpoint>
+    where
+        F: Fn(GuestContext, Value) -> LocalFuture<Result<Effect>> + 'static,
+    {
+        if self.state.closed.get() {
+            return Err(Error::Closed);
+        }
+        let id = self.state.id();
+        self.state
+            .handlers
+            .borrow_mut()
+            .insert(id, Rc::new(handler));
+        Ok(Endpoint(Arc::new(Lease {
+            id,
+            tx: self.tx.clone(),
+        })))
+    }
+    pub fn live_endpoints(&self) -> usize {
+        self.state.handlers.borrow().len()
+    }
+    pub async fn close(&self) -> Result<()> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Close(reply))
+            .map_err(|_| Error::Closed)?;
+        rx.await.map_err(|_| Error::Closed)?
+    }
+}
+impl Default for LocalExecutor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn dispatch(
+    state: Rc<State>,
+    tx: mpsc::UnboundedSender<Command>,
+    id: u64,
+    context: GuestContext,
+    value: Value,
+    reply: Reply<composition_core::Effect<Result<Value>>>,
+) {
+    let Some(handler) = state.handlers.borrow().get(&id).cloned() else {
+        let _ = reply.send(Err(Error::Closed));
+        return;
+    };
+    state.active.set(state.active.get() + 1);
+    let cleanup = context.clone();
+    let task = tokio::task::spawn_local(async move { handler(context, value).await });
+    tokio::task::spawn_local(async move {
+        let result = task
+            .await
+            .map_err(|e| Error::Panicked(e.to_string()))
+            .and_then(|r| r);
+        let result = result.map(|effect| {
+            let undo = if let Some(inverse) = effect.undo {
+                let id = state.id();
+                state.undos.borrow_mut().insert(id, inverse);
+                Undo::new(move |context: Context| async move {
+                    let (reply, rx) = oneshot::channel();
+                    let context = cleanup.cleanup(context);
+                    tx.send(Command::Undo(id, context, reply)).map_err(|_| {
+                        composition_core::Error::CleanupFailed("local executor closed".into())
+                    })?;
+                    rx.await
+                        .map_err(|_| {
+                            composition_core::Error::CleanupFailed(
+                                "local undo response lost".into(),
+                            )
+                        })?
+                        .map_err(|e| composition_core::Error::CleanupFailed(e.to_string()))
+                })
+            } else {
+                Undo::noop()
+            };
+            composition_core::Effect::new(effect.value, undo)
+        });
+        state.active.set(state.active.get() - 1);
+        // Endpoint calls originate only in core-owned inertial operations;
+        // cancelling a guest waiter cannot cancel this receiver.
+        let _ = reply.send(result);
+    });
+}
+fn undo(state: Rc<State>, id: u64, context: GuestContext, reply: Reply<()>) {
+    let Some(inverse) = state.undos.borrow_mut().remove(&id) else {
+        let _ = reply.send(Err(Error::Closed));
+        return;
+    };
+    state.active.set(state.active.get() + 1);
+    let task = tokio::task::spawn_local(async move { inverse(context).await });
+    tokio::task::spawn_local(async move {
+        let result = task
+            .await
+            .map_err(|e| Error::Panicked(e.to_string()))
+            .and_then(|r| r);
+        if result.is_err() {
+            state.faults.set(state.faults.get() + 1);
+        }
+        state.active.set(state.active.get() - 1);
+        let _ = reply.send(result);
+    });
+}

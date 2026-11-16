@@ -23,6 +23,8 @@ pub(crate) enum Command {
     Snapshot(Reply<Snapshot>),
     Settle(Reply<Snapshot>),
     Shutdown(Reply<Snapshot>),
+    Pin(BindingId, Reply<crate::CallLease>),
+    Unpin(BindingId),
     Provide(BindingId, ErasedKey, Value, Reply<()>),
     Withdraw(BindingId, ErasedKey, Reply<()>),
     Call {

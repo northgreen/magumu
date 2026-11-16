@@ -1,8 +1,11 @@
 [package]
 name = "example"
+default-run = "example"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
 composition_core.workspace = true
 tokio.workspace = true
+composition_compat.workspace = true
+composition_lua.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "composition_lua"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_core.workspace = true
+composition_compat.workspace = true
+mlua.workspace = true
+tokio.workspace = true

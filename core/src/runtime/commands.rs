@@ -37,6 +37,33 @@ impl Driver {
                 let _ = reply.send(Ok(self.state.snapshot()));
             }
             Command::Settle(reply) => self.waiters.push(reply),
+            Command::Pin(who, reply) => {
+                let result = self.state.fiber(who).and_then(|f| {
+                    if matches!(f.state, FiberState::Loading | FiberState::Active)
+                        || (f.state == FiberState::Unloading && !f.busy)
+                    {
+                        Ok(())
+                    } else {
+                        Err(Error::StaleActivation)
+                    }
+                });
+                if result.is_ok() {
+                    let f = self
+                        .state
+                        .fibers
+                        .get_mut(&who.fiber)
+                        .expect("validated owner");
+                    f.calls += 1;
+                    f.operations.push("exported callable".into());
+                }
+                let result = result.map(|()| crate::CallLease {
+                    runtime: self.runtime.clone(),
+                    who,
+                });
+                // A dropped reply drops the lease and queues Unpin as well.
+                let _ = reply.send(result);
+            }
+            Command::Unpin(who) => self.unpin(who),
             Command::Shutdown(reply) => {
                 self.state.closing = true;
                 for f in self.state.fibers.values_mut() {
@@ -80,6 +107,16 @@ impl Driver {
                 }
             }
         }
+    }
+    fn unpin(&mut self, who: BindingId) {
+        let f = self.state.fibers.get_mut(&who.fiber).expect("pinned owner");
+        f.calls -= 1;
+        let index = f
+            .operations
+            .iter()
+            .position(|s| s == "exported callable")
+            .expect("pin label");
+        f.operations.remove(index);
     }
     fn insert(
         &mut self,
@@ -148,10 +185,12 @@ impl Driver {
             .collect::<Vec<_>>();
         for key in component.spec.inject.keys().chain(&component.spec.provide) {
             let slot = Slot(*key, view.realm(*key));
-            if known
-                .iter()
-                .any(|s| s.0.name == key.name && s.1 == slot.1 && s.0.ty != key.ty)
-            {
+            if known.iter().any(|s| {
+                s.0.name == key.name
+                    && s.0.identity == key.identity
+                    && s.1 == slot.1
+                    && s.0.ty != key.ty
+            }) {
                 return Err(Error::TypeMismatch(key.name));
             }
             known.push(slot);
@@ -225,9 +264,11 @@ impl Driver {
             .expect("live owner")
             .operations
             .push(label.clone());
-        let task = tokio::spawn(async move { invoke(value, policy).await });
+        let task = self
+            .runtime
+            .spawn(async move { invoke(value, policy).await });
         let events = self.events.clone();
-        tokio::spawn(async move {
+        self.runtime.spawn(async move {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));

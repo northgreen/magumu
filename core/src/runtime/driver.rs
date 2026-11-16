@@ -31,7 +31,8 @@ impl Driver {
             shutdown: Vec::new(),
             next_effect: 0,
         };
-        tokio::spawn(async move {
+        let executor = driver.runtime.clone();
+        executor.spawn(async move {
             loop {
                 tokio::select! {
                     Some(command) = commands.recv() => driver.command(command),
@@ -262,13 +263,13 @@ impl Driver {
         let ctx = protocol::context(&self.runtime, who, f.view.clone(), false);
         let factory = f.component.factory.clone();
         let activation = self.continuations.remove(&id);
-        let task = tokio::spawn(async move {
+        let task = self.runtime.spawn(async move {
             let mut activation = activation.unwrap_or_else(|| factory());
             let step = activation.next(ctx).await?;
             Ok((activation, step))
         });
         let events = self.events.clone();
-        tokio::spawn(async move {
+        self.runtime.spawn(async move {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));
@@ -293,9 +294,11 @@ impl Driver {
         f.current = Some(label.clone());
         let who = f.identity(id);
         let ctx = protocol::context(&self.runtime, who, f.view.clone(), true);
-        let task = tokio::spawn(async move { receipt.undo.run(ctx).await });
+        let task = self
+            .runtime
+            .spawn(async move { receipt.undo.run(ctx).await });
         let events = self.events.clone();
-        tokio::spawn(async move {
+        self.runtime.spawn(async move {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));

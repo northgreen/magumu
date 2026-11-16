@@ -15,7 +15,7 @@ pub mod module;
 mod runtime;
 
 pub use coeffect::{Metadata, Operation, View};
-pub use context::Context;
+pub use context::{CallLease, Context};
 pub use effect::{BoxFuture, Effect, Step, Undo};
 pub use error::{Error, Result};
 pub use fiber::{Blocker, FiberState, Snapshot, Status};

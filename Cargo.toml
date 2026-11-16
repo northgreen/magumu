@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "example"]
+members = ["core", "compat", "compat-lua", "example"]
 resolver = "3"
 
 [workspace.package]
@@ -10,3 +10,6 @@ edition = "2024"
 composition_core = { package = "core", path = "core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 proptest = "1"
+composition_compat = { path = "compat" }
+composition_lua = { path = "compat-lua" }
+mlua = { version = "0.11", features = ["luajit", "vendored", "async"] }

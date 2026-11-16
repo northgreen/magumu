@@ -8,6 +8,9 @@ Source: [A Programming Paradigm for Spatiotemporal Composability, v1 (2026)](htt
 
 - `ComponentSpec` is immutable after insertion; `inject` and `provide` define the component interface
 - Registry/reservations/lifecycle state have one writer, the runtime coordinator; user futures never execute on the coordinator
+- Runtime::new_local binds all kernel tasks to the current LocalSet. Compatibility proxies remain Send, while actual !Send factories/services/inverses live in composition_compat's local registry
+- Key::unique allocates an opaque dynamic identity under a static diagnostic label; runtime interface names stay owned by compatibility registries, never leaked into static memory
+- Context::pin_installed returns a CallLease in the command reply, pinning an exported function's owner during execution; dropping either the lease or its unread reply queues Unpin. Never replace this with a bare acknowledgement that can leak the counter on cancellation
 - O-Insert reserves provisions even for inactive or failed instances; uniqueness is per typed key and realm
 - O-Retire is monotone; O-Remove requires retired, drained, childless instances
 - L-Begin fixes the committed view and starts a fresh activation epoch

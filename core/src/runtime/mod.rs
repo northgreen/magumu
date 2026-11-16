@@ -13,14 +13,34 @@ use tokio::sync::{mpsc, oneshot};
 #[derive(Clone)]
 pub struct Runtime {
     pub(crate) tx: mpsc::UnboundedSender<Command>,
+    local: bool,
 }
 impl Runtime {
     /// Must be called inside a Tokio runtime.
     pub fn new() -> Self {
+        Self::create(false)
+    }
+    /// Bind all kernel tasks to the current LocalSet. Must be created and used
+    /// inside that LocalSet; no worker thread executes component operations.
+    pub fn new_local() -> Self {
+        Self::create(true)
+    }
+    fn create(local: bool) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
-        let runtime = Self { tx };
+        let runtime = Self { tx, local };
         driver::Driver::start(runtime.clone(), rx);
         runtime
+    }
+    pub(crate) fn spawn<F>(&self, future: F) -> tokio::task::JoinHandle<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        if self.local {
+            tokio::task::spawn_local(future)
+        } else {
+            tokio::spawn(future)
+        }
     }
     pub(crate) async fn request<T>(
         &self,
