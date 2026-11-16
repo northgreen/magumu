@@ -1,0 +1,305 @@
+use super::{
+    Runtime,
+    protocol::{self, Command, Event, Reply},
+    state::State,
+};
+use crate::{
+    BindingId, Error, FiberId, FiberState, Result, Snapshot, Undo, effect::Receipt,
+    module::Activation,
+};
+use std::collections::BTreeMap;
+use tokio::sync::mpsc;
+
+pub(super) struct Driver {
+    pub state: State,
+    pub runtime: Runtime,
+    pub events: mpsc::UnboundedSender<Event>,
+    pub continuations: BTreeMap<FiberId, Box<dyn Activation>>,
+    pub waiters: Vec<Reply<Snapshot>>,
+    pub shutdown: Vec<Reply<Snapshot>>,
+    pub next_effect: u64,
+}
+impl Driver {
+    pub fn start(runtime: Runtime, mut commands: mpsc::UnboundedReceiver<Command>) {
+        let (events, mut inbox) = mpsc::unbounded_channel();
+        let mut driver = Self {
+            state: State::default(),
+            runtime,
+            events,
+            continuations: BTreeMap::new(),
+            waiters: Vec::new(),
+            shutdown: Vec::new(),
+            next_effect: 0,
+        };
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    Some(command) = commands.recv() => driver.command(command),
+                    Some(event) = inbox.recv() => driver.event(event),
+                    else => break,
+                }
+                driver.pump();
+                driver.flush_waiters();
+                if driver.state.closing && driver.state.fibers.is_empty() {
+                    break;
+                }
+            }
+        });
+    }
+    pub fn receipt(&mut self, id: FiberId, label: String, undo: Undo) {
+        self.next_effect += 1;
+        self.state
+            .fibers
+            .get_mut(&id)
+            .expect("live owner")
+            .receipts
+            .push(Receipt {
+                id: self.next_effect,
+                label,
+                undo,
+            });
+    }
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Step(who, result) => self.step_done(who, result),
+            Event::Call(who, label, result, reply) => {
+                self.state
+                    .fibers
+                    .get_mut(&who.fiber)
+                    .expect("in-flight owner")
+                    .calls -= 1;
+                let operations = &mut self
+                    .state
+                    .fibers
+                    .get_mut(&who.fiber)
+                    .expect("in-flight owner")
+                    .operations;
+                if let Some(index) = operations.iter().position(|name| name == &label) {
+                    operations.remove(index);
+                }
+                if let Err(Error::TaskPanicked(message)) = &result {
+                    self.state
+                        .fibers
+                        .get_mut(&who.fiber)
+                        .expect("in-flight owner")
+                        .error = Some(Error::TaskPanicked(message.clone()));
+                }
+                let result = result.map(|effect| {
+                    self.receipt(who.fiber, label, effect.undo);
+                    effect.value
+                });
+                let _ = reply.send(result);
+            }
+            Event::Undo(who, label, result) => {
+                let f = self.state.fibers.get_mut(&who.fiber).expect("undo owner");
+                f.busy = false;
+                f.current = None;
+                if let Err(error) = result {
+                    f.failed_effect = Some(label);
+                    f.error = Some(error);
+                    f.state = FiberState::Faulted;
+                }
+            }
+        }
+    }
+    fn step_done(&mut self, who: BindingId, result: Result<(Box<dyn Activation>, crate::Step)>) {
+        let f = self.state.fibers.get_mut(&who.fiber).expect("step owner");
+        f.busy = false;
+        f.current = None;
+        match result {
+            Ok((activation, step)) => {
+                let (done, undo) = step.split();
+                self.receipt(who.fiber, "activation step".into(), undo);
+                let f = self.state.fibers.get_mut(&who.fiber).expect("step owner");
+                if f.target.as_ref() != Some(&f.committed_ids()) {
+                    f.state = FiberState::Unloading;
+                } else if done && f.calls == 0 {
+                    f.state = FiberState::Active;
+                } else {
+                    f.finished = done;
+                    self.continuations.insert(who.fiber, activation);
+                }
+            }
+            Err(error) => {
+                if error != Error::TargetChanged {
+                    f.error = Some(error);
+                }
+                f.state = FiberState::Unloading;
+            }
+        }
+    }
+    fn flush_waiters(&mut self) {
+        // A fault can pin a provider in Unloading indefinitely: return its
+        // wait graph immediately rather than hiding it behind settle().
+        let fault = self
+            .state
+            .fibers
+            .values()
+            .any(|f| f.state == FiberState::Faulted);
+        if !fault && !self.state.quiet() {
+            return;
+        }
+        let snapshot = self.state.snapshot();
+        for waiter in self.waiters.drain(..) {
+            let _ = waiter.send(if fault {
+                Err(Error::Faulted(snapshot.clone()))
+            } else {
+                Ok(snapshot.clone())
+            });
+        }
+        if fault {
+            for waiter in self.shutdown.drain(..) {
+                let _ = waiter.send(Err(Error::Faulted(snapshot.clone())));
+            }
+        } else if self.state.closing {
+            self.state.fibers.clear();
+            self.state.reservations.clear();
+            for waiter in self.shutdown.drain(..) {
+                let _ = waiter.send(Ok(snapshot.clone()));
+            }
+        }
+    }
+    fn pump(&mut self) {
+        loop {
+            let ids = self.state.fibers.keys().copied().collect::<Vec<_>>();
+            let mut changed = false;
+            for id in &ids {
+                let target = self.state.target(*id);
+                let f = self.state.fibers.get_mut(id).expect("registered");
+                f.target = target;
+                if f.state == FiberState::Active && f.target.as_ref() != Some(&f.committed_ids()) {
+                    f.state = FiberState::Unloading;
+                    changed = true;
+                }
+            }
+            if changed {
+                continue;
+            }
+            for id in ids {
+                changed |= self.advance(id);
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+    fn advance(&mut self, id: FiberId) -> bool {
+        let Some(f) = self.state.fibers.get(&id) else {
+            return false;
+        };
+        if f.busy || f.calls != 0 {
+            return false;
+        }
+        match f.state {
+            FiberState::Inactive if f.target.is_some() => {
+                if !self.reap_children(id) {
+                    return false;
+                }
+                self.begin(id);
+                true
+            }
+            FiberState::Loading => {
+                if f.finished && f.target.as_ref() == Some(&f.committed_ids()) {
+                    self.state.fibers.get_mut(&id).expect("registered").state = FiberState::Active;
+                    self.continuations.remove(&id);
+                } else {
+                    self.next(id);
+                }
+                true
+            }
+            FiberState::Unloading if self.state.relied(id).is_empty() => {
+                self.unload(id);
+                true
+            }
+            _ => false,
+        }
+    }
+    fn begin(&mut self, id: FiberId) {
+        let committed = self.state.resolve(id).expect("satisfied target");
+        let f = self.state.fibers.get_mut(&id).expect("registered");
+        f.epoch += 1;
+        f.finished = false;
+        f.committed = committed;
+        f.state = FiberState::Loading;
+        self.next(id);
+    }
+    // Retired children belong to the preceding activation episode. Their
+    // reservations must be released before the factory can recreate them.
+    fn reap_children(&mut self, id: FiberId) -> bool {
+        let children = self
+            .state
+            .fibers
+            .iter()
+            .filter_map(|(child, f)| (f.parent == Some(id)).then_some(*child))
+            .collect::<Vec<_>>();
+        for child in children {
+            let f = &self.state.fibers[&child];
+            if !f.retired
+                || !matches!(f.state, FiberState::Inactive | FiberState::Failed)
+                || f.busy
+                || f.calls != 0
+            {
+                return false;
+            }
+            if !self.reap_children(child) {
+                return false;
+            }
+            self.state.fibers.remove(&child);
+            self.state.reservations.retain(|_, owner| *owner != child);
+        }
+        true
+    }
+    fn next(&mut self, id: FiberId) {
+        let f = self.state.fibers.get_mut(&id).expect("registered");
+        if f.target.as_ref() != Some(&f.committed_ids()) {
+            f.state = FiberState::Unloading;
+            self.continuations.remove(&id);
+            return;
+        }
+        f.busy = true;
+        f.current = Some("activation step".into());
+        let who = f.identity(id);
+        let ctx = protocol::context(&self.runtime, who, f.view.clone(), false);
+        let factory = f.component.factory.clone();
+        let activation = self.continuations.remove(&id);
+        let task = tokio::spawn(async move {
+            let mut activation = activation.unwrap_or_else(|| factory());
+            let step = activation.next(ctx).await?;
+            Ok((activation, step))
+        });
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));
+            let _ = events.send(Event::Step(who, result));
+        });
+    }
+    fn unload(&mut self, id: FiberId) {
+        let f = self.state.fibers.get_mut(&id).expect("registered");
+        let Some(receipt) = f.receipts.pop() else {
+            f.committed.clear();
+            f.bindings.clear();
+            f.state = if f.error.is_some() {
+                FiberState::Failed
+            } else {
+                FiberState::Inactive
+            };
+            self.continuations.remove(&id);
+            return;
+        };
+        let label = format!("{}: {}", receipt.id, receipt.label);
+        f.busy = true;
+        f.current = Some(label.clone());
+        let who = f.identity(id);
+        let ctx = protocol::context(&self.runtime, who, f.view.clone(), true);
+        let task = tokio::spawn(async move { receipt.undo.run(ctx).await });
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));
+            let _ = events.send(Event::Undo(who, label, result));
+        });
+    }
+}

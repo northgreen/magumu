@@ -1,0 +1,237 @@
+use super::{
+    driver::Driver,
+    protocol::{Command, Event, Reply},
+};
+use crate::{
+    BindingId, Component, Error, FiberId, FiberState, Result, Undo, View,
+    coeffect::{Policy, Slot, Value},
+    fiber::Fiber,
+};
+
+impl Driver {
+    pub(super) fn command(&mut self, command: Command) {
+        match command {
+            Command::Insert {
+                component,
+                parent,
+                view,
+                reply,
+            } => {
+                let result = self.insert(component, parent, view);
+                let _ = reply.send(result);
+            }
+            Command::Retire(id, reply) => {
+                let result = self
+                    .state
+                    .fibers
+                    .get_mut(&id)
+                    .ok_or(Error::UnknownFiber(id))
+                    .map(|f| f.retired = true);
+                let _ = reply.send(result);
+            }
+            Command::Remove(id, reply) => {
+                let result = self.remove(id);
+                let _ = reply.send(result);
+            }
+            Command::Snapshot(reply) => {
+                let _ = reply.send(Ok(self.state.snapshot()));
+            }
+            Command::Settle(reply) => self.waiters.push(reply),
+            Command::Shutdown(reply) => {
+                self.state.closing = true;
+                for f in self.state.fibers.values_mut() {
+                    f.retired = true;
+                }
+                self.shutdown.push(reply);
+            }
+            Command::Provide(who, key, value, reply) => {
+                let result = self.provide(who, key, value);
+                let _ = reply.send(result);
+            }
+            Command::Withdraw(who, key, reply) => {
+                let result = self.state.fiber(who).map(|f| Slot(key, f.view.realm(key)));
+                let result = result.map(|slot| {
+                    self.state
+                        .fibers
+                        .get_mut(&who.fiber)
+                        .expect("live owner")
+                        .bindings
+                        .remove(&slot);
+                });
+                let _ = reply.send(result);
+            }
+            Command::Call {
+                who,
+                key,
+                invoke,
+                cleanup,
+                label,
+                reply,
+            } => {
+                let resolved = self.state.check(who, cleanup).and_then(|()| {
+                    key.map(|k| self.state.lookup(who, k))
+                        .unwrap_or_else(|| Ok((std::sync::Arc::new(()) as Value, None)))
+                });
+                match resolved {
+                    Ok((value, policy)) => self.invoke(who, label, value, policy, invoke, reply),
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
+        }
+    }
+    fn insert(
+        &mut self,
+        mut component: Component,
+        parent: Option<BindingId>,
+        view: View,
+    ) -> Result<FiberId> {
+        if self.state.closing {
+            return Err(Error::RuntimeClosed);
+        }
+        if let Some(who) = parent {
+            self.state.check(who, false)?;
+            // Inherited declarations become explicit effective dependencies so
+            // child cleanup cannot outlive the ancestor's committed capability.
+            let inherited = self.state.fiber(who)?.component.spec.inject.clone();
+            for (key, metadata) in inherited {
+                if !component.spec.provide.contains(&key) {
+                    component.spec.inject.entry(key).or_insert(metadata);
+                }
+            }
+        }
+        self.validate_interfaces(&component, &view)?;
+        for key in &component.spec.provide {
+            let slot = Slot(*key, view.realm(*key));
+            if self.state.reservations.contains_key(&slot) {
+                return Err(Error::ProviderConflict(key.name));
+            }
+        }
+        let id = FiberId::fresh();
+        for key in &component.spec.provide {
+            self.state
+                .reservations
+                .insert(Slot(*key, view.realm(*key)), id);
+        }
+        self.state
+            .fibers
+            .insert(id, Fiber::new(component, parent.map(|p| p.fiber), view));
+        if let Some(parent) = parent {
+            let runtime = self.runtime.clone();
+            self.receipt(
+                parent.fiber,
+                "child retirement".into(),
+                Undo::new(move |_| async move {
+                    match runtime.retire(id).await {
+                        Err(Error::UnknownFiber(_)) => Ok(()),
+                        result => result,
+                    }
+                }),
+            );
+        }
+        Ok(id)
+    }
+    fn validate_interfaces(&self, component: &Component, view: &View) -> Result<()> {
+        let mut known = self
+            .state
+            .fibers
+            .values()
+            .flat_map(|f| {
+                f.component
+                    .spec
+                    .inject
+                    .keys()
+                    .chain(&f.component.spec.provide)
+                    .map(|key| Slot(*key, f.view.realm(*key)))
+            })
+            .collect::<Vec<_>>();
+        for key in component.spec.inject.keys().chain(&component.spec.provide) {
+            let slot = Slot(*key, view.realm(*key));
+            if known
+                .iter()
+                .any(|s| s.0.name == key.name && s.1 == slot.1 && s.0.ty != key.ty)
+            {
+                return Err(Error::TypeMismatch(key.name));
+            }
+            known.push(slot);
+        }
+        Ok(())
+    }
+    fn remove(&mut self, id: FiberId) -> Result<()> {
+        let f = self.state.fibers.get(&id).ok_or(Error::UnknownFiber(id))?;
+        if !f.retired
+            || !matches!(f.state, FiberState::Inactive | FiberState::Failed)
+            || !f.bindings.is_empty()
+            || !f.receipts.is_empty()
+            || self.state.fibers.values().any(|f| f.parent == Some(id))
+        {
+            return Err(Error::NotRemovable(id));
+        }
+        self.state.fibers.remove(&id);
+        self.state
+            .reservations
+            .retain(|_, provider| *provider != id);
+        Ok(())
+    }
+    fn provide(&mut self, who: BindingId, key: crate::key::ErasedKey, value: Value) -> Result<()> {
+        self.state.check(who, false)?;
+        let f = self.state.fiber(who)?;
+        if !f.component.spec.provide.contains(&key) {
+            return Err(Error::UndeclaredProvision(key.name));
+        }
+        let slot = Slot(key, f.view.realm(key));
+        if f.bindings.contains_key(&slot) {
+            return Err(Error::ProviderConflict(key.name));
+        }
+        if value.as_ref().type_id() != key.ty {
+            return Err(Error::TypeMismatch(key.name));
+        }
+        self.state
+            .fibers
+            .get_mut(&who.fiber)
+            .expect("live owner")
+            .bindings
+            .insert(slot, value);
+        let runtime = self.runtime.clone();
+        self.receipt(
+            who.fiber,
+            format!("provide {}", key.name),
+            Undo::new(move |_| async move {
+                runtime
+                    .request(|reply| Command::Withdraw(who, key, reply))
+                    .await
+            }),
+        );
+        Ok(())
+    }
+    fn invoke(
+        &mut self,
+        who: BindingId,
+        label: String,
+        value: Value,
+        policy: Option<Policy>,
+        invoke: super::protocol::Invoke,
+        reply: Reply<Value>,
+    ) {
+        self.state
+            .fibers
+            .get_mut(&who.fiber)
+            .expect("live owner")
+            .calls += 1;
+        self.state
+            .fibers
+            .get_mut(&who.fiber)
+            .expect("live owner")
+            .operations
+            .push(label.clone());
+        let task = tokio::spawn(async move { invoke(value, policy).await });
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(Error::TaskPanicked(error.to_string())));
+            let _ = events.send(Event::Call(who, label, result, reply));
+        });
+    }
+}

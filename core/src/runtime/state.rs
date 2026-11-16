@@ -1,0 +1,212 @@
+use crate::{
+    BindingId, Blocker, Error, FiberId, FiberState, Result, Snapshot, Status,
+    coeffect::{Policy, Slot, Value},
+    fiber::{Binding, Committed, Fiber, Target},
+    key::ErasedKey,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub fibers: BTreeMap<FiberId, Fiber>,
+    pub reservations: BTreeMap<Slot, FiberId>,
+    pub closing: bool,
+}
+impl State {
+    pub fn fiber(&self, who: BindingId) -> Result<&Fiber> {
+        let fiber = self.fibers.get(&who.fiber).ok_or(Error::StaleActivation)?;
+        if fiber.epoch != who.epoch {
+            return Err(Error::StaleActivation);
+        }
+        Ok(fiber)
+    }
+    pub fn check(&self, who: BindingId, cleanup: bool) -> Result<()> {
+        let f = self.fiber(who)?;
+        if cleanup && f.state == FiberState::Unloading {
+            return Ok(());
+        }
+        if !matches!(f.state, FiberState::Loading | FiberState::Active) {
+            return Err(Error::StaleActivation);
+        }
+        if f.retired || f.target.as_ref() != Some(&f.committed_ids()) {
+            return Err(Error::TargetChanged);
+        }
+        Ok(())
+    }
+    pub fn resolve(&self, id: FiberId) -> Option<Committed> {
+        let f = &self.fibers[&id];
+        if f.retired || f.error.is_some() {
+            return None;
+        }
+        f.component
+            .spec
+            .inject
+            .keys()
+            .map(|key| {
+                let slot = Slot(*key, f.view.realm(*key));
+                let provider = *self.reservations.get(&slot)?;
+                let source = &self.fibers[&provider];
+                if source.state != FiberState::Active {
+                    return None;
+                }
+                Some((
+                    *key,
+                    Binding {
+                        id: source.identity(provider),
+                        value: source.bindings.get(&slot)?.clone(),
+                    },
+                ))
+            })
+            .collect()
+    }
+    pub fn target(&self, id: FiberId) -> Target {
+        self.resolve(id)
+            .map(|v| v.into_iter().map(|(k, b)| (k, b.id)).collect())
+    }
+    pub fn relied(&self, id: FiberId) -> Vec<FiberId> {
+        self.fibers
+            .iter()
+            .filter_map(|(other, f)| {
+                (*other != id && f.installed() && f.committed.values().any(|b| b.id.fiber == id))
+                    .then_some(*other)
+            })
+            .collect()
+    }
+    pub fn lookup(&self, who: BindingId, key: ErasedKey) -> Result<(Value, Option<Policy>)> {
+        let original = self.fiber(who)?;
+        let outer = original.view.policy(key)?;
+        let mut id = who.fiber;
+        loop {
+            let f = &self.fibers[&id];
+            if let Some(metadata) = f.component.spec.inject.get(&key) {
+                let binding = f
+                    .committed
+                    .get(&key)
+                    .ok_or(Error::InactiveAccess(key.name))?;
+                let policy = match (metadata.clone(), outer) {
+                    (Some(a), Some(b)) => Some(a.combine(&b)?),
+                    (a, b) => a.or(b),
+                };
+                return Ok((binding.value.clone(), policy));
+            }
+            if f.component.spec.provide.contains(&key) {
+                let value = f
+                    .bindings
+                    .get(&Slot(key, f.view.realm(key)))
+                    .cloned()
+                    .ok_or(Error::InactiveAccess(key.name))?;
+                return Ok((value, outer));
+            }
+            id = f.parent.ok_or(Error::UndeclaredAccess(key.name))?;
+        }
+    }
+    pub fn edges(&self, id: FiberId) -> Vec<FiberId> {
+        let f = &self.fibers[&id];
+        f.component
+            .spec
+            .inject
+            .keys()
+            .filter_map(|key| {
+                self.reservations
+                    .get(&Slot(*key, f.view.realm(*key)))
+                    .copied()
+            })
+            .collect()
+    }
+    fn reachable(&self, from: FiberId) -> BTreeSet<FiberId> {
+        let mut seen = BTreeSet::new();
+        let mut work = self.edges(from);
+        while let Some(id) = work.pop() {
+            if seen.insert(id) {
+                work.extend(self.edges(id));
+            }
+        }
+        seen
+    }
+    /// The mutually reachable subset is the SCC containing this fiber.
+    pub fn cycle(&self, id: FiberId) -> Vec<FiberId> {
+        let reachable = self.reachable(id);
+        if !reachable.contains(&id) {
+            return Vec::new();
+        }
+        reachable
+            .into_iter()
+            .filter(|other| self.reachable(*other).contains(&id))
+            .collect()
+    }
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            fibers: self
+                .fibers
+                .iter()
+                .map(|(id, f)| self.status(*id, f))
+                .collect(),
+        }
+    }
+    fn status(&self, id: FiberId, f: &Fiber) -> Status {
+        let mut blockers = Vec::new();
+        blockers.extend(f.operations.iter().map(|label| Blocker::InFlight {
+            effect: label.clone(),
+        }));
+        if let Some(effect) = &f.current {
+            blockers.push(Blocker::InFlight {
+                effect: effect.clone(),
+            });
+        }
+        let relied = self.relied(id);
+        if f.state == FiberState::Unloading && !relied.is_empty() {
+            blockers.push(Blocker::WaitingFor(relied));
+        }
+        if f.state == FiberState::Inactive && !f.retired {
+            let cycle = self.cycle(id);
+            if !cycle.is_empty() {
+                blockers.push(Blocker::DependencyCycle(cycle));
+            }
+            let missing = f
+                .component
+                .spec
+                .inject
+                .keys()
+                .filter(|key| {
+                    let slot = Slot(**key, f.view.realm(**key));
+                    self.reservations
+                        .get(&slot)
+                        .and_then(|p| self.fibers.get(p))
+                        .is_none_or(|p| {
+                            p.state != FiberState::Active || !p.bindings.contains_key(&slot)
+                        })
+                })
+                .map(|key| key.name)
+                .collect::<Vec<_>>();
+            if !missing.is_empty() {
+                blockers.push(Blocker::MissingDependencies(missing));
+            }
+        }
+        Status {
+            id,
+            name: f.component.name.clone(),
+            state: f.state,
+            epoch: f.epoch,
+            retired: f.retired,
+            parent: f.parent,
+            committed: f.committed.iter().map(|(k, b)| (k.name, b.id)).collect(),
+            pending_effects: f.receipts.len(),
+            failed_effect: f.failed_effect.clone(),
+            error: f.error.clone().map(Box::new),
+            blockers,
+        }
+    }
+    pub fn quiet(&self) -> bool {
+        self.fibers.values().all(|f| {
+            !f.busy
+                && f.calls == 0
+                && matches!(
+                    f.state,
+                    FiberState::Inactive
+                        | FiberState::Active
+                        | FiberState::Failed
+                        | FiberState::Faulted
+                )
+        })
+    }
+}

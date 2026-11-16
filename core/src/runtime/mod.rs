@@ -1,0 +1,116 @@
+mod commands;
+mod driver;
+pub(crate) mod protocol;
+mod state;
+
+use crate::{Component, Error, FiberId, Result, Snapshot, View};
+use protocol::Command;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+/// Cloneable command handle. The driver owns accepted work independently of
+/// callers. Call shutdown explicitly before dropping the enclosing Tokio runtime.
+#[derive(Clone)]
+pub struct Runtime {
+    pub(crate) tx: mpsc::UnboundedSender<Command>,
+}
+impl Runtime {
+    /// Must be called inside a Tokio runtime.
+    pub fn new() -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let runtime = Self { tx };
+        driver::Driver::start(runtime.clone(), rx);
+        runtime
+    }
+    pub(crate) async fn request<T>(
+        &self,
+        command: impl FnOnce(protocol::Reply<T>) -> Command,
+    ) -> Result<T> {
+        let (reply, response) = oneshot::channel();
+        self.tx
+            .send(command(reply))
+            .map_err(|_| Error::RuntimeClosed)?;
+        response.await.map_err(|_| Error::RuntimeClosed)?
+    }
+    pub async fn insert(&self, component: Component, view: View) -> Result<FiberId> {
+        self.request(|reply| Command::Insert {
+            component,
+            parent: None,
+            view,
+            reply,
+        })
+        .await
+    }
+    /// Monotone retirement request. Completion is observed via settle.
+    pub async fn retire(&self, id: FiberId) -> Result<()> {
+        self.request(|reply| Command::Retire(id, reply)).await
+    }
+    /// Revisions get a fresh identity. The old instance must be fully drained.
+    pub async fn revise(&self, id: FiberId, component: Component, view: View) -> Result<FiberId> {
+        let before = self.status().await?;
+        let old = before.get(id).ok_or(Error::UnknownFiber(id))?;
+        let parent = old.parent.map(|id| {
+            let status = before.get(id).expect("registered parent");
+            crate::BindingId {
+                fiber: id,
+                epoch: status.epoch,
+            }
+        });
+        self.retire(id).await?;
+        self.settle().await?;
+        self.remove_tree(id).await?;
+        self.request(|reply| Command::Insert {
+            component,
+            parent,
+            view,
+            reply,
+        })
+        .await
+    }
+    /// Remove only a retired, empty instance with no children.
+    pub async fn remove(&self, id: FiberId) -> Result<()> {
+        self.request(|reply| Command::Remove(id, reply)).await
+    }
+    /// Remove a drained ownership subtree, children before parents.
+    pub async fn remove_tree(&self, id: FiberId) -> Result<()> {
+        fn visit(id: FiberId, snapshot: &Snapshot, out: &mut Vec<FiberId>) {
+            for child in snapshot.fibers.iter().filter(|f| f.parent == Some(id)) {
+                visit(child.id, snapshot, out);
+            }
+            out.push(id);
+        }
+        let snapshot = self.status().await?;
+        if snapshot.get(id).is_none() {
+            return Err(Error::UnknownFiber(id));
+        }
+        let mut order = Vec::new();
+        visit(id, &snapshot, &mut order);
+        for id in order {
+            self.remove(id).await?;
+        }
+        Ok(())
+    }
+    pub async fn status(&self) -> Result<Snapshot> {
+        self.request(Command::Snapshot).await
+    }
+    /// Missing/cyclic dependencies are quiet inactive states, not a wait for
+    /// impossible activation. Faulted cleanup returns a structured error.
+    pub async fn settle(&self) -> Result<Snapshot> {
+        self.request(Command::Settle).await
+    }
+    /// Only times out observation. Accepted effects and inverses keep running.
+    pub async fn settle_timeout(&self, duration: Duration) -> Result<Snapshot> {
+        match tokio::time::timeout(duration, self.settle()).await {
+            Ok(result) => result,
+            Err(_) => Err(Error::TransitionStalled(self.status().await?)),
+        }
+    }
+    pub async fn shutdown(&self) -> Result<Snapshot> {
+        self.request(Command::Shutdown).await
+    }
+}
+impl Default for Runtime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
