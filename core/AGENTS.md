@@ -1,54 +1,54 @@
-# Rust composition kernel
+# Rust 组合内核
 
-`core/` is a Rust 2024 workspace member (`core` package, `composition_core` library), using Tokio for trusted in-process components. Shared dependency versions, lockfile and build output live at the workspace root
+`core/` 是 Rust 2024 工作区成员，包名 `core`，库名 `composition_core`。使用 Tokio 执行可信进程内组件。共享依赖版本、锁文件和构建目录位于工作区根目录
 
-## Semantic contract
+## 语义契约
 
-Source: [A Programming Paradigm for Spatiotemporal Composability, v1 (2026)](https://arxiv.org/pdf/2608.25512v1), §§3–5
+依据论文 [A Programming Paradigm for Spatiotemporal Composability，v1（2026）](https://arxiv.org/pdf/2608.25512v1) 第 3–5 节
 
-- `ComponentSpec` is immutable after insertion; `inject` and `provide` define the component interface
-- Registry/reservations/lifecycle state have one writer, the runtime coordinator; user futures never execute on the coordinator
-- Runtime::new_local binds all kernel tasks to the current LocalSet. Compatibility proxies remain Send, while actual !Send factories/services/inverses live in composition_compat's local registry
-- Key::unique allocates an opaque dynamic identity under a static diagnostic label; runtime interface names stay owned by compatibility registries, never leaked into static memory
-- Context::pin_installed returns a CallLease in the command reply, pinning an exported function's owner during execution; dropping either the lease or its unread reply queues Unpin. Never replace this with a bare acknowledgement that can leak the counter on cancellation
-- O-Insert reserves provisions even for inactive or failed instances; uniqueness is per typed key and realm
-- O-Retire is monotone; O-Remove requires retired, drained, childless instances
-- L-Begin fixes the committed view and starts a fresh activation epoch
-- L-Iter records each inverse before checking the next boundary; L-Finish publishes only an unchanged target
-- L-Divert lets an in-flight step land, then reverts its acquired effects; never abort an accepted acquisition
-- L-Leave stops discovery immediately; L-Unload waits for committed consumers, then runs inverses in LIFO order
-- `target` uses currently ACTIVE provider identities; `committed` pins the old bindings through cleanup
-- Ownership is a tree; dependencies are a separate graph. Child creation records retirement, not immediate removal
-- Before a parent starts a later activation episode, its retired/drained children are reaped children-first to release old provision reservations
-- Inherited declarations are materialized as effective child dependencies, so inherited capabilities are independently pinned during child cleanup
-- Service operations are mediated by `Context::call`; the component-facing API does not return raw service Arcs
-- Metadata is merged at invocation time; derived realm mappings are immutable, live metadata updates do not reload consumers
+- 插入后 `ComponentSpec` 不可变；`inject` 与 `provide` 定义组件接口
+- 注册表、服务预留和生命周期状态只有运行时协调器一个写者；用户 future 不在协调器上执行
+- `Runtime::new_local` 把所有内核任务绑定到当前 LocalSet；兼容代理保持 Send，真实的 !Send 工厂、服务与逆操作存放在 composition_compat 本地注册表
+- `Key::unique` 在静态诊断标签下分配不透明动态身份；运行时接口名称归兼容注册表所有，不得泄漏为静态字符串
+- `Context::pin_installed` 在命令回复中返回 CallLease，执行期间钉住导出函数所属实例；丢弃租约或未读取的回复均排队执行 Unpin。不得改成可能在取消时泄漏计数的普通确认
+- O-Insert 为未激活及失败实例保留服务槽位；唯一性按带类型键和域判断
+- O-Retire 单调；O-Remove 要求已退役、已清理且无子实例
+- L-Begin 固定已提交视图并开启新的激活代次
+- L-Iter 在检查下一个边界前记录每个逆操作；L-Finish 仅在目标未变时发布
+- L-Divert 等待在途步骤完成，再撤销其成功副作用；不得中止已经接受的资源获取
+- L-Leave 立即停止对外发现；L-Unload 等待已提交使用者，再按 LIFO 执行逆操作
+- `target` 使用当前 ACTIVE 提供者身份；`committed` 在清理期间钉住旧绑定
+- 归属关系是树，依赖关系是另一张图；创建子实例时登记退役，不立即移除
+- 父实例再次激活前，按子节点优先顺序回收上一代已退役且清理完毕的子实例，释放旧预留
+- 继承声明落实为有效子实例依赖，确保子实例清理期间独立钉住继承能力
+- 服务操作必须经 `Context::call`；面向组件的 API 不返回裸服务 Arc
+- 调用时合并元数据；派生域映射不可变，实时元数据更新不重载使用者
 
-## Failure contract
+## 失败契约
 
-- A returned acquisition error must be failure-atomic. Known successful subeffects are already owned by the runtime
-- Startup error/panic rolls back known effects and latches Failed; explicit revision creates a fresh identity
-- Cleanup error/panic latches Faulted, keeps committed dependencies and earlier receipts, and blocks unsafe provider release
-- Failed FnOnce inverses are not automatically retried. Remaining receipts and the failed label are observable
-- Observation timeout/caller cancellation never aborts accepted work. No asynchronous cleanup in Drop
-- Explicit shutdown is mandatory before tearing down the embedding Tokio runtime; faulted cleanup cannot be reported as a clean shutdown
-- Arbitrary operation inverses/commutativity are trusted semantic obligations, not Rust type proofs
-- External emissions, native code unloading, untrusted-code isolation and configuration loaders are outside this crate's guarantee
+- 资源获取返回错误时必须具备失败原子性；已知成功子副作用已由运行时接管
+- 启动错误或 panic 回滚已知副作用并保持 Failed；显式修订产生新身份
+- 清理错误或 panic 保持 Faulted，保留已提交依赖及更早的回执，阻止不安全的提供者释放
+- 失败的 FnOnce 逆操作不自动重试；剩余回执和失败标签必须可观察
+- 观察超时或调用者取消不能中止已接受工作；Drop 不做异步清理
+- 关闭外层 Tokio 前必须显式 shutdown；清理故障不能报告为干净关闭
+- 任意逆操作的正确性和交换性是可信语义义务，不是 Rust 类型证明
+- 对外发送、原生代码卸载、不可信代码隔离和配置加载不属于本 crate 的保证
 
-## Implementation map
+## 实现分布
 
-- `module.rs`, `effect.rs`: component factories, effect iterators and owned undo operations
-- `key.rs`, `id.rs`, `coeffect.rs`: typed identity, realm resolution and live interception
-- `context.rs`: mediated operation and child creation APIs
-- `fiber.rs`: instance data and public status/blocker snapshots
-- `runtime/state.rs`: target resolution, dependency graph, access checks and pure inspection
-- `runtime/driver.rs`, `runtime/commands.rs`: transition scheduling, command handling and completion events
-- `tests/`: deterministic concurrency scenarios and bounded property-based reference model
-- `../example/src/main.rs`: executable listener removal/provider replacement demonstration (separate workspace member)
+- `module.rs`、`effect.rs`：组件工厂、副作用迭代器和有所有权的逆操作
+- `key.rs`、`id.rs`、`coeffect.rs`：带类型身份、域解析和实时拦截
+- `context.rs`：受管操作和子实例创建 API
+- `fiber.rs`：实例数据及公开状态、阻塞快照
+- `runtime/state.rs`：目标解析、依赖图、访问检查和纯查询
+- `runtime/driver.rs`、`runtime/commands.rs`：状态转换调度、命令处理和完成事件
+- `tests/`：确定性并发场景和有界属性测试参考模型
+- `../example/src/main.rs`：监听器移除与提供者替换示例，属于独立工作区成员
 
-## Verification
+## 验证
 
-Run from the repository root:
+在仓库根目录运行：
 
 ```sh
 cargo fmt --all --check
@@ -57,6 +57,6 @@ cargo test --workspace
 cargo run -p example
 ```
 
-Use Notify/channels/Barrier to establish test order. Timeouts bound observation only; never infer cleanup from elapsed time. Keep early tests in memory without external services. Test model equivalence only under finite, acyclic, failure-free, total-provision assumptions
+通过 Notify、通道或 Barrier 建立测试顺序。超时只限制观察，不能根据等待时间推断清理完成。早期测试保持内存执行，不引入外部服务。模型等价测试仅在有限、无环、无失败且提供完整的假设下成立
 
-Do not commit `target/` or session-local `.pi/` state. Keep this contract and user-facing API documentation consistent with implementation
+不提交 `target/` 或会话本地 `.pi/` 状态。保持本契约、面向用户的 API 文档和实现一致

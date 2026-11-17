@@ -1,19 +1,19 @@
-# Workspace
+# 工作区
 
-Cargo workspace (Rust 2024, resolver 3)
+Cargo 工作区使用 Rust 2024，resolver 为 3
 
-- `core/`: composition kernel library; package `core`, library `composition_core`. Read core/AGENTS.md before modifying kernel semantics
-- `example/`: runnable consumer of the kernel using only its public API; package and binary `example`
-- `compat/`: language-neutral definitions, local execution, values and callable handles; package composition_compat
-- `compat-lua/`: embedded LuaJIT backend (vendored mlua, no send feature); package composition_lua
-- `agent/`: roles, model/tool loop, context, journal and multi-agent coordinator; package next_agent. Read agent/AGENTS.md for authority and recovery invariants
-- `tui/`: Ratatui/Crossterm full-screen dispatch client; package next_tui
-- `app/`: executable next-agents, strict config/examples and real PTY regression
-- Root `Cargo.toml`: member list, shared package metadata and dependency versions
-- Root `Cargo.lock`: the single committed dependency resolution
-- Root `target/`: shared generated build output, ignored by Git
+- `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
+- `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
+- `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
+- `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，不启用 send；包名 `composition_lua`
+- `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `next_agent`。权限与恢复约束见 `agent/AGENTS.md`
+- `tui/`：Ratatui/Crossterm 全屏调度客户端；包名 `next_tui`
+- `app/`：`next-agents` 可执行程序、严格配置、示例和真实 PTY 回归测试
+- 根 `Cargo.toml`：成员列表、共享包元数据和依赖版本
+- 根 `Cargo.lock`：唯一纳入版本管理的依赖锁文件
+- 根 `target/`：共享构建产物，由 Git 忽略
 
-Run commands from the repository root:
+在仓库根目录运行：
 
 ```sh
 cargo run -p example
@@ -27,8 +27,10 @@ python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 ```
 
-Do not introduce per-member lockfiles or duplicate the runnable example under core. Keep root README focused on usage, directory contracts in the corresponding AGENTS.md, and examples independent of private kernel modules
+不要引入成员级锁文件，也不要在 core 中复制可执行示例。根 README 面向使用者；目录约束写入对应 AGENTS.md；示例不得依赖内核私有模块
 
-Development/test profiles disable debug symbols and incremental compilation to bound disk usage on the current workspace. Do not silently re-enable multi-gigabyte caches
+开发和测试配置关闭调试符号与增量编译，以限制磁盘占用。不要擅自重新启用数 GB 的缓存
 
-User-facing configuration is strict JSON version 1. Real-model tests use local loopback servers; do not make paid provider requests or store API key values in committed configuration. Journals default outside the project under the user state directory and are exclusive-locked
+用户文档及角色提示词文档统一使用中文，保留代码标识符、命令、配置字段名和必要的协议原文。文档应描述当前实现，不保存过程汇报
+
+用户配置采用严格的版本 1 JSON。模型测试使用本地回环服务器，不调用付费服务，不把 API 密钥值写入提交的配置。日志默认放在项目之外的用户状态目录，并使用独占锁

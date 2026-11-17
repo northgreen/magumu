@@ -1,19 +1,19 @@
-# Language compatibility layer
+# 语言兼容层
 
-Package `composition_compat`, no interpreter dependency
+包名 `composition_compat`，不依赖解释器
 
-- `interface.rs`: language-independent Definition/Backend/Loader, versioned interface identities, mediated GuestContext and core proxy activation
-- `executor.rs`: LocalSet dispatcher, local callable and undo ownership; real language objects are !Send, only handles/results cross core command boundaries
-- `value.rs`: owned cross-language values and callable capabilities
-- `resources.rs`: local TaskHandle and bounded StreamHandle, cooperative cancellation and close priority
-- `tests/local.rs`: non-Send resource acquisition, cancelled waiters, exact thread ownership and dynamic interface identity regression tests
+- `interface.rs`：语言无关的 Definition/Backend/Loader、版本化接口身份、受管 GuestContext 和内核代理激活
+- `executor.rs`：LocalSet 分发器、本地可调用对象与逆操作所有权；真实语言对象保持 !Send，只有句柄和结果跨越内核命令边界
+- `value.rs`：有所有权的跨语言值与可调用能力
+- `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级
+- `tests/local.rs`：非 Send 资源获取、等待者取消、精确线程归属和动态接口身份回归
 
-All local operations and inverses run via spawn_local, outside dispatcher borrows. Never hold RefCell guards across guest await or implement unsafe Send for language objects. Core Runtime::new_local keeps kernel operations on the same LocalSet as well
+所有本地操作与逆操作通过 spawn_local 执行，不占用分发器借用。不得跨脚本 await 持有 RefCell 借用，也不得为语言对象实现不安全的 Send。内核 Runtime::new_local 也必须留在同一个 LocalSet
 
-Only core-owned operations may directly call endpoints: use GuestContext::invoke/call to preserve cancellation-safe undo registration. Output conversion failure after acquisition must use Effect::failed with the inverse, not return Err and drop cleanup responsibility
+只有内核接管的操作可以直接调用端点。使用 GuestContext::invoke/call 保证取消安全的逆操作登记。资源获取后输出转换失败，必须用保留逆操作的 Effect::failed，不能直接返回 Err 丢失清理责任
 
-Service handlers receive the caller's Context; handle invocation is an explicit capability delegation. Interface names are versioned nominal contracts, not structural schemas. Dynamic names map to unique core keys without static string leaks
+服务处理器接收调用者 Context，句柄调用代表显式能力委托。接口名是版本化名义契约，不是结构模式；动态名称映射到唯一内核键，不泄漏静态字符串
 
-Exported guest functions pin their creating activation via GuestContext::pin_installed, not the caller's identity. Core CallLease travels in the reply itself so cancellation cannot leak a pin. Drop releases it through a command. Reject handles from completed epochs. Provider leases protect in-flight execution, not arbitrary future external side effects
+导出脚本函数通过 GuestContext::pin_installed 钉住创建自己的激活，不是钉住调用者。CallLease 必须随内核回复传递，避免取消泄漏计数；Drop 通过命令释放。拒绝已结束代次的句柄。提供者租约保护在途执行，不保证未来任意外部副作用
 
-Run cargo test -p composition_compat and workspace Clippy. Shutdown runtime before executor.close. Close refuses pending/failed inverses; it must never declare resource cleanup merely because callable references were dropped
+运行 `cargo test -p composition_compat` 和工作区 Clippy。先 shutdown 运行时，再 executor.close。close 必须拒绝待执行或失败逆操作，不能仅因丢弃可调用引用就宣称资源已清理

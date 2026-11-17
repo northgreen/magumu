@@ -1,11 +1,11 @@
-# Example application
+# 示例应用
 
-Standalone executable workspace member named `example`; depends on the `core` package as `composition_core`
+独立可执行工作区成员，包名 `example`，通过库名 `composition_core` 依赖 `core` 包
 
-`src/main.rs` demonstrates typed service operations, reversible listener registration, selective retirement, provider revision and explicit shutdown. Use only public kernel APIs; keep the example self-contained and free of network/database dependencies
+`src/main.rs` 展示带类型服务操作、可逆监听器注册、选择性退役、提供者修订和显式关闭。只使用内核公开 API，保持示例自包含，不依赖网络或数据库
 
-Run `cargo run -p example` from the workspace root. The application must assert real callback counts, unchanged B epoch after retiring A, a new B epoch after provider replacement, and zero listeners after shutdown
+在根目录执行 `cargo run -p example`。应用必须断言真实回调数量、退役 A 后 B 的激活代次不变、替换提供者后 B 的代次改变，以及关闭后监听器归零
 
-Shared versions and dependencies belong in the root Cargo.toml; do not add a member-local Cargo.lock
+共享版本和依赖写入根 Cargo.toml，不添加成员级 Cargo.lock
 
-`src/bin/lua.rs` is the Rust/LuaJIT cooperation example, with scripts in `lua/`. Run cargo run -p example --bin lua. It uses Runtime::new_local and a compatibility LocalExecutor within one LocalSet; native callbacks capture Rc values and assert owner thread identity. Keep the embedded LuaJIT (jit.version) assertion and zero-resource shutdown checks. The original example remains the default binary
+`src/bin/lua.rs` 是 Rust/LuaJIT 协作示例，脚本位于 `lua/`。运行 `cargo run -p example --bin lua`。在一个 LocalSet 中使用 Runtime::new_local 和兼容层 LocalExecutor；原生回调捕获 Rc 并断言所属线程。保留嵌入式 LuaJIT 的 `jit.version` 断言及关闭后资源归零检查。原 Rust 示例保持为默认二进制

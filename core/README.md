@@ -1,26 +1,30 @@
 # composition_core
 
-A small Rust runtime for dynamically composing **trusted in-process components**, based on [A Programming Paradigm for Spatiotemporal Composability (2026), v1](https://arxiv.org/pdf/2608.25512v1)
+用于动态组合**可信进程内组件**的小型 Rust 运行时，依据论文 [A Programming Paradigm for Spatiotemporal Composability（2026），v1](https://arxiv.org/pdf/2608.25512v1) 实现
 
-Components declare dependencies and services, acquire resources through a Context, and hand the runtime an inverse for every successful effect. Removing a component reverts only its effects. Removing a provider drains its consumers before releasing the old service
+组件声明依赖和服务，通过 Context 获取资源，为每个成功副作用提供逆操作。移除组件只撤销它自己的副作用；移除提供者时，先等待使用者清理，再释放旧服务
 
-## Run the demonstration
+## 运行示例
 
 ```sh
 cargo run -p example
 ```
 
-The separate [`example` workspace member](../example/README.md) registers two real event callbacks, removes A while B keeps running at the same activation epoch, replaces the provider (B reactivates), and shuts down with zero listeners
+独立的 [`example` 工作区成员](../example/README.md) 注册两个真实事件回调；移除 A 后，B 保持原激活代次继续工作；替换提供者后，B 重新激活；关闭后监听器归零
+
+输出含义如下：
 
 ```text
-after removing A: 1 real listener remains, B epoch=1
-after provider replacement: B epoch=2
-after shutdown: 0 real listeners
+移除 A 后：仍有 1 个真实监听器，B 的激活代次为 1
+替换提供者后：B 的激活代次为 2
+关闭后：真实监听器为 0
 ```
 
-## Component API
+以上为输出含义，程序当前使用英文标签
 
-A `Component` contains an immutable `ComponentSpec` and a factory producing a fresh `Activation` for each activation episode. Bind configuration by capturing it in the factory; factories can be shared across instances
+## 组件 API
+
+`Component` 包含不可变的 `ComponentSpec` 和工厂，每次激活都由工厂创建新的 `Activation`。配置通过工厂闭包捕获，同一个工厂可以供多个实例共享
 
 ```rust
 use composition_core::{Activation, BoxFuture, Component, ComponentSpec, Context,
@@ -50,11 +54,11 @@ let live = Arc::new(AtomicUsize::new(0));
 let factory_count = live.clone();
 let component = Component::new("counter", ComponentSpec::new(),
     move || Counter(factory_count.clone()));
-let runtime = Runtime::new(); // inside an existing Tokio runtime
+let runtime = Runtime::new(); // 在已有的 Tokio 运行时内创建
 let id = runtime.insert(component, View::default()).await?;
 runtime.settle().await?;
 assert_eq!(live.load(Ordering::SeqCst), 1);
-runtime.retire(id).await?; // request, not a claim of completed disposal
+runtime.retire(id).await?; // 提交退役请求，不代表清理已经完成
 runtime.settle().await?;
 assert_eq!(live.load(Ordering::SeqCst), 0);
 runtime.shutdown().await?;
@@ -62,58 +66,58 @@ runtime.shutdown().await?;
 # }
 ```
 
-`Step::Continue(undo)` yields an iterator boundary; `Step::Done(undo)` also records its final inverse. `ctx.effect` can register successful substeps before a later step fails. Undo operations receive a cleanup Context, so they can still invoke the episode's original providers
+`Step::Continue(undo)` 产生迭代边界；`Step::Done(undo)` 也会记录最终逆操作。`ctx.effect` 可以在后续步骤失败前登记已经成功的子步骤。逆操作接收清理专用 Context，仍可调用本次激活原先绑定的提供者
 
-### Services and access
+### 服务与访问
 
-- `Key<S>::new("namespace.service")` is typed and namespaced; it is not an external ABI identifier
-- `ComponentSpec::inject(key)` or `inject_with(key, metadata)` declares consumption
-- `ComponentSpec::provide(key)` reserves a service slot even while the instance is inactive
-- `ctx.provide(key, value).await` installs a binding; only ACTIVE providers are discoverable
-- `ctx.call(key, operation).await` checks the declaration and activation identity, then executes a typed `Operation<S>` against the committed provider
-- Operations return `Effect<Output>`; read-only operations use `Effect::read(output)`
-- `ctx.spawn(component, view).await` creates an owned child, tracked by a retirement inverse
-- Child instances materialize inherited declarations as effective dependencies, pinning inherited services through child cleanup
+- `Key<S>::new("namespace.service")` 是带类型与命名空间的键，不是外部 ABI 标识
+- `ComponentSpec::inject(key)` 或 `inject_with(key, metadata)` 声明服务消费
+- `ComponentSpec::provide(key)` 预留服务槽位，即使实例尚未激活也保留
+- `ctx.provide(key, value).await` 安装绑定，只有 ACTIVE 提供者可被发现
+- `ctx.call(key, operation).await` 检查声明与激活身份，再对已提交提供者执行带类型的 `Operation<S>`
+- 操作返回 `Effect<Output>`；只读操作使用 `Effect::read(output)`
+- `ctx.spawn(component, view).await` 创建有归属的子实例，并登记退役逆操作
+- 子实例把继承声明落实为有效依赖，在自身清理期间独立钉住继承服务
 
-Use operations whose inverses affect only their own registration/resource. The runtime serializes control-state changes, not arbitrary service internals: service implementations must provide their own concurrency control. Operations receive borrowed services inside trusted adapters; do not leak service references or capabilities through outputs
+逆操作只能影响自己的注册或资源。运行时串行化控制状态变更，不会自动串行化任意服务内部操作；服务必须自行控制并发。可信适配器内部可以借用服务，但不能通过返回值泄漏服务引用或能力
 
-### Realms and interception
+### 域与拦截
 
-`view.isolate(key, RealmId::new())` derives a view resolving that logical key in another realm. The parent stays unchanged. Provisions conflict only within the same realm
+`view.isolate(key, RealmId::new())` 派生一个视图，把逻辑键解析到另一个域，父视图保持不变。服务提供冲突只发生在同一域内
 
-`Metadata` defines a service's associative merge with a default identity. Declaration metadata is merged with context metadata, giving the context the right operand. Derived interception layers merge inherited metadata with their own layer on the right
+`Metadata` 为服务定义满足结合律的合并方式及默认单位元。声明元数据与上下文元数据合并时，上下文位于右侧；派生拦截层把自己的元数据作为右操作数与继承值合并
 
-`view.intercept(key, metadata)` creates a derived layer; `update_intercept` replaces that layer's live metadata. Every invocation reads the current policy without changing the consumer's epoch. Removing a layer's contribution uses the metadata identity value. All operations/policy layers for a key must agree on metadata type or return `TypeMismatch`
+`view.intercept(key, metadata)` 创建派生层；`update_intercept` 替换该层实时元数据。每次调用读取当前策略，无需改变使用者激活代次。用单位元移除层贡献。同一键的操作与策略层必须使用一致的元数据类型，否则返回 `TypeMismatch`
 
-### Observation and revision
+### 观察与修订
 
-`status()` returns states, epochs, committed binding identities, pending undo counts, failed-effect labels and blockers. Blockers distinguish missing dependencies, strongly connected cycles, in-flight operations and consumers preventing provider release
+`status()` 返回状态、激活代次、已提交绑定身份、待执行逆操作数量、失败副作用标签和阻塞原因。阻塞原因区分缺失依赖、强连通环、在途操作，以及阻止提供者释放的使用者
 
-`settle()` waits for transitions to reach a quiet state. Missing/cyclic dependencies are quiet Inactive instances, not startup failures. `settle_timeout(duration)` only stops observation and returns `TransitionStalled(snapshot)`; accepted work continues
+`settle()` 等待状态转换进入静止状态。缺失或循环依赖会形成静止的 Inactive 实例，不属于启动失败。`settle_timeout(duration)` 只停止观察并返回 `TransitionStalled(snapshot)`，已接受的工作继续执行
 
-Before a parent begins another activation episode, retired and drained children from its previous episode are removed children first, releasing their provision reservations so the new episode can recreate them
+父实例开启下一次激活前，上一代已退役且清理完毕的子实例按子节点优先顺序移除，释放服务预留，以便新一代重新创建
 
-`retire(id)` is monotone and idempotent while the instance exists. `remove(id)` requires a retired, drained, childless instance; `remove_tree(id)` removes a drained subtree children first. `revise(id, component, view)` retires/removes the old subtree and inserts a fresh instance, preserving its parent ownership when possible. Revision waits for global settle and returns an error if the runtime has a cleanup fault
+实例存在期间，`retire(id)` 单调且幂等。`remove(id)` 要求实例已退役、已清理且无子节点；`remove_tree(id)` 按子节点优先顺序移除清理完毕的子树。`revise(id, component, view)` 先退役并移除旧子树，再插入新实例，尽可能保留父级归属。修订等待全局静止；运行时存在清理故障时返回错误
 
-## Failure and recovery boundary
+## 失败与恢复边界
 
-Startup failures roll back known successful effects and latch Failed. They do not retry endlessly against an unchanged environment. A new revision is an explicit retry
+启动失败会回滚已知成功副作用，并保持 Failed 状态；不会在环境不变时无限重试。显式修订才会创建新的重试实例
 
-Cleanup failures latch Faulted, retain earlier inverses and committed dependencies, and block unsafe provider teardown. `settle` and `shutdown` return `Faulted(snapshot)` rather than declaring cleanup complete. Failed FnOnce inverses are consumed and cannot automatically be retried; the embedding application must handle unrecoverable residual resources
+清理失败会保持 Faulted，保留更早的逆操作和已提交依赖，阻止不安全的提供者拆卸。`settle` 和 `shutdown` 返回 `Faulted(snapshot)`，不能宣称清理完成。失败的 FnOnce 逆操作已经消耗，无法自动重试；嵌入应用必须处理不可恢复的残留资源
 
-Once accepted, an acquisition or undo is driven to completion independently of caller cancellation. Inertial steps may therefore delay retirement indefinitely if their futures never return. Use cooperative, bounded adapters and inspect stalled transitions; forced abort is not safe recovery
+一旦接受获取资源或逆操作，就会独立于调用者取消继续推进。若相应 future 永不返回，退役可能无限延迟。适配器应合作式执行并具有边界，通过快照检查停滞；强行中止不是安全恢复
 
-Always call and await `shutdown()` before stopping the embedding Tokio runtime. Dropping a Runtime/Context handle does not perform asynchronous cleanup, and dropping Tokio itself can still abort its tasks
+停止外层 Tokio 运行时前，必须调用并等待 `shutdown()`。丢弃 Runtime/Context 不会执行异步清理；直接关闭 Tokio 仍可能中止其任务
 
-For thread-bound embedded languages, use `Runtime::new_local()` inside a Tokio `LocalSet`. All kernel tasks then use `spawn_local` on that owner thread. Core proxies still satisfy Send; actual non-Send interpreter objects, factories and inverses are supported through the [`composition_compat`](../compat/README.md) local registry. The [`LuaJIT backend`](../compat-lua/README.md) and `cargo run -p example --bin lua` demonstrate this path
+线程绑定的嵌入语言应在 Tokio `LocalSet` 中使用 `Runtime::new_local()`，内核通过 `spawn_local` 留在所属线程。内核代理仍满足 Send，真实的非 Send 解释器对象、工厂与逆操作由 [`composition_compat`](../compat/README.md) 本地注册表保存。[LuaJIT 后端](../compat-lua/README.md) 和 `cargo run -p example --bin lua` 展示该路径
 
-This is not a sandbox or native-code hot loader. The runtime does not roll back sent messages, committed transactions, or arbitrary global writes. Arbitrary Rust callbacks can bypass Context; guarantees apply to cooperative operations with valid inverses and the required cross-component independence. Panic handling recovers known effects, not untracked external mutations
+本运行时不是沙箱或原生代码热加载器，不会回滚已发消息、已提交事务或任意全局写入。任意 Rust 回调都可能绕过 Context；保证仅适用于具备有效逆操作、满足跨组件独立性要求的合作式操作。panic 恢复只能处理已知副作用，不能恢复未跟踪的外部修改
 
-## Tests
+## 测试
 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-The tests use memory services and controlled asynchronous notifications. A bounded property-based DAG model compares insertion/retirement schedules and actual live resource counts, without treating test coverage as a formal proof
+测试使用内存服务和受控异步通知。有界的属性测试 DAG 模型对照插入、退役调度与真实存活资源数量；测试覆盖不等于形式化证明

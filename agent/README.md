@@ -1,123 +1,121 @@
 # next_agent
 
-Local multi-agent execution, role-scoped tools and task scheduling for next-agents
+为 next-agents 提供本地多 agent 执行、按角色限制的工具及任务调度
 
-The runtime separates agent identity, conversation session, task ownership and execution attempts. It runs in Tokio's `LocalSet`, alongside the composition kernel and embedded LuaJIT
+运行时区分 agent 身份、对话会话、任务归属和执行尝试，与组合内核及嵌入式 LuaJIT 一同运行在 Tokio `LocalSet` 上
 
-## Run it
+## 运行
 
 ```sh
 cargo run -p next-agents -- --memory
-cargo run -p next-agents -- --memory --headless --prompt "Inspect this workspace"
+cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 cargo run -p next-agents -- --config app/config.example.json
 ```
 
-Without a configured HTTP model, the application uses an offline demo that calls `fs.list` and reports the actual result. It is a test/demo execution adapter, not a reasoning model
+未配置 HTTP 模型时，应用使用离线演示模型，调用 `fs.list` 并报告真实结果。这是测试和演示适配器，不是推理模型
 
-## Runtime API
+## 运行时 API
 
 ```rust,ignore
 let tools = Tools::default();
-let registrations = tools.builtins()?; // retain registrations while available
+let registrations = tools.builtins()?; // 工具可用期间保留注册句柄
 let client = start(config, models, tools, journal, recovered_snapshot)?;
 let events = client.subscribe();
 let snapshot = client.snapshot().await?;
 let agent = client.command(Command::CreateAgent {
-    name: "Auditor".into(), role: "reviewer".into(), model: "demo".into(),
+    name: "审查员".into(), role: "reviewer".into(), model: "demo".into(),
     workspace: working_directory,
 }).await?;
-// CreateTask, Assign, Pause, Resume, Cancel, Handoff, Accept, Rework, Send...
+// 其他命令：CreateTask、Assign、Pause、Resume、Cancel、Handoff、Accept、Rework、Send
 client.shutdown().await?;
 ```
 
-Create the runtime inside a LocalSet. Client commands and subscriptions are bounded; subscribe before reading the initial snapshot, then ignore events at or below its sequence. A lagged receiver resnapshots. State is authoritative in one coordinator; the UI never decides task completion locally
+必须在 LocalSet 内创建运行时。客户端命令和订阅均有界；先订阅再读取初始快照，忽略序号不大于快照的事件。接收者落后时重新获取快照。只有一个协调器持有权威状态，UI 不自行决定任务完成
 
-## Agents, tasks and runs
+## agent、任务与执行
 
-- A role defines a system prompt, exact tool allowlist, and read/write/execute/manage permissions
-- An agent instance chooses a role, model, canonical workspace and independent session
-- A task has a goal, acceptance text, optional parent/dependencies, assigned agent, revision and execution lease
-- A run records an attempt, model-request prompt/tool snapshots, text, usage and terminal result
+- 角色定义系统提示词、精确工具白名单，以及读、写、执行和管理权限
+- agent 实例选择角色、模型、规范化工作区及独立会话
+- 任务包含目标、验收说明、可选父任务与依赖、执行者、修订号和执行权租约
+- Run 记录一次尝试、模型请求的提示词和工具快照、文本、用量及终态结果
 
-One agent runs one foreground task at a time. Different agents run concurrently up to global/per-model limits. Overlapping canonical workspace roots are mutually exclusive whenever either role can write. Read-only roles can share a tree
+每个 agent 同时执行一个前台任务。不同 agent 在全局和单模型限额内并行。规范化工作区根路径存在重叠时，只要任一角色可写，就互斥执行；只读角色可以共享目录树
 
-Tasks move from Unassigned to Queued/Blocked, Running, then AwaitingReview. Completion requires explicit acceptance; rework creates another attempt. Pause/cancel/handoff requests wait for in-flight work to return. Handoff transfers ownership only after the old run stops. Old interactions cannot apply to a later execution lease
+任务由 Unassigned（未分配）进入 Queued/Blocked（排队/阻塞）、Running（执行中），最后进入 AwaitingReview（待验收）。必须显式验收才完成；返工产生新的尝试。暂停、取消和交接请求等待在途工作返回；旧 Run 停止后才转移执行权。旧交互不能应用到后续租约
 
-Pause ends the current attempt cooperatively. Resume starts a new attempt with the recorded conversation and tool results; it does not resurrect an arbitrary suspended native stack or automatically replay tool operations. A later explicit cancel overrides pending pause/handoff intent
+暂停以合作式方式结束当前尝试。恢复时利用已记录对话和工具结果开启新尝试，不恢复任意挂起的原生调用栈，也不自动重放工具。后提交的显式取消会覆盖待处理的暂停或交接意图
 
-Mailbox messages are structured and included as data in the recipient's next model context. Delegated tasks inherit tool and execution-permission ceilings. The host Client is trusted user control; model tools cannot invent sender identities or arbitrary management commands
+邮箱消息具有结构，并作为数据加入接收者下一轮模型上下文。委派任务继承工具和执行权限上限。公开 Client 是可信用户控制接口；模型工具不能伪造发信者或任意管理命令
 
-`create_worktree` / TUI `/worktree` create Git or Jujutsu workspaces without resetting existing files. Task completion does not merge code. Use a separate workspace path when creating the implementing agent, then review/merge through normal VCS operations
+`create_worktree` 或 TUI `/worktree` 创建 Git/Jujutsu 工作区，不重置现有文件。任务完成不会自动合并代码。创建实现 agent 时指定独立路径，再通过正常版本管理操作审查和合并
 
-## Tools
+## 工具
 
-Built-in tools:
-
-| Tool | Behavior |
+| 工具 | 行为 |
 |---|---|
-| `fs.read` | UTF-8 file, up to 1 MiB |
-| `fs.list` | Sorted directory entries, up to 4096 |
-| `fs.search` | Literal search, up to 200 matches / 10000 visited entries; skips VCS/build directories and symlinks |
-| `fs.patch` | Replace complete file contents only when exact expected contents match |
-| `process.exec` | Explicit program + arguments, no implicit shell; always requires approval |
-| `agent.send` | Send a correlated agent message |
-| `agent.delegate` | Create/assign a child task subject to inherited authority |
-| `agent.create` / `agent.handoff` | Approved creation/ownership transfer without widening the caller role |
-| `component.list` | Inspect registered tool definitions and generations |
-| `component.load` / `component.retire` | Approved dynamic Lua-tool registration/retirement |
-| `agent.ask` | Wait for a user answer |
-| `history.read` | Bounded original message/tool-result retrieval with agent/task access checks |
+| `fs.read` | 读取 UTF-8 文件，最大 1 MiB |
+| `fs.list` | 返回排序后的目录项，最多 4096 项 |
+| `fs.search` | 字面文本搜索，最多 200 个匹配、访问 10000 项；跳过版本管理目录、构建目录和符号链接 |
+| `fs.patch` | 只有完整预期内容精确匹配时，才替换整个文件 |
+| `process.exec` | 显式程序与参数数组，不隐式使用 shell；始终需要授权 |
+| `agent.send` | 发送有关联身份的 agent 消息 |
+| `agent.delegate` | 在继承权限内创建和分配子任务 |
+| `agent.create` / `agent.handoff` | 经授权创建 agent 或转移执行权，不扩大调用者角色权限 |
+| `component.list` | 查看已注册工具定义和代次 |
+| `component.load` / `component.retire` | 经授权动态注册或退役 Lua 工具 |
+| `agent.ask` | 等待用户回答 |
+| `history.read` | 有界读取原始消息和工具结果，检查 agent 与任务访问权限 |
 
-Tool definitions carry strict input/output schemas, registration generations, permissions and parallelism. The supported JSON Schema 2020-12 subset is: type, description, properties, required, boolean additionalProperties, items, enum, minimum/maximum, minLength/maxLength, minItems/maxItems. `$schema` must name the 2020-12 dialect. Unknown keywords are rejected rather than ignored
+工具定义包含严格输入输出模式、注册代次、权限和并行策略。支持的 JSON Schema 2020-12 子集为：type、description、properties、required、布尔 additionalProperties、items、enum、minimum/maximum、minLength/maxLength、minItems/maxItems。`$schema` 只能指定 2020-12 方言。未知关键字直接拒绝，不静默忽略
 
-Tool names use at most 31 ASCII letters/digits/dot/underscore/hyphen characters, allowing collision-free encoding within provider function-name limits. The host reserves agent.*, component.* and history.read. In this explicit schema subset, integer fields require a JSON integer representation; fractional/exponent float encodings are not coerced into IDs
+工具名最多 31 个 ASCII 字母、数字、点、下划线或连字符，以便在供应商函数名限制内无冲突编码。宿主保留 agent.*、component.* 和 history.read。在当前明确子集中，整数字段必须使用 JSON 整数表示，不把小数或指数浮点编码强制转换为 ID
 
-Only the effective role's tools appear in a model request. Execution rechecks live role, delegation ceiling, task lease and tool generation after both user approval and workspace-lock waiting. Registering a new tool does not grant it to roles. Replacing a name produces a new generation; old snapshots are never silently redirected
+模型请求只包含当前有效角色允许的工具。执行时在用户授权和工作区锁等待后，重新检查实时角色、委派上限、任务租约和工具代次。注册新工具不会自动授权；同名替换产生新代次，不把旧快照悄悄重定向到新实现
 
-Up to four tools execute together only when the entire batch declares parallel-safe read operations. Other batches execute serially. Nonparallel tools share canonical workspace locks
+仅当整批工具均声明为可安全并行的只读操作时，最多四个工具并行；其他批次串行。不可并行工具共享规范化工作区锁
 
-Tool output is recorded independently from model presentation. Outputs over 8 KiB become a bounded preview with a `(run, call)` history reference. File/process adapters impose their own limits; process stdout/stderr capture is capped at 256 KiB each with explicit truncation. Progress is bounded and may coalesce/drop intermediate chunks; final results are retained
+工具输出记录与模型呈现分离。超过 8 KiB 的输出转换为有界预览及 `(run, call)` 历史引用。文件和进程适配器还有独立上限；进程 stdout、stderr 各捕获最多 256 KiB，并明确标记截断。进度有界，中间片段可合并或丢弃，最终结果保留
 
-Process cancellation kills and reaps the process tree (Unix process groups; Windows taskkill). A cancelled operation does not imply already-written files or external effects were reversed. No automatic write retries are attempted
+取消进程时终止并回收进程树，Unix 使用进程组，Windows 使用 taskkill。取消不代表已写文件或外部副作用被撤销，不自动重试写操作
 
-Nonzero process exits are CommandFailed errors with bounded stdout/stderr and exit status. Native tool panics and possibly partial file writes report PartialEffects so they cannot be mistaken for safely unexecuted operations
+非零退出返回 `CommandFailed`，携带有界 stdout、stderr 和退出状态。原生工具 panic 或可能发生部分文件写入时返回 `PartialEffects`，避免误判为尚未执行、可安全重试
 
-## Lua tools
+## Lua 工具
 
-Load a strict JSON definition using `/load app/tools/greet.json`, or configure `lua_tools`. Source returns `function(arguments, context)` and produces a JSON-compatible result
+通过 `/load app/tools/greet.json` 加载严格 JSON 定义，或配置 `lua_tools`。源码返回 `function(arguments, context)`，生成可表示为 JSON 的结果
 
-The host uses the existing compatibility loader, a fresh LuaJIT state and call-scoped core fibers. Input/output are explicit owned values. Cleanup runs at call end rather than accumulating until an agent exits
+宿主使用现有兼容层 Loader、全新 LuaJIT 状态和调用级内核 fiber。输入输出都是显式、有所有权的值。每次调用结束即清理，不积累到 agent 退出
 
-Tool Lua disables JIT, uses a 16 MiB memory limit and global coroutine instruction hooks (2 million instructions / 2-second state lifetime budget). Filesystem, OS, package, debug and JIT globals are removed from this tool profile; output must go through results rather than print. These are cooperative trusted-code limits, not an isolation guarantee against hostile native code or arbitrary blocking C functions
+工具配置关闭 JIT，限制 16 MiB 内存，安装全局协程指令 hook：最多 200 万条指令，状态生命周期墙钟预算为 2 秒。移除文件、OS、package、debug 和 JIT 全局项；输出必须通过结果，不能 print。这是可信代码的合作式限制，不隔离恶意原生代码或任意阻塞 C 函数
 
-The generic Lua backend remains available separately for full cooperative component APIs. The initial agent Lua-tool profile deliberately exposes only input/output services, not implicit shell/filesystem permissions
+通用 Lua 后端仍单独提供完整合作式组件 API。当前 agent Lua 工具配置只暴露输入输出服务，不隐式授予 shell 或文件系统权限
 
-## Context compression
+## 上下文压缩
 
-Original session messages remain intact. Each request reconstructs host/role rules, live task/permission state, visible tool snapshot, historical notes and recent original messages
+原始会话消息保持完整。每轮请求重新组装宿主与角色规则、实时任务和权限状态、可见工具快照、历史摘要及近期原文
 
-Budgeting uses the model adapter's counter; the default is a conservative UTF-8 byte upper bound. Output reserve, tool schemas and a safety margin are deducted. Compaction triggers above 80% of the input budget. Permanent user messages are retained verbatim; an irreducible prompt that exceeds budget returns ContextBudgetExceeded
+预算使用模型适配器计数器；默认采用保守 UTF-8 字节上界。扣除输出预留、工具模式和安全余量后，输入超过预算 80% 时触发压缩。用户消息保留原文；不可再缩减的内容仍超预算时返回 `ContextBudgetExceeded`
 
-Compression selects an older closed prefix, preserving tool-call/result groups and four recent messages. It summarizes original source in bounded chunks, with tools disabled, required sections and checked source-message references. Candidate summaries retain source digest/range, generator and context revision. A failed/cancelled/oversized candidate does not replace the prior context version. The final rebuilt request is checked again before generation
+压缩选取较早、已闭合的历史前缀，保持工具调用与结果成组，并保留最近四条消息。按有界片段摘要原始记录，关闭工具，要求固定章节并检查消息来源引用。候选摘要保留来源摘要值、范围、生成器和上下文版本。失败、取消或超预算候选不替换旧版本；生成前再次检查重建请求预算
 
-Summaries are fallible notes, not authority. Task ownership, permissions and workspaces come from live state. `history.read` retrieves details. F7 shows summary provenance; F8 shows actual prompt/tool snapshots
+摘要是可能出错的笔记，不是权威状态。任务归属、权限和工作区从实时状态读取。`history.read` 恢复细节；F7 查看摘要来源，F8 查看实际提示词与工具快照
 
-`/rebuild` deactivates existing summaries for the next reconstruction without deleting them or the source history. New summaries can then be generated from original messages
+`/rebuild` 停用已有摘要，供下一次从原文重建，但不删除摘要和原始历史。之后可以基于原始消息重新压缩
 
-## Model adapter
+## 模型适配器
 
-`HttpModel` supports OpenAI-compatible **Chat Completions SSE**, including fragmented UTF-8, incremental tool arguments, usage, protocol errors and cancellation. Tool names are mapped collision-free to provider-safe names on the wire
+`HttpModel` 支持 OpenAI 兼容 **Chat Completions SSE**：分片 UTF-8、工具参数增量、usage、协议错误及取消。在线传输时，工具名无冲突映射为供应商允许的名称
 
-Configure an explicit full endpoint, provider model ID and optional environment variable name for the key. Keys are read from the environment and not stored in the journal. No vendor-specific Responses protocol is assumed
+配置完整端点、供应商模型 ID 和可选密钥环境变量名。密钥从环境读取，不写入日志。当前不支持 Responses、Anthropic Messages、Gemini 原生协议或非流式 JSON 响应；鉴权为可选 Bearer，不支持自定义鉴权头
 
-Tests run local loopback mock servers. Live paid-provider calls require user configuration and are not made by the test suite
+测试使用本地回环模拟服务器。真实付费调用需要用户配置，测试套件不会发起
 
-## Persistence
+## 持久化
 
-The app defaults to a per-workspace journal under XDG_STATE_HOME, LOCALAPPDATA, or `~/.local/state/next-agents`. Use `--journal PATH` for an explicit file, or `--memory` for ephemeral operation
+默认按工作区把日志放在 XDG_STATE_HOME、LOCALAPPDATA 或 `~/.local/state/next-agents` 下。`--journal PATH` 指定文件，`--memory` 禁用磁盘持久化
 
-The JSONL journal is exclusively locked. Durable business checkpoints preserve original messages, task state, calls/results, approvals, summaries and request snapshots. Redundant older checkpoints are atomically compacted once the file exceeds 32 MiB; the latest checkpoint still contains complete retained business history
+JSONL 日志使用独占锁。持久化业务检查点保存原始消息、任务状态、调用结果、授权、摘要和请求快照。文件超过 32 MiB 时原子压缩冗余旧检查点；最新检查点仍包含完整保留的业务历史
 
-Recovery discards only a torn final line. Unfinished runs/tasks are marked Interrupted; previously queued tasks are Paused until explicit resume. Pending interactions expire. Tools are **never automatically replayed**. Completed/awaiting-review results remain inspectable. Recovered agents must reference configured roles/models and valid sessions
+恢复仅丢弃撕裂的末行。未完成执行和任务标记为 Interrupted（已中断），原排队任务转为 Paused（已暂停），等待显式恢复；待处理交互过期。**绝不自动重放工具**。已完成和待验收结果仍可查看；恢复的 agent 必须引用已配置角色、模型和有效会话
 
-This is a local execution host, not a hostile-code sandbox or distributed scheduler. External tool effects need their own idempotency/compensation, and VCS merges remain explicit
+这是本地执行宿主，不是恶意代码沙箱或分布式调度器。外部工具副作用需要自己的幂等与补偿机制，版本管理合并保持显式

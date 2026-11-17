@@ -1,46 +1,46 @@
 # next-agents
 
-A Rust multi-agent runtime with a full-screen terminal dispatch console, role-specific prompts/tools, and dynamically loadable embedded Lua components
+Rust 多 agent 运行时，提供全屏终端调度台、按角色区分的提示词与工具，以及可动态加载的嵌入式 Lua 组件
 
-## Run
+## 运行
 
 ```sh
-# Offline demo — no API key or network needed
+# 离线演示，无需 API 密钥和网络
 cargo run -p next-agents -- --memory
 
-# Role-specific prompt files, persistent workspace history
+# 使用角色提示词文件及持久化工作区历史
 cargo run -p next-agents -- --config app/config.example.json
 
-# Headless smoke test
-cargo run -p next-agents -- --memory --headless --prompt "Inspect this workspace"
+# 无界面冒烟测试
+cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 ```
 
-The default demo model exercises the real execution/tool pipeline; configure an HTTP model for actual reasoning. See the [application guide](app/README.md) for provider configuration and recovery
+默认演示模型会调用真实工具并走完整执行链，但不提供通用推理。真实模型接入及恢复方法见[应用指南](app/README.md)
 
-## Multi-agent operation
+## 多 agent 协作
 
-- Create agents with separate roles, models, sessions and workspaces
-- Create, assign, queue, pause, cancel and hand off tasks from the TUI
-- Review results before accepting them; send findings back for rework
-- Handle all agents' approvals/questions in a shared Inbox
-- Restrict both model-visible tools and actual execution permissions by role
-- Retain original history while compacting model context with source references
-- Register trusted Lua tools at runtime without starting another process or moving interpreter objects to worker threads
+- 创建具有独立角色、模型、会话和工作区的 agent
+- 在 TUI 中创建、分配、排队、暂停、取消和交接任务
+- 验收结果后再完成任务，也可以退回返工
+- 在统一收件箱中处理所有 agent 的授权与提问
+- 按角色同时限制模型可见工具和实际执行权限
+- 保留原始历史，通过带来源引用的摘要压缩模型上下文
+- 运行时注册可信 Lua 工具，无需启动独立进程或把解释器移到工作线程
 
-TUI: F1 Agents, F2 Tasks, F3 Inbox, F4 Runtime, F9 commands. Type a task for the selected agent; use `/agent Auditor reviewer` to add a read-only agent. Ctrl+D shuts down and restores the terminal
+F1 查看 agent，F2 查看任务，F3 打开收件箱，F4 查看运行时，F9 查看命令。在输入框直接输入任务即可交给当前 agent；使用 `/agent 审查员 reviewer` 添加只读审查 agent。Ctrl+D 关闭运行时并恢复终端
 
-Guides: [agent runtime](agent/README.md) · [TUI](tui/README.md) · [composition kernel](core/README.md) · [language compatibility](compat/README.md) · [LuaJIT](compat-lua/README.md)
+指南：[agent 运行时](agent/README.md) · [TUI](tui/README.md) · [组合内核](core/README.md) · [语言兼容层](compat/README.md) · [LuaJIT](compat-lua/README.md)
 
-## Composition examples
+## 组件组合示例
 
 ```sh
 cargo run -p example
 cargo run -p example --bin lua
 ```
 
-These demonstrate selective listener cleanup, provider replacement, and Rust → LuaJIT → Rust cooperation on one thread
+示例展示选择性监听器清理、提供者替换，以及 Rust → LuaJIT → Rust 的同线程协作
 
-## Validate
+## 验证
 
 ```sh
 cargo test --workspace
@@ -51,6 +51,6 @@ python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 ```
 
-Tests use scripted models, in-memory services and local HTTP servers; no paid-model requests are made. LuaJIT is built from vendored sources and requires a native C build toolchain. Rust 1.90+ is supported by the checked toolchain
+测试使用脚本模型、内存服务和本地 HTTP 服务器，不调用付费模型。LuaJIT 从内置源码构建，需要本机 C 编译工具链。已验证的工具链支持 Rust 1.90 及以上版本
 
-Components and tools run trusted code; this is not an OS security sandbox. File/command permissions apply to managed host capabilities, and external side effects require their own recovery contracts
+组件和工具执行可信代码，不是操作系统安全沙箱。文件与命令权限约束的是受管宿主能力，外部副作用仍需独立的恢复契约

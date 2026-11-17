@@ -1,44 +1,44 @@
-# Agent execution and scheduling
+# agent 执行与调度
 
-Package `next_agent`, Rust 2024. Create/start inside a Tokio LocalSet; models, tools and Lua can hold Rc and other !Send objects
+包名 `next_agent`，Rust 2024。必须在 Tokio LocalSet 中创建和启动；模型、工具和 Lua 可持有 Rc 等 !Send 对象
 
-## Architecture
+## 架构
 
-- `types.rs`: separate Agent/Session/Task/Run identities, task revision and execution lease, command/event/snapshot contracts
-- `config.rs`: strict version-1 JSON config, role prompt files relative to config path, explicit allowed tools and permission flags
-- `coordinator.rs`: bounded client command channel, single-writer business state and authority helpers
-- `scheduler.rs`: queue/dependency scheduling, global/per-model limits and canonical workspace write exclusion
-- `dispatch.rs`: user commands, task assignment/revisions, pause/cancel/handoff, mailbox and interaction responses
-- `runner/worker.rs`: model/tool cycle outside coordinator, bounded model events, up to four declared-safe read tools in parallel, complete tool-call/result pairing even on cancellation
-- `runner/engine.rs`: worker facts, request snapshots, context preparation, summary commit and final state transitions
-- `runner/policy.rs`: live permission/ownership checks, approval/question requests, delegation ceilings and history access
-- `model.rs`: demo/scripted models plus OpenAI-compatible HTTP SSE adapter; fragmented UTF-8 and tool JSON handling; wire-safe tool name mapping
-- `model_limit.rs`: actual provider-request semaphore, including compression and requests that cross model changes
-- `tools.rs`: versioned registrations, strict JSON Schema subset, workspace locks, built-in file/process tools; no implicit shell
-- `schema.rs`: explicit supported JSON Schema 2020-12 subset. Unknown keywords are registration errors
-- `context.rs`: conservative input budgeting, immutable original messages, complete tool-group compaction, source digests/revisions and raw-source chunk summaries
-- `journal.rs`: exclusive-locked append-only JSONL business checkpoints, torn-final-line recovery, interrupted run marking, no automatic tool replay
-- `workspace.rs`: canonical path boundaries and Git/Jujutsu worktree creation
-- `lua.rs`: dynamic trusted Lua tools through existing compatibility loader and core call fibers; fresh state per call and call-scoped cleanup
+- `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
+- `config.rs`：严格版本 1 JSON，提示词路径相对配置文件解析，显式工具白名单和权限标志
+- `coordinator.rs`：有界客户端命令通道、单写者业务状态和权限辅助方法
+- `scheduler.rs`：队列和依赖调度、全局与单模型限额、规范化工作区写入互斥
+- `dispatch.rs`：用户命令、任务分配与修订、暂停取消交接、邮箱和交互响应
+- `runner/worker.rs`：协调器之外的模型工具循环、有界模型事件、最多四个安全只读工具并行；取消时仍补齐工具调用结果配对
+- `runner/engine.rs`：执行事实、请求快照、上下文准备、摘要提交和终态转换
+- `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
+- `model.rs`：演示和脚本模型、OpenAI 兼容 HTTP SSE；分片 UTF-8、工具 JSON 处理及传输安全名称映射
+- `model_limit.rs`：实际模型请求信号量，包含压缩请求和跨模型切换的请求
+- `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell
+- `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
+- `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
+- `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具
+- `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
+- `lua.rs`：通过兼容层 Loader 和内核调用 fiber 执行动态可信 Lua 工具；每次调用新状态、调用级清理
 
-## Invariants
+## 不变量
 
-Components provide capabilities; agents consume capabilities; tasks own execution rights; runs are individual attempts. Do not treat task cancellation as component retirement
+组件提供能力，agent 消费能力，任务拥有执行权，Run 表示单次尝试。任务取消不等于组件退役
 
-Only coordinator mutates business state. Expected task revision rejects stale UI/agent commands. Handoff waits for old run to finish before incrementing task lease and assigning the new executor. Shutdown waits for accepted runs to collect in-flight effects
+只有协调器修改业务状态。预期任务修订号拒绝过期 UI 或 agent 命令。交接等旧 Run 结束后才增加租约并分配新执行者。shutdown 等待已接受执行收尾
 
-Model-visible tools are role/authority-filtered snapshots. Execution rechecks current role, delegation ceiling, task lease and registration generation after approval and workspace-lock waits. A same-named new registration cannot satisfy an old snapshot. Dynamic tools do not automatically enter any role allowlist
+模型可见工具是角色和权限过滤后的快照。执行在授权及工作区锁等待后重新检查实时角色、委派上限、任务租约和注册代次。同名新注册不能满足旧快照；动态工具不自动进入任何角色白名单
 
-Delegate permissions cannot exceed the parent role or inherited ceiling. Role prompts guide behavior; actual read/write/execute/manage checks enforce capability boundaries. The public Client is a trusted user-control API, not an endpoint to hand directly to model-generated arbitrary commands
+委派权限不能超过父角色或继承上限。提示词引导行为，实际读写执行管理检查约束能力。公开 Client 是可信用户控制 API，不能直接交给模型任意生成管理命令
 
-Original history is never replaced by compression. Preserve user messages verbatim, system/role prompts outside summaries, tool pairs atomically and authority from live state. Summarization has no tools; validate headings/source references and candidate budget before committing by context revision/digest. Summary correctness is not a formal guarantee; references permit recovery
+压缩永不替换原始历史。用户消息保留原文；系统与角色规则不进摘要；工具配对保持原子；权限从实时状态获取。摘要不带工具，提交前按上下文版本、来源摘要值检查章节、引用及预算。摘要语义不具有形式正确性保证，来源引用用于恢复
 
-Tool implementations must be failure-atomic or report partial effects. No automatic write retries. File patches compare exact expected contents. Managed workspace operations reject traversal/symlink escapes; these are cooperative in-process boundaries, not an OS sandbox against concurrent hostile filesystem mutation
+工具须具备失败原子性或报告部分副作用，不自动重试写入。文件补丁精确比较预期内容。受管路径拒绝遍历和符号链接逃逸；这是合作式进程内边界，不能抵御恶意并发文件系统修改
 
-Process execution requires explicit approval, uses program+args, bounds captured output and kills/reaps the process tree on cancellation (Unix process group; Windows taskkill). Tool output stays in data/events and never writes directly to TUI stdout
+进程使用 program+args 且需显式授权，输出有界，取消时终止并回收进程树，Unix 用进程组，Windows 用 taskkill。输出留在数据和事件中，不直接写 TUI stdout
 
-Lua tools are trusted pure transformations with explicit input/output host interfaces, not automatically granted filesystem/network APIs. BoundedLuaJit disables JIT, limits memory and installs a GLOBAL coroutine hook; ordinary set_hook does not cover mlua's async coroutines. These limits are not a hostile-code security sandbox
+Lua 工具是可信纯转换，只持有显式输入输出宿主接口，不自动获得文件或网络 API。BoundedLuaJit 关闭 JIT、限制内存、安装全局协程 hook；普通 set_hook 不覆盖 mlua 异步协程。此限制不是恶意代码安全沙箱
 
-## Validation
+## 验证
 
-`cargo test -p next_agent`, strict workspace Clippy and app PTY tests. Tests use scripted models and local loopback HTTP servers; no paid provider requests without explicit user configuration. Keep config strict and accurately document output limits, cooperative cancellation and recovery behavior
+运行 `cargo test -p next_agent`、工作区严格 Clippy 和 app PTY 测试。测试使用脚本模型及本地回环 HTTP，不在缺少明确用户配置时请求付费模型。保持配置严格，准确描述输出限制、合作式取消与恢复行为

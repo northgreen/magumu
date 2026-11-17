@@ -1,40 +1,34 @@
 # example
 
-A runnable Rust application using `composition_core` through a workspace path dependency
+通过工作区路径依赖使用 `composition_core` 的可执行 Rust 示例
 
-From the repository root:
+在仓库根目录运行：
 
 ```sh
 cargo run -p example
 ```
 
-The application:
+执行流程：
 
-1. Creates a provider for an in-memory event registry
-2. Loads consumers A and B, each registering its own callback through a typed operation
-3. Dispatches an event to both callbacks
-4. Retires A and confirms B still receives events without reactivation
-5. Replaces the provider and confirms B reactivates against the new binding
-6. Shuts down and confirms that no listeners remain
+1. 创建内存事件注册表的服务提供者
+2. 加载使用者 A 和 B，各自通过带类型操作注册回调
+3. 分发事件给两个回调
+4. 退役 A，确认 B 无需重新激活仍能接收事件
+5. 替换提供者，确认 B 针对新绑定重新激活
+6. 关闭运行时，确认监听器归零
 
-The output includes:
+输出含义：移除 A 后剩余 1 个真实监听器，B 的激活代次仍为 1；替换提供者后 B 进入第 2 代；关闭后监听器为 0
 
-```text
-after removing A: 1 real listener remains, B epoch=1
-after provider replacement: B epoch=2
-after shutdown: 0 real listeners
-```
+程序使用断言检查回调数量和激活身份。完整服务、操作、激活与运行时装配见 [`src/main.rs`](src/main.rs)，API 契约见[内核指南](../core/README.md)
 
-Assertions check callback counts and activation identity. See [`src/main.rs`](src/main.rs) for the complete service, operation, activation and runtime wiring, and the [kernel guide](../core/README.md) for API contracts
-
-## Rust and embedded LuaJIT on one thread
+## Rust 与嵌入式 LuaJIT 同线程协作
 
 ```sh
 cargo run -p example --bin lua
 ```
 
-[`src/bin/lua.rs`](src/bin/lua.rs) registers Rust logging/events services and loads [`lua/greeter.lua`](lua/greeter.lua) and [`lua/listener.lua`](lua/listener.lua) at runtime through the language-neutral Loader. Rust invokes the Lua greeter, Lua calls Rust logging, and Rust/Lua listeners cooperate through one event service
+[`src/bin/lua.rs`](src/bin/lua.rs) 注册 Rust 日志与事件服务，再通过语言无关的 Loader 在运行时加载 [`lua/greeter.lua`](lua/greeter.lua) 和 [`lua/listener.lua`](lua/listener.lua)。Rust 调用 Lua 问候函数，Lua 调用 Rust 日志，Rust 与 Lua 监听器共享事件服务
 
-The example asserts exact thread identity, selective Lua listener removal (Rust B stays at epoch 1), Lua provider replacement (B advances to epoch 2), and zero listeners/endpoints after shutdown. It uses a single-thread Tokio entrypoint; its automated regression also runs with a multithreaded runtime to verify LocalSet confinement
+示例断言精确的线程身份、选择性 Lua 监听器移除（Rust B 保持第 1 代）、Lua 提供者替换（B 进入第 2 代），以及关闭后监听器与端点归零。入口使用单线程 Tokio；自动回归还在多线程运行时中验证 LocalSet 线程约束
 
-LuaJIT is built from vendored sources; a native C build toolchain is required, but no Lua executable or separate worker process is launched. See the [Lua backend guide](../compat-lua/README.md) for guest APIs and conversion rules
+LuaJIT 从内置源码构建，需要本机 C 编译工具链，不启动 Lua 可执行程序或独立工作进程。脚本 API 和转换规则见 [Lua 后端指南](../compat-lua/README.md)
