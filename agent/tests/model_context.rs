@@ -3,6 +3,92 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
+#[test]
+fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
+    let content = serde_json::json!({"result":{"content":"长工具原文\n".repeat(4000)}}).to_string();
+    let session = Session {
+        id: 1,
+        messages: vec![
+            Message::text("user", "保留明确约束"),
+            Message {
+                role: "assistant".into(),
+                content: String::new(),
+                calls: vec![ToolCall {
+                    id: "c".into(),
+                    name: "fs.read".into(),
+                    arguments: serde_json::json!({"path":"a"}),
+                }],
+                call_id: None,
+            },
+            Message {
+                role: "tool".into(),
+                content: content.clone(),
+                calls: vec![],
+                call_id: Some("c".into()),
+            },
+        ],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+    };
+    let builder = ContextBuilder {
+        limit: 10000,
+        output_reserve: 1000,
+        margin: 512,
+    };
+    let (messages, count) = builder
+        .build(&session, "system", "Current Run ID: 4", &[], &DemoModel)
+        .unwrap();
+    assert!(count <= builder.budget().unwrap());
+    assert_eq!(session.messages[2].content, content);
+    let tool = messages.iter().find(|m| m.role == "tool").unwrap();
+    let preview: serde_json::Value = serde_json::from_str(&tool.content).unwrap();
+    assert_eq!(preview["source_message"], 2);
+    assert_eq!(preview["truncated"], true);
+    assert!(
+        preview["read_with"]
+            .as_str()
+            .unwrap()
+            .contains("history.read")
+    );
+    assert_eq!(tool.call_id.as_deref(), Some("c"));
+    assert!(messages.iter().any(|m| m.content == "保留明确约束"));
+}
+
+#[tokio::test]
+async fn chinese_summary_uses_host_owned_source_provenance() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let session = Session {
+                id: 1,
+                messages: (0..8)
+                    .map(|i| Message::text("assistant", format!("原始消息{i}")))
+                    .collect(),
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+            };
+            let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+                ModelEvent::Text("目标：检查文件；已完成：读取；待办：验证。".into()),
+                ModelEvent::Finished,
+            ])]))));
+            let summary = ContextBuilder {
+                limit: 10000,
+                output_reserve: 2000,
+                margin: 512,
+            }
+            .compress(&session, model, CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(summary.start, 0);
+            assert_eq!(summary.end, 4);
+            assert_eq!(summary.source_digest, digest(&session.messages[..4]));
+            assert!(summary.text.contains("来源消息 [0, 4)"));
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn http_stream_reassembles_fragmented_utf8_and_tool_arguments() {
     tokio::task::LocalSet::new().run_until(async{

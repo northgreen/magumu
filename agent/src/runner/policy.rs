@@ -245,8 +245,20 @@ impl Engine {
                 .ok_or_else(|| Error::Unknown("artifact".into()))?;
             serde_json::to_string(execution)?
         } else {
+            let messages =
+                &self.snapshot.sessions[&self.snapshot.agents[&source.agent].session].messages;
+            let start = args["message_start"].as_u64().unwrap_or(0) as usize;
+            if start > messages.len() {
+                return Err(Error::InvalidArguments(
+                    "history message_start exceeds history".into(),
+                ));
+            }
+            let count = args["message_limit"]
+                .as_u64()
+                .map(|n| n.min(20) as usize)
+                .unwrap_or(messages.len());
             serde_json::to_string(
-                &self.snapshot.sessions[&self.snapshot.agents[&source.agent].session].messages,
+                &messages[start..start.saturating_add(count).min(messages.len())],
             )?
         };
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
@@ -289,7 +301,7 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
     ("component.load",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"},"input":{"type":"object"},"output":{"type":"object"},"source":{"type":"string","maxLength":131072}},"required":["name","description","input","output","source"],"additionalProperties":false})),
     ("component.retire",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false})),
     ("agent.create",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"},"role":{"type":"string"},"model":{"type":"string"},"workspace":{"type":"string"}},"required":["name","role","model","workspace"],"additionalProperties":false})),
-    ("history.read",Permission::Read,json!({"type":"object","properties":{"run":{"type":"integer"},"call":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":8192}},"required":["run"],"additionalProperties":false})),
+    ("history.read",Permission::Read,json!({"type":"object","properties":{"run":{"type":"integer"},"call":{"type":"string"},"message_start":{"type":"integer","minimum":0},"message_limit":{"type":"integer","minimum":1,"maximum":20},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":8192}},"required":["run"],"additionalProperties":false})),
     ("agent.handoff",Permission::Manage,json!({"type":"object","properties":{"agent":{"type":"integer"}},"required":["agent"],"additionalProperties":false})),
     ("agent.send",Permission::Read,json!({"type":"object","properties":{"to":{"type":"integer"},"text":{"type":"string"}},"required":["to","text"],"additionalProperties":false})),
     ("agent.delegate",Permission::Manage,json!({"type":"object","properties":{"agent":{"type":"integer"},"title":{"type":"string"},"acceptance":{"type":"string"}},"required":["agent","title","acceptance"],"additionalProperties":false})),

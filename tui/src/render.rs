@@ -247,7 +247,11 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
                     m.role.to_uppercase().to_string(),
                     Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
                 ));
-                lines.extend(styled_text(&m.content));
+                if m.role == "tool" {
+                    lines.extend(styled_text(&tool_preview(&m.content)));
+                } else {
+                    lines.extend(styled_text(&m.content));
+                }
                 for call in &m.calls {
                     lines.push(Line::styled(
                         format!("  → {} {}", call.name, call.arguments),
@@ -274,9 +278,15 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
                 .get(&task)
                 .and_then(|t| t.attempts.last())
                 .and_then(|r| ui.snapshot.runs.get(r))
-            && run.state == next_agent::RunState::Generating
         {
-            lines.push(Line::styled("GENERATING", Style::default().fg(ACCENT)));
+            let label = match run.state {
+                next_agent::RunState::Compressing => "正在压缩上下文（最多30秒）",
+                next_agent::RunState::Generating => "正在生成回复",
+                next_agent::RunState::ExecutingTools => "正在执行工具",
+                next_agent::RunState::AwaitingInput => "等待用户回答",
+                _ => "正在收尾",
+            };
+            lines.push(Line::styled(label, Style::default().fg(ACCENT)));
             lines.extend(styled_text(&run.text));
         }
         for mail in ui.snapshot.mail.iter().filter(|m| m.to == agent.id) {
@@ -349,15 +359,26 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
             ));
             lines.extend(styled_text(&error.to_string()));
         }
+        if let Some(run) = ui
+            .snapshot
+            .runs
+            .values()
+            .rev()
+            .find(|r| r.agent == agent.id)
+            && run.state == next_agent::RunState::Completed
+            && agent.current.is_none()
+        {
+            lines.push(Line::styled(
+                format!("本轮执行已完成 · 任务 #{} · 可在任务视图验收", run.task),
+                Style::default().fg(ACCENT),
+            ));
+        }
     } else {
         lines.push(Line::raw("Create an agent with /agent NAME implementer"));
     }
-    use unicode_width::UnicodeWidthStr;
-    let width = area.width.saturating_sub(2).max(1) as usize;
-    let count = lines
-        .iter()
-        .map(|line| line.to_string().width().max(1).div_ceil(width))
-        .sum::<usize>();
+    // 必须与绘制使用同一个换行器，字符宽度除法无法模拟单词折行
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let count = paragraph.line_count(area.width.saturating_sub(2).max(1));
     let max_scroll = count
         .saturating_sub(area.height.saturating_sub(2) as usize)
         .min(u16::MAX as usize) as u16;
@@ -372,12 +393,29 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
     }
     let scroll = pane.scroll;
     frame.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
+        paragraph
             .scroll((scroll, 0))
             .block(panel(" CONVERSATION · F5 tool details ")),
         area,
     );
+}
+fn tool_preview(content: &str) -> String {
+    let parsed = serde_json::from_str::<serde_json::Value>(content).ok();
+    let text = parsed
+        .as_ref()
+        .and_then(|v| v["result"]["content"].as_str())
+        .unwrap_or(content);
+    let preview = text
+        .lines()
+        .take(8)
+        .map(|line| line.chars().take(200).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if preview != text {
+        format!("{preview}\n[工具输出已折叠 · F5 查看完整记录]")
+    } else {
+        preview
+    }
 }
 fn styled_text(text: &str) -> Vec<Line<'static>> {
     let mut code = false;

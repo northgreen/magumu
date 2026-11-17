@@ -66,8 +66,36 @@ impl ContextBuilder {
             ));
         }
         messages.extend_from_slice(&session.messages[start..]);
-        let tokens = model.tokens(&serde_json::to_string(&messages)?)
-            + model.tokens(&serde_json::to_string(tools)?);
+        let tools_cost = model.tokens(&serde_json::to_string(tools)?);
+        let mut tokens = model.tokens(&serde_json::to_string(&messages)?) + tools_cost;
+        let originals = messages.clone();
+        // 先缩减可恢复的工具展示，原始消息与工具配对保持完整
+        for limit in [2048, 512, 0] {
+            if tokens <= self.budget()? * 4 / 5 {
+                break;
+            }
+            for (message, source) in messages.iter_mut().zip(&originals) {
+                if message.role != "tool" {
+                    continue;
+                }
+                let Some(index) = session.messages.iter().position(|original| {
+                    original.role == "tool"
+                        && original.call_id == source.call_id
+                        && original.content == source.content
+                }) else {
+                    continue;
+                };
+                let original = &session.messages[index];
+                let result = serde_json::from_str::<serde_json::Value>(&original.content).ok();
+                if original.content.len() <= limit + 512 {
+                    continue;
+                }
+                message.content = serde_json::to_string(
+                    &serde_json::json!({"ok":result.as_ref().and_then(|v|v["ok"].as_bool()),"error_preview":result.as_ref().and_then(|v|v.get("error")).map(|v|v.to_string().chars().take(256).collect::<String>()),"tool_result_preview":original.content.chars().take(limit).collect::<String>(),"truncated":true,"source_message":index,"read_with":"history.read（如已授权）：run 使用当前 Run ID，message_start 使用 source_message，message_limit=1；offset/limit 分页。未授权时可请用户查看原文"}),
+                )?;
+            }
+            tokens = model.tokens(&serde_json::to_string(&messages)?) + tools_cost;
+        }
         if tokens > self.budget()? {
             return Err(Error::ContextBudgetExceeded);
         }
@@ -112,7 +140,7 @@ impl ContextBuilder {
                     Message::text("user", content),
                 ],
                 tools: vec![],
-                output_limit: 1024.min(self.output_reserve),
+                output_limit: self.output_reserve.min(4096),
             };
             let (tx, mut rx) = mpsc::channel(32);
             let future = model.generate(request, tx, cancel.clone());
@@ -146,40 +174,16 @@ impl ContextBuilder {
             text.push_str(&part);
             text.push('\n');
         }
-        let lower = text.to_lowercase();
-        if [
-            "goals",
-            "constraints",
-            "decisions",
-            "completed",
-            "pending",
-            "paths",
-        ]
-        .iter()
-        .any(|heading| !lower.contains(heading))
-            || !lower.contains("message ")
-        {
-            return Err(Error::Protocol(
-                "summary missing required sections or source-message references".into(),
-            ));
-        }
-        for reference in lower.split("message ").skip(1) {
-            let digits = reference
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect::<String>();
-            if digits.is_empty() || digits.parse::<usize>().map_or(true, |id| id >= end) {
-                return Err(Error::Protocol(
-                    "summary source reference outside covered history".into(),
-                ));
-            }
-        }
+        // 来源身份由宿主固定，不用模型是否逐字复述英文章节名来判断有效性
+        let text = format!(
+            "历史摘要；来源消息 [0, {end})，原文仍保留，可通过 history.read 分页恢复\n{text}"
+        );
         Ok(Some(Summary {
             start: 0,
             end,
             source_digest: digest,
             text,
-            generator: "model-summary/v1".into(),
+            generator: "model-summary/v2".into(),
             active: true,
         }))
     }

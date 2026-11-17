@@ -30,6 +30,7 @@ impl TaskState {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum RunState {
+    Compressing,
     Queued,
     Generating,
     ExecutingTools,

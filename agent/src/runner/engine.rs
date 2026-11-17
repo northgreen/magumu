@@ -6,6 +6,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    Phase {
+        run: Id,
+        state: RunState,
+    },
     Request {
         run: Id,
         record: RequestRecord,
@@ -84,6 +88,12 @@ pub(crate) struct Worker {
 impl Engine {
     pub(crate) fn worker(&mut self, event: WorkerEvent) {
         match event {
+            WorkerEvent::Phase { run, state } => {
+                if let Some(r) = self.snapshot.runs.get_mut(&run) {
+                    r.state = state;
+                }
+                self.publish(EventKind::Changed);
+            }
             WorkerEvent::Request { run, record } => {
                 if let Some(r) = self.snapshot.runs.get_mut(&run) {
                     r.requests.push(record);
@@ -293,7 +303,7 @@ impl Engine {
             .collect::<Vec<_>>()
             .join("\n");
         let live = format!(
-            "Agent {} role {}. Task {} lease {}: {}\nAcceptance: {}\nWorkspace: {}\nAllowed tools: {:?}\nIncoming messages:\n{mail}",
+            "Agent {} role {}. Task {} lease {}: {}\nAcceptance: {}\nWorkspace: {}\nAllowed tools: {:?}\nCurrent Run ID: {run}\nIncoming messages:\n{mail}",
             a.name,
             a.role,
             task.id,

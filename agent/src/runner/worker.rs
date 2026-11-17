@@ -35,14 +35,46 @@ impl Worker {
         if !prepared.compress {
             return Ok(prepared);
         }
-        let summary = prepared
-            .builder
-            .compress(
+        self.send(WorkerEvent::Phase {
+            run: self.run,
+            state: RunState::Compressing,
+        })
+        .await?;
+        let compression_cancel = self.cancel.child_token();
+        let summary = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            prepared.builder.compress(
                 &prepared.session,
                 prepared.model.clone(),
-                self.cancel.clone(),
-            )
-            .await?;
+                compression_cancel.clone(),
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            compression_cancel.cancel();
+            Err(Error::Model("上下文压缩超过30秒".into()))
+        });
+        self.send(WorkerEvent::Phase {
+            run: self.run,
+            state: RunState::Generating,
+        })
+        .await?;
+        let summary = match summary {
+            Ok(summary) => summary,
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(error) => {
+                self.send(WorkerEvent::Summary {
+                    session: prepared.session.id,
+                    revision: prepared.session.context_revision,
+                    result: Err(error.clone()),
+                })
+                .await?;
+                if prepared.over_budget {
+                    return Err(error);
+                }
+                return Ok(prepared);
+            }
+        };
         let Some(summary) = summary else {
             if prepared.over_budget {
                 return Err(Error::ContextBudgetExceeded);
@@ -51,13 +83,24 @@ impl Worker {
         };
         let mut candidate = prepared.session.clone();
         candidate.summaries.push(summary.clone());
-        prepared.builder.build(
+        if let Err(error) = prepared.builder.build(
             &candidate,
             &prepared.system,
             &prepared.live,
             &prepared.request.tools,
             prepared.model.as_ref(),
-        )?;
+        ) {
+            self.send(WorkerEvent::Summary {
+                session: prepared.session.id,
+                revision: prepared.session.context_revision,
+                result: Err(error.clone()),
+            })
+            .await?;
+            if prepared.over_budget {
+                return Err(error);
+            }
+            return Ok(prepared);
+        }
         self.send(WorkerEvent::Summary {
             session: prepared.session.id,
             revision: prepared.session.context_revision,

@@ -320,6 +320,67 @@ pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option
 mod tests {
     use super::*;
     #[test]
+    fn long_wrapped_history_keeps_final_reply_and_terminal_status_in_view() {
+        for (width, height) in [(80, 24), (110, 30), (60, 18)] {
+            let mut snapshot = next_agent::Snapshot::default();
+            snapshot.agents.insert(
+                1,
+                next_agent::Agent {
+                    id: 1,
+                    name: "test".into(),
+                    role: "reviewer".into(),
+                    model: "main".into(),
+                    workspace: ".".into(),
+                    session: 1,
+                    current: None,
+                    queue: vec![],
+                    revision: 0,
+                    enabled: true,
+                },
+            );
+            snapshot.sessions.insert(1,next_agent::Session{id:1,messages:vec![next_agent::Message::text("tool",serde_json::json!({"ok":true,"result":{"content":"很长的工具原文\n".repeat(2000)}}).to_string()),next_agent::Message::text("assistant",format!("{}\nFINAL_RESULT_VISIBLE", "longword 中文段落 wrapped words ".repeat(500)))],summaries:vec![],context_tokens:0,context_revision:0});
+            snapshot.runs.insert(
+                2,
+                next_agent::Run {
+                    id: 2,
+                    agent: 1,
+                    task: 3,
+                    lease: 1,
+                    state: next_agent::RunState::Completed,
+                    prompt: String::new(),
+                    tools: vec![],
+                    text: String::new(),
+                    error: None,
+                    steps: 1,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    requests: vec![],
+                },
+            );
+            let mut ui = Ui::new(snapshot);
+            let mut terminal =
+                Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|f| render(f, &mut ui)).unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>();
+            assert!(
+                text.contains("FINAL_RESULT_VISIBLE"),
+                "final result hidden at {width}x{height}"
+            );
+            let visible = text
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>();
+            assert!(visible.contains("本轮执行已完成"));
+            assert!(ui.pane().scroll > 0);
+        }
+    }
+    #[test]
     fn model_failure_is_visible_without_a_tool_call_and_keeps_partial_text() {
         let mut snapshot = next_agent::Snapshot::default();
         snapshot.agents.insert(

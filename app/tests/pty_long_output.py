@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""本地模型读取长文档后输出最终答案，验证预算投影与真实终端底部可见"""
+
+import fcntl
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import struct
+import subprocess
+import tempfile
+import termios
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+OBSERVED = {"projected": False}
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        results = [m for m in request["messages"] if m["role"] == "tool"]
+        if results:
+            OBSERVED["projected"] = any(
+                "source_message" in m["content"] for m in results
+            )
+            delta = {
+                "content": "这是一段包含中文和 longword 的最终分析。" * 250
+                + "\nFINAL_RESULT_VISIBLE"
+            }
+        elif not request.get("tools"):
+            delta = {"content": "已读取文档，待完成分析。"}
+        else:
+            name = next(
+                t["function"]["name"]
+                for t in request["tools"]
+                if t["function"]["description"] == "Read a UTF-8 file"
+            )
+            delta = {
+                "tool_calls": [
+                    {
+                        "index": i,
+                        "id": f"read-{i}",
+                        "function": {
+                            "name": name,
+                            "arguments": json.dumps({"path": f"doc{i}.md"}),
+                        },
+                    }
+                    for i in range(4)
+                ]
+            }
+        body = (
+            "data: "
+            + json.dumps({"choices": [{"delta": delta}]})
+            + "\n\ndata: [DONE]\n\n"
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="next-agents-long-") as directory:
+            root = Path(directory)
+            for i in range(4):
+                (root / f"doc{i}.md").write_text("中文文档 原始内容与代码符号\n" * 500)
+            config = {
+                "version": 1,
+                "roles": [
+                    {
+                        "name": "reader",
+                        "system_prompt": "只读文件并分析",
+                        "tools": ["fs.read", "history.read"],
+                    }
+                ],
+                "models": [
+                    {
+                        "name": "local",
+                        "model": "test",
+                        "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
+                    }
+                ],
+                "context_limit": 14000,
+                "output_reserve": 1024,
+            }
+            path = root / "config.json"
+            path.write_text(json.dumps(config))
+            journal = root / "session.jsonl"
+            master, slave = pty.openpty()
+            original = termios.tcgetattr(slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
+
+            def setup():
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+            process = subprocess.Popen(
+                [
+                    str(ROOT / "target/debug/next-agents"),
+                    "--config",
+                    str(path),
+                    "--journal",
+                    str(journal),
+                    "--workspace",
+                    directory,
+                ],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                preexec_fn=setup,
+                env={**os.environ, "TERM": "xterm-256color"},
+            )
+            output = bytearray()
+
+            def snapshot():
+                if not journal.exists():
+                    return {}
+                for line in reversed(journal.read_bytes().splitlines()):
+                    try:
+                        return json.loads(line)
+                    except json.JSONDecodeError:
+                        pass
+                return {}
+
+            def visible():
+                return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
+
+            def until(check):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    ready, _, _ = select.select([master], [], [], 0.03)
+                    if ready:
+                        output.extend(os.read(master, 65536))
+                    if check():
+                        return
+                    assert process.poll() is None, output[-2000:]
+                raise AssertionError(output[-4000:])
+
+            try:
+                until(lambda: b"NEXT / AGENTS" in output)
+                os.write(master, "分析文档\r".encode())
+                until(
+                    lambda: any(
+                        t["state"] in ("AwaitingReview", "Failed")
+                        for t in snapshot().get("tasks", {}).values()
+                    )
+                )
+                s = snapshot()
+                assert next(iter(s["tasks"].values()))["state"] == "AwaitingReview", (
+                    s.get("notices")
+                )
+                assert OBSERVED["projected"], "长工具结果未执行预算投影"
+                assert len(s["tools"]) == 4 and all(
+                    t["state"] == "completed" for t in s["tools"]
+                )
+                until(
+                    lambda: (
+                        b"FINAL_RESULT_VISIBLE" in visible()
+                        and "本轮执行已完成".encode() in visible()
+                    )
+                )
+                os.write(master, b"\x04")
+                process.wait(timeout=8)
+                assert process.returncode == 0
+                assert termios.tcgetattr(slave) == original
+                print(
+                    "PTY PASS: four large tool results -> budget-safe request -> final reply and completion visible"
+                )
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+                os.close(master)
+                os.close(slave)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    main()

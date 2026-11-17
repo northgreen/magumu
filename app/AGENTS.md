@@ -15,3 +15,5 @@
 `python3 app/tests/pty_approval.py` 额外启动本地 HTTP 模型，在真实收件箱中授权文件修改，并检查文件内容和恢复后的模型请求
 
 `python3 app/tests/pty_model_error.py` 独立生成临时配置，验证模型 HTTP 错误在对话中可见，并在切换有效模型后继续回复，不依赖用户配置或真实付费服务
+
+`python3 app/tests/pty_long_output.py` 使用本地模型读取四份长文档，验证工具结果的预算投影、原文保留和最终回复及完成状态的真实终端可见性
