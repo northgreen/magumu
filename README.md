@@ -17,6 +17,8 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 默认演示模型会调用真实工具并走完整执行链，但不提供通用推理。真实模型接入及恢复方法见[应用指南](app/README.md)
 
+运行诊断默认写入 `~/.local/state/next-agents/logs/diagnostic.jsonl`（可由用户状态目录环境变量覆盖），独立于业务历史，按大小轮转。使用 `--log-dir PATH --log-level debug` 调整，`--no-log` 关闭；详见[诊断日志说明](app/README.md#运行诊断日志)
+
 ## 多 agent 协作
 
 - 创建具有独立角色、模型、会话和工作区的 agent

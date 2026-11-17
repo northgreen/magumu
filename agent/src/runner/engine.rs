@@ -89,6 +89,7 @@ impl Engine {
     pub(crate) fn worker(&mut self, event: WorkerEvent) {
         match event {
             WorkerEvent::Phase { run, state } => {
+                tracing::debug!(event="run_phase",run,state=?state,"执行阶段更新");
                 if let Some(r) = self.snapshot.runs.get_mut(&run) {
                     r.state = state;
                 }
@@ -152,6 +153,38 @@ impl Engine {
                     .find(|t| t.run == run && t.id == call.id)
                     .map(|t| t.started_ms)
                     .unwrap_or_else(crate::now_ms);
+                let elapsed_ms = crate::now_ms().saturating_sub(started_ms);
+                let tool = self.snapshot.runs[&run]
+                    .tools
+                    .iter()
+                    .find(|spec| spec.name == call.name)
+                    .map(|spec| spec.name.as_str())
+                    .unwrap_or("<unregistered>");
+                match &result {
+                    Ok(_) => {
+                        tracing::info!(
+                            event = "tool_completed",
+                            run,
+                            agent,
+                            task = self.snapshot.runs[&run].task,
+                            tool,
+                            elapsed_ms,
+                            "工具完成"
+                        )
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            event = "tool_failed",
+                            run,
+                            agent,
+                            task = self.snapshot.runs[&run].task,
+                            tool,
+                            elapsed_ms,
+                            error_kind = error.kind(),
+                            "工具失败"
+                        )
+                    }
+                }
                 let execution = ToolExecution {
                     id: call.id,
                     run,
@@ -334,6 +367,17 @@ impl Engine {
             .get_mut(&a.session)
             .unwrap()
             .context_tokens = tokens;
+        tracing::debug!(
+            event = "model_request_prepared",
+            run,
+            agent = a.id,
+            task = task.id,
+            session = session.id,
+            context_revision = session.context_revision,
+            input_tokens = tokens,
+            tools = tools.len(),
+            "模型请求元数据已就绪"
+        );
         let r = self.snapshot.runs.get_mut(&run).unwrap();
         r.prompt = messages[0].content.clone();
         r.tools = tools.clone();
@@ -373,6 +417,33 @@ impl Engine {
             Err(_) => RunState::Failed,
         };
         r.error = result.clone().err();
+        match &result {
+            Ok(()) => tracing::info!(
+                event = "run_completed",
+                run,
+                agent = r.agent,
+                task = r.task,
+                steps = r.steps,
+                input_tokens = r.input_tokens,
+                output_tokens = r.output_tokens,
+                "执行完成，等待验收"
+            ),
+            Err(Error::Cancelled) => tracing::info!(
+                event = "run_cancelled",
+                run,
+                agent = r.agent,
+                task = r.task,
+                "执行已取消或暂停"
+            ),
+            Err(error) => tracing::error!(
+                event = "run_failed",
+                run,
+                agent = r.agent,
+                task = r.task,
+                error_kind = error.kind(),
+                "执行失败"
+            ),
+        }
         let (agent, task, text) = (r.agent, r.task, r.text.clone());
         self.snapshot.agents.get_mut(&agent).unwrap().current = None;
         let t = self.snapshot.tasks.get_mut(&task).unwrap();

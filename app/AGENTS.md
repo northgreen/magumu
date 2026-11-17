@@ -2,6 +2,12 @@
 
 包名和二进制名 `next-agents`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
 
+`logging.rs` 使用 tracing 的 JSON 层和 tracing-appender 有界后台队列，诊断日志与业务 Journal 分开。默认用户状态目录 next-agents/logs/diagnostic.jsonl，每份5MiB，保留3个备份；跨进程锁保证完整行写入和轮转。CLI支持 --log-dir、--log-level、--no-log，NEXT_AGENTS_LOG 为级别默认值。--memory 不关闭诊断日志
+
+只启用 next_agent、next_agents、next_tui 日志目标，不通过 RUST_LOG 放开 HTTP 依赖。禁止对 Command、Message、ToolCall、配置对象或错误正文整体 Debug/Serialize 记日志；只记录已审核的事件名、身份、数量、状态、错误类型、HTTP状态及耗时。模型密钥在配置加载后登记给最终文件写入器统一脱敏；错误输出的业务正文仍与诊断文件分开。panic 仅记录位置，不记录可能含用户数据的负载
+
+Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释放；正常及 panic 展开都刷新后台队列。诊断队列饱和允许丢弃，写入失败/丢弃退出时报告计数；不得声称诊断日志具有 Journal 的业务恢复或掉电持久化保证。测试 cargo test -p next-agents --bin next-agents --test logging，覆盖轮转、并发、脱敏、参数和退出刷盘；PTY检查终端无诊断污染及panic日志落盘
+
 默认使用离线 DemoModel，不请求外部服务。真实 HTTP 端点和 API 密钥环境变量名必须显式配置；不得把密钥值写入示例、历史或文档
 
 默认按规范化工作区在用户状态目录保存数据，依次使用 XDG_STATE_HOME、LOCALAPPDATA、HOME/.local/state。--journal 覆盖路径，--memory 禁用磁盘持久化，两者互斥

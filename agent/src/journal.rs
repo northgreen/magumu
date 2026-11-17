@@ -101,6 +101,14 @@ impl Journal {
                 tool.finished_ms = Some(crate::now_ms());
             }
         }
+        tracing::info!(
+            event = "journal_recovered",
+            sequence = snapshot.sequence,
+            agents = snapshot.agents.len(),
+            tasks = snapshot.tasks.len(),
+            runs = snapshot.runs.len(),
+            "业务历史恢复完成"
+        );
         let mut journal = Self {
             path: Some(path.into()),
             file: Some(file),

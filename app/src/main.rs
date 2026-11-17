@@ -1,4 +1,5 @@
 use next_agent::*;
+mod logging;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
 #[tokio::main(flavor = "current_thread")]
@@ -17,9 +18,24 @@ async fn run() -> Result<()> {
     let mut bindings = next_tui::Bindings::default();
     let mut headless = false;
     let mut prompt = "Inspect this workspace".to_string();
+    let mut log_directory = None;
+    let mut no_log = false;
+    let mut log_level = std::env::var("NEXT_AGENTS_LOG").unwrap_or_else(|_| "info".into());
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--log-dir" => {
+                log_directory =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        Error::Configuration("--log-dir path".into())
+                    })?))
+            }
+            "--log-level" => {
+                log_level = args
+                    .next()
+                    .ok_or_else(|| Error::Configuration("--log-level level".into()))?
+            }
+            "--no-log" => no_log = true,
             "--keys" => {
                 bindings = next_tui::Bindings::parse(&std::fs::read_to_string(
                     args.next()
@@ -53,7 +69,7 @@ async fn run() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "next-agents [--config config.json] [--workspace PATH] [--journal PATH | --memory] [--keys keys.json] [--headless] [--prompt TEXT]\nDefault: offline demo model; per-workspace journal in user state directory. TUI: F9 commands, Alt+1 Agents, Alt+2 Tasks, Alt+3 Inbox, Alt+4 Runtime, Ctrl+D exit."
+                    "next-agents [--config config.json] [--workspace PATH] [--journal PATH | --memory] [--keys keys.json] [--headless] [--prompt TEXT]\n日志：--log-dir PATH · --log-level off/error/warn/info/debug/trace · --no-log；默认用户状态目录 next-agents/logs，级别 info\nDefault: offline demo model; per-workspace journal in user state directory. TUI: F9 commands, Alt+1 Agents, Alt+2 Tasks, Alt+3 Inbox, Alt+4 Runtime, Ctrl+D exit."
                 );
                 return Ok(());
             }
@@ -65,117 +81,168 @@ async fn run() -> Result<()> {
             "--memory and --journal are mutually exclusive".into(),
         ));
     }
-    let config = if let Some(path) = config_path {
-        Config::load(&path)?
+    if no_log && log_directory.is_some() {
+        return Err(Error::Configuration("--no-log 与 --log-dir 互斥".into()));
+    }
+    let directory = if no_log {
+        None
     } else {
-        Config::demo()
-    };
-    let mut models: Models = BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
-    for model in &config.models {
-        models.insert(model.name.clone(), Rc::new(HttpModel::new(model)?));
-    }
-    let model = config
-        .models
-        .first()
-        .map(|m| m.name.clone())
-        .unwrap_or_else(|| "demo".into());
-    if journal_path.is_none() && !memory {
-        let root = workspace_root(&workspace)?;
-        let hash = root
-            .to_string_lossy()
-            .bytes()
-            .fold(0xcbf29ce484222325_u64, |h, b| {
-                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-            });
-        let state = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-            .ok_or_else(|| {
-                Error::Configuration(
-                    "set --journal PATH or --memory when no user state directory exists".into(),
-                )
-            })?;
-        journal_path = Some(state.join("next-agents").join(format!("{hash:016x}.jsonl")));
-    }
-    let (journal, snapshot) = if let Some(path) = journal_path {
-        Journal::open(&path)?
-    } else {
-        (Journal::memory(), Snapshot::default())
-    };
-    let tools = Tools::default();
-    let _registrations = tools.builtins()?;
-    let first_role = config.roles[0].name.clone();
-    let client = start(config, models, tools, journal, snapshot)?;
-    let mut snapshot = client.snapshot().await?;
-    if snapshot.agents.is_empty() {
-        client
-            .command(Command::CreateAgent {
-                name: "Builder".into(),
-                role: first_role,
-                model,
-                workspace,
-            })
-            .await?;
-        snapshot = client.snapshot().await?;
-    }
-    if headless {
-        let agent = *snapshot.agents.keys().next().unwrap();
-        let task = client
-            .command(Command::CreateTask {
-                title: prompt,
-                acceptance: "Headless completion".into(),
-                parent: None,
-                dependencies: vec![],
-            })
-            .await?;
-        client
-            .command(Command::Assign {
-                task,
-                agent,
-                revision: 0,
-            })
-            .await?;
-        let mut events = client.subscribe();
-        let result = tokio::time::timeout(Duration::from_secs(120), async {
-            loop {
-                let snapshot = client.snapshot().await?;
-                let state = &snapshot.tasks[&task].state;
-                if matches!(
-                    state,
-                    TaskState::AwaitingReview
-                        | TaskState::Failed
-                        | TaskState::Cancelled
-                        | TaskState::Interrupted
-                ) {
-                    println!("{}", serde_json::to_string_pretty(&snapshot.tasks[&task])?);
-                    return if *state == TaskState::AwaitingReview {
-                        Ok::<_, Error>(())
-                    } else {
-                        Err(snapshot.tasks[&task]
-                            .error
-                            .clone()
-                            .unwrap_or(Error::Interrupted))
-                    };
-                }
-                if *state == TaskState::AwaitingInput {
-                    return Err(Error::PermissionDenied(
-                        "headless mode requires explicit interactive authorization; run TUI".into(),
-                    ));
-                }
-                let _ = events.recv().await;
-            }
+        Some(match log_directory {
+            Some(path) => path,
+            None => state_directory()?.join("logs"),
         })
-        .await
-        .map_err(|_| Error::Model("headless timeout".into()))
-        .and_then(|r| r);
-        client.shutdown().await?;
-        result
-    } else {
-        let result = next_tui::run_with_bindings(client.clone(), bindings).await;
-        if result.is_err() {
-            let _ = client.shutdown().await;
+    };
+    let diagnostics = logging::Logging::init(directory, &log_level)?;
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(location) = info.location() {
+            tracing::error!(
+                event = "panic",
+                file = location.file(),
+                line = location.line(),
+                "发生 panic；不记录可能包含敏感数据的负载"
+            );
         }
-        result
+        previous(info);
+    }));
+    tracing::info!(
+        event = "app_started",
+        pid = std::process::id(),
+        headless,
+        memory,
+        diagnostics_enabled = diagnostics.directory.is_some(),
+        "应用启动"
+    );
+    let result = async {
+        let config = if let Some(path) = config_path {
+            Config::load(&path)?
+        } else {
+            Config::demo()
+        };
+        diagnostics.protect_model_credentials(&config)?;
+        let mut models: Models =
+            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+        for model in &config.models {
+            models.insert(model.name.clone(), Rc::new(HttpModel::new(model)?));
+        }
+        let model = config
+            .models
+            .first()
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| "demo".into());
+        if journal_path.is_none() && !memory {
+            let root = workspace_root(&workspace)?;
+            let hash = root
+                .to_string_lossy()
+                .bytes()
+                .fold(0xcbf29ce484222325_u64, |h, b| {
+                    (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+                });
+            journal_path = Some(state_directory()?.join(format!("{hash:016x}.jsonl")));
+        }
+        let (journal, snapshot) = if let Some(path) = journal_path {
+            Journal::open(&path)?
+        } else {
+            (Journal::memory(), Snapshot::default())
+        };
+        let tools = Tools::default();
+        let _registrations = tools.builtins()?;
+        let first_role = config.roles[0].name.clone();
+        let client = start(config, models, tools, journal, snapshot)?;
+        let mut snapshot = client.snapshot().await?;
+        if snapshot.agents.is_empty() {
+            client
+                .command(Command::CreateAgent {
+                    name: "Builder".into(),
+                    role: first_role,
+                    model,
+                    workspace,
+                })
+                .await?;
+            snapshot = client.snapshot().await?;
+        }
+        if headless {
+            let agent = *snapshot.agents.keys().next().unwrap();
+            let task = client
+                .command(Command::CreateTask {
+                    title: prompt,
+                    acceptance: "Headless completion".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await?;
+            client
+                .command(Command::Assign {
+                    task,
+                    agent,
+                    revision: 0,
+                })
+                .await?;
+            let mut events = client.subscribe();
+            let result = tokio::time::timeout(Duration::from_secs(120), async {
+                loop {
+                    let snapshot = client.snapshot().await?;
+                    let state = &snapshot.tasks[&task].state;
+                    if matches!(
+                        state,
+                        TaskState::AwaitingReview
+                            | TaskState::Failed
+                            | TaskState::Cancelled
+                            | TaskState::Interrupted
+                    ) {
+                        println!("{}", serde_json::to_string_pretty(&snapshot.tasks[&task])?);
+                        return if *state == TaskState::AwaitingReview {
+                            Ok::<_, Error>(())
+                        } else {
+                            Err(snapshot.tasks[&task]
+                                .error
+                                .clone()
+                                .unwrap_or(Error::Interrupted))
+                        };
+                    }
+                    if *state == TaskState::AwaitingInput {
+                        return Err(Error::PermissionDenied(
+                            "headless mode requires explicit interactive authorization; run TUI"
+                                .into(),
+                        ));
+                    }
+                    let _ = events.recv().await;
+                }
+            })
+            .await
+            .map_err(|_| Error::Model("headless timeout".into()))
+            .and_then(|r| r);
+            client.shutdown().await?;
+            result
+        } else {
+            let result = next_tui::run_with_bindings(client.clone(), bindings).await;
+            if result.is_err() {
+                let _ = client.shutdown().await;
+            }
+            result
+        }
     }
+    .await;
+    match &result {
+        Ok(()) => tracing::info!(event = "app_stopped", "应用正常退出"),
+        Err(error) => tracing::error!(
+            event = "app_failed",
+            error_kind = error.kind(),
+            "应用退出时存在错误；完整业务错误见 Journal 或界面"
+        ),
+    }
+    drop(diagnostics);
+    result
+}
+fn state_directory() -> Result<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+        .map(|path| path.join("next-agents"))
+        .ok_or_else(|| {
+            Error::Configuration(
+                "缺少用户状态目录；请指定 --journal/--memory 与 --log-dir/--no-log".into(),
+            )
+        })
 }

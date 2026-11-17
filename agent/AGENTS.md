@@ -21,6 +21,8 @@
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
 - `lua.rs`：通过兼容层 Loader 和内核调用 fiber 执行动态可信 Lua 工具；每次调用新状态、调用级清理
 
+诊断事件使用 tracing，不在库内安装全局 subscriber 或写终端。Run future 及 spawn_local 的模型/摘要任务通过 Instrument 传播 span，事件带稳定 agent/task/run 身份和阶段。日志不包含提示词、消息、工具参数/正文或原始错误字符串；使用 Error::kind() 和 HTTP 状态，未知模型工具名不原样记日志。宿主负责日志文件、级别、脱敏和刷新
+
 ## 不变量
 
 组件提供能力，agent 消费能力，任务拥有执行权，Run 表示单次尝试。任务取消不等于组件退役

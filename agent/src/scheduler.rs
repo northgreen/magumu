@@ -1,6 +1,7 @@
 use crate::coordinator::{Control, Engine, Input};
 use crate::*;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 impl Engine {
     pub(crate) fn schedule(&mut self) {
@@ -116,10 +117,21 @@ impl Engine {
             cancel,
         };
         self.publish(EventKind::Changed);
+        tracing::info!(
+            event = "run_started",
+            run = id,
+            agent,
+            task,
+            lease,
+            "启动执行"
+        );
         let supervisor = self.client.clone();
-        let task = tokio::task::spawn_local(async move {
-            worker.execute().await;
-        });
+        let task = tokio::task::spawn_local(
+            async move {
+                worker.execute().await;
+            }
+            .instrument(tracing::info_span!("run", run = id, agent, task, lease)),
+        );
         tokio::task::spawn_local(async move {
             if let Err(error) = task.await {
                 let _ = supervisor

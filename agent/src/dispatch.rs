@@ -434,6 +434,11 @@ impl Engine {
             .send(answer.clone())
             .map_err(|_| Error::InvalidTransition("interaction cancelled".into()))?;
         self.snapshot.interactions.get_mut(&id).unwrap().answer = Some(answer);
+        tracing::info!(
+            event = "interaction_answered",
+            interaction = id,
+            "用户已回答交互请求；不记录回答正文"
+        );
         self.publish(EventKind::Changed);
         Ok(id)
     }

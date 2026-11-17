@@ -34,7 +34,7 @@ def run(panic=False):
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
         process = subprocess.Popen(
-            [str(BINARY), "--workspace", directory, "--journal", str(journal)],
+            [str(BINARY), "--workspace", directory, "--journal", str(journal), "--log-dir", str(Path(directory)/"logs")],
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -88,6 +88,8 @@ def run(panic=False):
                 assert process.returncode != 0
                 assert termios.tcgetattr(slave) == original, "panic left terminal in raw mode"
                 assert b"\x1b[?1049l" in output, "panic did not restore screen"
+                logs=[json.loads(line) for line in (Path(directory)/"logs/diagnostic.jsonl").read_text().splitlines()]
+                assert any(line["fields"].get("event")=="panic" for line in logs), "panic diagnostic not flushed"
                 print("PTY PASS: panic restores terminal flags and alternate screen")
                 return
             # 命令候选只填入，不执行；模型别名参数输入后才提交
@@ -165,6 +167,9 @@ def run(panic=False):
             assert process.returncode == 0, output[-2000:]
             assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output, "alternate screen not restored"
+            logs=[json.loads(line) for line in (Path(directory)/"logs/diagnostic.jsonl").read_text().splitlines()]
+            assert any(line["fields"].get("event")=="app_stopped" for line in logs), "shutdown diagnostic not flushed"
+            assert b'"event":"app_started"' not in output, "diagnostic JSON polluted TUI"
             print(
                 "PTY PASS: two agents, Unicode multiline paste, task execution/acceptance, resize, cancellation, clean terminal restoration"
             )

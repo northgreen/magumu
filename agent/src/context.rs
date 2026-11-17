@@ -2,6 +2,7 @@ use crate::{Error, Message, Model, ModelEvent, ModelRequest, Result, Session, Su
 use std::rc::Rc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 #[derive(Clone)]
 pub struct ContextBuilder {
@@ -97,8 +98,24 @@ impl ContextBuilder {
             tokens = model.tokens(&serde_json::to_string(&messages)?) + tools_cost;
         }
         if tokens > self.budget()? {
+            tracing::warn!(
+                event = "context_budget_exceeded",
+                session = session.id,
+                input_tokens = tokens,
+                input_budget = self.budget()?,
+                "上下文仍超过输入预算"
+            );
             return Err(Error::ContextBudgetExceeded);
         }
+        tracing::debug!(
+            event = "context_prepared",
+            session = session.id,
+            input_tokens = tokens,
+            input_budget = self.budget()?,
+            messages = messages.len(),
+            tools = tools.len(),
+            "上下文准备完成"
+        );
         Ok((messages, tokens))
     }
     pub fn needs_compression(
@@ -144,7 +161,7 @@ impl ContextBuilder {
             };
             let (tx, mut rx) = mpsc::channel(32);
             let future = model.generate(request, tx, cancel.clone());
-            let task = tokio::task::spawn_local(future);
+            let task = tokio::task::spawn_local(future.in_current_span());
             let mut part = String::new();
             let mut finished = false;
             while let Some(event) = rx.recv().await {

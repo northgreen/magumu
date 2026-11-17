@@ -4,6 +4,7 @@ use crate::*;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
+use tracing::Instrument;
 
 impl Worker {
     async fn send(&self, event: WorkerEvent) -> Result<()> {
@@ -35,6 +36,13 @@ impl Worker {
         if !prepared.compress {
             return Ok(prepared);
         }
+        tracing::info!(
+            event = "compression_started",
+            session = prepared.session.id,
+            context_revision = prepared.session.context_revision,
+            over_budget = prepared.over_budget,
+            "开始压缩上下文"
+        );
         self.send(WorkerEvent::Phase {
             run: self.run,
             state: RunState::Compressing,
@@ -63,6 +71,12 @@ impl Worker {
             Ok(summary) => summary,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(error) => {
+                tracing::warn!(
+                    event = "compression_failed",
+                    error_kind = error.kind(),
+                    fallback_allowed = !prepared.over_budget,
+                    "压缩失败"
+                );
                 self.send(WorkerEvent::Summary {
                     session: prepared.session.id,
                     revision: prepared.session.context_revision,
@@ -90,6 +104,12 @@ impl Worker {
             &prepared.request.tools,
             prepared.model.as_ref(),
         ) {
+            tracing::warn!(
+                event = "compression_candidate_rejected",
+                error_kind = error.kind(),
+                fallback_allowed = !prepared.over_budget,
+                "压缩候选未通过预算检查"
+            );
             self.send(WorkerEvent::Summary {
                 session: prepared.session.id,
                 revision: prepared.session.context_revision,
@@ -108,6 +128,11 @@ impl Worker {
         })
         .await?;
         let next = self.prepare().await?;
+        tracing::info!(
+            event = "compression_completed",
+            session = prepared.session.id,
+            "压缩候选已提交"
+        );
         if next.over_budget {
             return Err(Error::ContextBudgetExceeded);
         }
@@ -185,8 +210,12 @@ impl Worker {
         request: ModelRequest,
     ) -> Result<(String, Vec<ToolCall>)> {
         let (tx, mut rx) = mpsc::channel(32);
-        let generation =
-            tokio::task::spawn_local(prepared.model.generate(request, tx, self.cancel.clone()));
+        let generation = tokio::task::spawn_local(
+            prepared
+                .model
+                .generate(request, tx, self.cancel.clone())
+                .in_current_span(),
+        );
         let (mut text, mut calls, mut finished) = (String::new(), Vec::new(), false);
         while let Some(event) = rx.recv().await {
             match event {

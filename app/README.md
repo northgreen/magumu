@@ -65,6 +65,37 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 --help
 ```
 
+## 运行诊断日志
+
+使用 `tracing`、`tracing-subscriber` 和 `tracing-appender`，与用于会话恢复的业务 Journal 分开。默认记录 info 及以上级别，后台写入 JSONL 文件，不向 TUI 的 stdout/stderr 输出诊断事件
+
+默认路径是用户状态目录下的 `next-agents/logs/diagnostic.jsonl`：优先使用 `$XDG_STATE_HOME`，其次 `$LOCALAPPDATA`，否则使用 `~/.local/state`。Linux 常见位置为：
+
+```text
+~/.local/state/next-agents/logs/diagnostic.jsonl
+```
+
+可指定目录和级别：
+
+```sh
+cargo run -p next-agents -- --config dist/config.example.json \
+  --log-dir /tmp/next-agents-logs --log-level debug
+```
+
+- `--log-dir PATH`：指定诊断目录
+- `--log-level off|error|warn|info|debug|trace`：设置本项目日志级别
+- `NEXT_AGENTS_LOG=debug`：环境变量设置默认级别，命令行优先
+- `--no-log`：完全关闭诊断文件，与 `--log-dir` 互斥
+- `--memory` 只关闭业务历史持久化，诊断日志独立控制；完全不落盘使用 `--memory --no-log`
+
+每条事件含时间、级别、模块目标和进程 PID。任务和工具事件带 agent/task/run 身份；异步模型请求保留 Run span，并包含请求序号、模型标识、耗时和 HTTP 状态。记录调度确认或拒绝、执行阶段、授权等待与回答、工具结果状态、上下文预算与压缩、Journal 恢复及关闭。debug 增加阶段和预算信息，不逐 token 写日志
+
+诊断日志不记录系统提示词、用户消息、工具参数与正文、模型输出、API 密钥、原始 URL 或服务端错误正文。已配置模型的密钥还会在写文件前统一脱敏，包括 JSON 转义和嵌套字段。HTTP 错误保留状态与错误类型，完整业务错误仍通过界面和 Journal 查看。即使使用 trace，也不启用第三方 HTTP 依赖的详细请求日志；本应用不使用 RUST_LOG 开放依赖目标
+
+当前文件达到 5 MiB 时按完整事件轮转，最多保留 `.1`～`.3` 三个备份，总量约不超过 20 MiB。多个应用进程通过独立锁文件协调写入与轮转。Unix 新目录权限为 0700，新文件为 0600；已有目录权限不擅自修改
+
+后台队列最多 1024 条消息，饱和时允许丢弃诊断日志以保持执行和输入响应；这不影响独立的业务 Journal。正常退出及 panic 展开时刷新后台队列；写入失败或队列丢弃会在终端恢复后的退出路径报告计数。强制杀进程或掉电不保证诊断日志完整，后续写入会清掉未完成的末条记录；业务恢复仍依赖 Journal
+
 PATH 表示路径，TEXT 表示任务文本。`keys.example.json` 演示语义按键映射。`tools/greet.json` 是运行时 Lua 工具定义；示例 implementer 角色已显式允许该名称，但必须执行 `/load app/tools/greet.json` 后工具才可见
 
 ## 验证
@@ -75,6 +106,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p next-agents
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
+python3 app/tests/pty_model_error.py
+python3 app/tests/pty_long_output.py
+cargo test -p next-agents --bin next-agents --test logging
 ```
 
 冒烟 PTY 操作真实终端，覆盖双 agent、Unicode 括号粘贴、执行与验收、窗口缩放、取消，以及正常退出和 panic 后的终端标志与备用屏幕恢复

@@ -170,12 +170,28 @@ pub fn start(
         while let Some(input) = rx.recv().await {
             match input {
                 Input::Command(command, reply) => {
+                    let kind = command.kind();
                     let result = if engine.stopping {
                         Err(Error::Interrupted)
                     } else {
                         engine.command(command)
                     };
-                    let _ = reply.send(engine.storage_error.clone().map_or(result, Err));
+                    let result = engine.storage_error.clone().map_or(result, Err);
+                    match &result {
+                        Ok(id) => tracing::info!(
+                            event = "command_confirmed",
+                            command = kind,
+                            id,
+                            "调度命令已确认"
+                        ),
+                        Err(error) => tracing::warn!(
+                            event = "command_rejected",
+                            command = kind,
+                            error_kind = error.kind(),
+                            "调度命令被拒绝"
+                        ),
+                    }
+                    let _ = reply.send(result);
                 }
                 Input::Snapshot(reply) => {
                     if let Ok(components) = engine.lua.status().await {
@@ -185,6 +201,11 @@ pub fn start(
                 }
                 Input::Worker(event) => engine.worker(event),
                 Input::Stop(reply) => {
+                    tracing::info!(
+                        event = "shutdown_requested",
+                        active_runs = engine.controls.len(),
+                        "正在关闭协调器"
+                    );
                     engine.stopping = true;
                     engine.stop_waiters.push(reply);
                     for control in engine.controls.values_mut() {
@@ -200,6 +221,11 @@ pub fn start(
                     .journal
                     .append(&engine.snapshot)
                     .and(engine.lua.close().await);
+                tracing::info!(
+                    event = "shutdown_completed",
+                    success = result.is_ok(),
+                    "协调器收尾完成"
+                );
                 for reply in engine.stop_waiters.drain(..) {
                     let _ = reply.send(result.clone());
                 }
@@ -246,6 +272,11 @@ impl Engine {
         ) && let Err(error) = self.journal.append(&self.snapshot)
         {
             self.storage_error = Some(error.clone());
+            tracing::error!(
+                event = "journal_write_failed",
+                error_kind = error.kind(),
+                "业务 Journal 写入失败，停止接受新工作"
+            );
             self.snapshot.notices.push(error.to_string());
             self.stopping = true;
             for control in self.controls.values_mut() {

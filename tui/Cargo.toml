@@ -12,3 +12,4 @@ futures-util.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 serde_json.workspace = true
+tracing.workspace = true

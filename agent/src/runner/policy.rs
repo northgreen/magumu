@@ -195,6 +195,7 @@ impl Engine {
             });
         }
         self.snapshot.runs.get_mut(&run).unwrap().state = RunState::ExecutingTools;
+        tracing::debug!(event="tool_authorized",run,agent=a.id,task=t.id,tool=%spec.name,approved,"工具权限检查");
         if !approved && confirm {
             if let Some(execution) = self
                 .snapshot
@@ -272,6 +273,15 @@ impl Engine {
         let id = self.id();
         let (tx, rx) = oneshot::channel();
         let question = matches!(kind, InteractionKind::Question { .. });
+        tracing::info!(
+            event = "interaction_requested",
+            interaction = id,
+            run,
+            agent = r.agent,
+            task = r.task,
+            question,
+            "等待用户交互"
+        );
         self.snapshot.interactions.insert(
             id,
             Interaction {

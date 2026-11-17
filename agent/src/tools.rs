@@ -8,6 +8,7 @@ use std::{
 };
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 #[derive(Clone)]
 pub struct ToolContext {
@@ -167,14 +168,15 @@ impl Tools {
             return Err(Error::ToolUnavailable(spec.name.clone()));
         }
         check().await?;
-        let output =
-            tokio::task::spawn_local(async move { implementation.execute(context, args).await })
-                .await
-                .map_err(|e| {
-                    Error::PartialEffects(format!(
-                        "tool panicked after possible effects: {e}; inspect before retrying"
-                    ))
-                })??;
+        let output = tokio::task::spawn_local(
+            async move { implementation.execute(context, args).await }.in_current_span(),
+        )
+        .await
+        .map_err(|e| {
+            Error::PartialEffects(format!(
+                "tool panicked after possible effects: {e}; inspect before retrying"
+            ))
+        })??;
         crate::schema::validate(&spec.output, &output)
             .map_err(|e| Error::InvalidOutput(e.to_string()))?;
         Ok(output)

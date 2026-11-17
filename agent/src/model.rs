@@ -10,6 +10,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 #[derive(Clone, Debug)]
@@ -156,12 +157,47 @@ impl Model for HttpModel {
         cancel: CancellationToken,
     ) -> LocalFuture<Result<()>> {
         let this = self.clone();
-        Box::pin(async move {
-            tokio::select! {
-                _ = cancel.cancelled()=>Err(Error::Cancelled),
-                result=this.stream(request,events)=>result,
+        static REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let request_id = REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let span = tracing::info_span!("model_request",request_id,model=%self.model.chars().take(128).collect::<String>(),messages=request.messages.len(),tools=request.tools.len(),output_limit=request.output_limit);
+        Box::pin(
+            async move {
+                let started = std::time::Instant::now();
+                tracing::info!(event = "model_request_started", "发起模型请求");
+                let result = tokio::select! {
+                    _ = cancel.cancelled()=>Err(Error::Cancelled),
+                    result=this.stream(request,events)=>result,
+                };
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                match &result {
+                    Ok(()) => tracing::info!(
+                        event = "model_request_completed",
+                        elapsed_ms,
+                        "模型流已完成"
+                    ),
+                    Err(Error::Cancelled) => tracing::info!(
+                        event = "model_request_cancelled",
+                        elapsed_ms,
+                        "模型请求已取消"
+                    ),
+                    Err(error) => {
+                        let http_status = match error {
+                            Error::ModelHttp { status, .. } => Some(*status),
+                            _ => None,
+                        };
+                        tracing::warn!(
+                            event = "model_request_failed",
+                            elapsed_ms,
+                            error_kind = error.kind(),
+                            http_status,
+                            "模型请求失败；不记录响应正文"
+                        );
+                    }
+                }
+                result
             }
-        })
+            .instrument(span),
+        )
     }
 }
 impl HttpModel {
@@ -179,7 +215,22 @@ impl HttpModel {
         if let Some(key) = &self.key {
             http = http.bearer_auth(key);
         }
-        let response = http.send().await.map_err(|e| Error::Model(e.to_string()))?;
+        let response = http.send().await.map_err(|e| {
+            tracing::warn!(
+                event = "model_transport_error",
+                timeout = e.is_timeout(),
+                connect = e.is_connect(),
+                request = e.is_request(),
+                body = e.is_body(),
+                "模型传输失败；不记录原始请求或URL"
+            );
+            Error::Model(e.to_string())
+        })?;
+        tracing::debug!(
+            event = "model_response_headers",
+            http_status = response.status().as_u16(),
+            "已收到模型响应头"
+        );
         if !response.status().is_success() {
             return Err(self.http_error(response).await);
         }

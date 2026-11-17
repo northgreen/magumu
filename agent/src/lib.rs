@@ -78,6 +78,31 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+impl Error {
+    /// 诊断日志仅记录稳定类型，不序列化可能包含提示词或工具数据的错误正文
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Configuration(_) => "Configuration",
+            Self::Unknown(_) => "Unknown",
+            Self::Conflict { .. } => "Conflict",
+            Self::InvalidTransition(_) => "InvalidTransition",
+            Self::PermissionDenied(_) => "PermissionDenied",
+            Self::ToolUnavailable(_) => "ToolUnavailable",
+            Self::InvalidArguments(_) => "InvalidArguments",
+            Self::InvalidOutput(_) => "InvalidOutput",
+            Self::ContextBudgetExceeded => "ContextBudgetExceeded",
+            Self::Cancelled => "Cancelled",
+            Self::Model(_) => "Model",
+            Self::ModelHttp { .. } => "ModelHttp",
+            Self::Io(_) => "Io",
+            Self::PartialEffects(_) => "PartialEffects",
+            Self::CommandFailed { .. } => "CommandFailed",
+            Self::Protocol(_) => "Protocol",
+            Self::Language { .. } => "Language",
+            Self::Interrupted => "Interrupted",
+        }
+    }
+}
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Self::Io(e.to_string())

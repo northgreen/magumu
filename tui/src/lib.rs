@@ -41,6 +41,7 @@ pub async fn run(client: Client) -> Result<()> {
     run_with_bindings(client, Bindings::default()).await
 }
 pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()> {
+    tracing::info!(event = "tui_started", "启动全屏终端");
     if !std::io::stdin().is_terminal() || !stdout().is_terminal() {
         return Err(Error::Configuration(
             "TUI requires a terminal; use --headless for redirected IO".into(),
@@ -102,6 +103,7 @@ pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()>
         let _ = request.await;
     }
     client.shutdown().await?;
+    tracing::info!(event = "tui_stopped", "终端执行收尾完成");
     Ok(())
 }
 async fn submit(

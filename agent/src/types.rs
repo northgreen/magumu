@@ -335,3 +335,29 @@ pub enum Command {
         agent: Id,
     },
 }
+impl Command {
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::RebuildContext { .. } => "RebuildContext",
+            Self::CancelCurrent { .. } => "CancelCurrent",
+            Self::CreateWorkspace { .. } => "CreateWorkspace",
+            Self::SetAgentEnabled { .. } => "SetAgentEnabled",
+            Self::LoadLua(_) => "LoadLua",
+            Self::UnloadTool { .. } => "UnloadTool",
+            Self::CreateAgent { .. } => "CreateAgent",
+            Self::CreateTask { .. } => "CreateTask",
+            Self::Assign { .. } => "Assign",
+            Self::Pause { .. } => "Pause",
+            Self::Resume { .. } => "Resume",
+            Self::Cancel { .. } => "Cancel",
+            Self::Handoff { .. } => "Handoff",
+            Self::Accept { .. } => "Accept",
+            Self::Rework { .. } => "Rework",
+            Self::Answer { .. } => "Answer",
+            Self::Send { .. } => "Send",
+            Self::UpdateRole(_) => "UpdateRole",
+            Self::ChangeModel { .. } => "ChangeModel",
+            Self::Compress { .. } => "Compress",
+        }
+    }
+}
