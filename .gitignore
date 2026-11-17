@@ -2,3 +2,4 @@
 /.pi/
 **/.ruff_cache/
 **/__pycache__/
+dist/
