@@ -8,12 +8,23 @@ pub enum Value {
     Null,
     Bool(bool),
     Integer(i64),
+    Unsigned(u64),
     Float(f64),
     String(String),
     Bytes(Vec<u8>),
     List(Vec<Value>),
     Map(BTreeMap<String, Value>),
     Handle(Endpoint),
+    Record {
+        type_name: String,
+        fields: BTreeMap<String, Value>,
+    },
+    Variant {
+        type_name: String,
+        case: String,
+        value: Box<Value>,
+    },
+    Object(crate::Object),
 }
 impl Value {
     pub fn string(&self) -> Result<&str> {

@@ -58,6 +58,32 @@ end
 - `ctx:provide(interface, function)`：发布 provide 中声明的端点
 - `ctx:invoke(handle, value)`：调用显式传入的可调用能力
 - `ctx:epoch()`：返回激活代次
+- `ctx:describe(interface)`：发现已注册对象接口的完整契约 JSON
+- `ctx:require(interface)`：取得已声明依赖中的对象服务，返回通用对象代理
+- `ctx:object(contract_json, methods)`：运行时创建自描述对象，方法接收参数列表和调用者 Context
+- `ctx:provide_object(object)`：在该对象的接口身份上发布服务，仍要求声明 provide
+- `ctx:describe_object(object)`：查看任意对象能力的契约
+- `ctx:record(type_name, fields)`、`ctx:variant(type_name, case, payload)`：构造有名义类型的值
+- `ctx:integer(decimal_string, signed)`：从十进制文本构造精确 i64/u64，不经过 Lua 浮点数
+
+### 通用对象代理
+
+```lua
+return function(ctx)
+    local native = ctx:require("demo.unknown/v1")
+    local guest = ctx:object(ctx:describe("demo.unknown/v1"), {
+        echo = function(args, caller)
+            return native:echo(args[1])
+        end
+    })
+    -- 把新对象作为返回值传给其他组件，无需业务类型专用 UserData
+    ctx:provide("demo.factory/v1", function() return guest end)
+end
+```
+
+示例要求依赖 `demo.unknown/v1`、提供 `demo.factory/v1`，且宿主已声明这两个接口。`ctx:provide_object` 适用于发布独立服务，不能在同一个未隔离服务槽里同时插入两个提供者
+
+对象方法查找、参数和返回值根据契约校验。缓存对象代理在异步调用中使用当前调用者的记账作用域，创建者身份单独用于旧代次检查；不会把消费者资源记到代理创建者名下。脚本方法通过第二个返回值携带逆操作，与普通 Endpoint 一致
 
 服务和回调函数接收 `(argument, caller_context)`，返回 `(output, optional_undo_function)`。逆操作接收清理 Context。作为值传递的 Lua 函数转换为不透明可调用句柄，不序列化，也不泄漏裸指针
 
@@ -71,7 +97,8 @@ end
 
 - nil → Null；布尔值、UTF-8 字符串和有限数值直接映射
 - 宿主 Null 使用不透明 userdata 哨兵，避免嵌套列表或映射被 Lua nil 空洞吞掉
-- 宿主整数超出 ±(2^53−1) 时，在 LuaJIT 双精度转换前拒绝，不静默截断
+- 宿主有符号整数在 ±(2^53−1) 内直接映射 Lua 数值，超出范围和所有无符号整数使用不透明精确整数 userdata，支持 tostring 与原值往返，不隐式降为双精度
+- Record/Variant 使用携带类型标签的表往返，字段及分支由调用契约校验；Object 使用统一代理，支持冒号方法调用，不为每个业务对象注册 userdata 类型
 - 宿主字节缓冲用不透明 userdata 精确往返；非 UTF-8 Lua 字符串转换为 Bytes
 - 非空稠密数组表转换为 List；空表或普通字符串键表转换为 Map
 - 宿主列表携带私有列表标签，确保空 List 往返不变

@@ -5,6 +5,9 @@
 - `interface.rs`：语言无关的 Definition/Backend/Loader、版本化接口身份、受管 GuestContext 和内核代理激活
 - `executor.rs`：LocalSet 分发器、本地可调用对象与逆操作所有权；真实语言对象保持 !Send，只有句柄和结果跨越内核命令边界
 - `value.rs`：有所有权的跨语言值与可调用能力
+- `contract.rs`：可发现契约、版本身份、规范指纹和严格值校验
+- `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
+- `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
 - `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级
 - `tests/local.rs`：非 Send 资源获取、等待者取消、精确线程归属和动态接口身份回归
 
@@ -13,6 +16,10 @@
 只有内核接管的操作可以直接调用端点。使用 GuestContext::invoke/call 保证取消安全的逆操作登记。资源获取后输出转换失败，必须用保留逆操作的 Effect::failed，不能直接返回 Err 丢失清理责任
 
 服务处理器接收调用者 Context，句柄调用代表显式能力委托。接口名是版本化名义契约，不是结构模式；动态名称映射到唯一内核键，不泄漏静态字符串
+
+对象接口通过declare_contract/provide_object/require_object共享一个服务槽。完整契约指纹用于注册和类型化引用匹配，不能用Rust TypeId跨语言或跨动态库判断身份。Record/Variant保留名义类型名，字段必须精确匹配；拒绝未知引用、非法位宽和纯别名循环。对象方法输出校验必须发生在保留Effect.undo的路径上
+
+自动导出宏不等于原生动态加载。当前尚无稳定C ABI，也未统一旧Key<S>的任意服务及全部内核能力；不得以脚本测试替代固定宿主加载新原生模块的验收
 
 导出脚本函数通过 GuestContext::pin_installed 钉住创建自己的激活，不是钉住调用者。CallLease 必须随内核回复传递，避免取消泄漏计数；Drop 通过命令释放。拒绝已结束代次的句柄。提供者租约保护在途执行，不保证未来任意外部副作用
 

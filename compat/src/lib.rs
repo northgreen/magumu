@@ -1,8 +1,15 @@
 //! Thread-bound language execution with core-owned lifecycle and inverses.
+mod contract;
+mod convert;
 mod executor;
 mod interface;
+mod object;
+pub use composition_compat_macros::{ComponentValue, component_interface};
+pub use convert::{ComponentValue, ExportObject, ObjectRef, TypedEffect};
 mod resources;
 mod value;
+pub use contract::{Contract, InterfaceId, Method, Shape};
+pub use object::Object;
 
 pub use executor::{Effect, Endpoint, LocalExecutor, LocalFuture, LocalUndo};
 pub use interface::{Backend, Definition, GuestContext, Interfaces, Loader};
@@ -23,6 +30,10 @@ pub enum Error {
     Script(String),
     Panicked(String),
     ResidualEffects(usize),
+    InvalidContract(String),
+    ContractMismatch(String),
+    UnknownMethod(String),
+    InvalidValue { path: String, expected: String },
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

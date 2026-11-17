@@ -1,0 +1,287 @@
+//! Rust 值到动态协议的通用转换；宏只描述业务结构，不依赖目标语言
+use crate::{
+    Contract, Effect, Error, GuestContext, LocalExecutor, LocalUndo, Object, Result, Shape, Value,
+};
+use std::{collections::BTreeMap, rc::Rc};
+
+pub trait ComponentValue: Sized {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape;
+    fn into_value(self) -> Result<Value>;
+    fn from_value(value: Value) -> Result<Self>;
+}
+pub trait ExportObject: Sized + 'static {
+    fn contract() -> Contract;
+    fn export(self: Rc<Self>, executor: &LocalExecutor, owner: GuestContext) -> Result<Object>;
+}
+/// 类型化 Rust 对象引用，与动态 Object 共享同一身份和调用路径
+pub struct ObjectRef<T: ExportObject> {
+    pub object: Object,
+    marker: std::marker::PhantomData<fn() -> T>,
+}
+impl<T: ExportObject> ObjectRef<T> {
+    pub fn new(object: Object) -> Result<Self> {
+        if object.fingerprint() != T::contract().fingerprint()? {
+            return Err(Error::ContractMismatch("object reference".into()));
+        }
+        Ok(Self {
+            object,
+            marker: std::marker::PhantomData,
+        })
+    }
+}
+impl<T: ExportObject> ComponentValue for ObjectRef<T> {
+    fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Object(T::contract().interface)
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(Value::Object(self.object))
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        let Value::Object(object) = value else {
+            return Err(Error::ValueType("object"));
+        };
+        Self::new(object)
+    }
+}
+impl ComponentValue for crate::Endpoint {
+    fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Callable
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(Value::Handle(self))
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        let Value::Handle(endpoint) = value else {
+            return Err(Error::ValueType("callable"));
+        };
+        Ok(endpoint)
+    }
+}
+/// 有副作用的方法通过该类型返回逆操作；转换失败不丢弃清理责任
+pub struct TypedEffect<T> {
+    pub value: Result<T>,
+    pub undo: Option<LocalUndo>,
+}
+impl<T: ComponentValue> TypedEffect<T> {
+    pub fn read(value: T) -> Self {
+        Self {
+            value: Ok(value),
+            undo: None,
+        }
+    }
+    pub fn new(value: T, undo: LocalUndo) -> Self {
+        Self {
+            value: Ok(value),
+            undo: Some(undo),
+        }
+    }
+    pub fn erase(self) -> Effect {
+        Effect {
+            value: self.value.and_then(ComponentValue::into_value),
+            undo: self.undo,
+        }
+    }
+}
+macro_rules! scalar {
+    ($ty:ty,$shape:expr,$variant:ident) => {
+        impl ComponentValue for $ty {
+            fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+                $shape
+            }
+            fn into_value(self) -> Result<Value> {
+                Ok(Value::$variant(self.into()))
+            }
+            fn from_value(value: Value) -> Result<Self> {
+                match value {
+                    Value::$variant(v) => {
+                        Self::try_from(v).map_err(|_| Error::ValueType(stringify!($ty)))
+                    }
+                    _ => Err(Error::ValueType(stringify!($ty))),
+                }
+            }
+        }
+    };
+}
+scalar!(
+    i8,
+    Shape::Integer {
+        signed: true,
+        bits: 8
+    },
+    Integer
+);
+scalar!(
+    i16,
+    Shape::Integer {
+        signed: true,
+        bits: 16
+    },
+    Integer
+);
+scalar!(
+    i32,
+    Shape::Integer {
+        signed: true,
+        bits: 32
+    },
+    Integer
+);
+scalar!(
+    i64,
+    Shape::Integer {
+        signed: true,
+        bits: 64
+    },
+    Integer
+);
+scalar!(
+    u8,
+    Shape::Integer {
+        signed: false,
+        bits: 8
+    },
+    Unsigned
+);
+scalar!(
+    u16,
+    Shape::Integer {
+        signed: false,
+        bits: 16
+    },
+    Unsigned
+);
+scalar!(
+    u32,
+    Shape::Integer {
+        signed: false,
+        bits: 32
+    },
+    Unsigned
+);
+scalar!(
+    u64,
+    Shape::Integer {
+        signed: false,
+        bits: 64
+    },
+    Unsigned
+);
+scalar!(bool, Shape::Bool, Bool);
+scalar!(String, Shape::String, String);
+impl ComponentValue for f64 {
+    fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Float { bits: 64 }
+    }
+    fn into_value(self) -> Result<Value> {
+        if !self.is_finite() {
+            return Err(Error::ValueType("finite f64"));
+        }
+        Ok(Value::Float(self))
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        match value {
+            Value::Float(v) if v.is_finite() => Ok(v),
+            _ => Err(Error::ValueType("finite f64")),
+        }
+    }
+}
+impl ComponentValue for () {
+    fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Null
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(Value::Null)
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        if matches!(value, Value::Null) {
+            Ok(())
+        } else {
+            Err(Error::ValueType("null"))
+        }
+    }
+}
+impl<T: ComponentValue> ComponentValue for Vec<T> {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::List(Box::new(T::shape(types)))
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(Value::List(
+            self.into_iter()
+                .map(ComponentValue::into_value)
+                .collect::<Result<_>>()?,
+        ))
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        let Value::List(values) = value else {
+            return Err(Error::ValueType("list"));
+        };
+        values.into_iter().map(T::from_value).collect()
+    }
+}
+impl<T: ComponentValue> ComponentValue for BTreeMap<String, T> {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Map(Box::new(T::shape(types)))
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(Value::Map(
+            self.into_iter()
+                .map(|(k, v)| Ok((k, v.into_value()?)))
+                .collect::<Result<_>>()?,
+        ))
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        let Value::Map(values) = value else {
+            return Err(Error::ValueType("map"));
+        };
+        values
+            .into_iter()
+            .map(|(k, v)| Ok((k, T::from_value(v)?)))
+            .collect()
+    }
+}
+impl<T: ComponentValue> ComponentValue for Option<T> {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Variant(BTreeMap::from([
+            ("none".into(), Shape::Null),
+            ("some".into(), T::shape(types)),
+        ]))
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(match self {
+            None => Value::Variant {
+                type_name: "Option".into(),
+                case: "none".into(),
+                value: Box::new(Value::Null),
+            },
+            Some(v) => Value::Variant {
+                type_name: "Option".into(),
+                case: "some".into(),
+                value: Box::new(v.into_value()?),
+            },
+        })
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        match value {
+            Value::Variant { case, value, .. } if case == "some" => {
+                Ok(Some(T::from_value(*value)?))
+            }
+            Value::Variant { case, value, .. }
+                if case == "none" && matches!(*value, Value::Null) =>
+            {
+                Ok(None)
+            }
+            _ => Err(Error::ValueType("Option")),
+        }
+    }
+}
+impl<T: ComponentValue> ComponentValue for Box<T> {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
+        T::shape(types)
+    }
+    fn into_value(self) -> Result<Value> {
+        (*self).into_value()
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        Ok(Box::new(T::from_value(value)?))
+    }
+}

@@ -11,7 +11,12 @@ use std::{
 #[derive(Clone)]
 struct Service(Endpoint);
 #[derive(Clone, Default)]
-pub struct Interfaces(Arc<RwLock<BTreeMap<String, Key<Service>>>>);
+pub struct Interfaces(Arc<RwLock<InterfaceRegistry>>);
+#[derive(Default)]
+struct InterfaceRegistry {
+    keys: BTreeMap<String, Key<Service>>,
+    contracts: BTreeMap<String, crate::Contract>,
+}
 impl Interfaces {
     /// Register a versioned interface identity, e.g. "demo.events/v1".
     pub fn declare(&self, name: &str) -> Result<()> {
@@ -21,18 +26,47 @@ impl Interfaces {
             ));
         }
         let mut keys = self.0.write().expect("interface lock");
-        if keys.contains_key(name) {
+        if keys.keys.contains_key(name) {
             return Err(Error::Duplicate(name.into()));
         }
-        keys.insert(name.into(), Key::unique("compat.interface"));
+        keys.keys
+            .insert(name.into(), Key::unique("compat.interface"));
         Ok(())
     }
     fn key(&self, name: &str) -> Result<Key<Service>> {
         self.0
             .read()
             .expect("interface lock")
+            .keys
             .get(name)
             .copied()
+            .ok_or_else(|| Error::UnknownInterface(name.into()))
+    }
+    /// 同名契约必须完全一致；脚本和原生组件共享同一个内核服务槽
+    pub fn declare_contract(&self, contract: crate::Contract) -> Result<String> {
+        let fingerprint = contract.fingerprint()?;
+        let name = contract.interface.key();
+        let mut registry = self.0.write().expect("interface lock");
+        if let Some(previous) = registry.contracts.get(&name) {
+            if previous.fingerprint()? != fingerprint {
+                return Err(Error::ContractMismatch(name));
+            }
+            return Ok(name);
+        }
+        registry
+            .keys
+            .entry(name.clone())
+            .or_insert_with(|| Key::unique("compat.interface"));
+        registry.contracts.insert(name.clone(), contract);
+        Ok(name)
+    }
+    pub fn describe(&self, name: &str) -> Result<crate::Contract> {
+        self.0
+            .read()
+            .expect("interface lock")
+            .contracts
+            .get(name)
+            .cloned()
             .ok_or_else(|| Error::UnknownInterface(name.into()))
     }
 }
@@ -118,6 +152,38 @@ impl GuestContext {
             .await
             .map_err(Error::from)
     }
+    pub fn describe(&self, interface: &str) -> Result<crate::Contract> {
+        self.interfaces.describe(interface)
+    }
+    pub async fn provide_object(
+        &self,
+        executor: &LocalExecutor,
+        object: crate::Object,
+    ) -> Result<()> {
+        let name = object.contract().interface.key();
+        let registered = self.interfaces.describe(&name)?;
+        if registered.fingerprint()? != object.fingerprint() {
+            return Err(Error::ContractMismatch(name));
+        }
+        self.provide(
+            &name,
+            executor.endpoint(move |_, _| {
+                let object = object.clone();
+                Box::pin(async move { Ok(Effect::read(Value::Object(object))) })
+            })?,
+        )
+        .await
+    }
+    pub async fn require_object(&self, interface: &str) -> Result<crate::Object> {
+        let contract = self.interfaces.describe(interface)?;
+        let Value::Object(object) = self.call(interface, Value::Null).await? else {
+            return Err(Error::ValueType("object service"));
+        };
+        if contract.fingerprint()? != object.fingerprint() {
+            return Err(Error::ContractMismatch(interface.into()));
+        }
+        Ok(object)
+    }
     /// Invoke a callback under this component's resource accounting.
     pub async fn invoke(&self, endpoint: Endpoint, value: Value) -> Result<Value> {
         let context = self.clone();
@@ -159,6 +225,9 @@ pub struct Loader {
     backends: BTreeMap<String, Rc<dyn Backend>>,
 }
 impl Loader {
+    pub fn interfaces(&self) -> Interfaces {
+        self.interfaces.clone()
+    }
     pub fn new(executor: LocalExecutor, interfaces: Interfaces) -> Self {
         Self {
             executor,

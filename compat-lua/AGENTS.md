@@ -4,6 +4,7 @@
 
 - `src/lib.rs`：LuaJit Backend、每次激活的新状态、Lua Context userdata
 - `src/value.rs`：有界值转换、可调用句柄和本地逆操作
+- `src/object.rs`：通用动态对象代理，方法按Contract发现，不注册业务对象专属userdata
 - `tests/lifecycle.rs`：语法与定义错误、激活失败回滚、输出转换失败仍保留逆操作、清理 Faulted 钉住依赖、修订使用新解释器、过期上下文、名义接口校验及数值和容器往返
 
 Lua 代码块返回激活函数。服务函数接收 `(argument, caller_context)`，返回 `(output, optional_inverse)`；逆操作接收 cleanup_context。不得用旧激活 Context 代替传入的清理 Context
@@ -11,6 +12,10 @@ Lua 代码块返回激活函数。服务函数接收 `(argument, caller_context)
 不启用 mlua send，不把解释器移到工作线程。所有解释器访问都在兼容层 LocalExecutor 的 LocalSet 中执行。宿主错误穿过 Lua 回调栈时必须保留
 
 输出转换不能丢弃返回的逆操作。使用含失败结果且保留逆操作的 Effect，让内核在调用者看到错误前完成登记
+
+LuaContext分别保存调用者context和代码所属owner。导出的函数/对象绑定owner代次；ACTIVE_CALL任务局部作用域携带本次调用者，在缓存代理调用中决定副作用记账对象，不使用可被并发协程覆盖的全局变量。逆操作也进入清理调用作用域。不得把新回调归属于消费者而不是执行它的Lua激活
+
+精确整数使用userdata传递超出双精度范围的i64及全部u64；支持tostring和回传，不隐式转换算术。Record/Variant标签在值转换时保留，结构和名义身份由Contract校验。ctx:integer/record/variant允许脚本主动构造值；对象契约JSON经严格反序列化和validate后才创建端点
 
 后端不是沙箱或抢占式调度器。准确说明数值精度及 nil、容器处理。共享依赖和原生 LuaJIT 解析结果放在根 Cargo.toml、Cargo.lock
 

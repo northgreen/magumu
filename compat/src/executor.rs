@@ -44,6 +44,7 @@ impl Effect {
 }
 struct Lease {
     id: u64,
+    identity: u64,
     tx: mpsc::UnboundedSender<Command>,
 }
 impl Drop for Lease {
@@ -56,10 +57,13 @@ impl Drop for Lease {
 pub struct Endpoint(Arc<Lease>);
 impl fmt::Debug for Endpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Endpoint").field(&self.0.id).finish()
+        f.debug_tuple("Endpoint").field(&self.0.identity).finish()
     }
 }
 impl Endpoint {
+    pub fn identity(&self) -> u64 {
+        self.0.identity
+    }
     pub(crate) async fn call(
         &self,
         context: GuestContext,
@@ -177,6 +181,15 @@ impl LocalExecutor {
             .insert(id, Rc::new(handler));
         Ok(Endpoint(Arc::new(Lease {
             id,
+            identity: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_update(
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                    |n| n.checked_add(1),
+                )
+                .expect("endpoint identity exhausted")
+            },
             tx: self.tx.clone(),
         })))
     }

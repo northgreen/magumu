@@ -1,5 +1,6 @@
 //! Embedded LuaJIT backend. Lua objects never implement Send and remain on the
 //! LocalSet owner thread. This backend executes trusted code, not a sandbox.
+mod object;
 mod value;
 use composition_compat::{
     Backend, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor, Result, Value,
@@ -82,18 +83,26 @@ fn load(
                 .await
                 .map_err(script)?;
             let guest = LuaContext {
+                owner: context.clone(),
                 context,
                 executor: executor.clone(),
             };
-            let inverse: Option<Function> = activate.call_async(guest).await.map_err(script)?;
+            let inverse: Option<Function> =
+                value::in_call(guest.clone(), activate.call_async(guest))
+                    .await
+                    .map_err(script)?;
             match inverse {
                 None => Ok(Effect::read(Value::Null)),
                 Some(inverse) => Ok(Effect::new(
                     Value::Null,
                     Box::new(move |context| {
                         Box::pin(async move {
-                            inverse
-                                .call_async::<()>(LuaContext { context, executor })
+                            let bridge = LuaContext {
+                                owner: context.clone(),
+                                context,
+                                executor,
+                            };
+                            value::in_call(bridge.clone(), inverse.call_async::<()>(bridge))
                                 .await
                                 .map_err(script)
                         })
@@ -107,27 +116,130 @@ fn load(
 #[derive(Clone)]
 pub(crate) struct LuaContext {
     pub context: GuestContext,
+    pub owner: GuestContext,
     pub executor: LocalExecutor,
 }
 impl UserData for LuaContext {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method(
+            "record",
+            |lua, this, (type_name, fields): (String, mlua::Table)| {
+                let Value::Map(fields) = value::from_lua(
+                    lua,
+                    &this.executor,
+                    &this.owner,
+                    mlua::Value::Table(fields),
+                    0,
+                )?
+                else {
+                    return Err(mlua::Error::external("record fields must be a string map"));
+                };
+                value::to_lua(lua, Value::Record { type_name, fields }, this, 0)
+            },
+        );
+        methods.add_method(
+            "variant",
+            |lua, this, (type_name, case, payload): (String, String, mlua::Value)| {
+                let payload = value::from_lua(lua, &this.executor, &this.owner, payload, 0)?;
+                value::to_lua(
+                    lua,
+                    Value::Variant {
+                        type_name,
+                        case,
+                        value: Box::new(payload),
+                    },
+                    this,
+                    0,
+                )
+            },
+        );
+        methods.add_method("integer", |lua, this, (text, signed): (String, bool)| {
+            let value = if signed {
+                Value::Integer(text.parse().map_err(mlua::Error::external)?)
+            } else {
+                Value::Unsigned(text.parse().map_err(mlua::Error::external)?)
+            };
+            value::to_lua(lua, value, this, 0)
+        });
+        methods.add_method("describe_object", |_, _, object: mlua::AnyUserData| {
+            serde_json::to_string(object.borrow::<object::Proxy>()?.object.contract())
+                .map_err(mlua::Error::external)
+        });
+        methods.add_method("describe", |_, this, name: String| {
+            serde_json::to_string(
+                &this
+                    .context
+                    .describe(&name)
+                    .map_err(mlua::Error::external)?,
+            )
+            .map_err(mlua::Error::external)
+        });
+        methods.add_async_method("require", |lua, this, name: String| async move {
+            let object = this
+                .context
+                .require_object(&name)
+                .await
+                .map_err(mlua::Error::external)?;
+            value::to_lua(&lua, Value::Object(object), &this, 0)
+        });
+        methods.add_async_method(
+            "provide_object",
+            |_, this, object: mlua::AnyUserData| async move {
+                let object = object.borrow::<object::Proxy>()?.object.clone();
+                this.context
+                    .provide_object(&this.executor, object)
+                    .await
+                    .map_err(mlua::Error::external)
+            },
+        );
+        methods.add_method(
+            "object",
+            |lua, this, (description, handlers): (String, mlua::Table)| {
+                let contract: composition_compat::Contract =
+                    serde_json::from_str(&description).map_err(mlua::Error::external)?;
+                contract.validate().map_err(mlua::Error::external)?;
+                let mut endpoints = std::collections::BTreeMap::new();
+                for name in contract.methods.keys() {
+                    let function: Function = handlers.raw_get(name.as_str())?;
+                    endpoints.insert(
+                        name.clone(),
+                        value::function_endpoint(lua, &this.executor, this.owner.clone(), function)
+                            .map_err(mlua::Error::external)?,
+                    );
+                }
+                let object = composition_compat::Object::export(
+                    &this.executor,
+                    this.owner.clone(),
+                    contract,
+                    move |ctx, name, args| {
+                        let endpoint = endpoints[&name].clone();
+                        Box::pin(async move {
+                            let output = ctx.invoke(endpoint, Value::List(args)).await?;
+                            Ok(Effect::read(output))
+                        })
+                    },
+                )
+                .map_err(mlua::Error::external)?;
+                value::to_lua(lua, Value::Object(object), this, 0)
+            },
+        );
         methods.add_async_method(
             "call",
             |lua, this, (interface, arg): (String, mlua::Value)| async move {
-                let arg = value::from_lua(&lua, &this.executor, &this.context, arg, 0)?;
+                let arg = value::from_lua(&lua, &this.executor, &this.owner, arg, 0)?;
                 let result = this
                     .context
                     .call(&interface, arg)
                     .await
                     .map_err(mlua::Error::external)?;
-                value::to_lua(&lua, result, 0)
+                value::to_lua(&lua, result, &this, 0)
             },
         );
         methods.add_async_method(
             "provide",
             |lua, this, (interface, function): (String, Function)| async move {
                 let endpoint =
-                    value::function_endpoint(&lua, &this.executor, this.context.clone(), function)
+                    value::function_endpoint(&lua, &this.executor, this.owner.clone(), function)
                         .map_err(mlua::Error::external)?;
                 this.context
                     .provide(&interface, endpoint)
@@ -139,13 +251,13 @@ impl UserData for LuaContext {
             "invoke",
             |lua, this, (handle, arg): (mlua::AnyUserData, mlua::Value)| async move {
                 let endpoint = handle.borrow::<value::Handle>()?.0.clone();
-                let arg = value::from_lua(&lua, &this.executor, &this.context, arg, 0)?;
+                let arg = value::from_lua(&lua, &this.executor, &this.owner, arg, 0)?;
                 let result = this
                     .context
                     .invoke(endpoint, arg)
                     .await
                     .map_err(mlua::Error::external)?;
-                value::to_lua(&lua, result, 0)
+                value::to_lua(&lua, result, &this, 0)
             },
         );
         methods.add_method("epoch", |_, this, ()| Ok(this.context.identity().epoch));

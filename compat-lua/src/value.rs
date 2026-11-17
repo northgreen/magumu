@@ -1,6 +1,6 @@
 use crate::{LuaContext, script};
-use composition_compat::{Effect, Endpoint, Error, LocalExecutor, Result, Value};
-use mlua::{Function, Lua, UserData};
+use composition_compat::{Effect, Endpoint, LocalExecutor, Result, Value};
+use mlua::{Function, Lua, MetaMethod, UserData, UserDataMethods};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -12,8 +12,33 @@ impl UserData for Bytes {}
 #[derive(Clone)]
 struct Null;
 impl UserData for Null {}
+#[derive(Clone)]
+struct ExactInteger(Value);
+impl UserData for ExactInteger {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| {
+            Ok(match this.0 {
+                Value::Integer(v) => v.to_string(),
+                Value::Unsigned(v) => v.to_string(),
+                _ => unreachable!(),
+            })
+        });
+    }
+}
 const MAX_DEPTH: usize = 64;
 const MAX_EXACT_INTEGER: i64 = 9_007_199_254_740_991;
+tokio::task_local! {static ACTIVE_CALL:LuaContext;}
+pub(crate) fn active_bridge(fallback: &LuaContext) -> LuaContext {
+    ACTIVE_CALL
+        .try_with(Clone::clone)
+        .unwrap_or_else(|_| fallback.clone())
+}
+pub(crate) async fn in_call<T>(
+    bridge: LuaContext,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    ACTIVE_CALL.scope(bridge, future).await
+}
 
 pub(crate) fn function_endpoint(
     lua: &Lua,
@@ -30,16 +55,25 @@ pub(crate) fn function_endpoint(
         let owner = owner.clone();
         Box::pin(async move {
             let _lease = owner.pin_installed().await?;
-            let arg = to_lua(&lua, value, 0).map_err(script)?;
+            let bridge = LuaContext {
+                owner: owner.clone(),
+                context: context.clone(),
+                executor: executor.clone(),
+            };
+            let arg = to_lua(&lua, value, &bridge, 0).map_err(script)?;
             let output_owner = owner.clone();
-            let (output, inverse): (mlua::Value, Option<Function>) = function
-                .call_async((
-                    arg,
-                    LuaContext {
-                        context,
-                        executor: executor.clone(),
-                    },
-                ))
+            let (output, inverse): (mlua::Value, Option<Function>) = ACTIVE_CALL
+                .scope(
+                    bridge,
+                    function.call_async((
+                        arg,
+                        LuaContext {
+                            owner: owner.clone(),
+                            context,
+                            executor: executor.clone(),
+                        },
+                    )),
+                )
                 .await
                 .map_err(script)?;
             // Preserve undo even if conversion of the operation output fails.
@@ -47,8 +81,12 @@ pub(crate) fn function_endpoint(
             let undo = inverse.map(|inverse| -> composition_compat::LocalUndo {
                 Box::new(move |context| {
                     Box::pin(async move {
-                        inverse
-                            .call_async::<()>(LuaContext { context, executor })
+                        let bridge = LuaContext {
+                            owner,
+                            context,
+                            executor,
+                        };
+                        in_call(bridge.clone(), inverse.call_async::<()>(bridge))
                             .await
                             .map_err(script)
                     })
@@ -91,7 +129,37 @@ pub(crate) fn from_lua(
         }
         mlua::Value::UserData(v) if v.is::<Bytes>() => Value::Bytes(v.borrow::<Bytes>()?.0.clone()),
         mlua::Value::UserData(v) if v.is::<Null>() => Value::Null,
+        mlua::Value::UserData(v) if v.is::<ExactInteger>() => v.borrow::<ExactInteger>()?.0.clone(),
+        mlua::Value::UserData(v) if v.is::<crate::object::Proxy>() => {
+            Value::Object(v.borrow::<crate::object::Proxy>()?.object.clone())
+        }
         mlua::Value::Table(table) => {
+            if let Some(meta) = table.metatable() {
+                if let Some(name) = meta.raw_get::<Option<String>>("__composition_record")? {
+                    let mut fields = BTreeMap::new();
+                    for entry in table.pairs::<String, mlua::Value>() {
+                        let (k, v) = entry?;
+                        fields.insert(k, from_lua(lua, executor, owner, v, depth + 1)?);
+                    }
+                    return Ok(Value::Record {
+                        type_name: name,
+                        fields,
+                    });
+                }
+                if let Some(name) = meta.raw_get::<Option<String>>("__composition_variant")? {
+                    return Ok(Value::Variant {
+                        type_name: name,
+                        case: table.raw_get("case")?,
+                        value: Box::new(from_lua(
+                            lua,
+                            executor,
+                            owner,
+                            table.raw_get("value")?,
+                            depth + 1,
+                        )?),
+                    });
+                }
+            }
             let len = table.raw_len();
             let pairs = table
                 .pairs::<mlua::Value, mlua::Value>()
@@ -132,7 +200,12 @@ pub(crate) fn from_lua(
     })
 }
 
-pub(crate) fn to_lua(lua: &Lua, value: Value, depth: usize) -> mlua::Result<mlua::Value> {
+pub(crate) fn to_lua(
+    lua: &Lua,
+    value: Value,
+    bridge: &LuaContext,
+    depth: usize,
+) -> mlua::Result<mlua::Value> {
     if depth > MAX_DEPTH {
         return Err(mlua::Error::external("value depth exceeded"));
     }
@@ -141,14 +214,46 @@ pub(crate) fn to_lua(lua: &Lua, value: Value, depth: usize) -> mlua::Result<mlua
         Value::Bool(v) => mlua::Value::Boolean(v),
         Value::Integer(v) => {
             if !(-MAX_EXACT_INTEGER..=MAX_EXACT_INTEGER).contains(&v) {
-                return Err(mlua::Error::external(Error::ValueType(
-                    "LuaJIT exact integer range",
-                )));
+                return Ok(mlua::Value::UserData(
+                    lua.create_userdata(ExactInteger(Value::Integer(v)))?,
+                ));
             }
             // LuaJIT's public numeric ABI uses doubles for this value range.
             mlua::Value::Number(v as f64)
         }
         Value::Float(v) if v.is_finite() => mlua::Value::Number(v),
+        Value::Unsigned(v) => {
+            mlua::Value::UserData(lua.create_userdata(ExactInteger(Value::Unsigned(v)))?)
+        }
+        Value::Object(object) => {
+            mlua::Value::UserData(lua.create_userdata(crate::object::Proxy {
+                object,
+                bridge: bridge.clone(),
+            })?)
+        }
+        Value::Record { type_name, fields } => {
+            let mlua::Value::Table(table) = to_lua(lua, Value::Map(fields), bridge, depth + 1)?
+            else {
+                unreachable!()
+            };
+            let tag = lua.create_table()?;
+            tag.raw_set("__composition_record", type_name)?;
+            table.set_metatable(Some(tag))?;
+            mlua::Value::Table(table)
+        }
+        Value::Variant {
+            type_name,
+            case,
+            value,
+        } => {
+            let table = lua.create_table()?;
+            table.raw_set("case", case)?;
+            table.raw_set("value", to_lua(lua, *value, bridge, depth + 1)?)?;
+            let tag = lua.create_table()?;
+            tag.raw_set("__composition_variant", type_name)?;
+            table.set_metatable(Some(tag))?;
+            mlua::Value::Table(table)
+        }
         Value::Float(_) => return Err(mlua::Error::external("non-finite float")),
         Value::String(v) => mlua::Value::String(lua.create_string(v)?),
         Value::Bytes(v) => mlua::Value::UserData(lua.create_userdata(Bytes(v))?),
@@ -159,14 +264,14 @@ pub(crate) fn to_lua(lua: &Lua, value: Value, depth: usize) -> mlua::Result<mlua
             tag.raw_set("__composition_list", true)?;
             table.set_metatable(Some(tag))?;
             for (i, item) in v.into_iter().enumerate() {
-                table.raw_set(i + 1, to_lua(lua, item, depth + 1)?)?;
+                table.raw_set(i + 1, to_lua(lua, item, bridge, depth + 1)?)?;
             }
             mlua::Value::Table(table)
         }
         Value::Map(v) => {
             let table = lua.create_table()?;
             for (key, item) in v {
-                table.raw_set(key, to_lua(lua, item, depth + 1)?)?;
+                table.raw_set(key, to_lua(lua, item, bridge, depth + 1)?)?;
             }
             mlua::Value::Table(table)
         }

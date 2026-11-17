@@ -23,11 +23,44 @@
 - `TaskHandle`：合作式取消和可重复结果观察；取消等待者不会中止本地任务
 - `StreamHandle` / `StreamSender`：有界 Value 流、背压和显式关闭；关闭优先于后续读写
 
-接口版本采用显式名义身份。当前校验注册、重复声明和接口名称是否已知，不实现结构化模式语言。宿主必须与后端约定各接口请求、响应的 Value 契约
+传统 Endpoint 接口仍采用显式版本名称。自描述对象接口使用 `Contract`：命名空间、名称、非零主版本、类型表和方法签名，提供规范化 JSON 的 SHA-256 指纹。`Interfaces::declare_contract` 为它注册唯一服务槽，同名不同指纹直接报错，不覆盖已有提供者
+
+`GuestContext::provide_object/require_object` 复用相同的内核依赖和提供流程；Rust 类型化客户端和脚本动态客户端取得同一个对象，没有为目标语言另注册一份服务。传统 `Key<S>` 的任意原生 Rust 服务尚未自动升级为对象接口
 
 ## 值与句柄
 
-`Value` 支持 Null、Bool、Integer(i64)、Float(f64)、String、Bytes、List、字符串键 Map 和可调用 Handle。进程内传递有所有权的值与句柄，不传 JSON 字符串或语言对象指针
+`Value` 支持 Null、Bool、Integer(i64)、Unsigned(u64)、Float(f64)、String、Bytes、List、字符串键 Map、名义 Record/Variant、可调用 Handle 和 Object。进程内传递有所有权的值与句柄，不传语言对象指针；JSON 用于描述发现，不是进程内值传递的强制编码
+
+## 自描述对象与自动导出
+
+```rust,ignore
+use composition_compat::{ComponentValue, component_interface, Result};
+
+#[derive(ComponentValue)]
+pub struct WindowOptions {
+    title: String,
+    floating: bool,
+}
+
+struct Service;
+
+#[component_interface(namespace = "demo", name = "windows", version = 1)]
+impl Service {
+    pub async fn configure(&self, options: WindowOptions) -> Result<WindowOptions> {
+        Ok(options)
+    }
+}
+```
+
+`ComponentValue` 自动生成结构体、枚举和具体泛型实例的值转换及类型描述，支持递归类型引用；集合、Option、Box、整数、字符串等使用通用实现。接口宏处理公开的 `&self` 同步或异步方法，生成契约、受检分派及 `ServiceClient` 类型化客户端。不为 Lua 等目标语言生成业务专属绑定
+
+通过 `Rc<Service>::export(executor, owner)` 创建对象；先注册 `Service::contract()`，组件再在声明的提供接口上发布它。`Object::invoke` 或生成客户端调用均经过内核记账。输入的参数个数、整数范围、字段集合和类型引用在调用前校验，输出也校验；错误分别使用 UnknownMethod、InvalidContract、InvalidValue、ContractMismatch
+
+有副作用的方法返回 `Result<TypedEffect<T>>`，使用 `TypedEffect::new(value, undo)` 携带逆操作。普通 `Result<T>` 方法必须是无资源获取的操作，或通过受管子调用登记副作用。输出转换或校验失败不会丢弃 TypedEffect 中的逆操作
+
+`ObjectRef<T>` 是同一对象的类型化 Rust 引用；构造时比较完整指纹。对象方法的动态签名按接口身份匹配，类型化引用转换再校验契约指纹。对象和回调是能力，不是裸地址；Object 在调用期间钉住所属激活，旧代次拒绝新调用
+
+当前自动导出只支持具体类型的固有 impl、公开 `&self` 方法及显式 Result 返回类型；泛型方法、裸引用参数、union 和可变 self 不会隐式抹除为不安全动态对象。原生动态库 ABI、任意旧 Key<S> 自动接入及全部内核能力导出仍未实现
 
 Endpoint 是引用计数的不透明能力，闭包留在所属执行器表中。最后一个句柄释放时排队回收；在途调用保留闭包直到完成。只能通过 GuestContext 调用 Endpoint，使内核接管已接受的资源获取，并在返回结果前登记逆操作
 
