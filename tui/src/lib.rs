@@ -319,6 +319,62 @@ pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_failure_is_visible_without_a_tool_call_and_keeps_partial_text() {
+        let mut snapshot = next_agent::Snapshot::default();
+        snapshot.agents.insert(
+            1,
+            next_agent::Agent {
+                id: 1,
+                name: "test".into(),
+                role: "reviewer".into(),
+                model: "main".into(),
+                workspace: ".".into(),
+                session: 1,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            },
+        );
+        let mut ui = Ui::new(snapshot.clone());
+        snapshot.runs.insert(
+            2,
+            next_agent::Run {
+                id: 2,
+                agent: 1,
+                task: 3,
+                lease: 1,
+                state: next_agent::RunState::Failed,
+                prompt: String::new(),
+                tools: vec![],
+                text: "partial reply".into(),
+                error: Some(next_agent::Error::ModelHttp {
+                    status: 400,
+                    message: "Unsupported model name".into(),
+                }),
+                steps: 1,
+                input_tokens: 0,
+                output_tokens: 0,
+                requests: vec![],
+            },
+        );
+        ui.update(snapshot);
+        assert!(ui.message.contains("HTTP 400"));
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
+        terminal.draw(|f| render(f, &mut ui)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert!(text.contains("HTTP 400"));
+        assert!(text.contains("Unsupported model name"));
+        assert!(text.contains("FAILED"));
+        assert!(text.contains("partial reply"));
+    }
     fn press(ui: &mut Ui, code: KeyCode) -> Option<Command> {
         key_action(
             ui,

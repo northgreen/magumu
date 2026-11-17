@@ -50,6 +50,10 @@ pub enum Error {
     ContextBudgetExceeded,
     Cancelled,
     Model(String),
+    ModelHttp {
+        status: u16,
+        message: String,
+    },
     Io(String),
     PartialEffects(String),
     CommandFailed {
@@ -67,6 +71,9 @@ pub enum Error {
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Self::ModelHttp { status, message } = self {
+            return write!(f, "HTTP {status}: {message}");
+        }
         write!(f, "{self:?}")
     }
 }

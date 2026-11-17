@@ -71,10 +71,19 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
         .enumerate()
         .map(|(i, a)| {
             let unread = ui.panes.get(&a.id).map(|p| p.unread).unwrap_or(0);
+            let failed = ui
+                .snapshot
+                .runs
+                .values()
+                .rev()
+                .find(|r| r.agent == a.id)
+                .is_some_and(|r| r.state == next_agent::RunState::Failed);
             let state = if !a.enabled {
                 "OFF"
             } else if a.current.is_some() {
                 "RUN"
+            } else if failed {
+                "FAILED"
             } else {
                 "IDLE"
             };
@@ -312,6 +321,33 @@ fn conversation(frame: &mut Frame, ui: &mut Ui, area: Rect) {
             if let Some(error) = &execution.error {
                 lines.push(Line::raw(error.to_string()));
             }
+        }
+        // Run 级失败可能发生在任何工具调用之前，必须直接出现在对话中
+        if let Some(run) = ui
+            .snapshot
+            .runs
+            .values()
+            .rev()
+            .find(|r| r.agent == agent.id)
+            && let Some(error) = &run.error
+        {
+            if !run.text.is_empty() {
+                lines.push(Line::styled(
+                    "未完成的回复",
+                    Style::default().fg(Color::Yellow),
+                ));
+                lines.extend(styled_text(&run.text));
+            }
+            lines.push(Line::styled(
+                format!(
+                    "执行未完成 · 任务 #{} · Run #{} · {:?}",
+                    run.task, run.id, run.state
+                ),
+                Style::default()
+                    .fg(Color::LightRed)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            lines.extend(styled_text(&error.to_string()));
         }
     } else {
         lines.push(Line::raw("Create an agent with /agent NAME implementer"));

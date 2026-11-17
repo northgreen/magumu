@@ -194,6 +194,11 @@ impl Worker {
         {
             return Err(Error::Protocol("empty or duplicate tool call IDs".into()));
         }
+        if text.trim().is_empty() && calls.is_empty() {
+            return Err(Error::Protocol(
+                "模型未返回文本或工具调用；请检查模型及接口格式".into(),
+            ));
+        }
         Ok((text, calls))
     }
     async fn record_result(&self, call: ToolCall, result: Result<Value>) -> Result<()> {

@@ -19,6 +19,8 @@
 
 模型与工具输出均为数据，不直接打印到终端。附件经工作区路径及大小校验。后台 agent 只更新标记，不改变焦点；各自保留编辑器与对话滚动
 
+模型请求可能在工具调用前失败。对话区必须显示 Run 级错误、部分回复和失败身份，不能仅展示工具错误；失败终态不能只渲染为空闲。HTTP 错误由适配器保留状态码和脱敏的有界正文。`app/tests/pty_model_error.py` 验证真实终端显示 HTTP 400 原因、切换模型后收到流式回复
+
 正常与 panic 路径均恢复 raw mode、括号粘贴、备用屏幕和光标。仅调试构建可用的 NEXT_AGENTS_TEST_PANIC 用于真实 PTY 恢复回归，不得引入发布行为
 
 运行 `cargo test -p next_tui` 验证缓冲区、编辑器和按键。先 `cargo build -p next-agents`，再 `python3 app/tests/pty_smoke.py` 验证终端。当前 PTY 针对 Unix/Linux，未实际运行不能宣称 Windows PTY 已验证

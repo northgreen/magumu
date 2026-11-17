@@ -181,7 +181,7 @@ impl HttpModel {
         }
         let response = http.send().await.map_err(|e| Error::Model(e.to_string()))?;
         if !response.status().is_success() {
-            return Err(Error::Model(format!("HTTP {}", response.status())));
+            return Err(self.http_error(response).await);
         }
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
@@ -216,6 +216,41 @@ impl HttpModel {
             }
         }
         Err(Error::Protocol("model stream ended without [DONE]".into()))
+    }
+    async fn http_error(&self, response: reqwest::Response) -> Error {
+        let status = response.status().as_u16();
+        let mut body = Vec::new();
+        let mut stream = response.bytes_stream();
+        // 错误响应同样有界；不把密钥回显或无限日志写进持久化记录
+        while let Some(Ok(chunk)) = stream.next().await {
+            let remaining = 8192_usize.saturating_sub(body.len());
+            body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            if body.len() == 8192 {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&body);
+        let parsed = serde_json::from_str::<Value>(&text).ok();
+        let detail = parsed
+            .as_ref()
+            .and_then(|v| {
+                v["error"]["message"]
+                    .as_str()
+                    .or_else(|| v["message"].as_str())
+                    .or_else(|| v["error"].as_str())
+            })
+            .unwrap_or(&text);
+        let detail = if let Some(key) = self.key.as_ref().filter(|key| !key.is_empty()) {
+            detail.replace(key, "[REDACTED]")
+        } else {
+            detail.to_owned()
+        };
+        let message = if detail.trim().is_empty() {
+            "服务端未提供错误详情".into()
+        } else {
+            detail.chars().take(2048).collect()
+        };
+        Error::ModelHttp { status, message }
     }
 }
 fn boundary(buffer: &[u8]) -> Option<(usize, usize)> {
@@ -322,3 +357,57 @@ fn wire_name(name: &str) -> String {
     )
 }
 pub type Models = BTreeMap<String, Rc<dyn Model>>;
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+    #[tokio::test]
+    async fn reflected_credentials_are_redacted_before_errors_leave_adapter() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let server = tokio::task::spawn_local(async move {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut buffer = [0; 8192];
+                    let _ = socket.read(&mut buffer).await.unwrap();
+                    let body = r#"{"error":{"message":"Rejected Bearer test-only-credential"}}"#;
+                    socket
+                        .write_all(
+                            format!(
+                                "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            )
+                            .as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                });
+                let model = HttpModel {
+                    client: reqwest::Client::new(),
+                    endpoint: format!("http://{address}"),
+                    model: "test".into(),
+                    key: Some("test-only-credential".into()),
+                };
+                let (tx, _) = mpsc::channel(1);
+                let error = model
+                    .generate(
+                        ModelRequest {
+                            messages: vec![],
+                            tools: vec![],
+                            output_limit: 1,
+                        },
+                        tx,
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap_err();
+                let stored = serde_json::to_string(&error).unwrap();
+                assert!(!stored.contains("test-only-credential"));
+                assert!(stored.contains("[REDACTED]"));
+                server.await.unwrap();
+            })
+            .await;
+    }
+}

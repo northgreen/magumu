@@ -80,6 +80,23 @@ impl Ui {
     pub fn update(&mut self, snapshot: Snapshot) {
         let focused = self.agent().map(|a| a.id);
         for (id, run) in &snapshot.runs {
+            if run.state == RunState::Failed
+                && self
+                    .snapshot
+                    .runs
+                    .get(id)
+                    .is_none_or(|old| old.state != RunState::Failed)
+            {
+                self.message = format!(
+                    "agent {} 执行失败，任务 #{}：{}",
+                    run.agent,
+                    run.task,
+                    run.error
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| "未知错误".into())
+                );
+            }
             if self
                 .snapshot
                 .runs

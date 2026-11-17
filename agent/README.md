@@ -110,6 +110,8 @@ client.shutdown().await?;
 
 测试使用本地回环模拟服务器。真实付费调用需要用户配置，测试套件不会发起
 
+非成功 HTTP 响应返回 `ModelHttp`，包含状态码与有界的服务端错误说明；优先提取 JSON 的 error.message，并在离开适配器前遮蔽密钥回显。模型没有返回文本或工具调用时，执行以显式协议错误结束，不会静默完成。对话区显示最近 Run 的错误及可能已有的部分回复，agent 列表显示 FAILED
+
 ## 持久化
 
 默认按工作区把日志放在 XDG_STATE_HOME、LOCALAPPDATA 或 `~/.local/state/next-agents` 下。`--journal PATH` 指定文件，`--memory` 禁用磁盘持久化

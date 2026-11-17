@@ -59,6 +59,16 @@ async fn wait(client: &Client, id: Id, check: impl Fn(&Task) -> bool) -> Snapsho
     .unwrap()
 }
 #[tokio::test]
+async fn empty_model_generation_fails_explicitly_instead_of_completing_silently() {
+    tokio::task::LocalSet::new().run_until(async{
+        let root=tempfile::tempdir().unwrap();let client=start(Config::demo(),models(vec![Ok(vec![ModelEvent::Finished])]),Tools::default(),Journal::memory(),Snapshot::default()).unwrap();
+        let a=agent(&client,root.path(),"reviewer").await;let t=task(&client,a,"hello").await;
+        let s=wait(&client,t,|t|t.state==TaskState::Failed).await;
+        assert!(matches!(s.tasks[&t].error,Some(Error::Protocol(ref text)) if text.contains("未返回文本")));
+        client.shutdown().await.unwrap();
+    }).await;
+}
+#[tokio::test]
 async fn tool_loop_records_paired_results_and_role_visibility() {
     tokio::task::LocalSet::new()
         .run_until(async {
