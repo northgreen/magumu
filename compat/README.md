@@ -25,7 +25,7 @@
 
 传统 Endpoint 接口仍采用显式版本名称。自描述对象接口使用 `Contract`：命名空间、名称、非零主版本、类型表和方法签名，提供规范化 JSON 的 SHA-256 指纹。`Interfaces::declare_contract` 为它注册唯一服务槽，同名不同指纹直接报错，不覆盖已有提供者
 
-`GuestContext::provide_object/require_object` 复用相同的内核依赖和提供流程；Rust 类型化客户端和脚本动态客户端取得同一个对象，没有为目标语言另注册一份服务。传统 `Key<S>` 的任意原生 Rust 服务尚未自动升级为对象接口
+`GuestContext::provide_object/require_object` 复用相同的内核依赖和提供流程；Rust 类型化客户端和脚本动态客户端取得同一个对象，没有为目标语言另注册一份服务。已有原生 `Key<S>` 可通过 `Interfaces::bind_native(key, executor.dispatcher())` 导出，S 使用通用接口宏即可；动态依赖指向原始 Key 的同一个服务槽，不复制提供者。跨不同提供者或解析域传入旧代理时会拒绝身份错配，不静默转发
 
 ## 值与句柄
 
@@ -60,7 +60,27 @@ impl Service {
 
 `ObjectRef<T>` 是同一对象的类型化 Rust 引用；构造时比较完整指纹。对象方法的动态签名按接口身份匹配，类型化引用转换再校验契约指纹。对象和回调是能力，不是裸地址；Object 在调用期间钉住所属激活，旧代次拒绝新调用
 
-当前自动导出只支持具体类型的固有 impl、公开 `&self` 方法及显式 Result 返回类型；泛型方法、裸引用参数、union 和可变 self 不会隐式抹除为不安全动态对象。原生动态库 ABI、任意旧 Key<S> 自动接入及全部内核能力导出仍未实现
+当前自动导出支持具体类型的固有 impl、公开 `&self` 方法及显式 Result 返回类型；泛型方法、裸引用参数、union 和可变 self 不会隐式抹除为不安全动态对象。新 Rust 实现仍需编译自己的模块，但无需重新编译宿主，原生动态库使用 [composition_native](../compat-native/README.md) 的稳定 C ABI
+
+## 原生策略与内核对象
+
+`bind_native_with::<S, M>` 使用原生 `Metadata::merge` 合并 M，M 通过 ComponentValue 提供运行时描述和值转换。`GuestContext::intercept/update_intercept` 为原生服务派生或实时更新 View；它们不会把业务合并语义替换成通用 Map 合并。`describe_metadata` 提供元数据契约，非法字段或类型在更新前被拒绝
+
+接口宏的参数中可包含 `GuestContext`，它由调用器注入，不成为模型/脚本可伪造的参数；方法可通过 `ctx.metadata()` 读取本轮实际合并值。生成的类型化客户端同样无需传入该参数
+
+`Kernel::new(Rc<Loader>, executor).context(owner)` 导出普通自描述上下文对象，所有语言都可使用现有通用代理：
+
+| 对象 | 方法 |
+|---|---|
+| context | identity、describe、describe_metadata、require、call、invoke、provide、view、task、stream |
+| view | isolate、intercept、update、spawn |
+| fiber | retire（只能操作调用者拥有的子组件） |
+| task | result、cancel |
+| stream | send、next、close |
+
+宿主决定是否授予 Kernel 对象及Loader中哪些后端可用。spawn接收严格Definition JSON，依赖与提供接口仍经过内核校验。View隔离、原生策略、子实例归属和LIFO清理不因调用语言变化。流容量1～65536，结果用item/end分支区分结束与Null；任务结果可重复观察，取消不撤销已经被内核接受的副作用
+
+跨语言激活支持迭代边界：工厂返回 `Variant { type_name: "composition.activation", case: "continue", value: Handle(next) }` 时，下一步通过内核Step::Continue调度。每步逆操作先由内核记账，再检查下一边界，最后按LIFO清理
 
 Endpoint 是引用计数的不透明能力，闭包留在所属执行器表中。最后一个句柄释放时排队回收；在途调用保留闭包直到完成。只能通过 GuestContext 调用 Endpoint，使内核接管已接受的资源获取，并在返回结果前登记逆操作
 

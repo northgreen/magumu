@@ -35,6 +35,8 @@ Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看�
 
 指南：[agent 运行时](agent/README.md) · [TUI](tui/README.md) · [组合内核](core/README.md) · [语言兼容层](compat/README.md) · [LuaJIT](compat-lua/README.md)
 
+跨语言组件使用自描述契约、通用对象和自动导出宏，Rust与Lua双向调用无需业务类型专属绑定。已有原生服务可复用同一个Key槽；[原生动态模块](compat-native/README.md)通过稳定C ABI在固定宿主中加载新类型，新增Rust实现只需编译自己的模块。上下文、View、受管子组件、任务和流也可作为通用对象提供
+
 ## 组件组合示例
 
 ```sh

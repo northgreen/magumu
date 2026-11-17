@@ -78,6 +78,30 @@ impl Default for View {
     }
 }
 impl View {
+    pub fn intercept_service<M: Metadata>(
+        &self,
+        key: crate::ServiceKey,
+        metadata: M,
+    ) -> Result<Self> {
+        let view = Self::child(Some(self.clone()), BTreeMap::new());
+        view.update_service(key, metadata)?;
+        Ok(view)
+    }
+    pub fn update_service<M: Metadata>(&self, key: crate::ServiceKey, metadata: M) -> Result<()> {
+        let next = Policy::new(metadata);
+        if let Some(inherited) = self.policy(key.0)? {
+            inherited.combine(&next)?;
+        }
+        self.0
+            .policies
+            .write()
+            .expect("policy lock poisoned")
+            .insert(key.0, next);
+        Ok(())
+    }
+    pub fn isolate_service(&self, key: crate::ServiceKey, realm: RealmId) -> Self {
+        Self::child(Some(self.clone()), BTreeMap::from([(key.0, realm)]))
+    }
     fn child(parent: Option<Self>, realms: BTreeMap<ErasedKey, RealmId>) -> Self {
         Self(Arc::new(ViewData {
             parent,

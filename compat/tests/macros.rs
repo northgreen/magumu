@@ -18,6 +18,215 @@ struct Recursive {
     next: Option<Box<Recursive>>,
 }
 struct Echo;
+#[derive(ComponentValue, Clone, Default)]
+pub struct Limits {
+    value: u64,
+}
+impl composition_core::Metadata for Limits {
+    fn merge(&self, outer: &Self) -> Self {
+        Self {
+            value: self.value + outer.value,
+        }
+    }
+}
+struct PolicyService;
+#[component_interface(namespace = "test", name = "policy", version = 1)]
+impl PolicyService {
+    pub fn inspect(&self, ctx: GuestContext) -> Result<u64> {
+        let value = ctx
+            .metadata()
+            .cloned()
+            .ok_or(Error::ValueType("metadata"))?;
+        Ok(Limits::from_value(value)?.value)
+    }
+}
+const POLICY: composition_core::Key<PolicyService> = composition_core::Key::new("policy");
+struct PolicyActivation;
+impl composition_core::Activation for PolicyActivation {
+    fn next(
+        &mut self,
+        ctx: composition_core::Context,
+    ) -> composition_core::BoxFuture<'_, composition_core::Result<composition_core::Step>> {
+        Box::pin(async move {
+            ctx.provide(POLICY, PolicyService).await?;
+            Ok(composition_core::Step::done())
+        })
+    }
+}
+#[tokio::test]
+async fn dynamic_views_use_the_native_metadata_merge_and_live_update() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let ex = LocalExecutor::new();
+            let interfaces = Interfaces::default();
+            let name = interfaces
+                .bind_native_with::<PolicyService, Limits>(POLICY, ex.dispatcher())
+                .unwrap();
+            let loader = Loader::new(ex.clone(), interfaces);
+            let rt = Runtime::new_local();
+            let provider = rt
+                .insert(
+                    composition_core::Component::new(
+                        "policy",
+                        composition_core::ComponentSpec::new().provide(POLICY),
+                        || PolicyActivation,
+                    ),
+                    View::default(),
+                )
+                .await
+                .unwrap();
+            let base = View::default()
+                .intercept(POLICY, Limits { value: 2 })
+                .unwrap();
+            let save = Rc::new(RefCell::new(None));
+            let slot = save.clone();
+            let interface = name.clone();
+            let consumer = loader
+                .native(
+                    Definition {
+                        name: "policy-consumer".into(),
+                        backend: "native".into(),
+                        source: String::new(),
+                        inject: vec![name.clone()],
+                        provide: vec![],
+                    },
+                    move |ctx, _| {
+                        let slot = slot.clone();
+                        let name = interface.clone();
+                        Box::pin(async move {
+                            let object = ctx.require_object(&name).await?;
+                            *slot.borrow_mut() = Some((ctx, object));
+                            Ok(Effect::read(Value::Null))
+                        })
+                    },
+                )
+                .unwrap();
+            let consumer_id = rt.insert(consumer, base.clone()).await.unwrap();
+            rt.settle().await.unwrap();
+            let (ctx, object) = save.borrow().clone().unwrap();
+            let client = PolicyServiceClient::new(object, ctx.clone()).unwrap();
+            assert_eq!(client.inspect().await.unwrap(), 2);
+            base.update_intercept(POLICY, Limits { value: 7 }).unwrap();
+            assert_eq!(client.inspect().await.unwrap(), 7);
+            let derived = ctx
+                .intercept(&base, &name, Limits { value: 3 }.into_value().unwrap())
+                .unwrap();
+            let slot = Rc::new(RefCell::new(None));
+            let saved = slot.clone();
+            let interface = name.clone();
+            rt.insert(
+                loader
+                    .native(
+                        Definition {
+                            name: "derived".into(),
+                            backend: "native".into(),
+                            source: String::new(),
+                            inject: vec![name],
+                            provide: vec![],
+                        },
+                        move |ctx, _| {
+                            let saved = saved.clone();
+                            let name = interface.clone();
+                            Box::pin(async move {
+                                let object = ctx.require_object(&name).await?;
+                                let client = PolicyServiceClient::new(object, ctx)?;
+                                *saved.borrow_mut() = Some(client.inspect().await?);
+                                Ok(Effect::read(Value::Null))
+                            })
+                        },
+                    )
+                    .unwrap(),
+                derived,
+            )
+            .await
+            .unwrap();
+            let status = rt.settle().await.unwrap();
+            assert_eq!(*slot.borrow(), Some(10));
+            assert_eq!(status.get(provider).unwrap().epoch, 1);
+            assert_eq!(status.get(consumer_id).unwrap().epoch, 1);
+            rt.shutdown().await.unwrap();
+            ex.close().await.unwrap();
+        })
+        .await;
+}
+const NATIVE_ECHO: composition_core::Key<Echo> = composition_core::Key::new("native.echo");
+struct NativeActivation;
+impl composition_core::Activation for NativeActivation {
+    fn next(
+        &mut self,
+        ctx: composition_core::Context,
+    ) -> composition_core::BoxFuture<'_, composition_core::Result<composition_core::Step>> {
+        Box::pin(async move {
+            ctx.provide(NATIVE_ECHO, Echo).await?;
+            Ok(composition_core::Step::done())
+        })
+    }
+}
+#[tokio::test]
+async fn existing_typed_key_is_not_duplicated_for_dynamic_consumers() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let ex = LocalExecutor::new();
+            let interfaces = Interfaces::default();
+            let name = interfaces
+                .bind_native(NATIVE_ECHO, ex.dispatcher())
+                .unwrap();
+            let loader = Loader::new(ex.clone(), interfaces);
+            let rt = Runtime::new_local();
+            let provider = rt
+                .insert(
+                    composition_core::Component::new(
+                        "existing-native",
+                        composition_core::ComponentSpec::new().provide(NATIVE_ECHO),
+                        || NativeActivation,
+                    ),
+                    View::default(),
+                )
+                .await
+                .unwrap();
+            let result = Rc::new(RefCell::new(None));
+            let save = result.clone();
+            rt.insert(
+                loader
+                    .native(
+                        Definition {
+                            name: "dynamic".into(),
+                            backend: "native".into(),
+                            source: String::new(),
+                            inject: vec![name.clone()],
+                            provide: vec![],
+                        },
+                        move |ctx, _| {
+                            let name = name.clone();
+                            let save = save.clone();
+                            Box::pin(async move {
+                                let object = ctx.require_object(&name).await?;
+                                let client = EchoClient::new(object, ctx)?;
+                                *save.borrow_mut() = Some(
+                                    client
+                                        .echo(Options {
+                                            title: "original service".into(),
+                                            count: 9,
+                                        })
+                                        .await?,
+                                );
+                                Ok(Effect::read(Value::Null))
+                            })
+                        },
+                    )
+                    .unwrap(),
+                View::default(),
+            )
+            .await
+            .unwrap();
+            let snapshot = rt.settle().await.unwrap();
+            assert_eq!(result.borrow().as_ref().unwrap().count, 9);
+            assert_eq!(snapshot.get(provider).unwrap().epoch, 1);
+            rt.shutdown().await.unwrap();
+            ex.close().await.unwrap();
+        })
+        .await;
+}
 #[component_interface(namespace = "test", name = "echo", version = 1)]
 impl Echo {
     pub async fn echo(&self, options: Options) -> Result<Options> {

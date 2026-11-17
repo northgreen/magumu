@@ -22,3 +22,5 @@ LuaContext分别保存调用者context和代码所属owner。导出的函数/对
 验证：`cargo test -p composition_lua`、`cargo run -p example --bin lua` 及工作区严格 Clippy
 
 BoundedLuaJit 是独立的可信工具配置：关闭 JIT、限制内存、移除危险全局项，由 mlua 异步协程继承全局指令 hook。不得把 set_global_hook 改成 set_hook，后者只作用于当前 Lua 线程。保留 coroutine 库，因为 mlua 异步机制依赖它。长生命周期组件不会自动续期每状态的时限或计数
+
+激活函数支持返回inverse及continuation；后续阶段使用ctx:continue构造标准composition.activation分支，由兼容层返回内核Step::Continue。测试必须验证阶段顺序和逆操作LIFO。ctx:spawn继承当前有界后端预算，不能通过创建无界LuaJit绕过限制；子组件依赖仍由内核归属/继承规则检查

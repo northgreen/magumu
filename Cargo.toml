@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "compat", "compat-macros", "compat-lua", "agent", "tui", "app", "example"]
+members = ["core", "compat", "compat-macros", "compat-native", "compat-lua", "agent", "tui", "app", "example"]
 resolver = "3"
 
 [workspace.package]

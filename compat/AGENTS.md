@@ -8,6 +8,7 @@
 - `contract.rs`：可发现契约、版本身份、规范指纹和严格值校验
 - `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
+- `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定
 - `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级
 - `tests/local.rs`：非 Send 资源获取、等待者取消、精确线程归属和动态接口身份回归
 
@@ -19,7 +20,11 @@
 
 对象接口通过declare_contract/provide_object/require_object共享一个服务槽。完整契约指纹用于注册和类型化引用匹配，不能用Rust TypeId跨语言或跨动态库判断身份。Record/Variant保留名义类型名，字段必须精确匹配；拒绝未知引用、非法位宽和纯别名循环。对象方法输出校验必须发生在保留Effect.undo的路径上
 
-自动导出宏不等于原生动态加载。当前尚无稳定C ABI，也未统一旧Key<S>的任意服务及全部内核能力；不得以脚本测试替代固定宿主加载新原生模块的验收
+旧Key<S>通过bind_native/bind_native_with复用原服务槽。自动导出S的dispatch在LocalDispatcher所属线程执行，M沿用原生Metadata::merge；Context参数由宿主注入。原生代理每次核对提供者BindingId，拒绝跨域或新提供者错配。注册更新前检查重复，不能在declare传统名称时覆盖native目录
+
+Kernel只授予受管能力，不暴露全局Runtime管理员权限；子组件retire需校验父代次。任务/流用Object表示，引用不等于无限延长owner激活；逆操作关闭或取消资源，仍按内核规则等待已接受工作。动态契约的Dynamic表示有界动态值，不放弃有限数值/深度检查
+
+ForeignActivation读取continue分支后保存下一Endpoint并返回Step::Continue，不能在单一步骤中循环所有guest阶段。每阶段逆操作仍经Context.invoke记账。原生动态加载在compat-native，验收必须固定宿主hash后才编译模块，不能以预绑定脚本示例替代
 
 导出脚本函数通过 GuestContext::pin_installed 钉住创建自己的激活，不是钉住调用者。CallLease 必须随内核回复传递，避免取消泄漏计数；Drop 通过命令释放。拒绝已结束代次的句柄。提供者租约保护在途执行，不保证未来任意外部副作用
 

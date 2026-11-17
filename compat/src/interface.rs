@@ -14,10 +14,115 @@ struct Service(Endpoint);
 pub struct Interfaces(Arc<RwLock<InterfaceRegistry>>);
 #[derive(Default)]
 struct InterfaceRegistry {
+    metadata_contracts: BTreeMap<String, crate::Contract>,
+    policies: BTreeMap<String, PolicyAdapter>,
     keys: BTreeMap<String, Key<Service>>,
     contracts: BTreeMap<String, crate::Contract>,
+    native: BTreeMap<String, NativeInterface>,
+}
+type PolicyAdapter = Arc<
+    dyn Fn(&composition_core::View, Value, bool) -> Result<composition_core::View> + Send + Sync,
+>;
+#[derive(Clone)]
+struct NativeInterface {
+    key: composition_core::ServiceKey,
+    resolve: Arc<dyn Fn(GuestContext) -> crate::LocalFuture<Result<crate::Object>> + Send + Sync>,
 }
 impl Interfaces {
+    pub fn service_key(&self, name: &str) -> Result<composition_core::ServiceKey> {
+        if let Some(native) = self.0.read().expect("interface lock").native.get(name) {
+            return Ok(native.key);
+        }
+        Ok(self.key(name)?.service())
+    }
+    /// 自动导出已有 `Key<S>`，不注册第二个提供者，原生操作和动态调用共享实例
+    pub fn bind_native<S>(&self, key: Key<S>, dispatcher: crate::LocalDispatcher) -> Result<String>
+    where
+        S: crate::ExportObject + Send + Sync,
+    {
+        self.bind_native_with::<S, ()>(key, dispatcher)
+    }
+    pub fn bind_native_with<S, M>(
+        &self,
+        key: Key<S>,
+        dispatcher: crate::LocalDispatcher,
+    ) -> Result<String>
+    where
+        S: crate::ExportObject + Send + Sync,
+        M: crate::ComponentValue + composition_core::Metadata,
+    {
+        let contract = S::contract();
+        let name = contract.interface.key();
+        contract.validate()?;
+        let mut metadata_types = BTreeMap::new();
+        let metadata_shape = M::shape(&mut metadata_types);
+        let metadata_contract = crate::Contract {
+            interface: contract.interface.clone(),
+            types: metadata_types,
+            methods: BTreeMap::from([(
+                "metadata".into(),
+                crate::Method {
+                    arguments: vec![metadata_shape],
+                    output: crate::Shape::Null,
+                },
+            )]),
+        };
+        metadata_contract.validate()?;
+        let resolve = Arc::new(
+            move |ctx: GuestContext| -> crate::LocalFuture<Result<crate::Object>> {
+                let dispatcher = dispatcher.clone();
+                Box::pin(async move {
+                    let owner = ctx.core.service_owner(key.service()).await?;
+                    let expected_owner = owner.identity();
+                    let bridge = ctx.clone();
+                    let effect=dispatcher.clone().execute(ctx,move|executor|Box::pin(async move{
+                    let object=crate::Object::export_owner(&executor,owner,S::contract(),move|caller,method,args|{
+                        let dispatcher=dispatcher.clone();Box::pin(async move{
+                            if caller.core.service_owner(key.service()).await?.identity()!=expected_owner{return Err(Error::Core(composition_core::Error::StaleActivation));}
+                            let scope=caller.clone();let effect=caller.core.call_owned::<S,M,_,_>(key,move|service,metadata|Box::pin(async move{
+                                dispatcher.execute(scope.clone(),move|_|Box::pin(async move{let mut scope=scope;scope.metadata=Some(metadata.into_value()?);crate::ExportObject::dispatch(service.as_ref(),scope,method,args).await})).await.map_err(core_error)
+                            })).await?;
+                            // 内层call_owned已登记逆操作；只将结果传回外层对象调用
+                            Ok(Effect{value:effect,undo:None})
+                        })
+                    })?;let _=bridge;Ok(Effect::read(Value::Object(object)))
+                })).await?;
+                    let Value::Object(object) = effect.value? else {
+                        return Err(Error::ValueType("native object"));
+                    };
+                    Ok(object)
+                })
+            },
+        );
+        let mut registry = self.0.write().expect("interface lock");
+        if registry.keys.contains_key(&name) || registry.native.contains_key(&name) {
+            return Err(Error::Duplicate(name));
+        }
+        registry.contracts.insert(name.clone(), contract);
+        registry
+            .metadata_contracts
+            .insert(name.clone(), metadata_contract.clone());
+        registry.policies.insert(
+            name.clone(),
+            Arc::new(move |view, value, update| {
+                metadata_contract.check_arguments("metadata", std::slice::from_ref(&value))?;
+                if update {
+                    view.update_service(key.service(), M::from_value(value)?)?;
+                    return Ok(view.clone());
+                }
+                view.intercept_service(key.service(), M::from_value(value)?)
+                    .map_err(Error::from)
+            }),
+        );
+        registry.native.insert(
+            name.clone(),
+            NativeInterface {
+                key: key.service(),
+                resolve,
+            },
+        );
+        Ok(name)
+    }
     /// Register a versioned interface identity, e.g. "demo.events/v1".
     pub fn declare(&self, name: &str) -> Result<()> {
         if name.trim().is_empty() || !name.contains('/') {
@@ -26,7 +131,7 @@ impl Interfaces {
             ));
         }
         let mut keys = self.0.write().expect("interface lock");
-        if keys.keys.contains_key(name) {
+        if keys.keys.contains_key(name) || keys.native.contains_key(name) {
             return Err(Error::Duplicate(name.into()));
         }
         keys.keys
@@ -69,11 +174,21 @@ impl Interfaces {
             .cloned()
             .ok_or_else(|| Error::UnknownInterface(name.into()))
     }
+    pub fn describe_metadata(&self, name: &str) -> Result<crate::Contract> {
+        self.0
+            .read()
+            .expect("interface lock")
+            .metadata_contracts
+            .get(name)
+            .cloned()
+            .ok_or_else(|| Error::UnknownInterface(name.into()))
+    }
 }
 
 /// Owned language-neutral contract. Source and backend are implementation
 /// details; every activation gets a fresh language object from its factory.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Definition {
     pub name: String,
     pub backend: String,
@@ -95,11 +210,11 @@ impl Definition {
                 if !seen.insert(name) {
                     return Err(Error::Duplicate(name.clone()));
                 }
-                let key = interfaces.key(name)?;
+                let key = interfaces.service_key(name)?;
                 spec = if provision {
-                    spec.provide(key)
+                    spec.provide_service(key)
                 } else {
-                    spec.inject(key)
+                    spec.inject_service(key)
                 };
             }
         }
@@ -116,10 +231,80 @@ pub trait Backend {
 pub struct GuestContext {
     pub(crate) core: Context,
     interfaces: Interfaces,
+    metadata: Option<Value>,
 }
 impl GuestContext {
+    pub fn metadata(&self) -> Option<&Value> {
+        self.metadata.as_ref()
+    }
+    pub fn intercept(
+        &self,
+        view: &composition_core::View,
+        interface: &str,
+        metadata: Value,
+    ) -> Result<composition_core::View> {
+        let adapter = self
+            .interfaces
+            .0
+            .read()
+            .expect("interface lock")
+            .policies
+            .get(interface)
+            .cloned()
+            .ok_or_else(|| Error::UnknownInterface(interface.into()))?;
+        adapter(view, metadata, false)
+    }
+    pub fn update_intercept(
+        &self,
+        view: &composition_core::View,
+        interface: &str,
+        metadata: Value,
+    ) -> Result<()> {
+        let adapter = self
+            .interfaces
+            .0
+            .read()
+            .expect("interface lock")
+            .policies
+            .get(interface)
+            .cloned()
+            .ok_or_else(|| Error::UnknownInterface(interface.into()))?;
+        adapter(view, metadata, true)?;
+        Ok(())
+    }
+    pub fn core_owner(&self) -> composition_core::ActivationOwner {
+        self.core.owner()
+    }
+    pub async fn retire_child(&self, child: composition_core::FiberId) -> Result<()> {
+        self.core.retire_child(child).await.map_err(Error::from)
+    }
+    pub fn interfaces(&self) -> Interfaces {
+        self.interfaces.clone()
+    }
+    pub fn view(&self) -> composition_core::View {
+        self.core.view()
+    }
+    pub async fn spawn(
+        &self,
+        component: Component,
+        view: composition_core::View,
+    ) -> Result<composition_core::FiberId> {
+        self.core.spawn(component, view).await.map_err(Error::from)
+    }
+    pub fn isolate(
+        &self,
+        view: &composition_core::View,
+        interface: &str,
+        realm: composition_core::RealmId,
+    ) -> Result<composition_core::View> {
+        Ok(view.isolate_service(self.interfaces.service_key(interface)?, realm))
+    }
     pub fn new(core: Context, interfaces: Interfaces) -> Self {
-        Self { core, interfaces }
+        Self {
+            core,
+            interfaces,
+            metadata: None,
+        }
     }
     pub(crate) fn cleanup(&self, core: Context) -> Self {
         Self::new(core, self.interfaces.clone())
@@ -175,6 +360,17 @@ impl GuestContext {
         .await
     }
     pub async fn require_object(&self, interface: &str) -> Result<crate::Object> {
+        let native = self
+            .interfaces
+            .0
+            .read()
+            .expect("interface lock")
+            .native
+            .get(interface)
+            .cloned();
+        if let Some(native) = native {
+            return (native.resolve)(self.clone()).await;
+        }
         let contract = self.interfaces.describe(interface)?;
         let Value::Object(object) = self.call(interface, Value::Null).await? else {
             return Err(Error::ValueType("object service"));
@@ -225,6 +421,10 @@ pub struct Loader {
     backends: BTreeMap<String, Rc<dyn Backend>>,
 }
 impl Loader {
+    pub fn from_factory(&self, definition: Definition, endpoint: Endpoint) -> Result<Component> {
+        let spec = definition.spec(&self.interfaces)?;
+        Ok(self.component(&definition.name, spec, endpoint))
+    }
     pub fn interfaces(&self) -> Interfaces {
         self.interfaces.clone()
     }
@@ -263,24 +463,43 @@ impl Loader {
         let interfaces = self.interfaces.clone();
         Component::new(name, spec, move || ForeignActivation {
             factory: factory.clone(),
+            continuation: None,
             interfaces: interfaces.clone(),
         })
     }
 }
 struct ForeignActivation {
     factory: Endpoint,
+    continuation: Option<Endpoint>,
     interfaces: Interfaces,
 }
 impl Activation for ForeignActivation {
     fn next(&mut self, context: Context) -> BoxFuture<'_, composition_core::Result<Step>> {
-        let endpoint = self.factory.clone();
+        let endpoint = self
+            .continuation
+            .take()
+            .unwrap_or_else(|| self.factory.clone());
         let interfaces = self.interfaces.clone();
         Box::pin(async move {
             let guest = GuestContext::new(context, interfaces);
-            guest
+            let value = guest
                 .invoke(endpoint, Value::Null)
                 .await
                 .map_err(core_error)?;
+            if let Value::Variant {
+                type_name,
+                case,
+                value,
+            } = value
+                && type_name == "composition.activation"
+                && case == "continue"
+            {
+                let Value::Handle(endpoint) = *value else {
+                    return Err(core_error(Error::ValueType("continuation")));
+                };
+                self.continuation = Some(endpoint);
+                return Ok(Step::Continue(composition_core::Undo::noop()));
+            }
             Ok(Step::done())
         })
     }

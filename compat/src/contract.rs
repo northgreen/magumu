@@ -32,6 +32,7 @@ impl InterfaceId {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Shape {
+    Dynamic,
     Null,
     Bool,
     Integer { signed: bool, bits: u8 },
@@ -61,6 +62,30 @@ pub struct Contract {
     pub methods: BTreeMap<String, Method>,
 }
 impl Contract {
+    fn check_dynamic(value: &Value, path: &str, depth: usize) -> Result<()> {
+        if depth > 64 {
+            return Err(Error::InvalidValue {
+                path: path.into(),
+                expected: "动态值深度不超过64".into(),
+            });
+        }
+        match value {
+            Value::Float(v) if !v.is_finite() => return Err(Error::ValueType("finite float")),
+            Value::List(v) => {
+                for value in v {
+                    Self::check_dynamic(value, path, depth + 1)?;
+                }
+            }
+            Value::Map(v) | Value::Record { fields: v, .. } => {
+                for value in v.values() {
+                    Self::check_dynamic(value, path, depth + 1)?;
+                }
+            }
+            Value::Variant { value, .. } => Self::check_dynamic(value, path, depth + 1)?,
+            _ => {}
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<()> {
         self.interface.validate()?;
         if self.methods.is_empty() {
@@ -166,6 +191,10 @@ impl Contract {
             return Err(invalid());
         }
         let matches = match (shape, value) {
+            (Shape::Dynamic, _) => {
+                Self::check_dynamic(value, path, depth)?;
+                true
+            }
             (Shape::Null, Value::Null)
             | (Shape::Bool, Value::Bool(_))
             | (Shape::String, Value::String(_))

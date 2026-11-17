@@ -1,5 +1,12 @@
 //! 目标语言无关的描述和分派代码生成
 use proc_macro::TokenStream;
+mod native;
+#[proc_macro_attribute]
+pub fn native_interface(args: TokenStream, input: TokenStream) -> TokenStream {
+    native::expand(args.into(), parse_macro_input!(input as ItemImpl))
+        .unwrap_or_else(|e| e.into_compile_error())
+        .into()
+}
 use quote::{format_ident, quote};
 use syn::{
     Data, DeriveInput, Fields, FnArg, GenericArgument, ItemImpl, PathArguments, ReturnType, Type,
@@ -171,6 +178,8 @@ fn interface(
     let ty = &item.self_ty;
     let mut descriptions = vec![];
     let mut arms = vec![];
+    let mut portable_arms = vec![];
+    let mut portable_descriptions = vec![];
     let mut clients = vec![];
     let Type::Path(path) = ty.as_ref() else {
         return Err(syn::Error::new_spanned(ty, "需要命名对象类型"));
@@ -203,12 +212,22 @@ fn interface(
         }
         let mut types = vec![];
         let mut bindings = vec![];
+        let mut call_args = vec![];
+        let mut contextual = false;
         for (index, arg) in signature.inputs.iter().skip(1).enumerate() {
             let FnArg::Typed(arg) = arg else {
                 unreachable!()
             };
+            if matches!(arg.ty.as_ref(),Type::Path(p) if p.path.segments.last().is_some_and(|s|s.ident=="GuestContext"))
+            {
+                call_args.push(quote!(_context.clone()));
+                contextual = true;
+                continue;
+            }
             types.push(&arg.ty);
-            bindings.push(format_ident!("argument_{index}"));
+            let binding = format_ident!("argument_{index}");
+            call_args.push(quote!(#binding));
+            bindings.push(binding);
         }
         let ReturnType::Type(_, ret) = &signature.output else {
             return Err(syn::Error::new_spanned(signature, "需要显式 Result<T>"));
@@ -223,13 +242,21 @@ fn interface(
                 ::composition_compat::ComponentValue::into_value(result)?
             )))
         };
-        arms.push(quote!(#label=>{let mut arguments=arguments.into_iter();#(let #bindings=<#types as ::composition_compat::ComponentValue>::from_value(arguments.next().ok_or(::composition_compat::Error::ValueType("argument"))?)?;)*let result=instance.#m(#(#bindings),*)#await_call?;#convert}));
+        let arm = quote!(#label=>{let mut arguments=arguments.into_iter();#(let #bindings=<#types as ::composition_compat::ComponentValue>::from_value(arguments.next().ok_or(::composition_compat::Error::ValueType("argument"))?)?;)*let result=instance.#m(#(#call_args),*)#await_call?;#convert});
+        if !contextual && !effect {
+            portable_descriptions.push(descriptions.last().unwrap().clone());
+            portable_arms.push(quote!(#label=>{let mut arguments=arguments.into_iter();#(let #bindings=<#types as ::composition_compat::ComponentValue>::from_value(arguments.next().ok_or(::composition_compat::Error::ValueType("argument"))?)?;)*let result=instance.#m(#(#call_args),*)#await_call?;::composition_compat::ComponentValue::into_value(result)}));
+        }
+        arms.push(arm);
         clients.push(quote!(pub async fn #m(&self,#(#bindings:#types),*)->::composition_compat::Result<#output>{let output=self.object.invoke(&self.context,#label,vec![#(::composition_compat::ComponentValue::into_value(#bindings)?),*]).await?;<#output as ::composition_compat::ComponentValue>::from_value(output)}));
     }
     Ok(
         quote! {#item impl ::composition_compat::ExportObject for #ty{
+            fn portable_contract()->::composition_compat::Contract{let mut types=::std::collections::BTreeMap::new();let methods=::std::collections::BTreeMap::from([#(#portable_descriptions),*]);::composition_compat::Contract{interface: ::composition_compat::InterfaceId{namespace:#namespace.into(),name:#name.into(),major:#version},types,methods}}
+            fn dispatch_portable(&self,method:String,arguments:Vec<::composition_compat::Value>)->::std::pin::Pin<Box<dyn ::std::future::Future<Output=::composition_compat::Result<::composition_compat::Value>>+'_>>{let _instance=self;let _arguments=&arguments;Box::pin(async move{let instance=_instance;let _=&instance;match method.as_str(){#(#portable_arms,)*_=>Err(::composition_compat::Error::UnknownMethod(method))}})}
+            fn dispatch(&self,_context: ::composition_compat::GuestContext,method:String,arguments:Vec<::composition_compat::Value>)->::std::pin::Pin<Box<dyn ::std::future::Future<Output=::composition_compat::Result<::composition_compat::Effect>>+'_>>{let instance=self;Box::pin(async move{match method.as_str(){#(#arms),*,_=>Err(::composition_compat::Error::UnknownMethod(method))}})}
             fn contract()->::composition_compat::Contract{let mut types=::std::collections::BTreeMap::new();let methods=::std::collections::BTreeMap::from([#(#descriptions),*]);::composition_compat::Contract{interface: ::composition_compat::InterfaceId{namespace:#namespace.into(),name:#name.into(),major:#version},types,methods}}
-            fn export(self: ::std::rc::Rc<Self>,executor:&::composition_compat::LocalExecutor,owner: ::composition_compat::GuestContext)->::composition_compat::Result<::composition_compat::Object>{::composition_compat::Object::export(executor,owner,Self::contract(),move|_context,method,arguments|{let instance=self.clone();Box::pin(async move{match method.as_str(){#(#arms),*,_=>Err(::composition_compat::Error::UnknownMethod(method))}})})}
+            fn export(self: ::std::rc::Rc<Self>,executor:&::composition_compat::LocalExecutor,owner: ::composition_compat::GuestContext)->::composition_compat::Result<::composition_compat::Object>{::composition_compat::Object::export(executor,owner,Self::contract(),move|context,method,arguments|{let instance=self.clone();Box::pin(async move{::composition_compat::ExportObject::dispatch(instance.as_ref(),context,method,arguments).await})})}
         }
         #[derive(Clone)]pub struct #client{object: ::composition_compat::Object,context: ::composition_compat::GuestContext}
         impl #client{

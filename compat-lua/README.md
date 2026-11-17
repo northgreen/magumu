@@ -65,6 +65,12 @@ end
 - `ctx:describe_object(object)`：查看任意对象能力的契约
 - `ctx:record(type_name, fields)`、`ctx:variant(type_name, case, payload)`：构造有名义类型的值
 - `ctx:integer(decimal_string, signed)`：从十进制文本构造精确 i64/u64，不经过 Lua 浮点数
+- `ctx:view()`、`ctx:isolate(view, interface)`：取得当前解析视图或派生独立域
+- `ctx:spawn(name, source, inject, provide, optional_view)`：创建受当前组件管理的Lua子组件；有界后端将执行预算传给子组件
+- `ctx:retire(child)`：退役自己的子组件，不能操作其他组件的实例
+- `ctx:continue(function)`：构造下一激活步骤；下一函数接收 `(argument, context)` 并按服务函数规则返回值和逆操作
+
+激活函数可返回 `(inverse, continuation)`。后续每步通过 `ctx:continue(next)` 返回下一阶段，或返回Null完成。每步资源先记账，退役时按相反顺序清理。可用的通用Kernel对象还提供任务、流和原生元数据View能力，见 [内核对象](../compat/README.md#原生策略与内核对象)
 
 ### 通用对象代理
 

@@ -84,6 +84,11 @@ impl Endpoint {
 }
 type Reply<T> = oneshot::Sender<Result<T>>;
 enum Command {
+    Run {
+        context: GuestContext,
+        factory: Box<dyn FnOnce(LocalExecutor) -> LocalFuture<Result<Effect>> + Send>,
+        reply: Reply<composition_core::Effect<Result<Value>>>,
+    },
     Call {
         id: u64,
         context: GuestContext,
@@ -118,7 +123,34 @@ pub struct LocalExecutor {
     state: Rc<State>,
     tx: mpsc::UnboundedSender<Command>,
 }
+/// Send代理只搬运工厂，非Send future在所属LocalSet中创建并执行
+#[derive(Clone)]
+pub struct LocalDispatcher {
+    tx: mpsc::UnboundedSender<Command>,
+}
+impl LocalDispatcher {
+    pub async fn execute(
+        &self,
+        context: GuestContext,
+        factory: impl FnOnce(LocalExecutor) -> LocalFuture<Result<Effect>> + Send + 'static,
+    ) -> Result<composition_core::Effect<Result<Value>>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Run {
+                context,
+                factory: Box::new(factory),
+                reply,
+            })
+            .map_err(|_| Error::Closed)?;
+        rx.await.map_err(|_| Error::Closed)?
+    }
+}
 impl LocalExecutor {
+    pub fn dispatcher(&self) -> LocalDispatcher {
+        LocalDispatcher {
+            tx: self.tx.clone(),
+        }
+    }
     pub fn new() -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let state = Rc::new(State {
@@ -137,6 +169,23 @@ impl LocalExecutor {
         tokio::task::spawn_local(async move {
             while let Some(command) = rx.recv().await {
                 match command {
+                    Command::Run {
+                        context,
+                        factory,
+                        reply,
+                    } => {
+                        let local = LocalExecutor {
+                            state: state.clone(),
+                            tx: tx.clone(),
+                        };
+                        dispatch_future(
+                            state.clone(),
+                            tx.clone(),
+                            context,
+                            Box::pin(async move { factory(local).await }),
+                            reply,
+                        );
+                    }
                     Command::Call {
                         id,
                         context,
@@ -222,9 +271,22 @@ fn dispatch(
         let _ = reply.send(Err(Error::Closed));
         return;
     };
+    let future = Box::pin({
+        let context = context.clone();
+        async move { handler(context, value).await }
+    });
+    dispatch_future(state, tx, context, future, reply);
+}
+fn dispatch_future(
+    state: Rc<State>,
+    tx: mpsc::UnboundedSender<Command>,
+    context: GuestContext,
+    future: LocalFuture<Result<Effect>>,
+    reply: Reply<composition_core::Effect<Result<Value>>>,
+) {
     state.active.set(state.active.get() + 1);
     let cleanup = context.clone();
-    let task = tokio::task::spawn_local(async move { handler(context, value).await });
+    let task = tokio::task::spawn_local(future);
     tokio::task::spawn_local(async move {
         let result = task
             .await

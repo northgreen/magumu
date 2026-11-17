@@ -29,6 +29,23 @@ impl Driver {
                     .map(|f| f.retired = true);
                 let _ = reply.send(result);
             }
+            Command::RetireChild(who, id, cleanup, reply) => {
+                let result = self
+                    .state
+                    .check(who, cleanup)
+                    .and_then(|_| self.state.fibers.get(&id).ok_or(Error::UnknownFiber(id)))
+                    .and_then(|f| {
+                        if f.parent == Some(who.fiber) {
+                            Ok(())
+                        } else {
+                            Err(Error::StaleActivation)
+                        }
+                    });
+                if result.is_ok() {
+                    self.state.fibers.get_mut(&id).unwrap().retired = true;
+                }
+                let _ = reply.send(result);
+            }
             Command::Remove(id, reply) => {
                 let result = self.remove(id);
                 let _ = reply.send(result);
@@ -37,6 +54,17 @@ impl Driver {
                 let _ = reply.send(Ok(self.state.snapshot()));
             }
             Command::Settle(reply) => self.waiters.push(reply),
+            Command::ServiceOwner(who, key, cleanup, reply) => {
+                let result = self
+                    .state
+                    .check(who, cleanup)
+                    .and_then(|_| self.state.service_owner(who, key))
+                    .map(|who| crate::ActivationOwner {
+                        runtime: self.runtime.clone(),
+                        who,
+                    });
+                let _ = reply.send(result);
+            }
             Command::Pin(who, reply) => {
                 let result = self.state.fiber(who).and_then(|f| {
                     if matches!(f.state, FiberState::Loading | FiberState::Active)

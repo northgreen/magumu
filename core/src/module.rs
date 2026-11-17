@@ -11,6 +11,14 @@ pub struct ComponentSpec {
     pub(crate) provide: BTreeSet<ErasedKey>,
 }
 impl ComponentSpec {
+    pub fn inject_service(mut self, key: crate::ServiceKey) -> Self {
+        self.inject.insert(key.0, None);
+        self
+    }
+    pub fn provide_service(mut self, key: crate::ServiceKey) -> Self {
+        self.provide.insert(key.0);
+        self
+    }
     pub fn new() -> Self {
         Self::default()
     }

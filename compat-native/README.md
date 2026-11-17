@@ -1,0 +1,116 @@
+# composition_native
+
+通过版本化 C ABI 加载可信原生组件。宿主只编译通用加载器；新 Rust 类型和实现单独编译为动态库，运行时加载，无需重新编译宿主或增加 Lua 专属绑定
+
+## 可运行示例
+
+先构建宿主，再单独构建模块：
+
+```sh
+cargo build -p composition_native --example host
+cargo build --offline --manifest-path compat-native/examples/module/Cargo.toml --target-dir target
+./target/debug/examples/host target/debug/libcomposition_native_demo.so compat-native/examples/module/client.lua
+```
+
+以上路径适用于 Linux；macOS 使用 `.dylib`，Windows 使用 `.dll`。当前实际验证平台是 Linux
+
+宿主会发现 `demo.greeter/v1`，运行 Lua 客户端并检查新 Record 及 `u64::MAX`，最后输出“已清理全部模块实例”。模块独立 Cargo workspace 只用于示范单独构建，产物仍通过 `--target-dir target` 复用构建目录
+
+## 自动导出普通数据方法
+
+```rust,ignore
+use composition_compat::{ComponentValue, component_interface, Result};
+use composition_native::sdk::Module;
+use std::rc::Rc;
+
+#[derive(ComponentValue)]
+pub struct Request { text: String, sequence: u64 }
+
+struct Service;
+
+#[component_interface(namespace = "demo", name = "service", version = 1)]
+impl Service {
+    pub async fn echo(&self, request: Request) -> Result<Request> { Ok(request) }
+}
+
+fn module() -> Module { Module::from_export(Rc::new(Service)) }
+composition_native::export_module!(module);
+```
+
+Cargo 库类型为 `cdylib`。类型转换、类型描述和方法分派由通用宏生成，不需要手写接口名分支或 Lua UserData。宿主从模块取得契约并注册到 `Interfaces`，通过普通 `Loader::backend` 加载；得到的 Component 使用相同的依赖、代次和资源管理
+
+`Module::from_export` 自动导出不依赖宿主 GuestContext、不返回本地 TypedEffect 的数据方法。其契约只包含实际支持的方法，不把不可调用的方法伪装成可用。带宿主能力或外部副作用的方法使用下面的 SDK；不能把本地 GuestContext、Future 或 LocalUndo 按 Rust ABI 搬到另一个库
+
+## 能力、异步与副作用
+
+需要能力和副作用时，使用同样不依赖目标语言的 `native_interface`，由宏自动生成原生SDK分派：
+
+```rust,ignore
+use composition_compat::ComponentValue;
+use composition_native::{native_interface, sdk::{Module, Host}, typed::{Callback, NativeResult}};
+use std::rc::Rc;
+
+#[derive(ComponentValue)]
+pub struct Request { text: String, sequence: u64 }
+struct Service;
+
+#[native_interface(namespace = "demo", name = "service", version = 1)]
+impl Service {
+    pub async fn relay(&self, host: Host, callback: Callback, value: Request) -> NativeResult<Request> {
+        host.sleep(1).await?;
+        callback.call(&host, value).await
+    }
+}
+fn module() -> Module { Module::from_native(Rc::new(Service)) }
+composition_native::export_module!(module);
+```
+
+`Host`由宿主调用链注入，不是可伪造的协议参数。业务数据继续使用ComponentValue；Callback、RemoteObject是已委托能力，PublishedObject和PublishedCallback表示模块导出的能力。`Host::publish`可导出另一个带宏的Rust对象，`publish_typed_callback`自动转换回调参数和结果；这些都不要求逐语言绑定或手写方法分派
+
+有副作用的方法返回 `NativeResult<EffectValue<T>>`，`EffectValue::new(value, inverse)` 把逆操作交给模块回执表；结果转换失败也保留inverse。它与宿主的TypedEffect语义一致，但逆操作通过稳定ABI执行，不跨库传GuestContext
+
+`Module::new(contract, handler)` 支持完整的动态 Wire 协议：
+
+- 基础值、精确 i64/u64、Bytes、集合、Record 和 Variant
+- `Wire::Host`：宿主明确委托的对象或回调能力
+- `Wire::Guest`：模块对象能力，携带自身契约
+- `Host::call`：异步调用已委托对象；回调使用方法名 `$call` 和一个值参数
+- `Host::object`：运行时创建新对象，宿主自动生成代理
+- `Host::callback`：返回模块函数能力，宿主自动生成受代次约束的Endpoint
+- `Host::release`：释放不再需要的宿主能力；未释放能力最多保留到模块实例销毁
+- `Host::sleep`：委托宿主定时等待；模块无需另建 Tokio 运行时
+- `NativeEffect`：结果与可选逆操作，逆操作转成模块内一次性回执
+
+模块 future 每次只轮询一小步，等待宿主调用时返回 HostCall，等待本地进展时返回 Pending；宿主让出执行后继续轮询。支持原生→Lua→同一个原生模块的重入：每个请求拥有独立 future 与恢复通道，不跨 await 持有模块借用
+
+模块方法本身必须非阻塞，不在一次 poll 中调用阻塞 I/O 或无限循环。SDK 不保证模块私有 Tokio/其他异步运行时的反应器会自动被宿主驱动；定时、I/O 等通过明确委托的宿主能力完成，或由模块自行提供非阻塞反应器
+
+有副作用时使用 `NativeEffect { value, undo }`。输出转换或宿主输出校验失败，回执仍交给内核保存，消费者退役时执行。调用者取消只取消等待，不丢弃已接受操作。领域错误可以使用带契约的 Variant/Result；协议执行错误使用 `NativeRemote`，协议、ABI状态和版本错误分别使用 `NativeProtocol`、`NativeAbi`、`UnsupportedAbi`
+
+## ABI 与生命周期
+
+入口符号为 `composition_module_v1`，返回 `#[repr(C)] NativeApi`。版本 1 的函数表包含：
+
+- `create`：创建不透明模块实例；必须无外部副作用
+- `step`：借用输入字节，调用宿主 writer 交出响应，再返回状态码
+- `destroy`：由模块释放自己的实例、容器与内存
+
+边界只传 C 函数指针、长度、临时字节指针和不透明实例指针。不跨边界传 Rust String、Vec、trait object、Future、TypeId 或分配器所有权。writer 立即复制内容，模块在返回后可释放原缓冲；JSON 是这个 ABI 的稳定消息编码，整数使用明确标签保留位宽语义。消息大小上限为 16 MiB
+
+`export_module!` 捕获 Rust unwind panic，返回 ABI 状态，不让 panic 越过 C 边界。`panic=abort`、段错误、伪造指针、恶意动态库和违反内存契约的代码不受保护，所以 `NativeLibrary::open` 是明确的 unsafe 可信代码边界
+
+对象、在途 future 和未完成逆操作持有库租约；最后一个模块对象视图释放后，非根对象会发送 Release。替换组件后旧代次拒绝新调用，不能把旧句柄转发到同名新对象。根实例销毁后才允许真正卸载库。`try_close` 在仍有活实例时返回原 Library，不能强制卸载
+
+逆操作失败、ABI panic 或响应损坏时保留实例和库代码，不自动重试一次性逆操作；内核/执行器显示 Faulted/ResidualEffects。故障保留可能持续到进程退出，这是避免仍有原生资源或回执时卸载代码的安全行为
+
+## 验证
+
+```sh
+cargo test -p composition_native
+```
+
+`tests/dynamic.rs` 在测试宿主已经编译完成后，才生成并单独编译两个未知原生模块，比较宿主二进制 SHA-256 确认未变；覆盖自动导出、Lua双向重入、精确整数、异步挂起、结果校验失败的逆操作、模块替换、旧代次拒绝、清理归零、正常卸载和清理失败禁止卸载
+
+自动导出模块还覆盖Host注入、接收Lua回调、向Lua返回原生回调、新建原生对象和EffectValue回执，业务代码没有手写方法名分派
+
+`tests/abi.rs` 检查无效消息、panic不越过ABI，以及响应内存在模块销毁后仍由宿主合法持有。整个测试使用本地编译器及回环调用，不连接模型服务

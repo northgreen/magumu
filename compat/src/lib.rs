@@ -3,15 +3,17 @@ mod contract;
 mod convert;
 mod executor;
 mod interface;
+mod kernel;
 mod object;
-pub use composition_compat_macros::{ComponentValue, component_interface};
+pub use composition_compat_macros::{ComponentValue, component_interface, native_interface};
 pub use convert::{ComponentValue, ExportObject, ObjectRef, TypedEffect};
+pub use kernel::Kernel;
 mod resources;
 mod value;
 pub use contract::{Contract, InterfaceId, Method, Shape};
 pub use object::Object;
 
-pub use executor::{Effect, Endpoint, LocalExecutor, LocalFuture, LocalUndo};
+pub use executor::{Effect, Endpoint, LocalDispatcher, LocalExecutor, LocalFuture, LocalUndo};
 pub use interface::{Backend, Definition, GuestContext, Interfaces, Loader};
 pub use resources::{StreamHandle, StreamSender, TaskHandle};
 use std::fmt;
@@ -20,6 +22,10 @@ pub use value::Value;
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    NativeAbi(i32),
+    NativeProtocol(String),
+    NativeRemote(String),
+    UnsupportedAbi(u32),
     Core(composition_core::Error),
     Closed,
     UnknownBackend(String),

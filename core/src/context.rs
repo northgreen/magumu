@@ -18,12 +18,45 @@ pub struct CallLease {
     pub(crate) runtime: Runtime,
     pub(crate) who: BindingId,
 }
+/// 只能钉住所属代次，不能借此获得提供者的依赖访问权限
+#[derive(Clone)]
+pub struct ActivationOwner {
+    pub(crate) runtime: Runtime,
+    pub(crate) who: BindingId,
+}
+impl ActivationOwner {
+    pub fn identity(&self) -> BindingId {
+        self.who
+    }
+    pub async fn pin(&self) -> Result<CallLease> {
+        self.runtime
+            .request(|reply| Command::Pin(self.who, reply))
+            .await
+    }
+}
 impl Drop for CallLease {
     fn drop(&mut self) {
         let _ = self.runtime.tx.send(Command::Unpin(self.who));
     }
 }
 impl Context {
+    pub async fn retire_child(&self, child: FiberId) -> Result<()> {
+        self.runtime
+            .request(|reply| Command::RetireChild(self.who, child, self.cleanup, reply))
+            .await
+    }
+    pub fn owner(&self) -> ActivationOwner {
+        ActivationOwner {
+            runtime: self.runtime.clone(),
+            who: self.who,
+        }
+    }
+    pub async fn service_owner(&self, key: crate::ServiceKey) -> Result<ActivationOwner> {
+        self.runtime
+            .request(|reply| Command::ServiceOwner(self.who, key.0, self.cleanup, reply))
+            .await
+    }
+
     pub fn identity(&self) -> BindingId {
         self.who
     }
@@ -108,6 +141,50 @@ impl Context {
                 who: self.who,
                 key: Some(key.erased()),
                 invoke,
+                cleanup: self.cleanup,
+                label: key.erased().name.into(),
+                reply,
+            })
+            .await?;
+        take_output(value)
+    }
+
+    /// 原生与动态适配共用原服务槽，不返回可在记账范围外使用的服务引用
+    pub async fn call_owned<S, M, T, F>(&self, key: Key<S>, invoke: F) -> Result<T>
+    where
+        S: Send + Sync + 'static,
+        M: crate::Metadata,
+        T: Send + Sync + 'static,
+        F: FnOnce(Arc<S>, M) -> crate::BoxFuture<'static, Result<Effect<T>>> + Send + 'static,
+    {
+        let call = Box::new(
+            move |value: Value,
+                  policy: Option<Policy>|
+                  -> crate::BoxFuture<'static, Result<Effect<Value>>> {
+                Box::pin(async move {
+                    let service = value
+                        .downcast::<S>()
+                        .map_err(|_| Error::TypeMismatch("owned service"))?;
+                    let metadata = policy
+                        .map(|p| {
+                            p.value
+                                .downcast_ref::<M>()
+                                .cloned()
+                                .ok_or(Error::TypeMismatch("owned metadata"))
+                        })
+                        .transpose()?
+                        .unwrap_or_default();
+                    let effect = invoke(service, metadata).await?;
+                    Ok(Effect::new(Arc::new(effect.value) as Value, effect.undo))
+                })
+            },
+        );
+        let value = self
+            .runtime
+            .request(|reply| Command::Call {
+                who: self.who,
+                key: Some(key.erased()),
+                invoke: call,
                 cleanup: self.cleanup,
                 label: key.erased().name.into(),
                 reply,

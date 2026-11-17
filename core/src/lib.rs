@@ -15,11 +15,11 @@ pub mod module;
 mod runtime;
 
 pub use coeffect::{Metadata, Operation, View};
-pub use context::{CallLease, Context};
+pub use context::{ActivationOwner, CallLease, Context};
 pub use effect::{BoxFuture, Effect, Step, Undo};
 pub use error::{Error, Result};
 pub use fiber::{Blocker, FiberState, Snapshot, Status};
 pub use id::{BindingId, FiberId, RealmId};
-pub use key::Key;
+pub use key::{Key, ServiceKey};
 pub use module::{Activation, Component, ComponentSpec};
 pub use runtime::Runtime;

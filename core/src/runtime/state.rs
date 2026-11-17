@@ -100,6 +100,27 @@ impl State {
             id = f.parent.ok_or(Error::UndeclaredAccess(key.name))?;
         }
     }
+    pub fn service_owner(&self, who: BindingId, key: ErasedKey) -> Result<BindingId> {
+        self.fiber(who)?;
+        let mut id = who.fiber;
+        loop {
+            let f = &self.fibers[&id];
+            if f.component.spec.inject.contains_key(&key) {
+                return f
+                    .committed
+                    .get(&key)
+                    .map(|b| b.id)
+                    .ok_or(Error::InactiveAccess(key.name));
+            }
+            if f.component.spec.provide.contains(&key) {
+                if !f.bindings.contains_key(&Slot(key, f.view.realm(key))) {
+                    return Err(Error::InactiveAccess(key.name));
+                }
+                return Ok(f.identity(id));
+            }
+            id = f.parent.ok_or(Error::UndeclaredAccess(key.name))?;
+        }
+    }
     pub fn edges(&self, id: FiberId) -> Vec<FiberId> {
         let f = &self.fibers[&id];
         f.component

@@ -10,6 +10,18 @@ pub trait ComponentValue: Sized {
     fn from_value(value: Value) -> Result<Self>;
 }
 pub trait ExportObject: Sized + 'static {
+    fn portable_contract() -> Contract;
+    fn dispatch_portable(
+        &self,
+        method: String,
+        arguments: Vec<Value>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + '_>>;
+    fn dispatch(
+        &self,
+        context: GuestContext,
+        method: String,
+        arguments: Vec<Value>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Effect>> + '_>>;
     fn contract() -> Contract;
     fn export(self: Rc<Self>, executor: &LocalExecutor, owner: GuestContext) -> Result<Object>;
 }
@@ -183,6 +195,77 @@ impl ComponentValue for f64 {
             Value::Float(v) if v.is_finite() => Ok(v),
             _ => Err(Error::ValueType("finite f64")),
         }
+    }
+}
+impl ComponentValue for f32 {
+    fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Float { bits: 32 }
+    }
+    fn into_value(self) -> Result<Value> {
+        (self as f64).into_value()
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        let v = f64::from_value(value)?;
+        if !(v as f32).is_finite() {
+            return Err(Error::ValueType("finite f32"));
+        }
+        Ok(v as f32)
+    }
+}
+impl<T: ComponentValue, E: ComponentValue> ComponentValue for std::result::Result<T, E> {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Variant(BTreeMap::from([
+            ("ok".into(), T::shape(types)),
+            ("error".into(), E::shape(types)),
+        ]))
+    }
+    fn into_value(self) -> Result<Value> {
+        let (case, value) = match self {
+            Ok(v) => ("ok", v.into_value()?),
+            Err(v) => ("error", v.into_value()?),
+        };
+        Ok(Value::Variant {
+            type_name: "Result".into(),
+            case: case.into(),
+            value: Box::new(value),
+        })
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        match value {
+            Value::Variant {
+                type_name,
+                case,
+                value,
+            } if type_name == "Result" => match case.as_str() {
+                "ok" => Ok(Ok(T::from_value(*value)?)),
+                "error" => Ok(Err(E::from_value(*value)?)),
+                _ => Err(Error::ValueType("Result case")),
+            },
+            _ => Err(Error::ValueType("Result")),
+        }
+    }
+}
+impl<A: ComponentValue, B: ComponentValue> ComponentValue for (A, B) {
+    fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Tuple(vec![A::shape(types), B::shape(types)])
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(Value::List(vec![
+            self.0.into_value()?,
+            self.1.into_value()?,
+        ]))
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        let Value::List(v) = value else {
+            return Err(Error::ValueType("tuple"));
+        };
+        let mut v = v.into_iter();
+        let a = A::from_value(v.next().ok_or(Error::ValueType("tuple"))?)?;
+        let b = B::from_value(v.next().ok_or(Error::ValueType("tuple"))?)?;
+        if v.next().is_some() {
+            return Err(Error::ValueType("tuple arity"));
+        }
+        Ok((a, b))
     }
 }
 impl ComponentValue for () {

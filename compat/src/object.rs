@@ -30,6 +30,17 @@ impl Object {
     where
         F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
     {
+        Self::export_owner(executor, owner.core.owner(), contract, handler)
+    }
+    pub fn export_owner<F>(
+        executor: &LocalExecutor,
+        owner: composition_core::ActivationOwner,
+        contract: Contract,
+        handler: F,
+    ) -> Result<Self>
+    where
+        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
+    {
         let fingerprint: Arc<str> = contract.fingerprint()?.into();
         let contract = Arc::new(contract);
         let descriptor = contract.clone();
@@ -39,7 +50,7 @@ impl Object {
             let descriptor = descriptor.clone();
             let handler = handler.clone();
             Box::pin(async move {
-                let _lease = owner.pin_installed().await?;
+                let _lease = owner.pin().await?;
                 let Value::Map(mut call) = value else {
                     return Err(Error::ValueType("object invocation"));
                 };

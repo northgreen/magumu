@@ -51,6 +51,7 @@ fn load(
         let executor = executor_clone.clone();
         Box::pin(async move {
             let lua = Lua::new();
+            lua.set_app_data(ExecutionBudget(budget));
             if let Some((instructions, timeout)) = budget {
                 lua.load("jit.off(); jit.flush()").exec().map_err(script)?;
                 lua.set_memory_limit(16 * 1024 * 1024).map_err(script)?;
@@ -87,14 +88,28 @@ fn load(
                 context,
                 executor: executor.clone(),
             };
-            let inverse: Option<Function> =
+            let guest_owner = guest.owner.clone();
+            let (inverse, continuation): (Option<Function>, Option<Function>) =
                 value::in_call(guest.clone(), activate.call_async(guest))
                     .await
                     .map_err(script)?;
+            let output = match continuation {
+                Some(function) => Value::Variant {
+                    type_name: "composition.activation".into(),
+                    case: "continue".into(),
+                    value: Box::new(Value::Handle(value::function_endpoint(
+                        &lua,
+                        &executor,
+                        guest_owner.clone(),
+                        function,
+                    )?)),
+                },
+                None => Value::Null,
+            };
             match inverse {
-                None => Ok(Effect::read(Value::Null)),
+                None => Ok(Effect::read(output)),
                 Some(inverse) => Ok(Effect::new(
-                    Value::Null,
+                    output,
                     Box::new(move |context| {
                         Box::pin(async move {
                             let bridge = LuaContext {
@@ -119,8 +134,92 @@ pub(crate) struct LuaContext {
     pub owner: GuestContext,
     pub executor: LocalExecutor,
 }
+#[derive(Clone)]
+struct LuaView(composition_core::View);
+impl UserData for LuaView {}
+#[derive(Clone)]
+struct Child(composition_core::FiberId);
+impl UserData for Child {}
+#[derive(Clone, Copy)]
+struct ExecutionBudget(Option<(u64, std::time::Duration)>);
 impl UserData for LuaContext {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("continue", |lua, this, function: Function| {
+            let endpoint =
+                value::function_endpoint(lua, &this.executor, this.owner.clone(), function)
+                    .map_err(mlua::Error::external)?;
+            value::to_lua(
+                lua,
+                Value::Variant {
+                    type_name: "composition.activation".into(),
+                    case: "continue".into(),
+                    value: Box::new(Value::Handle(endpoint)),
+                },
+                this,
+                0,
+            )
+        });
+        methods.add_method("view", |_, this, ()| Ok(LuaView(this.context.view())));
+        methods.add_method(
+            "isolate",
+            |_, this, (view, interface): (mlua::AnyUserData, String)| {
+                Ok(LuaView(
+                    this.context
+                        .isolate(
+                            &view.borrow::<LuaView>()?.0,
+                            &interface,
+                            composition_core::RealmId::new(),
+                        )
+                        .map_err(mlua::Error::external)?,
+                ))
+            },
+        );
+        methods.add_async_method(
+            "spawn",
+            |lua,
+             this,
+             (name, source, inject, provide, view): (
+                String,
+                String,
+                Vec<String>,
+                Vec<String>,
+                Option<mlua::AnyUserData>,
+            )| async move {
+                let view = view
+                    .map(|v| v.borrow::<LuaView>().map(|v| v.0.clone()))
+                    .transpose()?
+                    .unwrap_or_else(|| this.context.view());
+                let definition = Definition {
+                    name,
+                    source,
+                    backend: "lua".into(),
+                    inject,
+                    provide,
+                };
+                let budget = lua.app_data_ref::<ExecutionBudget>().and_then(|b| b.0);
+                let endpoint =
+                    load(&this.executor, &definition, budget).map_err(mlua::Error::external)?;
+                let loader = composition_compat::Loader::new(
+                    this.executor.clone(),
+                    this.context.interfaces(),
+                );
+                let component = loader
+                    .from_factory(definition, endpoint)
+                    .map_err(mlua::Error::external)?;
+                this.context
+                    .spawn(component, view)
+                    .await
+                    .map(Child)
+                    .map_err(mlua::Error::external)
+            },
+        );
+        methods.add_async_method("retire", |_, this, child: mlua::AnyUserData| async move {
+            let child = child.borrow::<Child>()?.0;
+            this.context
+                .retire_child(child)
+                .await
+                .map_err(mlua::Error::external)
+        });
         methods.add_method(
             "record",
             |lua, this, (type_name, fields): (String, mlua::Table)| {

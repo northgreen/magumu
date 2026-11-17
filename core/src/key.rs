@@ -1,5 +1,9 @@
 use std::{any::TypeId, marker::PhantomData};
 
+/// 保留原生类型身份的公开服务引用；仅可用于受管依赖与操作
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ServiceKey(pub(crate) ErasedKey);
+
 /// Typed, namespaced service key. Type identity is local to this executable.
 pub struct Key<S: Send + Sync + 'static> {
     name: &'static str,
@@ -7,6 +11,9 @@ pub struct Key<S: Send + Sync + 'static> {
     marker: PhantomData<fn() -> S>,
 }
 impl<S: Send + Sync + 'static> Key<S> {
+    pub fn service(self) -> ServiceKey {
+        ServiceKey(self.erased())
+    }
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,

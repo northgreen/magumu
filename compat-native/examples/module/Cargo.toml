@@ -1,0 +1,17 @@
+[package]
+name = "composition_native_demo"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+composition_compat = { path = "../../../compat" }
+composition_native = { path = "../.." }
+
+[profile.dev]
+debug = 0
+incremental = false
