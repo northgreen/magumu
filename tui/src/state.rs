@@ -14,6 +14,7 @@ pub struct Pane {
     pub scroll: u16,
     pub unread: usize,
     pub follow: bool,
+    pub(crate) completion: crate::commands::Completion,
 }
 impl Default for Pane {
     fn default() -> Self {
@@ -22,6 +23,7 @@ impl Default for Pane {
             scroll: 0,
             unread: 0,
             follow: true,
+            completion: Default::default(),
         }
     }
 }

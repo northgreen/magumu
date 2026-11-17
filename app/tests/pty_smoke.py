@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -41,6 +42,9 @@ def run(panic=False):
             env={**os.environ, "TERM": "xterm-256color", **({"NEXT_AGENTS_TEST_PANIC": "1"} if panic else {})},
         )
         output = bytearray()
+
+        def visible_output():
+            return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
 
         def pump(timeout=0.05):
             ready, _, _ = select.select([master], [], [], timeout)
@@ -86,6 +90,19 @@ def run(panic=False):
                 assert b"\x1b[?1049l" in output, "panic did not restore screen"
                 print("PTY PASS: panic restores terminal flags and alternate screen")
                 return
+            # 命令候选只填入，不执行；模型别名参数输入后才提交
+            output.clear()
+            send("/mo")
+            until(lambda: "斜杠命令".encode() in visible_output() and b"/model" in visible_output() and "模型别名".encode() in visible_output(), "slash command suggestions")
+            assert not snapshot().get("tasks"), "suggestions submitted a task"
+            send("\r")
+            for _ in range(3):
+                pump()
+            assert not snapshot().get("tasks"), "candidate acceptance executed a task"
+            output.clear()
+            send("demo\r")
+            until(lambda: b"Confirmed" in output, "completed model command")
+            assert not snapshot().get("tasks"), "model command became a task"
             send("/agent Auditor reviewer\r")
             until(lambda: len(snapshot().get("agents", {})) == 2, "second agent")
             for digit, marker in [("3", b"Inbox"), ("4", b"Components"), ("1", b"Agents")]:

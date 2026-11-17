@@ -1,4 +1,5 @@
 use crate::state::{Tab, Ui};
+mod completion;
 mod panels;
 use panels::{inbox, runtime, tasks};
 use ratatui::{
@@ -128,6 +129,7 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
         rows[2].y + 1 + (row - editor_scroll) as u16,
     ));
     frame.render_widget(Paragraph::new(styled_text(&format!("{}\nEnter send · Alt+Enter newline · Alt+1–4 views · PgUp/PgDn scroll · Ctrl+C cancel · Ctrl+D exit",ui.message))).style(Style::default().fg(MUTED)),rows[3]);
+    completion::render_completion(frame, ui, rows[2]);
     if ui.detail {
         let rect = Rect::new(
             area.width / 10,
@@ -137,7 +139,16 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
         );
         frame.render_widget(Clear, rect);
         let text = match ui.detail_kind {
-            9=>"COMMAND PALETTE\n/agent NAME ROLE [MODEL] [WORKSPACE]\n/task TITLE (create unassigned)\n/taskdep DEPENDENCY_ID TITLE\nPlain text: create and queue task for focused agent\n/assign TASK AGENT\n/pause TASK · /resume TASK · /cancel TASK\n/handoff TASK AGENT · /accept TASK · /rework TASK TEXT\n/answer REQUEST allow|deny|TEXT\n/send AGENT TEXT · /model MODEL\n/stop AGENT · /start AGENT\n/worktree DESTINATION (creates VCS workspace, no merge)\n/load LUA_DEFINITION.json · /unload TOOL\n/role ROLE.json · /compress\n@relative/path attaches a workspace file\nTab completes command/file prefix\nAlt+Enter newline · Alt+↑↓ switch agent\nAlt+1 Agents · Alt+2 Tasks · Alt+3 Inbox · Alt+4 Runtime\nF5 tool details · F6 diff · F7 compression · F8 prompts\nPgUp/PgDn scroll · Esc close · Ctrl+D shutdown".into(),
+            9 => crate::commands::COMMANDS
+                .iter()
+                .map(|command| {
+                    format!(
+                        "{} {} · {}",
+                        command.name, command.usage, command.description
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
             6 => ui
                 .snapshot
                 .tools

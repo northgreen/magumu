@@ -1,5 +1,6 @@
 //! Full-screen multi-agent scheduling client. Agent state remains authoritative.
 mod bindings;
+mod commands;
 mod editor;
 pub use bindings::Bindings;
 mod render;
@@ -123,6 +124,30 @@ async fn submit(
 pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option<Command>> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    if !ui.detail && !ctrl && !alt && !key.modifiers.contains(KeyModifiers::SHIFT) {
+        let pane = ui.pane();
+        let candidates = pane.completion.candidates(&pane.editor);
+        if !candidates.is_empty() {
+            match key.code {
+                KeyCode::Up | KeyCode::Down => {
+                    pane.completion.navigate(
+                        if key.code == KeyCode::Up { -1 } else { 1 },
+                        candidates.len(),
+                    );
+                    return Ok(None);
+                }
+                KeyCode::Tab | KeyCode::Enter => {
+                    pane.completion.accept(&mut pane.editor);
+                    return Ok(None);
+                }
+                KeyCode::Esc => {
+                    pane.completion.dismiss();
+                    return Ok(None);
+                }
+                _ => {}
+            }
+        }
+    }
     if ctrl && key.code == KeyCode::Char('d') {
         ui.quitting = true;
         return Ok(None);
@@ -282,29 +307,9 @@ pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option
                     }
                 }
             }
-            let commands = [
-                "/agent ",
-                "/assign ",
-                "/answer ",
-                "/accept ",
-                "/cancel ",
-                "/compress",
-                "/handoff ",
-                "/help",
-                "/model ",
-                "/pause ",
-                "/rework ",
-                "/resume ",
-                "/send ",
-                "/task ",
-                "/quit",
-            ];
-            if let Some(command) = commands
-                .into_iter()
-                .find(|c| c.starts_with(&text) && *c != text)
-            {
-                ui.pane().editor.text = command.into();
-                ui.pane().editor.cursor = command.len();
+            if ui.detail && ui.detail_kind == 9 {
+                let pane = ui.pane();
+                pane.completion.accept(&mut pane.editor);
             }
         }
         _ => {}
@@ -314,6 +319,68 @@ pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn press(ui: &mut Ui, code: KeyCode) -> Option<Command> {
+        key_action(
+            ui,
+            crossterm::event::KeyEvent::new(code, KeyModifiers::NONE),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn slash_candidates_select_without_executing_and_escape_restores_history() {
+        let mut ui = Ui::new(next_agent::Snapshot::default());
+        ui.pane().editor.insert("/task");
+        assert!(press(&mut ui, KeyCode::Down).is_none());
+        assert!(press(&mut ui, KeyCode::Enter).is_none());
+        assert_eq!(ui.pane().editor.text, "/taskdep ");
+        assert!(!ui.quitting);
+        ui.pane().editor.take();
+        ui.pane().editor.insert("/quit");
+        assert!(press(&mut ui, KeyCode::Tab).is_none());
+        assert!(!ui.quitting);
+        assert_eq!(ui.pane().editor.text, "/quit ");
+        press(&mut ui, KeyCode::Enter);
+        assert!(ui.quitting);
+
+        let mut ui = Ui::new(next_agent::Snapshot::default());
+        ui.pane().editor.insert("older draft");
+        ui.pane().editor.take();
+        ui.pane().editor.insert("/mo");
+        press(&mut ui, KeyCode::Esc);
+        let pane = ui.pane();
+        assert!(pane.completion.candidates(&pane.editor).is_empty());
+        assert_eq!(pane.editor.text, "/mo");
+        press(&mut ui, KeyCode::Up);
+        assert_eq!(ui.pane().editor.text, "older draft");
+    }
+    #[test]
+    fn slash_popup_renders_description_usage_and_selection_at_small_sizes() {
+        for (width, height) in [(30, 8), (48, 12), (80, 24), (120, 32)] {
+            let mut terminal =
+                Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            let mut ui = Ui::new(next_agent::Snapshot::default());
+            ui.pane().editor.insert("/mo");
+            terminal.draw(|frame| render(frame, &mut ui)).unwrap();
+            if width >= 48 && height >= 12 {
+                let text = terminal
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>();
+                // 缓冲区的宽字符续格可能为空格，比较时排除占位空白
+                let visible = text
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>();
+                assert!(visible.contains("斜杠命令"));
+                assert!(visible.contains("切换当前agent的模型"));
+                assert!(visible.contains("用法：/model模型别名"));
+                assert!(!text.contains("/taskdep"));
+            }
+        }
+    }
     #[test]
     fn view_shortcuts_use_alt_digits_and_leave_function_keys_unbound() {
         let mut ui = Ui::new(next_agent::Snapshot::default());

@@ -1,0 +1,128 @@
+use crate::editor::Editor;
+
+pub(crate) struct SlashCommand {
+    pub name: &'static str,
+    pub usage: &'static str,
+    pub description: &'static str,
+}
+macro_rules! commands {
+    ($(($name:literal, $usage:literal, $description:literal)),* $(,)?) => {
+        pub(crate) const COMMANDS: &[SlashCommand] = &[$(SlashCommand {name:$name,usage:$usage,description:$description}),*];
+    };
+}
+commands![
+    ("/agent", "名称 角色 [模型] [工作区]", "创建 agent"),
+    ("/task", "任务文本 | 验收条件", "创建未分配任务"),
+    ("/taskdep", "依赖任务ID 任务文本", "创建依赖任务"),
+    ("/assign", "任务ID agentID", "分配任务"),
+    ("/pause", "任务ID", "请求暂停任务"),
+    ("/resume", "任务ID", "恢复已暂停任务"),
+    ("/cancel", "任务ID", "取消任务及子任务"),
+    ("/handoff", "任务ID agentID", "交接任务执行权"),
+    ("/accept", "任务ID", "验收任务结果"),
+    ("/rework", "任务ID 返工要求", "退回任务返工"),
+    ("/answer", "请求ID allow|deny|回答文本", "回答授权或提问"),
+    ("/send", "agentID 消息文本", "向其他 agent 发消息"),
+    ("/model", "模型别名", "切换当前 agent 的模型"),
+    ("/stop", "agentID", "停用 agent 并取消其任务"),
+    ("/start", "agentID", "启用 agent"),
+    ("/worktree", "目标路径", "创建独立版本管理工作区"),
+    ("/role", "角色.json", "加载或更新角色配置"),
+    ("/load", "工具.json", "加载 Lua 工具定义"),
+    ("/unload", "工具名称", "卸载动态工具"),
+    ("/compress", "", "压缩当前 agent 的上下文"),
+    ("/rebuild", "", "停用摘要并从原始历史重建"),
+    ("/help", "", "显示命令帮助"),
+    ("/quit", "", "关闭运行时并退出"),
+];
+
+/// 候选只覆盖首个命令词；参数、多行内容和行中编辑不抢占输入
+#[derive(Default)]
+pub(crate) struct Completion {
+    query: String,
+    pub selected: usize,
+    dismissed: bool,
+}
+impl Completion {
+    pub fn candidates(&mut self, editor: &Editor) -> Vec<&'static SlashCommand> {
+        if self.query != editor.text {
+            self.query.clone_from(&editor.text);
+            self.selected = 0;
+            self.dismissed = false;
+        }
+        if self.dismissed
+            || editor.cursor != editor.text.len()
+            || !editor.text.starts_with('/')
+            || editor.text.chars().any(char::is_whitespace)
+        {
+            return vec![];
+        }
+        let candidates = COMMANDS
+            .iter()
+            .filter(|command| command.name.starts_with(&editor.text))
+            .collect::<Vec<_>>();
+        self.selected = self.selected.min(candidates.len().saturating_sub(1));
+        candidates
+    }
+    pub fn dismiss(&mut self) {
+        self.dismissed = true;
+    }
+    pub fn navigate(&mut self, delta: isize, len: usize) {
+        if len > 0 {
+            self.selected = (self.selected as isize + delta).rem_euclid(len as isize) as usize;
+        }
+    }
+    pub fn accept(&mut self, editor: &mut Editor) {
+        let candidates = self.candidates(editor);
+        if let Some(command) = candidates.get(self.selected) {
+            // 补全不执行；空格让后续 Enter 明确进入提交路径
+            editor.text = format!("{} ", command.name);
+            editor.cursor = editor.text.len();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filtering_and_dismissal_follow_the_current_query() {
+        let mut editor = Editor::default();
+        let mut completion = Completion::default();
+        editor.insert("/");
+        assert_eq!(completion.candidates(&editor).len(), COMMANDS.len());
+        editor.insert("mo");
+        assert_eq!(completion.candidates(&editor)[0].name, "/model");
+        completion.dismiss();
+        assert!(completion.candidates(&editor).is_empty());
+        editor.insert("d");
+        assert_eq!(completion.candidates(&editor)[0].name, "/model");
+        editor.insert(" main");
+        assert!(completion.candidates(&editor).is_empty());
+    }
+    #[test]
+    fn unknown_commands_multiline_and_midline_edits_do_not_complete() {
+        for text in ["普通文本", "/unknown", "/model main", "/model\n", " /model"] {
+            let mut editor = Editor::default();
+            editor.insert(text);
+            assert!(Completion::default().candidates(&editor).is_empty());
+        }
+        let mut editor = Editor::default();
+        editor.insert("/model");
+        editor.left();
+        assert!(Completion::default().candidates(&editor).is_empty());
+    }
+    #[test]
+    fn selection_wraps_and_accept_only_fills_the_command() {
+        let mut editor = Editor::default();
+        editor.insert("/task");
+        let mut completion = Completion::default();
+        let len = completion.candidates(&editor).len();
+        assert_eq!(len, 2);
+        completion.navigate(-1, len);
+        assert_eq!(completion.selected, 1);
+        completion.accept(&mut editor);
+        assert_eq!(editor.text, "/taskdep ");
+        assert!(completion.candidates(&editor).is_empty());
+    }
+}
