@@ -1,0 +1,283 @@
+//! agent 业务到通用窗口框架的适配；框架不依赖这些内容类型
+mod focus;
+mod input;
+mod windows;
+use crate::{
+    framework::*,
+    state::{Pane, Ui, View},
+};
+use next_agent::{Error, Id, Result};
+use ratatui::{text::Line, widgets::ListItem};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferKind {
+    Header,
+    Status,
+    Agents,
+    Conversation,
+    Editor,
+    Tasks,
+    Inbox,
+    Runtime,
+    Tools,
+    Diff,
+    Summary,
+    Prompt,
+    Palette,
+    Candidates,
+    Buffers,
+}
+impl BufferKind {
+    pub fn view(self) -> Option<View> {
+        match self {
+            Self::Conversation | Self::Agents => Some(View::Agents),
+            Self::Tasks => Some(View::Tasks),
+            Self::Inbox => Some(View::Inbox),
+            Self::Runtime => Some(View::Components),
+            _ => None,
+        }
+    }
+}
+pub struct AppBuffer {
+    pub kind: BufferKind,
+    pub agent: Option<Id>,
+    pub lines: Vec<Line<'static>>,
+    pub items: Vec<ListItem<'static>>,
+    pub pages: Vec<Vec<Line<'static>>>,
+    pub pane: Option<Pane>,
+    pub query: String,
+}
+impl AppBuffer {
+    fn view(kind: BufferKind, agent: Option<Id>) -> Self {
+        Self {
+            kind,
+            agent,
+            lines: vec![],
+            items: vec![],
+            pages: vec![],
+            pane: if kind == BufferKind::Editor {
+                Some(Pane::default())
+            } else {
+                None
+            },
+            query: String::new(),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Defaults {
+    pub tab: TabId,
+    pub main: WindowId,
+    pub input: WindowId,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct AgentBuffers {
+    pub conversation: BufferId,
+    pub editor: BufferId,
+    pub candidates: BufferId,
+}
+
+fn framework_error(error: FrameworkError) -> Error {
+    Error::InvalidTransition(format!("窗口操作失败：{error}"))
+}
+impl Ui {
+    pub fn bind_window(&mut self, window: WindowId, buffer: BufferId) -> Result<()> {
+        let old = self
+            .desktop
+            .window(window)
+            .ok_or_else(|| framework_error(FrameworkError::UnknownWindow))?
+            .clone();
+        if old.buffer == buffer {
+            return Ok(());
+        }
+        self.saved_views.insert((window, old.buffer), old.viewport);
+        self.desktop.bind(window, buffer).map_err(framework_error)?;
+        let view = self
+            .saved_views
+            .get(&(window, buffer))
+            .cloned()
+            .unwrap_or_else(|| Viewport {
+                cursor: self
+                    .desktop
+                    .buffer(buffer)
+                    .and_then(|b| b.content.pane.as_ref())
+                    .map(|p| p.editor.cursor)
+                    .unwrap_or(0),
+                ..Default::default()
+            });
+        *self.desktop.viewport_mut(window).unwrap() = view;
+        Ok(())
+    }
+    pub(crate) fn initialize_workspace(&mut self) {
+        let header = self
+            .desktop
+            .create_buffer("运行概览", AppBuffer::view(BufferKind::Header, None));
+        let status = self
+            .desktop
+            .create_buffer("状态栏", AppBuffer::view(BufferKind::Status, None));
+        self.shared_buffers.insert(BufferKind::Header as u8, header);
+        self.shared_buffers.insert(BufferKind::Status as u8, status);
+        for (kind, title) in [
+            (BufferKind::Agents, "AGENTS"),
+            (BufferKind::Tasks, "TASKS"),
+            (BufferKind::Inbox, "INBOX"),
+            (BufferKind::Runtime, "RUNTIME"),
+            (BufferKind::Buffers, "BUFFERS"),
+        ] {
+            let id = self
+                .desktop
+                .create_buffer(title, AppBuffer::view(kind, None));
+            self.shared_buffers.insert(kind as u8, id);
+        }
+        let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
+        for id in agents {
+            self.ensure_agent_buffers(id);
+        }
+        self.ensure_agent_buffers(0);
+        let agent = self.snapshot.agents.keys().next().copied().unwrap_or(0);
+        for (view, name) in [
+            (View::Agents, "Agents"),
+            (View::Tasks, "Tasks"),
+            (View::Inbox, "Inbox"),
+            (View::Components, "Components"),
+        ] {
+            let tab = self.desktop.create_tab(name);
+            let h = self.desktop.add_tiled(tab, header, false).unwrap();
+            let f = self.desktop.add_tiled(tab, status, false).unwrap();
+            let sidebar = self
+                .desktop
+                .add_tiled(tab, self.shared_buffers[&(BufferKind::Agents as u8)], true)
+                .unwrap();
+            let main_buffer = match view {
+                View::Agents => self.agent_buffers[&agent].conversation,
+                View::Tasks => self.shared_buffers[&(BufferKind::Tasks as u8)],
+                View::Inbox => self.shared_buffers[&(BufferKind::Inbox as u8)],
+                View::Components => self.shared_buffers[&(BufferKind::Runtime as u8)],
+            };
+            let main = self.desktop.add_tiled(tab, main_buffer, true).unwrap();
+            let input = self
+                .desktop
+                .add_tiled(tab, self.agent_buffers[&agent].editor, true)
+                .unwrap();
+            self.desktop.set_minimum(main, 8, 3).unwrap();
+            self.desktop.set_minimum(input, 8, 3).unwrap();
+            let middle = Tile::split(
+                Axis::Horizontal,
+                SplitSize::First(26),
+                Tile::Window(sidebar),
+                Tile::Window(main),
+            );
+            let body = Tile::split(
+                Axis::Vertical,
+                SplitSize::Second(5),
+                middle,
+                Tile::Window(input),
+            );
+            let root = Tile::split(
+                Axis::Vertical,
+                SplitSize::First(2),
+                Tile::Window(h),
+                Tile::split(Axis::Vertical, SplitSize::Second(2), body, Tile::Window(f)),
+            );
+            self.desktop.set_layout(tab, root).unwrap();
+            self.defaults.push(Defaults { tab, main, input });
+        }
+        self.select_view(View::Agents).unwrap();
+    }
+    pub(crate) fn ensure_agent_buffers(&mut self, agent: Id) {
+        if self.agent_buffers.contains_key(&agent) {
+            return;
+        }
+        let conversation = self.desktop.create_buffer(
+            format!("会话 {agent}"),
+            AppBuffer::view(BufferKind::Conversation, Some(agent)),
+        );
+        let editor = self.desktop.create_buffer(
+            format!("输入 {agent}"),
+            AppBuffer::view(BufferKind::Editor, Some(agent)),
+        );
+        let candidates = self.desktop.create_buffer(
+            format!("命令候选 {agent}"),
+            AppBuffer::view(BufferKind::Candidates, Some(agent)),
+        );
+        self.agent_buffers.insert(
+            agent,
+            AgentBuffers {
+                conversation,
+                editor,
+                candidates,
+            },
+        );
+    }
+    pub fn focused_kind(&self) -> Option<BufferKind> {
+        let w = self.desktop.window(self.desktop.focused()?)?;
+        Some(self.desktop.buffer(w.buffer)?.content.kind)
+    }
+    pub fn focused_agent(&self) -> Option<Id> {
+        self.desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+            .and_then(|w| self.desktop.buffer(w.buffer))
+            .and_then(|b| b.content.agent)
+            .or_else(|| {
+                self.defaults
+                    .iter()
+                    .find(|d| Some(d.tab) == self.desktop.active_tab())
+                    .and_then(|d| self.desktop.window(d.input))
+                    .and_then(|w| self.desktop.buffer(w.buffer))
+                    .and_then(|b| b.content.agent)
+            })
+            .or_else(|| {
+                self.snapshot
+                    .agents
+                    .keys()
+                    .nth(self.selected_agent)
+                    .copied()
+            })
+    }
+    pub fn pane(&mut self) -> &mut Pane {
+        let agent = self.focused_agent().unwrap_or(0);
+        self.ensure_agent_buffers(agent);
+        let id = self.agent_buffers[&agent].editor;
+        self.desktop
+            .buffer_mut(id)
+            .unwrap()
+            .content
+            .pane
+            .as_mut()
+            .unwrap()
+    }
+    pub fn unread(&self, agent: Id) -> usize {
+        self.agent_buffers
+            .get(&agent)
+            .and_then(|b| self.desktop.buffer(b.editor))
+            .and_then(|b| b.content.pane.as_ref())
+            .map(|p| p.unread)
+            .unwrap_or(0)
+    }
+    pub(crate) fn increment_unread(&mut self, agent: Id) {
+        self.ensure_agent_buffers(agent);
+        self.desktop
+            .buffer_mut(self.agent_buffers[&agent].editor)
+            .unwrap()
+            .content
+            .pane
+            .as_mut()
+            .unwrap()
+            .unread += 1;
+    }
+    pub fn viewport(&self) -> Viewport {
+        self.desktop
+            .focused()
+            .and_then(|w| self.desktop.window(w))
+            .map(|w| w.viewport.clone())
+            .unwrap_or_default()
+    }
+    pub fn scroll_focused(&mut self, delta: i32) {
+        if let Some(id) = self.desktop.focused() {
+            let view = self.desktop.viewport_mut(id).unwrap();
+            view.follow = false;
+            view.scroll = (i32::from(view.scroll) + delta).clamp(0, u16::MAX as i32) as u16;
+        }
+    }
+}

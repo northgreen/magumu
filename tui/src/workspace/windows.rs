@@ -1,0 +1,221 @@
+use super::*;
+impl Ui {
+    pub fn open_detail(&mut self, kind: BufferKind, modal: bool) -> Result<WindowId> {
+        let tab = self
+            .desktop
+            .active_tab()
+            .ok_or_else(|| Error::InvalidTransition("没有活动 Tab".into()))?;
+        let agent = if matches!(
+            kind,
+            BufferKind::Agents
+                | BufferKind::Tasks
+                | BufferKind::Inbox
+                | BufferKind::Runtime
+                | BufferKind::Buffers
+        ) {
+            None
+        } else {
+            self.focused_agent()
+        };
+        let existing = self
+            .desktop
+            .buffers()
+            .find(|b| b.content.kind == kind && b.content.agent == agent)
+            .map(|b| b.id);
+        let buffer = existing.unwrap_or_else(|| {
+            self.desktop
+                .create_buffer(format!("{kind:?}"), AppBuffer::view(kind, agent))
+        });
+        self.save_cursor();
+        let id = self
+            .desktop
+            .open_float(
+                tab,
+                buffer,
+                FloatPlacement {
+                    modal,
+                    ..Default::default()
+                },
+                true,
+            )
+            .map_err(framework_error)?;
+        self.focus_window(id)?;
+        tracing::info!(
+            event = "tui_float_opened",
+            window = id.0,
+            tab = tab.0,
+            buffer = buffer.0,
+            modal,
+            "打开浮动窗口"
+        );
+        Ok(id)
+    }
+    pub fn close_focused(&mut self) -> Result<()> {
+        let id = self
+            .desktop
+            .focused()
+            .ok_or_else(|| Error::InvalidTransition("没有焦点窗口".into()))?;
+        self.save_cursor();
+        let buffer = self.desktop.window(id).unwrap().buffer;
+        self.desktop.close_window(id).map_err(framework_error)?;
+        self.completion_views.retain(|(window, _), _| *window != id);
+        self.saved_views.retain(|(window, _), _| *window != id);
+        self.sync_focus();
+        tracing::info!(
+            event = "tui_window_closed",
+            window = id.0,
+            buffer = buffer.0,
+            "窗口已关闭，Buffer保留"
+        );
+        Ok(())
+    }
+    pub fn split_focused(&mut self, axis: Axis) -> Result<WindowId> {
+        self.save_cursor();
+        let id = self
+            .desktop
+            .focused()
+            .ok_or_else(|| Error::InvalidTransition("没有焦点窗口".into()))?;
+        let new = self
+            .desktop
+            .split(id, axis, SplitSize::Percent(50))
+            .map_err(framework_error)?;
+        let buffer = self.desktop.window(id).unwrap().buffer;
+        if let Some(completion) = self.completion_views.get(&(id, buffer)).cloned() {
+            self.completion_views.insert((new, buffer), completion);
+        }
+        self.focus_window(new)?;
+        tracing::info!(event="tui_window_split",source=id.0,window=new.0,buffer=self.desktop.window(new).unwrap().buffer.0,axis=?axis,"窗口分割完成");
+        Ok(new)
+    }
+    pub fn toggle_float(&mut self) -> Result<()> {
+        self.save_cursor();
+        let id = self
+            .desktop
+            .focused()
+            .ok_or_else(|| Error::InvalidTransition("没有焦点窗口".into()))?;
+        if matches!(
+            self.desktop.window(id).unwrap().mode,
+            WindowMode::Floating(_)
+        ) {
+            self.desktop.dock(id)
+        } else {
+            self.desktop.set_float(id, FloatPlacement::default())
+        }
+        .map_err(framework_error)?;
+        self.sync_focus();
+        let w = self.desktop.window(id).unwrap();
+        tracing::info!(
+            event = "tui_window_mode_changed",
+            window = id.0,
+            buffer = w.buffer.0,
+            floating = matches!(w.mode, WindowMode::Floating(_)),
+            "窗口布局形态已切换"
+        );
+        Ok(())
+    }
+    pub fn new_tab(&mut self) -> Result<()> {
+        if self.desktop.modal().is_some() {
+            return Err(framework_error(FrameworkError::ModalBlocked));
+        }
+        self.save_cursor();
+        let buffer = self
+            .desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+            .map(|w| w.buffer)
+            .unwrap_or_else(|| {
+                self.agent_buffers
+                    .get(&self.focused_agent().unwrap_or(0))
+                    .unwrap_or(&self.agent_buffers[&0])
+                    .conversation
+            });
+        let tab = self
+            .desktop
+            .create_tab(format!("Tab {}", self.desktop.tabs().count() + 1));
+        let id = self
+            .desktop
+            .add_tiled(tab, buffer, true)
+            .map_err(framework_error)?;
+        let header = self
+            .desktop
+            .add_tiled(tab, self.shared_buffers[&(BufferKind::Header as u8)], false)
+            .map_err(framework_error)?;
+        let footer = self
+            .desktop
+            .add_tiled(tab, self.shared_buffers[&(BufferKind::Status as u8)], false)
+            .map_err(framework_error)?;
+        self.desktop
+            .set_layout(
+                tab,
+                Tile::split(
+                    Axis::Vertical,
+                    SplitSize::First(2),
+                    Tile::Window(header),
+                    Tile::split(
+                        Axis::Vertical,
+                        SplitSize::Second(2),
+                        Tile::Window(id),
+                        Tile::Window(footer),
+                    ),
+                ),
+            )
+            .map_err(framework_error)?;
+        self.desktop.select_tab(tab).map_err(framework_error)?;
+        self.focus_window(id)?;
+        tracing::info!(
+            event = "tui_tab_created",
+            tab = tab.0,
+            window = id.0,
+            buffer = buffer.0,
+            "创建Tab"
+        );
+        Ok(())
+    }
+    pub fn cycle_tab(&mut self, delta: isize) -> Result<()> {
+        self.save_cursor();
+        self.desktop.cycle_tab(delta).map_err(framework_error)?;
+        self.sync_focus();
+        if let Some(tab) = self.desktop.active_tab() {
+            tracing::info!(event = "tui_tab_selected", tab = tab.0, "切换Tab");
+        }
+        Ok(())
+    }
+    pub(crate) fn layout_command(&mut self, name: &str, argument: Option<&str>) -> Result<bool> {
+        match name {
+            "/vsplit" => {
+                self.split_focused(Axis::Horizontal)?;
+            }
+            "/split" => {
+                self.split_focused(Axis::Vertical)?;
+            }
+            "/float" => self.toggle_float()?,
+            "/close" => self.close_focused()?,
+            "/tabnew" => self.new_tab()?,
+            "/tabnext" => self.cycle_tab(1)?,
+            "/tabprev" => self.cycle_tab(-1)?,
+            "/window" => {
+                let id = argument
+                    .and_then(|n| n.parse().ok())
+                    .ok_or_else(|| Error::InvalidArguments("/window 窗口ID".into()))?;
+                self.focus_window(WindowId(id))?;
+            }
+            "/buffer" => {
+                let id = argument
+                    .and_then(|n| n.parse().ok())
+                    .ok_or_else(|| Error::InvalidArguments("/buffer BufferID".into()))?;
+                let window = self
+                    .desktop
+                    .focused()
+                    .ok_or_else(|| Error::InvalidTransition("没有焦点窗口".into()))?;
+                self.bind_window(window, BufferId(id))?;
+                self.sync_focus();
+            }
+            "/buffers" => {
+                self.open_detail(BufferKind::Buffers, false)?;
+            }
+            _ => return Ok(false),
+        }
+        self.message = "窗口操作已完成 · Ctrl+W 后接 v/s/w/c/f/t/n/p/i".into();
+        Ok(true)
+    }
+}

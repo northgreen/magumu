@@ -2,13 +2,19 @@
 mod bindings;
 mod commands;
 mod editor;
+mod keys;
+pub use keys::key_action;
+pub mod framework;
 pub use bindings::Bindings;
 mod render;
 mod state;
+mod workspace;
+#[cfg(test)]
+use crossterm::event::{KeyCode, KeyModifiers};
 use crossterm::{
     event::{
-        DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEventKind,
-        KeyModifiers,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, EventStream, KeyEventKind, MouseButton, MouseEventKind,
     },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
@@ -18,8 +24,9 @@ use futures_util::StreamExt;
 use next_agent::{Client, Command, Error, Result};
 use ratatui::{Terminal, backend::CrosstermBackend};
 pub use render::render;
-pub use state::{Tab, Ui};
+pub use state::{Ui, View};
 use std::io::{IsTerminal, stdout};
+pub use workspace::{AppBuffer, BufferKind};
 
 struct Guard;
 impl Drop for Guard {
@@ -32,6 +39,7 @@ fn restore() {
     let _ = execute!(
         stdout(),
         DisableBracketedPaste,
+        DisableMouseCapture,
         LeaveAlternateScreen,
         crossterm::cursor::Show
     );
@@ -54,7 +62,12 @@ pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()>
     }));
     enable_raw_mode()?;
     let _guard = Guard;
-    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+    execute!(
+        stdout(),
+        EnterAlternateScreen,
+        EnableBracketedPaste,
+        EnableMouseCapture
+    )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     let mut events = client.subscribe();
     let mut ui = Ui::new(client.snapshot().await?);
@@ -78,7 +91,8 @@ pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()>
                     },Ok(None)=>{},Err(error)=>ui.message=error.to_string()}
                     dirty=true;
                 },
-                Some(Ok(Event::Paste(text)))=>{ui.pane().editor.insert(&text);dirty=true;},
+                Some(Ok(Event::Paste(text)))=>{ui.insert_text(&text);dirty=true;},
+                Some(Ok(Event::Mouse(event)))=>{match event.kind{MouseEventKind::Down(MouseButton::Left)=>{if let Err(error)=ui.click(event.column,event.row){ui.message=error.to_string();}},MouseEventKind::ScrollUp=>ui.scroll_at(event.column,event.row,-3),MouseEventKind::ScrollDown=>ui.scroll_at(event.column,event.row,3),_=>{}}dirty=true;},
                 Some(Ok(Event::Resize(..)))=>dirty=true,
                 Some(Err(error))=>return Err(Error::Io(error.to_string())),None=>break,_=>{},
             },
@@ -123,201 +137,7 @@ async fn submit(
     }
     Ok(id)
 }
-pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option<Command>> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    if !ui.detail && !ctrl && !alt && !key.modifiers.contains(KeyModifiers::SHIFT) {
-        let pane = ui.pane();
-        let candidates = pane.completion.candidates(&pane.editor);
-        if !candidates.is_empty() {
-            match key.code {
-                KeyCode::Up | KeyCode::Down => {
-                    pane.completion.navigate(
-                        if key.code == KeyCode::Up { -1 } else { 1 },
-                        candidates.len(),
-                    );
-                    return Ok(None);
-                }
-                KeyCode::Tab | KeyCode::Enter => {
-                    pane.completion.accept(&mut pane.editor);
-                    return Ok(None);
-                }
-                KeyCode::Esc => {
-                    pane.completion.dismiss();
-                    return Ok(None);
-                }
-                _ => {}
-            }
-        }
-    }
-    if ctrl && key.code == KeyCode::Char('d') {
-        ui.quitting = true;
-        return Ok(None);
-    }
-    if ctrl && key.code == KeyCode::Char('c') {
-        if !ui.pane().editor.text.is_empty() {
-            ui.pane().editor.take();
-            return Ok(None);
-        }
-        if let Some(agent) = ui.agent() {
-            return Ok(Some(Command::CancelCurrent { agent: agent.id }));
-        }
-        return Ok(None);
-    }
-    if key.code == KeyCode::Esc {
-        ui.detail = false;
-        return Ok(None);
-    }
-    // 主视图使用 Alt+数字，F1～F4 不绑定任何默认动作
-    if key.modifiers == KeyModifiers::ALT {
-        let tab = match key.code {
-            KeyCode::Char('1') => Some(Tab::Agents),
-            KeyCode::Char('2') => Some(Tab::Tasks),
-            KeyCode::Char('3') => Some(Tab::Inbox),
-            KeyCode::Char('4') => Some(Tab::Components),
-            _ => None,
-        };
-        if let Some(tab) = tab {
-            ui.tab = tab;
-            return Ok(None);
-        }
-    }
-    if let KeyCode::F(index) = key.code {
-        if (5..=9).contains(&index) {
-            ui.detail = true;
-            ui.detail_kind = index;
-            ui.detail_scroll = 0;
-        }
-        return Ok(None);
-    }
-    if alt && matches!(key.code, KeyCode::Up | KeyCode::Down) {
-        ui.navigate(if key.code == KeyCode::Up { -1 } else { 1 });
-        return Ok(None);
-    }
-    if ui.pane().editor.text.is_empty() {
-        if matches!(ui.tab, Tab::Tasks | Tab::Inbox)
-            && matches!(key.code, KeyCode::Up | KeyCode::Down)
-        {
-            ui.navigate(if key.code == KeyCode::Up { -1 } else { 1 });
-            return Ok(None);
-        }
-        if ui.tab == Tab::Inbox
-            && let KeyCode::Char(c @ ('y' | 'n')) = key.code
-            && let Some(i) = ui.interaction()
-            && matches!(i.kind, next_agent::InteractionKind::Approval { .. })
-        {
-            return Ok(Some(Command::Answer {
-                interaction: i.id,
-                answer: if c == 'y' { "allow" } else { "deny" }.into(),
-            }));
-        }
-        if ui.tab == Tab::Tasks
-            && let Some(t) = ui.task()
-        {
-            let (id, revision) = (t.id, t.revision);
-            match key.code {
-                KeyCode::Char('a') => return Ok(Some(Command::Accept { task: id, revision })),
-                KeyCode::Char('p') => return Ok(Some(Command::Pause { task: id, revision })),
-                KeyCode::Char('r') => return Ok(Some(Command::Resume { task: id, revision })),
-                KeyCode::Char('x') => {
-                    return Ok(Some(Command::Cancel {
-                        task: id,
-                        revision,
-                        cascade: true,
-                    }));
-                }
-                _ => {}
-            }
-        }
-    }
-    match key.code {
-        KeyCode::Enter if alt => ui.pane().editor.insert("\n"),
-        KeyCode::Enter => {
-            let text = ui.pane().editor.take();
-            return ui.command(text);
-        }
-        KeyCode::Char(c) if !ctrl => ui.pane().editor.insert(&c.to_string()),
-        KeyCode::Backspace => ui.pane().editor.backspace(),
-        KeyCode::Delete => ui.pane().editor.delete(),
-        KeyCode::Left => ui.pane().editor.left(),
-        KeyCode::Right => ui.pane().editor.right(),
-        KeyCode::Home => ui.pane().editor.home(),
-        KeyCode::End => ui.pane().editor.end(),
-        KeyCode::Up => {
-            if ui.pane().editor.text.contains('\n') && !alt {
-                ui.pane().editor.vertical(false);
-            } else {
-                ui.pane().editor.previous();
-            }
-        }
-        KeyCode::Down => {
-            if ui.pane().editor.text.contains('\n') && !alt {
-                ui.pane().editor.vertical(true);
-            } else {
-                ui.pane().editor.next_history();
-            }
-        }
-        KeyCode::PageUp => {
-            if ui.detail {
-                ui.detail_scroll = ui.detail_scroll.saturating_sub(10);
-                return Ok(None);
-            }
-            let pane = ui.pane();
-            pane.follow = false;
-            pane.scroll = pane.scroll.saturating_sub(10);
-        }
-        KeyCode::PageDown => {
-            if ui.detail {
-                ui.detail_scroll = ui.detail_scroll.saturating_add(10);
-                return Ok(None);
-            }
-            let pane = ui.pane();
-            pane.follow = false;
-            pane.scroll = pane.scroll.saturating_add(10);
-        }
-        KeyCode::Tab => {
-            let text = ui.pane().editor.text.clone();
-            if let Some(prefix) = text
-                .split_whitespace()
-                .last()
-                .and_then(|w| w.strip_prefix('@'))
-                && let Some(agent) = ui.agent()
-            {
-                let relative = std::path::Path::new(prefix);
-                let parent = relative
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(std::path::Path::new("."));
-                if let Ok(path) =
-                    next_agent::resolve(&agent.workspace, &parent.to_string_lossy(), false)
-                {
-                    let name = relative.file_name().unwrap_or_default().to_string_lossy();
-                    if let Ok(entries) = std::fs::read_dir(path) {
-                        let mut names = entries
-                            .filter_map(|e| e.ok())
-                            .filter(|e| e.file_name().to_string_lossy().starts_with(name.as_ref()))
-                            .map(|e| e.file_name().to_string_lossy().into_owned())
-                            .collect::<Vec<_>>();
-                        names.sort();
-                        if let Some(found) = names.first() {
-                            let replacement = parent.join(found).to_string_lossy().into_owned();
-                            let cut = text.len() - prefix.len();
-                            ui.pane().editor.text = format!("{}{}", &text[..cut], replacement);
-                            ui.pane().editor.cursor = ui.pane().editor.text.len();
-                            return Ok(None);
-                        }
-                    }
-                }
-            }
-            if ui.detail && ui.detail_kind == 9 {
-                let pane = ui.pane();
-                pane.completion.accept(&mut pane.editor);
-            }
-        }
-        _ => {}
-    }
-    Ok(None)
-}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,7 +199,7 @@ mod tests {
                 .filter(|c| !c.is_whitespace())
                 .collect::<String>();
             assert!(visible.contains("本轮执行已完成"));
-            assert!(ui.pane().scroll > 0);
+            assert!(ui.desktop.windows().any(|w| w.viewport.scroll > 0));
         }
     }
     #[test]
@@ -505,10 +325,10 @@ mod tests {
         let mut ui = Ui::new(next_agent::Snapshot::default());
         ui.pane().editor.insert("未发送草稿");
         for (digit, tab) in [
-            ('1', Tab::Agents),
-            ('2', Tab::Tasks),
-            ('3', Tab::Inbox),
-            ('4', Tab::Components),
+            ('1', View::Agents),
+            ('2', View::Tasks),
+            ('3', View::Inbox),
+            ('4', View::Components),
         ] {
             assert!(
                 key_action(
@@ -518,8 +338,10 @@ mod tests {
                 .unwrap()
                 .is_none()
             );
-            assert_eq!(ui.tab, tab);
+            assert_eq!(ui.view, tab);
+            ui.select_view(View::Agents).unwrap();
             assert_eq!(ui.pane().editor.text, "未发送草稿");
+            ui.select_view(tab).unwrap();
             for index in 1..=4 {
                 assert!(
                     key_action(
@@ -529,11 +351,17 @@ mod tests {
                     .unwrap()
                     .is_none()
                 );
-                assert_eq!(ui.tab, tab);
-                assert!(!ui.detail);
+                assert_eq!(ui.view, tab);
+                assert!(
+                    ui.desktop
+                        .focused()
+                        .and_then(|id| ui.desktop.window(id))
+                        .is_some_and(|w| matches!(w.mode, framework::WindowMode::Tiled))
+                );
                 assert_eq!(ui.pane().editor.text, "未发送草稿");
             }
         }
+        ui.select_view(View::Agents).unwrap();
         ui.pane().editor.take();
         key_action(
             &mut ui,

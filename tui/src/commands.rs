@@ -11,6 +11,16 @@ macro_rules! commands {
     };
 }
 commands![
+    ("/vsplit", "", "左右分割当前窗口，共享 Buffer"),
+    ("/split", "", "上下分割当前窗口，共享 Buffer"),
+    ("/float", "", "当前窗口切换平铺或浮动"),
+    ("/close", "", "关闭当前窗口，保留 Buffer"),
+    ("/tabnew", "", "新建 Tab 展示当前 Buffer"),
+    ("/tabnext", "", "切换到下一个 Tab"),
+    ("/tabprev", "", "切换到上一个 Tab"),
+    ("/buffers", "", "查看 Buffer 和 Window 身份"),
+    ("/buffer", "BufferID", "切换当前窗口展示的 Buffer"),
+    ("/window", "WindowID", "切换窗口焦点"),
     ("/agent", "名称 角色 [模型] [工作区]", "创建 agent"),
     ("/task", "任务文本 | 验收条件", "创建未分配任务"),
     ("/taskdep", "依赖任务ID 任务文本", "创建依赖任务"),
@@ -37,7 +47,7 @@ commands![
 ];
 
 /// 候选只覆盖首个命令词；参数、多行内容和行中编辑不抢占输入
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Completion {
     query: String,
     pub selected: usize,

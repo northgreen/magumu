@@ -1,0 +1,214 @@
+use super::*;
+
+impl Ui {
+    pub(crate) fn edit_before(&self) -> Option<(WindowId, BufferId, String)> {
+        let id = self.desktop.focused()?;
+        let w = self.desktop.window(id)?;
+        let pane = self.desktop.buffer(w.buffer)?.content.pane.as_ref()?;
+        Some((id, w.buffer, pane.editor.text.clone()))
+    }
+    pub(crate) fn edit_after(&mut self, before: Option<(WindowId, BufferId, String)>) {
+        let Some((window, buffer, before)) = before else {
+            return;
+        };
+        let Some(pane) = self
+            .desktop
+            .buffer(buffer)
+            .and_then(|b| b.content.pane.as_ref())
+        else {
+            return;
+        };
+        let after = pane.editor.text.clone();
+        let cursor = pane.editor.cursor;
+        if before != after {
+            let mut prefix = before
+                .bytes()
+                .zip(after.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            while !before.is_char_boundary(prefix) || !after.is_char_boundary(prefix) {
+                prefix -= 1;
+            }
+            let mut suffix = before[prefix..]
+                .bytes()
+                .rev()
+                .zip(after[prefix..].bytes().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            while !before.is_char_boundary(before.len() - suffix)
+                || !after.is_char_boundary(after.len() - suffix)
+            {
+                suffix -= 1;
+            }
+            let old_end = before.len() - suffix;
+            let new_end = after.len() - suffix;
+            let rebase = |position: usize| {
+                let result = if position >= old_end {
+                    new_end + position.saturating_sub(old_end)
+                } else if position > prefix {
+                    new_end
+                } else {
+                    position
+                };
+                result.min(after.len())
+            };
+            let ids = self
+                .desktop
+                .windows()
+                .filter(|w| w.buffer == buffer)
+                .map(|w| w.id)
+                .collect::<Vec<_>>();
+            let focused = self.desktop.focused();
+            for id in ids {
+                let view = self.desktop.viewport_mut(id).unwrap();
+                if Some(id) == focused {
+                    view.follow = true;
+                }
+                view.cursor = if id == window && focused == Some(window) {
+                    cursor
+                } else {
+                    rebase(view.cursor)
+                };
+            }
+            for ((_, id), view) in &mut self.saved_views {
+                if *id == buffer {
+                    view.cursor = rebase(view.cursor);
+                }
+            }
+            let _ = self.desktop.update_buffer(buffer, |_| {});
+        }
+        self.save_cursor();
+    }
+    pub fn insert_text(&mut self, text: &str) {
+        if self.focused_kind() != Some(BufferKind::Editor) {
+            return;
+        }
+        let before = self.edit_before();
+        self.pane().editor.insert(text);
+        self.edit_after(before);
+    }
+    pub fn click(&mut self, x: u16, y: u16) -> Result<()> {
+        let Some(id) = self.desktop.hit_test(self.last_area, x, y) else {
+            return Ok(());
+        };
+        let window = self.desktop.window(id).unwrap().clone();
+        let kind = self.desktop.buffer(window.buffer).unwrap().content.kind;
+        if kind == BufferKind::Candidates {
+            let placement = self
+                .desktop
+                .arrange(self.last_area)
+                .into_iter()
+                .find(|p| p.window == id)
+                .unwrap();
+            let WindowMode::Floating(float) = window.mode else {
+                return Ok(());
+            };
+            let Anchor::Window(parent) = float.anchor else {
+                return Ok(());
+            };
+            if y <= placement.area.y || y >= placement.area.bottom().saturating_sub(2) {
+                return Ok(());
+            }
+            self.focus_window(parent)?;
+            let before = self.edit_before();
+            let pane = self.pane();
+            let count = pane.completion.candidates(&pane.editor).len();
+            let rows = placement.area.height.saturating_sub(3).max(1) as usize;
+            let offset = pane.completion.selected.saturating_sub(rows - 1);
+            let index = offset + (y - placement.area.y - 1) as usize;
+            if index < count {
+                pane.completion.selected = index;
+                pane.completion.accept(&mut pane.editor);
+            }
+            self.edit_after(before);
+            return Ok(());
+        }
+        if window.focusable {
+            self.focus_window(id)?;
+        }
+        Ok(())
+    }
+    pub fn scroll_at(&mut self, x: u16, y: u16, delta: i32) {
+        if let Some(id) = self.desktop.hit_test(self.last_area, x, y) {
+            let window = self.desktop.window(id).unwrap();
+            let buffer = &self.desktop.buffer(window.buffer).unwrap().content;
+            let count = match buffer.kind {
+                BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette => {
+                    Some(buffer.items.len())
+                }
+                BufferKind::Inbox => Some(buffer.pages.len()),
+                _ => None,
+            };
+            let view = self.desktop.viewport_mut(id).unwrap();
+            if let Some(count) = count {
+                view.selection = (view.selection as i64 + i64::from(delta))
+                    .clamp(0, count.saturating_sub(1) as i64)
+                    as usize;
+            } else {
+                view.follow = false;
+                view.scroll = (i32::from(view.scroll) + delta).clamp(0, u16::MAX as i32) as u16;
+            }
+            if self.desktop.focused() == Some(id) {
+                self.sync_focus();
+            }
+        }
+    }
+    pub(crate) fn sync_candidates(&mut self) {
+        let editor = self
+            .desktop
+            .focused()
+            .filter(|_| self.focused_kind() == Some(BufferKind::Editor));
+        let visible = editor.is_some() && {
+            let pane = self.pane();
+            !pane.completion.candidates(&pane.editor).is_empty()
+        };
+        if !visible {
+            if let Some(id) = self.candidate_window.take() {
+                let _ = self.desktop.close_window(id);
+            }
+            return;
+        }
+        let editor = editor.unwrap();
+        let tab = self.desktop.window(editor).unwrap().tab;
+        let agent = self.focused_agent().unwrap_or(0);
+        let buffer = self.agent_buffers[&agent].candidates;
+        let count = {
+            let pane = self.pane();
+            pane.completion.candidates(&pane.editor).len()
+        };
+        let requested = (count as u16 + 3).min(9);
+        let input_area = self
+            .desktop
+            .arrange(self.last_area)
+            .into_iter()
+            .find(|p| p.window == editor)
+            .map(|p| p.area)
+            .unwrap_or_default();
+        let above = input_area.y.saturating_sub(self.last_area.y);
+        let below = self.last_area.bottom().saturating_sub(input_area.bottom());
+        let (align, height) = if above >= 4 {
+            (Align::AboveLeft, requested.min(above))
+        } else if below >= 4 {
+            (Align::BelowLeft, requested.min(below))
+        } else {
+            (Align::BelowLeft, requested)
+        };
+        let placement = FloatPlacement {
+            anchor: Anchor::Window(editor),
+            align,
+            width: Dimension::Percent(100),
+            height: Dimension::Cells(height),
+            layer: 200,
+            ..Default::default()
+        };
+        if let Some(id) = self.candidate_window {
+            if self.desktop.window(id).is_some_and(|w| w.tab == tab) {
+                let _ = self.desktop.bind(id, buffer);
+                let _ = self.desktop.set_float(id, placement);
+                return;
+            }
+            let _ = self.desktop.close_window(id);
+        }
+        self.candidate_window = self.desktop.open_float(tab, buffer, placement, false).ok();
+    }
+}

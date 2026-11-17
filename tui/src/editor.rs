@@ -115,23 +115,45 @@ impl Editor {
         }
     }
     pub fn position(&self, width: usize) -> (usize, usize) {
-        let mut row = 0;
-        let mut col = 0;
-        for g in self.text[..self.cursor].graphemes(true) {
-            if g == "\n" {
-                row += 1;
-                col = 0;
-            } else {
-                let w = g.width();
-                if col + w > width {
-                    row += 1;
-                    col = 0;
-                }
-                col += w;
-            }
-        }
-        (col, row)
+        let (lines, col) = wrap(&self.text[..self.cursor], width);
+        (col, lines.len() - 1)
     }
+    pub fn wrapped_lines(&self, width: usize) -> Vec<String> {
+        wrap(&self.text, width).0
+    }
+}
+fn wrap(text: &str, width: usize) -> (Vec<String>, usize) {
+    let width = width.max(1);
+    let mut lines = vec![String::new()];
+    let mut col = 0;
+    for grapheme in text.graphemes(true) {
+        if grapheme == "\n" {
+            lines.push(String::new());
+            col = 0;
+            continue;
+        }
+        let visible = if grapheme == "\t" {
+            "    "
+        } else if grapheme.chars().any(char::is_control) || grapheme.width() > width {
+            "�"
+        } else {
+            grapheme
+        };
+        for part in visible.graphemes(true) {
+            let w = part.width();
+            if col + w > width {
+                lines.push(String::new());
+                col = 0;
+            }
+            lines.last_mut().unwrap().push_str(part);
+            col += w;
+        }
+    }
+    if col == width {
+        lines.push(String::new());
+        col = 0;
+    }
+    (lines, col)
 }
 #[cfg(test)]
 mod tests {

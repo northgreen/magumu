@@ -31,6 +31,8 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4。在输入框直接输入任务即可交给当前 agent；使用 `/agent 审查员 reviewer` 添加只读审查 agent。Ctrl+D 关闭运行时并恢复终端
 
+界面采用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，独立滚动和光标；窗口支持横纵分割、平铺与浮动转换，Tab 可自由组合内容。按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、n/p 切换 Tab、i 回到输入。关闭视图不删除 Buffer，具体操作见 [TUI 指南](tui/README.md#窗口与-tab)
+
 指南：[agent 运行时](agent/README.md) · [TUI](tui/README.md) · [组合内核](core/README.md) · [语言兼容层](compat/README.md) · [LuaJIT](compat-lua/README.md)
 
 ## 组件组合示例

@@ -3,65 +3,73 @@ use next_agent::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
+pub enum View {
     Agents,
     Tasks,
     Inbox,
     Components,
 }
+#[derive(Default)]
 pub struct Pane {
+    // 编辑器是当前焦点窗口的操作缓存；持久视口/光标位于 Window.viewport
     pub editor: Editor,
-    pub scroll: u16,
     pub unread: usize,
-    pub follow: bool,
     pub(crate) completion: crate::commands::Completion,
-}
-impl Default for Pane {
-    fn default() -> Self {
-        Self {
-            editor: Editor::default(),
-            scroll: 0,
-            unread: 0,
-            follow: true,
-            completion: Default::default(),
-        }
-    }
 }
 pub struct Ui {
     pub snapshot: Snapshot,
     pub selected_agent: usize,
     pub selected_task: usize,
     pub selected_interaction: usize,
-    pub tab: Tab,
-    pub panes: BTreeMap<Id, Pane>,
+    pub view: View,
+    pub desktop: crate::framework::Desktop<crate::workspace::AppBuffer>,
+    pub(crate) agent_buffers: BTreeMap<Id, crate::workspace::AgentBuffers>,
+    pub(crate) shared_buffers: BTreeMap<u8, crate::framework::BufferId>,
+    pub(crate) defaults: Vec<crate::workspace::Defaults>,
+    pub(crate) candidate_window: Option<crate::framework::WindowId>,
+    pub(crate) window_prefix: bool,
+    pub(crate) last_area: ratatui::layout::Rect,
+    pub(crate) saved_views: BTreeMap<
+        (crate::framework::WindowId, crate::framework::BufferId),
+        crate::framework::Viewport,
+    >,
+    pub(crate) completion_views: BTreeMap<
+        (crate::framework::WindowId, crate::framework::BufferId),
+        crate::commands::Completion,
+    >,
     pub message: String,
-    pub detail: bool,
-    pub detail_kind: u8,
-    pub detail_scroll: u16,
     pub quitting: bool,
     pub auto_assign: bool,
 }
 impl Ui {
     pub fn new(snapshot: Snapshot) -> Self {
-        Self {
+        let mut ui = Self {
             snapshot,
             selected_agent: 0,
             selected_task: 0,
             selected_interaction: 0,
-            tab: Tab::Agents,
-            panes: BTreeMap::new(),
+            view: View::Agents,
+            desktop: Default::default(),
+            agent_buffers: BTreeMap::new(),
+            shared_buffers: BTreeMap::new(),
+            defaults: vec![],
+            candidate_window: None,
+            window_prefix: false,
+            last_area: Default::default(),
+            saved_views: BTreeMap::new(),
+            completion_views: BTreeMap::new(),
             message:
                 "/help for commands · Alt+1 Agents · Alt+2 Tasks · Alt+3 Inbox · Alt+4 Runtime"
                     .into(),
-            detail: false,
-            detail_kind: 5,
-            detail_scroll: 0,
             quitting: false,
             auto_assign: false,
-        }
+        };
+        ui.initialize_workspace();
+        ui
     }
     pub fn agent(&self) -> Option<&Agent> {
-        self.snapshot.agents.values().nth(self.selected_agent)
+        self.focused_agent()
+            .and_then(|id| self.snapshot.agents.get(&id))
     }
     pub fn task(&self) -> Option<&Task> {
         self.snapshot.tasks.values().nth(self.selected_task)
@@ -72,10 +80,6 @@ impl Ui {
             .values()
             .filter(|i| !i.expired && i.answer.is_none())
             .nth(self.selected_interaction)
-    }
-    pub fn pane(&mut self) -> &mut Pane {
-        let id = self.agent().map(|a| a.id).unwrap_or(0);
-        self.panes.entry(id).or_default()
     }
     pub fn update(&mut self, snapshot: Snapshot) {
         let focused = self.agent().map(|a| a.id);
@@ -97,29 +101,68 @@ impl Ui {
                         .unwrap_or_else(|| "未知错误".into())
                 );
             }
-            if self
-                .snapshot
-                .runs
-                .get(id)
-                .is_none_or(|old| old.text != run.text)
-                && Some(run.agent) != focused
-            {
-                self.panes.entry(run.agent).or_default().unread += 1;
-            }
         }
+        let unread = snapshot
+            .runs
+            .iter()
+            .filter(|(id, run)| {
+                self.snapshot
+                    .runs
+                    .get(id)
+                    .is_none_or(|old| old.text != run.text)
+                    && Some(run.agent) != focused
+            })
+            .map(|(_, run)| run.agent)
+            .collect::<Vec<_>>();
         self.snapshot = snapshot;
+        let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
+        for agent in agents {
+            self.ensure_agent_buffers(agent);
+        }
+        for agent in unread {
+            self.increment_unread(agent);
+        }
+        if self.focused_agent() == Some(0) && !self.snapshot.agents.is_empty() {
+            self.navigate_agent(0);
+        }
         self.selected_agent = self
             .selected_agent
             .min(self.snapshot.agents.len().saturating_sub(1));
         self.selected_task = self
             .selected_task
             .min(self.snapshot.tasks.len().saturating_sub(1));
+        let pending = self
+            .snapshot
+            .interactions
+            .values()
+            .filter(|i| !i.expired && i.answer.is_none())
+            .count();
+        self.selected_interaction = self.selected_interaction.min(pending.saturating_sub(1));
+        let selections = self
+            .desktop
+            .windows()
+            .filter_map(
+                |w| match self.desktop.buffer(w.buffer).unwrap().content.kind {
+                    crate::workspace::BufferKind::Tasks => Some((w.id, self.snapshot.tasks.len())),
+                    crate::workspace::BufferKind::Inbox => Some((w.id, pending)),
+                    _ => None,
+                },
+            )
+            .collect::<Vec<_>>();
+        for (id, len) in selections {
+            let view = self.desktop.viewport_mut(id).unwrap();
+            view.selection = view.selection.min(len.saturating_sub(1));
+        }
     }
     pub fn navigate(&mut self, delta: isize) {
-        let (index, len) = match self.tab {
-            Tab::Agents | Tab::Components => (&mut self.selected_agent, self.snapshot.agents.len()),
-            Tab::Tasks => (&mut self.selected_task, self.snapshot.tasks.len()),
-            Tab::Inbox => (
+        if self.view == View::Agents || self.view == View::Components {
+            self.navigate_agent(delta);
+            return;
+        }
+        let (index, len) = match self.view {
+            View::Agents | View::Components => unreachable!(),
+            View::Tasks => (&mut self.selected_task, self.snapshot.tasks.len()),
+            View::Inbox => (
                 &mut self.selected_interaction,
                 self.snapshot
                     .interactions
@@ -129,8 +172,11 @@ impl Ui {
             ),
         };
         *index = (*index as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
-        if self.tab == Tab::Agents {
-            self.pane().unread = 0;
+        let selection = *index;
+        if let Some(id) = self.desktop.focused()
+            && let Ok(view) = self.desktop.viewport_mut(id)
+        {
+            view.selection = selection;
         }
     }
     pub fn command(&mut self, text: String) -> Result<Option<Command>> {
@@ -139,6 +185,9 @@ impl Ui {
         }
         let mut words = text.split_whitespace();
         let name = words.next().unwrap_or("");
+        if self.layout_command(name, words.clone().next())? {
+            return Ok(None);
+        }
         self.auto_assign = !name.starts_with('/');
         let parse = |v: Option<&str>| {
             v.and_then(|v| v.parse::<u64>().ok())

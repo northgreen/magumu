@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""真实 PTY 验证窗口分割、共享编辑、浮动、Tab、模态与焦点恢复"""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="next-agents-windows-") as directory:
+        root = Path(directory)
+        journal = root / "history.jsonl"
+        logs = root / "logs"
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+
+        def setup():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        process = subprocess.Popen(
+            [
+                str(ROOT / "target/debug/next-agents"),
+                "--workspace",
+                directory,
+                "--journal",
+                str(journal),
+                "--log-dir",
+                str(logs),
+            ],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            preexec_fn=setup,
+            env={**os.environ, "TERM": "xterm-256color"},
+        )
+        output = bytearray()
+
+        def events(name):
+            path = logs / "diagnostic.jsonl"
+            if not path.exists():
+                return []
+            result = []
+            for line in path.read_bytes().splitlines():
+                try:
+                    fields = json.loads(line).get("fields", {})
+                    if fields.get("event") == name:
+                        result.append(fields)
+                except json.JSONDecodeError:
+                    pass
+            return result
+
+        def visible():
+            return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
+
+        def until(check, label):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.03)
+                if ready:
+                    output.extend(os.read(master, 65536))
+                if check():
+                    return
+                assert process.poll() is None, (label, output[-2000:])
+            raise AssertionError((label, output[-4000:]))
+
+        def send(text):
+            os.write(master, text.encode())
+
+        def window_key(key):
+            send("\x17" + key)
+
+        try:
+            until(lambda: b"NEXT / AGENTS" in output, "initial frame")
+            window_key("v")
+            until(lambda: bool(events("tui_window_split")), "vertical split")
+            split = events("tui_window_split")[-1]
+            assert split["window"] != split["source"]
+            output.clear()
+            send("shared draft")
+            until(
+                lambda: visible().count(b"shared") >= 2,
+                "shared text rendered in two windows",
+            )
+            window_key("f")
+            until(
+                lambda: any(e["floating"] for e in events("tui_window_mode_changed")),
+                "float",
+            )
+            floating = events("tui_window_mode_changed")[-1]
+            assert (
+                floating["window"] == split["window"]
+                and floating["buffer"] == split["buffer"]
+            )
+            # SGR 鼠标：先点未覆盖的平铺输入，再点最上层浮窗
+            os.write(master,b"\x1b[<0;3;26M\x1b[<0;3;26m")
+            until(lambda: events("tui_focus_changed")[-1]["window"]==split["source"],"mouse focuses tiled window")
+            os.write(master,b"\x1b[<0;60;15M\x1b[<0;60;15m")
+            until(lambda: events("tui_focus_changed")[-1]["window"]==floating["window"],"mouse focuses top floating window")
+            send("\x1b")
+            until(
+                lambda: any(
+                    e["window"] == floating["window"]
+                    for e in events("tui_window_closed")
+                ),
+                "close floating view",
+            )
+            window_key("i")
+            output.clear()
+            window_key("t")
+            until(lambda: bool(events("tui_tab_created")), "new tab")
+            tab = events("tui_tab_created")[-1]
+            assert tab["buffer"] == split["buffer"], (
+                "new tab did not share source buffer"
+            )
+            until(lambda: b"shared" in visible(), "draft survives closing another view")
+            window_key("p")
+            until(
+                lambda: events("tui_tab_selected")[-1]["tab"] != tab["tab"],
+                "previous tab",
+            )
+            window_key("n")
+            until(
+                lambda: events("tui_tab_selected")[-1]["tab"] == tab["tab"],
+                "return to new tab",
+            )
+            window_key("m")
+            until(
+                lambda: any(e["modal"] for e in events("tui_float_opened")),
+                "modal inbox",
+            )
+            output.clear()
+            send("\x1b1")
+            until(lambda: any(e.get("modal_active") for e in events("tui_action_rejected")),"modal rejects background tab switch")
+            assert events("tui_tab_selected")[-1]["tab"]==tab["tab"]
+            send("\x1b")
+            until(
+                lambda: any(
+                    e["window"] == events("tui_float_opened")[-1]["window"]
+                    for e in events("tui_window_closed")
+                ),
+                "modal close",
+            )
+            for rows, cols in [(12, 48), (35, 120)]:
+                fcntl.ioctl(
+                    slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
+                )
+                os.kill(process.pid, signal.SIGWINCH)
+                for _ in range(5):
+                    ready, _, _ = select.select([master], [], [], 0.03)
+                    if ready:
+                        output.extend(os.read(master, 65536))
+            send("\x04")
+            process.wait(timeout=8)
+            assert process.returncode == 0
+            assert termios.tcgetattr(slave) == original
+            snapshots = [json.loads(line) for line in journal.read_text().splitlines()]
+            assert not snapshots[-1]["tasks"], (
+                "window operations accidentally submitted a task"
+            )
+            assert "shared draft" not in (logs / "diagnostic.jsonl").read_text(), (
+                "editor content leaked into diagnostics"
+            )
+            print(
+                "PTY PASS: shared buffer split -> float/close -> independent tab -> modal focus -> resize -> clean shutdown"
+            )
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            os.close(master)
+            os.close(slave)
+
+
+if __name__ == "__main__":
+    main()

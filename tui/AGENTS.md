@@ -1,30 +1,53 @@
-# 多 agent TUI
+# 多 agent TUI 与窗口框架
 
-包名 `next_tui`，使用 Ratatui 0.30、Crossterm 0.29，是 next_agent::Client 的全屏客户端。UI 与脚本在同一 LocalSet 合作执行，不把解释器移到绘制线程
+包名 `next_tui`，Ratatui 0.30、Crossterm 0.29。UI、agent 与脚本在同一 LocalSet 合作执行，不把解释器移到绘制线程
 
-主视图默认使用 Alt+1～Alt+4，分别对应 agent、任务、收件箱和运行时，不绑定 F1～F4。自定义语义映射、界面提示和 PTY 测试必须保持一致
+## 分层
 
-滚动上限必须使用同一个 Paragraph 换行器的 line_count，不能用字符宽度除以行宽估算，否则长单词和中英混排会遮挡终态。工具正文默认折叠，完整适配器结果留在 F5；Run 的生成、压缩、工具与等待状态分别展示。`app/tests/pty_long_output.py` 验证多份长文档后的最终答案在真实终端可见
+- `framework/`：与业务无关的 Desktop、Buffer、Window、Tab、分割树、锚定浮窗、层级、模态、焦点与命中；契约见该目录 AGENTS.md
+- `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
+- `render.rs`：按 Desktop 布局绘制各 Window，不再自行决定页面或浮层几何
+- `render/content.rs`：将运行时快照投影为 Buffer 的正文、列表或交互页；同一 Buffer 在一帧只构造一次，未展示的内容不构造
+- `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
+- `lib.rs`：终端生命周期、有界异步命令提交、输入/事件/时钟循环
+- `keys.rs`：全局动作、窗口前缀、焦点窗口和具体内容的输入路由
+- `state.rs`：业务快照、调度命令和文件附件；View 是业务默认视图，不能与框架 Tab 混用
+- `editor.rs`：共享文本编辑器和字素簇布局；实际绘制与光标定位使用同一硬折行规则
+- `bindings.rs`、`commands.rs`：可配置按键及共用斜杠命令目录
 
-- `lib.rs`：终端生命周期、有界异步命令提交、输入事件时钟循环和按键动作
-- `state.rs`：界面投影、独立草稿历史滚动未读、受检斜杠命令和文件附件
-- `editor.rs`：UTF-8 与字素簇感知编辑器、多行光标移动
-- `render.rs`：主视图、工具差异摘要提示词详情、Markdown 与代码语义样式、输入视口
-- `render/panels.rs`：任务、收件箱和运行时检查面板
-- `bindings.rs`：经校验的物理按键到语义动作映射
-- `commands.rs`：斜杠命令目录、前缀过滤、选择与关闭状态；候选及 F9 面板共用目录
-- `render/completion.rs`：输入框上方的有界候选浮层、选中说明与参数用法
+## 交互不变量
 
-候选状态属于各 agent 的 Pane。只有输入首个斜杠命令词且光标在末尾时提示；↑↓ 导航，Tab/Enter 仅填入，下一次提交才执行。Esc 保留输入并关闭；参数编辑、粘贴、输入历史及文件补全不能被无条件接管。通过单测和 PTY 验证补全不会触发任务或退出
+主视图使用 Alt+1～Alt+4，不绑定 F1～F4。Ctrl+W 是窗口操作前缀，v/s 分割、w 切焦点、c 关闭、f 浮动/平铺、t 创建 Tab、n/p 切 Tab、i 聚焦输入、m 打开模态收件箱。Ctrl+D 始终可退出，即使已进入窗口前缀或模态窗口
 
-先订阅再获取快照，事件缺口时刷新。合并事件，每秒最多绘制 30 次。界面不能乐观宣称业务成功。输入为空时 Ctrl+C 使用 CancelCurrent，不依赖可能过期的 agent.current 缓存
+Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一个 Buffer 可被不同 Tab 内多个 Window 展示。关闭视图不能删除 Buffer。平铺/浮动转换保持同一个 Window 和 Buffer 身份，Tab 不绑定 agent
 
-模型与工具输出均为数据，不直接打印到终端。附件经工作区路径及大小校验。后台 agent 只更新标记，不改变焦点；各自保留编辑器与对话滚动
+只有焦点编辑窗口能修改草稿或接受粘贴。只读窗口不能悄悄把文字写进隐藏的输入。全局动作先处理，随后遵循模态范围和当前焦点；鼠标从顶层向下命中，非焦点型候选浮窗可接收点击但不夺走键盘焦点。浮窗关闭后恢复有效旧焦点
 
-模型请求可能在工具调用前失败。对话区必须显示 Run 级错误、部分回复和失败身份，不能仅展示工具错误；失败终态不能只渲染为空闲。HTTP 错误由适配器保留状态码和脱敏的有界正文。`app/tests/pty_model_error.py` 验证真实终端显示 HTTP 400 原因、切换模型后收到流式回复
+斜杠候选仅覆盖首个命令词，↑↓ 导航，Tab/Enter 只填入，后续提交才执行。Esc 关闭且保留内容。候选状态按窗口和 Buffer 保存；候选是非模态锚定浮窗。F9 命令面板使用相同目录，但拥有自己的筛选文本，不修改后台草稿
 
-正常与 panic 路径均恢复 raw mode、括号粘贴、备用屏幕和光标。仅调试构建可用的 NEXT_AGENTS_TEST_PANIC 用于真实 PTY 恢复回归，不得引入发布行为
+## 绘制与运行时
 
-运行 `cargo test -p next_tui` 验证缓冲区、编辑器和按键。先 `cargo build -p next-agents`，再 `python3 app/tests/pty_smoke.py` 验证终端。当前 PTY 针对 Unix/Linux，未实际运行不能宣称 Windows PTY 已验证
+滚动上限使用同一个 Paragraph 换行器的 line_count，不能用字符宽度除以行宽估算。工具正文默认折叠，完整保留结果在工具 Buffer 中。Run 的生成、压缩、工具、等待、完成和失败分别展示，失败不能仅显示为空闲
 
-`python3 app/tests/pty_approval.py` 验证本地模型流 → 收件箱授权 → 真实工作区修改 → 模型续跑。不得把模型、邮件或工具的控制字符作为原始终端转义序列输出
+先订阅再取快照，事件缺口时重新同步。最多每秒绘制 30 次，不乐观宣称业务成功。Ctrl+C 的取消使用 CancelCurrent，不依赖旧 agent.current 快照。窗口操作只改变界面，不创建模型任务
+
+模型、邮件、工具和粘贴内容均为数据，不能作为原始控制序列输出终端。附件经路径和大小检查。诊断日志只记录窗口/Tab/Buffer 身份和动作，不写草稿或对话正文
+
+正常与 panic 路径恢复 raw mode、括号粘贴、鼠标模式、备用屏幕和光标。NEXT_AGENTS_TEST_PANIC 仅用于调试构建的恢复回归
+
+## 验证
+
+`cargo test -p next_tui` 覆盖框架、共享编辑、独立视口、模态、候选、默认布局及缓冲区绘制
+
+构建 app 后运行：
+
+```sh
+cargo build -p next-agents
+python3 app/tests/pty_windows.py
+python3 app/tests/pty_smoke.py
+python3 app/tests/pty_approval.py
+python3 app/tests/pty_model_error.py
+python3 app/tests/pty_long_output.py
+```
+
+PTY 使用本地配置和回环模型，不依赖用户配置或付费服务。当前实际验证平台为 Linux，不宣称 Windows PTY 已验证

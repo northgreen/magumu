@@ -69,12 +69,7 @@ def main():
     thread.start()
     with tempfile.TemporaryDirectory(prefix="next-agents-approval-") as directory:
         root = Path(directory)
-        config = json.loads((ROOT / "app/config.example.json").read_text())
-        for role in config["roles"]:
-            role["system_prompt"] = (
-                "Test role: validate approval before modifying files"
-            )
-            role.pop("system_prompt_file", None)
+        config = {"version":1,"roles":[{"name":"implementer","system_prompt":"写文件前必须等待授权","tools":["fs.patch"],"write":True,"confirm_write":True}],"models":[]}
         config["models"] = [
             {
                 "name": "local",

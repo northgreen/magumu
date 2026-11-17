@@ -6,7 +6,51 @@
 cargo run -p next-agents -- --memory
 ```
 
-左栏选择 agent，主区域在对话、任务调度、统一收件箱和运行时能力之间切换。每个 agent 保留独立输入草稿、输入历史、滚动位置和未读计数；后台执行不抢焦点
+界面基于 Buffer / Window / Tab 框架：内容放在 Buffer，Window 提供独立视口，一组 Window 的排列属于 Tab。初始提供 agent、任务、收件箱和运行时四个默认 Tab，也可创建自己的排列。后台执行不抢焦点
+
+## 窗口与 Tab
+
+- 同一个 Buffer 可以在多个 Window、不同 Tab 中同时展示，内容共享，滚动和光标各自独立
+- 平铺窗口通过横纵分割树排列；浮动窗口支持锚点、尺寸、偏移、层级和模态
+- 平铺与浮动互转保留窗口身份、内容和视口；关闭窗口不删除 Buffer
+- Tab 不绑定某个 agent，可以把不同 agent 的会话、任务、收件箱排在一起
+- 状态和标题显示 Tab、Window、Buffer 身份，便于定向操作
+
+先按 **Ctrl+W**，再按下列一个键：
+
+| 后续按键 | 操作 |
+|---|---|
+| v / s | 左右分割 / 上下分割，展示同一个 Buffer |
+| w | 循环切换窗口焦点 |
+| c | 关闭当前窗口，保留 Buffer |
+| f | 当前窗口在平铺与浮动间转换 |
+| t | 新建 Tab，展示当前 Buffer |
+| n / p | 下一个 / 上一个 Tab |
+| i | 聚焦输入窗口；当前 Tab 没有输入窗口时打开输入浮窗 |
+| m | 打开模态收件箱，处理授权和提问 |
+
+也可在编辑窗口输入命令：
+
+```text
+/vsplit
+/split
+/float
+/close
+/tabnew
+/tabnext
+/tabprev
+/buffers
+/buffer 8
+/window 21
+```
+
+`/buffers` 列出已注册内容及窗口身份；`/buffer ID` 把指定内容放进当前窗口；`/window ID` 切焦点。若要并排看两个 agent，可先聚焦会话窗口并分割，再在其中一个窗口用 Alt+Up/Down 切 agent，另一个视图保留原内容
+
+鼠标点击按从上到下的窗口层级定位焦点，滚轮操作指针下的视口。浮动窗口关闭后恢复有效的先前焦点。模态浮窗限制背景焦点和 Tab 切换，Esc 关闭后可继续其他工作；关闭授权视图不等于已经回答授权
+
+框架公开在 `next_tui::framework`，可用 `Desktop<B>` 注册自定义内容。框架管理身份、引用、布局、失效通知与输入目标；业务适配层负责生成正文和执行操作。这里的 Buffer 是应用内容，不是 Ratatui 的底层绘制缓冲区
+
+当前窗口排列保存在进程内，重启重新装配默认 Tab；业务历史仍由 Journal 独立恢复
 
 ## 按键
 
@@ -14,13 +58,13 @@ cargo run -p next-agents -- --memory
 |---|---|
 | Alt+1 / Alt+2 / Alt+3 / Alt+4 | agent / 任务 / 收件箱 / 运行时 |
 | Alt+Up / Alt+Down | 切换 agent |
-| Enter / Alt+Enter | 提交 / 换行 |
+| Enter / Alt+Enter | 编辑窗口中提交 / 换行 |
 | Tab | 补全命令或 `@relative/path` |
-| Up / Down | 多行内容中移动光标，其他情况浏览输入历史 |
-| PageUp / PageDown | 滚动对话或详情；离开底部前自动跟随实时输出 |
+| Up / Down | 编辑窗口中移动光标或浏览历史；列表窗口中选择项目 |
+| PageUp / PageDown | 滚动当前焦点窗口，不改变其他视口 |
 | F5 / F6 / F7 / F8 | 工具记录 / 最近文件差异 / 摘要 / 提示词快照 |
 | F9 | 命令面板与参考 |
-| Esc | 关闭详情面板 |
+| Esc | 关闭候选或当前浮动窗口 |
 | Ctrl+C | 草稿非空时清空，否则取消当前 agent 的 Run |
 | Ctrl+D | 关闭并退出 |
 
@@ -34,9 +78,11 @@ cargo run -p next-agents -- --memory
 - Esc 关闭候选，保留草稿；继续修改命令前缀时重新显示
 - 开始输入参数、多行内容或在命令中间编辑时，不显示命令词候选，不抢占原编辑和历史操作
 
-候选状态随各 agent 草稿独立保存，F9 命令面板使用同一份命令目录。`@path` 文件补全继续使用 Tab
+候选状态随窗口和 Buffer 保存，是锚定当前输入窗口的非模态浮窗。F9 命令面板使用相同目录，拥有独立筛选输入，Enter/Tab 将选择填入编辑窗口但不执行。`@path` 文件补全继续使用 Tab
 
 括号粘贴原样插入多行内容，不自动发送。输入视口跟随光标。`@path` 附加工作区 UTF-8 文件，每个最多 64 KiB，总计最多 128 KiB，路径必须通过当前工作区边界检查
+
+只有焦点编辑窗口接收文字和粘贴。只读窗口不会修改后台草稿；按 i 或 Ctrl+W、i 返回输入，按 `/` 可聚焦输入并开始命令
 
 ## 调度命令
 
@@ -92,7 +138,7 @@ cargo run -p next-agents -- --memory
 ```
 
 ```sh
-cargo run -p next-agents -- --keys app/keys.example.json
+cargo run -p next-agents -- --keys /你的路径/keys.json
 ```
 
 动作标识保留为：send（发送）、newline（换行）、cancel（取消）、quit（退出）、agents（agent 视图）、tasks（任务）、inbox（收件箱）、runtime（运行时）、palette（命令面板）。物理按键支持 Ctrl/Alt/Shift 修饰键、单字符、Enter/Tab/Esc 及 F 键。未知动作和非法按键属于配置错误
@@ -103,4 +149,16 @@ cargo run -p next-agents -- --keys app/keys.example.json
 
 正常退出先等待命令请求和 agent 关闭，再恢复终端。panic hook 与 RAII 守卫在错误或 panic 路径恢复 raw mode、粘贴模式、备用屏幕和光标
 
-自动测试覆盖 Ratatui 缓冲区、Unicode 编辑器、严格按键映射，以及真实 Linux PTY 中的多 agent、粘贴、验收、窗口缩放、取消和 panic 恢复。授权 PTY 还验证本地 HTTP 模型请求写入、收件箱授权、真实文件修改与模型续跑
+自动测试覆盖通用窗口框架、共享编辑和独立视口、浮窗锚定、模态和焦点恢复、Unicode、命令候选，以及真实 Linux PTY 中的多 agent、粘贴、验收、窗口缩放、取消和 panic 恢复
+
+```sh
+cargo test -p next_tui
+cargo build -p next-agents
+python3 app/tests/pty_windows.py
+python3 app/tests/pty_smoke.py
+python3 app/tests/pty_approval.py
+python3 app/tests/pty_model_error.py
+python3 app/tests/pty_long_output.py
+```
+
+窗口 PTY 验证共享草稿分割、浮动/关闭、独立 Tab、真实鼠标焦点、模态拦截和尺寸变化。其余 PTY 使用本地模型验证授权、错误和长输出，不调用付费服务

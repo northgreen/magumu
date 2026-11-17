@@ -12,6 +12,8 @@ cargo run -p next-agents -- --memory
 
 使用 `/agent 审查员 reviewer` 创建第二个 agent；Alt+2 查看和分配任务，Alt+3 处理提问和授权，Alt+1 返回 agent 视图，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4
 
+布局由 Buffer、Window 和 Tab 管理。Ctrl+W 后接 v/s 分割共享内容，w 切焦点，f 切平铺/浮动，c 关闭视图，t 创建 Tab，n/p 切 Tab，i 回到输入，m 打开模态收件箱。窗口可以展示任意已注册 Buffer；共享文本不共享滚动和光标。详见 [窗口操作](../tui/README.md#窗口与-tab)
+
 使用角色专属提示词文件：
 
 ```sh

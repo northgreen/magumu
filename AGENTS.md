@@ -7,7 +7,7 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
 - `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，不启用 send；包名 `composition_lua`
 - `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `next_agent`。权限与恢复约束见 `agent/AGENTS.md`
-- `tui/`：Ratatui/Crossterm 全屏调度客户端；包名 `next_tui`
+- `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab 框架；包名 `next_tui`。框架契约见 tui/src/framework/AGENTS.md，业务适配见 tui/src/workspace/AGENTS.md
 - `app/`：`next-agents` 可执行程序、严格配置、示例和真实 PTY 回归测试
 - 根 `Cargo.toml`：成员列表、共享包元数据和依赖版本
 - 根 `Cargo.lock`：唯一纳入版本管理的依赖锁文件
@@ -25,6 +25,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p next-agents
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
+python3 app/tests/pty_windows.py
 ```
 
 不要引入成员级锁文件，也不要在 core 中复制可执行示例。根 README 面向使用者；目录约束写入对应 AGENTS.md；示例不得依赖内核私有模块

@@ -1,21 +1,16 @@
 use super::*;
 
 /// 候选浮层贴在输入框上方，不改动对话布局或输入光标
-pub(super) fn render_completion(frame: &mut Frame, ui: &mut Ui, input: Rect) {
-    if ui.detail {
-        return;
-    }
+pub(super) fn render_completion(frame: &mut Frame, ui: &mut Ui, rect: Rect) {
     let pane = ui.pane();
     let candidates = pane.completion.candidates(&pane.editor);
     if candidates.is_empty() {
         return;
     }
-    let height = (candidates.len() as u16 + 3).min(9).min(input.y);
-    if height < 4 {
+    if rect.height < 4 || rect.width < 4 {
         return;
     }
     let selected = pane.completion.selected;
-    let rect = Rect::new(input.x, input.y - height, input.width, height);
     frame.render_widget(Clear, rect);
     frame.render_widget(
         panel(&format!(
