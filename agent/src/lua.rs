@@ -83,15 +83,59 @@ impl LuaTools {
         self.application.shutdown().await.map_err(foreign_error)
     }
     pub async fn status(&self) -> Result<Vec<ComponentStatus>> {
-        Ok(self
+        let snapshot = self
             .runtime
             .status()
             .await
-            .map_err(|e| Error::Protocol(e.to_string()))?
+            .map_err(|e| Error::Protocol(e.to_string()))?;
+        Ok(snapshot
             .fibers
-            .into_iter()
+            .iter()
             .map(|f| ComponentStatus {
-                name: f.name,
+                requires: f
+                    .required
+                    .iter()
+                    .map(|key| {
+                        self.application
+                            .interfaces()
+                            .name_for(*key)
+                            .unwrap_or_else(|| format!("{key:?}"))
+                    })
+                    .collect(),
+                provides: f
+                    .provided
+                    .iter()
+                    .map(|key| {
+                        self.application
+                            .interfaces()
+                            .name_for(*key)
+                            .unwrap_or_else(|| format!("{key:?}"))
+                    })
+                    .collect(),
+                id: format!("{:?}", f.id),
+                parent: f.parent.map(|parent| format!("{parent:?}")),
+                retired: f.retired,
+                pending_effects: f.pending_effects,
+                failed_effect: f.failed_effect.clone(),
+                error: f.error.as_ref().map(ToString::to_string),
+                dependencies: f
+                    .dependencies
+                    .iter()
+                    .map(|(slot, binding)| crate::ComponentDependency {
+                        slot: self
+                            .application
+                            .interfaces()
+                            .name_for(*slot)
+                            .unwrap_or_else(|| format!("{slot:?}")),
+                        provider: snapshot
+                            .get(binding.fiber)
+                            .map(|provider| provider.name.clone())
+                            .unwrap_or_default(),
+                        provider_id: format!("{:?}", binding.fiber),
+                        epoch: binding.epoch,
+                    })
+                    .collect(),
+                name: f.name.clone(),
                 state: format!("{:?}", f.state),
                 epoch: f.epoch,
                 blockers: f.blockers.iter().map(|b| format!("{b:?}")).collect(),

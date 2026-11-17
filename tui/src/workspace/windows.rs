@@ -55,11 +55,26 @@ impl Ui {
             .desktop
             .focused()
             .ok_or_else(|| Error::InvalidTransition("没有焦点窗口".into()))?;
+        self.close_window(id)
+    }
+    pub(crate) fn close_window(&mut self, id: WindowId) -> Result<()> {
         self.save_cursor();
-        let buffer = self.desktop.window(id).unwrap().buffer;
+        let buffer = self
+            .desktop
+            .window(id)
+            .ok_or_else(|| framework_error(FrameworkError::UnknownWindow))?
+            .buffer;
         self.desktop.close_window(id).map_err(framework_error)?;
-        self.completion_views.retain(|(window, _), _| *window != id);
-        self.saved_views.retain(|(window, _), _| *window != id);
+        let live = self
+            .desktop
+            .windows()
+            .map(|window| window.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        self.completion_views
+            .retain(|(window, _), _| live.contains(window));
+        self.saved_views
+            .retain(|(window, _), _| live.contains(window));
+        self.candidate_window = self.candidate_window.filter(|window| live.contains(window));
         self.sync_focus();
         tracing::info!(
             event = "tui_window_closed",

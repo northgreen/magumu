@@ -1,4 +1,5 @@
 //! Role-scoped, local multi-agent execution and observable dispatch.
+mod checkpoint;
 pub mod components;
 mod config;
 mod context;
@@ -7,7 +8,6 @@ mod dispatch;
 mod journal;
 mod lua;
 mod model;
-mod model_limit;
 mod runner;
 mod scheduler;
 mod schema;

@@ -30,6 +30,22 @@ struct NativeInterface {
     resolve: Arc<dyn Fn(GuestContext) -> crate::LocalFuture<Result<crate::Object>> + Send + Sync>,
 }
 impl Interfaces {
+    /// 诊断反向映射保留运行时名称，不把动态名称泄漏到静态内存
+    pub fn name_for(&self, key: composition_core::ServiceKey) -> Option<String> {
+        let registry = self.0.read().expect("interface lock");
+        registry
+            .keys
+            .iter()
+            .find(|(_, value)| value.service() == key)
+            .map(|(name, _)| name.clone())
+            .or_else(|| {
+                registry
+                    .native
+                    .iter()
+                    .find(|(_, value)| value.key == key)
+                    .map(|(name, _)| name.clone())
+            })
+    }
     pub fn service_key(&self, name: &str) -> Result<composition_core::ServiceKey> {
         if let Some(native) = self.0.read().expect("interface lock").native.get(name) {
             return Ok(native.key);
@@ -235,6 +251,16 @@ pub struct GuestContext {
     metadata: Option<Value>,
 }
 impl GuestContext {
+    pub async fn provider_owner(
+        &self,
+        interface: &str,
+    ) -> Result<composition_core::ActivationOwner> {
+        let key = self.interfaces.service_key(interface)?;
+        self.core.service_owner(key).await.map_err(Error::from)
+    }
+    pub fn is_cleanup(&self) -> bool {
+        self.core.is_cleanup()
+    }
     pub fn belongs_to(&self, runtime: &composition_core::Runtime) -> bool {
         self.core.belongs_to(runtime)
     }

@@ -60,6 +60,21 @@ impl Driver {
                     }
                 }
             }
+            Command::Provider(key, view, reply) => {
+                let slot = Slot(key, view.realm(key));
+                let provider = self.state.reservations.get(&slot).and_then(|id| {
+                    self.state
+                        .fibers
+                        .get(id)
+                        .filter(|fiber| {
+                            !fiber.retired
+                                && fiber.state == FiberState::Active
+                                && fiber.bindings.contains_key(&slot)
+                        })
+                        .map(|fiber| fiber.identity(*id))
+                });
+                let _ = reply.send(Ok(provider));
+            }
             Command::Remove(id, reply) => {
                 let result = self.remove(id);
                 let _ = reply.send(result);
@@ -79,16 +94,20 @@ impl Driver {
                     });
                 let _ = reply.send(result);
             }
-            Command::Pin(who, reply) => {
-                let result = self.state.fiber(who).and_then(|f| {
-                    if matches!(f.state, FiberState::Loading | FiberState::Active)
-                        || (f.state == FiberState::Unloading && !f.busy)
-                    {
-                        Ok(())
-                    } else {
-                        Err(Error::StaleActivation)
-                    }
-                });
+            Command::Pin(who, live, reply) => {
+                let result = if live {
+                    self.state.check(who, false)
+                } else {
+                    self.state.fiber(who).and_then(|f| {
+                        if matches!(f.state, FiberState::Loading | FiberState::Active)
+                            || (f.state == FiberState::Unloading && !f.busy)
+                        {
+                            Ok(())
+                        } else {
+                            Err(Error::StaleActivation)
+                        }
+                    })
+                };
                 if result.is_ok() {
                     let f = self
                         .state

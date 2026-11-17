@@ -5,7 +5,7 @@ use tracing::Instrument;
 impl Engine {
     pub(crate) fn schedule(&mut self) {
         if self.client.application().cancellation().is_cancelled() {
-            self.stopping = true;
+            return;
         }
         if self.stopping {
             return;

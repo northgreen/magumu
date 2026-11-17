@@ -1,10 +1,27 @@
-use crate::{BufferKind, Ui, View, commands, framework};
+use crate::{BufferKind, Ui, View, framework};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Command, Error, Result};
 
 pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
     let before = ui.edit_before();
-    let result = route_key(ui, key);
+    let result = route_key(ui, key, editor_key);
+    finish_key(ui, key, before, result)
+}
+pub(crate) fn key_without_editor(ui: &mut Ui, key: KeyEvent) -> Result<(Option<Command>, bool)> {
+    let before = ui.edit_before();
+    let mut deferred = false;
+    let result = route_key(ui, key, |_, _| {
+        deferred = true;
+        Ok(None)
+    });
+    finish_key(ui, key, before, result).map(|command| (command, deferred))
+}
+fn finish_key(
+    ui: &mut Ui,
+    key: KeyEvent,
+    before: Option<(framework::WindowId, framework::BufferId, String)>,
+    result: Result<Option<Command>>,
+) -> Result<Option<Command>> {
     if let Err(error) = &result {
         tracing::warn!(
             event = "tui_action_rejected",
@@ -14,7 +31,7 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         );
     }
     ui.edit_after(before);
-    if ui.focused_kind() == Some(BufferKind::Editor)
+    if ui.focused_editable()
         && matches!(
             key.code,
             KeyCode::Left
@@ -35,7 +52,11 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
     }
     result
 }
-fn route_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
+fn route_key(
+    ui: &mut Ui,
+    key: KeyEvent,
+    editor: impl FnOnce(&mut Ui, KeyEvent) -> Result<Option<Command>>,
+) -> Result<Option<Command>> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     if ctrl && key.code == KeyCode::Char('d') {
@@ -78,8 +99,11 @@ fn route_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         }
     }
     if ctrl && key.code == KeyCode::Char('c') {
-        if ui.focused_kind() == Some(BufferKind::Editor) && !ui.pane().editor.text.is_empty() {
+        if ui.focused_editable() && !ui.pane().editor.text.is_empty() {
             ui.pane().editor.take();
+            return Ok(None);
+        }
+        if ui.focused_kind() == Some(BufferKind::Extension) {
             return Ok(None);
         }
         return Ok(ui.agent().map(|a| Command::CancelCurrent { agent: a.id }));
@@ -130,10 +154,16 @@ fn route_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         ui.navigate_agent(if key.code == KeyCode::Up { -1 } else { 1 });
         return Ok(None);
     }
-    if ui.focused_kind() != Some(BufferKind::Editor) {
+    let editable = ui
+        .desktop
+        .focused()
+        .and_then(|id| ui.desktop.window(id))
+        .and_then(|window| ui.desktop.buffer(window.buffer))
+        .is_some_and(|buffer| buffer.content.pane.is_some());
+    if !editable {
         return view_key(ui, key);
     }
-    editor_key(ui, key)
+    editor(ui, key)
 }
 fn window_key(ui: &mut Ui, key: KeyCode) -> Result<()> {
     match key {
@@ -165,6 +195,25 @@ fn view_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         return Ok(None);
     }
     let kind = ui.focused_kind();
+    if kind == Some(BufferKind::Extension)
+        && matches!(key.code, KeyCode::Up | KeyCode::Down)
+        && let Some(window) = ui.desktop.focused()
+    {
+        let buffer = ui
+            .desktop
+            .buffer(ui.desktop.window(window).unwrap().buffer)
+            .unwrap();
+        let length = buffer.content.items.len().max(buffer.content.pages.len());
+        if length > 0 {
+            let view = ui.desktop.viewport_mut(window).unwrap();
+            view.selection = if key.code == KeyCode::Up {
+                view.selection.saturating_sub(1)
+            } else {
+                (view.selection + 1).min(length - 1)
+            };
+            return Ok(None);
+        }
+    }
     if kind == Some(BufferKind::Palette) {
         return palette_key(ui, key);
     }
@@ -231,6 +280,10 @@ fn view_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
 fn editor_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    if ui.focused_kind() == Some(BufferKind::Extension) && key.code == KeyCode::Enter {
+        ui.pane().editor.insert("\n");
+        return Ok(None);
+    }
     match key.code {
         KeyCode::Enter if alt => ui.pane().editor.insert("\n"),
         KeyCode::Enter => {
@@ -306,7 +359,8 @@ fn palette_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
     let id = ui.desktop.focused().unwrap();
     let buffer = ui.desktop.window(id).unwrap().buffer;
     let query = ui.desktop.buffer(buffer).unwrap().content.query.clone();
-    let matches = commands::COMMANDS
+    let matches = ui
+        .commands
         .iter()
         .filter(|c| {
             format!("{} {}", c.name, c.description)
@@ -335,7 +389,7 @@ fn palette_key(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
             if let Some(command) =
                 matches.get(ui.viewport().selection.min(matches.len().saturating_sub(1)))
             {
-                let name = command.name;
+                let name = command.name.clone();
                 ui.close_focused()?;
                 ui.focus_editor()?;
                 let before = ui.edit_before();

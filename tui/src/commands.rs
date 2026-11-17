@@ -1,13 +1,24 @@
 use crate::editor::Editor;
 
-pub(crate) struct SlashCommand {
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlashCommand {
+    pub name: String,
+    pub usage: String,
+    pub description: String,
+    #[serde(default)]
+    pub shortcut: Option<String>,
+    #[serde(default)]
+    pub generation: u64,
+}
+pub(crate) struct CommandTemplate {
     pub name: &'static str,
     pub usage: &'static str,
     pub description: &'static str,
 }
 macro_rules! commands {
     ($(($name:literal, $usage:literal, $description:literal)),* $(,)?) => {
-        pub(crate) const COMMANDS: &[SlashCommand] = &[$(SlashCommand {name:$name,usage:$usage,description:$description}),*];
+        pub(crate) const COMMANDS: &[CommandTemplate] = &[$(CommandTemplate {name:$name,usage:$usage,description:$description}),*];
     };
 }
 commands![
@@ -45,16 +56,36 @@ commands![
     ("/help", "", "显示命令帮助"),
     ("/quit", "", "关闭运行时并退出"),
 ];
+pub(crate) fn builtins() -> Vec<SlashCommand> {
+    COMMANDS
+        .iter()
+        .map(|command| SlashCommand {
+            name: command.name.into(),
+            usage: command.usage.into(),
+            description: command.description.into(),
+            shortcut: None,
+            generation: 0,
+        })
+        .collect()
+}
 
 /// 候选只覆盖首个命令词；参数、多行内容和行中编辑不抢占输入
 #[derive(Clone, Default)]
 pub(crate) struct Completion {
+    pub projection: Option<CandidateProjection>,
+    pub catalogue: Vec<SlashCommand>,
     query: String,
     pub selected: usize,
     dismissed: bool,
 }
+#[derive(Clone)]
+pub(crate) struct CandidateProjection {
+    pub text: String,
+    pub cursor: usize,
+    pub commands: Vec<SlashCommand>,
+}
 impl Completion {
-    pub fn candidates(&mut self, editor: &Editor) -> Vec<&'static SlashCommand> {
+    pub fn candidates(&mut self, editor: &Editor) -> Vec<SlashCommand> {
         if self.query != editor.text {
             self.query.clone_from(&editor.text);
             self.selected = 0;
@@ -67,10 +98,27 @@ impl Completion {
         {
             return vec![];
         }
-        let candidates = COMMANDS
-            .iter()
-            .filter(|command| command.name.starts_with(&editor.text))
-            .collect::<Vec<_>>();
+        let candidates = if let Some(projection) = &self.projection {
+            if projection.text != editor.text || projection.cursor != editor.cursor {
+                return vec![];
+            }
+            projection
+                .commands
+                .iter()
+                .filter(|command| {
+                    self.catalogue.iter().any(|current| {
+                        current.name == command.name && current.generation == command.generation
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            self.catalogue
+                .iter()
+                .filter(|command| command.name.starts_with(&editor.text))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         self.selected = self.selected.min(candidates.len().saturating_sub(1));
         candidates
     }
@@ -98,7 +146,10 @@ mod tests {
     #[test]
     fn filtering_and_dismissal_follow_the_current_query() {
         let mut editor = Editor::default();
-        let mut completion = Completion::default();
+        let mut completion = Completion {
+            catalogue: builtins(),
+            ..Default::default()
+        };
         editor.insert("/");
         assert_eq!(completion.candidates(&editor).len(), COMMANDS.len());
         editor.insert("mo");
@@ -126,7 +177,10 @@ mod tests {
     fn selection_wraps_and_accept_only_fills_the_command() {
         let mut editor = Editor::default();
         editor.insert("/task");
-        let mut completion = Completion::default();
+        let mut completion = Completion {
+            catalogue: builtins(),
+            ..Default::default()
+        };
         let len = completion.candidates(&editor).len();
         assert_eq!(len, 2);
         completion.navigate(-1, len);

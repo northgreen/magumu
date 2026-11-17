@@ -1,0 +1,284 @@
+//! Desktop的受限写接口，与公开Buffer接口属于同一个core组件
+use super::desktop::{InputAction, InputReply};
+use crate::{Bindings, Ui, View};
+use composition_compat::{
+    Contract, Effect, GuestContext, InterfaceId, LocalExecutor, Method, Object, Shape,
+    Value as Wire,
+};
+use next_agent::{Application, Error};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use tokio::sync::watch;
+pub(super) const INTERFACE: &str = "ui.desktop_control/v1";
+pub(super) fn contract() -> Contract {
+    Contract {
+        interface: InterfaceId {
+            namespace: "ui".into(),
+            name: "desktop_control".into(),
+            major: 1,
+        },
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            (
+                "dispatch".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            ),
+            (
+                "command".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            ),
+            (
+                "initialize".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+            (
+                "select".into(),
+                Method {
+                    arguments: vec![Shape::Integer {
+                        signed: false,
+                        bits: 8,
+                    }],
+                    output: Shape::Null,
+                },
+            ),
+        ]),
+    }
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CommandInput {
+    pub buffer: Option<u64>,
+    pub text: String,
+    pub window: Option<u64>,
+    pub agent: Option<next_agent::Id>,
+}
+pub(super) struct Control {
+    pub application: Application,
+    pub root: GuestContext,
+    pub state: Rc<RefCell<Ui>>,
+    pub changes: watch::Sender<u64>,
+}
+fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
+    composition_compat::Error::InvalidOperation(error.to_string())
+}
+impl Control {
+    async fn key(&self, key: crossterm::event::KeyEvent) -> next_agent::Result<InputReply> {
+        if key
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL)
+            && key.code == crossterm::event::KeyCode::Char('c')
+        {
+            let (command, _) = crate::keys::key_without_editor(&mut self.state.borrow_mut(), key)?;
+            return Ok(reply(&self.state.borrow(), command));
+        }
+        let shortcut = {
+            let state = self.state.borrow();
+            if state.window_prefix || state.desktop.modal().is_some() {
+                None
+            } else {
+                state
+                    .commands
+                    .iter()
+                    .find(|spec| super::command_registry::shortcut(spec, key))
+                    .map(|spec| spec.name.clone())
+            }
+        };
+        if let Some(text) = shortcut {
+            return execute_text(&self.application, &self.root, &self.state, text).await;
+        }
+        super::editor::key(&self.application, &self.root, &self.state, key).await
+    }
+    pub fn export(
+        self,
+        owner: GuestContext,
+        executor: &LocalExecutor,
+    ) -> composition_compat::Result<Object> {
+        let control = Rc::new(self);
+        Object::export(executor, owner, contract(), move |_, method, mut args| {
+            let control = control.clone();
+            Box::pin(async move {
+                if method == "initialize" {
+                    let mut state = control.state.borrow_mut();
+                    if state.defaults.is_empty() {
+                        state.initialize_workspace();
+                        super::desktop::touch(&control.changes);
+                    }
+                    return Ok(Effect::read(Wire::Null));
+                }
+                if method == "select" {
+                    let Wire::Unsigned(index) = args.remove(0) else {
+                        unreachable!()
+                    };
+                    let view = match index {
+                        0 => View::Agents,
+                        1 => View::Tasks,
+                        2 => View::Inbox,
+                        3 => View::Components,
+                        _ => return Err(foreign("默认视图索引必须为0..3")),
+                    };
+                    control
+                        .state
+                        .borrow_mut()
+                        .select_view(view)
+                        .map_err(foreign)?;
+                    super::desktop::touch(&control.changes);
+                    return Ok(Effect::read(Wire::Null));
+                }
+                let Wire::String(input) = args.remove(0) else {
+                    unreachable!()
+                };
+                let output = if method == "command" {
+                    let request: CommandInput = serde_json::from_str(&input).map_err(foreign)?;
+                    let mut state = control.state.borrow_mut();
+                    if state.desktop.focused().map(|id| id.0) != request.window
+                        || state
+                            .desktop
+                            .focused()
+                            .and_then(|id| state.desktop.window(id))
+                            .map(|window| window.buffer.0)
+                            != request.buffer
+                        || state.agent().map(|agent| agent.id) != request.agent
+                    {
+                        Err(Error::InvalidTransition(
+                            "命令目标窗口已变化，内容保留在输入历史".into(),
+                        ))
+                    } else {
+                        let command = state.command(request.text);
+                        command.map(|command| reply(&state, command))
+                    }
+                } else {
+                    let input: InputAction = serde_json::from_str(&input).map_err(foreign)?;
+                    if matches!(input,InputAction::Key(key)if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)&&key.code==crossterm::event::KeyCode::Char('d'))
+                    {
+                        control.state.borrow_mut().quitting = true;
+                        super::desktop::touch(&control.changes);
+                        return Ok(Effect::read(Wire::String(
+                            serde_json::to_string(&Ok::<_, Error>(reply(
+                                &control.state.borrow(),
+                                None,
+                            )))
+                            .map_err(foreign)?,
+                        )));
+                    }
+                    let notify = !matches!(input, InputAction::Prepare { .. } | InputAction::State);
+                    let catalogue = if control
+                        .application
+                        .provider(super::command_registry::INTERFACE)
+                        .await?
+                        .is_some()
+                    {
+                        super::command_registry::snapshot(&control.application, &control.root).await
+                    } else {
+                        Err(Error::Unknown("命令目录离线".into()))
+                    };
+                    match catalogue {
+                        Ok(catalogue) => control.state.borrow_mut().set_commands(catalogue),
+                        Err(error) => {
+                            let mut state = control.state.borrow_mut();
+                            state.set_commands(vec![]);
+                            state.message = error.to_string();
+                            state.sync_candidates();
+                        }
+                    }
+                    if matches!(
+                        input,
+                        InputAction::Key(_) | InputAction::Prepare { .. } | InputAction::Mouse(_)
+                    ) {
+                        super::completion::refresh(
+                            &control.application,
+                            &control.root,
+                            &control.state,
+                        )
+                        .await
+                        .map_err(foreign)?;
+                    }
+                    let output = match input {
+                        InputAction::Prepare { width, height } => super::content::prepare(
+                            &control.application,
+                            &control.root,
+                            &control.state,
+                            &control.changes,
+                            width,
+                            height,
+                        )
+                        .await
+                        .map(|_| reply(&control.state.borrow(), None)),
+                        InputAction::Key(key) => control.key(key).await,
+                        input => super::desktop::dispatch(
+                            &mut control.state.borrow_mut(),
+                            &Bindings::default(),
+                            input,
+                        ),
+                    };
+                    if notify {
+                        super::desktop::touch(&control.changes);
+                    }
+                    output
+                };
+                Ok(Effect::read(Wire::String(
+                    serde_json::to_string(&output).map_err(foreign)?,
+                )))
+            })
+        })
+    }
+}
+pub(super) async fn execute_text(
+    application: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<Ui>>,
+    text: String,
+) -> next_agent::Result<InputReply> {
+    if !text.trim_start().starts_with('/') {
+        let mut state = state.borrow_mut();
+        let command = state.command(text)?;
+        return Ok(reply(&state, command));
+    }
+    let request = {
+        let state = state.borrow();
+        let name = text.split_whitespace().next().unwrap_or("");
+        let command = state
+            .commands
+            .iter()
+            .find(|spec| spec.name == name)
+            .ok_or_else(|| Error::InvalidArguments(format!("命令不存在或已卸载：{name}")))?;
+        let window = state.desktop.focused();
+        super::command_registry::Invocation {
+            text,
+            generation: command.generation,
+            window: window.map(|id| id.0),
+            buffer: window
+                .and_then(|id| state.desktop.window(id))
+                .map(|window| window.buffer.0),
+            agent: state.agent().map(|agent| agent.id),
+        }
+    };
+    match super::command_registry::execute(application, root, request).await? {
+        super::command_registry::Execution::Builtin(response) => Ok(response),
+        super::command_registry::Execution::Notice(message) => {
+            let mut state = state.borrow_mut();
+            state.message = message;
+            Ok(reply(&state, None))
+        }
+    }
+}
+pub(super) fn reply(state: &Ui, command: Option<next_agent::Command>) -> InputReply {
+    let auto_assign =
+        if state.auto_assign && matches!(command, Some(next_agent::Command::CreateTask { .. })) {
+            state.agent().map(|agent| agent.id)
+        } else {
+            None
+        };
+    InputReply {
+        command,
+        auto_assign,
+        quitting: state.quitting,
+    }
+}

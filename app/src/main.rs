@@ -114,7 +114,6 @@ async fn run() -> Result<()> {
         "应用启动"
     );
     let application = Application::new();
-    let mut active_client = None;
     let result = async {
         application
             .start()
@@ -162,7 +161,6 @@ async fn run() -> Result<()> {
             journal,
             snapshot,
         )?;
-        active_client = Some(client.clone());
         let mut snapshot = client.snapshot().await?;
         if snapshot.agents.is_empty() {
             client
@@ -231,16 +229,11 @@ async fn run() -> Result<()> {
         }
     }
     .await;
-    let stop = if let Some(client) = active_client {
-        client.shutdown().await
-    } else {
-        Ok(())
-    };
     let cleanup = application
         .shutdown()
         .await
         .map_err(|e| Error::Protocol(e.to_string()));
-    let result = result.and(stop).and(cleanup);
+    let result = result.and(cleanup);
     match &result {
         Ok(()) => tracing::info!(event = "app_stopped", "应用正常退出"),
         Err(error) => tracing::error!(

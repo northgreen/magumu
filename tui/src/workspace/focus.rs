@@ -25,16 +25,17 @@ impl Ui {
         view.cursor = cursor;
         view.selection = selection;
     }
-    pub(super) fn sync_focus(&mut self) {
+    pub(crate) fn sync_focus(&mut self) {
         let Some(id) = self.desktop.focused() else {
             return;
         };
         let w = self.desktop.window(id).unwrap().clone();
-        let completion = self
+        let mut completion = self
             .completion_views
             .get(&(id, w.buffer))
             .cloned()
             .unwrap_or_default();
+        completion.catalogue = self.commands.clone();
         let buffer = &mut self.desktop.buffer_mut(w.buffer).unwrap().content;
         if let Some(view) = buffer.kind.view() {
             self.view = view;

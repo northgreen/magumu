@@ -2,7 +2,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// Cursor is a UTF-8 byte boundary. Movement/deletion use grapheme clusters.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Editor {
     pub text: String,
     pub cursor: usize,

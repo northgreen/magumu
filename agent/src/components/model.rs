@@ -49,7 +49,7 @@ pub fn contract(alias: &str) -> Contract {
         ]),
     }
 }
-fn observer_id() -> InterfaceId {
+pub(super) fn observer_id() -> InterfaceId {
     InterfaceId {
         namespace: "agent".into(),
         name: "model_observer".into(),
@@ -179,10 +179,8 @@ impl Model for ServiceModel {
         let application = self.application.clone();
         let interface = self.interface.clone();
         Box::pin(async move {
-            let scope = application
-                .scope("model.request", vec![interface.clone()])
-                .await
-                .map_err(bridge)?;
+            let root_cancel = application.cancellation();
+            let scope = tokio::select! {biased;_=cancel.cancelled()=>return Err(Error::Cancelled),_=root_cancel.cancelled()=>return Err(Error::Cancelled),scope=application.scope("model.request",vec![interface.clone(),super::model_budget::INTERFACE.into()])=>scope.map_err(bridge)?};
             let request_cancel = cancel.child_token();
             let sender = Rc::new(RefCell::new(Some(events)));
             let _cancel = CancelOnDrop(request_cancel.clone(), sender.clone());
@@ -193,12 +191,13 @@ impl Model for ServiceModel {
                 owner,
                 observer_contract(),
                 move |_, method, mut args| {
+                    let root_cancel=root_cancel.clone();
                     let cancel = request_cancel.clone();
                     let events = event_sender.clone();
                     Box::pin(async move {
                         match method.as_str() {
                             "cancelled" => {
-                                cancel.cancelled().await;
+                                tokio::select!{_=root_cancel.cancelled()=>cancel.cancel(),_=cancel.cancelled()=>{}}
                                 Ok(Effect::read(Wire::Null))
                             }
                             "push" => {
@@ -213,10 +212,7 @@ impl Model for ServiceModel {
                                     .as_ref()
                                     .cloned()
                                     .ok_or(composition_compat::Error::Closed)?;
-                                events
-                                    .send(event)
-                                    .await
-                                    .map_err(|_| foreign(Error::Cancelled))?;
+                                tokio::select!{biased;_=root_cancel.cancelled()=>return Err(foreign(Error::Cancelled)),_=cancel.cancelled()=>return Err(foreign(Error::Cancelled)),result=events.send(event)=>result.map_err(|_|foreign(Error::Cancelled))?};
                                 Ok(Effect::read(Wire::Null))
                             }
                             _ => Err(composition_compat::Error::UnknownMethod(method)),
@@ -226,6 +222,25 @@ impl Model for ServiceModel {
             )
             .map_err(bridge)?;
             let result = async {
+                let budget = scope
+                    .require(super::model_budget::INTERFACE)
+                    .await
+                    .map_err(bridge)?;
+                let Wire::String(result) = scope
+                    .call(
+                        &budget,
+                        "acquire",
+                        vec![
+                            Wire::String(interface.clone()),
+                            Wire::Object(observer.clone()),
+                        ],
+                    )
+                    .await
+                    .map_err(bridge)?
+                else {
+                    return Err(Error::Protocol("模型配额返回错误类型".into()));
+                };
+                serde_json::from_str::<Result<()>>(&result)??;
                 let model = scope.require(&interface).await.map_err(bridge)?;
                 let output = scope
                     .call(

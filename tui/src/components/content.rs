@@ -1,0 +1,470 @@
+//! 内置内容也通过独立core提供者投影；异步扩展只返回Document数据
+use super::document::Document;
+use crate::{BufferKind, Ui, framework::BufferId};
+use composition_compat::{
+    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
+};
+use next_agent::{Application, Error, Result};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    time::Duration,
+};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+struct CancelOnDrop(CancellationToken);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+const KINDS: &[BufferKind] = &[
+    BufferKind::Header,
+    BufferKind::Status,
+    BufferKind::Agents,
+    BufferKind::Conversation,
+    BufferKind::Tasks,
+    BufferKind::Inbox,
+    BufferKind::Runtime,
+    BufferKind::Tools,
+    BufferKind::Diff,
+    BufferKind::Summary,
+    BufferKind::Prompt,
+    BufferKind::Buffers,
+    BufferKind::Palette,
+];
+pub fn interface(kind: BufferKind) -> String {
+    format!("ui.content_{}/v1", format!("{kind:?}").to_ascii_lowercase())
+}
+pub fn buffer_key(kind: BufferKind, agent: Option<next_agent::Id>) -> String {
+    format!(
+        "builtin.{}.{}",
+        format!("{kind:?}").to_ascii_lowercase(),
+        agent.unwrap_or(0)
+    )
+}
+fn id(name: &str) -> InterfaceId {
+    InterfaceId {
+        namespace: "ui".into(),
+        name: name.into(),
+        major: 1,
+    }
+}
+pub fn contract(kind: BufferKind) -> Contract {
+    Contract {
+        interface: id(&format!(
+            "content_{}",
+            format!("{kind:?}").to_ascii_lowercase()
+        )),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([(
+            "project".into(),
+            Method {
+                arguments: vec![Shape::String, Shape::Object(id("content_source"))],
+                output: Shape::String,
+            },
+        )]),
+    }
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContentRequest {
+    pub buffer: u64,
+    pub agent: Option<next_agent::Id>,
+    pub revision: u64,
+    pub kind: String,
+    pub query: String,
+}
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Read {
+    section: String,
+    id: Option<next_agent::Id>,
+    offset: usize,
+    limit: usize,
+}
+impl Default for Read {
+    fn default() -> Self {
+        Self {
+            section: "agents".into(),
+            id: None,
+            offset: 0,
+            limit: 20,
+        }
+    }
+}
+fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
+    composition_compat::Error::Script(error.to_string())
+}
+fn bridge(error: composition_compat::Error) -> Error {
+    Error::Protocol(format!("内容组件调用失败：{error}"))
+}
+pub(super) async fn install(
+    application: &Application,
+    root: &GuestContext,
+    state: Rc<RefCell<Ui>>,
+) -> Result<()> {
+    for &kind in KINDS {
+        let state = state.clone();
+        application
+            .provide_in(
+                root,
+                contract(kind),
+                vec![super::desktop::DESKTOP.into()],
+                move |owner, executor| {
+                    let state = state.clone();
+                    Box::pin(async move {
+                        let desktop = owner.require_object(super::desktop::DESKTOP).await?;
+                        let cleanup = executor.endpoint(move |_, _| {
+                            let desktop = desktop.clone();
+                            Box::pin(async move {
+                                Ok(Effect::new(
+                                    Wire::Null,
+                                    Box::new(move |context| {
+                                        Box::pin(async move {
+                                            desktop.invoke(&context, "detach", vec![]).await?;
+                                            Ok(())
+                                        })
+                                    }),
+                                ))
+                            })
+                        })?;
+                        owner.invoke(cleanup, Wire::Null).await?;
+                        Object::export(&executor, owner, contract(kind), move |_, _, mut args| {
+                            let state = state.clone();
+                            Box::pin(async move {
+                                let Wire::String(input) = args.remove(0) else {
+                                    unreachable!()
+                                };
+                                let request: ContentRequest =
+                                    serde_json::from_str(&input).map_err(foreign)?;
+                                let state = state.borrow();
+                                let buffer = state
+                                    .desktop
+                                    .buffer(BufferId(request.buffer))
+                                    .ok_or_else(|| foreign("Buffer不存在"))?;
+                                if buffer.content.kind != kind {
+                                    return Err(foreign("内容提供者与Buffer类型不匹配"));
+                                }
+                                let projection = crate::render::project_buffer(&state, buffer.id);
+                                let output = serde_json::to_string(&Document::capture(projection))
+                                    .map_err(foreign)?;
+                                if output.len() > 8_388_608 {
+                                    return Err(foreign("内容投影超过8MiB，请分页读取"));
+                                }
+                                Ok(Effect::read(Wire::String(output)))
+                            })
+                        })
+                    })
+                },
+            )
+            .await
+            .map_err(bridge)?;
+    }
+    Ok(())
+}
+fn source_contract() -> Contract {
+    Contract {
+        interface: id("content_source"),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            (
+                "read".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            ),
+            (
+                "cancelled".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+        ]),
+    }
+}
+fn read(state: &Ui, request: Read) -> Result<serde_json::Value> {
+    if request.limit == 0 || request.limit > 100 {
+        return Err(Error::InvalidArguments("内容读取limit必须为1..100".into()));
+    }
+    let page = |values: Vec<serde_json::Value>| {
+        serde_json::Value::Array(
+            values
+                .into_iter()
+                .skip(request.offset)
+                .take(request.limit)
+                .collect(),
+        )
+    };
+    match request.section.as_str() {
+        "agents" => Ok(page(
+            state
+                .snapshot
+                .agents
+                .values()
+                .map(serde_json::to_value)
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        )),
+        "tasks" => Ok(page(
+            state
+                .snapshot
+                .tasks
+                .values()
+                .map(serde_json::to_value)
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        )),
+        "inbox" => Ok(page(
+            state
+                .snapshot
+                .interactions
+                .values()
+                .filter(|interaction| !interaction.expired && interaction.answer.is_none())
+                .map(serde_json::to_value)
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        )),
+        "messages" => {
+            let agent = request
+                .id
+                .or_else(|| state.agent().map(|agent| agent.id))
+                .ok_or_else(|| Error::Unknown("agent".into()))?;
+            let agent = state
+                .snapshot
+                .agents
+                .get(&agent)
+                .ok_or_else(|| Error::Unknown("agent".into()))?;
+            let session = &state.snapshot.sessions[&agent.session];
+            Ok(serde_json::Value::Array(
+                session
+                    .messages
+                    .iter()
+                    .skip(request.offset)
+                    .take(request.limit)
+                    .map(serde_json::to_value)
+                    .collect::<std::result::Result<_, _>>()?,
+            ))
+        }
+        "run" => {
+            let run = state
+                .snapshot
+                .runs
+                .get(
+                    &request
+                        .id
+                        .ok_or_else(|| Error::InvalidArguments("run需要id".into()))?,
+                )
+                .ok_or_else(|| Error::Unknown("run".into()))?;
+            Ok(serde_json::to_value(run)?)
+        }
+        _ => Err(Error::InvalidArguments("未知内容读取section".into())),
+    }
+}
+pub(super) async fn prepare(
+    application: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<Ui>>,
+    changes: &watch::Sender<u64>,
+    width: u16,
+    height: u16,
+) -> Result<()> {
+    let area = ratatui::layout::Rect::new(0, 0, width, height);
+    crate::render::begin_prepare(&mut state.borrow_mut(), area);
+    let revision = *changes.borrow();
+    let plans = {
+        let state = state.borrow();
+        state
+            .desktop
+            .arrange(area)
+            .into_iter()
+            .filter_map(|placement| {
+                state
+                    .desktop
+                    .window(placement.window)
+                    .map(|window| window.buffer)
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|id| {
+                let buffer = state.desktop.buffer(id)?;
+                KINDS.contains(&buffer.content.kind).then_some((
+                    id,
+                    buffer.content.kind,
+                    buffer.content.agent,
+                    buffer.revision,
+                    buffer.content.query.clone(),
+                    buffer.content.provider,
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    let status = application.status().await.map_err(bridge)?;
+    for (buffer, kind, agent, expected, query, previous) in plans {
+        if *changes.borrow() != revision {
+            break;
+        }
+        let name = interface(kind);
+        let provider = application.provider(&name).await.map_err(bridge)?;
+        if previous.is_some_and(|previous| {
+            Some(previous) != provider
+                && status.get(previous.fiber).is_some_and(|status| {
+                    status.epoch == previous.epoch
+                        && !status.retired
+                        && matches!(
+                            status.state,
+                            composition_core::FiberState::Active
+                                | composition_core::FiberState::Loading
+                        )
+                })
+        }) {
+            continue;
+        }
+        let Some(provider) = provider else {
+            offline(state, changes, buffer, "内容提供者不可用");
+            continue;
+        };
+        let _ = provider;
+        let request = ContentRequest {
+            buffer: buffer.0,
+            agent,
+            revision,
+            kind: format!("{kind:?}"),
+            query,
+        };
+        let result = tokio::time::timeout(
+            Duration::from_millis(250),
+            project(
+                application,
+                root,
+                state.clone(),
+                changes.clone(),
+                request,
+                &name,
+            ),
+        )
+        .await
+        .map_err(|_| Error::Protocol("内容提供者超过250ms绘制预算".into()))
+        .and_then(|result| result);
+        match result {
+            Ok((document, owner)) => {
+                let _pin = match owner.pin_live().await {
+                    Ok(pin) => pin,
+                    Err(_) => {
+                        offline(state, changes, buffer, "内容提供者已退役");
+                        continue;
+                    }
+                };
+                if *changes.borrow() != revision {
+                    continue;
+                }
+                let mut state = state.borrow_mut();
+                let Some(target) = state.desktop.buffer_mut(buffer) else {
+                    continue;
+                };
+                if target.revision != expected {
+                    continue;
+                }
+                target.content.lines = document.lines;
+                target.content.items = document.items;
+                target.content.pages = document.pages;
+                target.content.provider = Some(owner.identity());
+                target.content.offline = false;
+                target.content.error = None;
+                target.revision = target.revision.saturating_add(1);
+            }
+            Err(error) => offline(state, changes, buffer, &error.to_string()),
+        }
+    }
+    crate::render::finish_prepare(&mut state.borrow_mut(), area);
+    Ok(())
+}
+fn offline(state: &Rc<RefCell<Ui>>, changes: &watch::Sender<u64>, id: BufferId, error: &str) {
+    let mut state = state.borrow_mut();
+    let mut dirty = false;
+    if let Some(buffer) = state.desktop.buffer_mut(id) {
+        dirty = !buffer.content.offline || buffer.content.error.as_deref() != Some(error);
+        buffer.content.offline = true;
+        buffer.content.error = Some(error.into());
+    }
+    if dirty {
+        state.message = format!("内容组件：{error}");
+        super::desktop::touch(changes);
+    }
+}
+async fn project(
+    application: &Application,
+    root: &GuestContext,
+    state: Rc<RefCell<Ui>>,
+    changes: watch::Sender<u64>,
+    request: ContentRequest,
+    name: &str,
+) -> Result<(
+    super::document::NativeDocument,
+    composition_core::ActivationOwner,
+)> {
+    let scope = application
+        .scope_in(root, "ui.content.request", vec![name.into()])
+        .await
+        .map_err(bridge)?;
+    let token = application.cancellation().child_token();
+    let cancel = CancelOnDrop(token.clone());
+    let revision = request.revision;
+    let source = Object::export(
+        &application.executor(),
+        scope.context(),
+        source_contract(),
+        move |_, method, mut args| {
+            let state = state.clone();
+            let changes = changes.clone();
+            let token = token.clone();
+            Box::pin(async move {
+                if method == "cancelled" {
+                    token.cancelled().await;
+                    return Ok(Effect::read(Wire::Null));
+                }
+                if token.is_cancelled() || *changes.borrow() != revision {
+                    return Err(foreign("内容快照已过期"));
+                }
+                let Wire::String(input) = args.remove(0) else {
+                    unreachable!()
+                };
+                let query: Read = serde_json::from_str(&input).map_err(foreign)?;
+                let output =
+                    serde_json::to_string(&read(&state.borrow(), query)).map_err(foreign)?;
+                if output.len() > 8_388_608 {
+                    return Err(foreign("读取结果超过8MiB，请分页"));
+                }
+                Ok(Effect::read(Wire::String(output)))
+            })
+        },
+    )
+    .map_err(bridge)?;
+    let result = async {
+        let owner = scope.context().provider_owner(name).await.map_err(bridge)?;
+        let object = scope.require(name).await.map_err(bridge)?;
+        let Wire::String(output) = scope
+            .call(
+                &object,
+                "project",
+                vec![
+                    Wire::String(serde_json::to_string(&request)?),
+                    Wire::Object(source),
+                ],
+            )
+            .await
+            .map_err(bridge)?
+        else {
+            return Err(Error::Protocol("内容组件返回错误类型".into()));
+        };
+        if output.len() > 8_388_608 {
+            return Err(Error::InvalidOutput("内容投影超过8MiB".into()));
+        }
+        let document: Document = serde_json::from_str(&output)?;
+        Ok((document.native()?, owner))
+    }
+    .await;
+    cancel.0.cancel();
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and_then(|value| cleanup.map(|_| value))
+}

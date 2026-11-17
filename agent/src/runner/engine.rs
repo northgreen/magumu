@@ -21,6 +21,7 @@ pub(crate) enum WorkerEvent {
     },
     Prepare {
         run: Id,
+        catalog: Vec<ToolSpec>,
         reply: oneshot::Sender<Result<Prepared>>,
     },
     ContextBuilt {
@@ -95,6 +96,19 @@ pub(crate) struct Worker {
 
 impl Engine {
     pub(crate) fn worker(&mut self, event: WorkerEvent) {
+        let event = match event {
+            WorkerEvent::Authorize { reply, .. }
+                if self.client.application().cancellation().is_cancelled() =>
+            {
+                let _ = reply.send(Err(Error::Cancelled));
+                return;
+            }
+            event => event,
+        };
+        if matches!(event, WorkerEvent::Authorize { .. }) && !self.commits.is_empty() {
+            self.deferred_workers.push(event);
+            return;
+        }
         match event {
             WorkerEvent::Phase { run, state } => {
                 tracing::debug!(event="run_phase",run,state=?state,"执行阶段更新");
@@ -116,9 +130,14 @@ impl Engine {
                 }
                 self.publish(EventKind::Changed);
             }
-            WorkerEvent::Prepare { run, reply } => {
-                let result = self.prepare(run);
-                let _ = reply.send(result);
+            WorkerEvent::Prepare {
+                run,
+                reply,
+                catalog,
+            } => {
+                self.snapshot.catalog = catalog.clone();
+                let result = self.prepare(run, catalog);
+                self.confirm(reply, result);
             }
             WorkerEvent::ContextBuilt {
                 run,
@@ -155,7 +174,7 @@ impl Engine {
                     self.snapshot.runs.get_mut(&run).unwrap().prompt = prompt;
                     Ok(())
                 })();
-                let _ = reply.send(result);
+                self.confirm(reply, result);
             }
             WorkerEvent::Delta { run, text } => {
                 if let Some(r) = self.snapshot.runs.get_mut(&run) {
@@ -180,7 +199,7 @@ impl Engine {
                 reply,
             } => {
                 let result = self.authorize(run, spec, call, approved);
-                let _ = reply.send(result);
+                self.confirm(reply, result);
             }
             WorkerEvent::ToolDone { run, call, result } => {
                 let agent = self.snapshot.runs[&run].agent;
@@ -335,7 +354,7 @@ impl Engine {
             }
         }
     }
-    fn prepare(&mut self, run: Id) -> Result<Prepared> {
+    fn prepare(&mut self, run: Id, catalog: Vec<ToolSpec>) -> Result<Prepared> {
         let r = &self.snapshot.runs[&run];
         let a = &self.snapshot.agents[&r.agent];
         let task = &self.snapshot.tasks[&r.task];
@@ -346,7 +365,7 @@ impl Engine {
         if !self.models.contains_key(&a.model) {
             return Err(Error::Unknown(a.model.clone()));
         }
-        let mut all = self.tools.snapshot();
+        let mut all = catalog;
         all.extend(special_specs());
         let tools = all
             .into_iter()

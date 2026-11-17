@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import pty
-import re
+import pyte
 import select
 import signal
 import struct
@@ -48,6 +48,8 @@ def main():
             env={**os.environ, "TERM": "xterm-256color"},
         )
         output = bytearray()
+        screen = pyte.Screen(120, 30)
+        stream = pyte.ByteStream(screen)
 
         def events(name):
             path = logs / "diagnostic.jsonl"
@@ -64,14 +66,16 @@ def main():
             return result
 
         def visible():
-            return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
+            return "\n".join(screen.display).encode()
 
         def until(check, label):
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
                 ready, _, _ = select.select([master], [], [], 0.03)
                 if ready:
-                    output.extend(os.read(master, 65536))
+                    chunk = os.read(master, 65536)
+                    output.extend(chunk)
+                    stream.feed(chunk)
                 if check():
                     return
                 assert process.poll() is None, (label, output[-2000:])
@@ -158,11 +162,14 @@ def main():
                 fcntl.ioctl(
                     slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
                 )
+                screen.resize(lines=rows, columns=cols)
                 os.kill(process.pid, signal.SIGWINCH)
                 for _ in range(5):
                     ready, _, _ = select.select([master], [], [], 0.03)
                     if ready:
-                        output.extend(os.read(master, 65536))
+                        chunk = os.read(master, 65536)
+                        output.extend(chunk)
+                        stream.feed(chunk)
             send("\x04")
             process.wait(timeout=8)
             assert process.returncode == 0

@@ -5,15 +5,16 @@
 ## 分层
 
 - `framework/`：与业务无关的 Desktop、Buffer、Window、Tab、分割树、锚定浮窗、层级、模态、焦点与命中；契约见该目录 AGENTS.md
+- `components/`：与agent共用Application的Desktop/Terminal/Input/Bridge、编辑、内容与命令能力；公开/受限Desktop接口属于同一core组件，约束见该目录AGENTS.md
 - `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
-- `render.rs`：按 Desktop 布局绘制各 Window，不再自行决定页面或浮层几何
+- `render.rs`：prepare负责内容/候选/视口更新，render仅接受只读Ui，按Desktop布局绘制，不await服务或写入状态
 - `render/content.rs`：将运行时快照投影为 Buffer 的正文、列表或交互页；同一 Buffer 在一帧只构造一次，未展示的内容不构造
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
-- `lib.rs`：终端生命周期、有界异步命令提交、输入/事件/时钟循环
+- `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - `keys.rs`：全局动作、窗口前缀、焦点窗口和具体内容的输入路由
 - `state.rs`：业务快照、调度命令和文件附件；View 是业务默认视图，不能与框架 Tab 混用
 - `editor.rs`：共享文本编辑器和字素簇布局；实际绘制与光标定位使用同一硬折行规则
-- `bindings.rs`、`commands.rs`：可配置按键及共用斜杠命令目录
+- `bindings.rs`、`commands.rs`：物理按键映射、拥有型命令描述和窗口局部候选状态；生产目录来自core注册服务，默认描述仅由内置命令提供者发布
 
 ## 交互不变量
 
@@ -51,3 +52,5 @@ python3 app/tests/pty_long_output.py
 ```
 
 PTY 使用本地配置和回环模型，不依赖用户配置或付费服务。当前实际验证平台为 Linux，不宣称 Windows PTY 已验证
+
+窗口与smoke测试通过pyte维护真实VT屏幕，依赖见app/tests/requirements.txt。不能把移除ANSI后的增量字节串当作当前屏幕，任务验收须等待最新任务修订在屏幕上可见

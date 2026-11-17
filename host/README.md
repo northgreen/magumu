@@ -12,6 +12,8 @@ composition_host提供agent与TUI共用的组件装配入口，基于composition
 
 Application可以克隆，所有克隆共享同一Runtime、Executor与目录。它不复制业务状态；Coordinator与Desktop仍由各自单写者管理
 
+`provide_with`声明提供者依赖；`provide_in`、`scope_in`可明确指定所有权父级。`provide_bundle_in`让同一状态权威发布多个契约门面，不复制内部状态。`request_shutdown`只发送根停止信号，最终退役及执行器关闭仍由应用所有者调用`shutdown`
+
 依赖代次、副作用回执和在途调用使用core原有规则。局部装配与清理不等待全局settle，避免被无关长调用阻塞。正常关闭后资源释放；清理失败返回错误，不强制卸载仍有原生回执的组件
 
 测试：`cargo test -p composition_host`

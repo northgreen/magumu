@@ -9,21 +9,21 @@ pub use bindings::Bindings;
 mod render;
 mod state;
 mod workspace;
+pub use commands::SlashCommand;
 #[cfg(test)]
 use crossterm::event::{KeyCode, KeyModifiers};
 use crossterm::{
-    event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, EventStream, KeyEventKind, MouseButton, MouseEventKind,
-    },
+    event::{DisableBracketedPaste, DisableMouseCapture, Event, EventStream, KeyEventKind},
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{LeaveAlternateScreen, disable_raw_mode},
 };
 pub use editor::Editor;
 use futures_util::StreamExt;
 use next_agent::{Client, Command, Error, Result};
-use ratatui::{Terminal, backend::CrosstermBackend};
-pub use render::render;
+#[cfg(test)]
+use ratatui::Terminal;
+pub use render::{prepare, render};
+pub mod components;
 pub use state::{Ui, View};
 use std::io::{IsTerminal, stdout};
 pub use workspace::{AppBuffer, BufferKind};
@@ -60,17 +60,11 @@ pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()>
         restore();
         previous(info);
     }));
-    enable_raw_mode()?;
-    let _guard = Guard;
-    execute!(
-        stdout(),
-        EnterAlternateScreen,
-        EnableBracketedPaste,
-        EnableMouseCapture
-    )?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-    let mut events = client.subscribe();
-    let mut ui = Ui::new(client.snapshot().await?);
+    let ui = components::DesktopSession::mount(&client, bindings).await?;
+    let bridge = components::AgentBridge::mount(&ui, &client).await?;
+    let mut events = bridge.subscribe();
+    let terminal = components::TerminalClient::mount(&ui).await?;
+    let mut changes = ui.subscribe();
     let mut input = EventStream::new();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
     let mut dirty = true;
@@ -78,49 +72,60 @@ pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()>
     let mut frames = 0_u8;
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
     let mut pending = Vec::new();
-    while !ui.quitting {
+    let mut quitting = false;
+    while !quitting {
         tokio::select! {
+            _=changes.changed()=>{dirty=true;},
             event=input.next()=>match event{
                 Some(Ok(Event::Key(key))) if key.kind==KeyEventKind::Press=>{
-                    match key_action(&mut ui,bindings.map(key)){Ok(Some(command))=>{
-                        let(client,completed)=(client.clone(),completed.clone());
-                        let agent=if ui.auto_assign&&matches!(command,Command::CreateTask{..}){ui.agent().map(|a|a.id)}else{None};
-                        ui.message="Request pending…".into();
+                    match ui.dispatch(components::InputAction::Key(key)).await{Ok(response)=>{quitting=response.quitting;if let Some(command)=response.command{
+                        let(client,completed)=(bridge.clone(),completed.clone());
+                        let agent=response.auto_assign;
+                        ui.dispatch(components::InputAction::Notice("Request pending…".into())).await?;
                         pending.retain(|task:&tokio::task::JoinHandle<()>|!task.is_finished());
                         pending.push(tokio::task::spawn_local(async move{let result=submit(&client,command,agent).await;let _=completed.send(result).await;}));
-                    },Ok(None)=>{},Err(error)=>ui.message=error.to_string()}
+                    }},Err(error)=>{ui.dispatch(components::InputAction::Notice(error.to_string())).await?;}}
                     dirty=true;
                 },
-                Some(Ok(Event::Paste(text)))=>{ui.insert_text(&text);dirty=true;},
-                Some(Ok(Event::Mouse(event)))=>{match event.kind{MouseEventKind::Down(MouseButton::Left)=>{if let Err(error)=ui.click(event.column,event.row){ui.message=error.to_string();}},MouseEventKind::ScrollUp=>ui.scroll_at(event.column,event.row,-3),MouseEventKind::ScrollDown=>ui.scroll_at(event.column,event.row,3),_=>{}}dirty=true;},
+                Some(Ok(Event::Paste(text)))=>{ui.dispatch(components::InputAction::Paste(text)).await?;dirty=true;},
+                Some(Ok(Event::Mouse(event)))=>{if let Err(error)=ui.dispatch(components::InputAction::Mouse(event)).await{ui.dispatch(components::InputAction::Notice(error.to_string())).await?;}dirty=true;},
                 Some(Ok(Event::Resize(..)))=>dirty=true,
                 Some(Err(error))=>return Err(Error::Io(error.to_string())),None=>break,_=>{},
             },
             event=events.recv()=>{
-                if event.is_err()||event.as_ref().is_ok_and(|e|e.sequence>ui.snapshot.sequence){refresh=true;}
+                if event.is_err()||event.as_ref().is_ok_and(|e|e.sequence>ui.sequence()){refresh=true;}
             },
-            Some(result)=replies.recv()=>{ui.message=match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()};refresh=true;dirty=true;},
+            Some(result)=replies.recv()=>{ui.dispatch(components::InputAction::Notice(match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()})).await?;refresh=true;dirty=true;},
             _=tick.tick()=>{
-                frames=(frames+1)%30;if frames==0&&ui.snapshot.agents.values().any(|a|a.current.is_some()){dirty=true;}
-                if refresh{ui.update(client.snapshot().await?);refresh=false;dirty=true;}
+                frames=(frames+1)%30;if frames==0&&ui.running(){dirty=true;}
+                if refresh{ui.dispatch(components::InputAction::Snapshot(Box::new(bridge.snapshot().await?))).await?;refresh=false;dirty=true;}
                 if dirty{
-                    terminal.draw(|frame|render(frame,&mut ui))?;dirty=false;
+                    let(width,height)=terminal.size().await?;ui.dispatch(components::InputAction::Prepare{width,height}).await?;terminal.draw().await?;dirty=false;
                     if cfg!(debug_assertions)&&std::env::var_os("NEXT_AGENTS_TEST_PANIC").is_some(){panic!("terminal restoration test");}
                 }
             },
         }
     }
-    ui.message = "Stopping agents and collecting in-flight operations…".into();
-    terminal.draw(|f| render(f, &mut ui))?;
+    ui.dispatch(components::InputAction::Notice(
+        "Stopping agents and collecting in-flight operations…".into(),
+    ))
+    .await?;
+    terminal.draw().await?;
+    terminal.close().await?;
+    if quitting {
+        client.application().request_shutdown();
+    }
     drop(replies);
     for request in pending {
         let _ = request.await;
     }
+    bridge.close().await?;
+    ui.close().await?;
     tracing::info!(event = "tui_stopped", "终端执行收尾完成");
     Ok(())
 }
 async fn submit(
-    client: &Client,
+    client: &components::AgentBridge,
     command: Command,
     agent: Option<next_agent::Id>,
 ) -> Result<next_agent::Id> {
@@ -181,7 +186,12 @@ mod tests {
             let mut ui = Ui::new(snapshot);
             let mut terminal =
                 Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
-            terminal.draw(|f| render(f, &mut ui)).unwrap();
+            {
+                let area = terminal.get_frame().area();
+                prepare(&mut ui, area);
+                terminal.draw(|f| render(f, &ui))
+            }
+            .unwrap();
             let text = terminal
                 .backend()
                 .buffer()
@@ -244,7 +254,12 @@ mod tests {
         ui.update(snapshot);
         assert!(ui.message.contains("HTTP 400"));
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
-        terminal.draw(|f| render(f, &mut ui)).unwrap();
+        {
+            let area = terminal.get_frame().area();
+            prepare(&mut ui, area);
+            terminal.draw(|f| render(f, &ui))
+        }
+        .unwrap();
         let text = terminal
             .backend()
             .buffer()
@@ -298,7 +313,12 @@ mod tests {
                 Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
             let mut ui = Ui::new(next_agent::Snapshot::default());
             ui.pane().editor.insert("/mo");
-            terminal.draw(|frame| render(frame, &mut ui)).unwrap();
+            {
+                let area = terminal.get_frame().area();
+                prepare(&mut ui, area);
+                terminal.draw(|frame| render(frame, &ui))
+            }
+            .unwrap();
             if width >= 48 && height >= 12 {
                 let text = terminal
                     .backend()
@@ -411,7 +431,12 @@ mod tests {
             let backend = ratatui::backend::TestBackend::new(width, height);
             let mut terminal = Terminal::new(backend).unwrap();
             let mut ui = Ui::new(next_agent::Snapshot::default());
-            terminal.draw(|f| render(f, &mut ui)).unwrap();
+            {
+                let area = terminal.get_frame().area();
+                prepare(&mut ui, area);
+                terminal.draw(|f| render(f, &ui))
+            }
+            .unwrap();
             let text = terminal
                 .backend()
                 .buffer()

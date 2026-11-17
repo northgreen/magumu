@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import pyte
 import re
 import select
 import signal
@@ -42,6 +43,8 @@ def run(panic=False):
             env={**os.environ, "TERM": "xterm-256color", **({"NEXT_AGENTS_TEST_PANIC": "1"} if panic else {})},
         )
         output = bytearray()
+        screen = pyte.Screen(100, 28)
+        stream = pyte.ByteStream(screen)
 
         def visible_output():
             return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
@@ -50,7 +53,9 @@ def run(panic=False):
             ready, _, _ = select.select([master], [], [], timeout)
             if ready:
                 try:
-                    output.extend(os.read(master, 65536))
+                    chunk = os.read(master, 65536)
+                    output.extend(chunk)
+                    stream.feed(chunk)
                 except OSError as error:
                     if error.errno != errno.EIO:
                         raise
@@ -130,6 +135,11 @@ def run(panic=False):
             send("\x1b2")  # Alt+2：任务
             until(lambda: b"TASKS" in output, "task view")
             task = next(iter(snapshot()["tasks"].values()))
+            # 版本化操作必须基于真正显示的新结果，不能用已落盘的后台状态代替可见状态
+            until(
+                lambda: any("AwaitingReview" in line and f"v{task['revision']}" in line for line in screen.display),
+                "latest review result visible before acceptance",
+            )
             send(f"/accept {task['id']}\r")
             until(
                 lambda: any(
@@ -142,6 +152,7 @@ def run(panic=False):
                 fcntl.ioctl(
                     slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
                 )
+                screen.resize(lines=rows, columns=cols)
                 os.kill(process.pid, signal.SIGWINCH)
                 for _ in range(5):
                     pump()

@@ -1,0 +1,22 @@
+//! TUI组件服务；绘制只读Desktop，交互和扩展通过受管能力更新
+pub mod content;
+mod desktop;
+pub mod document;
+mod snapshot;
+pub use document::{Document, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle};
+mod authority;
+mod bridge;
+mod builtin_commands;
+pub mod command_registry;
+pub mod completion;
+mod control;
+pub mod editor;
+mod input;
+mod providers;
+mod terminal;
+mod window;
+mod workspace;
+pub use bridge::AgentBridge;
+pub use desktop::{DesktopSession, InputAction, desktop_contract};
+pub use snapshot::{BufferSnapshot, DesktopSnapshot, TabSnapshot, WindowSnapshot};
+pub use terminal::TerminalClient;

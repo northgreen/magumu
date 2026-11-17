@@ -1,8 +1,11 @@
 //! agent能力的组件装配和受管客户端，业务状态仍由Coordinator单写
+pub mod catalog;
 pub mod context;
 mod control;
 pub mod coordinator;
+pub mod journal;
 pub mod model;
+pub mod model_budget;
 pub mod policy;
 pub mod tool;
 pub mod workspace;

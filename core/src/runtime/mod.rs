@@ -129,6 +129,15 @@ impl Runtime {
     pub async fn status(&self) -> Result<Snapshot> {
         self.request(Command::Snapshot).await
     }
+    /// 只查询可发现的提供者身份，不暴露裸服务值
+    pub async fn provider(
+        &self,
+        key: crate::ServiceKey,
+        view: View,
+    ) -> Result<Option<crate::BindingId>> {
+        self.request(|reply| Command::Provider(key.0, view, reply))
+            .await
+    }
     /// Missing/cyclic dependencies are quiet inactive states, not a wait for
     /// impossible activation. Faulted cleanup returns a structured error.
     pub async fn settle(&self) -> Result<Snapshot> {

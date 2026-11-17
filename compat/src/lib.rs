@@ -3,7 +3,9 @@ mod contract;
 mod convert;
 mod executor;
 mod interface;
+mod json;
 mod kernel;
+pub use json::{json_decode, json_encode};
 mod object;
 pub use composition_compat_macros::{ComponentValue, component_interface, native_interface};
 pub use convert::{ComponentValue, ExportObject, ObjectRef, TypedEffect};
@@ -25,6 +27,8 @@ pub use value::Value;
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    RevisionConflict { expected: u64, actual: u64 },
+    InvalidOperation(String),
     NativeAbi(i32),
     NativeProtocol(String),
     NativeRemote(String),

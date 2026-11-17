@@ -71,6 +71,10 @@ impl Application {
     pub fn cancellation(&self) -> tokio_util::sync::CancellationToken {
         self.0.cancellation.clone()
     }
+    /// 请求组合根停止业务；Runtime退役仍由拥有Application的宿主显式执行
+    pub fn request_shutdown(&self) {
+        self.0.cancellation.cancel();
+    }
     pub fn executor(&self) -> LocalExecutor {
         self.0.executor.clone()
     }
@@ -145,6 +149,35 @@ impl Application {
     where
         F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
     {
+        self.provide_with(contract, vec![], factory).await
+    }
+    pub async fn provide_with<F>(
+        &self,
+        contract: Contract,
+        dependencies: Vec<String>,
+        factory: F,
+    ) -> Result<Service>
+    where
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
+    {
+        self.provide_in(&self.root()?, contract, dependencies, factory)
+            .await
+    }
+    pub async fn provide_in<F>(
+        &self,
+        parent: &GuestContext,
+        contract: Contract,
+        dependencies: Vec<String>,
+        factory: F,
+    ) -> Result<Service>
+    where
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
+    {
+        if !parent.belongs_to(&self.runtime()) {
+            return Err(Error::InvalidDefinition(
+                "组件父作用域属于其他Runtime".into(),
+            ));
+        }
         let interface = self.interfaces().declare_contract(contract)?;
         let name = interface.clone();
         let ex = self.executor();
@@ -152,7 +185,7 @@ impl Application {
         let component = self.0.loader.native(
             definition(
                 &format!("service:{interface}"),
-                vec![],
+                dependencies,
                 vec![interface.clone()],
             ),
             move |owner, _| {
@@ -165,7 +198,9 @@ impl Application {
                 })
             },
         )?;
-        let id = self.mount(component, View::default()).await?;
+        let id = self
+            .mount_under(parent.clone(), component, parent.view())
+            .await?;
         tracing::info!(event="service_mounted",interface=%name,"服务组件已挂载");
         Ok(Service {
             interface,
@@ -174,6 +209,75 @@ impl Application {
         })
     }
     pub async fn scope(&self, name: impl Into<String>, dependencies: Vec<String>) -> Result<Scope> {
+        let parent = composition_compat::active_context()
+            .filter(|context| context.belongs_to(&self.runtime()))
+            .map(Ok)
+            .unwrap_or_else(|| self.root())?;
+        self.scope_in(&parent, name, dependencies).await
+    }
+    /// 同一状态权威可发布公开与受限接口，但仍只有一个组件身份和生命周期
+    pub async fn provide_bundle_in<F>(
+        &self,
+        parent: &GuestContext,
+        contracts: Vec<Contract>,
+        dependencies: Vec<String>,
+        factory: F,
+    ) -> Result<FiberId>
+    where
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>> + 'static,
+    {
+        if !parent.belongs_to(&self.runtime()) || contracts.is_empty() {
+            return Err(Error::InvalidDefinition("无效的接口组合装配".into()));
+        }
+        let names = contracts
+            .into_iter()
+            .map(|contract| self.interfaces().declare_contract(contract))
+            .collect::<Result<Vec<_>>>()?;
+        let expected = names
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        if expected.len() != names.len() {
+            return Err(Error::InvalidDefinition("组合接口重复".into()));
+        }
+        let executor = self.executor();
+        let factory = Rc::new(factory);
+        let component = self.loader().native(
+            definition(&format!("bundle:{}", names[0]), dependencies, names),
+            move |owner, _| {
+                let executor = executor.clone();
+                let factory = factory.clone();
+                let expected = expected.clone();
+                Box::pin(async move {
+                    let objects = factory(owner.clone(), executor.clone()).await?;
+                    let actual = objects
+                        .iter()
+                        .map(|object| object.contract().interface.key())
+                        .collect::<std::collections::BTreeSet<_>>();
+                    if actual != expected || objects.len() != expected.len() {
+                        return Err(Error::InvalidContract("工厂返回接口与声明不一致".into()));
+                    }
+                    for object in objects {
+                        owner.provide_object(&executor, object).await?;
+                    }
+                    Ok(Effect::read(Value::Null))
+                })
+            },
+        )?;
+        self.mount_under(parent.clone(), component, parent.view())
+            .await
+    }
+    pub async fn scope_in(
+        &self,
+        parent: &GuestContext,
+        name: impl Into<String>,
+        dependencies: Vec<String>,
+    ) -> Result<Scope> {
+        if !parent.belongs_to(&self.runtime()) {
+            return Err(Error::InvalidDefinition(
+                "调用父作用域属于其他Runtime".into(),
+            ));
+        }
         let slot = Rc::new(RefCell::new(None));
         let save = slot.clone();
         let name = name.into();
@@ -187,12 +291,8 @@ impl Application {
                         Ok(Effect::read(Value::Null))
                     })
                 })?;
-        let parent = composition_compat::active_context()
-            .filter(|context| context.belongs_to(&self.runtime()))
-            .map(Ok)
-            .unwrap_or_else(|| self.root())?;
         let view = parent.view();
-        let id = self.mount_under(parent, component, view).await?;
+        let id = self.mount_under(parent.clone(), component, view).await?;
         let context = slot.borrow_mut().take().ok_or(Error::Closed)?;
         Ok(Scope {
             application: self.clone(),
@@ -268,6 +368,17 @@ impl Application {
     }
     pub async fn status(&self) -> Result<Snapshot> {
         self.0.runtime.status().await.map_err(Error::from)
+    }
+    pub async fn provider(&self, interface: &str) -> Result<Option<composition_core::BindingId>> {
+        let key = match self.interfaces().service_key(interface) {
+            Ok(key) => key,
+            Err(Error::UnknownInterface(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        self.runtime()
+            .provider(key, View::default())
+            .await
+            .map_err(Error::from)
     }
     pub async fn shutdown(&self) -> Result<()> {
         self.0.cancellation.cancel();

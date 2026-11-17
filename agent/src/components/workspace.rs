@@ -16,6 +16,13 @@ pub fn contract() -> Contract {
         types: BTreeMap::new(),
         methods: BTreeMap::from([
             (
+                "complete".into(),
+                Method {
+                    arguments: vec![Shape::String, Shape::String],
+                    output: Shape::String,
+                },
+            ),
+            (
                 "acquire".into(),
                 Method {
                     arguments: vec![Shape::String, Shape::Object(super::control::identity())],
@@ -61,6 +68,7 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
                 Ok(Effect::new(Wire::String("{\"Ok\":null}".into()),Box::new(move|_|Box::pin(async move{drop(guard);Ok(())}))))
             },
             "resolve"=>{let Wire::String(path)=args.remove(0)else{unreachable!()};let Wire::Bool(writing)=args.remove(0)else{unreachable!()};let output=resolve(std::path::Path::new(&root),&path,writing);Ok(Effect::read(Wire::String(serde_json::to_string(&output).map_err(foreign)?)))},
+            "complete"=>{let Wire::String(prefix)=args.remove(0)else{unreachable!()};let output=complete_path(&root,&prefix).await;Ok(Effect::read(Wire::String(serde_json::to_string(&output).map_err(foreign)?)))},
             "create"=>{let Wire::String(destination)=args.remove(0)else{unreachable!()};let output=async{let root=workspace_root(std::path::Path::new(&root))?;create_worktree(&root,std::path::Path::new(&destination)).await}.await;Ok(Effect::read(Wire::String(serde_json::to_string(&output).map_err(foreign)?)))},
             _=>Err(composition_compat::Error::UnknownMethod(method)),
         }
@@ -91,6 +99,32 @@ pub(crate) async fn resolve_tool(
         return Err(Error::Protocol("工作区路径返回错误类型".into()));
     };
     serde_json::from_str::<Result<PathBuf>>(&output).map_err(Error::from)?
+}
+async fn complete_path(root: &str, prefix: &str) -> Result<Option<String>> {
+    let relative = std::path::Path::new(prefix);
+    let parent = relative
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let path = resolve(std::path::Path::new(root), &parent.to_string_lossy(), false)?;
+    let name = relative.file_name().unwrap_or_default().to_string_lossy();
+    let mut entries = tokio::fs::read_dir(path).await?;
+    let mut matches = vec![];
+    let mut count = 0;
+    while let Some(entry) = entries.next_entry().await? {
+        count += 1;
+        if count > 4096 {
+            return Err(Error::Io("补全目录超过4096项".into()));
+        }
+        let value = entry.file_name().to_string_lossy().into_owned();
+        if value.starts_with(name.as_ref()) {
+            matches.push(value);
+        }
+    }
+    matches.sort();
+    Ok(matches
+        .first()
+        .map(|name| parent.join(name).to_string_lossy().into_owned()))
 }
 pub(crate) async fn acquire(context: &GuestContext, root: PathBuf, control: Object) -> Result<()> {
     let object = context.require_object(INTERFACE).await.map_err(bridge)?;

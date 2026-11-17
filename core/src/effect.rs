@@ -4,20 +4,27 @@ use std::{future::Future, pin::Pin};
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// One-shot inverse. Normal disposal always awaits it; no async work in Drop.
-pub struct Undo(Box<dyn FnOnce(Context) -> BoxFuture<'static, Result<()>> + Send>);
+type Inverse = Box<dyn FnOnce(Context) -> BoxFuture<'static, Result<()>> + Send>;
+pub struct Undo(Option<Inverse>);
 impl Undo {
     pub fn new<F, Fut>(inverse: F) -> Self
     where
         F: FnOnce(Context) -> Fut + Send + 'static,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        Self(Box::new(move |ctx| Box::pin(inverse(ctx))))
+        Self(Some(Box::new(move |ctx| Box::pin(inverse(ctx)))))
     }
     pub fn noop() -> Self {
-        Self::new(|_| async { Ok(()) })
+        Self(None)
     }
     pub(crate) async fn run(self, ctx: Context) -> Result<()> {
-        (self.0)(ctx).await
+        match self.0 {
+            Some(inverse) => inverse(ctx).await,
+            None => Ok(()),
+        }
+    }
+    pub(crate) fn is_noop(&self) -> bool {
+        self.0.is_none()
     }
 }
 

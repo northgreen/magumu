@@ -144,6 +144,14 @@ impl UserData for Child {}
 struct ExecutionBudget(Option<(u64, std::time::Duration)>);
 impl UserData for LuaContext {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("json_decode", |lua, this, input: String| {
+            let value = composition_compat::json_decode(&input).map_err(mlua::Error::external)?;
+            value::to_lua(lua, value, this, 0)
+        });
+        methods.add_method("json_encode", |lua, this, input: mlua::Value| {
+            let value = value::from_lua(lua, &this.executor, &this.owner, input, 0)?;
+            composition_compat::json_encode(value).map_err(mlua::Error::external)
+        });
         methods.add_method("continue", |lua, this, function: Function| {
             let endpoint =
                 value::function_endpoint(lua, &this.executor, this.owner.clone(), function)

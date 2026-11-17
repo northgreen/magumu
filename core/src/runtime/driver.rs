@@ -48,6 +48,9 @@ impl Driver {
         });
     }
     pub fn receipt(&mut self, id: FiberId, label: String, undo: Undo) {
+        if undo.is_noop() {
+            return;
+        }
         self.next_effect += 1;
         self.state
             .fibers

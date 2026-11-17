@@ -17,6 +17,8 @@ pub struct Pane {
     pub(crate) completion: crate::commands::Completion,
 }
 pub struct Ui {
+    pub(crate) completion_owner: Option<composition_core::BindingId>,
+    pub(crate) commands: Vec<crate::commands::SlashCommand>,
     pub snapshot: Snapshot,
     pub selected_agent: usize,
     pub selected_task: usize,
@@ -43,7 +45,15 @@ pub struct Ui {
 }
 impl Ui {
     pub fn new(snapshot: Snapshot) -> Self {
-        let mut ui = Self {
+        let mut ui = Self::empty(snapshot);
+        ui.commands = crate::commands::builtins();
+        ui.initialize_workspace();
+        ui
+    }
+    pub(crate) fn empty(snapshot: Snapshot) -> Self {
+        Self {
+            completion_owner: None,
+            commands: vec![],
             snapshot,
             selected_agent: 0,
             selected_task: 0,
@@ -63,9 +73,30 @@ impl Ui {
                     .into(),
             quitting: false,
             auto_assign: false,
-        };
-        ui.initialize_workspace();
-        ui
+        }
+    }
+    pub(crate) fn set_commands(&mut self, commands: Vec<crate::commands::SlashCommand>) {
+        if self.commands == commands {
+            return;
+        }
+        self.commands = commands;
+        let ids = self
+            .desktop
+            .buffers()
+            .filter(|buffer| buffer.content.pane.is_some())
+            .map(|buffer| buffer.id)
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.desktop
+                .buffer_mut(id)
+                .unwrap()
+                .content
+                .pane
+                .as_mut()
+                .unwrap()
+                .completion
+                .catalogue = self.commands.clone();
+        }
     }
     pub fn agent(&self) -> Option<&Agent> {
         self.focused_agent()
@@ -255,7 +286,14 @@ impl Ui {
                     .into(),
             },
             "/help" => {
-                self.message="/agent NAME ROLE [MODEL] · /task TEXT · /assign TASK AGENT · /pause TASK · /resume TASK · /cancel TASK · /handoff TASK AGENT · /accept TASK · /rework TASK TEXT · /answer ID TEXT · /send AGENT TEXT · /model NAME · /compress · /quit".into();
+                self.message = format!(
+                    "命令（F9查看说明与用法）：{}",
+                    self.commands
+                        .iter()
+                        .map(|command| command.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                );
                 return Ok(None);
             }
             "/quit" => {

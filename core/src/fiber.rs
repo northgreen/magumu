@@ -25,6 +25,9 @@ pub enum Blocker {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
+    pub required: Vec<crate::ServiceKey>,
+    pub provided: Vec<crate::ServiceKey>,
+    pub dependencies: Vec<(crate::ServiceKey, BindingId)>,
     pub id: FiberId,
     pub name: String,
     pub state: FiberState,

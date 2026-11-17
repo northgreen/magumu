@@ -29,6 +29,7 @@ impl Worker {
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::Prepare {
             run: self.run,
+            catalog: crate::components::catalog::snapshot(&self.client.application()).await?,
             reply: tx,
         })
         .await?;

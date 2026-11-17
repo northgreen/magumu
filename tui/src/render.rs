@@ -1,6 +1,6 @@
 use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
 mod completion;
-mod content;
+pub(crate) mod content;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -13,9 +13,79 @@ const MUTED: Color = Color::Rgb(132, 149, 145);
 const ACCENT: Color = Color::Rgb(118, 215, 180);
 const BG: Color = Color::Rgb(17, 25, 28);
 
-pub fn render(frame: &mut Frame, ui: &mut Ui) {
-    let area = frame.area();
+pub fn prepare(ui: &mut Ui, area: Rect) {
+    begin_prepare(ui, area);
+    refresh_buffers(ui);
+    finish_prepare(ui, area);
+}
+pub(crate) fn begin_prepare(ui: &mut Ui, area: Rect) {
     ui.last_area = area;
+    ui.save_cursor();
+    ui.sync_candidates();
+}
+pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
+    for placement in ui.desktop.arrange(area) {
+        if placement.area.width > 0 && placement.area.height > 0 {
+            let viewport = prepared_viewport(ui, placement.window, placement.area);
+            *ui.desktop.viewport_mut(placement.window).unwrap() = viewport;
+        }
+    }
+    let _ = ui.desktop.take_invalidated();
+}
+fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Viewport {
+    let window = ui.desktop.window(id).unwrap();
+    let buffer = &ui.desktop.buffer(window.buffer).unwrap().content;
+    let mut view = window.viewport.clone();
+    let border = if window.border { 2 } else { 0 };
+    if buffer.pane.is_some() {
+        let mut editor = buffer.pane.as_ref().unwrap().editor.clone();
+        editor.cursor = view.cursor.min(editor.text.len());
+        while !editor.text.is_char_boundary(editor.cursor) {
+            editor.cursor -= 1;
+        }
+        let (_, row) = editor.position(area.width.saturating_sub(border).max(1) as usize);
+        if view.follow {
+            view.scroll = row
+                .saturating_sub(area.height.saturating_sub(border).max(1) as usize - 1)
+                .min(u16::MAX as usize) as u16;
+        }
+        return view;
+    }
+    if (buffer.kind == BufferKind::Extension && !buffer.items.is_empty())
+        || matches!(
+            buffer.kind,
+            BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette
+        )
+    {
+        view.selection = view.selection.min(buffer.items.len().saturating_sub(1));
+        return view;
+    }
+    let lines = if matches!(buffer.kind, BufferKind::Inbox | BufferKind::Extension)
+        && !buffer.pages.is_empty()
+    {
+        buffer.pages[view.selection.min(buffer.pages.len() - 1)].clone()
+    } else {
+        buffer.lines.clone()
+    };
+    let count = Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .line_count(area.width.saturating_sub(border).max(1));
+    let max = count
+        .saturating_sub(area.height.saturating_sub(border) as usize)
+        .min(u16::MAX as usize) as u16;
+    if buffer.kind == BufferKind::Conversation && view.follow {
+        view.scroll = max;
+    } else {
+        view.scroll = view.scroll.min(max);
+        if buffer.kind == BufferKind::Conversation && view.scroll == max {
+            view.follow = true;
+        }
+    }
+    view
+}
+/// 仅绘制已准备内容，不改变Desktop、候选、内容或光标状态
+pub fn render(frame: &mut Frame, ui: &Ui) {
+    let area = frame.area();
     frame.render_widget(
         Block::default().style(Style::default().bg(BG).fg(INK)),
         area,
@@ -30,9 +100,6 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
         );
         return;
     }
-    ui.save_cursor();
-    ui.sync_candidates();
-    refresh_buffers(ui);
     let placements = ui.desktop.arrange(area);
     for placement in placements {
         if placement.area.width == 0 || placement.area.height == 0 {
@@ -43,7 +110,6 @@ pub fn render(frame: &mut Frame, ui: &mut Ui) {
         }
         render_window(frame, ui, placement.window, placement.area);
     }
-    let _ = ui.desktop.take_invalidated();
 }
 fn refresh_buffers(ui: &mut Ui) {
     let visible = ui
@@ -57,37 +123,56 @@ fn refresh_buffers(ui: &mut Ui) {
         .desktop
         .buffers()
         .filter(|b| visible.contains(&b.id))
-        .map(|b| (b.id, b.content.kind, b.content.agent))
+        .map(|b| (b.id, b.content.kind))
         .collect::<Vec<_>>();
-    for (id, kind, agent) in plans {
+    for (id, kind) in plans {
         if matches!(kind, BufferKind::Editor | BufferKind::Candidates) {
             continue;
         }
-        if kind == BufferKind::Palette {
-            let query = ui.desktop.buffer(id).unwrap().content.query.to_lowercase();
-            let items = crate::commands::COMMANDS
-                .iter()
-                .filter(|c| {
-                    format!("{} {}", c.name, c.description)
-                        .to_lowercase()
-                        .contains(&query)
-                })
-                .map(|c| ListItem::new(format!("{} {}\n{}", c.name, c.usage, c.description)))
-                .collect();
-            let buffer = ui.desktop.buffer_mut(id).unwrap();
-            buffer.content.items = items;
-            buffer.content.lines = styled_text(&format!("筛选：{query}"));
+        if kind == BufferKind::Extension {
             continue;
         }
-        let projection = content::build(ui, kind, agent);
+        let projection = project_buffer(ui, id);
         let buffer = ui.desktop.buffer_mut(id).unwrap();
         buffer.content.lines = projection.lines;
-        buffer.content.items = projection.items;
+        buffer.content.items = projection
+            .items
+            .into_iter()
+            .map(|item| ListItem::new(item.text).style(item.style))
+            .collect();
         buffer.content.pages = projection.pages;
         buffer.revision = ui.snapshot.sequence;
     }
 }
-fn render_window(frame: &mut Frame, ui: &mut Ui, id: WindowId, area: Rect) {
+pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content::Projection {
+    let buffer = &ui.desktop.buffer(id).unwrap().content;
+    if buffer.kind == BufferKind::Palette {
+        let query = buffer.query.to_lowercase();
+        let items = ui
+            .commands
+            .iter()
+            .filter(|command| {
+                format!("{} {}", command.name, command.description)
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .map(|command| {
+                content::ContentItem::new(format!(
+                    "{} {}\n{}",
+                    command.name, command.usage, command.description
+                ))
+            })
+            .collect();
+        content::Projection {
+            lines: styled_text(&format!("筛选：{query}")),
+            items,
+            pages: vec![],
+        }
+    } else {
+        content::build(ui, buffer.kind, buffer.agent)
+    }
+}
+fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     let window = ui.desktop.window(id).unwrap().clone();
     let focused = ui.desktop.focused() == Some(id);
     let buffer = ui.desktop.buffer(window.buffer).unwrap();
@@ -136,6 +221,11 @@ fn render_window(frame: &mut Frame, ui: &mut Ui, id: WindowId, area: Rect) {
         completion::render_completion(frame, ui, area);
         return;
     }
+    let title = if buffer.content.offline {
+        format!("{title} · 内容提供者离线")
+    } else {
+        title
+    };
     let title = window.title.as_deref().unwrap_or(&title);
     let label = format!("{} W{} B{} ", title, id.0, window.buffer.0);
     let block = if window.border {
@@ -145,7 +235,7 @@ fn render_window(frame: &mut Frame, ui: &mut Ui, id: WindowId, area: Rect) {
     };
     let border = if window.border { 2 } else { 0 };
     let margin = border / 2;
-    if kind == BufferKind::Editor {
+    if buffer.content.pane.is_some() {
         let mut editor = buffer.content.pane.as_ref().unwrap().editor.clone();
         editor.cursor = window.viewport.cursor.min(editor.text.len());
         while !editor.text.is_char_boundary(editor.cursor) {
@@ -165,7 +255,6 @@ fn render_window(frame: &mut Frame, ui: &mut Ui, id: WindowId, area: Rect) {
                 .block(block),
             area,
         );
-        ui.desktop.viewport_mut(id).unwrap().scroll = scroll;
         if focused
             && row >= scroll as usize
             && row < (scroll as usize + inner)
@@ -179,10 +268,12 @@ fn render_window(frame: &mut Frame, ui: &mut Ui, id: WindowId, area: Rect) {
         }
         return;
     }
-    if matches!(
-        kind,
-        BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette
-    ) {
+    if (kind == BufferKind::Extension && !buffer.content.items.is_empty())
+        || matches!(
+            kind,
+            BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette
+        )
+    {
         let selection = window
             .viewport
             .selection
@@ -195,10 +286,11 @@ fn render_window(frame: &mut Frame, ui: &mut Ui, id: WindowId, area: Rect) {
             area,
             &mut ListState::default().with_selected(Some(selection)),
         );
-        ui.desktop.viewport_mut(id).unwrap().selection = selection;
         return;
     }
-    let lines = if kind == BufferKind::Inbox && !buffer.content.pages.is_empty() {
+    let lines = if matches!(kind, BufferKind::Inbox | BufferKind::Extension)
+        && !buffer.content.pages.is_empty()
+    {
         buffer.content.pages[window
             .viewport
             .selection
@@ -212,15 +304,8 @@ fn render_window(frame: &mut Frame, ui: &mut Ui, id: WindowId, area: Rect) {
     let max = count
         .saturating_sub(area.height.saturating_sub(border) as usize)
         .min(u16::MAX as usize) as u16;
-    let view = ui.desktop.viewport_mut(id).unwrap();
-    if kind == BufferKind::Conversation && view.follow {
-        view.scroll = max;
-    } else {
-        view.scroll = view.scroll.min(max);
-        if kind == BufferKind::Conversation && view.scroll == max {
-            view.follow = true;
-        }
-    }
+    let view = &window.viewport;
+    let _ = max;
     frame.render_widget(
         paragraph
             .scroll((view.scroll, view.horizontal))
@@ -235,7 +320,7 @@ fn panel(title: &str) -> Block<'static> {
         .style(Style::default().bg(BG).fg(INK))
         .border_style(Style::default().fg(MUTED))
 }
-fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_control() && c != '\n' && c != '\t' {

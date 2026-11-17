@@ -25,12 +25,18 @@ pub struct ActivationOwner {
     pub(crate) who: BindingId,
 }
 impl ActivationOwner {
+    /// 仅允许仍对外生效的当前代次，不接受退役中的新业务调用
+    pub async fn pin_live(&self) -> Result<CallLease> {
+        self.runtime
+            .request(|reply| Command::Pin(self.who, true, reply))
+            .await
+    }
     pub fn identity(&self) -> BindingId {
         self.who
     }
     pub async fn pin(&self) -> Result<CallLease> {
         self.runtime
-            .request(|reply| Command::Pin(self.who, reply))
+            .request(|reply| Command::Pin(self.who, false, reply))
             .await
     }
 }
@@ -40,6 +46,9 @@ impl Drop for CallLease {
     }
 }
 impl Context {
+    pub fn is_cleanup(&self) -> bool {
+        self.cleanup
+    }
     pub fn belongs_to(&self, runtime: &Runtime) -> bool {
         self.runtime.same_instance(runtime)
     }
@@ -88,7 +97,7 @@ impl Context {
     }
     pub async fn pin_installed(&self) -> Result<CallLease> {
         self.runtime
-            .request(|reply| Command::Pin(self.who, reply))
+            .request(|reply| Command::Pin(self.who, false, reply))
             .await
     }
 

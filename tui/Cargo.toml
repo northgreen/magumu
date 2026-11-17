@@ -5,11 +5,20 @@ edition.workspace = true
 
 [dependencies]
 next_agent.workspace = true
+composition_host.workspace = true
+composition_core.workspace = true
+composition_compat.workspace = true
+serde.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 futures-util.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+composition_lua.workspace = true

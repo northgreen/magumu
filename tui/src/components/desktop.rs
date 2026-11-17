@@ -1,0 +1,373 @@
+use crate::{Bindings, Ui, framework::*, key_action, workspace::AppBuffer};
+use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
+use composition_host::Scope;
+use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use next_agent::{Client, Command, Error, Result, Snapshot};
+use ratatui::{Frame, layout::Rect};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+pub const DESKTOP: &str = "ui.desktop/v1";
+const INPUT: &str = "ui.input/v1";
+fn id(name: &str) -> InterfaceId {
+    InterfaceId {
+        namespace: "ui".into(),
+        name: name.into(),
+        major: 1,
+    }
+}
+pub fn desktop_contract() -> Contract {
+    Contract {
+        interface: id("desktop"),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            (
+                "completion_offline".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+            (
+                "commands_changed".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::Null,
+                },
+            ),
+            (
+                "detach".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+            (
+                "attach".into(),
+                Method {
+                    arguments: vec![Shape::String, Shape::String],
+                    output: Shape::Object(id("buffer")),
+                },
+            ),
+            (
+                "snapshot".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            ),
+        ]),
+    }
+}
+pub(super) fn input_contract() -> Contract {
+    Contract {
+        interface: id("input"),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([(
+            "dispatch".into(),
+            Method {
+                arguments: vec![Shape::String],
+                output: Shape::String,
+            },
+        )]),
+    }
+}
+fn buffer_contract() -> Contract {
+    Contract {
+        interface: id("buffer"),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            (
+                "text".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            ),
+            (
+                "edit".into(),
+                Method {
+                    arguments: vec![
+                        Shape::Integer {
+                            signed: false,
+                            bits: 64,
+                        },
+                        Shape::String,
+                    ],
+                    output: Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                },
+            ),
+            (
+                "window".into(),
+                Method {
+                    arguments: vec![Shape::Bool],
+                    output: Shape::Object(InterfaceId {
+                        namespace: "ui".into(),
+                        name: "window".into(),
+                        major: 1,
+                    }),
+                },
+            ),
+            (
+                "document".into(),
+                Method {
+                    arguments: vec![
+                        Shape::Integer {
+                            signed: false,
+                            bits: 64,
+                        },
+                        Shape::String,
+                    ],
+                    output: Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                },
+            ),
+            (
+                "update".into(),
+                Method {
+                    arguments: vec![
+                        Shape::Integer {
+                            signed: false,
+                            bits: 64,
+                        },
+                        Shape::String,
+                    ],
+                    output: Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                },
+            ),
+            (
+                "revision".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                },
+            ),
+            (
+                "open".into(),
+                Method {
+                    arguments: vec![Shape::Bool],
+                    output: Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                },
+            ),
+        ]),
+    }
+}
+fn bridge(error: composition_compat::Error) -> Error {
+    Error::Protocol(format!("界面组件调用失败：{error}"))
+}
+fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
+    composition_compat::Error::Script(error.to_string())
+}
+struct Binding {
+    buffer: BufferId,
+    owner: composition_core::ActivationOwner,
+    temporary: Rc<RefCell<Vec<WindowId>>>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "value", deny_unknown_fields)]
+pub enum InputAction {
+    Key(KeyEvent),
+    Paste(String),
+    Mouse(MouseEvent),
+    Snapshot(Box<Snapshot>),
+    Prepare { width: u16, height: u16 },
+    Notice(String),
+    State,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputReply {
+    pub command: Option<Command>,
+    pub auto_assign: Option<next_agent::Id>,
+    pub quitting: bool,
+}
+/// Desktop唯一可变状态位于原生服务中；终端只持只读绘制视图
+pub struct DesktopSession {
+    changed: tokio::sync::watch::Receiver<u64>,
+    state: Rc<RefCell<Ui>>,
+    scope: Scope,
+    input: Object,
+    root: Scope,
+}
+impl DesktopSession {
+    pub(crate) fn application(&self) -> next_agent::Application {
+        self.root.application()
+    }
+    pub async fn mount(client: &Client, bindings: Bindings) -> Result<Self> {
+        let application = client.application();
+        let (changes, changed) = tokio::sync::watch::channel(0_u64);
+        let root = application
+            .scope("ui.session", vec![])
+            .await
+            .map_err(bridge)?;
+        let state = Rc::new(RefCell::new(Ui::empty(client.snapshot().await?)));
+        let registry = Rc::new(RefCell::new(BTreeMap::<String, Binding>::new()));
+        let desktop_state = state.clone();
+        let desktop_registry = registry.clone();
+        let desktop_changes = changes.clone();
+        let control_application = application.clone();
+        let control_root = root.context();
+        let _service=application.provide_bundle_in(&root.context(),vec![desktop_contract(),super::control::contract()],vec![],move|owner,executor|{let state=desktop_state.clone();let registry=desktop_registry.clone();let local=executor.clone();let changes=desktop_changes.clone();let application=control_application.clone();let root=control_root.clone();Box::pin(async move{
+            let control=super::control::Control{application,root,state:state.clone(),changes:changes.clone()};
+            let desktop_owner=owner.core_owner();
+            let desktop=Object::export(&executor,owner.clone(),desktop_contract(),move|caller,method,mut args|{let state=state.clone();let registry=registry.clone();let executor=local.clone();let desktop_owner=desktop_owner.clone();let changes=changes.clone();Box::pin(async move{
+                if method=="snapshot"{return Ok(Effect::read(Wire::String(serde_json::to_string(&super::snapshot::capture(&state.borrow())).map_err(foreign)?)));}
+                if method=="completion_offline"{let mut state=state.borrow_mut();if state.completion_owner==Some(caller.identity()){state.completion_owner=None;super::completion::empty(&mut state,Some("候选提供者离线"));touch(&changes);}return Ok(Effect::read(Wire::Null));}
+                if method=="commands_changed"{let Wire::String(input)=args.remove(0)else{unreachable!()};let(name,generation):(String,u64)=serde_json::from_str(&input).map_err(foreign)?;let mut state=state.borrow_mut();let commands=state.commands.iter().filter(|command|command.name!=name||command.generation!=generation).cloned().collect();state.set_commands(commands);state.sync_candidates();touch(&changes);return Ok(Effect::read(Wire::Null));}
+                if method=="detach"{let mut state=state.borrow_mut();let ids=state.desktop.buffers().filter(|buffer|buffer.content.provider==Some(caller.identity())).map(|buffer|buffer.id).collect::<Vec<_>>();for id in ids{state.desktop.buffer_mut(id).unwrap().content.offline=true;}touch(&changes);return Ok(Effect::read(Wire::Null));}
+                let Wire::String(key)=args.remove(0)else{unreachable!()};let Wire::String(title)=args.remove(0)else{unreachable!()};if key.is_empty()||key.len()>128||title.len()>256{return Err(foreign("无效Buffer键或标题"));}
+                let previous=registry.borrow().get(&key).map(|binding|binding.owner.clone());if let Some(previous)=previous&&previous.identity()!=caller.identity()&&previous.pin_live().await.is_ok(){return Err(foreign("Buffer仍有活跃内容提供者"));}
+                let owner=caller.core_owner();let existing=registry.borrow().get(&key).map(|binding|binding.buffer).or_else(||state.borrow().desktop.buffers().find(|buffer|super::content::buffer_key(buffer.content.kind,buffer.content.agent)==key).map(|buffer|buffer.id));let buffer=existing.unwrap_or_else(||state.borrow_mut().desktop.create_buffer(title.clone(),AppBuffer::extension()));
+                if let Some(buffer)=state.borrow_mut().desktop.buffer_mut(buffer){buffer.title=title;buffer.content.provider=Some(caller.identity());buffer.content.offline=false;buffer.content.error=None;}
+                let temporary=Rc::new(RefCell::new(vec![]));registry.borrow_mut().insert(key.clone(),Binding{buffer,owner:owner.clone(),temporary:temporary.clone()});
+                let state_cleanup=state.clone();let registry_cleanup=registry.clone();let cleanup_key=key.clone();let identity=owner.identity();
+                let cleanup_changes=changes.clone();let cleanup=executor.endpoint(move|_,_|{let state=state_cleanup.clone();let registry=registry_cleanup.clone();let key=cleanup_key.clone();let temporary=temporary.clone();let changes=cleanup_changes.clone();Box::pin(async move{Ok(Effect::new(Wire::Null,Box::new(move|_|Box::pin(async move{
+                    let windows=std::mem::take(&mut *temporary.borrow_mut());let mut state=state.borrow_mut();for window in windows{if state.desktop.window(window).is_some(){state.close_window(window).map_err(foreign)?;}}if registry.borrow().get(&key).is_some_and(|binding|binding.owner.identity()==identity)&&let Some(buffer)=state.desktop.buffer_mut(buffer){buffer.content.offline=true;}touch(&changes);Ok(())
+                }))))})})?;caller.invoke(cleanup,Wire::Null).await?;
+                let local=executor.clone();let code=desktop_owner.clone();touch(&changes);Object::export_owner(&executor,desktop_owner.clone(),buffer_contract(),move|caller,method,mut args|{let state=state.clone();let registry=registry.clone();let key=key.clone();let owner=owner.clone();let changes=changes.clone();let executor=local.clone();let code=code.clone();Box::pin(async move{
+                    let _lease=if caller.is_cleanup()&&caller.identity()==identity{None}else{Some(owner.pin_live().await?)};
+                    if registry.borrow().get(&key).is_none_or(|binding|binding.owner.identity()!=identity){return Err(composition_compat::Error::Core(composition_core::Error::StaleActivation));}
+                    if method=="window"{if caller.is_cleanup(){return Err(foreign("清理期间不能创建窗口"));}let Wire::Bool(floating)=args.remove(0)else{unreachable!()};let window={let mut state=state.borrow_mut();let tab=state.desktop.active_tab().ok_or_else(||foreign("没有活动Tab"))?;if floating{state.desktop.open_float(tab,buffer,FloatPlacement::default(),true)}else{state.desktop.add_tiled(tab,buffer,true)}.map_err(foreign)?};let temporary=registry.borrow().get(&key).unwrap().temporary.clone();if floating{temporary.borrow_mut().push(window);}let valid_registry=registry.clone();let valid_key=key.clone();let authority=super::authority::Authority{state:state.clone(),code,owner,changes:changes.clone(),valid:Rc::new(move||valid_registry.borrow().get(&valid_key).is_some_and(|binding|binding.owner.identity()==identity))};touch(&changes);return Ok(Effect::read(Wire::Object(super::window::export(&executor,authority,window,buffer,temporary)?)));}
+                    let mut state=state.borrow_mut();match method.as_str(){
+                        "text"=>{let target=state.desktop.buffer(buffer).ok_or_else(||foreign("Buffer已删除"))?;let text=target.content.pane.as_ref().map(|pane|pane.editor.text.clone()).unwrap_or_else(||target.content.lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"));Ok(Effect::read(Wire::String(text)))},
+                        "edit"=>{let Wire::Unsigned(expected)=args.remove(0)else{unreachable!()};let Wire::String(text)=args.remove(0)else{unreachable!()};if text.len()>2_097_152{return Err(foreign("编辑内容超过2MiB"));}let target=state.desktop.buffer_mut(buffer).ok_or_else(||foreign("Buffer已删除"))?;
+                            if target.revision!=expected{return Err(composition_compat::Error::RevisionConflict{expected,actual:target.revision});}
+                            let revision=state.replace_editor_text(buffer,text).map_err(foreign)?;touch(&changes);Ok(Effect::read(Wire::Unsigned(revision)))},
+                        "revision"=>Ok(Effect::read(Wire::Unsigned(state.desktop.buffer(buffer).ok_or_else(||foreign("Buffer已删除"))?.revision))),
+                        "update"|"document"=>{let Wire::Unsigned(expected)=args.remove(0)else{unreachable!()};let Wire::String(text)=args.remove(0)else{unreachable!()};if text.len()>8_388_608{return Err(foreign("Buffer内容超过8MiB"));}let document=if method=="document"{serde_json::from_str::<super::document::Document>(&text).map_err(foreign)?}else{if text.len()>2_097_152||text.lines().take(65_537).count()>65_536{return Err(foreign("文本超过2MiB或65536行，请分页"));}super::document::Document::text(&text)};let document=document.native().map_err(foreign)?;let target=state.desktop.buffer_mut(buffer).ok_or_else(||foreign("Buffer已删除"))?;if target.revision!=expected{return Err(foreign(format!("Buffer revision冲突：expected {expected}, actual {}",target.revision)));}target.content.lines=document.lines;target.content.items=document.items;target.content.pages=document.pages;target.revision=target.revision.checked_add(1).ok_or_else(||foreign("Buffer revision耗尽"))?;let revision=target.revision;touch(&changes);Ok(Effect::read(Wire::Unsigned(revision)))},
+                        "open"=>{if caller.is_cleanup(){return Err(foreign("退役清理期间不能创建窗口"));}let Wire::Bool(floating)=args.remove(0)else{unreachable!()};let tab=state.desktop.active_tab().ok_or_else(||foreign("没有活动Tab"))?;let window=if floating{state.desktop.open_float(tab,buffer,FloatPlacement::default(),true)}else{state.desktop.add_tiled(tab,buffer,true)}.map_err(foreign)?;if floating{registry.borrow_mut().get_mut(&key).unwrap().temporary.borrow_mut().push(window);}touch(&changes);Ok(Effect::read(Wire::Unsigned(window.0)))},
+                        _=>Err(composition_compat::Error::UnknownMethod(method))
+                    }
+                })}).map(|object|Effect::read(Wire::Object(object)))
+            })})?;let control=control.export(owner,&executor)?;Ok(vec![desktop,control])
+        })}).await.map_err(bridge)?;
+        super::content::install(&application, &root.context(), state.clone()).await?;
+        super::command_registry::install(&application, &root.context(), changes.clone()).await?;
+        super::builtin_commands::install(&application, &root.context()).await?;
+        super::workspace::install(&application, &root.context()).await?;
+        super::editor::install(&application, &root.context()).await?;
+        super::completion::install(&application, &root.context()).await?;
+        super::providers::install(&application, &root.context(), changes.clone()).await?;
+        super::input::install(&application, &root.context(), bindings).await?;
+
+        let scope = application
+            .scope_in(
+                &root.context(),
+                "tui.terminal",
+                vec![INPUT.into(), DESKTOP.into()],
+            )
+            .await
+            .map_err(bridge)?;
+        let input = scope.require(INPUT).await.map_err(bridge)?;
+        Ok(Self {
+            changed,
+            state,
+            scope,
+            input,
+            root,
+        })
+    }
+    pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
+        let Wire::String(output) = self
+            .scope
+            .call(
+                &self.input,
+                "dispatch",
+                vec![Wire::String(serde_json::to_string(&action)?)],
+            )
+            .await
+            .map_err(bridge)?
+        else {
+            return Err(Error::Protocol("界面输入组件返回错误类型".into()));
+        };
+        serde_json::from_str::<Result<InputReply>>(&output).map_err(Error::from)?
+    }
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changed.clone()
+    }
+    pub async fn inspect(&self) -> Result<super::DesktopSnapshot> {
+        let desktop = self.scope.require(DESKTOP).await.map_err(bridge)?;
+        let Wire::String(output) = self
+            .scope
+            .call(&desktop, "snapshot", vec![])
+            .await
+            .map_err(bridge)?
+        else {
+            return Err(Error::Protocol("Desktop快照返回错误类型".into()));
+        };
+        serde_json::from_str(&output).map_err(Error::from)
+    }
+    pub fn draw(&self, frame: &mut Frame) {
+        crate::render::render(frame, &self.state.borrow());
+    }
+    pub fn running(&self) -> bool {
+        self.state
+            .borrow()
+            .snapshot
+            .agents
+            .values()
+            .any(|agent| agent.current.is_some())
+    }
+    pub fn sequence(&self) -> u64 {
+        self.state.borrow().snapshot.sequence
+    }
+    pub async fn close(self) -> Result<()> {
+        self.scope.close().await.map_err(bridge)?;
+        self.root.close().await.map_err(bridge)
+    }
+    pub(crate) fn state(&self) -> Rc<RefCell<Ui>> {
+        self.state.clone()
+    }
+    pub(crate) fn root_context(&self) -> composition_compat::GuestContext {
+        self.root.context()
+    }
+}
+pub(super) fn touch(changes: &tokio::sync::watch::Sender<u64>) {
+    changes.send_modify(|revision| *revision = revision.saturating_add(1));
+}
+pub(super) fn dispatch(
+    ui: &mut Ui,
+    bindings: &Bindings,
+    action: InputAction,
+) -> Result<InputReply> {
+    let mut command = None;
+    match action {
+        InputAction::Key(key) => command = key_action(ui, bindings.map(key))?,
+        InputAction::Paste(text) => ui.insert_text(&text),
+        InputAction::Mouse(event) => match event.kind {
+            MouseEventKind::Down(MouseButton::Left) => ui.click(event.column, event.row)?,
+            MouseEventKind::ScrollUp => ui.scroll_at(event.column, event.row, -3),
+            MouseEventKind::ScrollDown => ui.scroll_at(event.column, event.row, 3),
+            _ => {}
+        },
+        InputAction::Snapshot(snapshot) => ui.update(*snapshot),
+        InputAction::Prepare { width, height } => {
+            crate::render::prepare(ui, Rect::new(0, 0, width, height))
+        }
+        InputAction::Notice(message) => ui.message = message,
+        InputAction::State => {}
+    }
+    let auto_assign = if ui.auto_assign && matches!(command, Some(Command::CreateTask { .. })) {
+        ui.agent().map(|agent| agent.id)
+    } else {
+        None
+    };
+    Ok(InputReply {
+        command,
+        auto_assign,
+        quitting: ui.quitting,
+    })
+}

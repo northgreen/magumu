@@ -1,6 +1,46 @@
 use super::*;
 
 impl Ui {
+    pub(crate) fn replace_editor_text(&mut self, buffer: BufferId, text: String) -> Result<u64> {
+        let window = self
+            .desktop
+            .focused()
+            .filter(|id| {
+                self.desktop
+                    .window(*id)
+                    .is_some_and(|window| window.buffer == buffer)
+            })
+            .or_else(|| {
+                self.desktop
+                    .windows()
+                    .find(|window| window.buffer == buffer)
+                    .map(|window| window.id)
+            });
+        let target = self
+            .desktop
+            .buffer_mut(buffer)
+            .ok_or_else(|| framework_error(FrameworkError::UnknownBuffer))?;
+        if !matches!(
+            target.content.kind,
+            BufferKind::Editor | BufferKind::Extension
+        ) {
+            return Err(Error::InvalidArguments("Buffer不是编辑器".into()));
+        }
+        let pane = target.content.pane.get_or_insert_with(Default::default);
+        let before = pane.editor.text.clone();
+        if before != text {
+            pane.editor.text = text;
+            pane.editor.cursor = pane.editor.text.len();
+        }
+        if let Some(window) = window {
+            self.edit_after(Some((window, buffer, before)));
+        } else {
+            self.desktop
+                .update_buffer(buffer, |_| {})
+                .map_err(framework_error)?;
+        }
+        Ok(self.desktop.buffer(buffer).unwrap().revision)
+    }
     pub(crate) fn edit_before(&self) -> Option<(WindowId, BufferId, String)> {
         let id = self.desktop.focused()?;
         let w = self.desktop.window(id)?;
@@ -80,7 +120,13 @@ impl Ui {
         self.save_cursor();
     }
     pub fn insert_text(&mut self, text: &str) {
-        if self.focused_kind() != Some(BufferKind::Editor) {
+        if self
+            .desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+            .and_then(|window| self.desktop.buffer(window.buffer))
+            .is_none_or(|buffer| buffer.content.pane.is_none())
+        {
             return;
         }
         let before = self.edit_before();

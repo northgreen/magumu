@@ -14,7 +14,7 @@
 - `runner/engine.rs`：执行事实、请求快照、上下文准备、摘要提交和终态转换
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
 - `model.rs`：演示和脚本模型、OpenAI 兼容 HTTP SSE；分片 UTF-8、工具 JSON 处理及传输安全名称映射
-- `model_limit.rs`：实际模型请求信号量，包含压缩请求和跨模型切换的请求
+- `components/model_budget.rs`：独立于实现语言的实际请求配额，普通生成、压缩和独立客户端共用每模型信号量，排队可取消
 - `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell
 - `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要

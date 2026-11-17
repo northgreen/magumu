@@ -18,6 +18,8 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 真实终端回归：`cargo build -p next-agents && python3 app/tests/pty_smoke.py`。脚本创建临时工作区和日志，通过真实 PTY 粘贴、窗口缩放及按键验证任务状态和终端标志，并清理临时文件与进程
 
+PTY屏幕断言依赖app/tests/requirements.txt中的pyte，通过VT屏幕模型检查增量绘制。验收任务之前应等待最新AwaitingReview及revision实际可见，不绕开Coordinator的过期版本拒绝
+
 `python3 app/tests/pty_approval.py` 额外启动本地 HTTP 模型，在真实收件箱中授权文件修改，并检查文件内容和恢复后的模型请求
 
 `python3 app/tests/pty_model_error.py` 独立生成临时配置，验证模型 HTTP 错误在对话中可见，并在切换有效模型后继续回复，不依赖用户配置或真实付费服务

@@ -51,8 +51,10 @@ fn variant(case: &str, value: Wire) -> Wire {
     }
 }
 pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
-    application.provide(contract(),move|owner,executor|{let client=client.clone();Box::pin(async move{let local=executor.clone();Object::export(&executor,owner,contract(),move|context,_,mut args|{let client=client.clone();let local=local.clone();Box::pin(async move{
-        let Wire::String(input)=args.remove(0)else{unreachable!()};let request:Request=serde_json::from_str(&input).map_err(foreign)?;let(tx,rx)=oneshot::channel();client.tx.send(Input::Worker(WorkerEvent::Authorize{run:request.run,spec:request.spec,call:request.call,approved:request.approved,reply:tx})).await.map_err(foreign)?;
+    application.provide_with(contract(),vec![super::coordinator::INTERFACE.into()],move|owner,executor|{let client=client.clone();Box::pin(async move{let local=executor.clone();Object::export(&executor,owner,contract(),move|context,_,mut args|{let client=client.clone();let local=local.clone();Box::pin(async move{
+        let Wire::String(input)=args.remove(0)else{unreachable!()};let request:Request=serde_json::from_str(&input).map_err(foreign)?;
+        if request.spec.generation!=0{let actual=super::catalog::snapshot(&client.application()).await.map_err(foreign)?;let expected=serde_json::to_value(&request.spec).map_err(foreign)?;if !actual.iter().any(|spec|serde_json::to_value(spec).is_ok_and(|spec|spec==expected)){return Ok(Effect::read(variant("error",Wire::String(serde_json::to_string(&Error::ToolUnavailable(request.spec.name)).map_err(foreign)?))));}}
+        let(tx,rx)=oneshot::channel();client.tx.send(Input::Worker(WorkerEvent::Authorize{run:request.run,spec:request.spec,call:request.call,approved:request.approved,reply:tx})).await.map_err(foreign)?;
         let output=match rx.await.map_err(foreign)?{
             Err(error)=>variant("error",Wire::String(serde_json::to_string(&error).map_err(foreign)?)),
             Ok(Authorization::Allowed)=>variant("allowed",Wire::Null),

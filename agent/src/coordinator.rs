@@ -4,10 +4,17 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum Input {
+    Checkpoint {
+        sequence: u64,
+        result: Result<()>,
+    },
     Command(Command, oneshot::Sender<Result<Id>>),
     Snapshot(oneshot::Sender<Snapshot>),
     Worker(crate::runner::WorkerEvent),
-    Stop(oneshot::Sender<Result<()>>),
+    Stop(
+        oneshot::Sender<Result<()>>,
+        Option<composition_compat::GuestContext>,
+    ),
 }
 #[derive(Clone)]
 pub struct Client {
@@ -63,6 +70,26 @@ impl Client {
         self.events.subscribe()
     }
     pub async fn shutdown(&self) -> Result<()> {
+        if self.application.cancellation().is_cancelled() {
+            return if self.owns_host {
+                self.application
+                    .shutdown()
+                    .await
+                    .map_err(|error| Error::Protocol(error.to_string()))
+            } else if let Some(owner) = self
+                .application
+                .provider(crate::components::coordinator::INTERFACE)
+                .await
+                .map_err(|error| Error::Protocol(error.to_string()))?
+            {
+                self.application
+                    .retire(owner.fiber)
+                    .await
+                    .map_err(|error| Error::Protocol(error.to_string()))
+            } else {
+                Ok(())
+            };
+        }
         let result = self.raw_shutdown().await;
         if self.owns_host {
             result.and(
@@ -76,9 +103,15 @@ impl Client {
         }
     }
     pub(crate) async fn raw_shutdown(&self) -> Result<()> {
+        self.raw_shutdown_in(None).await
+    }
+    pub(crate) async fn raw_shutdown_in(
+        &self,
+        context: Option<composition_compat::GuestContext>,
+    ) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send(Input::Stop(tx))
+            .send(Input::Stop(tx, context))
             .await
             .map_err(|_| Error::Interrupted)?;
         rx.await.map_err(|_| Error::Interrupted)?
@@ -90,11 +123,19 @@ pub(crate) struct Control {
     pub handoff: Option<Id>,
 }
 pub(crate) struct Engine {
+    pub writer: Option<mpsc::UnboundedSender<crate::checkpoint::Write>>,
+    pub writer_task: Option<tokio::task::JoinHandle<()>>,
+    pub commits: BTreeMap<u64, crate::checkpoint::Batch>,
+    pub deferred_workers: Vec<crate::runner::WorkerEvent>,
+    pub finalizing: bool,
     pub snapshot: Snapshot,
     pub config: Config,
     pub models: Models,
     pub tools: Tools,
-    pub journal: Journal,
+    pub journal: Option<crate::components::journal::JournalClient>,
+    pub checkpoints: Vec<Snapshot>,
+    pub outgoing: Vec<Event>,
+    pub confirmations: Vec<Box<dyn FnOnce(Option<Error>)>>,
     pub client: Client,
     pub events: broadcast::Sender<Event>,
     pub controls: BTreeMap<Id, Control>,
@@ -140,23 +181,11 @@ fn start_host(
     config: Config,
     models: Models,
     tools: Tools,
-    mut journal: Journal,
+    journal: Journal,
     mut snapshot: Snapshot,
 ) -> Result<Client> {
     config.validate()?;
     tools.attach(application.clone())?;
-    let models = models
-        .into_iter()
-        .map(|(name, model)| {
-            (
-                name,
-                std::rc::Rc::new(crate::model_limit::LimitedModel {
-                    inner: model,
-                    slots: std::sync::Arc::new(tokio::sync::Semaphore::new(config.max_per_model)),
-                }) as std::rc::Rc<dyn Model>,
-            )
-        })
-        .collect::<Models>();
     if config
         .roles
         .iter()
@@ -217,13 +246,20 @@ fn start_host(
             lua.register(&tools, definition.spec(), definition.source.clone())?,
         );
     }
-    journal.append(&snapshot)?;
     let engine = Engine {
+        writer: None,
+        writer_task: None,
+        commits: BTreeMap::new(),
+        deferred_workers: vec![],
+        finalizing: false,
         snapshot,
         config,
         models,
         tools,
-        journal,
+        journal: None,
+        checkpoints: vec![],
+        outgoing: vec![],
+        confirmations: vec![],
         client: client.clone(),
         events,
         controls: BTreeMap::new(),
@@ -237,11 +273,28 @@ fn start_host(
     tokio::task::spawn_local(async move {
         let mut lifetime = ActorLifetime {
             done,
-            completed: false,
+            outcome: None,
         };
         let mut engine = engine;
         if let Err(error) = application.start().await {
             engine.storage_error = Some(Error::Protocol(error.to_string()));
+            engine.stopping = true;
+        }
+        if !engine.stopping {
+            match crate::components::journal::install(&application, journal).await {
+                Ok(journal) => engine.journal = Some(journal),
+                Err(error) => {
+                    engine.storage_error = Some(error);
+                    engine.stopping = true;
+                }
+            }
+        }
+        if !engine.stopping
+            && let Err(error) =
+                crate::components::model_budget::install(&application, engine.config.max_per_model)
+                    .await
+        {
+            engine.storage_error = Some(error);
             engine.stopping = true;
         }
         if !engine.stopping {
@@ -271,15 +324,44 @@ fn start_host(
             engine.stopping = true;
         }
         if !engine.stopping
-            && let Err(error) = crate::components::coordinator::install(
+            && let Err(error) = crate::components::workspace::install(&application).await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
+        if !engine.stopping
+            && let Err(error) = crate::components::catalog::install(&application).await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
+        if !engine.stopping {
+            match crate::components::catalog::snapshot(&application).await {
+                Ok(catalog) => engine.snapshot.catalog = catalog,
+                Err(error) => {
+                    engine.storage_error = Some(error);
+                    engine.stopping = true;
+                }
+            }
+        }
+        if !engine.stopping {
+            match crate::components::coordinator::install(
                 &application,
                 engine.client.clone(),
                 completion,
             )
             .await
-        {
-            engine.storage_error = Some(error);
-            engine.stopping = true;
+            {
+                Ok(context) => {
+                    if let Some(journal) = &engine.journal {
+                        journal.bind(context);
+                    }
+                }
+                Err(error) => {
+                    engine.storage_error = Some(error);
+                    engine.stopping = true;
+                }
+            }
         }
         if !engine.stopping
             && let Err(error) =
@@ -288,33 +370,36 @@ fn start_host(
             engine.storage_error = Some(error);
             engine.stopping = true;
         }
-        let _ = ready.send(Some(engine.storage_error.clone().map_or(Ok(()), Err)));
+        if let Some(error) = engine.storage_error.clone() {
+            let _ = ready.send(Some(Err(error)));
+            lifetime.outcome = Some(Ok(()));
+            return;
+        }
+        if let Some(journal) = &engine.journal {
+            let (writer, task) =
+                crate::checkpoint::start(journal.clone(), engine.client.tx.clone());
+            engine.writer = Some(writer);
+            engine.writer_task = Some(task);
+        }
         engine.publish(EventKind::Changed);
-        while let Some(input) = rx.recv().await {
+        engine.persist();
+        let _ = ready.send(Some(engine.storage_error.clone().map_or(Ok(()), Err)));
+        let root_cancel = application.cancellation();
+        let mut root_seen = false;
+        loop {
+            let input = tokio::select! {input=rx.recv()=>match input{Some(input)=>input,None=>break},_=root_cancel.cancelled(),if !root_seen=>{root_seen=true;engine.cancel_confirmations();continue;}};
             match input {
                 Input::Command(command, reply) => {
                     let kind = command.kind();
                     let result = if engine.stopping {
                         Err(Error::Interrupted)
+                    } else if !engine.admits(&command) {
+                        Err(Error::Protocol("Journal提交积压，暂不接受新增工作".into()))
                     } else {
                         engine.command(command)
                     };
                     let result = engine.storage_error.clone().map_or(result, Err);
-                    match &result {
-                        Ok(id) => tracing::info!(
-                            event = "command_confirmed",
-                            command = kind,
-                            id,
-                            "调度命令已确认"
-                        ),
-                        Err(error) => tracing::warn!(
-                            event = "command_rejected",
-                            command = kind,
-                            error_kind = error.kind(),
-                            "调度命令被拒绝"
-                        ),
-                    }
-                    let _ = reply.send(result);
+                    engine.confirm_command(kind, reply, result);
                 }
                 Input::Snapshot(reply) => {
                     if let Ok(components) = engine.lua.status().await {
@@ -323,7 +408,13 @@ fn start_host(
                     let _ = reply.send(engine.snapshot.clone());
                 }
                 Input::Worker(event) => engine.worker(event),
-                Input::Stop(reply) => {
+                Input::Checkpoint { sequence, result } => engine.checkpoint(sequence, result),
+                Input::Stop(reply, context) => {
+                    if let Some(context) = context
+                        && let Some(journal) = &engine.journal
+                    {
+                        journal.bind(context);
+                    }
                     tracing::info!(
                         event = "shutdown_requested",
                         active_runs = engine.controls.len(),
@@ -338,12 +429,39 @@ fn start_host(
                     }
                 }
             }
-            engine.schedule();
-            if engine.stopping && engine.controls.is_empty() {
-                let result = engine
-                    .journal
-                    .append(&engine.snapshot)
-                    .and(engine.lua.close().await);
+            engine.persist();
+            if engine.commits.is_empty() && engine.checkpoints.is_empty() && !engine.finalizing {
+                engine.schedule();
+                engine.persist();
+            }
+            if engine.stopping
+                && engine.controls.is_empty()
+                && engine.commits.is_empty()
+                && engine.checkpoints.is_empty()
+                && (!application.cancellation().is_cancelled()
+                    || engine.storage_error.is_some()
+                    || engine
+                        .journal
+                        .as_ref()
+                        .is_none_or(|journal| journal.is_cleanup()))
+            {
+                if !engine.finalizing && engine.storage_error.is_none() {
+                    engine.finalizing = true;
+                    engine.publish(EventKind::Closed);
+                    engine.persist();
+                    continue;
+                }
+                let result = if let Some(error) = &engine.storage_error {
+                    Err(error.clone())
+                } else {
+                    Ok(())
+                }
+                .and(engine.lua.close().await);
+                engine.writer.take();
+                if let Some(task) = engine.writer_task.take() {
+                    let _ = task.await;
+                }
+                lifetime.outcome = Some(result.clone());
                 tracing::info!(
                     event = "shutdown_completed",
                     success = result.is_ok(),
@@ -355,21 +473,19 @@ fn start_host(
                 break;
             }
         }
-        lifetime.completed = true;
     });
     Ok(client)
 }
 struct ActorLifetime {
     done: watch::Sender<Option<Result<()>>>,
-    completed: bool,
+    outcome: Option<Result<()>>,
 }
 impl Drop for ActorLifetime {
     fn drop(&mut self) {
-        let result = if self.completed {
-            Ok(())
-        } else {
-            Err(Error::Protocol("协调器任务非正常终止".into()))
-        };
+        let result = self
+            .outcome
+            .take()
+            .unwrap_or_else(|| Err(Error::Protocol("协调器任务非正常终止".into())));
         let _ = self.done.send(Some(result));
     }
 }
@@ -402,32 +518,19 @@ impl Engine {
         self.snapshot.next_id
     }
     pub(crate) fn publish(&mut self, kind: EventKind) {
-        self.snapshot.catalog = self.tools.snapshot();
         self.snapshot.sequence += 1;
         if !matches!(
             kind,
             EventKind::TextDelta { .. } | EventKind::ToolProgress { .. }
-        ) && let Err(error) = self.journal.append(&self.snapshot)
-        {
-            self.storage_error = Some(error.clone());
-            tracing::error!(
-                event = "journal_write_failed",
-                error_kind = error.kind(),
-                "业务 Journal 写入失败，停止接受新工作"
-            );
-            self.snapshot.notices.push(error.to_string());
-            self.stopping = true;
-            for control in self.controls.values_mut() {
-                control.pause = false;
-                control.handoff = None;
-                control.cancel.cancel();
-            }
+        ) {
+            self.checkpoints.push(self.snapshot.clone());
         }
-        let _ = self.events.send(Event {
+        self.outgoing.push(Event {
             sequence: self.snapshot.sequence,
             kind,
         });
     }
+
     pub(crate) fn check_revision(&self, id: Id, revision: u64) -> Result<&Task> {
         let task = self
             .snapshot

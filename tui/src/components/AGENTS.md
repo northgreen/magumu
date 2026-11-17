@@ -1,0 +1,32 @@
+# TUI能力组件
+
+生产TUI与agent共享composition_host::Application；这些服务必须在LocalSet内调用，不创建第二个Runtime
+
+- desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作
+- terminal.rs：ui.terminal/v1持有Crossterm后端和恢复守卫；尺寸与draw经core调用。绘制只读已准备数据，panic恢复由宿主钩子兜底
+- input.rs：物理映射后转交Desktop，不保存另一份焦点/草稿
+- bridge.rs：ui.agent_bridge/v1转交业务命令和快照，订阅泵使用受管事件流；逆操作关闭流、等待泵并回收订阅Scope，不调用agent.shutdown
+- content.rs / document.rs：每类内置内容是独立core提供者，project返回拥有型Document；只构造可见Buffer，同一Buffer一帧只构造一次。纯绘制不调用这些服务
+- editor.rs：ui.editor/v1接收文本、光标、历史和按键，返回新数据；Desktop核对窗口/Buffer/revision/光标后提交。历史不可改写，只有明确Enter能提交原文。文件补全经WorkspaceAuthority
+- completion.rs：ui.completion/v1根据只读命令目录返回名称/代次；候选引用须属于同一快照，结果不能执行命令。策略退役或250ms观察超时清空候选并保留原输入
+- providers.rs：受管监视任务只比较UI提供者身份/代次/状态变化，触发重绘但不修改输入revision；临时Scope、绘制与普通调用不触发循环刷新
+- command_registry.rs：ui.commands/v1统一命令描述、回调与快捷键；ui.command_control/v1仅授予内置用户命令组件。公共回调的字符串只作提示，即使内容像业务命令JSON也不能执行
+- builtin_commands.rs / workspace.rs：默认命令和四个默认Tab分别装配，初始化不覆盖已存在的用户排列。普通用户操作仍沿用现有快捷键
+- authority.rs / window.rs：对象同时绑定代码所有者与内容所有者；普通操作pin_live，清理只允许原所有者使用已安装代码。窗口句柄核对Buffer绑定，不能操纵被重绑定的视图
+- snapshot.rs：可检查的布局与内容快照，不传Ratatui Frame、可变引用或终端句柄
+
+## 数据和生命周期
+
+Document使用严格JSON，支持有样式的文本、列表和分页；不接受未知字段、非法颜色、修饰位或对齐。纯文本更新不超过2MiB/65536行，结构化载荷不超过8MiB
+
+Buffer更新携带预期revision；同一扩展键重新装配时复用Buffer身份。退役只撤销交互/临时浮窗并标记离线，不清空用户草稿、最后内容或平铺视图。Window视口独立，关闭视图不删除Buffer；编辑经共享文本重定位规则同步各窗口光标
+
+内容投影读取不可变请求；返回后核对界面revision、Buffer revision和提供者代次。外部异步操作不持有Ui的RefCell借用，不与业务Actor形成回调等待环。观察超时不等于已接受工作被强行中止
+
+命令名称/描述/参数/快捷键严格校验，目录最多256项。扩展不能覆盖Ctrl+C/D/W、Alt+1..4、Enter/Tab/Esc或F5..9，也不能抢占普通文字；F1..4默认不绑定。模态或窗口前缀期间不派发扩展全局快捷键
+
+ui.desktop是显式的广域界面能力，不应默认授予业务模型。公开注册目录不授予Client、角色管理、终端或组件加载能力；这些须由可信宿主明确装配
+
+## 验证
+
+cargo test -p next_tui覆盖纯框架和core调用。tests/component_desktop.rs实测Lua面板替换保留Buffer/草稿/平铺、回收临时浮窗和拒绝旧句柄；tests/component_commands.rs实测动态候选、仅补全不执行、回调/快捷键撤销、拒绝伪造业务命令及Lua编辑策略。最终终端行为还须运行app五套PTY

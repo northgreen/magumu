@@ -118,6 +118,13 @@ impl Journal {
         Ok((journal, snapshot))
     }
     pub fn append(&mut self, snapshot: &Snapshot) -> Result<()> {
+        // core身份只在当前进程有效，不将组件epoch/句柄写入业务恢复记录
+        let persisted = (!snapshot.components.is_empty()).then(|| {
+            let mut persisted = snapshot.clone();
+            persisted.components.clear();
+            persisted
+        });
+        let snapshot = persisted.as_ref().unwrap_or(snapshot);
         if let Some(file) = &mut self.file {
             serde_json::to_writer(&mut *file, snapshot)?;
             file.write_all(b"\n")?;

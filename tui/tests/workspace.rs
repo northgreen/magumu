@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot};
 use next_tui::framework::*;
-use next_tui::{BufferKind, Editor, Ui, View, key_action, render};
+use next_tui::{BufferKind, Editor, Ui, View, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend};
 fn ui() -> Ui {
     let mut snapshot = Snapshot::default();
@@ -99,7 +99,12 @@ fn candidate_overlay_is_anchored_and_mouse_acceptance_never_submits() {
     let input = ui.desktop.focused().unwrap();
     ui.insert_text("/mo");
     let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
-    terminal.draw(|f| render(f, &mut ui)).unwrap();
+    {
+        let area = terminal.get_frame().area();
+        prepare(&mut ui, area);
+        terminal.draw(|f| render(f, &ui))
+    }
+    .unwrap();
     let candidate = ui
         .desktop
         .windows()
@@ -133,7 +138,12 @@ fn two_conversation_windows_share_live_content_but_scroll_independently() {
         view.follow = false;
     }
     let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
-    terminal.draw(|f| render(f, &mut ui)).unwrap();
+    {
+        let area = terminal.get_frame().area();
+        prepare(&mut ui, area);
+        terminal.draw(|f| render(f, &ui))
+    }
+    .unwrap();
     assert_eq!(ui.desktop.window(first).unwrap().viewport.scroll, 3);
     assert_eq!(ui.desktop.window(second).unwrap().viewport.scroll, 17);
     let mut snapshot = ui.snapshot.clone();
@@ -145,7 +155,12 @@ fn two_conversation_windows_share_live_content_but_scroll_independently() {
         .messages
         .push(Message::text("assistant", "UPDATED_SHARED_BUFFER"));
     ui.update(snapshot);
-    terminal.draw(|f| render(f, &mut ui)).unwrap();
+    {
+        let area = terminal.get_frame().area();
+        prepare(&mut ui, area);
+        terminal.draw(|f| render(f, &ui))
+    }
+    .unwrap();
     assert!(
         ui.desktop
             .buffer(buffer)
@@ -281,7 +296,12 @@ fn split_resize_float_and_mouse_focus_work_with_existing_content() {
     let second = ui.split_focused(Axis::Horizontal).unwrap();
     ui.toggle_float().unwrap();
     let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
-    terminal.draw(|f| render(f, &mut ui)).unwrap();
+    {
+        let area = terminal.get_frame().area();
+        prepare(&mut ui, area);
+        terminal.draw(|f| render(f, &ui))
+    }
+    .unwrap();
     let placement = ui
         .desktop
         .arrange(ratatui::layout::Rect::new(0, 0, 100, 28))
@@ -298,7 +318,12 @@ fn split_resize_float_and_mouse_focus_work_with_existing_content() {
     ));
     for (w, h) in [(48, 12), (120, 40)] {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal.draw(|f| render(f, &mut ui)).unwrap();
+        {
+            let area = terminal.get_frame().area();
+            prepare(&mut ui, area);
+            terminal.draw(|f| render(f, &ui))
+        }
+        .unwrap();
     }
 }
 #[test]

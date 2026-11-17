@@ -4,7 +4,7 @@ use builtin::Builtin;
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     rc::{Rc, Weak},
 };
@@ -30,7 +30,7 @@ struct Entry {
 }
 #[derive(Default)]
 struct Registry {
-    next: u64,
+    revoked: BTreeSet<u64>,
     entries: BTreeMap<String, Entry>,
     retired: Vec<composition_host::Service>,
 }
@@ -48,6 +48,7 @@ impl Drop for Registration {
     fn drop(&mut self) {
         if let Some(registry) = self.registry.upgrade() {
             let mut registry = registry.borrow_mut();
+            registry.revoked.insert(self.generation);
             if registry
                 .entries
                 .get(&self.name)
@@ -130,6 +131,21 @@ impl Tools {
         Ok(())
     }
     async fn ensure(&self, spec: &ToolSpec) -> Result<crate::components::tool::BoundTool> {
+        if !self.registry.borrow().entries.contains_key(&spec.name) {
+            let application = self.host();
+            let available = crate::components::catalog::snapshot(&application)
+                .await?
+                .into_iter()
+                .any(|entry| serde_json::to_value(&entry).ok() == serde_json::to_value(spec).ok());
+            if !available {
+                return Err(Error::ToolUnavailable(spec.name.clone()));
+            }
+            return Ok(crate::components::tool::BoundTool {
+                application,
+                interface: crate::components::tool::contract(spec).interface.key(),
+                serial: !spec.parallel,
+            });
+        }
         let component = self
             .registry
             .borrow()
@@ -145,6 +161,7 @@ impl Tools {
             .await
             .map_err(|error| Error::Protocol(error.to_string()))?;
         crate::components::workspace::install(&application).await?;
+        crate::components::catalog::install(&application).await?;
         if installed.is_none() {
             let implementation = self
                 .registry
@@ -181,29 +198,19 @@ impl Tools {
         mut spec: ToolSpec,
         implementation: impl Tool + 'static,
     ) -> Result<Registration> {
-        if spec.name.starts_with("agent.")
-            || spec.name.starts_with("component.")
-            || spec.name == "history.read"
-        {
-            return Err(Error::Configuration("reserved host tool namespace".into()));
-        }
-        crate::schema::check_schema(&spec.input)?;
-        crate::schema::check_schema(&spec.output)?;
-        if spec.name.is_empty()
-            || spec.name.len() > 31
-            || !spec
-                .name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-        {
-            return Err(Error::Configuration("invalid tool name".into()));
-        }
+        validate_spec(&spec)?;
         let mut registry = self.registry.borrow_mut();
         if registry.entries.contains_key(&spec.name) {
             return Err(Error::Configuration("duplicate tool".into()));
         }
-        registry.next += 1;
-        spec.generation = registry.next;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        spec.generation = NEXT
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |id| id.checked_add(1),
+            )
+            .map_err(|_| Error::Configuration("工具generation耗尽".into()))?;
         let name = spec.name.clone();
         let generation = spec.generation;
         registry.entries.insert(
@@ -229,11 +236,21 @@ impl Tools {
             .collect()
     }
     pub fn available(&self, spec: &ToolSpec) -> bool {
-        self.registry
+        if self.registry.borrow().revoked.contains(&spec.generation) {
+            return false;
+        }
+        if let Some(entry) = self.registry.borrow().entries.get(&spec.name) {
+            return entry.spec.generation == spec.generation;
+        }
+        self.application
             .borrow()
-            .entries
-            .get(&spec.name)
-            .is_some_and(|e| e.spec.generation == spec.generation)
+            .as_ref()
+            .is_some_and(|application| {
+                application
+                    .interfaces()
+                    .describe(&crate::components::tool::contract(spec).interface.key())
+                    .is_ok()
+            })
     }
     pub async fn execute(
         &self,
@@ -255,14 +272,8 @@ impl Tools {
         F: FnOnce() -> LocalFuture<Result<()>> + 'static,
     {
         crate::schema::validate(&spec.input, &args)?;
-        {
-            let registry = self.registry.borrow();
-            let entry = registry
-                .entries
-                .get(&spec.name)
-                .filter(|e| e.spec.generation == spec.generation)
-                .ok_or_else(|| Error::ToolUnavailable(spec.name.clone()))?;
-            let _ = entry;
+        if !self.available(spec) {
+            return Err(Error::ToolUnavailable(spec.name.clone()));
         }
         if context.cancel.is_cancelled() {
             return Err(Error::Cancelled);
@@ -335,6 +346,26 @@ impl Tools {
         }
         Ok(registrations)
     }
+}
+pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
+    if spec.name.starts_with("agent.")
+        || spec.name.starts_with("component.")
+        || spec.name == "history.read"
+    {
+        return Err(Error::Configuration("reserved host tool namespace".into()));
+    }
+    crate::schema::check_schema(&spec.input)?;
+    crate::schema::check_schema(&spec.output)?;
+    if spec.name.is_empty()
+        || spec.name.len() > 31
+        || !spec
+            .name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    {
+        return Err(Error::Configuration("invalid tool name".into()));
+    }
+    Ok(())
 }
 struct ServiceTool {
     application: crate::Application,

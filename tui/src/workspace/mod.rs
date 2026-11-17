@@ -9,7 +9,7 @@ use crate::{
 use next_agent::{Error, Id, Result};
 use ratatui::{text::Line, widgets::ListItem};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BufferKind {
     Header,
     Status,
@@ -26,6 +26,7 @@ pub enum BufferKind {
     Palette,
     Candidates,
     Buffers,
+    Extension,
 }
 impl BufferKind {
     pub fn view(self) -> Option<View> {
@@ -39,6 +40,9 @@ impl BufferKind {
     }
 }
 pub struct AppBuffer {
+    pub(crate) provider: Option<composition_core::BindingId>,
+    pub offline: bool,
+    pub error: Option<String>,
     pub kind: BufferKind,
     pub agent: Option<Id>,
     pub lines: Vec<Line<'static>>,
@@ -48,8 +52,14 @@ pub struct AppBuffer {
     pub query: String,
 }
 impl AppBuffer {
+    pub(crate) fn extension() -> Self {
+        Self::view(BufferKind::Extension, None)
+    }
     fn view(kind: BufferKind, agent: Option<Id>) -> Self {
         Self {
+            provider: None,
+            offline: false,
+            error: None,
             kind,
             agent,
             lines: vec![],
@@ -81,6 +91,13 @@ fn framework_error(error: FrameworkError) -> Error {
     Error::InvalidTransition(format!("窗口操作失败：{error}"))
 }
 impl Ui {
+    pub(crate) fn focused_editable(&self) -> bool {
+        self.desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+            .and_then(|window| self.desktop.buffer(window.buffer))
+            .is_some_and(|buffer| buffer.content.pane.is_some())
+    }
     pub fn bind_window(&mut self, window: WindowId, buffer: BufferId) -> Result<()> {
         let old = self
             .desktop
@@ -196,6 +213,15 @@ impl Ui {
             format!("输入 {agent}"),
             AppBuffer::view(BufferKind::Editor, Some(agent)),
         );
+        self.desktop
+            .buffer_mut(editor)
+            .unwrap()
+            .content
+            .pane
+            .as_mut()
+            .unwrap()
+            .completion
+            .catalogue = self.commands.clone();
         let candidates = self.desktop.create_buffer(
             format!("命令候选 {agent}"),
             AppBuffer::view(BufferKind::Candidates, Some(agent)),
@@ -236,6 +262,25 @@ impl Ui {
             })
     }
     pub fn pane(&mut self) -> &mut Pane {
+        if let Some(buffer) = self
+            .desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+            .map(|window| window.buffer)
+            && self
+                .desktop
+                .buffer(buffer)
+                .is_some_and(|buffer| buffer.content.pane.is_some())
+        {
+            return self
+                .desktop
+                .buffer_mut(buffer)
+                .unwrap()
+                .content
+                .pane
+                .as_mut()
+                .unwrap();
+        }
         let agent = self.focused_agent().unwrap_or(0);
         self.ensure_agent_buffers(agent);
         let id = self.agent_buffers[&agent].editor;
@@ -246,6 +291,20 @@ impl Ui {
             .pane
             .as_mut()
             .unwrap()
+    }
+    pub fn pane_ref(&self) -> Option<&Pane> {
+        if let Some(pane) = self
+            .desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+            .and_then(|window| self.desktop.buffer(window.buffer))
+            .and_then(|buffer| buffer.content.pane.as_ref())
+        {
+            return Some(pane);
+        }
+        let agent = self.focused_agent().unwrap_or(0);
+        let id = self.agent_buffers.get(&agent)?.editor;
+        self.desktop.buffer(id)?.content.pane.as_ref()
     }
     pub fn unread(&self, agent: Id) -> usize {
         self.agent_buffers

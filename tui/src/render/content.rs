@@ -2,10 +2,26 @@ use super::*;
 use crate::workspace::BufferKind;
 use next_agent::{Id, RunState, TaskState};
 
-pub(super) struct Projection {
+pub(crate) struct Projection {
     pub lines: Vec<Line<'static>>,
-    pub items: Vec<ListItem<'static>>,
+    pub items: Vec<ContentItem>,
     pub pages: Vec<Vec<Line<'static>>>,
+}
+pub(crate) struct ContentItem {
+    pub text: String,
+    pub style: Style,
+}
+impl ContentItem {
+    pub fn new(text: String) -> Self {
+        Self {
+            text,
+            style: Style::default(),
+        }
+    }
+    pub fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
 }
 impl Projection {
     fn text(text: String) -> Self {
@@ -16,7 +32,7 @@ impl Projection {
         }
     }
 }
-pub(super) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection {
+pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection {
     match kind {
         BufferKind::Conversation => Projection {
             lines: conversation(ui, agent.unwrap_or(0)),
@@ -74,7 +90,7 @@ pub(super) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
                         "IDLE"
                     };
                     let unread = ui.unread(a.id);
-                    ListItem::new(safe(&format!(
+                    ContentItem::new(safe(&format!(
                         "{} {}\n{} · {}{}",
                         a.id,
                         a.name,
@@ -111,7 +127,7 @@ pub(super) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
                         TaskState::Completed => ACCENT,
                         _ => INK,
                     };
-                    ListItem::new(safe(&format!(
+                    ContentItem::new(safe(&format!(
                         "#{} {:?} · agent {:?} · v{}\n{}\n验收：{}",
                         t.id, t.state, t.assigned, t.revision, t.title, t.acceptance
                     )))
@@ -167,8 +183,8 @@ pub(super) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
             }
             for c in &ui.snapshot.components {
                 text.push_str(&format!(
-                    "\n{} {} epoch={} {:?}",
-                    c.name, c.state, c.epoch, c.blockers
+                    "\n{} {} {} epoch={} parent={} retired={} receipts={}\n导出：{:?}\n需要：{:?}\n依赖：{:?}\n阻塞：{:?}{}{}",
+                    c.id,c.name,c.state,c.epoch,c.parent.as_deref().unwrap_or("根"),c.retired,c.pending_effects,c.provides,c.requires,c.dependencies,c.blockers,c.failed_effect.as_ref().map(|effect|format!("\n清理失败：{effect}")).unwrap_or_default(),c.error.as_ref().map(|error|format!("\n错误：{error}")).unwrap_or_default()
                 ));
             }
             Projection::text(text)

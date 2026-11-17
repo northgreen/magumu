@@ -204,6 +204,25 @@ impl State {
             }
         }
         Status {
+            required: f
+                .component
+                .spec
+                .inject
+                .keys()
+                .map(|key| crate::ServiceKey(*key))
+                .collect(),
+            provided: f
+                .component
+                .spec
+                .provide
+                .iter()
+                .map(|key| crate::ServiceKey(*key))
+                .collect(),
+            dependencies: f
+                .committed
+                .iter()
+                .map(|(key, binding)| (crate::ServiceKey(*key), binding.id))
+                .collect(),
             id,
             name: f.component.name.clone(),
             state: f.state,

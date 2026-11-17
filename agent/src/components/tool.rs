@@ -92,29 +92,45 @@ pub(crate) async fn install(
 ) -> Result<composition_host::Service> {
     let contract = contract(spec);
     let exported = contract.clone();
+    let spec = spec.clone();
     application
-        .provide(contract, move |owner, executor| {
-            let implementation = implementation.clone();
-            let descriptor = exported.clone();
-            Box::pin(async move {
-                Object::export(&executor, owner, descriptor, move |context, _, mut args| {
-                    let implementation = implementation.clone();
-                    Box::pin(async move {
-                        let Wire::String(input) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let Wire::Object(observer) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let input: Invocation = serde_json::from_str(&input).map_err(foreign)?;
-                        let result = execute_native(implementation, context, observer, input).await;
-                        Ok(Effect::read(Wire::String(
-                            serde_json::to_string(&result).map_err(foreign)?,
-                        )))
+        .provide_with(
+            contract,
+            vec![super::catalog::INTERFACE.into()],
+            move |owner, executor| {
+                let implementation = implementation.clone();
+                let descriptor = exported.clone();
+                let spec = spec.clone();
+                Box::pin(async move {
+                    let catalog = owner.require_object(super::catalog::INTERFACE).await?;
+                    catalog
+                        .invoke(
+                            &owner,
+                            "register",
+                            vec![Wire::String(serde_json::to_string(&spec).map_err(foreign)?)],
+                        )
+                        .await?;
+                    Object::export(&executor, owner, descriptor, move |context, _, mut args| {
+                        let implementation = implementation.clone();
+                        Box::pin(async move {
+                            let Wire::String(input) = args.remove(0) else {
+                                unreachable!()
+                            };
+                            let Wire::Object(observer) = args.remove(0) else {
+                                unreachable!()
+                            };
+                            let input: Invocation =
+                                serde_json::from_str(&input).map_err(foreign)?;
+                            let result =
+                                execute_native(implementation, context, observer, input).await;
+                            Ok(Effect::read(Wire::String(
+                                serde_json::to_string(&result).map_err(foreign)?,
+                            )))
+                        })
                     })
                 })
-            })
-        })
+            },
+        )
         .await
         .map_err(bridge)
 }

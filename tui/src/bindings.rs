@@ -37,7 +37,7 @@ impl Bindings {
             .unwrap_or(key)
     }
 }
-fn parse_key(text: &str) -> Result<KeyEvent> {
+pub(crate) fn parse_key(text: &str) -> Result<KeyEvent> {
     let mut modifiers = KeyModifiers::NONE;
     let mut parts = text.split('+').peekable();
     while let Some(part) = parts.next() {

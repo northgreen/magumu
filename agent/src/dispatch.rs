@@ -430,9 +430,10 @@ impl Engine {
             .answers
             .remove(&id)
             .ok_or_else(|| Error::InvalidTransition("interaction no longer waiting".into()))?;
-        sender
-            .send(answer.clone())
-            .map_err(|_| Error::InvalidTransition("interaction cancelled".into()))?;
+        if sender.is_closed() {
+            return Err(Error::InvalidTransition("interaction cancelled".into()));
+        }
+        self.confirm_answer(sender, answer.clone());
         self.snapshot.interactions.get_mut(&id).unwrap().answer = Some(answer);
         tracing::info!(
             event = "interaction_answered",

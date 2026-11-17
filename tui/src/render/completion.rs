@@ -1,9 +1,12 @@
 use super::*;
 
 /// 候选浮层贴在输入框上方，不改动对话布局或输入光标
-pub(super) fn render_completion(frame: &mut Frame, ui: &mut Ui, rect: Rect) {
-    let pane = ui.pane();
-    let candidates = pane.completion.candidates(&pane.editor);
+pub(super) fn render_completion(frame: &mut Frame, ui: &Ui, rect: Rect) {
+    let Some(pane) = ui.pane_ref() else {
+        return;
+    };
+    let mut completion = pane.completion.clone();
+    let candidates = completion.candidates(&pane.editor);
     if candidates.is_empty() {
         return;
     }
@@ -26,7 +29,7 @@ pub(super) fn render_completion(frame: &mut Frame, ui: &mut Ui, rect: Rect) {
         .map(|command| {
             ListItem::new(Line::from(vec![
                 Span::styled(format!("{:<12}", command.name), Style::default().fg(ACCENT)),
-                Span::raw(command.description),
+                Span::raw(command.description.clone()),
             ]))
         })
         .collect::<Vec<_>>();
@@ -39,7 +42,7 @@ pub(super) fn render_completion(frame: &mut Frame, ui: &mut Ui, rect: Rect) {
         Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 3),
         &mut ListState::default().with_selected(Some(selected)),
     );
-    let command = candidates[selected];
+    let command = &candidates[selected];
     frame.render_widget(
         Paragraph::new(format!("用法：{} {}", command.name, command.usage))
             .style(Style::default().fg(MUTED)),

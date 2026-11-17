@@ -234,10 +234,36 @@ pub struct Snapshot {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ComponentStatus {
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub provides: Vec<String>,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub retired: bool,
+    #[serde(default)]
+    pub dependencies: Vec<ComponentDependency>,
+    #[serde(default)]
+    pub pending_effects: usize,
+    #[serde(default)]
+    pub failed_effect: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
     pub name: String,
     pub state: String,
     pub epoch: u64,
     pub blockers: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentDependency {
+    pub slot: String,
+    pub provider: String,
+    pub provider_id: String,
+    pub epoch: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
