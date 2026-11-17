@@ -4,6 +4,167 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 #[test]
+fn old_assistant_explanations_do_not_displace_new_read_evidence() {
+    let recovered =
+        serde_json::json!({"ok":true,"result":{"text":"CURRENT_FILE_BODY 可读取的真实正文"}})
+            .to_string();
+    let session = Session {
+        id: 1,
+        messages: vec![
+            Message::text("user", "USER_CONSTRAINT_KEEP_VERBATIM"),
+            Message::text("assistant", "过时的解释与计划 ".repeat(3000)),
+            Message {
+                role: "assistant".into(),
+                content: String::new(),
+                calls: vec![ToolCall {
+                    id: "restore".into(),
+                    name: "history.read".into(),
+                    arguments: serde_json::json!({}),
+                }],
+                call_id: None,
+            },
+            Message {
+                role: "tool".into(),
+                content: recovered.clone(),
+                calls: vec![],
+                call_id: Some("restore".into()),
+            },
+        ],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+    };
+    let (messages, _) = ContextBuilder {
+        limit: 10000,
+        output_reserve: 1000,
+        margin: 512,
+    }
+    .build(&session, "system", "", &[], &DemoModel)
+    .unwrap();
+    assert_eq!(messages.last().unwrap().content, recovered);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.content == "USER_CONSTRAINT_KEEP_VERBATIM")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.content.contains("历史助手消息摘录"))
+    );
+    assert_eq!(
+        session.messages[1].content,
+        "过时的解释与计划 ".repeat(3000)
+    );
+}
+#[test]
+fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
+    let call = |id: &str, name: &str| Message {
+        role: "assistant".into(),
+        content: String::new(),
+        calls: vec![ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: serde_json::json!({}),
+        }],
+        call_id: None,
+    };
+    let result = |id: &str, content: String| Message {
+        role: "tool".into(),
+        content,
+        calls: vec![],
+        call_id: Some(id.into()),
+    };
+    let recovered=serde_json::json!({"ok":true,"result":{"text":format!("RECOVERED_REAL_TEXT {}","actual file content ".repeat(65))}}).to_string();
+    let session = Session {
+        id: 1,
+        messages: vec![
+            Message::text("user", "constraint ".repeat(380)),
+            call("old1", "fs.read"),
+            result(
+                "old1",
+                serde_json::json!({"ok":true,"result":{"content":"old text ".repeat(3000)}})
+                    .to_string(),
+            ),
+            call("old2", "fs.read"),
+            result(
+                "old2",
+                serde_json::json!({"ok":true,"result":{"content":"more old text ".repeat(3000)}})
+                    .to_string(),
+            ),
+            call("restore", "history.read"),
+            result("restore", recovered.clone()),
+        ],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+    };
+    let original = serde_json::to_string(&session).unwrap();
+    let builder = ContextBuilder {
+        limit: 10000,
+        output_reserve: 1000,
+        margin: 512,
+    };
+    let (messages, tokens) = builder
+        .build(&session, "system", "Current Run ID: 4", &[], &DemoModel)
+        .unwrap();
+    assert!(tokens <= builder.budget().unwrap());
+    assert_eq!(
+        messages.last().unwrap().content,
+        recovered,
+        "fresh history.read was folded again"
+    );
+    assert_eq!(serde_json::to_string(&session).unwrap(), original);
+    assert!(messages.iter().filter(|m|m.role=="tool").take(2).any(|m|serde_json::from_str::<serde_json::Value>(&m.content).unwrap()["tool_result_preview"]==""));
+}
+
+#[test]
+fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
+    let content=serde_json::json!({"ok":true,"result":{"content":format!("REAL_CONTENT_SENTINEL {}","document ".repeat(20000))}}).to_string();
+    let session = Session {
+        id: 1,
+        messages: vec![
+            Message {
+                role: "assistant".into(),
+                content: String::new(),
+                calls: vec![ToolCall {
+                    id: "read".into(),
+                    name: "fs.read".into(),
+                    arguments: serde_json::json!({}),
+                }],
+                call_id: None,
+            },
+            Message {
+                role: "tool".into(),
+                content,
+                calls: vec![],
+                call_id: Some("read".into()),
+            },
+        ],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+    };
+    let (messages, _) = ContextBuilder {
+        limit: 10000,
+        output_reserve: 1000,
+        margin: 512,
+    }
+    .build(&session, "system", "", &[], &DemoModel)
+    .unwrap();
+    let result: serde_json::Value =
+        serde_json::from_str(&messages.last().unwrap().content).unwrap();
+    assert!(
+        result["tool_result_preview"]
+            .as_str()
+            .unwrap()
+            .starts_with("REAL_CONTENT_SENTINEL")
+    );
+    assert_eq!(result["ok"], true);
+    assert!(messages[0].content.contains("预算预览不是权限拒绝"));
+}
+
+#[test]
 fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
     let content = serde_json::json!({"result":{"content":"长工具原文\n".repeat(4000)}}).to_string();
     let session = Session {
