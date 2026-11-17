@@ -48,7 +48,9 @@ impl Ui {
             selected_interaction: 0,
             tab: Tab::Agents,
             panes: BTreeMap::new(),
-            message: "/help for commands · F1 Agents · F2 Tasks · F3 Inbox · F4 Runtime".into(),
+            message:
+                "/help for commands · Alt+1 Agents · Alt+2 Tasks · Alt+3 Inbox · Alt+4 Runtime"
+                    .into(),
             detail: false,
             detail_kind: 5,
             detail_scroll: 0,

@@ -53,7 +53,7 @@ async fn run() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "next-agents [--config config.json] [--workspace PATH] [--journal PATH | --memory] [--keys keys.json] [--headless] [--prompt TEXT]\nDefault: offline demo model; per-workspace journal in user state directory. TUI: F9 commands, F1 Agents, F2 Tasks, F3 Inbox, Ctrl+D exit."
+                    "next-agents [--config config.json] [--workspace PATH] [--journal PATH | --memory] [--keys keys.json] [--headless] [--prompt TEXT]\nDefault: offline demo model; per-workspace journal in user state directory. TUI: F9 commands, Alt+1 Agents, Alt+2 Tasks, Alt+3 Inbox, Alt+4 Runtime, Ctrl+D exit."
                 );
                 return Ok(());
             }

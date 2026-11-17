@@ -141,18 +141,25 @@ pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option
         ui.detail = false;
         return Ok(None);
     }
+    // 主视图使用 Alt+数字，F1～F4 不绑定任何默认动作
+    if key.modifiers == KeyModifiers::ALT {
+        let tab = match key.code {
+            KeyCode::Char('1') => Some(Tab::Agents),
+            KeyCode::Char('2') => Some(Tab::Tasks),
+            KeyCode::Char('3') => Some(Tab::Inbox),
+            KeyCode::Char('4') => Some(Tab::Components),
+            _ => None,
+        };
+        if let Some(tab) = tab {
+            ui.tab = tab;
+            return Ok(None);
+        }
+    }
     if let KeyCode::F(index) = key.code {
-        match index {
-            1 => ui.tab = Tab::Agents,
-            2 => ui.tab = Tab::Tasks,
-            3 => ui.tab = Tab::Inbox,
-            4 => ui.tab = Tab::Components,
-            5..=9 => {
-                ui.detail = true;
-                ui.detail_kind = index;
-                ui.detail_scroll = 0;
-            }
-            _ => {}
+        if (5..=9).contains(&index) {
+            ui.detail = true;
+            ui.detail_kind = index;
+            ui.detail_scroll = 0;
         }
         return Ok(None);
     }
@@ -307,6 +314,48 @@ pub fn key_action(ui: &mut Ui, key: crossterm::event::KeyEvent) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn view_shortcuts_use_alt_digits_and_leave_function_keys_unbound() {
+        let mut ui = Ui::new(next_agent::Snapshot::default());
+        ui.pane().editor.insert("未发送草稿");
+        for (digit, tab) in [
+            ('1', Tab::Agents),
+            ('2', Tab::Tasks),
+            ('3', Tab::Inbox),
+            ('4', Tab::Components),
+        ] {
+            assert!(
+                key_action(
+                    &mut ui,
+                    crossterm::event::KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT)
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert_eq!(ui.tab, tab);
+            assert_eq!(ui.pane().editor.text, "未发送草稿");
+            for index in 1..=4 {
+                assert!(
+                    key_action(
+                        &mut ui,
+                        crossterm::event::KeyEvent::new(KeyCode::F(index), KeyModifiers::NONE)
+                    )
+                    .unwrap()
+                    .is_none()
+                );
+                assert_eq!(ui.tab, tab);
+                assert!(!ui.detail);
+                assert_eq!(ui.pane().editor.text, "未发送草稿");
+            }
+        }
+        ui.pane().editor.take();
+        key_action(
+            &mut ui,
+            crossterm::event::KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE),
+        )
+        .unwrap();
+        assert_eq!(ui.pane().editor.text, "1");
+    }
     #[test]
     fn focus_preserves_drafts_and_cancel_uses_authoritative_agent_scope() {
         let mut snapshot = next_agent::Snapshot::default();

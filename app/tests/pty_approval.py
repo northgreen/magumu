@@ -143,7 +143,7 @@ def main():
                 )
             )
             assert not (root / "proof.txt").exists(), "write happened before approval"
-            os.write(master, b"\x1bOR")  # F3
+            os.write(master, b"\x1b3")  # Alt+3：收件箱
             until(lambda: b"INBOX" in output and b"proof.txt" in output)
             os.write(master, b"y")
             until(

@@ -16,10 +16,10 @@ impl Bindings {
                 "newline" => KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
                 "cancel" => KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
                 "quit" => KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
-                "agents" => KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
-                "tasks" => KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE),
-                "inbox" => KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE),
-                "runtime" => KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE),
+                "agents" => KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT),
+                "tasks" => KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT),
+                "inbox" => KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT),
+                "runtime" => KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT),
                 "palette" => KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE),
                 _ => return Err(Error::Configuration(format!("unknown key action {action}"))),
             };
@@ -68,6 +68,26 @@ fn parse_key(text: &str) -> Result<KeyEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_view_actions_target_alt_digit_shortcuts() {
+        let bindings = Bindings::parse(
+            r#"{"Ctrl+a":"agents","Ctrl+t":"tasks","Ctrl+i":"inbox","Ctrl+r":"runtime"}"#,
+        )
+        .unwrap();
+        for (physical, digit) in [('a', '1'), ('t', '2'), ('i', '3'), ('r', '4')] {
+            assert_eq!(
+                bindings.map(KeyEvent::new(
+                    KeyCode::Char(physical),
+                    KeyModifiers::CONTROL
+                )),
+                KeyEvent::new(KeyCode::Char(digit), KeyModifiers::ALT)
+            );
+        }
+        for index in 1..=4 {
+            let key = KeyEvent::new(KeyCode::F(index), KeyModifiers::NONE);
+            assert_eq!(Bindings::default().map(key), key);
+        }
+    }
     #[test]
     fn custom_keys_are_checked() {
         let b = Bindings::parse(r#"{"Ctrl+j":"newline","F10":"quit"}"#).unwrap();

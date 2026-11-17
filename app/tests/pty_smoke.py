@@ -88,6 +88,10 @@ def run(panic=False):
                 return
             send("/agent Auditor reviewer\r")
             until(lambda: len(snapshot().get("agents", {})) == 2, "second agent")
+            for digit, marker in [("3", b"Inbox"), ("4", b"Components"), ("1", b"Agents")]:
+                output.clear()
+                send("\x1b" + digit)
+                until(lambda: marker in output, "Alt+" + digit + " view")
             # Bracketed paste must retain literal newline without submitting.
             send("\x1b[200~中文 pasted\nsecond line\x1b[201~")
             for _ in range(5):
@@ -103,7 +107,8 @@ def run(panic=False):
                 "tool loop completion",
             )
             assert snapshot()["tools"][0]["state"] == "completed"
-            send("\x1bOQ")  # F2 Tasks
+            output.clear()
+            send("\x1b2")  # Alt+2：任务
             until(lambda: b"TASKS" in output, "task view")
             task = next(iter(snapshot()["tasks"].values()))
             send(f"/accept {task['id']}\r")
@@ -122,7 +127,7 @@ def run(panic=False):
                 for _ in range(5):
                     pump()
             assert process.poll() is None
-            send("\x1bOP")  # F1 Agents
+            send("\x1b1")  # Alt+1：agent
             send("cancel this run\r")
             until(
                 lambda: any(

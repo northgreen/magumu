@@ -10,7 +10,7 @@ cargo run -p next-agents -- --memory
 
 默认启动离线演示模型。输入任务后调用真实的本地目录读取工具并显示结果；演示模型不提供通用推理
 
-使用 `/agent 审查员 reviewer` 创建第二个 agent；F2 分配任务，F3 处理提问和授权，F9 查看命令
+使用 `/agent 审查员 reviewer` 创建第二个 agent；Alt+2 查看和分配任务，Alt+3 处理提问和授权，Alt+1 返回 agent 视图，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4
 
 使用角色专属提示词文件：
 

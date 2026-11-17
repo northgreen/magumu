@@ -27,7 +27,7 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 - 保留原始历史，通过带来源引用的摘要压缩模型上下文
 - 运行时注册可信 Lua 工具，无需启动独立进程或把解释器移到工作线程
 
-F1 查看 agent，F2 查看任务，F3 打开收件箱，F4 查看运行时，F9 查看命令。在输入框直接输入任务即可交给当前 agent；使用 `/agent 审查员 reviewer` 添加只读审查 agent。Ctrl+D 关闭运行时并恢复终端
+Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4。在输入框直接输入任务即可交给当前 agent；使用 `/agent 审查员 reviewer` 添加只读审查 agent。Ctrl+D 关闭运行时并恢复终端
 
 指南：[agent 运行时](agent/README.md) · [TUI](tui/README.md) · [组合内核](core/README.md) · [语言兼容层](compat/README.md) · [LuaJIT](compat-lua/README.md)
 
