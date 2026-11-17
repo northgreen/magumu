@@ -1,0 +1,15 @@
+# agent能力组件
+
+这里实现真正经core调用的能力提供者与客户端，依赖composition_host::Application，不能在组件内部创建隐藏Runtime
+
+- model.rs：每模型别名对应一个自描述core服务；原生Model只保存在提供者内，外部客户端仅持Application与接口身份。generate用JSON请求和受管观察者对象发送事件，tokens返回精确无符号计数；业务错误序列化保持agent::Error类型
+- context.rs：ContextPipeline的project与compress；Coordinator只给出不可变输入，耗时工作在事件循环外完成。投影使用原有字节保守预算，并核对真实ModelProvider计数；摘要走同一个模型服务和并发上限
+- control.rs：只导出取消观察对象，CancellationToken不跨语言；调用结束显式触发子token并排空观察等待
+
+模型观察者不可仅依赖Lua GC释放事件发送端。通用代理可能在调用完成后仍被语言运行时持有，必须通过调用级撤销槽清除Sender，显式结束接收；CancelOnDrop同时取消及撤销发送权。不能把收到Finished与所有资源已释放混为一谈
+
+组件注册前校验同名契约指纹。外部Lua/原生服务已提供相同契约时，原生装配入口只创建客户端，不再包一层同名实现。所有接口值严格校验，模型和上下文JSON仅作为版本化方法的数据载荷，不解析日志文字判断状态
+
+上下文返回后由Coordinator检查session revision、agent revision、task lease及取消状态再提交。不得在Coordinator事件循环中await会反过来查询Coordinator的服务
+
+目前Journal、工具目录/执行和权限业务状态仍保存在Coordinator等原模块中；本目录的存在不表示这些路径已完成组件迁移。测试需分别验证实际调用而非只检查注册目录

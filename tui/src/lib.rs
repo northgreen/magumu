@@ -44,7 +44,7 @@ fn restore() {
         crossterm::cursor::Show
     );
 }
-/// Restore terminal state before unwinding; errors take the same RAII path.
+/// 恢复终端状态；这里只关闭界面，agent和应用Runtime由Application所有者收尾
 pub async fn run(client: Client) -> Result<()> {
     run_with_bindings(client, Bindings::default()).await
 }
@@ -116,7 +116,6 @@ pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()>
     for request in pending {
         let _ = request.await;
     }
-    client.shutdown().await?;
     tracing::info!(event = "tui_stopped", "终端执行收尾完成");
     Ok(())
 }

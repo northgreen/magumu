@@ -1,0 +1,79 @@
+use composition_compat::*;
+use composition_host::Application;
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+fn contract() -> Contract {
+    Contract {
+        interface: InterfaceId {
+            namespace: "test".into(),
+            name: "service".into(),
+            major: 1,
+        },
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([(
+            "read".into(),
+            Method {
+                arguments: vec![],
+                output: Shape::String,
+            },
+        )]),
+    }
+}
+#[tokio::test]
+async fn root_is_shared_and_scoped_calls_are_accounted_and_stale_after_close() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            let (a, b) = tokio::join!(application.start(), application.start());
+            a.unwrap();
+            b.unwrap();
+            assert_eq!(application.status().await.unwrap().fibers.len(), 1);
+            let count = Rc::new(Cell::new(0));
+            let resource = count.clone();
+            let service = application
+                .provide(contract(), move |owner, executor| {
+                    let resource = resource.clone();
+                    Box::pin(async move {
+                        Object::export(&executor, owner, contract(), move |_, _, _| {
+                            let resource = resource.clone();
+                            Box::pin(async move {
+                                resource.set(resource.get() + 1);
+                                Ok(Effect::new(
+                                    Value::String("observable".into()),
+                                    Box::new(move |_| {
+                                        Box::pin(async move {
+                                            resource.set(resource.get() - 1);
+                                            Ok(())
+                                        })
+                                    }),
+                                ))
+                            })
+                        })
+                    })
+                })
+                .await
+                .unwrap();
+            let scope = application
+                .scope("run", vec![service.interface.clone()])
+                .await
+                .unwrap();
+            let object = scope.require(&service.interface).await.unwrap();
+            let context = scope.context();
+            assert_eq!(
+                scope
+                    .call(&object, "read", vec![])
+                    .await
+                    .unwrap()
+                    .string()
+                    .unwrap(),
+                "observable"
+            );
+            assert_eq!(count.get(), 1);
+            scope.close().await.unwrap();
+            assert_eq!(count.get(), 0);
+            assert!(object.invoke(&context, "read", vec![]).await.is_err());
+            service.retire().await.unwrap();
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}

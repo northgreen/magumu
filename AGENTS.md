@@ -5,6 +5,7 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
 - `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
 - `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
+- `host/`：agent与TUI共享的Application组合根、服务装配和调用作用域；包名composition_host
 - `compat-macros/`：目标语言无关的ComponentValue派生及component_interface对象/客户端生成；包名composition_compat_macros
 - `compat-native/`：稳定C ABI动态模块、异步宿主回调、代码租约及安全卸载；固定宿主加载未知模块验收见tests/dynamic.rs。旧原生Key<S>通过Interfaces::bind_native复用原服务槽，内核能力通过compat::Kernel的通用Object提供
 - `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，不启用 send；包名 `composition_lua`

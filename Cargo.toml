@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "compat", "compat-macros", "compat-native", "compat-lua", "agent", "tui", "app", "example"]
+members = ["core", "compat", "host", "compat-macros", "compat-native", "compat-lua", "agent", "tui", "app", "example"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ composition_core = { package = "core", path = "core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 proptest = "1"
 composition_compat = { path = "compat" }
+composition_host = { path = "host" }
 composition_lua = { path = "compat-lua" }
 mlua = { version = "0.11", features = ["luajit", "vendored", "async"] }
 next_agent = { path = "agent" }

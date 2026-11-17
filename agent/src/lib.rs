@@ -1,4 +1,5 @@
 //! Role-scoped, local multi-agent execution and observable dispatch.
+pub mod components;
 mod config;
 mod context;
 mod coordinator;
@@ -14,6 +15,7 @@ mod tools;
 mod types;
 mod workspace;
 
+pub use composition_host::Application;
 pub use config::*;
 pub use context::*;
 pub use coordinator::*;

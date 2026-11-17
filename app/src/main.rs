@@ -113,7 +113,13 @@ async fn run() -> Result<()> {
         diagnostics_enabled = diagnostics.directory.is_some(),
         "应用启动"
     );
+    let application = Application::new();
+    let mut active_client = None;
     let result = async {
+        application
+            .start()
+            .await
+            .map_err(|e| Error::Protocol(e.to_string()))?;
         let config = if let Some(path) = config_path {
             Config::load(&path)?
         } else {
@@ -148,7 +154,15 @@ async fn run() -> Result<()> {
         let tools = Tools::default();
         let _registrations = tools.builtins()?;
         let first_role = config.roles[0].name.clone();
-        let client = start(config, models, tools, journal, snapshot)?;
+        let client = start_in_application(
+            application.clone(),
+            config,
+            models,
+            tools,
+            journal,
+            snapshot,
+        )?;
+        active_client = Some(client.clone());
         let mut snapshot = client.snapshot().await?;
         if snapshot.agents.is_empty() {
             client
@@ -179,7 +193,7 @@ async fn run() -> Result<()> {
                 })
                 .await?;
             let mut events = client.subscribe();
-            let result = tokio::time::timeout(Duration::from_secs(120), async {
+            tokio::time::timeout(Duration::from_secs(120), async {
                 loop {
                     let snapshot = client.snapshot().await?;
                     let state = &snapshot.tasks[&task].state;
@@ -211,18 +225,22 @@ async fn run() -> Result<()> {
             })
             .await
             .map_err(|_| Error::Model("headless timeout".into()))
-            .and_then(|r| r);
-            client.shutdown().await?;
-            result
+            .and_then(|r| r)
         } else {
-            let result = next_tui::run_with_bindings(client.clone(), bindings).await;
-            if result.is_err() {
-                let _ = client.shutdown().await;
-            }
-            result
+            next_tui::run_with_bindings(client.clone(), bindings).await
         }
     }
     .await;
+    let stop = if let Some(client) = active_client {
+        client.shutdown().await
+    } else {
+        Ok(())
+    };
+    let cleanup = application
+        .shutdown()
+        .await
+        .map_err(|e| Error::Protocol(e.to_string()));
+    let result = result.and(stop).and(cleanup);
     match &result {
         Ok(()) => tracing::info!(event = "app_stopped", "应用正常退出"),
         Err(error) => tracing::error!(

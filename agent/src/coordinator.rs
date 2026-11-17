@@ -11,10 +11,14 @@ pub(crate) enum Input {
 }
 #[derive(Clone)]
 pub struct Client {
+    application: Application,
     pub(crate) tx: mpsc::Sender<Input>,
     events: broadcast::Sender<Event>,
 }
 impl Client {
+    pub fn application(&self) -> Application {
+        self.application.clone()
+    }
     pub async fn command(&self, command: Command) -> Result<Id> {
         if let Command::CreateWorkspace { root, destination } = command {
             create_worktree(&workspace_root(&root)?, &destination).await?;
@@ -76,6 +80,35 @@ pub fn start(
     config: Config,
     models: Models,
     tools: Tools,
+    journal: Journal,
+    snapshot: Snapshot,
+) -> Result<Client> {
+    start_host(
+        Application::new(),
+        true,
+        config,
+        models,
+        tools,
+        journal,
+        snapshot,
+    )
+}
+pub fn start_in_application(
+    application: Application,
+    config: Config,
+    models: Models,
+    tools: Tools,
+    journal: Journal,
+    snapshot: Snapshot,
+) -> Result<Client> {
+    start_host(application, false, config, models, tools, journal, snapshot)
+}
+fn start_host(
+    application: Application,
+    owns_host: bool,
+    config: Config,
+    models: Models,
+    tools: Tools,
     mut journal: Journal,
     mut snapshot: Snapshot,
 ) -> Result<Client> {
@@ -132,10 +165,11 @@ pub fn start(
     let (tx, mut rx) = mpsc::channel(128);
     let (events, _) = broadcast::channel(256);
     let client = Client {
+        application: application.clone(),
         tx,
         events: events.clone(),
     };
-    let lua = LuaTools::new()?;
+    let lua = LuaTools::in_application(application.clone())?;
     let mut registrations = BTreeMap::new();
     for definition in &config.lua_tools {
         snapshot.lua_tools.retain(|d| d.name != definition.name);
@@ -166,6 +200,30 @@ pub fn start(
     };
     tokio::task::spawn_local(async move {
         let mut engine = engine;
+        if let Err(error) = application.start().await {
+            engine.storage_error = Some(Error::Protocol(error.to_string()));
+            engine.stopping = true;
+        }
+        if !engine.stopping {
+            match crate::components::model::install(
+                &application,
+                std::mem::take(&mut engine.models),
+            )
+            .await
+            {
+                Ok(models) => engine.models = models,
+                Err(error) => {
+                    engine.storage_error = Some(error);
+                    engine.stopping = true;
+                }
+            }
+        }
+        if !engine.stopping
+            && let Err(error) = crate::components::context::install(&application).await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
         engine.publish(EventKind::Changed);
         while let Some(input) = rx.recv().await {
             match input {
@@ -221,6 +279,16 @@ pub fn start(
                     .journal
                     .append(&engine.snapshot)
                     .and(engine.lua.close().await);
+                let result = if owns_host {
+                    result.and(
+                        application
+                            .shutdown()
+                            .await
+                            .map_err(|e| Error::Protocol(e.to_string())),
+                    )
+                } else {
+                    result
+                };
                 tracing::info!(
                     event = "shutdown_completed",
                     success = result.is_ok(),

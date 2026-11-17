@@ -11,6 +11,7 @@ use std::{
     thread::{self, ThreadId},
 };
 use tokio::sync::{mpsc, oneshot};
+use tracing::Instrument;
 
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 pub type LocalUndo = Box<dyn FnOnce(GuestContext) -> LocalFuture<Result<()>>>;
@@ -73,6 +74,7 @@ impl Endpoint {
         self.0
             .tx
             .send(Command::Call {
+                span: tracing::Span::current(),
                 id: self.0.id,
                 context,
                 value,
@@ -85,11 +87,13 @@ impl Endpoint {
 type Reply<T> = oneshot::Sender<Result<T>>;
 enum Command {
     Run {
+        span: tracing::Span,
         context: GuestContext,
         factory: Box<dyn FnOnce(LocalExecutor) -> LocalFuture<Result<Effect>> + Send>,
         reply: Reply<composition_core::Effect<Result<Value>>>,
     },
     Call {
+        span: tracing::Span,
         id: u64,
         context: GuestContext,
         value: Value,
@@ -137,6 +141,7 @@ impl LocalDispatcher {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Command::Run {
+                span: tracing::Span::current(),
                 context,
                 factory: Box::new(factory),
                 reply,
@@ -170,10 +175,12 @@ impl LocalExecutor {
             while let Some(command) = rx.recv().await {
                 match command {
                     Command::Run {
+                        span,
                         context,
                         factory,
                         reply,
                     } => {
+                        let _entered = span.enter();
                         let local = LocalExecutor {
                             state: state.clone(),
                             tx: tx.clone(),
@@ -187,11 +194,15 @@ impl LocalExecutor {
                         );
                     }
                     Command::Call {
+                        span,
                         id,
                         context,
                         value,
                         reply,
-                    } => dispatch(state.clone(), tx.clone(), id, context, value, reply),
+                    } => {
+                        let _entered = span.enter();
+                        dispatch(state.clone(), tx.clone(), id, context, value, reply)
+                    }
                     Command::Undo(id, context, reply) => undo(state.clone(), id, context, reply),
                     Command::Release(id) => {
                         state.handlers.borrow_mut().remove(&id);
@@ -286,7 +297,7 @@ fn dispatch_future(
 ) {
     state.active.set(state.active.get() + 1);
     let cleanup = context.clone();
-    let task = tokio::task::spawn_local(future);
+    let task = tokio::task::spawn_local(future.in_current_span());
     tokio::task::spawn_local(async move {
         let result = task
             .await

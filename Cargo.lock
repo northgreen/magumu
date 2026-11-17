@@ -194,6 +194,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -203,6 +204,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "composition_host"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1051,6 +1064,7 @@ name = "next_agent"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_host",
  "composition_lua",
  "core",
  "futures-util",

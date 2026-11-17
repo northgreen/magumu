@@ -23,6 +23,14 @@ pub(crate) enum WorkerEvent {
         run: Id,
         reply: oneshot::Sender<Result<Prepared>>,
     },
+    ContextBuilt {
+        run: Id,
+        revision: u64,
+        binding_revision: u64,
+        prompt: String,
+        tokens: usize,
+        reply: oneshot::Sender<Result<()>>,
+    },
     Delta {
         run: Id,
         text: String,
@@ -59,7 +67,7 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
-    pub(super) model: std::rc::Rc<dyn Model>,
+    pub(super) binding_revision: u64,
     pub(super) request: ModelRequest,
     pub(super) session: Session,
     pub(super) builder: ContextBuilder,
@@ -110,6 +118,43 @@ impl Engine {
             }
             WorkerEvent::Prepare { run, reply } => {
                 let result = self.prepare(run);
+                let _ = reply.send(result);
+            }
+            WorkerEvent::ContextBuilt {
+                run,
+                revision,
+                binding_revision,
+                prompt,
+                tokens,
+                reply,
+            } => {
+                let result = (|| {
+                    let r = self.snapshot.runs.get(&run).ok_or(Error::Interrupted)?;
+                    let task = &self.snapshot.tasks[&r.task];
+                    if task.lease != r.lease || task.assigned != Some(r.agent) {
+                        return Err(Error::Cancelled);
+                    }
+                    self.check_agent(r.agent, r.task)?;
+                    let agent = &self.snapshot.agents[&r.agent];
+                    let session = &self.snapshot.sessions[&agent.session];
+                    if session.context_revision != revision || agent.revision != binding_revision {
+                        return Err(Error::Conflict {
+                            expected: revision,
+                            actual: session.context_revision,
+                        });
+                    }
+                    if self.controls[&run].cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let session = agent.session;
+                    self.snapshot
+                        .sessions
+                        .get_mut(&session)
+                        .unwrap()
+                        .context_tokens = tokens;
+                    self.snapshot.runs.get_mut(&run).unwrap().prompt = prompt;
+                    Ok(())
+                })();
                 let _ = reply.send(result);
             }
             WorkerEvent::Delta { run, text } => {
@@ -298,11 +343,9 @@ impl Engine {
             return Err(Error::Cancelled);
         }
         let role = self.snapshot.roles[&a.role].clone();
-        let model = self
-            .models
-            .get(&a.model)
-            .ok_or_else(|| Error::Unknown(a.model.clone()))?
-            .clone();
+        if !self.models.contains_key(&a.model) {
+            return Err(Error::Unknown(a.model.clone()));
+        }
         let mut all = self.tools.snapshot();
         all.extend(special_specs());
         let tools = all
@@ -350,23 +393,7 @@ impl Engine {
         let builder = self.builder();
         // If over budget, worker receives an uncompressed request only for
         // compression planning; it must prepare again after atomic summary.
-        let (messages, tokens) =
-            match builder.build(&session, &role.system_prompt, &live, &tools, model.as_ref()) {
-                Ok(v) => v,
-                Err(Error::ContextBudgetExceeded) => (
-                    vec![Message::text(
-                        "system",
-                        format!("{}\n{live}", role.system_prompt),
-                    )],
-                    builder.limit,
-                ),
-                Err(e) => return Err(e),
-            };
-        self.snapshot
-            .sessions
-            .get_mut(&a.session)
-            .unwrap()
-            .context_tokens = tokens;
+        let messages = vec![Message::text("system", role.system_prompt.clone())];
         tracing::debug!(
             event = "model_request_prepared",
             run,
@@ -374,7 +401,6 @@ impl Engine {
             task = task.id,
             session = session.id,
             context_revision = session.context_revision,
-            input_tokens = tokens,
             tools = tools.len(),
             "模型请求元数据已就绪"
         );
@@ -383,10 +409,8 @@ impl Engine {
         r.tools = tools.clone();
         r.steps += 1;
         r.state = RunState::Generating;
-        let over_budget = tokens > builder.budget()?;
-        let compress = tokens > builder.budget()? * 4 / 5;
         Ok(Prepared {
-            model,
+            binding_revision: a.revision,
             request: ModelRequest {
                 messages,
                 tools,
@@ -394,8 +418,8 @@ impl Engine {
             },
             session,
             builder,
-            compress,
-            over_budget,
+            compress: false,
+            over_budget: false,
             system: role.system_prompt,
             live,
             model_name: a.model.clone(),

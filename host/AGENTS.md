@@ -1,0 +1,14 @@
+# 应用组件宿主
+
+包名composition_host；必须在Tokio LocalSet中创建，Application持有一个core Runtime、一个compat LocalExecutor和统一Interfaces目录。agent、TUI和宿主扩展共享同一个Application，不在子系统中私建Runtime
+
+- lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
+- tests/lifecycle.rs：并发幂等启动、共享根、调用回执释放及旧调用者拒绝
+
+provide注册的是真正提供Object的core组件，scope声明实际依赖，调用走GuestContext.require_object与Object.invoke，不能返回裸实现或绕过core的effect链。root/context的可复制代理不是业务状态的另一份真相
+
+start用异步锁防止并发创建多个根。等待单个组件就绪/移除时不调用全局settle，否则其他长请求会阻塞局部注册。状态快照与Remove不是原子的：退役要等待回执清空并重试NotRemovable/并发UnknownFiber，不能把Inactive等同于可立即删除
+
+正常关闭先退役并移除所有顶层组件树，再关闭Runtime，最后关闭Executor；Runtime.shutdown后命令通道已关闭，不能再remove_tree。组件工厂可捕获Application，必须在关闭通道前移除工厂，避免Rc循环把整个应用留下。Faulted时不得强行清空以伪造成功
+
+Service和Scope不在Drop中执行异步清理，所有权方必须显式close/retire；Application.shutdown兜底排空根下的遗留作用域。兼容入口自行创建Application时也只能走同一宿主实现

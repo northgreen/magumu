@@ -1,0 +1,270 @@
+//! 应用组合根。agent与TUI共享此宿主，不在子系统内部创建隐藏Runtime
+use composition_compat::{
+    Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
+    LocalFuture, Object, Result, Value,
+};
+use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+#[derive(Clone)]
+pub struct Application(Rc<Host>);
+struct Host {
+    runtime: Runtime,
+    executor: LocalExecutor,
+    loader: Rc<Loader>,
+    root: RefCell<Option<(FiberId, GuestContext)>>,
+    closing: Cell<bool>,
+    startup: tokio::sync::Mutex<()>,
+}
+#[derive(Clone)]
+pub struct Scope {
+    application: Application,
+    id: FiberId,
+    context: GuestContext,
+}
+#[derive(Clone)]
+pub struct Service {
+    pub interface: String,
+    pub component: FiberId,
+    application: Application,
+}
+impl Application {
+    /// 必须在LocalSet中创建，真实!Send对象不离开当前线程
+    pub fn new() -> Self {
+        let executor = LocalExecutor::new();
+        let interfaces = Interfaces::default();
+        let loader = Rc::new(Loader::new(executor.clone(), interfaces));
+        Self(Rc::new(Host {
+            runtime: Runtime::new_local(),
+            executor,
+            loader,
+            root: RefCell::new(None),
+            closing: Cell::new(false),
+            startup: tokio::sync::Mutex::new(()),
+        }))
+    }
+    pub fn runtime(&self) -> Runtime {
+        self.0.runtime.clone()
+    }
+    pub fn executor(&self) -> LocalExecutor {
+        self.0.executor.clone()
+    }
+    pub fn interfaces(&self) -> Interfaces {
+        self.0.loader.interfaces()
+    }
+    pub fn loader(&self) -> Rc<Loader> {
+        self.0.loader.clone()
+    }
+    pub async fn start(&self) -> Result<()> {
+        let _guard = self.0.startup.lock().await;
+        if self.0.closing.get() {
+            return Err(Error::Closed);
+        }
+        if self.0.root.borrow().is_some() {
+            return Ok(());
+        }
+        let slot = Rc::new(RefCell::new(None));
+        let save = slot.clone();
+        let component = self.0.loader.native(
+            definition("application.root", vec![], vec![]),
+            move |ctx, _| {
+                let save = save.clone();
+                Box::pin(async move {
+                    *save.borrow_mut() = Some(ctx);
+                    Ok(Effect::read(Value::Null))
+                })
+            },
+        )?;
+        let id = self.0.runtime.insert(component, View::default()).await?;
+        self.wait_active(id).await?;
+        let context = slot.borrow_mut().take().ok_or(Error::Closed)?;
+        *self.0.root.borrow_mut() = Some((id, context));
+        tracing::info!(event = "application_started", "统一组件宿主已启动");
+        Ok(())
+    }
+    fn root(&self) -> Result<GuestContext> {
+        if self.0.closing.get() {
+            return Err(Error::Closed);
+        }
+        self.0
+            .root
+            .borrow()
+            .as_ref()
+            .map(|(_, ctx)| ctx.clone())
+            .ok_or(Error::Closed)
+    }
+    pub async fn mount(
+        &self,
+        component: composition_core::Component,
+        view: View,
+    ) -> Result<FiberId> {
+        let id = self.root()?.spawn(component, view).await?;
+        self.wait_active(id).await?;
+        Ok(id)
+    }
+    pub async fn provide<F>(&self, contract: Contract, factory: F) -> Result<Service>
+    where
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
+    {
+        let interface = self.interfaces().declare_contract(contract)?;
+        let name = interface.clone();
+        let ex = self.executor();
+        let factory = Rc::new(factory);
+        let component = self.0.loader.native(
+            definition(
+                &format!("service:{interface}"),
+                vec![],
+                vec![interface.clone()],
+            ),
+            move |owner, _| {
+                let ex = ex.clone();
+                let factory = factory.clone();
+                Box::pin(async move {
+                    let object = factory(owner.clone(), ex.clone()).await?;
+                    owner.provide_object(&ex, object).await?;
+                    Ok(Effect::read(Value::Null))
+                })
+            },
+        )?;
+        let id = self.mount(component, View::default()).await?;
+        tracing::info!(event="service_mounted",interface=%name,"服务组件已挂载");
+        Ok(Service {
+            interface,
+            component: id,
+            application: self.clone(),
+        })
+    }
+    pub async fn scope(&self, name: impl Into<String>, dependencies: Vec<String>) -> Result<Scope> {
+        let slot = Rc::new(RefCell::new(None));
+        let save = slot.clone();
+        let name = name.into();
+        let component =
+            self.0
+                .loader
+                .native(definition(&name, dependencies, vec![]), move |ctx, _| {
+                    let save = save.clone();
+                    Box::pin(async move {
+                        *save.borrow_mut() = Some(ctx);
+                        Ok(Effect::read(Value::Null))
+                    })
+                })?;
+        let id = self.mount(component, View::default()).await?;
+        let context = slot.borrow_mut().take().ok_or(Error::Closed)?;
+        Ok(Scope {
+            application: self.clone(),
+            id,
+            context,
+        })
+    }
+    async fn wait_active(&self, id: FiberId) -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = self.0.runtime.status().await?;
+                let status = snapshot.get(id).ok_or(Error::Closed)?;
+                match status.state {
+                    FiberState::Active => return Ok(()),
+                    FiberState::Failed | FiberState::Faulted => {
+                        return Err(Error::Core(
+                            status.error.as_deref().cloned().unwrap_or_else(|| {
+                                composition_core::Error::ActivationFailed(status.name.clone())
+                            }),
+                        ));
+                    }
+                    _ => tokio::task::yield_now().await,
+                }
+            }
+        })
+        .await
+        .map_err(|_| Error::InvalidDefinition("组件依赖未就绪或激活超过5秒".into()))?
+    }
+    pub async fn retire(&self, id: FiberId) -> Result<()> {
+        self.0.runtime.retire(id).await?;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = self.0.runtime.status().await?;
+                let Some(status) = snapshot.get(id) else {
+                    return Ok(());
+                };
+                if status.state == FiberState::Faulted {
+                    return Err(Error::Core(composition_core::Error::Faulted(snapshot)));
+                }
+                if status.retired
+                    && matches!(status.state, FiberState::Inactive | FiberState::Failed)
+                    && status.pending_effects == 0
+                {
+                    match self.0.runtime.remove_tree(id).await {
+                        Ok(()) => return Ok(()),
+                        Err(
+                            composition_core::Error::NotRemovable(_)
+                            | composition_core::Error::UnknownFiber(_),
+                        ) => {}
+                        Err(error) => return Err(Error::Core(error)),
+                    }
+                }
+                tokio::task::yield_now().await
+            }
+        })
+        .await
+        .map_err(|_| Error::InvalidDefinition("组件退役仍有在途调用或依赖".into()))??;
+        Ok(())
+    }
+    pub async fn status(&self) -> Result<Snapshot> {
+        self.0.runtime.status().await.map_err(Error::from)
+    }
+    pub async fn shutdown(&self) -> Result<()> {
+        self.0.closing.set(true);
+        let snapshot = self.0.runtime.status().await?;
+        for root in snapshot
+            .fibers
+            .iter()
+            .filter(|status| status.parent.is_none())
+        {
+            self.retire(root.id).await?;
+        }
+        self.0.runtime.shutdown().await?;
+        self.0.root.borrow_mut().take();
+        self.0.executor.close().await?;
+        tracing::info!(event = "application_stopped", "统一组件宿主已清理");
+        Ok(())
+    }
+}
+impl Default for Application {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Scope {
+    pub fn id(&self) -> FiberId {
+        self.id
+    }
+    pub fn context(&self) -> GuestContext {
+        self.context.clone()
+    }
+    pub async fn require(&self, interface: &str) -> Result<Object> {
+        self.context.require_object(interface).await
+    }
+    pub async fn call(&self, object: &Object, method: &str, args: Vec<Value>) -> Result<Value> {
+        object.invoke(&self.context, method, args).await
+    }
+    pub async fn close(self) -> Result<()> {
+        self.application.retire(self.id).await
+    }
+}
+impl Service {
+    pub async fn retire(self) -> Result<()> {
+        self.application.retire(self.component).await
+    }
+}
+fn definition(name: &str, inject: Vec<String>, provide: Vec<String>) -> Definition {
+    Definition {
+        name: name.into(),
+        backend: "host".into(),
+        source: String::new(),
+        inject,
+        provide,
+    }
+}

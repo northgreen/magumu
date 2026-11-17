@@ -15,13 +15,57 @@ impl Worker {
             .map_err(|_| Error::Interrupted)
     }
     async fn prepare(&self) -> Result<Prepared> {
+        for _ in 0..3 {
+            match self.prepare_once().await {
+                Err(Error::Conflict { .. }) => continue,
+                result => return result,
+            }
+        }
+        Err(Error::Protocol("上下文在准备期间持续变化".into()))
+    }
+    async fn prepare_once(&self) -> Result<Prepared> {
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::Prepare {
             run: self.run,
             reply: tx,
         })
         .await?;
-        rx.await.map_err(|_| Error::Interrupted)?
+        let mut prepared = rx.await.map_err(|_| Error::Interrupted)??;
+        let input = crate::components::context::Projection {
+            session: prepared.session.clone(),
+            builder: prepared.builder.clone(),
+            system: prepared.system.clone(),
+            live: prepared.live.clone(),
+            tools: prepared.request.tools.clone(),
+            model: prepared.model_name.clone(),
+        };
+        let (messages, tokens) =
+            match crate::components::context::project(&self.client.application(), input).await {
+                Ok(value) => value,
+                Err(Error::ContextBudgetExceeded) => (
+                    vec![Message::text(
+                        "system",
+                        format!("{}\n{}", prepared.system, prepared.live),
+                    )],
+                    prepared.builder.limit,
+                ),
+                Err(error) => return Err(error),
+            };
+        let (tx, rx) = oneshot::channel();
+        self.send(WorkerEvent::ContextBuilt {
+            run: self.run,
+            revision: prepared.session.context_revision,
+            binding_revision: prepared.binding_revision,
+            prompt: messages[0].content.clone(),
+            tokens,
+            reply: tx,
+        })
+        .await?;
+        rx.await.map_err(|_| Error::Interrupted)??;
+        prepared.request.messages = messages;
+        prepared.over_budget = tokens > prepared.builder.budget()?;
+        prepared.compress = tokens > prepared.builder.budget()? * 4 / 5;
+        Ok(prepared)
     }
     pub async fn execute(self) {
         let result = self.loop_run().await;
@@ -51,9 +95,13 @@ impl Worker {
         let compression_cancel = self.cancel.child_token();
         let summary = tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            prepared.builder.compress(
-                &prepared.session,
-                prepared.model.clone(),
+            crate::components::context::compress(
+                &self.client.application(),
+                crate::components::context::Compression {
+                    session: prepared.session.clone(),
+                    builder: prepared.builder.clone(),
+                    model: prepared.model_name.clone(),
+                },
                 compression_cancel.clone(),
             ),
         )
@@ -97,13 +145,19 @@ impl Worker {
         };
         let mut candidate = prepared.session.clone();
         candidate.summaries.push(summary.clone());
-        if let Err(error) = prepared.builder.build(
-            &candidate,
-            &prepared.system,
-            &prepared.live,
-            &prepared.request.tools,
-            prepared.model.as_ref(),
-        ) {
+        if let Err(error) = crate::components::context::project(
+            &self.client.application(),
+            crate::components::context::Projection {
+                session: candidate,
+                builder: prepared.builder.clone(),
+                system: prepared.system.clone(),
+                live: prepared.live.clone(),
+                tools: prepared.request.tools.clone(),
+                model: prepared.model_name.clone(),
+            },
+        )
+        .await
+        {
             tracing::warn!(
                 event = "compression_candidate_rejected",
                 error_kind = error.kind(),
@@ -210,9 +264,10 @@ impl Worker {
         request: ModelRequest,
     ) -> Result<(String, Vec<ToolCall>)> {
         let (tx, mut rx) = mpsc::channel(32);
+        let model =
+            crate::components::model::client(self.client.application(), &prepared.model_name);
         let generation = tokio::task::spawn_local(
-            prepared
-                .model
+            model
                 .generate(request, tx, self.cancel.clone())
                 .in_current_span(),
         );

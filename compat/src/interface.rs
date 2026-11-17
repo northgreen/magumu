@@ -7,6 +7,7 @@ use std::{
     rc::Rc,
     sync::{Arc, RwLock},
 };
+use tracing::Instrument;
 
 #[derive(Clone)]
 struct Service(Endpoint);
@@ -383,9 +384,11 @@ impl GuestContext {
     /// Invoke a callback under this component's resource accounting.
     pub async fn invoke(&self, endpoint: Endpoint, value: Value) -> Result<Value> {
         let context = self.clone();
+        let span = tracing::Span::current();
         self.core
-            .effect("compat endpoint", move || async move {
-                endpoint.call(context, value).await.map_err(core_error)
+            .effect("compat endpoint", move || {
+                async move { endpoint.call(context, value).await.map_err(core_error) }
+                    .instrument(span)
             })
             .await
             .map_err(Error::from)?

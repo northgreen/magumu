@@ -7,6 +7,7 @@
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `config.rs`：严格版本 1 JSON，提示词路径相对配置文件解析，显式工具白名单和权限标志
 - `coordinator.rs`：有界客户端命令通道、单写者业务状态和权限辅助方法
+- `components/`：模型与上下文的core服务提供者/客户端、观察流和取消契约；宿主统一使用composition_host::Application，约束见该目录AGENTS.md
 - `scheduler.rs`：队列和依赖调度、全局与单模型限额、规范化工作区写入互斥
 - `dispatch.rs`：用户命令、任务分配与修订、暂停取消交接、邮箱和交互响应
 - `runner/worker.rs`：协调器之外的模型工具循环、有界模型事件、最多四个安全只读工具并行；取消时仍补齐工具调用结果配对
@@ -19,7 +20,7 @@
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
 - `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
-- `lua.rs`：通过兼容层 Loader 和内核调用 fiber 执行动态可信 Lua 工具；每次调用新状态、调用级清理
+- `lua.rs`：通过共享Application的Runtime/Executor与兼容层Loader执行动态可信Lua工具；每次调用新状态、调用级清理
 
 诊断事件使用 tracing，不在库内安装全局 subscriber 或写终端。Run future 及 spawn_local 的模型/摘要任务通过 Instrument 传播 span，事件带稳定 agent/task/run 身份和阶段。日志不包含提示词、消息、工具参数/正文或原始错误字符串；使用 Error::kind() 和 HTTP 状态，未知模型工具名不原样记日志。宿主负责日志文件、级别、脱敏和刷新
 

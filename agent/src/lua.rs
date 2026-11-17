@@ -10,10 +10,18 @@ pub struct LuaTools {
     runtime: Runtime,
     executor: LocalExecutor,
     loader: Rc<Loader>,
+    application: Application,
+    owns_host: bool,
 }
 impl LuaTools {
     pub fn new() -> Result<Self> {
-        let executor = LocalExecutor::new();
+        Self::with_host(Application::new(), true)
+    }
+    pub fn in_application(application: Application) -> Result<Self> {
+        Self::with_host(application, false)
+    }
+    fn with_host(application: Application, owns_host: bool) -> Result<Self> {
+        let executor = application.executor();
         let interfaces = Interfaces::default();
         let mut loader = Loader::new(executor.clone(), interfaces);
         loader
@@ -26,9 +34,11 @@ impl LuaTools {
             )
             .map_err(foreign_error)?;
         Ok(Self {
-            runtime: Runtime::new_local(),
+            runtime: application.runtime(),
             executor,
             loader: Rc::new(loader),
+            application,
+            owns_host,
         })
     }
     pub fn register(&self, tools: &Tools, spec: ToolSpec, source: String) -> Result<Registration> {
@@ -65,11 +75,10 @@ impl LuaTools {
         )
     }
     pub async fn close(&self) -> Result<()> {
-        self.runtime
-            .shutdown()
-            .await
-            .map_err(|e| Error::Protocol(e.to_string()))?;
-        self.executor.close().await.map_err(foreign_error)
+        if !self.owns_host {
+            return Ok(());
+        }
+        self.application.shutdown().await.map_err(foreign_error)
     }
     pub async fn status(&self) -> Result<Vec<ComponentStatus>> {
         Ok(self

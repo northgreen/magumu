@@ -1,0 +1,17 @@
+# 应用组件宿主
+
+composition_host提供agent与TUI共用的组件装配入口，基于composition_core与composition_compat，不增加第二套服务容器
+
+在Tokio LocalSet中使用：
+
+1. 创建Application并调用start
+2. 使用provide发布带Contract的Object，或使用mount挂载兼容层生成的Component
+3. 使用scope声明所需接口，通过require/call取得并调用受管对象
+4. 操作完成后显式close作用域；提供者退役使用Service::retire
+5. 应用所有者调用shutdown，回收组件树、运行时及执行器
+
+Application可以克隆，所有克隆共享同一Runtime、Executor与目录。它不复制业务状态；Coordinator与Desktop仍由各自单写者管理
+
+依赖代次、副作用回执和在途调用使用core原有规则。局部装配与清理不等待全局settle，避免被无关长调用阻塞。正常关闭后资源释放；清理失败返回错误，不强制卸载仍有原生回执的组件
+
+测试：`cargo test -p composition_host`

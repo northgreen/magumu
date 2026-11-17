@@ -1,0 +1,124 @@
+use composition_compat::{Definition, Loader};
+use composition_core::View;
+use next_agent::*;
+use std::{collections::BTreeMap, time::Duration};
+#[tokio::test]
+async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinator() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            application.start().await.unwrap();
+            let alias = "test";
+            let descriptor = components::model::contract(alias);
+            let interface = application
+                .interfaces()
+                .declare_contract(descriptor)
+                .unwrap();
+            let mut loader = Loader::new(application.executor(), application.interfaces());
+            loader.backend("lua", composition_lua::LuaJit).unwrap();
+            let source = format!(
+                r#"return function(ctx)
+            local service=ctx:object(ctx:describe('{interface}'),{{
+                generate=function(args)
+                    local observer=args[2]
+                    observer:push('{{"kind":"Text","value":"来自Lua模型组件的真实回复"}}')
+                    observer:push('{{"kind":"Finished"}}')
+                    return '{{"Ok":null}}'
+                end,
+                tokens=function(args) return ctx:integer(tostring(#args[1]),false) end
+            }})
+            ctx:provide('{interface}',function() return service end)
+        end"#
+            );
+            application
+                .mount(
+                    loader
+                        .load(Definition {
+                            name: "lua-model".into(),
+                            backend: "lua".into(),
+                            source,
+                            inject: vec![],
+                            provide: vec![interface],
+                        })
+                        .unwrap(),
+                    View::default(),
+                )
+                .await
+                .unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let client = start_in_application(
+                application.clone(),
+                Config::demo(),
+                BTreeMap::from([(
+                    alias.into(),
+                    components::model::client(application.clone(), alias),
+                )]),
+                Tools::default(),
+                Journal::memory(),
+                Snapshot::default(),
+            )
+            .unwrap();
+            let agent = client
+                .command(Command::CreateAgent {
+                    name: "lua-backed".into(),
+                    role: "reviewer".into(),
+                    model: alias.into(),
+                    workspace: root.path().into(),
+                })
+                .await
+                .unwrap();
+            for title in ["第一条消息", "第二条消息"] {
+                let task = client
+                    .command(Command::CreateTask {
+                        title: title.into(),
+                        acceptance: "收到Lua模型回复".into(),
+                        parent: None,
+                        dependencies: vec![],
+                    })
+                    .await
+                    .unwrap();
+                client
+                    .command(Command::Assign {
+                        task,
+                        agent,
+                        revision: 0,
+                    })
+                    .await
+                    .unwrap();
+                let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let snapshot = client.snapshot().await.unwrap();
+                        if matches!(
+                            snapshot.tasks[&task].state,
+                            TaskState::AwaitingReview | TaskState::Failed
+                        ) {
+                            break snapshot;
+                        }
+                        tokio::task::yield_now().await
+                    }
+                })
+                .await;
+                let snapshot = match snapshot {
+                    Ok(snapshot) => snapshot,
+                    Err(_) => panic!(
+                        "任务未终止：{:?}；内核：{:?}",
+                        client.snapshot().await,
+                        application.status().await
+                    ),
+                };
+                assert_eq!(
+                    snapshot.tasks[&task].state,
+                    TaskState::AwaitingReview,
+                    "{:?}",
+                    snapshot.tasks[&task].error
+                );
+                let run = *snapshot.tasks[&task].attempts.last().unwrap();
+                assert_eq!(snapshot.runs[&run].text, "来自Lua模型组件的真实回复");
+            }
+            assert_eq!(client.snapshot().await.unwrap().agents.len(), 1);
+            client.shutdown().await.unwrap();
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}

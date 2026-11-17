@@ -1,0 +1,253 @@
+use crate::*;
+use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
+
+/// 契约名称由稳定别名编码，避免用户模型名中的符号改变接口身份
+pub fn interface(alias: &str) -> String {
+    let encoded = alias
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    format!("agent.model_{encoded}/v1")
+}
+pub fn contract(alias: &str) -> Contract {
+    let key = interface(alias);
+    let name = key
+        .strip_prefix("agent.")
+        .unwrap()
+        .strip_suffix("/v1")
+        .unwrap();
+    Contract {
+        interface: InterfaceId {
+            namespace: "agent".into(),
+            name: name.into(),
+            major: 1,
+        },
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            (
+                "generate".into(),
+                Method {
+                    arguments: vec![Shape::String, Shape::Object(observer_id())],
+                    output: Shape::String,
+                },
+            ),
+            (
+                "tokens".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                },
+            ),
+        ]),
+    }
+}
+fn observer_id() -> InterfaceId {
+    InterfaceId {
+        namespace: "agent".into(),
+        name: "model_observer".into(),
+        major: 1,
+    }
+}
+fn observer_contract() -> Contract {
+    Contract {
+        interface: observer_id(),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            (
+                "push".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::Null,
+                },
+            ),
+            (
+                "cancelled".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+        ]),
+    }
+}
+fn bridge(error: composition_compat::Error) -> Error {
+    Error::Protocol(format!("组件调用失败：{error}"))
+}
+fn foreign(error: Error) -> composition_compat::Error {
+    composition_compat::Error::Script(error.to_string())
+}
+
+/// 装配原生实现；返回的Models只包含组件客户端，不暴露实现Rc
+pub async fn install(application: &Application, models: Models) -> Result<Models> {
+    let mut clients = Models::new();
+    for (alias, implementation) in models {
+        let descriptor = contract(&alias);
+        if let Ok(previous) = application.interfaces().describe(&interface(&alias)) {
+            if previous.fingerprint().map_err(bridge)?
+                != descriptor.fingerprint().map_err(bridge)?
+            {
+                return Err(Error::Configuration("模型组件契约不匹配".into()));
+            }
+            clients.insert(alias.clone(), client(application.clone(), &alias));
+            continue;
+        }
+        let exported = descriptor.clone();
+        application.provide(descriptor,move|owner,executor|{
+        let implementation=implementation.clone();let descriptor=exported.clone();Box::pin(async move{Object::export(&executor,owner,descriptor,move|context,method,mut args|{let implementation=implementation.clone();Box::pin(async move{
+            let Wire::String(input)=args.remove(0)else{unreachable!()};
+            if method=="tokens"{return Ok(Effect::read(Wire::Unsigned(implementation.tokens(&input) as u64)));}
+            let Wire::Object(observer)=args.remove(0)else{unreachable!()};
+            let request:ModelRequest=serde_json::from_str(&input).map_err(|e|composition_compat::Error::Script(e.to_string()))?;
+            let cancel=CancellationToken::new();let(tx,mut events)=mpsc::channel(32);let task=tokio::task::spawn_local(implementation.generate(request,tx,cancel.clone()).in_current_span());
+            let cancelled=observer.invoke(&context,"cancelled",vec![]);tokio::pin!(cancelled);let mut cancellation_seen=false;let mut forwarding_error=None;
+            loop{tokio::select!{
+                event=events.recv()=>{let Some(event)=event else{break;};let encoded=serde_json::to_string(&event).map_err(|e|composition_compat::Error::Script(e.to_string()))?;if let Err(error)=observer.invoke(&context,"push",vec![Wire::String(encoded)]).await{forwarding_error=Some(error);cancel.cancel();break;}},
+                _=&mut cancelled,if !cancellation_seen=>{cancellation_seen=true;cancel.cancel();}
+            }}
+            drop(events);
+            let result=task.await.map_err(|e|Error::Model(e.to_string())).and_then(|r|r);if let Some(error)=forwarding_error{return Ok(Effect::failed(error,None));}
+            let encoded=serde_json::to_string(&result).map_err(|e|composition_compat::Error::Script(e.to_string()))?;Ok(Effect::read(Wire::String(encoded)))
+        })})})
+    }).await.map_err(bridge)?;
+        clients.insert(
+            alias.clone(),
+            Rc::new(ServiceModel {
+                application: application.clone(),
+                interface: interface(&alias),
+            }) as Rc<dyn Model>,
+        );
+    }
+    Ok(clients)
+}
+/// 同一契约可由Lua或原生动态模块提供，此客户端不依赖实现语言
+pub fn client(application: Application, alias: &str) -> Rc<dyn Model> {
+    Rc::new(ServiceModel {
+        application,
+        interface: interface(alias),
+    })
+}
+struct ServiceModel {
+    application: Application,
+    interface: String,
+}
+pub(crate) async fn count(application: &Application, alias: &str, text: String) -> Result<usize> {
+    let name = interface(alias);
+    let scope = application
+        .scope("model.count", vec![name.clone()])
+        .await
+        .map_err(bridge)?;
+    let result = async {
+        let object = scope.require(&name).await.map_err(bridge)?;
+        let Wire::Unsigned(value) = scope
+            .call(&object, "tokens", vec![Wire::String(text)])
+            .await
+            .map_err(bridge)?
+        else {
+            return Err(Error::Protocol("模型计数必须返回无符号整数".into()));
+        };
+        usize::try_from(value).map_err(|_| Error::ContextBudgetExceeded)
+    }
+    .await;
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and_then(|value| cleanup.map(|_| value))
+}
+struct CancelOnDrop(
+    CancellationToken,
+    Rc<RefCell<Option<mpsc::Sender<ModelEvent>>>>,
+);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+        self.1.borrow_mut().take();
+    }
+}
+impl Model for ServiceModel {
+    fn generate(
+        &self,
+        request: ModelRequest,
+        events: mpsc::Sender<ModelEvent>,
+        cancel: CancellationToken,
+    ) -> LocalFuture<Result<()>> {
+        let application = self.application.clone();
+        let interface = self.interface.clone();
+        Box::pin(async move {
+            let scope = application
+                .scope("model.request", vec![interface.clone()])
+                .await
+                .map_err(bridge)?;
+            let request_cancel = cancel.child_token();
+            let sender = Rc::new(RefCell::new(Some(events)));
+            let _cancel = CancelOnDrop(request_cancel.clone(), sender.clone());
+            let owner = scope.context();
+            let event_sender = sender.clone();
+            let observer = Object::export(
+                &application.executor(),
+                owner,
+                observer_contract(),
+                move |_, method, mut args| {
+                    let cancel = request_cancel.clone();
+                    let events = event_sender.clone();
+                    Box::pin(async move {
+                        match method.as_str() {
+                            "cancelled" => {
+                                cancel.cancelled().await;
+                                Ok(Effect::read(Wire::Null))
+                            }
+                            "push" => {
+                                let Wire::String(value) = args.remove(0) else {
+                                    unreachable!()
+                                };
+                                let event = serde_json::from_str(&value).map_err(|e| {
+                                    composition_compat::Error::Script(e.to_string())
+                                })?;
+                                let events = events
+                                    .borrow()
+                                    .as_ref()
+                                    .cloned()
+                                    .ok_or(composition_compat::Error::Closed)?;
+                                events
+                                    .send(event)
+                                    .await
+                                    .map_err(|_| foreign(Error::Cancelled))?;
+                                Ok(Effect::read(Wire::Null))
+                            }
+                            _ => Err(composition_compat::Error::UnknownMethod(method)),
+                        }
+                    })
+                },
+            )
+            .map_err(bridge)?;
+            let result = async {
+                let model = scope.require(&interface).await.map_err(bridge)?;
+                let output = scope
+                    .call(
+                        &model,
+                        "generate",
+                        vec![
+                            Wire::String(serde_json::to_string(&request)?),
+                            Wire::Object(observer),
+                        ],
+                    )
+                    .await
+                    .map_err(bridge)?;
+                let Wire::String(output) = output else {
+                    return Err(Error::Protocol("模型组件返回错误类型".into()));
+                };
+                serde_json::from_str::<Result<()>>(&output).map_err(Error::from)?
+            }
+            .await;
+            _cancel.0.cancel();
+            _cancel.1.borrow_mut().take();
+            let cleanup = scope.close().await.map_err(bridge);
+            result.and(cleanup)
+        })
+    }
+}

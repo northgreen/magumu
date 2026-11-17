@@ -1,0 +1,12 @@
+[package]
+name = "composition_host"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_core.workspace = true
+composition_compat.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
