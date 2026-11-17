@@ -20,6 +20,7 @@ pub(crate) enum Command {
     },
     Retire(FiberId, Reply<()>),
     RetireChild(BindingId, FiberId, bool, Reply<()>),
+    Discard(FiberId),
     Remove(FiberId, Reply<()>),
     Snapshot(Reply<Snapshot>),
     Settle(Reply<Snapshot>),

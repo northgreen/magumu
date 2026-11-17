@@ -13,7 +13,10 @@ mod value;
 pub use contract::{Contract, InterfaceId, Method, Shape};
 pub use object::Object;
 
-pub use executor::{Effect, Endpoint, LocalDispatcher, LocalExecutor, LocalFuture, LocalUndo};
+pub use executor::{
+    Effect, Endpoint, LocalDispatcher, LocalExecutor, LocalFuture, LocalUndo, active_context,
+    in_context,
+};
 pub use interface::{Backend, Definition, GuestContext, Interfaces, Loader};
 pub use resources::{StreamHandle, StreamSender, TaskHandle};
 use std::fmt;

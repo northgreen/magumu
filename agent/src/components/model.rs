@@ -106,7 +106,7 @@ pub async fn install(application: &Application, models: Models) -> Result<Models
             if method=="tokens"{return Ok(Effect::read(Wire::Unsigned(implementation.tokens(&input) as u64)));}
             let Wire::Object(observer)=args.remove(0)else{unreachable!()};
             let request:ModelRequest=serde_json::from_str(&input).map_err(|e|composition_compat::Error::Script(e.to_string()))?;
-            let cancel=CancellationToken::new();let(tx,mut events)=mpsc::channel(32);let task=tokio::task::spawn_local(implementation.generate(request,tx,cancel.clone()).in_current_span());
+            let cancel=CancellationToken::new();let(tx,mut events)=mpsc::channel(32);let task=tokio::task::spawn_local(composition_compat::in_context(context.clone(),implementation.generate(request,tx,cancel.clone())).in_current_span());
             let cancelled=observer.invoke(&context,"cancelled",vec![]);tokio::pin!(cancelled);let mut cancellation_seen=false;let mut forwarding_error=None;
             loop{tokio::select!{
                 event=events.recv()=>{let Some(event)=event else{break;};let encoded=serde_json::to_string(&event).map_err(|e|composition_compat::Error::Script(e.to_string()))?;if let Err(error)=observer.invoke(&context,"push",vec![Wire::String(encoded)]).await{forwarding_error=Some(error);cancel.cancel();break;}},

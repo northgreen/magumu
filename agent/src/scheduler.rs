@@ -1,10 +1,12 @@
 use crate::coordinator::{Control, Engine, Input};
 use crate::*;
-use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 impl Engine {
     pub(crate) fn schedule(&mut self) {
+        if self.client.application().cancellation().is_cancelled() {
+            self.stopping = true;
+        }
         if self.stopping {
             return;
         }
@@ -98,7 +100,7 @@ impl Engine {
                 requests: vec![],
             },
         );
-        let cancel = CancellationToken::new();
+        let cancel = self.client.application().cancellation().child_token();
         self.controls.insert(
             id,
             Control {

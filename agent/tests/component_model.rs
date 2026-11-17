@@ -3,6 +3,13 @@ use composition_core::View;
 use next_agent::*;
 use std::{collections::BTreeMap, time::Duration};
 #[tokio::test]
+async fn application_shutdown_cancels_an_approval_wait_before_retiring_the_coordinator() {
+    tokio::task::LocalSet::new().run_until(async{
+        let application=Application::new();application.start().await.unwrap();let tools=Tools::in_application(application.clone());let _builtins=tools.builtins().unwrap();let model=std::rc::Rc::new(ScriptedModel(std::cell::RefCell::new(std::collections::VecDeque::from([Ok(vec![ModelEvent::Call(ToolCall{id:"write".into(),name:"fs.patch".into(),arguments:serde_json::json!({"path":"not-created","expected":"","replacement":"must not write"})}),ModelEvent::Finished])])))) as std::rc::Rc<dyn Model>;let root=tempfile::tempdir().unwrap();let client=start_in_application(application.clone(),Config::demo(),BTreeMap::from([("test".into(),model)]),tools,Journal::memory(),Snapshot::default()).unwrap();let agent=client.command(Command::CreateAgent{name:"pending".into(),role:"implementer".into(),model:"test".into(),workspace:root.path().into()}).await.unwrap();let task=client.command(Command::CreateTask{title:"needs approval".into(),acceptance:"cancel safely".into(),parent:None,dependencies:vec![]}).await.unwrap();client.command(Command::Assign{task,agent,revision:0}).await.unwrap();tokio::time::timeout(Duration::from_secs(3),async{loop{if client.snapshot().await.unwrap().tasks[&task].state==TaskState::AwaitingInput{break;}tokio::task::yield_now().await;}}).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3),application.shutdown()).await.unwrap().unwrap();assert!(!root.path().join("not-created").exists());assert_eq!(application.executor().live_endpoints(),0);
+    }).await;
+}
+#[tokio::test]
 async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinator() {
     tokio::task::LocalSet::new()
         .run_until(async {

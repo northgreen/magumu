@@ -66,6 +66,8 @@ pub(crate) type Target = Option<BTreeMap<ErasedKey, BindingId>>;
 pub(crate) struct Fiber {
     pub component: Component,
     pub parent: Option<FiberId>,
+    pub parent_receipt: Option<u64>,
+    pub discard_when_inactive: bool,
     pub view: View,
     pub state: FiberState,
     pub epoch: u64,
@@ -87,6 +89,8 @@ impl Fiber {
         Self {
             component,
             parent,
+            parent_receipt: None,
+            discard_when_inactive: false,
             view,
             state: FiberState::Inactive,
             epoch: 0,

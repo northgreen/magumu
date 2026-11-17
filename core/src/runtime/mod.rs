@@ -16,6 +16,9 @@ pub struct Runtime {
     local: bool,
 }
 impl Runtime {
+    pub fn same_instance(&self, other: &Self) -> bool {
+        self.tx.same_channel(&other.tx)
+    }
     /// Must be called inside a Tokio runtime.
     pub fn new() -> Self {
         Self::create(false)
@@ -64,6 +67,19 @@ impl Runtime {
     /// Monotone retirement request. Completion is observed via settle.
     pub async fn retire(&self, id: FiberId) -> Result<()> {
         self.request(|reply| Command::Retire(id, reply)).await
+    }
+    /// 只提交退役请求，不等待清理完成；用于同步撤销注册等入口
+    pub fn request_retire(&self, id: FiberId) -> Result<()> {
+        let (reply, _) = oneshot::channel();
+        self.tx
+            .send(Command::Retire(id, reply))
+            .map_err(|_| Error::RuntimeClosed)
+    }
+    /// 请求退役后由驱动器自动移除已排空的所有权子树，故障实例仍保留
+    pub fn request_dispose(&self, id: FiberId) -> Result<()> {
+        self.tx
+            .send(Command::Discard(id))
+            .map_err(|_| Error::RuntimeClosed)
     }
     /// Revisions get a fresh identity. The old instance must be fully drained.
     pub async fn revise(&self, id: FiberId, component: Component, view: View) -> Result<FiberId> {

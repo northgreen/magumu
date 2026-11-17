@@ -235,6 +235,9 @@ pub struct GuestContext {
     metadata: Option<Value>,
 }
 impl GuestContext {
+    pub fn belongs_to(&self, runtime: &composition_core::Runtime) -> bool {
+        self.core.belongs_to(runtime)
+    }
     pub fn metadata(&self) -> Option<&Value> {
         self.metadata.as_ref()
     }

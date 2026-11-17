@@ -179,6 +179,7 @@ impl Driver {
             for id in ids {
                 changed |= self.advance(id);
             }
+            changed |= self.collect_discarded();
             if !changed {
                 break;
             }

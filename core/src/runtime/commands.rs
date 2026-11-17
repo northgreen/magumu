@@ -46,6 +46,20 @@ impl Driver {
                 }
                 let _ = reply.send(result);
             }
+            Command::Discard(id) => {
+                let mut pending = vec![id];
+                while let Some(id) = pending.pop() {
+                    pending.extend(
+                        self.state.fibers.iter().filter_map(|(child, fiber)| {
+                            (fiber.parent == Some(id)).then_some(*child)
+                        }),
+                    );
+                    if let Some(fiber) = self.state.fibers.get_mut(&id) {
+                        fiber.retired = true;
+                        fiber.discard_when_inactive = true;
+                    }
+                }
+            }
             Command::Remove(id, reply) => {
                 let result = self.remove(id);
                 let _ = reply.send(result);
@@ -194,6 +208,7 @@ impl Driver {
                     }
                 }),
             );
+            self.state.fibers.get_mut(&id).unwrap().parent_receipt = Some(self.next_effect);
         }
         Ok(id)
     }
@@ -231,15 +246,39 @@ impl Driver {
             || !matches!(f.state, FiberState::Inactive | FiberState::Failed)
             || !f.bindings.is_empty()
             || !f.receipts.is_empty()
+            || f.busy
+            || f.calls != 0
             || self.state.fibers.values().any(|f| f.parent == Some(id))
         {
             return Err(Error::NotRemovable(id));
         }
+        let parent = f.parent.zip(f.parent_receipt);
         self.state.fibers.remove(&id);
+        // 子组件已退役且全部资源排空，父级对应逆操作只剩UnknownFiber→Ok，可一并回收
+        if let Some((parent, receipt)) = parent
+            && let Some(owner) = self.state.fibers.get_mut(&parent)
+        {
+            owner.receipts.retain(|entry| entry.id != receipt);
+        }
         self.state
             .reservations
             .retain(|_, provider| *provider != id);
         Ok(())
+    }
+    pub(super) fn collect_discarded(&mut self) -> bool {
+        let ids = self
+            .state
+            .fibers
+            .iter()
+            .filter_map(|(id, fiber)| fiber.discard_when_inactive.then_some(*id))
+            .collect::<Vec<_>>();
+        let mut changed = false;
+        for id in ids {
+            if self.remove(id).is_ok() {
+                changed = true;
+            }
+        }
+        changed
     }
     fn provide(&mut self, who: BindingId, key: crate::key::ErasedKey, value: Value) -> Result<()> {
         self.state.check(who, false)?;

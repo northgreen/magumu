@@ -27,6 +27,16 @@ async fn root_is_shared_and_scoped_calls_are_accounted_and_stale_after_close() {
             a.unwrap();
             b.unwrap();
             assert_eq!(application.status().await.unwrap().fibers.len(), 1);
+            let baseline = application.status().await.unwrap().fibers[0].pending_effects;
+            for _ in 0..20 {
+                let scope = application.scope("short-lived", vec![]).await.unwrap();
+                scope.close().await.unwrap();
+            }
+            assert_eq!(
+                application.status().await.unwrap().fibers[0].pending_effects,
+                baseline,
+                "短作用域不能在应用根积累已无意义的子组件退役回执"
+            );
             let count = Rc::new(Cell::new(0));
             let resource = count.clone();
             let service = application
@@ -70,6 +80,23 @@ async fn root_is_shared_and_scoped_calls_are_accounted_and_stale_after_close() {
             assert_eq!(count.get(), 1);
             scope.close().await.unwrap();
             assert_eq!(count.get(), 0);
+            let short = application
+                .scope("discarded-call", vec![service.interface.clone()])
+                .await
+                .unwrap();
+            let short_id = short.id();
+            let target = short.require(&service.interface).await.unwrap();
+            short.call(&target, "read", vec![]).await.unwrap();
+            let retained = short.clone();
+            drop(short);
+            assert_eq!(count.get(), 1);
+            drop(retained);
+            application.runtime().settle().await.unwrap();
+            assert_eq!(count.get(), 0);
+            assert!(
+                application.status().await.unwrap().get(short_id).is_none(),
+                "丢弃最后一个scope句柄必须通过core清理并移除，不等应用退出"
+            );
             assert!(object.invoke(&context, "read", vec![]).await.is_err());
             service.retire().await.unwrap();
             application.shutdown().await.unwrap();

@@ -40,6 +40,9 @@ impl Drop for CallLease {
     }
 }
 impl Context {
+    pub fn belongs_to(&self, runtime: &Runtime) -> bool {
+        self.runtime.same_instance(runtime)
+    }
     pub async fn retire_child(&self, child: FiberId) -> Result<()> {
         self.runtime
             .request(|reply| Command::RetireChild(self.who, child, self.cleanup, reply))

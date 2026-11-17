@@ -24,6 +24,7 @@
 - 服务操作必须经 `Context::call`；面向组件的 API 不返回裸服务 Arc
 - ServiceKey保留原Key<S>身份供跨语言组件声明依赖，不创建第二个服务槽。Context::call_owned是可信适配器入口，仍走同一Command::Call和实时Metadata合并；闭包接到的Arc只能用于这次受管操作，不作为裸服务返回
 - ActivationOwner只能pin代次，不能获得提供者依赖权限。service_owner在协调器中核对已提交绑定；跨语言原生代理以此拒绝错配提供者。retire_child需验证调用者当前代次和父子归属
+- request_retire只提交退役；request_dispose还标记所有权子树，驱动器只移除退役、无调用/执行、无绑定/回执/子组件的实例，Faulted必须保留。显式remove遵守相同约束；子组件被安全移除时回收父级对应的child retirement回执，该逆操作此时已等价于UnknownFiber→Ok
 - 调用时合并元数据；派生域映射不可变，实时元数据更新不重载使用者
 
 ## 失败契约

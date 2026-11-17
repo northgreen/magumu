@@ -1,4 +1,6 @@
-use crate::{Error, Id, LocalFuture, Permission, Result, ToolSpec, resolve};
+use crate::{Error, Id, LocalFuture, Permission, Result, ToolSpec};
+mod builtin;
+use builtin::Builtin;
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -6,9 +8,8 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
 };
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tracing::Instrument;
 
 #[derive(Clone)]
 pub struct ToolContext {
@@ -24,17 +25,19 @@ pub trait Tool {
 }
 struct Entry {
     spec: ToolSpec,
-    implementation: Rc<dyn Tool>,
+    implementation: Option<Rc<dyn Tool>>,
+    component: Rc<tokio::sync::Mutex<Option<composition_host::Service>>>,
 }
 #[derive(Default)]
 struct Registry {
     next: u64,
     entries: BTreeMap<String, Entry>,
+    retired: Vec<composition_host::Service>,
 }
 #[derive(Clone, Default)]
 pub struct Tools {
     registry: Rc<RefCell<Registry>>,
-    pub(crate) locks: Rc<RefCell<BTreeMap<PathBuf, Rc<Mutex<()>>>>>,
+    application: Rc<RefCell<Option<crate::Application>>>,
 }
 pub struct Registration {
     registry: Weak<RefCell<Registry>>,
@@ -49,13 +52,130 @@ impl Drop for Registration {
                 .entries
                 .get(&self.name)
                 .is_some_and(|e| e.spec.generation == self.generation)
+                && let Some(entry) = registry.entries.remove(&self.name)
+                && let Ok(mut component) = entry.component.try_lock()
+                && let Some(service) = component.take()
             {
-                registry.entries.remove(&self.name);
+                let _ = service.request_retire();
+                registry.retired.push(service);
             }
         }
     }
 }
 impl Tools {
+    /// 已加载的语言无关工具服务复用同一校验、授权和生命周期链
+    pub fn register_service(&self, spec: ToolSpec, interface: &str) -> Result<Registration> {
+        let application = self.host();
+        let descriptor = application
+            .interfaces()
+            .describe(interface)
+            .map_err(|error| Error::Configuration(error.to_string()))?;
+        let mut expected = crate::components::tool::contract(&spec);
+        expected.interface = descriptor.interface.clone();
+        if expected
+            .fingerprint()
+            .map_err(|error| Error::Configuration(error.to_string()))?
+            != descriptor
+                .fingerprint()
+                .map_err(|error| Error::Configuration(error.to_string()))?
+        {
+            return Err(Error::Configuration("外部工具服务契约不匹配".into()));
+        }
+        self.register(
+            spec,
+            ServiceTool {
+                application,
+                interface: interface.into(),
+            },
+        )
+    }
+    pub fn in_application(application: crate::Application) -> Self {
+        let tools = Self::default();
+        *tools.application.borrow_mut() = Some(application);
+        tools
+    }
+    pub(crate) fn attach(&self, application: crate::Application) -> Result<()> {
+        let mut current = self.application.borrow_mut();
+        if current
+            .as_ref()
+            .is_some_and(|host| !host.same_instance(&application))
+        {
+            return Err(Error::Configuration("工具目录已绑定其他应用宿主".into()));
+        }
+        *current = Some(application);
+        Ok(())
+    }
+    fn host(&self) -> crate::Application {
+        self.application
+            .borrow_mut()
+            .get_or_insert_with(crate::Application::new)
+            .clone()
+    }
+    pub(crate) async fn ready(&self) -> Result<()> {
+        let retired = std::mem::take(&mut self.registry.borrow_mut().retired);
+        let mut pending = vec![];
+        for service in retired {
+            if !service
+                .try_reap()
+                .await
+                .map_err(|error| Error::Protocol(error.to_string()))?
+            {
+                pending.push(service);
+            }
+        }
+        self.registry.borrow_mut().retired.extend(pending);
+        for spec in self.snapshot() {
+            self.ensure(&spec).await?;
+        }
+        Ok(())
+    }
+    async fn ensure(&self, spec: &ToolSpec) -> Result<crate::components::tool::BoundTool> {
+        let component = self
+            .registry
+            .borrow()
+            .entries
+            .get(&spec.name)
+            .filter(|entry| entry.spec.generation == spec.generation)
+            .map(|entry| entry.component.clone())
+            .ok_or_else(|| Error::ToolUnavailable(spec.name.clone()))?;
+        let mut installed = component.lock().await;
+        let application = self.host();
+        application
+            .start()
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        crate::components::workspace::install(&application).await?;
+        if installed.is_none() {
+            let implementation = self
+                .registry
+                .borrow()
+                .entries
+                .get(&spec.name)
+                .and_then(|entry| entry.implementation.clone())
+                .ok_or_else(|| Error::ToolUnavailable(spec.name.clone()))?;
+            let service =
+                crate::components::tool::install(&application, spec, implementation).await?;
+            if !self.available(spec) {
+                service
+                    .retire()
+                    .await
+                    .map_err(|error| Error::Protocol(error.to_string()))?;
+                return Err(Error::ToolUnavailable(spec.name.clone()));
+            }
+            self.registry
+                .borrow_mut()
+                .entries
+                .get_mut(&spec.name)
+                .unwrap()
+                .implementation = None;
+            *installed = Some(service);
+        }
+        Ok(crate::components::tool::BoundTool {
+            application,
+            interface: installed.as_ref().unwrap().interface.clone(),
+            serial: !spec.parallel,
+        })
+    }
     pub fn register(
         &self,
         mut spec: ToolSpec,
@@ -90,7 +210,8 @@ impl Tools {
             name.clone(),
             Entry {
                 spec,
-                implementation: Rc::new(implementation),
+                implementation: Some(Rc::new(implementation)),
+                component: Rc::new(tokio::sync::Mutex::new(None)),
             },
         );
         Ok(Registration {
@@ -131,52 +252,36 @@ impl Tools {
         check: F,
     ) -> Result<Value>
     where
-        F: FnOnce() -> LocalFuture<Result<()>>,
+        F: FnOnce() -> LocalFuture<Result<()>> + 'static,
     {
         crate::schema::validate(&spec.input, &args)?;
-        let implementation = {
+        {
             let registry = self.registry.borrow();
             let entry = registry
                 .entries
                 .get(&spec.name)
                 .filter(|e| e.spec.generation == spec.generation)
                 .ok_or_else(|| Error::ToolUnavailable(spec.name.clone()))?;
-            entry.implementation.clone()
-        };
-        let lock = if spec.parallel {
-            None
-        } else {
-            Some(
-                self.locks
-                    .borrow_mut()
-                    .entry(context.workspace.clone())
-                    .or_default()
-                    .clone(),
-            )
-        };
-        let _guard = if let Some(lock) = &lock {
-            Some(
-                tokio::select! {_ = context.cancel.cancelled()=>return Err(Error::Cancelled),guard=lock.lock()=>guard},
-            )
-        } else {
-            None
-        };
+            let _ = entry;
+        }
         if context.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
         if !self.available(spec) {
             return Err(Error::ToolUnavailable(spec.name.clone()));
         }
-        check().await?;
-        let output = tokio::task::spawn_local(
-            async move { implementation.execute(context, args).await }.in_current_span(),
-        )
-        .await
-        .map_err(|e| {
-            Error::PartialEffects(format!(
-                "tool panicked after possible effects: {e}; inspect before retrying"
-            ))
-        })??;
+        let service = self.ensure(spec).await?;
+        let registry = self.clone();
+        let current = spec.clone();
+        let output = crate::components::tool::execute(&service, context, args, move || {
+            Box::pin(async move {
+                if !registry.available(&current) {
+                    return Err(Error::ToolUnavailable(current.name));
+                }
+                check().await
+            })
+        })
+        .await?;
         crate::schema::validate(&spec.output, &output)
             .map_err(|e| Error::InvalidOutput(e.to_string()))?;
         Ok(output)
@@ -231,205 +336,20 @@ impl Tools {
         Ok(registrations)
     }
 }
-struct Builtin(&'static str);
-impl Tool for Builtin {
-    fn execute(&self, ctx: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
-        let name = self.0;
+struct ServiceTool {
+    application: crate::Application,
+    interface: String,
+}
+impl Tool for ServiceTool {
+    fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+        let bound = crate::components::tool::BoundTool {
+            application: self.application.clone(),
+            interface: self.interface.clone(),
+            serial: false,
+        };
         Box::pin(async move {
-            if name == "process.exec" {
-                return execute_process(ctx, args).await;
-            }
-            let path = resolve(
-                &ctx.workspace,
-                args["path"].as_str().unwrap_or(""),
-                name == "fs.patch",
-            )?;
-            match name {
-                "fs.read" => {
-                    if tokio::fs::metadata(&path).await?.len() > 1_048_576 {
-                        return Err(Error::Io(
-                            "file exceeds 1MiB; use a bounded file adapter".into(),
-                        ));
-                    }
-                    let bytes = tokio::fs::read(&path).await?;
-                    if bytes.len() > 1_048_576 {
-                        return Err(Error::Io(
-                            "file exceeds 1MiB; use a bounded file adapter".into(),
-                        ));
-                    }
-                    let text = String::from_utf8(bytes).map_err(|e| Error::Io(e.to_string()))?;
-                    Ok(json!({"content":text}))
-                }
-                "fs.list" => {
-                    let mut dir = tokio::fs::read_dir(path).await?;
-                    let mut entries = Vec::new();
-                    while let Some(entry) = dir.next_entry().await? {
-                        if entries.len() >= 4096 {
-                            return Err(Error::Io("directory exceeds 4096 entries".into()));
-                        }
-                        entries.push(entry.file_name().to_string_lossy().into_owned());
-                    }
-                    entries.sort();
-                    Ok(json!({"entries":entries}))
-                }
-                "fs.patch" => {
-                    let expected = args["expected"].as_str().unwrap_or("");
-                    let actual = if path.exists() {
-                        tokio::fs::read_to_string(&path).await?
-                    } else {
-                        String::new()
-                    };
-                    if actual != expected {
-                        return Err(Error::Conflict {
-                            expected: hash(expected),
-                            actual: hash(&actual),
-                        });
-                    }
-                    if ctx.cancel.is_cancelled() {
-                        return Err(Error::Cancelled);
-                    }
-                    tokio::fs::write(&path, args["replacement"].as_str().unwrap_or("")).await.map_err(|e|Error::PartialEffects(format!("write to {} failed after it may have started: {e}; re-read before retrying",path.display())))?;
-                    Ok(json!({"written":true}))
-                }
-                "fs.search" => search(&ctx, path, args["query"].as_str().unwrap_or("")).await,
-                _ => Err(Error::ToolUnavailable(name.into())),
-            }
+            crate::components::tool::execute(&bound, context, args, || Box::pin(async { Ok(()) }))
+                .await
         })
-    }
-}
-fn hash(text: &str) -> u64 {
-    text.bytes()
-        .fold(0, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
-}
-async fn search(ctx: &ToolContext, path: PathBuf, query: &str) -> Result<Value> {
-    let mut stack = vec![path];
-    let mut matches = Vec::new();
-    let mut visited = 0;
-    while let Some(path) = stack.pop() {
-        if ctx.cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
-        visited += 1;
-        if visited > 10000 {
-            break;
-        }
-        let meta = tokio::fs::symlink_metadata(&path).await?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            if path
-                .file_name()
-                .is_some_and(|n| n == ".git" || n == ".jj" || n == "target")
-            {
-                continue;
-            }
-            let mut dir = tokio::fs::read_dir(path).await?;
-            while let Some(entry) = dir.next_entry().await? {
-                stack.push(entry.path());
-            }
-        } else if meta.len() <= 1_048_576
-            && let Ok(text) = tokio::fs::read_to_string(&path).await
-        {
-            for (i, line) in text.lines().enumerate() {
-                if line.contains(query) {
-                    matches.push(json!({"path":path.strip_prefix(&ctx.workspace).unwrap_or(&path),"line":i+1,"text":line.chars().take(500).collect::<String>()}));
-                    if matches.len() >= 200 {
-                        return Ok(json!({"matches":matches,"truncated":true}));
-                    }
-                }
-            }
-        }
-    }
-    Ok(json!({"matches":matches,"truncated":visited>10000}))
-}
-async fn execute_process(ctx: ToolContext, args: Value) -> Result<Value> {
-    use tokio::io::AsyncReadExt;
-    let mut command = tokio::process::Command::new(args["program"].as_str().unwrap_or(""));
-    command
-        .args(
-            args["args"]
-                .as_array()
-                .unwrap_or(&vec![])
-                .iter()
-                .filter_map(Value::as_str),
-        )
-        .current_dir(&ctx.workspace)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command.spawn()?;
-    let pid = child.id();
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let progress = ctx.progress.clone();
-    let read = move |mut stream: Box<dyn tokio::io::AsyncRead + Unpin>| {
-        let progress = progress.clone();
-        async move {
-            let mut result = Vec::new();
-            let mut chunk = [0; 4096];
-            let mut truncated = false;
-            loop {
-                let n = stream.read(&mut chunk).await?;
-                if n == 0 {
-                    break;
-                }
-                let _ = progress.try_send(String::from_utf8_lossy(&chunk[..n]).into_owned());
-                let remain = 262144usize.saturating_sub(result.len());
-                result.extend_from_slice(&chunk[..n.min(remain)]);
-                truncated |= n > remain;
-            }
-            Ok::<_, std::io::Error>((String::from_utf8_lossy(&result).into_owned(), truncated))
-        }
-    };
-    let out = tokio::task::spawn_local(read(Box::new(stdout)));
-    let err = tokio::task::spawn_local(read(Box::new(stderr)));
-    let status = tokio::select! {biased; _ = ctx.cancel.cancelled()=>{
-        terminate_group(pid).await;
-        let _=child.kill().await;child.wait().await?;None
-    },status=child.wait()=>Some(status?)};
-    let mut capture = Box::pin(async move {
-        Ok::<_, Error>((
-            out.await.map_err(|e| Error::Io(e.to_string()))??,
-            err.await.map_err(|e| Error::Io(e.to_string()))??,
-        ))
-    });
-    let ((stdout, truncated_out), (stderr, truncated_err)) = tokio::select! {
-        biased;
-        _ = ctx.cancel.cancelled()=>{terminate_group(pid).await;let _=capture.await;return Err(Error::Cancelled);},
-        result=&mut capture=>result?,
-    };
-    if status.is_none() {
-        return Err(Error::Cancelled);
-    }
-    if !status.as_ref().unwrap().success() {
-        return Err(Error::CommandFailed {
-            code: status.as_ref().unwrap().code(),
-            stdout,
-            stderr,
-            truncated: truncated_out || truncated_err,
-        });
-    }
-    Ok(
-        json!({"exit_code":status.unwrap().code(),"stdout":stdout,"stderr":stderr,"truncated":truncated_out||truncated_err}),
-    )
-}
-async fn terminate_group(pid: Option<u32>) {
-    #[cfg(unix)]
-    if let Some(pid) = pid {
-        let _ = nix::sys::signal::killpg(
-            nix::unistd::Pid::from_raw(pid as i32),
-            nix::sys::signal::Signal::SIGKILL,
-        );
-    }
-    #[cfg(windows)]
-    if let Some(pid) = pid {
-        let _ = tokio::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output()
-            .await;
     }
 }

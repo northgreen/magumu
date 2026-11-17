@@ -239,19 +239,21 @@ pub struct ComponentStatus {
     pub epoch: u64,
     pub blockers: Vec<String>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum EventKind {
     Changed,
     TextDelta { run: Id, text: String },
     ToolProgress { call: String, text: String },
     Closed,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Event {
     pub sequence: u64,
     pub kind: EventKind,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
     RebuildContext {
         agent: Id,

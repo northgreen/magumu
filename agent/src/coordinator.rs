@@ -1,6 +1,6 @@
 use crate::*;
 use std::collections::BTreeMap;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum Input {
@@ -11,15 +11,30 @@ pub(crate) enum Input {
 }
 #[derive(Clone)]
 pub struct Client {
+    owns_host: bool,
+    ready: watch::Receiver<Option<Result<()>>>,
     application: Application,
     pub(crate) tx: mpsc::Sender<Input>,
     events: broadcast::Sender<Event>,
 }
 impl Client {
+    pub(crate) async fn wait_ready(&self) -> Result<()> {
+        let mut ready = self.ready.clone();
+        loop {
+            let state = ready.borrow().clone();
+            if let Some(state) = state {
+                return state;
+            }
+            ready.changed().await.map_err(|_| Error::Interrupted)?;
+        }
+    }
     pub fn application(&self) -> Application {
         self.application.clone()
     }
     pub async fn command(&self, command: Command) -> Result<Id> {
+        crate::components::coordinator::command(self, command).await
+    }
+    pub(crate) async fn raw_command(&self, command: Command) -> Result<Id> {
         if let Command::CreateWorkspace { root, destination } = command {
             create_worktree(&workspace_root(&root)?, &destination).await?;
             return Ok(0);
@@ -32,6 +47,9 @@ impl Client {
         rx.await.map_err(|_| Error::Interrupted)?
     }
     pub async fn snapshot(&self) -> Result<Snapshot> {
+        crate::components::coordinator::snapshot(self).await
+    }
+    pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::Snapshot(tx))
@@ -45,6 +63,19 @@ impl Client {
         self.events.subscribe()
     }
     pub async fn shutdown(&self) -> Result<()> {
+        let result = self.raw_shutdown().await;
+        if self.owns_host {
+            result.and(
+                self.application
+                    .shutdown()
+                    .await
+                    .map_err(|error| Error::Protocol(error.to_string())),
+            )
+        } else {
+            result
+        }
+    }
+    pub(crate) async fn raw_shutdown(&self) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::Stop(tx))
@@ -113,6 +144,7 @@ fn start_host(
     mut snapshot: Snapshot,
 ) -> Result<Client> {
     config.validate()?;
+    tools.attach(application.clone())?;
     let models = models
         .into_iter()
         .map(|(name, model)| {
@@ -164,7 +196,11 @@ fn start_host(
     }
     let (tx, mut rx) = mpsc::channel(128);
     let (events, _) = broadcast::channel(256);
+    let (ready, readiness) = watch::channel(None);
+    let (done, completion) = watch::channel(None);
     let client = Client {
+        owns_host,
+        ready: readiness,
         application: application.clone(),
         tx,
         events: events.clone(),
@@ -199,6 +235,10 @@ fn start_host(
         storage_error: None,
     };
     tokio::task::spawn_local(async move {
+        let mut lifetime = ActorLifetime {
+            done,
+            completed: false,
+        };
         let mut engine = engine;
         if let Err(error) = application.start().await {
             engine.storage_error = Some(Error::Protocol(error.to_string()));
@@ -224,6 +264,31 @@ fn start_host(
             engine.storage_error = Some(error);
             engine.stopping = true;
         }
+        if !engine.stopping
+            && let Err(error) = engine.tools.ready().await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
+        if !engine.stopping
+            && let Err(error) = crate::components::coordinator::install(
+                &application,
+                engine.client.clone(),
+                completion,
+            )
+            .await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
+        if !engine.stopping
+            && let Err(error) =
+                crate::components::policy::install(&application, engine.client.clone()).await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
+        let _ = ready.send(Some(engine.storage_error.clone().map_or(Ok(()), Err)));
         engine.publish(EventKind::Changed);
         while let Some(input) = rx.recv().await {
             match input {
@@ -279,16 +344,6 @@ fn start_host(
                     .journal
                     .append(&engine.snapshot)
                     .and(engine.lua.close().await);
-                let result = if owns_host {
-                    result.and(
-                        application
-                            .shutdown()
-                            .await
-                            .map_err(|e| Error::Protocol(e.to_string())),
-                    )
-                } else {
-                    result
-                };
                 tracing::info!(
                     event = "shutdown_completed",
                     success = result.is_ok(),
@@ -300,8 +355,23 @@ fn start_host(
                 break;
             }
         }
+        lifetime.completed = true;
     });
     Ok(client)
+}
+struct ActorLifetime {
+    done: watch::Sender<Option<Result<()>>>,
+    completed: bool,
+}
+impl Drop for ActorLifetime {
+    fn drop(&mut self) {
+        let result = if self.completed {
+            Ok(())
+        } else {
+            Err(Error::Protocol("协调器任务非正常终止".into()))
+        };
+        let _ = self.done.send(Some(result));
+    }
 }
 impl Engine {
     pub(crate) fn task_allows(&self, task: Id, name: &str, permission: &Permission) -> bool {

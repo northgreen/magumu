@@ -13,6 +13,7 @@ use std::{
 #[derive(Clone)]
 pub struct Application(Rc<Host>);
 struct Host {
+    cancellation: tokio_util::sync::CancellationToken,
     runtime: Runtime,
     executor: LocalExecutor,
     loader: Rc<Loader>,
@@ -25,6 +26,19 @@ pub struct Scope {
     application: Application,
     id: FiberId,
     context: GuestContext,
+    lease: Rc<ScopeLease>,
+}
+struct ScopeLease {
+    runtime: Runtime,
+    id: FiberId,
+    released: Cell<bool>,
+}
+impl Drop for ScopeLease {
+    fn drop(&mut self) {
+        if !self.released.get() {
+            let _ = self.runtime.request_dispose(self.id);
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Service {
@@ -33,12 +47,16 @@ pub struct Service {
     application: Application,
 }
 impl Application {
+    pub fn same_instance(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
     /// 必须在LocalSet中创建，真实!Send对象不离开当前线程
     pub fn new() -> Self {
         let executor = LocalExecutor::new();
         let interfaces = Interfaces::default();
         let loader = Rc::new(Loader::new(executor.clone(), interfaces));
         Self(Rc::new(Host {
+            cancellation: tokio_util::sync::CancellationToken::new(),
             runtime: Runtime::new_local(),
             executor,
             loader,
@@ -49,6 +67,9 @@ impl Application {
     }
     pub fn runtime(&self) -> Runtime {
         self.0.runtime.clone()
+    }
+    pub fn cancellation(&self) -> tokio_util::sync::CancellationToken {
+        self.0.cancellation.clone()
     }
     pub fn executor(&self) -> LocalExecutor {
         self.0.executor.clone()
@@ -102,8 +123,22 @@ impl Application {
         component: composition_core::Component,
         view: View,
     ) -> Result<FiberId> {
-        let id = self.root()?.spawn(component, view).await?;
+        self.mount_under(self.root()?, component, view).await
+    }
+    async fn mount_under(
+        &self,
+        parent: GuestContext,
+        component: composition_core::Component,
+        view: View,
+    ) -> Result<FiberId> {
+        let id = parent.spawn(component, view).await?;
+        let guard = ScopeLease {
+            runtime: self.runtime(),
+            id,
+            released: Cell::new(false),
+        };
         self.wait_active(id).await?;
+        guard.released.set(true);
         Ok(id)
     }
     pub async fn provide<F>(&self, contract: Contract, factory: F) -> Result<Service>
@@ -152,12 +187,22 @@ impl Application {
                         Ok(Effect::read(Value::Null))
                     })
                 })?;
-        let id = self.mount(component, View::default()).await?;
+        let parent = composition_compat::active_context()
+            .filter(|context| context.belongs_to(&self.runtime()))
+            .map(Ok)
+            .unwrap_or_else(|| self.root())?;
+        let view = parent.view();
+        let id = self.mount_under(parent, component, view).await?;
         let context = slot.borrow_mut().take().ok_or(Error::Closed)?;
         Ok(Scope {
             application: self.clone(),
             id,
             context,
+            lease: Rc::new(ScopeLease {
+                runtime: self.runtime(),
+                id,
+                released: Cell::new(false),
+            }),
         })
     }
     async fn wait_active(&self, id: FiberId) -> Result<()> {
@@ -182,7 +227,11 @@ impl Application {
         .map_err(|_| Error::InvalidDefinition("组件依赖未就绪或激活超过5秒".into()))?
     }
     pub async fn retire(&self, id: FiberId) -> Result<()> {
-        self.0.runtime.retire(id).await?;
+        match self.0.runtime.retire(id).await {
+            Ok(()) => {}
+            Err(composition_core::Error::UnknownFiber(_)) => return Ok(()),
+            Err(error) => return Err(Error::Core(error)),
+        }
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let snapshot = self.0.runtime.status().await?;
@@ -190,6 +239,11 @@ impl Application {
                     return Ok(());
                 };
                 if status.state == FiberState::Faulted {
+                    return Err(Error::Core(composition_core::Error::Faulted(snapshot)));
+                }
+                if snapshot.fibers.iter().any(|fiber| {
+                    fiber.state == FiberState::Faulted && owns(&snapshot, id, fiber.id)
+                }) {
                     return Err(Error::Core(composition_core::Error::Faulted(snapshot)));
                 }
                 if status.retired
@@ -216,6 +270,7 @@ impl Application {
         self.0.runtime.status().await.map_err(Error::from)
     }
     pub async fn shutdown(&self) -> Result<()> {
+        self.0.cancellation.cancel();
         self.0.closing.set(true);
         let snapshot = self.0.runtime.status().await?;
         for root in snapshot
@@ -238,6 +293,9 @@ impl Default for Application {
     }
 }
 impl Scope {
+    pub fn application(&self) -> Application {
+        self.application.clone()
+    }
     pub fn id(&self) -> FiberId {
         self.id
     }
@@ -251,13 +309,40 @@ impl Scope {
         object.invoke(&self.context, method, args).await
     }
     pub async fn close(self) -> Result<()> {
-        self.application.retire(self.id).await
+        self.application.retire(self.id).await?;
+        self.lease.released.set(true);
+        Ok(())
     }
 }
 impl Service {
+    pub fn request_retire(&self) -> Result<()> {
+        self.application
+            .runtime()
+            .request_dispose(self.component)
+            .map_err(Error::from)
+    }
+    pub async fn try_reap(&self) -> Result<bool> {
+        match self.application.runtime().remove_tree(self.component).await {
+            Ok(()) | Err(composition_core::Error::UnknownFiber(_)) => Ok(true),
+            Err(composition_core::Error::NotRemovable(_)) => Ok(false),
+            Err(error) => Err(Error::Core(error)),
+        }
+    }
     pub async fn retire(self) -> Result<()> {
         self.application.retire(self.component).await
     }
+}
+fn owns(snapshot: &Snapshot, owner: FiberId, mut child: FiberId) -> bool {
+    for _ in 0..snapshot.fibers.len() {
+        if owner == child {
+            return true;
+        }
+        let Some(parent) = snapshot.get(child).and_then(|status| status.parent) else {
+            return false;
+        };
+        child = parent;
+    }
+    false
 }
 fn definition(name: &str, inject: Vec<String>, provide: Vec<String>) -> Definition {
     Definition {

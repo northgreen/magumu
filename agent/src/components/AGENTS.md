@@ -5,6 +5,10 @@
 - model.rs：每模型别名对应一个自描述core服务；原生Model只保存在提供者内，外部客户端仅持Application与接口身份。generate用JSON请求和受管观察者对象发送事件，tokens返回精确无符号计数；业务错误序列化保持agent::Error类型
 - context.rs：ContextPipeline的project与compress；Coordinator只给出不可变输入，耗时工作在事件循环外完成。投影使用原有字节保守预算，并核对真实ModelProvider计数；摘要走同一个模型服务和并发上限
 - control.rs：只导出取消观察对象，CancellationToken不跨语言；调用结束显式触发子token并排空观察等待
+- tool.rs：工具提供者、调用观察者及外部服务适配。真实实现只留在core组件内部；调用前通过authorize回调检查当前角色/lease/generation，进度和取消走对象。工具Scope持有工作区锁回执，Lua IO/执行组件归其所有权子树
+- workspace.rs：应用级规范路径与锁权威，独立工具目录也不能复制锁实例；锁等待可取消，锁后再授权
+- coordinator.rs：命令/快照/事件服务，公开Client命令和快照经core调用；单写者Actor仍持业务状态，组件逆操作停止Actor并等待退出，异常终止不伪装成正常清理
+- policy.rs：将实时Authorize请求送到单写者，返回允许、拒绝、特殊结果或受管回答对象；等待回答可取消，权限不复制成缓存
 
 模型观察者不可仅依赖Lua GC释放事件发送端。通用代理可能在调用完成后仍被语言运行时持有，必须通过调用级撤销槽清除Sender，显式结束接收；CancelOnDrop同时取消及撤销发送权。不能把收到Finished与所有资源已释放混为一谈
 
@@ -12,4 +16,6 @@
 
 上下文返回后由Coordinator检查session revision、agent revision、task lease及取消状态再提交。不得在Coordinator事件循环中await会反过来查询Coordinator的服务
 
-目前Journal、工具目录/执行和权限业务状态仍保存在Coordinator等原模块中；本目录的存在不表示这些路径已完成组件迁移。测试需分别验证实际调用而非只检查注册目录
+Run通过一次性Endpoint进入core，工厂只建立空作用域，不会因重新激活而重放请求。compat在受管future中传播active_context，后代Model/Context/Tool/Policy作用域属于Run；原生spawn的future也需显式继承该上下文和tracing span
+
+目前Journal尚由Coordinator直接写入，工具目录的同步Rust元数据接口尚需迁移为统一服务；TUI内容组件也尚未完成。不得把这些已完成调用路径当作整个计划已完成，测试需分别验证实际行为而非只检查注册目录

@@ -42,6 +42,7 @@ impl LuaTools {
         })
     }
     pub fn register(&self, tools: &Tools, spec: ToolSpec, source: String) -> Result<Registration> {
+        tools.attach(self.application.clone())?;
         if source.len() > 131072 {
             return Err(Error::Configuration(
                 "Lua tool source exceeds 128KiB".into(),
@@ -67,6 +68,7 @@ impl LuaTools {
         tools.register(
             spec,
             LuaTool {
+                application: self.application.clone(),
                 runtime: self.runtime.clone(),
                 loader: self.loader.clone(),
                 executor: self.executor.clone(),
@@ -98,6 +100,7 @@ impl LuaTools {
     }
 }
 struct LuaTool {
+    application: Application,
     runtime: Runtime,
     loader: Rc<Loader>,
     executor: LocalExecutor,
@@ -105,6 +108,8 @@ struct LuaTool {
 }
 impl Tool for LuaTool {
     fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+        let application = self.application.clone();
+        let parent = crate::components::tool::current_scope();
         let (runtime, loader, executor, source) = (
             self.runtime.clone(),
             self.loader.clone(),
@@ -178,10 +183,16 @@ impl Tool for LuaTool {
                     },
                 )
                 .map_err(foreign_error)?;
-            let owner = runtime
-                .insert(input, View::default())
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
+            let owner = match &parent {
+                Some(parent) => parent
+                    .spawn(input, View::default())
+                    .await
+                    .map_err(foreign_error)?,
+                None => runtime
+                    .insert(input, View::default())
+                    .await
+                    .map_err(|error| Error::Protocol(error.to_string()))?,
+            };
             let component = island
                 .load(Definition {
                     name: "lua-tool-call".into(),
@@ -191,35 +202,43 @@ impl Tool for LuaTool {
                     provide: vec![],
                 })
                 .map_err(foreign_error)?;
-            let id = runtime
-                .insert(component, View::default())
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
-            let snapshot = runtime
-                .settle_timeout(Duration::from_secs(3))
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
+            let id = match &parent {
+                Some(parent) => parent
+                    .spawn(component, View::default())
+                    .await
+                    .map_err(foreign_error)?,
+                None => runtime
+                    .insert(component, View::default())
+                    .await
+                    .map_err(|error| Error::Protocol(error.to_string()))?,
+            };
+            let snapshot = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let snapshot = runtime
+                        .status()
+                        .await
+                        .map_err(|error| Error::Protocol(error.to_string()))?;
+                    if snapshot.get(id).is_some_and(|status| {
+                        matches!(
+                            status.state,
+                            composition_core::FiberState::Active
+                                | composition_core::FiberState::Failed
+                                | composition_core::FiberState::Faulted
+                        )
+                    }) {
+                        break Ok::<_, Error>(snapshot);
+                    }
+                    tokio::task::yield_now().await
+                }
+            })
+            .await
+            .map_err(|_| Error::Language {
+                backend: "luajit".into(),
+                message: "工具组件未在3秒内完成激活".into(),
+            })??;
             let error = snapshot.get(id).and_then(|s| s.error.clone());
-            runtime
-                .retire(id)
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
-            runtime
-                .retire(owner)
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
-            runtime
-                .settle_timeout(Duration::from_secs(3))
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
-            runtime
-                .remove(id)
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
-            runtime
-                .remove(owner)
-                .await
-                .map_err(|e| Error::Protocol(e.to_string()))?;
+            application.retire(id).await.map_err(foreign_error)?;
+            application.retire(owner).await.map_err(foreign_error)?;
             drop(loader);
             if context.cancel.is_cancelled() {
                 return Err(Error::Cancelled);

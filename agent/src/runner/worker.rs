@@ -1,4 +1,5 @@
-use super::{Authorization, Prepared, Worker, WorkerEvent};
+use super::{Prepared, Worker, WorkerEvent};
+use crate::components::policy::Decision as Authorization;
 use crate::coordinator::Input;
 use crate::*;
 use futures_util::StreamExt;
@@ -15,6 +16,7 @@ impl Worker {
             .map_err(|_| Error::Interrupted)
     }
     async fn prepare(&self) -> Result<Prepared> {
+        self.tools.ready().await?;
         for _ in 0..3 {
             match self.prepare_once().await {
                 Err(Error::Conflict { .. }) => continue,
@@ -68,13 +70,56 @@ impl Worker {
         Ok(prepared)
     }
     pub async fn execute(self) {
-        let result = self.loop_run().await;
-        let _ = self
-            .send(WorkerEvent::Done {
-                run: self.run,
-                result,
-            })
+        let client = self.client.clone();
+        let run = self.run;
+        let result = self.execute_scoped().await;
+        let _ = client
+            .tx
+            .send(Input::Worker(WorkerEvent::Done { run, result }))
             .await;
+    }
+    async fn execute_scoped(self) -> Result<()> {
+        let application = self.client.application();
+        let scope = application
+            .scope(format!("run:{}:task:{}", self.run, self.task), vec![])
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        // 执行入口是一次性能力，不放在会被依赖变化重新激活的组件工厂中
+        let worker = std::rc::Rc::new(std::cell::RefCell::new(Some(self)));
+        let endpoint = application
+            .executor()
+            .endpoint(move |_, _| {
+                let worker = worker.borrow_mut().take();
+                Box::pin(async move {
+                    let result = match worker {
+                        Some(worker) => worker.loop_run().await,
+                        None => Err(Error::Protocol("Run执行入口已消费，不能重放".into())),
+                    };
+                    Ok(composition_compat::Effect::read(
+                        composition_compat::Value::String(serde_json::to_string(&result).map_err(
+                            |error| composition_compat::Error::Script(error.to_string()),
+                        )?),
+                    ))
+                })
+            })
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        let result = async {
+            let output = scope
+                .context()
+                .invoke(endpoint, composition_compat::Value::Null)
+                .await
+                .map_err(|error| Error::Protocol(error.to_string()))?;
+            let composition_compat::Value::String(output) = output else {
+                return Err(Error::Protocol("Run执行返回错误类型".into()));
+            };
+            serde_json::from_str::<Result<()>>(&output).map_err(Error::from)?
+        }
+        .await;
+        let cleanup = scope
+            .close()
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()));
+        result.and(cleanup)
     }
     async fn request(&self, prepared: Prepared) -> Result<Prepared> {
         if !prepared.compress {
@@ -363,16 +408,7 @@ impl Worker {
         call: ToolCall,
         approved: bool,
     ) -> Result<Authorization> {
-        let (tx, rx) = oneshot::channel();
-        self.send(WorkerEvent::Authorize {
-            run: self.run,
-            spec,
-            call,
-            approved,
-            reply: tx,
-        })
-        .await?;
-        rx.await.map_err(|_| Error::Interrupted)?
+        crate::components::policy::authorize(&self.client, self.run, spec, call, approved).await
     }
     async fn tool(&self, snapshot: &[ToolSpec], call: ToolCall) -> Result<Value> {
         let spec = snapshot
@@ -384,12 +420,10 @@ impl Worker {
         match self.authorize(spec.clone(), call.clone(), false).await? {
             Authorization::Special(output) => return Ok(output),
             Authorization::Question(reply) => {
-                return Ok(
-                    json!({"answer":tokio::select!{_ = self.cancel.cancelled()=>return Err(Error::Cancelled),answer=reply=>answer.map_err(|_|Error::Cancelled)?}}),
-                );
+                return Ok(json!({"answer":reply.wait(&self.cancel).await?}));
             }
             Authorization::Wait(reply) => {
-                let answer = tokio::select! {_ = self.cancel.cancelled()=>return Err(Error::Cancelled),answer=reply=>answer.map_err(|_|Error::Cancelled)?};
+                let answer = reply.wait(&self.cancel).await?;
                 if answer != "allow" {
                     return Err(Error::PermissionDenied("user denied operation".into()));
                 }
@@ -439,19 +473,11 @@ impl Worker {
                 call.arguments,
                 move || {
                     Box::pin(async move {
-                        let (tx, rx) = oneshot::channel();
-                        client
-                            .tx
-                            .send(Input::Worker(WorkerEvent::Authorize {
-                                run,
-                                spec: check_spec,
-                                call: check_call,
-                                approved: true,
-                                reply: tx,
-                            }))
-                            .await
-                            .map_err(|_| Error::Interrupted)?;
-                        match rx.await.map_err(|_| Error::Interrupted)?? {
+                        match crate::components::policy::authorize(
+                            &client, run, check_spec, check_call, true,
+                        )
+                        .await?
+                        {
                             Authorization::Allowed => Ok(()),
                             _ => Err(Error::PermissionDenied(
                                 "authorization changed while queued".into(),
