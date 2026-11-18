@@ -9,6 +9,8 @@
 
 Lua 代码块返回激活函数。服务函数接收 `(argument, caller_context)`，返回 `(output, optional_inverse)`；逆操作接收 cleanup_context。不得用旧激活 Context 代替传入的清理 Context
 
+激活还可直接返回自描述Object，供宿主发布未知接口；此形式不能同时返回continuation。每个导出回调保留调用方资源记账，但使用代码owner的接口目录；tests/restricted.rs验证有权调用者不能把私有目录泄露给受限Lua回调
+
 不启用 mlua send，不把解释器移到工作线程。所有解释器访问都在兼容层 LocalExecutor 的 LocalSet 中执行。宿主错误穿过 Lua 回调栈时必须保留
 
 输出转换不能丢弃返回的逆操作。使用含失败结果且保留逆操作的 Effect，让内核在调用者看到错误前完成登记

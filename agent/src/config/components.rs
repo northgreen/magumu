@@ -1,0 +1,266 @@
+//! 可选装配契约。业务目标复用既有协议，新接口可由模块自行描述，不要求重复抄写类型绑定
+use crate::*;
+use composition_compat::{Contract, Shape};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentBackend {
+    Lua,
+    Native,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ComponentTarget {
+    Model {
+        alias: String,
+    },
+    Context,
+    Tool {
+        spec: ToolSpec,
+    },
+    Service {
+        interface: String,
+        #[serde(default)]
+        contract: Option<Contract>,
+        #[serde(default)]
+        ui: bool,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentConfig {
+    pub name: String,
+    pub backend: ComponentBackend,
+    pub path: PathBuf,
+    pub target: ComponentTarget,
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub entry: Option<String>,
+}
+impl ComponentConfig {
+    pub fn is_ui(&self) -> bool {
+        matches!(self.target, ComponentTarget::Service { ui: true, .. })
+    }
+    pub fn contract(&self) -> Option<Contract> {
+        match &self.target {
+            ComponentTarget::Model { alias } => Some(crate::components::model::contract(alias)),
+            ComponentTarget::Context => Some(crate::components::context::contract()),
+            ComponentTarget::Tool { spec } => Some(crate::components::tool::contract(spec)),
+            ComponentTarget::Service { contract, .. } => contract.clone(),
+        }
+    }
+    pub fn interface(&self) -> String {
+        match &self.target {
+            ComponentTarget::Service { interface, .. } => interface.clone(),
+            _ => self.contract().expect("业务目标有固定契约").interface.key(),
+        }
+    }
+    pub fn resolve(&mut self, base: &Path) {
+        if self.path.is_relative() {
+            self.path = base.join(&self.path);
+        }
+    }
+    pub fn parse(text: &str, base: &Path) -> Result<Self> {
+        let mut manifest: Self = serde_json::from_str(text)?;
+        manifest.validate()?;
+        manifest.resolve(base);
+        Ok(manifest)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.name.is_empty()
+            || self.name.len() > 64
+            || !self
+                .name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            || self.path.as_os_str().is_empty()
+            || self.path.to_string_lossy().len() > 4096
+            || self.requires.len() > 32
+        {
+            return Err(Error::Configuration("无效组件名称、路径或依赖数量".into()));
+        }
+        match &self.target {
+            ComponentTarget::Model { alias } => {
+                if alias.is_empty() || alias.len() > 128 {
+                    return Err(Error::Configuration("无效组件模型别名".into()));
+                }
+            }
+            ComponentTarget::Tool { spec } => {
+                crate::tools::validate_spec(spec)?;
+                if spec.generation != 0 {
+                    return Err(Error::Configuration("工具组件不能指定运行时代次".into()));
+                }
+            }
+            ComponentTarget::Service { interface, ui, .. } => validate_service(interface, *ui)?,
+            ComponentTarget::Context => {}
+        }
+        let name = self.interface();
+        validate_interface(&name)?;
+        if let Some(descriptor) = self.contract() {
+            descriptor
+                .validate()
+                .map_err(|error| Error::Configuration(error.to_string()))?;
+            if descriptor.interface.key() != name {
+                return Err(Error::Configuration("组件接口身份与契约不符".into()));
+            }
+            self.validate_entry(&descriptor)?;
+        }
+        let mut unique = BTreeSet::new();
+        for required in &self.requires {
+            validate_interface(required)?;
+            if required == &name || !unique.insert(required) {
+                return Err(Error::Configuration("组件有重复依赖或依赖自身".into()));
+            }
+            if privileged(required) {
+                return Err(Error::Configuration(format!(
+                    "组件不能获得宿主控制接口：{required}"
+                )));
+            }
+            if self.is_ui() && required.starts_with("agent.") {
+                return Err(Error::Configuration(
+                    "界面扩展不能直接获得业务控制服务".into(),
+                ));
+            }
+            if !self.is_ui() && required.starts_with("ui.") {
+                return Err(Error::Configuration(
+                    "无界面业务组件不能依赖终端能力".into(),
+                ));
+            }
+        }
+        if self.entry.is_some()
+            && (self.backend != ComponentBackend::Native
+                || !matches!(self.target, ComponentTarget::Service { .. }))
+        {
+            return Err(Error::Configuration(
+                "entry只用于原生通用服务；Lua在激活函数中初始化".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub fn validate_entry(&self, descriptor: &Contract) -> Result<()> {
+        if let Some(entry) = &self.entry {
+            let method = descriptor
+                .methods
+                .get(entry)
+                .ok_or_else(|| Error::Configuration("入口方法不在模块契约内".into()))?;
+            if method.arguments.len() != self.requires.len()
+                || method.output != Shape::Null
+                || method
+                    .arguments
+                    .iter()
+                    .any(|argument| !matches!(argument, Shape::Object(_)))
+            {
+                return Err(Error::Configuration(
+                    "入口需按requires顺序接收对象能力并返回Null".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+fn validate_service(interface: &str, ui: bool) -> Result<()> {
+    if ["agent.", "app.", "application.", "composition."]
+        .iter()
+        .any(|prefix| interface.starts_with(prefix))
+    {
+        return Err(Error::Configuration(
+            "系统接口只能通过对应业务目标替换".into(),
+        ));
+    }
+    if interface.starts_with("ui.")
+        && (!ui
+            || [
+                "desktop",
+                "desktop_control",
+                "input",
+                "terminal",
+                "commands",
+                "command_control",
+                "agent_bridge",
+                "builtin_commands",
+                "workspace",
+                "providers",
+            ]
+            .iter()
+            .any(|name| interface.starts_with(&format!("ui.{name}/v"))))
+    {
+        return Err(Error::Configuration(
+            "界面基础权威不能由组件清单替换".into(),
+        ));
+    }
+    Ok(())
+}
+fn privileged(name: &str) -> bool {
+    name.starts_with("app.")
+        || name.starts_with("application.")
+        || [
+            "agent.coordinator/v1",
+            "agent.policy/v1",
+            "agent.journal/v1",
+            "agent.workspace/v1",
+            "agent.tool_catalog/v1",
+            "agent.model_budget/v1",
+            "ui.desktop_control/v1",
+            "ui.command_control/v1",
+            "ui.terminal/v1",
+            "ui.input/v1",
+            "ui.agent_bridge/v1",
+        ]
+        .contains(&name)
+}
+fn validate_interface(name: &str) -> Result<()> {
+    let valid = name.len() <= 256
+        && name.rsplit_once("/v").is_some_and(|(path, version)| {
+            path.split_once('.')
+                .is_some_and(|(namespace, local)| !namespace.is_empty() && !local.is_empty())
+                && path
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                && version
+                    .parse::<u32>()
+                    .ok()
+                    .is_some_and(|major| major > 0 && major.to_string() == version)
+        });
+    if !valid {
+        return Err(Error::Configuration(
+            "依赖必须是完整接口名称和主版本".into(),
+        ));
+    }
+    Ok(())
+}
+pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
+    if components.len() > 64 {
+        return Err(Error::Configuration("组件清单最多64项".into()));
+    }
+    let mut names = BTreeSet::new();
+    let mut provides = BTreeSet::new();
+    for component in components {
+        component.validate()?;
+        if !names.insert(&component.name) || !provides.insert(component.interface()) {
+            return Err(Error::Configuration("组件名称或提供接口重复".into()));
+        }
+    }
+    let mut pending = components.iter().collect::<Vec<_>>();
+    while !pending.is_empty() {
+        let remaining = pending
+            .iter()
+            .map(|component| component.interface())
+            .collect::<BTreeSet<_>>();
+        let before = pending.len();
+        pending.retain(|component| {
+            component
+                .requires
+                .iter()
+                .any(|required| remaining.contains(required))
+        });
+        if pending.len() == before {
+            return Err(Error::Configuration("组件清单存在循环依赖".into()));
+        }
+    }
+    Ok(())
+}

@@ -1054,11 +1054,18 @@ dependencies = [
 name = "next-agents"
 version = "0.1.0"
 dependencies = [
+ "composition_compat",
+ "composition_lua",
+ "composition_native",
+ "core",
+ "mlua",
  "next_agent",
  "next_tui",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

@@ -24,12 +24,14 @@ pub struct NativeLibrary {
     api: *const NativeApi,
     contract: Rc<Contract>,
     sessions: Rc<RefCell<Vec<Weak<Session>>>>,
+    artifact: Option<Rc<tempfile::TempPath>>,
 }
 struct Session {
     scope: Rc<RefCell<Scope>>,
     objects: RefCell<BTreeMap<u64, Weak<GuestLease>>>,
     descriptors: RefCell<BTreeMap<u64, String>>,
     _library: Rc<Library>,
+    _artifact: Option<Rc<tempfile::TempPath>>,
     api: *const NativeApi,
     state: *mut c_void,
     next: Cell<u64>,
@@ -61,7 +63,11 @@ impl Session {
         }
         result
     }
-    fn new(library: Rc<Library>, api: *const NativeApi) -> Result<Rc<Self>> {
+    fn new(
+        library: Rc<Library>,
+        api: *const NativeApi,
+        artifact: Option<Rc<tempfile::TempPath>>,
+    ) -> Result<Rc<Self>> {
         let state = unsafe { ((*api).create)() };
         if state.is_null() {
             return Err(Error::Script("原生模块创建失败".into()));
@@ -71,6 +77,7 @@ impl Session {
             objects: RefCell::new(BTreeMap::new()),
             descriptors: RefCell::new(BTreeMap::new()),
             _library: library,
+            _artifact: artifact,
             api,
             state,
             next: Cell::new(1),
@@ -261,7 +268,7 @@ impl NativeLibrary {
         if version != ABI_VERSION {
             return Err(Error::UnsupportedAbi(version));
         }
-        let probe = Session::new(library.clone(), api)?;
+        let probe = Session::new(library.clone(), api, None)?;
         let Response::Description { contract } = probe.step(&Request::Describe)? else {
             return Err(Error::InvalidContract("原生模块没有描述".into()));
         };
@@ -272,7 +279,51 @@ impl NativeLibrary {
             api,
             contract: Rc::new(contract),
             sessions: Rc::new(RefCell::new(Vec::new())),
+            artifact: None,
         })
+    }
+    /// 为自包含模块创建不可变代码映像，避免同路径重编译覆盖在途代码或被dlopen复用
+    /// 映像随最后一个代码租约释放；相对原目录的动态依赖应使用open自行管理部署
+    /// # Safety
+    /// 模块必须可信，且遵守与open相同的ABI契约
+    pub unsafe fn open_versioned(path: impl AsRef<Path>) -> Result<Self> {
+        use std::io::Read;
+        let path = path.as_ref();
+        let mut source =
+            std::fs::File::open(path).map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        let metadata = source
+            .metadata()
+            .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        if !metadata.is_file() || metadata.len() > 64 * 1024 * 1024 {
+            return Err(Error::NativeProtocol(
+                "模块须为不超过64MiB的常规文件".into(),
+            ));
+        }
+        let suffix = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| format!(".{extension}"))
+            .unwrap_or_default();
+        let mut image = tempfile::Builder::new()
+            .prefix("composition-module-")
+            .suffix(&suffix)
+            .tempfile()
+            .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        let copied = std::io::copy(&mut (&mut source).take(64 * 1024 * 1024 + 1), &mut image)
+            .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        let after = source
+            .metadata()
+            .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        if copied != metadata.len()
+            || after.len() != metadata.len()
+            || after.modified().ok() != metadata.modified().ok()
+        {
+            return Err(Error::NativeProtocol("复制期间模块文件发生变化".into()));
+        }
+        let image = image.into_temp_path();
+        let mut library = unsafe { Self::open(&image) }?;
+        library.artifact = Some(Rc::new(image));
+        Ok(library)
     }
     pub fn contract(&self) -> &Contract {
         &self.contract
@@ -292,7 +343,7 @@ impl NativeLibrary {
         }
     }
     pub fn object(&self, executor: &LocalExecutor, owner: GuestContext) -> Result<Object> {
-        let session = Session::new(self.library.clone(), self.api)?;
+        let session = Session::new(self.library.clone(), self.api, self.artifact.clone())?;
         self.sessions
             .borrow_mut()
             .retain(|session| session.strong_count() > 0);

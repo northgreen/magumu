@@ -49,6 +49,7 @@ pub(crate) fn function_endpoint(
     let lua = lua.clone();
     let local = executor.clone();
     executor.endpoint(move |context, value| {
+        let context = context.with_interfaces(owner.interfaces());
         let lua = lua.clone();
         let executor = local.clone();
         let function = function.clone();
@@ -80,6 +81,7 @@ pub(crate) fn function_endpoint(
             let output = from_lua(&lua, &executor, &output_owner, output, 0).map_err(script);
             let undo = inverse.map(|inverse| -> composition_compat::LocalUndo {
                 Box::new(move |context| {
+                    let context = context.with_interfaces(owner.interfaces());
                     Box::pin(async move {
                         let bridge = LuaContext {
                             owner,

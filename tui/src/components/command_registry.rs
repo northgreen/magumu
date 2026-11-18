@@ -47,6 +47,15 @@ pub fn contract() -> Contract {
                     output: Shape::String,
                 },
             ),
+        ]),
+    }
+}
+fn control_contract() -> Contract {
+    Contract {
+        interface: id("command_control"),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            ("register".into(), contract().methods["register"].clone()),
             (
                 "execute".into(),
                 Method {
@@ -55,13 +64,6 @@ pub fn contract() -> Contract {
                 },
             ),
         ]),
-    }
-}
-fn control_contract() -> Contract {
-    Contract {
-        interface: id("command_control"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([("register".into(), contract().methods["register"].clone())]),
     }
 }
 #[derive(Clone)]
@@ -160,12 +162,12 @@ pub(super) async fn install(
         .provide_bundle_in(
             root,
             vec![contract(), control_contract()],
-            vec![super::desktop::DESKTOP.into()],
+            vec![super::control::INTERFACE.into()],
             move |owner, executor| {
                 let registry = registry.clone();
                 Box::pin(async move {
                     *registry.desktop.borrow_mut() =
-                        Some(owner.require_object(super::desktop::DESKTOP).await?);
+                        Some(owner.require_object(super::control::INTERFACE).await?);
                     let mut objects = vec![];
                     for trusted in [false, true] {
                         let registry = registry.clone();
@@ -389,11 +391,11 @@ pub(super) async fn execute(
     request: Invocation,
 ) -> Result<Execution> {
     let scope = application
-        .scope_in(root, "ui.commands.execute", vec![INTERFACE.into()])
+        .scope_in(root, "ui.commands.execute", vec![CONTROL.into()])
         .await
         .map_err(bridge)?;
     let result = async {
-        let object = scope.require(INTERFACE).await.map_err(bridge)?;
+        let object = scope.require(CONTROL).await.map_err(bridge)?;
         let Wire::String(output) = scope
             .call(
                 &object,

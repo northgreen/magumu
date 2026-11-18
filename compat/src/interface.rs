@@ -30,6 +30,28 @@ struct NativeInterface {
     resolve: Arc<dyn Fn(GuestContext) -> crate::LocalFuture<Result<crate::Object>> + Send + Sync>,
 }
 impl Interfaces {
+    /// 复用显式授予接口的服务槽；保留描述发现，但不给出其余服务的解析能力
+    pub fn restricted(&self, names: &[String]) -> Result<Self> {
+        let registry = self.0.read().expect("interface lock");
+        let mut restricted = InterfaceRegistry {
+            contracts: registry.contracts.clone(),
+            metadata_contracts: registry.metadata_contracts.clone(),
+            ..Default::default()
+        };
+        for name in names {
+            if let Some(key) = registry.keys.get(name) {
+                restricted.keys.insert(name.clone(), *key);
+            } else if let Some(native) = registry.native.get(name) {
+                restricted.native.insert(name.clone(), native.clone());
+            } else {
+                return Err(Error::UnknownInterface(name.clone()));
+            }
+            if let Some(policy) = registry.policies.get(name) {
+                restricted.policies.insert(name.clone(), policy.clone());
+            }
+        }
+        Ok(Self(Arc::new(RwLock::new(restricted))))
+    }
     /// 诊断反向映射保留运行时名称，不把动态名称泄漏到静态内存
     pub fn name_for(&self, key: composition_core::ServiceKey) -> Option<String> {
         let registry = self.0.read().expect("interface lock");
@@ -310,6 +332,14 @@ impl GuestContext {
     }
     pub fn interfaces(&self) -> Interfaces {
         self.interfaces.clone()
+    }
+    /// 保留调用方资源记账身份，同时仅使用代码所有者授予的服务解析目录
+    pub fn with_interfaces(&self, interfaces: Interfaces) -> Self {
+        Self {
+            core: self.core.clone(),
+            interfaces,
+            metadata: self.metadata.clone(),
+        }
     }
     pub fn view(&self) -> composition_core::View {
         self.core.view()

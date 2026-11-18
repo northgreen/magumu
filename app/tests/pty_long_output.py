@@ -21,7 +21,7 @@ OBSERVED = {"projected": False}
 
 
 class Model(BaseHTTPRequestHandler):
-    def log_message(self, *_):
+    def log_message(self, format, *args):
         pass
 
     def do_POST(self):

@@ -49,3 +49,31 @@ fn invalid_cli_and_nonterminal_tui_fail_cleanly() {
         assert!(!std::path::Path::new("unused.jsonl").exists());
     }
 }
+#[test]
+fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_terminal() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("components/model.lua"),
+        directory.path().join("model.lua"),
+    )
+    .unwrap();
+    let config = serde_json::json!({"version":1,"roles":[{"name":"reader","system_prompt":"只读测试","tools":[]}],"models":[],"components":[{"name":"model","backend":"lua","path":"model.lua","target":{"kind":"model","alias":"demo"}},{"name":"headless-skip","backend":"lua","path":"not-installed-ui.lua","target":{"kind":"service","interface":"late.skipped/v1","ui":true}}]});
+    let path = directory.path().join("config.json");
+    std::fs::write(&path, config.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+        .args(["--memory", "--headless", "--no-log", "--config"])
+        .arg(&path)
+        .arg("--workspace")
+        .arg(directory.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["state"], "AwaitingReview");
+    assert_eq!(result["result"], "Lua组件模型已完成请求");
+    assert!(!output.stdout.contains(&27));
+}

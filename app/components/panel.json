@@ -1,0 +1,7 @@
+{
+  "name": "example-panel",
+  "backend": "lua",
+  "path": "panel.lua",
+  "target": {"kind": "service", "interface": "example.panel/v1", "ui": true},
+  "requires": ["ui.desktop/v1", "ui.commands/v1"]
+}

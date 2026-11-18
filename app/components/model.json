@@ -1,0 +1,6 @@
+{
+  "name": "demo-model",
+  "backend": "lua",
+  "path": "model.lua",
+  "target": {"kind": "model", "alias": "demo"}
+}

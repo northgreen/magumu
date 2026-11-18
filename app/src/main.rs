@@ -1,4 +1,5 @@
 use next_agent::*;
+mod components;
 mod logging;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
@@ -92,7 +93,7 @@ async fn run() -> Result<()> {
             None => state_directory()?.join("logs"),
         })
     };
-    let diagnostics = logging::Logging::init(directory, &log_level)?;
+    let diagnostics = Rc::new(logging::Logging::init(directory, &log_level)?);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if let Some(location) = info.location() {
@@ -118,6 +119,11 @@ async fn run() -> Result<()> {
         application
             .start()
             .await
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        diagnostics.install(&application).await?;
+        application
+            .start()
+            .await
             .map_err(|e| Error::Protocol(e.to_string()))?;
         let config = if let Some(path) = config_path {
             Config::load(&path)?
@@ -130,10 +136,26 @@ async fn run() -> Result<()> {
         for model in &config.models {
             models.insert(model.name.clone(), Rc::new(HttpModel::new(model)?));
         }
+        for component in &config.components {
+            if let ComponentTarget::Model { alias } = &component.target {
+                models
+                    .entry(alias.clone())
+                    .or_insert_with(|| Rc::new(DemoModel));
+            }
+        }
         let model = config
             .models
             .first()
             .map(|m| m.name.clone())
+            .or_else(|| {
+                config.components.iter().find_map(|component| {
+                    if let ComponentTarget::Model { alias } = &component.target {
+                        Some(alias.clone())
+                    } else {
+                        None
+                    }
+                })
+            })
             .unwrap_or_else(|| "demo".into());
         if journal_path.is_none() && !memory {
             let root = workspace_root(&workspace)?;
@@ -153,6 +175,8 @@ async fn run() -> Result<()> {
         let tools = Tools::default();
         let _registrations = tools.builtins()?;
         let first_role = config.roles[0].name.clone();
+        let manifests = config.components.clone();
+        let module_tools = tools.clone();
         let client = start_in_application(
             application.clone(),
             config,
@@ -162,6 +186,16 @@ async fn run() -> Result<()> {
             snapshot,
         )?;
         let mut snapshot = client.snapshot().await?;
+        let manager = components::Manager::install(application.clone(), module_tools).await?;
+        manager
+            .install_many(
+                manifests
+                    .iter()
+                    .filter(|module| !module.is_ui())
+                    .cloned()
+                    .collect(),
+            )
+            .await?;
         if snapshot.agents.is_empty() {
             client
                 .command(Command::CreateAgent {
@@ -225,7 +259,20 @@ async fn run() -> Result<()> {
             .map_err(|_| Error::Model("headless timeout".into()))
             .and_then(|r| r)
         } else {
-            next_tui::run_with_bindings(client.clone(), bindings).await
+            next_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
+                let parent = ui.owner_context();
+                manager.set_ui(parent.clone());
+                manager
+                    .install_many(
+                        manifests
+                            .into_iter()
+                            .filter(ComponentConfig::is_ui)
+                            .collect(),
+                    )
+                    .await?;
+                manager.install_commands(&parent).await
+            })
+            .await
         }
     }
     .await;

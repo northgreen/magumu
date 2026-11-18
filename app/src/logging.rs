@@ -23,6 +23,32 @@ pub struct Logging {
     secrets: Arc<RwLock<Vec<String>>>,
 }
 impl Logging {
+    /// 原生subscriber由应用持有，组件目录提供同一日志资源的诊断门面
+    pub async fn install(
+        self: &std::rc::Rc<Self>,
+        application: &next_agent::Application,
+    ) -> next_agent::Result<()> {
+        use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value};
+        use std::collections::BTreeMap;
+        let descriptor = Contract {
+            interface: InterfaceId {
+                namespace: "app".into(),
+                name: "diagnostics".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "status".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        let diagnostics = self.clone();
+        application.provide(descriptor.clone(),move|owner,executor|{let diagnostics=diagnostics.clone();let descriptor=descriptor.clone();Box::pin(async move{Object::export(&executor,owner,descriptor,move|_,_,_|{let diagnostics=diagnostics.clone();Box::pin(async move{Ok(Effect::read(Value::String(serde_json::json!({"enabled":diagnostics.directory.is_some(),"dropped":diagnostics.dropped_lines(),"write_errors":diagnostics.write_errors.load(std::sync::atomic::Ordering::Relaxed)}).to_string())))})})})}).await.map_err(|error|next_agent::Error::Protocol(error.to_string()))?;
+        Ok(())
+    }
     pub fn init(directory: Option<PathBuf>, level: &str) -> Result<Self> {
         let level = LevelFilter::from_str(level).map_err(|_| {
             Error::Configuration("--log-level 必须为 off/error/warn/info/debug/trace".into())

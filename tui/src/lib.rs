@@ -49,6 +49,13 @@ pub async fn run(client: Client) -> Result<()> {
     run_with_bindings(client, Bindings::default()).await
 }
 pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()> {
+    run_with_setup(client, bindings, |_| std::future::ready(Ok(()))).await
+}
+pub async fn run_with_setup<F, Fut>(client: Client, bindings: Bindings, setup: F) -> Result<()>
+where
+    F: FnOnce(components::DesktopSession) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
     tracing::info!(event = "tui_started", "启动全屏终端");
     if !std::io::stdin().is_terminal() || !stdout().is_terminal() {
         return Err(Error::Configuration(
@@ -61,6 +68,7 @@ pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()>
         previous(info);
     }));
     let ui = components::DesktopSession::mount(&client, bindings).await?;
+    setup(ui.clone()).await?;
     let bridge = components::AgentBridge::mount(&ui, &client).await?;
     let mut events = bridge.subscribe();
     let terminal = components::TerminalClient::mount(&ui).await?;

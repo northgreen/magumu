@@ -1,5 +1,7 @@
 # 语言兼容层
 
+Interfaces.restricted复用明确授予接口的原服务槽，保留类型描述发现但不授予其他服务解析；with_interfaces保留调用方core身份和资源记账，只替换解析目录。脚本函数/回调沿用代码所有者目录，不能借调用方私有目录扩大能力
+
 包名 `composition_compat`，不依赖解释器
 
 - `interface.rs`：语言无关的 Definition/Backend/Loader、版本化接口身份、受管 GuestContext 和内核代理激活

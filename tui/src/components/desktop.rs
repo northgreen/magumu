@@ -21,20 +21,6 @@ pub fn desktop_contract() -> Contract {
         types: BTreeMap::new(),
         methods: BTreeMap::from([
             (
-                "completion_offline".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "commands_changed".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::Null,
-                },
-            ),
-            (
                 "detach".into(),
                 Method {
                     arguments: vec![],
@@ -46,13 +32,6 @@ pub fn desktop_contract() -> Contract {
                 Method {
                     arguments: vec![Shape::String, Shape::String],
                     output: Shape::Object(id("buffer")),
-                },
-            ),
-            (
-                "snapshot".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
                 },
             ),
         ]),
@@ -195,6 +174,7 @@ pub struct InputReply {
     pub quitting: bool,
 }
 /// Desktop唯一可变状态位于原生服务中；终端只持只读绘制视图
+#[derive(Clone)]
 pub struct DesktopSession {
     changed: tokio::sync::watch::Receiver<u64>,
     state: Rc<RefCell<Ui>>,
@@ -203,6 +183,10 @@ pub struct DesktopSession {
     root: Scope,
 }
 impl DesktopSession {
+    /// 仅供可信原生宿主装配后代，不在跨语言Desktop契约中导出
+    pub fn owner_context(&self) -> composition_compat::GuestContext {
+        self.root.context()
+    }
     pub(crate) fn application(&self) -> next_agent::Application {
         self.root.application()
     }
@@ -224,13 +208,10 @@ impl DesktopSession {
             let control=super::control::Control{application,root,state:state.clone(),changes:changes.clone()};
             let desktop_owner=owner.core_owner();
             let desktop=Object::export(&executor,owner.clone(),desktop_contract(),move|caller,method,mut args|{let state=state.clone();let registry=registry.clone();let executor=local.clone();let desktop_owner=desktop_owner.clone();let changes=changes.clone();Box::pin(async move{
-                if method=="snapshot"{return Ok(Effect::read(Wire::String(serde_json::to_string(&super::snapshot::capture(&state.borrow())).map_err(foreign)?)));}
-                if method=="completion_offline"{let mut state=state.borrow_mut();if state.completion_owner==Some(caller.identity()){state.completion_owner=None;super::completion::empty(&mut state,Some("候选提供者离线"));touch(&changes);}return Ok(Effect::read(Wire::Null));}
-                if method=="commands_changed"{let Wire::String(input)=args.remove(0)else{unreachable!()};let(name,generation):(String,u64)=serde_json::from_str(&input).map_err(foreign)?;let mut state=state.borrow_mut();let commands=state.commands.iter().filter(|command|command.name!=name||command.generation!=generation).cloned().collect();state.set_commands(commands);state.sync_candidates();touch(&changes);return Ok(Effect::read(Wire::Null));}
                 if method=="detach"{let mut state=state.borrow_mut();let ids=state.desktop.buffers().filter(|buffer|buffer.content.provider==Some(caller.identity())).map(|buffer|buffer.id).collect::<Vec<_>>();for id in ids{state.desktop.buffer_mut(id).unwrap().content.offline=true;}touch(&changes);return Ok(Effect::read(Wire::Null));}
                 let Wire::String(key)=args.remove(0)else{unreachable!()};let Wire::String(title)=args.remove(0)else{unreachable!()};if key.is_empty()||key.len()>128||title.len()>256{return Err(foreign("无效Buffer键或标题"));}
                 let previous=registry.borrow().get(&key).map(|binding|binding.owner.clone());if let Some(previous)=previous&&previous.identity()!=caller.identity()&&previous.pin_live().await.is_ok(){return Err(foreign("Buffer仍有活跃内容提供者"));}
-                let owner=caller.core_owner();let existing=registry.borrow().get(&key).map(|binding|binding.buffer).or_else(||state.borrow().desktop.buffers().find(|buffer|super::content::buffer_key(buffer.content.kind,buffer.content.agent)==key).map(|buffer|buffer.id));let buffer=existing.unwrap_or_else(||state.borrow_mut().desktop.create_buffer(title.clone(),AppBuffer::extension()));
+                let owner=caller.core_owner();let existing=registry.borrow().get(&key).map(|binding|binding.buffer);if existing.is_none()&&state.borrow().desktop.buffers().any(|buffer|super::content::buffer_key(buffer.content.kind,buffer.content.agent)==key){return Err(foreign("内置Buffer由内容提供者更新，扩展不能接管用户草稿或历史"));}let buffer=existing.unwrap_or_else(||state.borrow_mut().desktop.create_buffer(title.clone(),AppBuffer::extension()));
                 if let Some(buffer)=state.borrow_mut().desktop.buffer_mut(buffer){buffer.title=title;buffer.content.provider=Some(caller.identity());buffer.content.offline=false;buffer.content.error=None;}
                 let temporary=Rc::new(RefCell::new(vec![]));registry.borrow_mut().insert(key.clone(),Binding{buffer,owner:owner.clone(),temporary:temporary.clone()});
                 let state_cleanup=state.clone();let registry_cleanup=registry.clone();let cleanup_key=key.clone();let identity=owner.identity();
@@ -267,7 +248,7 @@ impl DesktopSession {
             .scope_in(
                 &root.context(),
                 "tui.terminal",
-                vec![INPUT.into(), DESKTOP.into()],
+                vec![INPUT.into(), super::control::INTERFACE.into()],
             )
             .await
             .map_err(bridge)?;
@@ -299,7 +280,11 @@ impl DesktopSession {
         self.changed.clone()
     }
     pub async fn inspect(&self) -> Result<super::DesktopSnapshot> {
-        let desktop = self.scope.require(DESKTOP).await.map_err(bridge)?;
+        let desktop = self
+            .scope
+            .require(super::control::INTERFACE)
+            .await
+            .map_err(bridge)?;
         let Wire::String(output) = self
             .scope
             .call(&desktop, "snapshot", vec![])

@@ -129,6 +129,19 @@ impl Application {
     ) -> Result<FiberId> {
         self.mount_under(self.root()?, component, view).await
     }
+    pub async fn mount_in(
+        &self,
+        parent: &GuestContext,
+        component: composition_core::Component,
+    ) -> Result<FiberId> {
+        if !parent.belongs_to(&self.runtime()) {
+            return Err(Error::InvalidDefinition(
+                "组件父作用域属于其他Runtime".into(),
+            ));
+        }
+        self.mount_under(parent.clone(), component, parent.view())
+            .await
+    }
     async fn mount_under(
         &self,
         parent: GuestContext,

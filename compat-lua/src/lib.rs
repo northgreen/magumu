@@ -89,10 +89,26 @@ fn load(
                 executor: executor.clone(),
             };
             let guest_owner = guest.owner.clone();
-            let (inverse, continuation): (Option<Function>, Option<Function>) =
+            let (first, continuation): (mlua::Value, Option<Function>) =
                 value::in_call(guest.clone(), activate.call_async(guest))
                     .await
                     .map_err(script)?;
+            let inverse = match first {
+                mlua::Value::UserData(_) => {
+                    if continuation.is_some() {
+                        return Err(Error::Script("对象返回不能同时指定continuation".into()));
+                    }
+                    let output =
+                        value::from_lua(&lua, &executor, &guest_owner, first, 0).map_err(script)?;
+                    if !matches!(output, Value::Object(_)) {
+                        return Err(Error::Script("激活返回的userdata必须是自描述Object".into()));
+                    }
+                    return Ok(Effect::read(output));
+                }
+                mlua::Value::Nil => None,
+                mlua::Value::Function(function) => Some(function),
+                _ => return Err(Error::Script("激活需返回逆操作函数或自描述Object".into())),
+            };
             let output = match continuation {
                 Some(function) => Value::Variant {
                     type_name: "composition.activation".into(),

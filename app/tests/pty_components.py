@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""固定app已启动后才编译未知原生模块，验证实际模型/面板/命令加载与替换"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import signal
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+import fcntl
+import pyte
+
+ROOT = Path(__file__).resolve().parents[2]
+BINARY = ROOT / "target/debug/next-agents"
+
+
+def digest():
+    return hashlib.sha256(BINARY.read_bytes()).hexdigest()
+
+
+def main():
+    before = digest()
+    with tempfile.TemporaryDirectory(prefix="next-component-app-") as temporary:
+        directory = Path(temporary)
+        journal = directory / "journal.jsonl"
+        master, slave = pty.openpty()
+        original = termios.tcgetattr(slave)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
+        screen = pyte.Screen(120, 35)
+        stream = pyte.ByteStream(screen)
+        output = bytearray()
+
+        def child():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        process = subprocess.Popen(
+            [
+                str(BINARY),
+                "--workspace",
+                temporary,
+                "--journal",
+                str(journal),
+                "--no-log",
+            ],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            preexec_fn=child,
+            env={**os.environ, "TERM": "xterm-256color"},
+        )
+
+        def pump(timeout=0.04):
+            if select.select([master], [], [], timeout)[0]:
+                try:
+                    data = os.read(master, 65536)
+                    output.extend(data)
+                    stream.feed(data)
+                except OSError:
+                    pass
+
+        def visible():
+            # pyte.display假定宽字stub永远跟在宽字后；增量覆盖边界时孤立stub仍是空cell
+            # 直接投影同一VT buffer，保留所有实际字符并避免char[0]越界
+            return "\n".join("".join(screen.buffer[y][x].data for x in range(screen.columns)) for y in range(screen.lines))
+
+        def until(check, label, timeout=12):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                pump()
+                if check():
+                    return
+                if process.poll() is not None:
+                    raise AssertionError(
+                        (label, process.returncode, visible(), output[-2000:])
+                    )
+            raise AssertionError((label, visible(), output[-2000:]))
+
+        def send(text):
+            os.write(master, text.encode())
+
+        def snapshots():
+            if not journal.exists():
+                return {}
+            for line in reversed(journal.read_bytes().splitlines()):
+                try:
+                    return json.loads(line)
+                except json.JSONDecodeError:
+                    pass
+            return {}
+
+        def command(text, marker):
+            send(text + "\r")
+            until(lambda: marker in visible(), text)
+
+        fixture = (ROOT / "app/tests/fixtures/component_module.rs").read_text()
+        suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
+
+        def build(kind, version):
+            package = directory / ("module_" + kind)
+            package.mkdir(exist_ok=True)
+            (package / "Cargo.toml").write_text(
+                f"""[package]\nname="app_late_{kind}"\nversion="0.1.0"\nedition="2024"\n[lib]\ncrate-type=["cdylib"]\npath="lib.rs"\n[dependencies]\ncomposition_compat={{path={json.dumps(str(ROOT / "compat"))}}}\ncomposition_native={{path={json.dumps(str(ROOT / "compat-native"))}}}\n[profile.dev]\ndebug=0\nincremental=false\n"""
+            )
+            source = (
+                fixture.replace(
+                    'std::env::var("FIXTURE_KIND").unwrap_or_default()=="model"',
+                    "true" if kind == "model" else "false",
+                )
+                .replace("NATIVE_MODEL_VERSION", "NativeModel" + version)
+                .replace("NATIVE_PANEL_VERSION", "NativePanel" + version)
+                .replace("NATIVE_COMMAND_VERSION", "NativeCommand" + version)
+            )
+            (package / "lib.rs").write_text(source)
+            build = subprocess.Popen(
+                [
+                    "cargo",
+                    "build",
+                    "--offline",
+                    "--manifest-path",
+                    str(package / "Cargo.toml"),
+                    "--target-dir",
+                    str(ROOT / "target"),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            while build.poll() is None:
+                pump()
+            stdout, stderr = build.communicate()
+            assert build.returncode == 0, (stdout, stderr)
+            assert digest() == before, "module compilation changed fixed app"
+            return ROOT / "target/debug" / ("libapp_late_" + kind + suffix)
+
+        try:
+            until(
+                lambda: "NEXT / AGENTS" in visible(), "app started before module build"
+            )
+            model = build("model", "One")
+            model_manifest = directory / "model.json"
+            model_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "late-model",
+                        "backend": "native",
+                        "path": str(model),
+                        "target": {"kind": "model", "alias": "demo"},
+                    }
+                )
+            )
+            command("/component-load " + str(model_manifest), "组件 late-model 已加载")
+            send("verify native model\r")
+            until(
+                lambda: any(
+                    run.get("text") == "NativeModelOne"
+                    for run in snapshots().get("runs", {}).values()
+                ),
+                "native model used by actual agent",
+            )
+            until(lambda: "NativeModelOne" in visible(), "native reply visible")
+            assert len(snapshots()["runs"]) == 1
+            panel = build("panel", "One")
+            panel_manifest = directory / "panel.json"
+            panel_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "late-panel",
+                        "backend": "native",
+                        "path": str(panel),
+                        "target": {
+                            "kind": "service",
+                            "interface": "late.panel/v1",
+                            "ui": True,
+                        },
+                        "requires": ["ui.desktop/v1", "ui.commands/v1"],
+                        "entry": "activate",
+                    }
+                )
+            )
+            command("/component-load " + str(panel_manifest), "NativePanelOne")
+            command("/native-probe ", "NativeCommandOne")
+            # 原生模块在同一路径重新构建，旧映像租约不能被覆盖或被dlopen复用
+            build("model", "Two")
+            command("/component-reload late-model", "组件 late-model 已加载")
+            send("verify native replacement\r")
+            until(
+                lambda: any(
+                    run.get("text") == "NativeModelTwo"
+                    for run in snapshots().get("runs", {}).values()
+                ),
+                "recompiled model used without app restart",
+            )
+            until(lambda: "NativeModelTwo" in visible(), "new native reply visible")
+            build("panel", "Two")
+            command("/component-reload late-panel", "NativePanelTwo")
+            command("/native-probe ", "NativeCommandTwo")
+            command("/component-unload late-panel", "组件 late-panel 已退役")
+            assert "NativeCommandTwo" in visible(), (
+                "unload removed retained panel content"
+            )
+            send("/native-probe\r")
+            until(
+                lambda: 'InvalidArguments("命令不存在' in visible(), "unloaded callback rejected"
+            )
+            assert len(snapshots()["runs"]) == 2, (
+                "panel/command operations created extra runs"
+            )
+            assert digest() == before
+            send("\x04")
+            deadline = time.monotonic() + 12
+            while process.poll() is None and time.monotonic() < deadline:
+                pump()
+            assert process.poll() == 0, (process.poll(), visible())
+            assert termios.tcgetattr(slave) == original, "terminal flags not restored"
+            assert b"\x1b[?1049l" in output
+            print(
+                "PTY PASS: fixed running app -> compile unknown native model/panel -> actual reply and command -> same-path rebuild/reload -> new reply/content -> safe unload -> clean terminal; host hash unchanged"
+            )
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            os.close(master)
+            os.close(slave)
+
+
+if __name__ == "__main__":
+    main()

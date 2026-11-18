@@ -1,5 +1,7 @@
 # TUI能力组件
 
+公开ui.desktop只授予扩展Buffer创建/操作，不提供全局snapshot或宿主清理通知。全局快照、输入、候选撤销和命令执行归受限desktop_control/command_control，不能在公共契约中重新导出
+
 生产TUI与agent共享composition_host::Application；这些服务必须在LocalSet内调用，不创建第二个Runtime
 
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作

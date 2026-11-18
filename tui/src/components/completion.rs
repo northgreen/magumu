@@ -52,10 +52,10 @@ pub(super) async fn install(application: &Application, root: &GuestContext) -> R
         .provide_in(
             root,
             contract(),
-            vec![super::desktop::DESKTOP.into()],
+            vec![super::control::INTERFACE.into()],
             move |owner, executor| {
                 Box::pin(async move {
-                    let desktop = owner.require_object(super::desktop::DESKTOP).await?;
+                    let desktop = owner.require_object(super::control::INTERFACE).await?;
                     let cleanup = executor.endpoint(move |_, _| {
                         let desktop = desktop.clone();
                         Box::pin(async move {

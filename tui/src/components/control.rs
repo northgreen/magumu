@@ -19,6 +19,27 @@ pub(super) fn contract() -> Contract {
         types: BTreeMap::new(),
         methods: BTreeMap::from([
             (
+                "snapshot".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            ),
+            (
+                "completion_offline".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+            (
+                "commands_changed".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::Null,
+                },
+            ),
+            (
                 "dispatch".into(),
                 Method {
                     arguments: vec![Shape::String],
@@ -102,132 +123,179 @@ impl Control {
         executor: &LocalExecutor,
     ) -> composition_compat::Result<Object> {
         let control = Rc::new(self);
-        Object::export(executor, owner, contract(), move |_, method, mut args| {
-            let control = control.clone();
-            Box::pin(async move {
-                if method == "initialize" {
-                    let mut state = control.state.borrow_mut();
-                    if state.defaults.is_empty() {
-                        state.initialize_workspace();
-                        super::desktop::touch(&control.changes);
-                    }
-                    return Ok(Effect::read(Wire::Null));
-                }
-                if method == "select" {
-                    let Wire::Unsigned(index) = args.remove(0) else {
-                        unreachable!()
-                    };
-                    let view = match index {
-                        0 => View::Agents,
-                        1 => View::Tasks,
-                        2 => View::Inbox,
-                        3 => View::Components,
-                        _ => return Err(foreign("默认视图索引必须为0..3")),
-                    };
-                    control
-                        .state
-                        .borrow_mut()
-                        .select_view(view)
-                        .map_err(foreign)?;
-                    super::desktop::touch(&control.changes);
-                    return Ok(Effect::read(Wire::Null));
-                }
-                let Wire::String(input) = args.remove(0) else {
-                    unreachable!()
-                };
-                let output = if method == "command" {
-                    let request: CommandInput = serde_json::from_str(&input).map_err(foreign)?;
-                    let mut state = control.state.borrow_mut();
-                    if state.desktop.focused().map(|id| id.0) != request.window
-                        || state
-                            .desktop
-                            .focused()
-                            .and_then(|id| state.desktop.window(id))
-                            .map(|window| window.buffer.0)
-                            != request.buffer
-                        || state.agent().map(|agent| agent.id) != request.agent
-                    {
-                        Err(Error::InvalidTransition(
-                            "命令目标窗口已变化，内容保留在输入历史".into(),
-                        ))
-                    } else {
-                        let command = state.command(request.text);
-                        command.map(|command| reply(&state, command))
-                    }
-                } else {
-                    let input: InputAction = serde_json::from_str(&input).map_err(foreign)?;
-                    if matches!(input,InputAction::Key(key)if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)&&key.code==crossterm::event::KeyCode::Char('d'))
-                    {
-                        control.state.borrow_mut().quitting = true;
-                        super::desktop::touch(&control.changes);
+        Object::export(
+            executor,
+            owner,
+            contract(),
+            move |caller, method, mut args| {
+                let control = control.clone();
+                Box::pin(async move {
+                    if method == "snapshot" {
                         return Ok(Effect::read(Wire::String(
-                            serde_json::to_string(&Ok::<_, Error>(reply(
+                            serde_json::to_string(&super::snapshot::capture(
                                 &control.state.borrow(),
-                                None,
-                            )))
+                            ))
                             .map_err(foreign)?,
                         )));
                     }
-                    let notify = !matches!(input, InputAction::Prepare { .. } | InputAction::State);
-                    let catalogue = if control
-                        .application
-                        .provider(super::command_registry::INTERFACE)
-                        .await?
-                        .is_some()
-                    {
-                        super::command_registry::snapshot(&control.application, &control.root).await
-                    } else {
-                        Err(Error::Unknown("命令目录离线".into()))
-                    };
-                    match catalogue {
-                        Ok(catalogue) => control.state.borrow_mut().set_commands(catalogue),
-                        Err(error) => {
-                            let mut state = control.state.borrow_mut();
-                            state.set_commands(vec![]);
-                            state.message = error.to_string();
-                            state.sync_candidates();
+                    if method == "completion_offline" {
+                        let mut state = control.state.borrow_mut();
+                        if state.completion_owner == Some(caller.identity()) {
+                            state.completion_owner = None;
+                            super::completion::empty(&mut state, Some("候选提供者离线"));
+                            super::desktop::touch(&control.changes);
                         }
+                        return Ok(Effect::read(Wire::Null));
                     }
-                    if matches!(
-                        input,
-                        InputAction::Key(_) | InputAction::Prepare { .. } | InputAction::Mouse(_)
-                    ) {
-                        super::completion::refresh(
-                            &control.application,
-                            &control.root,
-                            &control.state,
-                        )
-                        .await
-                        .map_err(foreign)?;
-                    }
-                    let output = match input {
-                        InputAction::Prepare { width, height } => super::content::prepare(
-                            &control.application,
-                            &control.root,
-                            &control.state,
-                            &control.changes,
-                            width,
-                            height,
-                        )
-                        .await
-                        .map(|_| reply(&control.state.borrow(), None)),
-                        InputAction::Key(key) => control.key(key).await,
-                        input => super::desktop::dispatch(
-                            &mut control.state.borrow_mut(),
-                            &Bindings::default(),
-                            input,
-                        ),
-                    };
-                    if notify {
+                    if method == "commands_changed" {
+                        let Wire::String(input) = args.remove(0) else {
+                            unreachable!()
+                        };
+                        let (name, generation): (String, u64) =
+                            serde_json::from_str(&input).map_err(foreign)?;
+                        let mut state = control.state.borrow_mut();
+                        let commands = state
+                            .commands
+                            .iter()
+                            .filter(|command| {
+                                command.name != name || command.generation != generation
+                            })
+                            .cloned()
+                            .collect();
+                        state.set_commands(commands);
+                        state.sync_candidates();
                         super::desktop::touch(&control.changes);
+                        return Ok(Effect::read(Wire::Null));
                     }
-                    output
-                };
-                Ok(Effect::read(Wire::String(
-                    serde_json::to_string(&output).map_err(foreign)?,
-                )))
-            })
-        })
+                    if method == "initialize" {
+                        let mut state = control.state.borrow_mut();
+                        if state.defaults.is_empty() {
+                            state.initialize_workspace();
+                            super::desktop::touch(&control.changes);
+                        }
+                        return Ok(Effect::read(Wire::Null));
+                    }
+                    if method == "select" {
+                        let Wire::Unsigned(index) = args.remove(0) else {
+                            unreachable!()
+                        };
+                        let view = match index {
+                            0 => View::Agents,
+                            1 => View::Tasks,
+                            2 => View::Inbox,
+                            3 => View::Components,
+                            _ => return Err(foreign("默认视图索引必须为0..3")),
+                        };
+                        control
+                            .state
+                            .borrow_mut()
+                            .select_view(view)
+                            .map_err(foreign)?;
+                        super::desktop::touch(&control.changes);
+                        return Ok(Effect::read(Wire::Null));
+                    }
+                    let Wire::String(input) = args.remove(0) else {
+                        unreachable!()
+                    };
+                    let output = if method == "command" {
+                        let request: CommandInput =
+                            serde_json::from_str(&input).map_err(foreign)?;
+                        let mut state = control.state.borrow_mut();
+                        if state.desktop.focused().map(|id| id.0) != request.window
+                            || state
+                                .desktop
+                                .focused()
+                                .and_then(|id| state.desktop.window(id))
+                                .map(|window| window.buffer.0)
+                                != request.buffer
+                            || state.agent().map(|agent| agent.id) != request.agent
+                        {
+                            Err(Error::InvalidTransition(
+                                "命令目标窗口已变化，内容保留在输入历史".into(),
+                            ))
+                        } else {
+                            let command = state.command(request.text);
+                            command.map(|command| reply(&state, command))
+                        }
+                    } else {
+                        let input: InputAction = serde_json::from_str(&input).map_err(foreign)?;
+                        if matches!(input,InputAction::Key(key)if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)&&key.code==crossterm::event::KeyCode::Char('d'))
+                        {
+                            control.state.borrow_mut().quitting = true;
+                            super::desktop::touch(&control.changes);
+                            return Ok(Effect::read(Wire::String(
+                                serde_json::to_string(&Ok::<_, Error>(reply(
+                                    &control.state.borrow(),
+                                    None,
+                                )))
+                                .map_err(foreign)?,
+                            )));
+                        }
+                        let notify =
+                            !matches!(input, InputAction::Prepare { .. } | InputAction::State);
+                        let catalogue = if control
+                            .application
+                            .provider(super::command_registry::INTERFACE)
+                            .await?
+                            .is_some()
+                        {
+                            super::command_registry::snapshot(&control.application, &control.root)
+                                .await
+                        } else {
+                            Err(Error::Unknown("命令目录离线".into()))
+                        };
+                        match catalogue {
+                            Ok(catalogue) => control.state.borrow_mut().set_commands(catalogue),
+                            Err(error) => {
+                                let mut state = control.state.borrow_mut();
+                                state.set_commands(vec![]);
+                                state.message = error.to_string();
+                                state.sync_candidates();
+                            }
+                        }
+                        if matches!(
+                            input,
+                            InputAction::Key(_)
+                                | InputAction::Prepare { .. }
+                                | InputAction::Mouse(_)
+                        ) {
+                            super::completion::refresh(
+                                &control.application,
+                                &control.root,
+                                &control.state,
+                            )
+                            .await
+                            .map_err(foreign)?;
+                        }
+                        let output = match input {
+                            InputAction::Prepare { width, height } => super::content::prepare(
+                                &control.application,
+                                &control.root,
+                                &control.state,
+                                &control.changes,
+                                width,
+                                height,
+                            )
+                            .await
+                            .map(|_| reply(&control.state.borrow(), None)),
+                            InputAction::Key(key) => control.key(key).await,
+                            input => super::desktop::dispatch(
+                                &mut control.state.borrow_mut(),
+                                &Bindings::default(),
+                                input,
+                            ),
+                        };
+                        if notify {
+                            super::desktop::touch(&control.changes);
+                        }
+                        output
+                    };
+                    Ok(Effect::read(Wire::String(
+                        serde_json::to_string(&output).map_err(foreign)?,
+                    )))
+                })
+            },
+        )
     }
 }
 pub(super) async fn execute_text(

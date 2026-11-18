@@ -157,6 +157,9 @@ def run(panic=False):
                 for _ in range(5):
                     pump()
             assert process.poll() is None
+            # 保持第二轮真实流足够长，避免受管调用变快后在PTY轮询前已完成
+            for index in range(24):
+                (Path(directory) / f"cancel-evidence-{index}.txt").write_text("local cancellation fixture")
             send("\x1b1")  # Alt+1：agent
             send("cancel this run\r")
             until(

@@ -1,0 +1,56 @@
+# 动态组件
+
+agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任务与窗口保留各自单写者，组件重激活不重放业务操作
+
+## 加载
+
+TUI输入：
+
+```text
+/component-load app/components/model.json
+/component-load app/components/panel.json
+/component-reload example-panel
+/component-unload example-panel
+/components 
+```
+
+`model.json`替换demo别名的实际模型，产生固定中文回复；`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
+
+也可以把清单对象放进版本1配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件
+
+```json
+{
+  "name": "demo-model",
+  "backend": "lua",
+  "path": "model.lua",
+  "target": {"kind": "model", "alias": "demo"},
+  "requires": []
+}
+```
+
+## 清单
+
+- `name`：稳定模块名，同名加载表示替换
+- `backend`：`lua`或`native`
+- `path`：脚本或原生动态库路径
+- `target.kind`：`model`（`alias`）、`context`、`tool`（完整`ToolSpec`，generation必须为0）或`service`（`interface`、可选`contract`、`ui`）
+- `requires`：显式授予的接口身份，包含主版本
+- `entry`：仅原生通用服务使用，接收按requires顺序排列的对象能力，返回Null
+
+未知字段、重复接口、循环依赖、无效版本及宿主控制能力授予属于配置错误。已有模型/上下文/工具协议由宿主提供；新服务可从模块自行发现契约，不必在清单重复字段和方法绑定。Lua激活函数返回`ctx:object(...)`即可由宿主发布
+
+原生模块导出稳定C ABI，契约必须匹配目标。原生UI模块通过entry注册面板与命令。代码映像复制为不超过64MiB的不可变临时文件，随最后代码租约释放，可在原路径重新编译；模块须为自包含库，不能依赖相对原目录的动态库搜索
+
+## 生命周期与权限
+
+UI模块只在Desktop装配后加载，headless跳过UI项。替换保留草稿和已有窗口；卸载撤销注册并保留最后内容、标记离线。卸载不会自动恢复内置实现；需要重新加载所需服务
+
+新模型别名在启动配置中声明，运行中的模型替换使用既有别名。通用服务、未知面板和命令支持直接运行时加载
+
+requires复用原服务槽，不复制状态。跨语言回调保留消费者资源记账身份，但不会借用调用方的私有目录。公开命令目录可注册/列举，不能执行宿主命令；公共Desktop不能接管内置草稿或历史。模块管理仅供显式用户操作，不提供给模型工具
+
+所有扩展均为可信代码，目录隔离不是恶意脚本或原生代码的操作系统沙箱。清理失败保留Faulted和代码租约，不强制卸载
+
+## 验证
+
+`python3 app/tests/pty_components.py`固定并启动app后才编译原生模型/面板，再同路径编译并加载第二版，检查真实回复、动态命令、卸载、终端恢复及宿主SHA256不变。测试只用本地工具链，不调用付费服务

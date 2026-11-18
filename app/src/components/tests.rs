@@ -1,0 +1,135 @@
+use super::*;
+async fn setup() -> (Application, Client, Rc<Manager>) {
+    let application = Application::new();
+    let tools = Tools::in_application(application.clone());
+    let client = start_in_application(
+        application.clone(),
+        Config::demo(),
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+        tools.clone(),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    client.snapshot().await.unwrap();
+    let manager = Manager::install(application.clone(), tools).await.unwrap();
+    (application, client, manager)
+}
+#[tokio::test]
+async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_command() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (application, client, manager) = setup().await;
+            let directory = tempfile::tempdir().unwrap();
+            client
+                .command(Command::CreateAgent {
+                    name: "components".into(),
+                    role: "reviewer".into(),
+                    model: "demo".into(),
+                    workspace: directory.path().into(),
+                })
+                .await
+                .unwrap();
+            let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("components");
+            manager.load_file(&base.join("model.json")).await.unwrap();
+            let task = client
+                .command(Command::CreateTask {
+                    title: "module".into(),
+                    acceptance: "actual request".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await
+                .unwrap();
+            let agent = *client
+                .snapshot()
+                .await
+                .unwrap()
+                .agents
+                .keys()
+                .next()
+                .unwrap();
+            client
+                .command(Command::Assign {
+                    task,
+                    agent,
+                    revision: 0,
+                })
+                .await
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                loop {
+                    let snapshot = client.snapshot().await.unwrap();
+                    assert!(
+                        !matches!(
+                            snapshot.tasks[&task].state,
+                            TaskState::Failed | TaskState::Interrupted
+                        ),
+                        "任务失败：{:?}",
+                        snapshot.tasks[&task]
+                    );
+                    if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+                        assert!(
+                            snapshot
+                                .runs
+                                .values()
+                                .any(|run| run.text == "Lua组件模型已完成请求")
+                        );
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let desktop =
+                next_tui::components::DesktopSession::mount(&client, next_tui::Bindings::default())
+                    .await
+                    .unwrap();
+            manager.set_ui(desktop.owner_context());
+            manager.load_file(&base.join("panel.json")).await.unwrap();
+            manager
+                .install_commands(&desktop.owner_context())
+                .await
+                .unwrap();
+            desktop
+                .dispatch(next_tui::components::InputAction::State)
+                .await
+                .unwrap();
+            let snapshot = desktop.inspect().await.unwrap();
+            assert!(
+                snapshot
+                    .buffers
+                    .iter()
+                    .any(|buffer| buffer.text == "来自动态Lua组件的面板")
+            );
+            assert!(
+                snapshot
+                    .commands
+                    .iter()
+                    .any(|command| command.name == "/panel-hello")
+            );
+            manager.unload("example-panel").await.unwrap();
+            desktop
+                .dispatch(next_tui::components::InputAction::State)
+                .await
+                .unwrap();
+            let snapshot = desktop.inspect().await.unwrap();
+            assert!(
+                !snapshot
+                    .commands
+                    .iter()
+                    .any(|command| command.name == "/panel-hello")
+            );
+            assert!(
+                snapshot
+                    .buffers
+                    .iter()
+                    .any(|buffer| buffer.offline && buffer.text == "来自动态Lua组件的面板")
+            );
+            desktop.close().await.unwrap();
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}
