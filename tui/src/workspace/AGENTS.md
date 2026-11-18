@@ -14,3 +14,5 @@
 初始装配提供 Agents、Tasks、Inbox、Components 四个默认 Tab；新增 Tab 只引用当前 Buffer，并附加共享概览和状态窗口，不绑定某个 agent。布局当前为进程内界面状态，不写入业务 Journal，不暗示重启后恢复窗口排列
 
 布局命令不进入 agent Client；调度命令仍经业务协调器确认。窗口相关 tracing 事件只包含数值身份、形态和状态，不记录草稿、内容或命令参数
+
+段落换行计数按Buffer revision/宽度/页选择缓存；可见窗口的段落单元格按Buffer身份、版本、几何和独立视口缓存，全部在prepare更新，render只读。resize/滚动重建画面，不重新调用未变化内容的提供者；隐藏窗口的画面缓存释放，草稿/业务内容保持不变

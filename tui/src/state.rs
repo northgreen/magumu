@@ -17,6 +17,13 @@ pub struct Pane {
     pub(crate) completion: crate::commands::Completion,
 }
 pub struct Ui {
+    pub(crate) paragraphs: BTreeMap<crate::framework::WindowId, crate::render::ParagraphCache>,
+    pub(crate) commands_dirty: bool,
+    pub(crate) content_generation: u64,
+    pub(crate) projection_cache:
+        BTreeMap<crate::framework::BufferId, (u64, composition_core::BindingId, String)>,
+    pub(crate) wrap_cache:
+        std::cell::RefCell<BTreeMap<crate::framework::BufferId, (u64, u16, usize, usize)>>,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
     pub(crate) commands: Vec<crate::commands::SlashCommand>,
     pub snapshot: Snapshot,
@@ -52,6 +59,11 @@ impl Ui {
     }
     pub(crate) fn empty(snapshot: Snapshot) -> Self {
         Self {
+            paragraphs: BTreeMap::new(),
+            commands_dirty: true,
+            content_generation: 0,
+            projection_cache: BTreeMap::new(),
+            wrap_cache: Default::default(),
             completion_owner: None,
             commands: vec![],
             snapshot,
@@ -113,6 +125,7 @@ impl Ui {
             .nth(self.selected_interaction)
     }
     pub fn update(&mut self, snapshot: Snapshot) {
+        self.content_generation = self.content_generation.wrapping_add(1);
         let focused = self.agent().map(|a| a.id);
         for (id, run) in &snapshot.runs {
             if run.state == RunState::Failed

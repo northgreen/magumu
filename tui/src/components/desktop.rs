@@ -241,7 +241,13 @@ impl DesktopSession {
         super::workspace::install(&application, &root.context()).await?;
         super::editor::install(&application, &root.context()).await?;
         super::completion::install(&application, &root.context()).await?;
-        super::providers::install(&application, &root.context(), changes.clone()).await?;
+        super::providers::install(
+            &application,
+            &root.context(),
+            changes.clone(),
+            state.clone(),
+        )
+        .await?;
         super::input::install(&application, &root.context(), bindings).await?;
 
         let scope = application

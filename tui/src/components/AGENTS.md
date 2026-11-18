@@ -2,6 +2,10 @@
 
 公开ui.desktop只授予扩展Buffer创建/操作，不提供全局snapshot或宿主清理通知。全局快照、输入、候选撤销和命令执行归受限desktop_control/command_control，不能在公共契约中重新导出
 
+输入热路径不重新枚举命令：目录注册完成后及撤销时发commands_dirty/commands_changed，提供者监视补齐换代失效。通知失败必须保留注册undo。内容投影按业务快照generation、Buffer/query和提供者epoch缓存；重绘/resize/普通文字不使未变历史失效。新Snapshot即使sequence相同也增加generation
+
+主事件循环用JoinSet监管单个异步Prepare，仍可收键和绘制已准备内容；退出前取消并回收准备任务。迟到内容继续校验输入revision/Buffer revision/epoch。每次外部编辑/投影的Scope仍显式清理，不能为了复用作用域而把插件回执长期累积
+
 生产TUI与agent共享composition_host::Application；这些服务必须在LocalSet内调用，不创建第二个Runtime
 
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作

@@ -282,6 +282,7 @@ impl Registry {
                 .ok_or_else(|| foreign("命令generation耗尽"))?,
         );
         spec.generation = generation;
+        let desktop = self.desktop.borrow().clone();
         let name = spec.name.clone();
         let identity = caller.identity();
         self.entries.borrow_mut().insert(
@@ -293,8 +294,17 @@ impl Registry {
                 trusted,
             },
         );
+        // 先发布再失效缓存；即使通知失败也必须返回注册回执供调用方清理
+        let notification = if let Some(desktop) = desktop {
+            desktop
+                .invoke(&caller, "commands_dirty", vec![])
+                .await
+                .map(|_| Wire::Null)
+        } else {
+            Ok(Wire::Null)
+        };
         super::desktop::touch(&self.changes);
-        Ok(Effect::new(
+        let mut effect = Effect::new(
             Wire::Null,
             Box::new(move |context| {
                 Box::pin(async move {
@@ -321,7 +331,9 @@ impl Registry {
                     Ok(())
                 })
             }),
-        ))
+        );
+        effect.value = notification;
+        Ok(effect)
     }
     async fn execute(&self, caller: GuestContext, request: Invocation) -> Result<Execution> {
         let name = request.text.split_whitespace().next().unwrap_or("");

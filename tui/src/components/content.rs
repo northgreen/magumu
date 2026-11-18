@@ -324,7 +324,28 @@ pub(super) async fn prepare(
             offline(state, changes, buffer, "内容提供者不可用");
             continue;
         };
-        let _ = provider;
+        let cacheable = matches!(
+            kind,
+            BufferKind::Conversation
+                | BufferKind::Tools
+                | BufferKind::Diff
+                | BufferKind::Summary
+                | BufferKind::Prompt
+                | BufferKind::Agents
+                | BufferKind::Tasks
+                | BufferKind::Inbox
+        );
+        let generation = state.borrow().content_generation;
+        if cacheable
+            && state
+                .borrow()
+                .projection_cache
+                .get(&buffer)
+                .is_some_and(|stamp| stamp == &(generation, provider, query.clone()))
+        {
+            continue;
+        }
+        let cache_query = query.clone();
         let request = ContentRequest {
             buffer: buffer.0,
             agent,
@@ -372,6 +393,11 @@ pub(super) async fn prepare(
                 target.content.offline = false;
                 target.content.error = None;
                 target.revision = target.revision.saturating_add(1);
+                if cacheable {
+                    state
+                        .projection_cache
+                        .insert(buffer, (generation, owner.identity(), cache_query));
+                }
             }
             Err(error) => offline(state, changes, buffer, &error.to_string()),
         }

@@ -13,6 +13,80 @@ const MUTED: Color = Color::Rgb(132, 149, 145);
 const ACCENT: Color = Color::Rgb(118, 215, 180);
 const BG: Color = Color::Rgb(17, 25, 28);
 
+/// 按内容版本和视口准备的终端单元格；输入重绘不重新遍历整段历史
+pub(crate) struct ParagraphCache {
+    key: (crate::framework::BufferId, u64, Rect, u16, u16, usize),
+    cells: ratatui::buffer::Buffer,
+}
+fn prepare_paragraphs(ui: &mut Ui, area: Rect) {
+    use ratatui::widgets::Widget;
+    let placements = ui.desktop.arrange(area);
+    let visible = placements
+        .iter()
+        .map(|placement| placement.window)
+        .collect::<std::collections::BTreeSet<_>>();
+    ui.paragraphs.retain(|id, _| visible.contains(id));
+    for placement in placements {
+        let Some(window) = ui.desktop.window(placement.window) else {
+            continue;
+        };
+        let Some(buffer) = ui.desktop.buffer(window.buffer) else {
+            continue;
+        };
+        let content = &buffer.content;
+        if content.pane.is_some()
+            || matches!(
+                content.kind,
+                BufferKind::Header
+                    | BufferKind::Status
+                    | BufferKind::Candidates
+                    | BufferKind::Agents
+                    | BufferKind::Tasks
+                    | BufferKind::Palette
+            )
+            || content.kind == BufferKind::Extension && !content.items.is_empty()
+        {
+            continue;
+        }
+        let inner = if window.border {
+            Block::default().borders(Borders::ALL).inner(placement.area)
+        } else {
+            placement.area
+        };
+        let view = &window.viewport;
+        let key = (
+            window.buffer,
+            buffer.revision,
+            inner,
+            view.scroll,
+            view.horizontal,
+            view.selection,
+        );
+        if ui
+            .paragraphs
+            .get(&placement.window)
+            .is_some_and(|cache| cache.key == key)
+        {
+            continue;
+        }
+        let lines = if matches!(content.kind, BufferKind::Inbox | BufferKind::Extension)
+            && !content.pages.is_empty()
+        {
+            content.pages[view.selection.min(content.pages.len() - 1)].clone()
+        } else {
+            content.lines.clone()
+        };
+        let mut cells = ratatui::buffer::Buffer::empty(inner);
+        cells.set_style(inner, Style::default().bg(BG).fg(INK));
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .scroll((view.scroll, view.horizontal))
+            .render(inner, &mut cells);
+        ui.paragraphs
+            .insert(placement.window, ParagraphCache { key, cells });
+    }
+}
+
 pub fn prepare(ui: &mut Ui, area: Rect) {
     begin_prepare(ui, area);
     refresh_buffers(ui);
@@ -31,6 +105,7 @@ pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
         }
     }
     let _ = ui.desktop.take_invalidated();
+    prepare_paragraphs(ui, area);
 }
 fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Viewport {
     let window = ui.desktop.window(id).unwrap();
@@ -67,9 +142,24 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
     } else {
         buffer.lines.clone()
     };
-    let count = Paragraph::new(lines)
-        .wrap(Wrap { trim: false })
-        .line_count(area.width.saturating_sub(border).max(1));
+    let width = area.width.saturating_sub(border).max(1);
+    let revision = ui.desktop.buffer(window.buffer).unwrap().revision;
+    let cached = ui.wrap_cache.borrow().get(&window.buffer).copied();
+    let count = if let Some((cached_revision, cached_width, selection, count)) = cached
+        && cached_revision == revision
+        && cached_width == width
+        && selection == view.selection
+    {
+        count
+    } else {
+        let count = Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .line_count(width);
+        ui.wrap_cache
+            .borrow_mut()
+            .insert(window.buffer, (revision, width, view.selection, count));
+        count
+    };
     let max = count
         .saturating_sub(area.height.saturating_sub(border) as usize)
         .min(u16::MAX as usize) as u16;
@@ -288,6 +378,26 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         );
         return;
     }
+    let view = &window.viewport;
+    if let Some(cache) = ui.paragraphs.get(&id)
+        && cache.key
+            == (
+                window.buffer,
+                buffer.revision,
+                block.inner(area),
+                view.scroll,
+                view.horizontal,
+                view.selection,
+            )
+    {
+        frame.render_widget(block, area);
+        for y in cache.cells.area.y..cache.cells.area.bottom() {
+            for x in cache.cells.area.x..cache.cells.area.right() {
+                frame.buffer_mut()[(x, y)] = cache.cells[(x, y)].clone();
+            }
+        }
+        return;
+    }
     let lines = if matches!(kind, BufferKind::Inbox | BufferKind::Extension)
         && !buffer.content.pages.is_empty()
     {
@@ -300,12 +410,6 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         buffer.content.lines.clone()
     };
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let count = paragraph.line_count(area.width.saturating_sub(border).max(1));
-    let max = count
-        .saturating_sub(area.height.saturating_sub(border) as usize)
-        .min(u16::MAX as usize) as u16;
-    let view = &window.viewport;
-    let _ = max;
     frame.render_widget(
         paragraph
             .scroll((view.scroll, view.horizontal))

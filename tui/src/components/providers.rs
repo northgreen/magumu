@@ -26,6 +26,7 @@ pub(super) async fn install(
     application: &Application,
     root: &GuestContext,
     changes: tokio::sync::watch::Sender<u64>,
+    state: std::rc::Rc<std::cell::RefCell<crate::Ui>>,
 ) -> Result<()> {
     let runtime = application.runtime();
     let interfaces = application.interfaces();
@@ -35,6 +36,7 @@ pub(super) async fn install(
             contract(),
             vec![super::desktop::DESKTOP.into()],
             move |owner, executor| {
+                let state = state.clone();
                 let (runtime, interfaces, changes) =
                     (runtime.clone(), interfaces.clone(), changes.clone());
                 Box::pin(async move {
@@ -70,6 +72,7 @@ pub(super) async fn install(
                                 })
                                 .collect::<Vec<_>>();
                             if current != previous {
+                                state.borrow_mut().commands_dirty = true;
                                 previous = current;
                                 // 提供者变更只请求重绘；内容提交另有epoch校验，不能污染用户输入revision
                                 changes.send_modify(|_| {});

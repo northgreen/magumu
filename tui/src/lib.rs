@@ -76,6 +76,10 @@ where
     let mut input = EventStream::new();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
     let mut dirty = true;
+    let mut needs_prepare = true;
+    let mut has_prepared = false;
+    // 内容扩展在独立可回收任务中计算，收键和已准备画面的绘制不等待它
+    let mut preparing = tokio::task::JoinSet::new();
     let mut refresh = false;
     let mut frames = 0_u8;
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
@@ -83,7 +87,8 @@ where
     let mut quitting = false;
     while !quitting {
         tokio::select! {
-            _=changes.changed()=>{dirty=true;},
+            _=changes.changed()=>{dirty=true;needs_prepare=true;},
+            Some(result)=preparing.join_next(),if !preparing.is_empty()=>{result.map_err(|error|Error::Protocol(format!("内容准备任务失败：{error}")))??;dirty=true;has_prepared=true;},
             event=input.next()=>match event{
                 Some(Ok(Event::Key(key))) if key.kind==KeyEventKind::Press=>{
                     match ui.dispatch(components::InputAction::Key(key)).await{Ok(response)=>{quitting=response.quitting;if let Some(command)=response.command{
@@ -93,11 +98,11 @@ where
                         pending.retain(|task:&tokio::task::JoinHandle<()>|!task.is_finished());
                         pending.push(tokio::task::spawn_local(async move{let result=submit(&client,command,agent).await;let _=completed.send(result).await;}));
                     }},Err(error)=>{ui.dispatch(components::InputAction::Notice(error.to_string())).await?;}}
-                    dirty=true;
+                    dirty=true;needs_prepare=true;
                 },
-                Some(Ok(Event::Paste(text)))=>{ui.dispatch(components::InputAction::Paste(text)).await?;dirty=true;},
-                Some(Ok(Event::Mouse(event)))=>{if let Err(error)=ui.dispatch(components::InputAction::Mouse(event)).await{ui.dispatch(components::InputAction::Notice(error.to_string())).await?;}dirty=true;},
-                Some(Ok(Event::Resize(..)))=>dirty=true,
+                Some(Ok(Event::Paste(text)))=>{ui.dispatch(components::InputAction::Paste(text)).await?;dirty=true;needs_prepare=true;},
+                Some(Ok(Event::Mouse(event)))=>{if let Err(error)=ui.dispatch(components::InputAction::Mouse(event)).await{ui.dispatch(components::InputAction::Notice(error.to_string())).await?;}dirty=true;needs_prepare=true;},
+                Some(Ok(Event::Resize(..)))=>{dirty=true;needs_prepare=true;},
                 Some(Err(error))=>return Err(Error::Io(error.to_string())),None=>break,_=>{},
             },
             event=events.recv()=>{
@@ -105,15 +110,18 @@ where
             },
             Some(result)=replies.recv()=>{ui.dispatch(components::InputAction::Notice(match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()})).await?;refresh=true;dirty=true;},
             _=tick.tick()=>{
-                frames=(frames+1)%30;if frames==0&&ui.running(){dirty=true;}
-                if refresh{ui.dispatch(components::InputAction::Snapshot(Box::new(bridge.snapshot().await?))).await?;refresh=false;dirty=true;}
+                frames=(frames+1)%30;if frames==0&&ui.running(){dirty=true;needs_prepare=true;}
+                if refresh{ui.dispatch(components::InputAction::Snapshot(Box::new(bridge.snapshot().await?))).await?;refresh=false;dirty=true;needs_prepare=true;}
                 if dirty{
-                    let(width,height)=terminal.size().await?;ui.dispatch(components::InputAction::Prepare{width,height}).await?;terminal.draw().await?;dirty=false;
-                    if cfg!(debug_assertions)&&std::env::var_os("NEXT_AGENTS_TEST_PANIC").is_some(){panic!("terminal restoration test");}
+                    if needs_prepare&&preparing.is_empty(){let(width,height)=terminal.size().await?;let ui=ui.clone();preparing.spawn_local(async move{ui.dispatch(components::InputAction::Prepare{width,height}).await.map(|_|())});needs_prepare=false;}
+                    terminal.draw().await?;dirty=false;
+                    if has_prepared&&cfg!(debug_assertions)&&std::env::var_os("NEXT_AGENTS_TEST_PANIC").is_some(){panic!("terminal restoration test");}
                 }
             },
         }
     }
+    preparing.abort_all();
+    while preparing.join_next().await.is_some() {}
     ui.dispatch(components::InputAction::Notice(
         "Stopping agents and collecting in-flight operations…".into(),
     ))

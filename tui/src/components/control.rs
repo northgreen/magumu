@@ -19,6 +19,13 @@ pub(super) fn contract() -> Contract {
         types: BTreeMap::new(),
         methods: BTreeMap::from([
             (
+                "commands_dirty".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+            (
                 "snapshot".into(),
                 Method {
                     arguments: vec![],
@@ -130,6 +137,10 @@ impl Control {
             move |caller, method, mut args| {
                 let control = control.clone();
                 Box::pin(async move {
+                    if method == "commands_dirty" {
+                        control.state.borrow_mut().commands_dirty = true;
+                        return Ok(Effect::read(Wire::Null));
+                    }
                     if method == "snapshot" {
                         return Ok(Effect::read(Wire::String(
                             serde_json::to_string(&super::snapshot::capture(
@@ -154,6 +165,7 @@ impl Control {
                         let (name, generation): (String, u64) =
                             serde_json::from_str(&input).map_err(foreign)?;
                         let mut state = control.state.borrow_mut();
+                        state.commands_dirty = true;
                         let commands = state
                             .commands
                             .iter()
@@ -233,24 +245,31 @@ impl Control {
                         }
                         let notify =
                             !matches!(input, InputAction::Prepare { .. } | InputAction::State);
-                        let catalogue = if control
-                            .application
-                            .provider(super::command_registry::INTERFACE)
-                            .await?
-                            .is_some()
-                        {
-                            super::command_registry::snapshot(&control.application, &control.root)
+                        let refresh_catalogue = control.state.borrow().commands_dirty;
+                        if refresh_catalogue {
+                            control.state.borrow_mut().commands_dirty = false;
+                            let catalogue = if control
+                                .application
+                                .provider(super::command_registry::INTERFACE)
+                                .await?
+                                .is_some()
+                            {
+                                super::command_registry::snapshot(
+                                    &control.application,
+                                    &control.root,
+                                )
                                 .await
-                        } else {
-                            Err(Error::Unknown("命令目录离线".into()))
-                        };
-                        match catalogue {
-                            Ok(catalogue) => control.state.borrow_mut().set_commands(catalogue),
-                            Err(error) => {
-                                let mut state = control.state.borrow_mut();
-                                state.set_commands(vec![]);
-                                state.message = error.to_string();
-                                state.sync_candidates();
+                            } else {
+                                Err(Error::Unknown("命令目录离线".into()))
+                            };
+                            match catalogue {
+                                Ok(catalogue) => control.state.borrow_mut().set_commands(catalogue),
+                                Err(error) => {
+                                    let mut state = control.state.borrow_mut();
+                                    state.set_commands(vec![]);
+                                    state.message = error.to_string();
+                                    state.sync_candidates();
+                                }
                             }
                         }
                         if matches!(
