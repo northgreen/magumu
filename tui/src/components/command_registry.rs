@@ -3,7 +3,7 @@ use crate::{bindings::parse_key, commands::SlashCommand};
 use composition_compat::{
     Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyModifiers};
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 pub const INTERFACE: &str = "ui.commands/v1";
@@ -424,10 +424,4 @@ pub(super) async fn execute(
     .await;
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|value| cleanup.map(|_| value))
-}
-pub(super) fn shortcut(spec: &SlashCommand, key: KeyEvent) -> bool {
-    spec.shortcut
-        .as_deref()
-        .and_then(|key| parse_key(key).ok())
-        .is_some_and(|candidate| candidate.code == key.code && candidate.modifiers == key.modifiers)
 }

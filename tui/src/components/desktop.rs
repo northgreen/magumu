@@ -56,6 +56,13 @@ fn buffer_contract() -> Contract {
         types: BTreeMap::new(),
         methods: BTreeMap::from([
             (
+                "keymap".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::Null,
+                },
+            ),
+            (
                 "text".into(),
                 Method {
                     arguments: vec![],
@@ -158,15 +165,23 @@ struct Binding {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum InputAction {
+    Invoke {
+        action: String,
+        args: serde_json::Value,
+    },
+    ConfigureKeymap(crate::keymap::Config),
     Key(KeyEvent),
     Paste(String),
     Mouse(MouseEvent),
     Snapshot(Box<Snapshot>),
-    Prepare { width: u16, height: u16 },
+    Prepare {
+        width: u16,
+        height: u16,
+    },
     Notice(String),
     State,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InputReply {
     pub command: Option<Command>,
@@ -212,17 +227,21 @@ impl DesktopSession {
                 let Wire::String(key)=args.remove(0)else{unreachable!()};let Wire::String(title)=args.remove(0)else{unreachable!()};if key.is_empty()||key.len()>128||title.len()>256{return Err(foreign("无效Buffer键或标题"));}
                 let previous=registry.borrow().get(&key).map(|binding|binding.owner.clone());if let Some(previous)=previous&&previous.identity()!=caller.identity()&&previous.pin_live().await.is_ok(){return Err(foreign("Buffer仍有活跃内容提供者"));}
                 let owner=caller.core_owner();let existing=registry.borrow().get(&key).map(|binding|binding.buffer);if existing.is_none()&&state.borrow().desktop.buffers().any(|buffer|super::content::buffer_key(buffer.content.kind,buffer.content.agent)==key){return Err(foreign("内置Buffer由内容提供者更新，扩展不能接管用户草稿或历史"));}let buffer=existing.unwrap_or_else(||state.borrow_mut().desktop.create_buffer(title.clone(),AppBuffer::extension()));
-                if let Some(buffer)=state.borrow_mut().desktop.buffer_mut(buffer){buffer.title=title;buffer.content.provider=Some(caller.identity());buffer.content.offline=false;buffer.content.error=None;}
+                if let Some(buffer)=state.borrow_mut().desktop.buffer_mut(buffer){buffer.title=title;buffer.content.keymap_key=Some(key.clone());buffer.content.provider=Some(caller.identity());buffer.content.offline=false;buffer.content.error=None;}
                 let temporary=Rc::new(RefCell::new(vec![]));registry.borrow_mut().insert(key.clone(),Binding{buffer,owner:owner.clone(),temporary:temporary.clone()});
                 let state_cleanup=state.clone();let registry_cleanup=registry.clone();let cleanup_key=key.clone();let identity=owner.identity();
                 let cleanup_changes=changes.clone();let cleanup=executor.endpoint(move|_,_|{let state=state_cleanup.clone();let registry=registry_cleanup.clone();let key=cleanup_key.clone();let temporary=temporary.clone();let changes=cleanup_changes.clone();Box::pin(async move{Ok(Effect::new(Wire::Null,Box::new(move|_|Box::pin(async move{
-                    let windows=std::mem::take(&mut *temporary.borrow_mut());let mut state=state.borrow_mut();for window in windows{if state.desktop.window(window).is_some(){state.close_window(window).map_err(foreign)?;}}if registry.borrow().get(&key).is_some_and(|binding|binding.owner.identity()==identity)&&let Some(buffer)=state.desktop.buffer_mut(buffer){buffer.content.offline=true;}touch(&changes);Ok(())
+                    let windows=std::mem::take(&mut *temporary.borrow_mut());let mut state=state.borrow_mut();for window in windows{if state.desktop.window(window).is_some(){state.close_window(window).map_err(foreign)?;}}
+                    let remove=state.keymap_directory.borrow().local.get(&key).is_some_and(|(owner,_)|*owner==identity);
+                    if remove{state.keymap_directory.borrow_mut().local.remove(&key);state.compile_keymaps();}
+                    if registry.borrow().get(&key).is_some_and(|binding|binding.owner.identity()==identity)&&let Some(buffer)=state.desktop.buffer_mut(buffer){buffer.content.offline=true;}touch(&changes);Ok(())
                 }))))})})?;caller.invoke(cleanup,Wire::Null).await?;
                 let local=executor.clone();let code=desktop_owner.clone();touch(&changes);Object::export_owner(&executor,desktop_owner.clone(),buffer_contract(),move|caller,method,mut args|{let state=state.clone();let registry=registry.clone();let key=key.clone();let owner=owner.clone();let changes=changes.clone();let executor=local.clone();let code=code.clone();Box::pin(async move{
                     let _lease=if caller.is_cleanup()&&caller.identity()==identity{None}else{Some(owner.pin_live().await?)};
                     if registry.borrow().get(&key).is_none_or(|binding|binding.owner.identity()!=identity){return Err(composition_compat::Error::Core(composition_core::Error::StaleActivation));}
                     if method=="window"{if caller.is_cleanup(){return Err(foreign("清理期间不能创建窗口"));}let Wire::Bool(floating)=args.remove(0)else{unreachable!()};let window={let mut state=state.borrow_mut();let tab=state.desktop.active_tab().ok_or_else(||foreign("没有活动Tab"))?;if floating{state.desktop.open_float(tab,buffer,FloatPlacement::default(),true)}else{state.desktop.add_tiled(tab,buffer,true)}.map_err(foreign)?};let temporary=registry.borrow().get(&key).unwrap().temporary.clone();if floating{temporary.borrow_mut().push(window);}let valid_registry=registry.clone();let valid_key=key.clone();let authority=super::authority::Authority{state:state.clone(),code,owner,changes:changes.clone(),valid:Rc::new(move||valid_registry.borrow().get(&valid_key).is_some_and(|binding|binding.owner.identity()==identity))};touch(&changes);return Ok(Effect::read(Wire::Object(super::window::export(&executor,authority,window,buffer,temporary)?)));}
-                    let mut state=state.borrow_mut();match method.as_str(){
+                     let mut state=state.borrow_mut();match method.as_str(){
+                         "keymap"=>{let Wire::String(input)=args.remove(0)else{unreachable!()};super::keymap::bind_buffer(&mut state,&key,&input,identity).map_err(foreign)?;touch(&changes);Ok(Effect::read(Wire::Null))},
                         "text"=>{let target=state.desktop.buffer(buffer).ok_or_else(||foreign("Buffer已删除"))?;let text=target.content.pane.as_ref().map(|pane|pane.editor.text.clone()).unwrap_or_else(||target.content.lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"));Ok(Effect::read(Wire::String(text)))},
                         "edit"=>{let Wire::Unsigned(expected)=args.remove(0)else{unreachable!()};let Wire::String(text)=args.remove(0)else{unreachable!()};if text.len()>2_097_152{return Err(foreign("编辑内容超过2MiB"));}let target=state.desktop.buffer_mut(buffer).ok_or_else(||foreign("Buffer已删除"))?;
                             if target.revision!=expected{return Err(composition_compat::Error::RevisionConflict{expected,actual:target.revision});}
@@ -239,7 +258,12 @@ impl DesktopSession {
         super::command_registry::install(&application, &root.context(), changes.clone()).await?;
         super::builtin_commands::install(&application, &root.context()).await?;
         super::workspace::install(&application, &root.context()).await?;
-        super::editor::install(&application, &root.context()).await?;
+        super::editor::install(&application, &root.context(), state.clone()).await?;
+        let native_editor = application
+            .provider(super::editor::INTERFACE)
+            .await
+            .map_err(bridge)?;
+        state.borrow_mut().native_editor = native_editor;
         super::completion::install(&application, &root.context()).await?;
         super::providers::install(
             &application,
@@ -248,6 +272,13 @@ impl DesktopSession {
             state.clone(),
         )
         .await?;
+        state
+            .borrow_mut()
+            .configure_keymap(bindings.compiled()?.config)?;
+        let action_directory = state.borrow().action_directory.clone();
+        super::action_registry::install(&application, &root.context(), action_directory).await?;
+        let keymap_directory = state.borrow().keymap_directory.clone();
+        super::keymap::install(&application, &root.context(), keymap_directory).await?;
         super::input::install(&application, &root.context(), bindings).await?;
 
         let scope = application
@@ -312,8 +343,21 @@ impl DesktopSession {
             .values()
             .any(|agent| agent.current.is_some())
     }
+    pub(crate) fn expire_input(&self) -> bool {
+        let mut state = self.state.borrow_mut();
+        let Ui {
+            keymaps,
+            input_state,
+            ..
+        } = &mut *state;
+        keymaps.expire(input_state)
+    }
     pub fn sequence(&self) -> u64 {
         self.state.borrow().snapshot.sequence
+    }
+    /// 取出异步动作已完成的业务提交结果；宿主应在subscribe通知后排空
+    pub fn take_action_reply(&self) -> Option<InputReply> {
+        self.state.borrow_mut().pending_actions.pop_front()
     }
     pub async fn close(self) -> Result<()> {
         self.scope.close().await.map_err(bridge)?;
@@ -337,7 +381,18 @@ pub(super) fn dispatch(
     let mut command = None;
     match action {
         InputAction::Key(key) => command = key_action(ui, bindings.map(key))?,
-        InputAction::Paste(text) => ui.insert_text(&text),
+        InputAction::Paste(text) => {
+            let action = match ui.keymaps.input(&ui.active_mode()) {
+                crate::keymap::InputBehavior::Text => Some("edit.insert"),
+                crate::keymap::InputBehavior::Palette => Some("palette.insert"),
+                crate::keymap::InputBehavior::Ignore => None,
+            };
+            if let Some(action) = action {
+                let _ = crate::actions::execute(ui, action, &serde_json::json!({"text":text}))?;
+            } else {
+                ui.message = "当前Mode不接受文本粘贴".into();
+            }
+        }
         InputAction::Mouse(event) => match event.kind {
             MouseEventKind::Down(MouseButton::Left) => ui.click(event.column, event.row)?,
             MouseEventKind::ScrollUp => ui.scroll_at(event.column, event.row, -3),
@@ -350,6 +405,16 @@ pub(super) fn dispatch(
         }
         InputAction::Notice(message) => ui.message = message,
         InputAction::State => {}
+        InputAction::ConfigureKeymap(config) => {
+            ui.configure_keymap(config)?;
+        }
+        InputAction::Invoke { action, args } => {
+            match crate::actions::execute(ui, &action, &args)? {
+                crate::actions::Outcome::Done(value) => command = value,
+                crate::actions::Outcome::Submit(text) => command = ui.command(text)?,
+                crate::actions::Outcome::Complete => {}
+            }
+        }
     }
     let auto_assign = if ui.auto_assign && matches!(command, Some(Command::CreateTask { .. })) {
         ui.agent().map(|agent| agent.id)

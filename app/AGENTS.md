@@ -31,3 +31,5 @@ PTY屏幕断言依赖app/tests/requirements.txt中的pyte，通过VT屏幕模型
 `python3 app/tests/pty_long_output.py` 使用本地模型读取四份长文档，验证工具结果的预算投影、原文保留和最终回复及完成状态的真实终端可见性
 
 `python3 app/tests/pty_windows.py` 在真实 PTY 中检查共享草稿分割、浮动/关闭、Tab引用、SGR鼠标焦点、模态拦截和resize；窗口操作不能产生模型任务或把草稿写入诊断日志。CLI和授权测试使用临时生成配置，不依赖用户已移动的示例文件或dist中的真实配置
+
+`python3 app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v1和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见tui/KEYMAP.md

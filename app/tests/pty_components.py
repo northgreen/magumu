@@ -208,6 +208,15 @@ def main():
             until(
                 lambda: 'InvalidArguments("命令不存在' in visible(), "unloaded callback rejected"
             )
+            panel=build("panel","Keys")
+            keys_manifest=directory/"native_keys.json"
+            keys_manifest.write_text(json.dumps({"name":"late-keys","backend":"native","path":str(panel),"target":{"kind":"service","interface":"late.panel/v1","ui":True},"requires":["ui.desktop/v1","ui.actions/v1"],"entry":"activate_keys"}))
+            command("/component-load "+str(keys_manifest),"NativePanelKeys")
+            send("\x1bOQ")
+            until(lambda:"NativeCommandKeys"in visible(),"native Action and buffer-local F2 binding")
+            send("\x17i")
+            send("/component-unload late-keys\r")
+            until(lambda:"组件 late-keys "in visible()and"内容提供者离线"in visible(),"native Action/keymap retired and retained panel offline")
             assert len(snapshots()["runs"]) == 2, (
                 "panel/command operations created extra runs"
             )
@@ -220,7 +229,7 @@ def main():
             assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output
             print(
-                "PTY PASS: fixed running app -> compile unknown native model/panel -> actual reply and command -> same-path rebuild/reload -> new reply/content -> safe unload -> clean terminal; host hash unchanged"
+                "PTY PASS: fixed running app -> unknown native model/panel -> same-path reload -> native Action and buffer-local F2 -> safe unload -> clean terminal; host hash unchanged"
             )
         finally:
             if process.poll() is None:

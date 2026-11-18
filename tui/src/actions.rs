@@ -1,0 +1,415 @@
+//! 原生动作只处理语义操作，不解析物理按键
+use crate::{BufferKind, Ui, View, framework};
+use next_agent::{Command, Error, Result};
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    Done(Option<Command>),
+    Submit(String),
+    Complete,
+}
+pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descriptor> {
+    // 动作清单由提供者声明，不从任何键位定义反推
+    [
+        "ui.quit",
+        "ui.cancel",
+        "ui.escape",
+        "ui.window.vsplit",
+        "ui.window.split",
+        "ui.window.next",
+        "ui.window.close",
+        "ui.window.float",
+        "ui.tab.new",
+        "ui.tab.next",
+        "ui.tab.previous",
+        "ui.focus_editor",
+        "ui.view.agents",
+        "ui.view.tasks",
+        "ui.view.inbox",
+        "ui.view.runtime",
+        "ui.agent.previous",
+        "ui.agent.next",
+        "ui.detail.tools",
+        "ui.detail.diff",
+        "ui.detail.summary",
+        "ui.detail.prompt",
+        "ui.detail.palette",
+        "ui.detail.modal_inbox",
+        "ui.scroll",
+        "ui.scroll.page_up",
+        "ui.scroll.page_down",
+        "ui.select.up",
+        "ui.select.down",
+        "ui.command.start",
+        "agent.task.accept",
+        "agent.task.pause",
+        "agent.task.resume",
+        "agent.task.cancel",
+        "agent.approval.allow",
+        "agent.approval.deny",
+        "candidate.up",
+        "candidate.down",
+        "candidate.accept",
+        "candidate.dismiss",
+        "edit.insert",
+        "edit.submit",
+        "edit.newline",
+        "edit.backspace",
+        "edit.delete",
+        "edit.left",
+        "edit.right",
+        "edit.home",
+        "edit.end",
+        "edit.up",
+        "edit.down",
+        "edit.history.previous",
+        "edit.history.next",
+        "edit.complete",
+        "palette.insert",
+        "palette.backspace",
+        "palette.up",
+        "palette.down",
+        "palette.submit",
+    ]
+    .into_iter()
+    .map(|id| crate::components::action_registry::Descriptor {
+        id: id.into(),
+        description: "内置语义动作".into(),
+        version: 1,
+        parameters: composition_compat::Shape::Dynamic,
+        types: Default::default(),
+    })
+    .collect()
+}
+pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
+    validate(id, args)?;
+    if (id.starts_with("agent.task.") && ui.focused_kind() != Some(BufferKind::Tasks))
+        || (id.starts_with("agent.approval.") && ui.focused_kind() != Some(BufferKind::Inbox))
+        || (id.starts_with("candidate.") && ui.focused_kind() != Some(BufferKind::Editor))
+        || (id.starts_with("palette.") && ui.focused_kind() != Some(BufferKind::Palette))
+    {
+        return Err(Error::InvalidTransition(format!(
+            "动作与焦点Buffer不符：{id}"
+        )));
+    }
+    let before = if matches!(id, "ui.command.start" | "palette.submit") {
+        None
+    } else {
+        ui.edit_before()
+    };
+    let result = run(ui, id, args);
+    if let Err(error) = &result {
+        tracing::warn!(
+            event = "tui_action_rejected",
+            error_kind = error.kind(),
+            modal_active = ui.desktop.modal().is_some(),
+            "界面动作被拒绝"
+        );
+    }
+    ui.edit_after(before);
+    if ui.focused_editable()
+        && id.starts_with("edit.")
+        && let Some(window) = ui.desktop.focused()
+    {
+        ui.desktop.viewport_mut(window).unwrap().follow = true;
+    }
+    result
+}
+pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
+    let valid = match id {
+        "edit.insert" | "palette.insert" => args.as_object().is_some_and(|args| {
+            args.len() == 1 && args.get("text").is_some_and(|text| text.is_string())
+        }),
+        "ui.scroll" => args.as_object().is_some_and(|args| {
+            args.len() == 1 && args.get("lines").and_then(|lines| lines.as_i64()).is_some()
+        }),
+        "ui.window.split" => {
+            args.is_null()
+                || args.as_object().is_some_and(|args| {
+                    args.len() == 1
+                        && matches!(
+                            args.get("axis").and_then(|axis| axis.as_str()),
+                            Some("horizontal" | "vertical")
+                        )
+                })
+        }
+        _ => args.is_null() || args.as_object().is_some_and(|args| args.is_empty()),
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::InvalidArguments(format!(
+            "Action参数不符合契约：{id}"
+        )))
+    }
+}
+fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
+    let mut command = None;
+    match id {
+        "ui.quit" => ui.quitting = true,
+        "ui.cancel" => {
+            if ui.focused_editable() && !ui.pane().editor.text.is_empty() {
+                ui.pane().editor.take();
+            } else if ui.focused_kind() != Some(BufferKind::Extension) {
+                command = ui
+                    .agent()
+                    .map(|agent| Command::CancelCurrent { agent: agent.id });
+            }
+        }
+        "ui.escape" => {
+            if ui
+                .desktop
+                .focused()
+                .and_then(|id| ui.desktop.window(id))
+                .is_some_and(|window| matches!(window.mode, framework::WindowMode::Floating(_)))
+            {
+                ui.close_focused()?;
+            }
+        }
+        "ui.window.vsplit" => {
+            ui.split_focused(framework::Axis::Horizontal)?;
+        }
+        "ui.window.split" => {
+            ui.split_focused(
+                if args.get("axis").and_then(|value| value.as_str()) == Some("horizontal") {
+                    framework::Axis::Horizontal
+                } else {
+                    framework::Axis::Vertical
+                },
+            )?;
+        }
+        "ui.window.next" => ui.cycle_focus(1)?,
+        "ui.window.close" => ui.close_focused()?,
+        "ui.window.float" => ui.toggle_float()?,
+        "ui.tab.new" => ui.new_tab()?,
+        "ui.tab.next" => ui.cycle_tab(1)?,
+        "ui.tab.previous" => ui.cycle_tab(-1)?,
+        "ui.focus_editor" => ui.focus_editor()?,
+        "ui.view.agents" => ui.select_view(View::Agents)?,
+        "ui.view.tasks" => ui.select_view(View::Tasks)?,
+        "ui.view.inbox" => ui.select_view(View::Inbox)?,
+        "ui.view.runtime" => ui.select_view(View::Components)?,
+        "ui.agent.previous" | "ui.agent.next" => {
+            if ui.desktop.modal().is_some() {
+                return Err(Error::InvalidTransition("请先关闭模态窗口".into()));
+            }
+            ui.navigate_agent(if id.ends_with("previous") { -1 } else { 1 });
+        }
+        "ui.detail.tools"
+        | "ui.detail.diff"
+        | "ui.detail.summary"
+        | "ui.detail.prompt"
+        | "ui.detail.palette"
+        | "ui.detail.modal_inbox" => {
+            ui.open_detail(
+                match id {
+                    "ui.detail.tools" => BufferKind::Tools,
+                    "ui.detail.diff" => BufferKind::Diff,
+                    "ui.detail.summary" => BufferKind::Summary,
+                    "ui.detail.prompt" => BufferKind::Prompt,
+                    "ui.detail.modal_inbox" => BufferKind::Inbox,
+                    _ => BufferKind::Palette,
+                },
+                id.ends_with("modal_inbox"),
+            )?;
+        }
+        "ui.scroll.page_up" => ui.scroll_focused(-10),
+        "ui.scroll.page_down" => ui.scroll_focused(10),
+        "ui.scroll" => ui.scroll_focused(
+            args.get("lines")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| Error::InvalidArguments("scroll.lines必须为整数".into()))?
+                .clamp(-10000, 10000) as i32,
+        ),
+        "ui.select.up" | "ui.select.down" => {
+            let direction = if id.ends_with("up") { -1 } else { 1 };
+            match ui.focused_kind() {
+                Some(BufferKind::Agents) => ui.navigate_agent(direction),
+                Some(BufferKind::Tasks | BufferKind::Inbox) => ui.navigate(direction),
+                Some(BufferKind::Extension) => {
+                    if let Some(window) = ui.desktop.focused() {
+                        let buffer = ui
+                            .desktop
+                            .buffer(ui.desktop.window(window).unwrap().buffer)
+                            .unwrap();
+                        let len = buffer.content.items.len().max(buffer.content.pages.len());
+                        if len > 0 {
+                            let view = ui.desktop.viewport_mut(window).unwrap();
+                            view.selection =
+                                view.selection.saturating_add_signed(direction).min(len - 1);
+                        } else {
+                            ui.scroll_focused(direction as i32);
+                        }
+                    }
+                }
+                _ => ui.scroll_focused(direction as i32),
+            }
+        }
+        "ui.command.start" => {
+            ui.focus_editor()?;
+            ui.insert_text("/");
+        }
+        "agent.task.accept" | "agent.task.pause" | "agent.task.resume" | "agent.task.cancel" => {
+            if let Some(task) = ui.task() {
+                let (task, revision) = (task.id, task.revision);
+                command = Some(match id {
+                    "agent.task.accept" => Command::Accept { task, revision },
+                    "agent.task.pause" => Command::Pause { task, revision },
+                    "agent.task.resume" => Command::Resume { task, revision },
+                    _ => Command::Cancel {
+                        task,
+                        revision,
+                        cascade: true,
+                    },
+                });
+            }
+        }
+        "agent.approval.allow" | "agent.approval.deny" => {
+            if let Some(interaction) = ui.interaction()
+                && matches!(
+                    interaction.kind,
+                    next_agent::InteractionKind::Approval { .. }
+                )
+            {
+                command = Some(Command::Answer {
+                    interaction: interaction.id,
+                    answer: if id.ends_with("allow") {
+                        "allow"
+                    } else {
+                        "deny"
+                    }
+                    .into(),
+                });
+            }
+        }
+        "candidate.up" | "candidate.down" => {
+            let pane = ui.pane();
+            let len = pane.completion.candidates(&pane.editor).len();
+            pane.completion
+                .navigate(if id.ends_with("up") { -1 } else { 1 }, len);
+        }
+        "candidate.accept" => {
+            let pane = ui.pane();
+            pane.completion.accept(&mut pane.editor);
+        }
+        "candidate.dismiss" => ui.pane().completion.dismiss(),
+        "edit.insert" => {
+            if ui.focused_editable() {
+                ui.pane().editor.insert(
+                    args.get("text")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| Error::InvalidArguments("insert.text必须是字符串".into()))?,
+                );
+            }
+        }
+        "edit.submit" => {
+            if ui.focused_editable() {
+                if ui.focused_kind() == Some(BufferKind::Editor) {
+                    return Ok(Outcome::Submit(ui.pane().editor.take()));
+                }
+                ui.pane().editor.insert("\n");
+            }
+        }
+        "edit.newline" => {
+            if ui.focused_editable() {
+                ui.pane().editor.insert("\n");
+            }
+        }
+        "edit.complete" => return Ok(Outcome::Complete),
+        id if id.starts_with("edit.") => {
+            if !ui.focused_editable() {
+                return Err(Error::InvalidTransition("当前Buffer不可编辑".into()));
+            }
+            let editor = &mut ui.pane().editor;
+            match id {
+                "edit.backspace" => editor.backspace(),
+                "edit.delete" => editor.delete(),
+                "edit.left" => editor.left(),
+                "edit.right" => editor.right(),
+                "edit.home" => editor.home(),
+                "edit.end" => editor.end(),
+                "edit.up" => {
+                    if editor.text.contains('\n') {
+                        editor.vertical(false)
+                    } else {
+                        editor.previous()
+                    }
+                }
+                "edit.down" => {
+                    if editor.text.contains('\n') {
+                        editor.vertical(true)
+                    } else {
+                        editor.next_history()
+                    }
+                }
+                "edit.history.previous" => editor.previous(),
+                "edit.history.next" => editor.next_history(),
+                _ => return Err(Error::Unknown(format!("未知动作：{id}"))),
+            }
+        }
+        id if id.starts_with("palette.") => palette(ui, id, args)?,
+        _ => return Err(Error::Unknown(format!("未知动作：{id}"))),
+    }
+    Ok(Outcome::Done(command))
+}
+fn palette(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Result<()> {
+    let window = ui
+        .desktop
+        .focused()
+        .ok_or_else(|| Error::InvalidTransition("没有窗口".into()))?;
+    let buffer = ui.desktop.window(window).unwrap().buffer;
+    let query = ui
+        .desktop
+        .buffer(buffer)
+        .unwrap()
+        .content
+        .query
+        .to_lowercase();
+    let names = ui
+        .commands
+        .iter()
+        .filter(|spec| {
+            format!("{} {}", spec.name, spec.description)
+                .to_lowercase()
+                .contains(&query)
+        })
+        .map(|spec| spec.name.clone())
+        .collect::<Vec<_>>();
+    match action {
+        "palette.insert" => {
+            ui.desktop
+                .buffer_mut(buffer)
+                .unwrap()
+                .content
+                .query
+                .push_str(args.get("text").and_then(|v| v.as_str()).unwrap_or(""));
+            ui.desktop.viewport_mut(window).unwrap().selection = 0;
+        }
+        "palette.backspace" => {
+            ui.desktop.buffer_mut(buffer).unwrap().content.query.pop();
+            ui.desktop.viewport_mut(window).unwrap().selection = 0;
+        }
+        "palette.up" | "palette.down" => {
+            if !names.is_empty() {
+                let view = ui.desktop.viewport_mut(window).unwrap();
+                view.selection = (view.selection as isize
+                    + if action.ends_with("up") { -1 } else { 1 })
+                .rem_euclid(names.len() as isize) as usize;
+            }
+        }
+        "palette.submit" => {
+            if let Some(name) =
+                names.get(ui.viewport().selection.min(names.len().saturating_sub(1)))
+            {
+                let name = name.clone();
+                ui.close_focused()?;
+                ui.focus_editor()?;
+                let before = ui.edit_before();
+                ui.pane().editor.text = format!("{name} ");
+                ui.pane().editor.cursor = ui.pane().editor.text.len();
+                ui.edit_after(before);
+            }
+        }
+        _ => return Err(Error::Unknown(action.into())),
+    }
+    Ok(())
+}

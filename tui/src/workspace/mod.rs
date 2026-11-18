@@ -40,6 +40,7 @@ impl BufferKind {
     }
 }
 pub struct AppBuffer {
+    pub(crate) keymap_key: Option<String>,
     pub(crate) provider: Option<composition_core::BindingId>,
     pub offline: bool,
     pub error: Option<String>,
@@ -57,6 +58,7 @@ impl AppBuffer {
     }
     fn view(kind: BufferKind, agent: Option<Id>) -> Self {
         Self {
+            keymap_key: None,
             provider: None,
             offline: false,
             error: None,

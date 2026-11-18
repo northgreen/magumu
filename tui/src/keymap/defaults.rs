@@ -1,0 +1,172 @@
+use super::{Binding, Config, Hydra, Mode};
+use std::collections::BTreeMap;
+fn bindings(pairs: &[(&str, &str)]) -> Vec<Binding> {
+    pairs
+        .iter()
+        .map(|(key, action)| Binding::action(&[*key], action))
+        .collect()
+}
+pub fn defaults() -> Config {
+    let mut global = bindings(&[
+        ("Ctrl+d", "ui.quit"),
+        ("Ctrl+c", "ui.cancel"),
+        ("Esc", "ui.escape"),
+        ("Alt+1", "ui.view.agents"),
+        ("Alt+2", "ui.view.tasks"),
+        ("Alt+3", "ui.view.inbox"),
+        ("Alt+4", "ui.view.runtime"),
+        ("Alt+Up", "ui.agent.previous"),
+        ("Alt+Down", "ui.agent.next"),
+        ("F5", "ui.detail.tools"),
+        ("F6", "ui.detail.diff"),
+        ("F7", "ui.detail.summary"),
+        ("F8", "ui.detail.prompt"),
+        ("F9", "ui.detail.palette"),
+    ]);
+    for (key, action) in [
+        ("v", "ui.window.vsplit"),
+        ("s", "ui.window.split"),
+        ("w", "ui.window.next"),
+        ("c", "ui.window.close"),
+        ("f", "ui.window.float"),
+        ("t", "ui.tab.new"),
+        ("n", "ui.tab.next"),
+        ("p", "ui.tab.previous"),
+        ("i", "ui.focus_editor"),
+        ("m", "ui.detail.modal_inbox"),
+    ] {
+        global.push(Binding::action(&["Ctrl+w", key], action));
+    }
+    global.push(Binding {
+        keys: vec!["Ctrl+w".into(), "Space".into()],
+        hydra: Some("windows".into()),
+        ..Binding::default()
+    });
+    let browse = bindings(&[
+        ("j", "ui.select.down"),
+        ("k", "ui.select.up"),
+        ("Up", "ui.select.up"),
+        ("Down", "ui.select.down"),
+        ("PageUp", "ui.scroll.page_up"),
+        ("PageDown", "ui.scroll.page_down"),
+        ("i", "ui.focus_editor"),
+        ("/", "ui.command.start"),
+    ]);
+    let edit = bindings(&[
+        ("Enter", "edit.submit"),
+        ("Alt+Enter", "edit.newline"),
+        ("Backspace", "edit.backspace"),
+        ("Delete", "edit.delete"),
+        ("Left", "edit.left"),
+        ("Right", "edit.right"),
+        ("Home", "edit.home"),
+        ("End", "edit.end"),
+        ("Up", "edit.up"),
+        ("Down", "edit.down"),
+        ("Ctrl+p", "edit.history.previous"),
+        ("Ctrl+n", "edit.history.next"),
+        ("Tab", "edit.complete"),
+        ("PageUp", "ui.scroll.page_up"),
+        ("PageDown", "ui.scroll.page_down"),
+    ]);
+    let modes = BTreeMap::from([
+        (
+            "browse".into(),
+            Mode {
+                extends: vec![],
+                bindings: browse,
+                input: Some(super::InputBehavior::Ignore),
+            },
+        ),
+        (
+            "edit".into(),
+            Mode {
+                extends: vec![],
+                bindings: edit,
+                input: Some(super::InputBehavior::Text),
+            },
+        ),
+        (
+            "tasks".into(),
+            Mode {
+                input: None,
+                extends: vec!["browse".into()],
+                bindings: bindings(&[
+                    ("a", "agent.task.accept"),
+                    ("p", "agent.task.pause"),
+                    ("r", "agent.task.resume"),
+                    ("x", "agent.task.cancel"),
+                ]),
+            },
+        ),
+        (
+            "inbox".into(),
+            Mode {
+                input: None,
+                extends: vec!["browse".into()],
+                bindings: bindings(&[("y", "agent.approval.allow"), ("n", "agent.approval.deny")]),
+            },
+        ),
+        (
+            "palette".into(),
+            Mode {
+                input: Some(super::InputBehavior::Palette),
+                extends: vec!["browse".into()],
+                bindings: bindings(&[
+                    ("Enter", "palette.submit"),
+                    ("Backspace", "palette.backspace"),
+                    ("Up", "palette.up"),
+                    ("Down", "palette.down"),
+                ]),
+            },
+        ),
+        (
+            "candidates".into(),
+            Mode {
+                input: None,
+                extends: vec![],
+                bindings: bindings(&[
+                    ("Up", "candidate.up"),
+                    ("Down", "candidate.down"),
+                    ("Enter", "candidate.accept"),
+                    ("Tab", "candidate.accept"),
+                    ("Esc", "candidate.dismiss"),
+                ]),
+            },
+        ),
+    ]);
+    let heads = [
+        ("w", "ui.window.next", "下一个窗口"),
+        ("v", "ui.window.vsplit", "左右分割"),
+        ("s", "ui.window.split", "上下分割"),
+        ("f", "ui.window.float", "浮动/平铺"),
+        ("n", "ui.tab.next", "下个Tab"),
+        ("p", "ui.tab.previous", "上个Tab"),
+        ("i", "ui.focus_editor", "返回输入"),
+    ]
+    .into_iter()
+    .map(|(key, action, hint)| {
+        let mut binding = Binding::action(&[key], action);
+        binding.hint = hint.into();
+        binding.after = Some(if key == "i" { "exit" } else { "stay" }.into());
+        binding
+    })
+    .collect();
+    Config {
+        version: 1,
+        prefix_timeout_ms: None,
+        global,
+        modes,
+        buffers: vec![],
+        hydras: BTreeMap::from([(
+            "windows".into(),
+            Hydra {
+                title: "窗口".into(),
+                scope: "desktop".into(),
+                heads,
+                unknown: "exit_consume".into(),
+                timeout_ms: None,
+            },
+        )]),
+    }
+}

@@ -1,7 +1,9 @@
 //! Full-screen multi-agent scheduling client. Agent state remains authoritative.
+mod actions;
 mod bindings;
 mod commands;
 mod editor;
+pub mod keymap;
 mod keys;
 pub use keys::key_action;
 pub mod framework;
@@ -110,6 +112,11 @@ where
             },
             Some(result)=replies.recv()=>{ui.dispatch(components::InputAction::Notice(match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()})).await?;refresh=true;dirty=true;},
             _=tick.tick()=>{
+                while let Some(response)=ui.take_action_reply(){
+                    if let Some(command)=response.command{let(client,completed)=(bridge.clone(),completed.clone());let agent=response.auto_assign;pending.retain(|task:&tokio::task::JoinHandle<()>|!task.is_finished());pending.push(tokio::task::spawn_local(async move{let result=submit(&client,command,agent).await;let _=completed.send(result).await;}));}
+                    if response.quitting{quitting=true;}
+                }
+                if ui.expire_input(){dirty=true;needs_prepare=true;}
                 frames=(frames+1)%30;if frames==0&&ui.running(){dirty=true;needs_prepare=true;}
                 if refresh{ui.dispatch(components::InputAction::Snapshot(Box::new(bridge.snapshot().await?))).await?;refresh=false;dirty=true;needs_prepare=true;}
                 if dirty{

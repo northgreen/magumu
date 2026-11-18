@@ -1,0 +1,138 @@
+# 动作、模式与按键
+
+键盘、斜杠命令和命令面板使用同一条动作派发链。ActionRegistry（`ui.actions/v1`）管理动作描述与外部处理器；KeymapService（`ui.keymaps/v1`）保存规则目录并发布编译快照。两者是独立core组件，使用同一个Application
+
+Desktop保存焦点、每个Window的活动Mode、未完成序列和Hydra状态。Buffer共享绑定定义，显示同一个Buffer的两个Window可以分别处于edit和browse；文本共享，模式和视口独立
+
+Mode的input可选text、ignore或palette，未指定时沿extends继承，因此自定义Mode继承edit后仍能正常打字；文本行为不会让只读Buffer变成可编辑
+
+Buffer规则还可指定minor_modes数组，按列出的顺序在Buffer局部绑定之后、主模式之前查找；瞬态候选模式仍优先。扩展的局部Mode及其继承只能引用同一获授Buffer的命名空间，不能借模式继承绕过动作授予
+
+## 默认操作
+
+- `edit`：直接打字；Enter发送，Alt+Enter换行；↑↓在多行内移动或浏览历史，Ctrl+p/n浏览历史，Tab补全
+- `browse`：↑↓或j/k移动/滚动，PageUp/Down翻页，i返回输入
+- `tasks`：继承browse，a验收、p暂停、r恢复、x取消
+- `inbox`：继承browse，y批准、n拒绝
+- `palette`：搜索、选择命令；Enter填入命令词，不直接执行
+- `candidates`：上下选择、Tab/Enter仅补全、Esc关闭提示；只在存在合法斜杠候选时临时激活
+
+Alt+1～4切默认视图，Alt+↑↓切agent；F5～8打开工具、差异、摘要、提示词，F9打开命令面板，F1～4默认空闲。Ctrl+c先清空草稿，否则取消当前视图的外部动作或agent执行；Ctrl+d退出应用
+
+### 窗口序列与Hydra
+
+原有`Ctrl+w`后接v/s/w/c/f/t/n/p/i/m继续有效，分别是左右分割、上下分割、下个窗口、关闭窗口、浮动/平铺、新Tab、下/上Tab、返回输入、模态收件箱
+
+`Ctrl+w Space`进入持续窗口Hydra：按w/v/s/f/n/p可连续操作，i返回输入并退出，Esc只退出Hydra。提示不抢焦点。用户可以另定义head和作用域
+
+## 配置
+
+用`--keys PATH`加载严格的版本1 JSON：
+
+```json
+{
+  "version": 1,
+  "prefix_timeout_ms": 3000,
+  "global": [
+    {"keys": ["F2"], "mode": "browse"},
+    {"keys": ["F3"], "mode": "edit"}
+  ],
+  "modes": {
+    "browse": {
+      "bindings": [{"keys": ["j"], "action": "ui.scroll", "args": {"lines": 1}}]
+    },
+    "tasks": {
+      "extends": ["browse"],
+      "bindings": [{"keys": ["a"], "action": "agent.task.accept"}]
+    }
+  },
+  "buffers": [
+    {"buffer": "builtin.tasks.0", "bindings": [{"keys": ["F4"], "action": "agent.task.pause"}]}
+  ],
+  "hydras": {
+    "review": {
+      "title": "任务检查",
+      "scope": "buffer_view",
+      "unknown": "exit_consume",
+      "heads": [
+        {"keys": ["j"], "action": "ui.select.down", "hint": "下一个", "after": "stay"},
+        {"keys": ["k"], "action": "ui.select.up", "hint": "上一个", "after": "stay"},
+        {"keys": ["a"], "action": "agent.task.accept", "hint": "验收", "after": "exit"}
+      ]
+    }
+  }
+}
+```
+
+定义Hydra后，用任一绑定的`"hydra":"review"`进入。`keys`数组表示依次按键，元素内的`+`表示同时按下；空格和加号分别写Space、Plus。支持方向键、Home/End、PageUp/Down、Backspace/Delete、Esc、Tab、Enter、F1～F24与Ctrl/Alt/Shift
+
+绑定必须恰好指定action、mode、hydra、consume或unbind中的一种。action默认公开版本1，可用`"version":2`明确指定其他版本。args严格按动作参数契约校验。普通无参数动作省略args；ui.scroll使用整数lines，ui.window.split可使用axis=horizontal/vertical
+
+when支持editable、modal、agent布尔条件和精确mode名称，例如`"when":{"editable":false}`。条件不成立时继续下层，不执行任意脚本表达式；退出/取消的全局安全入口不能添加条件
+
+旧扁平配置如`{"Ctrl+j":"newline","F10":"quit"}`仍可用：只在加载边界转换成Action绑定，不再让生产输入转成另一个物理键。原默认键保留。新旧格式不能混用
+
+### 规则与冲突
+
+先限定模态范围，再依次匹配安全入口、Hydra、瞬态Mode、Buffer局部绑定、Mode及继承、全局绑定、默认文本行为。同一层用户覆盖组件和内置定义
+
+- unbind移除该层绑定并继续查找下层；consume消费按键并停止
+- 一旦某层接收前缀，就独占这段序列；未知后续键取消并消费，不回放
+- 完整动作与更长序列前缀不能歧义重叠；前缀可Esc取消，可选超时只取消不补执行
+- Action缺失或版本错误不会回退触发另一个同键动作
+- 配置出错保留旧快照。未知字段、Mode循环、重复键、非法参数和缺失退出入口均报错
+- 可以重分配退出/取消，但必须保留单键序列的无条件入口；插件不能占用这些入口
+
+终端不能区分的事件不会凭空变成不同绑定，例如部分终端会把Ctrl+i与Tab合并
+
+## Hydra作用域
+
+head的after默认stay，exit在派发前退出；head也可以指定hydra目标来显式切换，不使用隐式嵌套栈。动作失败退出对应输入会话，旧动作迟到失败不会关闭后来进入的另一Hydra
+
+scope为buffer_view时离开该视图退出；tab允许同Tab移动焦点，切Tab退出；desktop允许管理窗口与Tab，只向可信用户配置开放
+
+unknown可选exit_consume（默认退出并消费当前键）或exit_and_reprocess（退出后仅把当前键重新匹配一次）。timeout_ms为进入后最大持续时间。焦点、模态、目录代次变化会清除不再合法的Hydra和前缀；Bracketed paste作为一次文本输入，不逐字符执行head
+
+## 帮助与原子更新
+
+`/keymap`打开合并后的定义；`/describe-key Ctrl+w v`解释序列的解析结果和有效/遮蔽来源，不执行动作。状态栏显示Mode、Hydra提示和未完成序列
+
+可信Rust宿主可通过`DesktopSession::dispatch(InputAction::ConfigureKeymap(config))`原子更新，通过`InputAction::Invoke { action, args }`显式调用动作。这些是宿主控制入口，不授予普通扩展。静态配置引用的Action必须已存在；未知外部动作应先加载模块再通过受控宿主更新，或由模块注册局部规则
+
+## 跨语言扩展
+
+扩展获授ui.actions/v1后注册自己的命名空间Action：
+
+```lua
+local registry = ctx:require('ui.actions/v1')
+local handler = ctx:object(ctx:describe('ui.action_handler/v1'), {
+    invoke = function(args)
+        local request = ctx:json_decode(args[1])
+        -- request包含action、version、arguments及触发时的window/buffer/agent
+        return '操作完成'
+    end,
+})
+registry:register('{"id":"example.inspect","description":"查看当前内容","version":1,"parameters":{"kind":"Dynamic"}}', handler)
+```
+
+处理器返回有界提示文本，不能靠伪造结果直接发起业务管理命令。外部Action按原提供者代次持有租约，参数错误不执行；按键触发后异步运行，同一视图同一动作运行中再次触发返回busy。退出回收任务和作用域，不自动重试非幂等动作
+
+键盘触发的斜杠命令和动态shortcut也异步执行。嵌入DesktopSession的可信宿主应在subscribe通知后用take_action_reply排空已完成的业务提交结果；内置终端已自动处理。返回pending不代表任务已经提交或执行成功，显式InputAction::Invoke仍可等待完整动作结果
+
+Ctrl+c取消当前视图对外部动作的等待，不强行中断已经进入core的外部处理器；已开始的操作继续受调用租约监管并收尾，副作用不会自动撤销。界面明确显示已取消等待，根关闭仍等待受管操作清理，不把停止等待报告成外部操作已回滚
+
+通过获授的Buffer句柄注册局部规则：
+
+```lua
+buffer:keymap('{"version":1,"buffers":[{"buffer":"example.panel","bindings":[{"keys":["F2"],"action":"example.inspect"}]}]}')
+```
+
+Buffer键必须是该句柄的稳定键。扩展Mode/Hydra需以`buffer.<稳定键>.`命名，Hydra只能是buffer_view；局部绑定可调用自己注册的Action，以及明确允许的本地滚动/选择/基础编辑动作，不能给自己增加全局或宿主管理能力
+
+提供者退役撤销自己的局部规则和动作，保留用户定义、窗口和最后内容。用户引用标记不可用；同名新代次重新验证公开版本和参数后才能启用，已排队旧调用不能重定向。原生模块使用完全相同的自描述契约，无需业务类型专用语言绑定
+
+## 性能与验证
+
+普通键位匹配、文字插入使用本地编译快照，不查询目录、不新建Scope、不往返完整Editor。旧ui.editor/v1仅作为兼容边界，替换旧策略时会收到由语义动作转换的规范事件
+
+运行`cargo test -p next_tui`以及`python3 app/tests/pty_keymap.py`。`pty_components.py`还在固定app已运行后才构建原生模块，验证原生Action与Buffer局部F2实际改变面板，宿主哈希不变。性能基准为`cargo test -p next_tui --test input_latency -- --ignored --nocapture`

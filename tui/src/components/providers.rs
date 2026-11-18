@@ -72,6 +72,24 @@ pub(super) async fn install(
                                 })
                                 .collect::<Vec<_>>();
                             if current != previous {
+                                let editor_key =
+                                    interfaces.service_key(super::editor::INTERFACE).ok();
+                                let editor = snapshot
+                                    .fibers
+                                    .iter()
+                                    .find(|fiber| {
+                                        !fiber.retired
+                                            && fiber.state == composition_core::FiberState::Active
+                                            && editor_key
+                                                .is_some_and(|key| fiber.provided.contains(&key))
+                                    })
+                                    .map(|fiber| composition_core::BindingId {
+                                        fiber: fiber.id,
+                                        epoch: fiber.epoch,
+                                    });
+                                let mut ui = state.borrow_mut();
+                                ui.external_editor = editor != ui.native_editor;
+                                drop(ui);
                                 state.borrow_mut().commands_dirty = true;
                                 previous = current;
                                 // 提供者变更只请求重绘；内容提交另有epoch校验，不能污染用户输入revision

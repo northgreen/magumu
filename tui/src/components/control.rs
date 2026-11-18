@@ -99,30 +99,104 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 }
 impl Control {
     async fn key(&self, key: crossterm::event::KeyEvent) -> next_agent::Result<InputReply> {
-        if key
-            .modifiers
-            .contains(crossterm::event::KeyModifiers::CONTROL)
-            && key.code == crossterm::event::KeyCode::Char('c')
-        {
-            let (command, _) = crate::keys::key_without_editor(&mut self.state.borrow_mut(), key)?;
-            return Ok(reply(&self.state.borrow(), command));
-        }
-        let shortcut = {
-            let state = self.state.borrow();
-            if state.window_prefix || state.desktop.modal().is_some() {
-                None
-            } else {
-                state
-                    .commands
-                    .iter()
-                    .find(|spec| super::command_registry::shortcut(spec, key))
-                    .map(|spec| spec.name.clone())
-            }
+        let plan = crate::keys::resolve(&mut self.state.borrow_mut(), key);
+        let Some((action, args)) = plan else {
+            return Ok(reply(&self.state.borrow(), None));
         };
-        if let Some(text) = shortcut {
-            return execute_text(&self.application, &self.root, &self.state, text).await;
+        if action == "ui.cancel" {
+            let ui = self.state.borrow();
+            if !ui.focused_editable()
+                || ui
+                    .desktop
+                    .focused()
+                    .and_then(|id| ui.desktop.window(id))
+                    .and_then(|window| ui.desktop.buffer(window.buffer))
+                    .and_then(|buffer| buffer.content.pane.as_ref())
+                    .is_none_or(|pane| pane.editor.text.is_empty())
+            {
+                let suffix = format!(":{:?}", ui.desktop.focused());
+                let directory = ui.action_directory.clone();
+                let mut tasks = directory.tasks.borrow_mut();
+                let mut cancelled = false;
+                for (key, task) in tasks.iter() {
+                    if key.ends_with(&suffix) && !task.is_finished() {
+                        task.abort();
+                        cancelled = true;
+                    }
+                }
+                tasks.retain(|_, task| !task.is_finished());
+                if cancelled {
+                    drop(tasks);
+                    drop(ui);
+                    let mut ui = self.state.borrow_mut();
+                    ui.message = "已取消动作等待；已开始的操作按调用租约收尾".into();
+                    return Ok(reply(&ui, None));
+                }
+            }
         }
-        super::editor::key(&self.application, &self.root, &self.state, key).await
+        if action.starts_with("edit.") && self.state.borrow().external_editor {
+            return super::editor::legacy_key(
+                &self.application,
+                &self.root,
+                &self.state,
+                super::editor::legacy_event(&action, &args, key)?,
+            )
+            .await;
+        }
+        if action == "edit.submit" {
+            let outcome = crate::actions::execute(&mut self.state.borrow_mut(), &action, &args)?;
+            return match outcome {
+                crate::actions::Outcome::Submit(text) => {
+                    if let Some(name) = text
+                        .split_whitespace()
+                        .next()
+                        .filter(|name| name.starts_with('/'))
+                    {
+                        super::action_dispatch::schedule(
+                            &self.application,
+                            &self.root,
+                            &self.state,
+                            &self.changes,
+                            format!("command:{name}"),
+                            serde_json::json!({"text":text}),
+                        )
+                    } else {
+                        execute_text(&self.application, &self.root, &self.state, text).await
+                    }
+                }
+                crate::actions::Outcome::Done(command) => Ok(reply(&self.state.borrow(), command)),
+                _ => Err(Error::InvalidTransition("无效提交动作".into())),
+            };
+        }
+        if action.starts_with("command:") {
+            return super::action_dispatch::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+                action,
+                args,
+            );
+        }
+        if self
+            .state
+            .borrow()
+            .action_directory
+            .entries
+            .borrow()
+            .contains_key(super::action_registry::reference(&action).0)
+        {
+            return super::action_dispatch::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+                action,
+                args,
+            );
+        }
+        super::action_dispatch::invoke(&self.application, &self.root, &self.state, &action, args)
+            .await
     }
     pub fn export(
         self,
@@ -231,16 +305,16 @@ impl Control {
                         }
                     } else {
                         let input: InputAction = serde_json::from_str(&input).map_err(foreign)?;
-                        if matches!(input,InputAction::Key(key)if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)&&key.code==crossterm::event::KeyCode::Char('d'))
-                        {
-                            control.state.borrow_mut().quitting = true;
+                        let safety = if let InputAction::Key(key) = &input {
+                            crate::keys::safety(&control.state.borrow(), *key).map(|_| *key)
+                        } else {
+                            None
+                        };
+                        if let Some(key) = safety {
+                            let response = control.key(key).await;
                             super::desktop::touch(&control.changes);
                             return Ok(Effect::read(Wire::String(
-                                serde_json::to_string(&Ok::<_, Error>(reply(
-                                    &control.state.borrow(),
-                                    None,
-                                )))
-                                .map_err(foreign)?,
+                                serde_json::to_string(&response).map_err(foreign)?,
                             )));
                         }
                         let notify =
@@ -287,6 +361,16 @@ impl Control {
                             .map_err(foreign)?;
                         }
                         let output = match input {
+                            InputAction::Invoke { action, args } => {
+                                super::action_dispatch::invoke(
+                                    &control.application,
+                                    &control.root,
+                                    &control.state,
+                                    &action,
+                                    args,
+                                )
+                                .await
+                            }
                             InputAction::Prepare { width, height } => super::content::prepare(
                                 &control.application,
                                 &control.root,
@@ -318,6 +402,32 @@ impl Control {
     }
 }
 pub(super) async fn execute_text(
+    application: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<Ui>>,
+    text: String,
+) -> next_agent::Result<InputReply> {
+    if let Some(name) = text
+        .split_whitespace()
+        .next()
+        .filter(|name| name.starts_with('/'))
+    {
+        let action = format!("command:{name}");
+        Box::pin(super::action_dispatch::invoke(
+            application,
+            root,
+            state,
+            &action,
+            serde_json::json!({"text":text}),
+        ))
+        .await
+    } else {
+        let mut state = state.borrow_mut();
+        let command = state.command(text)?;
+        Ok(reply(&state, command))
+    }
+}
+pub(super) async fn execute_command(
     application: &Application,
     root: &GuestContext,
     state: &Rc<RefCell<Ui>>,

@@ -2,6 +2,8 @@
 
 面向多个本地 agent 的 Ratatui/Crossterm 全屏调度台
 
+按键现由独立的ActionRegistry与KeymapService统一处理，支持Mode、Buffer局部映射、多键序列和持续Hydra。用户配置、跨语言注册与解析规则见[Keymap指南](KEYMAP.md)。`Ctrl+W Space`进入持续窗口操作；`/keymap`查看定义，`/describe-key Ctrl+w v`解释按键但不执行
+
 ```sh
 cargo run -p next-agents -- --memory
 ```
@@ -141,7 +143,7 @@ cargo run -p next-agents -- --memory
 cargo run -p next-agents -- --keys /你的路径/keys.json
 ```
 
-动作标识保留为：send（发送）、newline（换行）、cancel（取消）、quit（退出）、agents（agent 视图）、tasks（任务）、inbox（收件箱）、runtime（运行时）、palette（命令面板）。物理按键支持 Ctrl/Alt/Shift 修饰键、单字符、Enter/Tab/Esc 及 F 键。未知动作和非法按键属于配置错误
+以上是保留兼容的旧扁平格式，动作名仍为send/newline/cancel/quit/agents/tasks/inbox/runtime/palette。新版version1配置支持语义Action、Mode、Buffer局部映射、序列及Hydra，完整规则见[Keymap指南](KEYMAP.md)。两种格式不能混用，未知动作与非法按键属于配置错误
 
 ## 绘制与终端保证
 

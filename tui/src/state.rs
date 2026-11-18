@@ -17,6 +17,16 @@ pub struct Pane {
     pub(crate) completion: crate::commands::Completion,
 }
 pub struct Ui {
+    pub(crate) pending_actions: std::collections::VecDeque<crate::components::desktop::InputReply>,
+    pub(crate) action_generation: u64,
+    pub(crate) unavailable_actions: BTreeMap<String, String>,
+    pub(crate) keymap_directory:
+        std::rc::Rc<std::cell::RefCell<crate::keymap::registry::Directory>>,
+    pub(crate) native_editor: Option<composition_core::BindingId>,
+    pub(crate) external_editor: bool,
+    pub(crate) action_directory: crate::components::action_registry::Directory,
+    pub(crate) keymaps: crate::keymap::Keymaps,
+    pub(crate) input_state: crate::keymap::InputState,
     pub(crate) paragraphs: BTreeMap<crate::framework::WindowId, crate::render::ParagraphCache>,
     pub(crate) commands_dirty: bool,
     pub(crate) content_generation: u64,
@@ -36,7 +46,6 @@ pub struct Ui {
     pub(crate) shared_buffers: BTreeMap<u8, crate::framework::BufferId>,
     pub(crate) defaults: Vec<crate::workspace::Defaults>,
     pub(crate) candidate_window: Option<crate::framework::WindowId>,
-    pub(crate) window_prefix: bool,
     pub(crate) last_area: ratatui::layout::Rect,
     pub(crate) saved_views: BTreeMap<
         (crate::framework::WindowId, crate::framework::BufferId),
@@ -51,6 +60,250 @@ pub struct Ui {
     pub auto_assign: bool,
 }
 impl Ui {
+    pub(crate) fn reconcile_input(&mut self) {
+        let Some(window) = self
+            .desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+        else {
+            self.input_state.cancel();
+            return;
+        };
+        let ctx = crate::keymap::Context {
+            editable: self.focused_editable(),
+            has_agent: self.agent().is_some(),
+            window: window.id.0,
+            buffer: window.buffer.0,
+            tab: window.tab.0,
+            key: self
+                .desktop
+                .buffer(window.buffer)
+                .map(|buffer| {
+                    buffer.content.keymap_key.clone().unwrap_or_else(|| {
+                        crate::components::content::buffer_key(
+                            buffer.content.kind,
+                            buffer.content.agent,
+                        )
+                    })
+                })
+                .unwrap_or_default(),
+            mode: self.active_mode(),
+            transient: None,
+            modal: self.desktop.modal().is_some(),
+        };
+        self.keymaps.reconcile(&mut self.input_state, ctx);
+        self.input_state.modes.retain(|(window, buffer), _| {
+            self.desktop
+                .window(crate::framework::WindowId(*window))
+                .is_some()
+                && self
+                    .desktop
+                    .buffer(crate::framework::BufferId(*buffer))
+                    .is_some()
+        });
+    }
+    pub(crate) fn sync_actions(&mut self) {
+        let generation = self.action_directory.generation.get();
+        if generation == self.action_generation {
+            return;
+        }
+        self.action_generation = generation;
+        self.unavailable_actions.clear();
+        let native = crate::actions::descriptors();
+        let entries = self.action_directory.entries.borrow();
+        for binding in self
+            .keymaps
+            .config
+            .global
+            .iter()
+            .chain(
+                self.keymaps
+                    .config
+                    .modes
+                    .values()
+                    .flat_map(|mode| &mode.bindings),
+            )
+            .chain(
+                self.keymaps
+                    .config
+                    .buffers
+                    .iter()
+                    .flat_map(|rule| &rule.bindings),
+            )
+            .chain(
+                self.keymaps
+                    .config
+                    .hydras
+                    .values()
+                    .flat_map(|hydra| &hydra.heads),
+            )
+        {
+            let Some(id) = &binding.action else { continue };
+            if native.iter().any(|native| &native.id == id) || id.starts_with("command:") {
+                continue;
+            }
+            let reason = match entries.get(id) {
+                None => Some("动作提供者离线".to_string()),
+                Some(entry) if entry.descriptor.version != binding.version => {
+                    Some("动作公开版本不匹配".to_string())
+                }
+                Some(entry) => composition_compat::json_decode(&binding.args.to_string())
+                    .and_then(|args| {
+                        entry
+                            .descriptor
+                            .argument_contract()
+                            .check_arguments("args", &[args])
+                    })
+                    .err()
+                    .map(|error| error.to_string()),
+            };
+            if let Some(reason) = reason {
+                let reference = if binding.version > 1 {
+                    format!("{id}@{}", binding.version)
+                } else {
+                    id.clone()
+                };
+                self.unavailable_actions
+                    .insert(reference, format!("{id}不可用：{reason}"));
+            }
+        }
+        drop(entries);
+        self.input_state.cancel();
+    }
+    fn keymap_help(&mut self, text: String) -> Result<()> {
+        use crate::framework::FloatPlacement;
+        let buffer = if let Some(id) = self.shared_buffers.get(&250) {
+            *id
+        } else {
+            let id = self
+                .desktop
+                .create_buffer("KEYMAP", crate::AppBuffer::extension());
+            self.shared_buffers.insert(250, id);
+            id
+        };
+        self.desktop
+            .update_buffer(buffer, |content| {
+                content.lines = text
+                    .lines()
+                    .map(|line| ratatui::text::Line::from(line.to_owned()))
+                    .collect();
+            })
+            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+        let tab = self
+            .desktop
+            .active_tab()
+            .ok_or_else(|| Error::InvalidTransition("没有活动Tab".into()))?;
+        let window = self
+            .desktop
+            .open_float(tab, buffer, FloatPlacement::default(), true)
+            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+        self.desktop
+            .focus(window)
+            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+        Ok(())
+    }
+    pub fn active_mode(&self) -> String {
+        let Some(window) = self
+            .desktop
+            .focused()
+            .and_then(|id| self.desktop.window(id))
+        else {
+            return "browse".into();
+        };
+        let Some(buffer) = self.desktop.buffer(window.buffer) else {
+            return "browse".into();
+        };
+        let default = match buffer.content.kind {
+            crate::BufferKind::Editor => "edit",
+            crate::BufferKind::Tasks => "tasks",
+            crate::BufferKind::Inbox => "inbox",
+            crate::BufferKind::Palette => "palette",
+            _ if buffer.content.pane.is_some() => "edit",
+            _ => "browse",
+        };
+        let ctx = crate::keymap::Context {
+            editable: self.focused_editable(),
+            has_agent: self.agent().is_some(),
+            window: window.id.0,
+            buffer: window.buffer.0,
+            tab: self.desktop.active_tab().map_or(0, |id| id.0),
+            key: buffer.content.keymap_key.clone().unwrap_or_else(|| {
+                crate::components::content::buffer_key(buffer.content.kind, buffer.content.agent)
+            }),
+            mode: default.into(),
+            transient: None,
+            modal: self.desktop.modal().is_some(),
+        };
+        self.keymaps.mode(&self.input_state, &ctx)
+    }
+    pub fn configure_keymap(&mut self, mut config: crate::keymap::Config) -> Result<()> {
+        config.tag("user");
+        config.normalize_contribution()?;
+        if config.version != 1 {
+            return Err(Error::Configuration("keymap.version必须为1".into()));
+        }
+        let mut merged = crate::keymap::defaults();
+        merged.overlay(config);
+        let compiled = crate::keymap::Keymaps::compile(merged.clone())?;
+        let native = crate::actions::descriptors();
+        for binding in merged
+            .global
+            .iter()
+            .chain(merged.modes.values().flat_map(|mode| &mode.bindings))
+            .chain(merged.buffers.iter().flat_map(|rule| &rule.bindings))
+            .chain(merged.hydras.values().flat_map(|hydra| &hydra.heads))
+        {
+            if let Some(action) = &binding.action {
+                if native.iter().any(|entry| &entry.id == action) {
+                    crate::actions::validate(action, &binding.args)
+                        .map_err(|error| Error::Configuration(error.to_string()))?;
+                } else if let Some(entry) = self.action_directory.entries.borrow().get(action) {
+                    entry
+                        .descriptor
+                        .argument_contract()
+                        .check_arguments(
+                            "args",
+                            &[composition_compat::json_decode(&binding.args.to_string())
+                                .map_err(|error| Error::Configuration(error.to_string()))?],
+                        )
+                        .map_err(|error| Error::Configuration(error.to_string()))?;
+                }
+            }
+            if let Some(action) = &binding.action
+                && !native
+                    .iter()
+                    .any(|entry| &entry.id == action && entry.version == binding.version)
+                && self
+                    .action_directory
+                    .entries
+                    .borrow()
+                    .get(action)
+                    .is_none_or(|entry| entry.descriptor.version != binding.version)
+                && !action
+                    .strip_prefix("command:")
+                    .is_some_and(|name| self.commands.iter().any(|spec| spec.name == name))
+            {
+                return Err(Error::Configuration(format!("未知Action：{action}")));
+            }
+        }
+        for action in ["ui.quit", "ui.cancel"] {
+            if !merged
+                .global
+                .iter()
+                .any(|binding| binding.keys.len() == 1 && binding.action.as_deref() == Some(action))
+            {
+                return Err(Error::Configuration(format!("必须保留{action}入口")));
+            }
+        }
+        let mut candidate = self.keymap_directory.borrow().clone();
+        candidate.user = merged;
+        self.keymaps = candidate.compile(&self.commands)?;
+        *self.keymap_directory.borrow_mut() = candidate;
+        let _ = compiled;
+        self.action_generation = u64::MAX;
+        self.sync_actions();
+        Ok(())
+    }
     pub fn new(snapshot: Snapshot) -> Self {
         let mut ui = Self::empty(snapshot);
         ui.commands = crate::commands::builtins();
@@ -59,6 +312,16 @@ impl Ui {
     }
     pub(crate) fn empty(snapshot: Snapshot) -> Self {
         Self {
+            pending_actions: Default::default(),
+            action_generation: 0,
+            unavailable_actions: BTreeMap::new(),
+            keymap_directory: Default::default(),
+            native_editor: None,
+            external_editor: false,
+            action_directory: Default::default(),
+            keymaps: crate::keymap::Keymaps::compile(crate::keymap::defaults())
+                .expect("内置Keymap有效"),
+            input_state: Default::default(),
             paragraphs: BTreeMap::new(),
             commands_dirty: true,
             content_generation: 0,
@@ -76,7 +339,6 @@ impl Ui {
             shared_buffers: BTreeMap::new(),
             defaults: vec![],
             candidate_window: None,
-            window_prefix: false,
             last_area: Default::default(),
             saved_views: BTreeMap::new(),
             completion_views: BTreeMap::new(),
@@ -92,6 +354,8 @@ impl Ui {
             return;
         }
         self.commands = commands;
+        *self.action_directory.commands.borrow_mut() = self.commands.clone();
+        self.compile_keymaps();
         let ids = self
             .desktop
             .buffers()
@@ -108,6 +372,15 @@ impl Ui {
                 .unwrap()
                 .completion
                 .catalogue = self.commands.clone();
+        }
+    }
+    pub(crate) fn compile_keymaps(&mut self) {
+        let compiled = self.keymap_directory.borrow_mut().compile(&self.commands);
+        if let Ok(compiled) = compiled {
+            self.keymaps = compiled;
+            self.action_generation = u64::MAX;
+            self.sync_actions();
+            self.input_state.cancel();
         }
     }
     pub fn agent(&self) -> Option<&Agent> {
@@ -229,6 +502,41 @@ impl Ui {
         }
         let mut words = text.split_whitespace();
         let name = words.next().unwrap_or("");
+        if name == "/keymap" {
+            self.keymap_help(format!(
+                "当前模式：{}\n用户/组件合并后的有效定义：\n{}",
+                self.active_mode(),
+                serde_json::to_string_pretty(&self.keymaps.config)?
+            ))?;
+            return Ok(None);
+        }
+        if name == "/describe-key" {
+            let keys = words
+                .map(crate::keymap::parse_key)
+                .collect::<Result<Vec<_>>>()?;
+            if keys.is_empty() || keys.len() > 8 {
+                return Err(Error::InvalidArguments(
+                    "/describe-key KEY [KEY...]，最多8键".into(),
+                ));
+            }
+            let saved = self.input_state.clone();
+            let mut explanations = vec![];
+            for key in keys {
+                let sources = self.keymaps.describe(&self.input_state, key).join("\n");
+                let plan = crate::keys::resolve(self, key);
+                explanations.push(format!(
+                    "{} → {plan:?}\n{sources}",
+                    crate::keymap::key_name(key)
+                ));
+            }
+            self.input_state = saved;
+            self.keymap_help(format!(
+                "模式：{}\n{}\n未执行动作",
+                self.active_mode(),
+                explanations.join("\n")
+            ))?;
+            return Ok(None);
+        }
         if self.layout_command(name, words.clone().next())? {
             return Ok(None);
         }

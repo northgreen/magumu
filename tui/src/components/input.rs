@@ -28,15 +28,14 @@ pub(super) async fn install(
                                 let Wire::String(input) = args.remove(0) else {
                                     unreachable!()
                                 };
-                                let mut action: InputAction = serde_json::from_str(&input)
-                                    .map_err(|error| {
+                                let action: InputAction =
+                                    serde_json::from_str(&input).map_err(|error| {
                                         composition_compat::Error::InvalidOperation(
                                             error.to_string(),
                                         )
                                     })?;
-                                if let InputAction::Key(key) = &mut action {
-                                    *key = bindings.map(*key);
-                                }
+                                // 物理按键只由统一Keymap解释，旧配置在安装时转换成Action绑定
+                                let _ = &bindings;
                                 let input = serde_json::to_string(&action).map_err(|error| {
                                     composition_compat::Error::InvalidOperation(error.to_string())
                                 })?;

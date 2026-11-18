@@ -1,5 +1,9 @@
 # TUI能力组件
 
+action_registry.rs是ui.actions/v1独立目录，动作实现归提供者；action_dispatch.rs统一键盘/命令的语义执行、参数/公开版本/代次检查。可信本地操作不RPC；外部按键动作由目录监管后台任务、同视图非重入，退出回收。旧异步失败只取消原输入generation，不干预新Hydra
+
+keymap.rs是ui.keymaps/v1独立组件，定义权威在keymap/registry.rs；Desktop只持编译快照及InputState。keymap_buffer.rs只允许获授Buffer局部注册、限定命名空间及buffer_view Hydra，不能借注册获得全局控制权限。生命周期回执撤销动作/局部贡献，保留用户定义；同名新实现须重新验证公开版本和参数，排队旧调用保留原代次
+
 公开ui.desktop只授予扩展Buffer创建/操作，不提供全局snapshot或宿主清理通知。全局快照、输入、候选撤销和命令执行归受限desktop_control/command_control，不能在公共契约中重新导出
 
 输入热路径不重新枚举命令：目录注册完成后及撤销时发commands_dirty/commands_changed，提供者监视补齐换代失效。通知失败必须保留注册undo。内容投影按业务快照generation、Buffer/query和提供者epoch缓存；重绘/resize/普通文字不使未变历史失效。新Snapshot即使sequence相同也增加generation

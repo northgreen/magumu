@@ -1,7 +1,11 @@
 //! TUI组件服务；绘制只读Desktop，交互和扩展通过受管能力更新
+mod action_dispatch;
+pub mod action_registry;
 pub mod content;
-mod desktop;
+pub(crate) mod desktop;
 pub mod document;
+pub mod keymap;
+mod keymap_buffer;
 mod snapshot;
 pub use document::{Document, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle};
 mod authority;
@@ -17,6 +21,6 @@ mod terminal;
 mod window;
 mod workspace;
 pub use bridge::AgentBridge;
-pub use desktop::{DesktopSession, InputAction, desktop_contract};
+pub use desktop::{DesktopSession, InputAction, InputReply, desktop_contract};
 pub use snapshot::{BufferSnapshot, DesktopSnapshot, TabSnapshot, WindowSnapshot};
 pub use terminal::TerminalClient;

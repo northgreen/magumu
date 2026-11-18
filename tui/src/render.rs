@@ -93,6 +93,7 @@ pub fn prepare(ui: &mut Ui, area: Rect) {
     finish_prepare(ui, area);
 }
 pub(crate) fn begin_prepare(ui: &mut Ui, area: Rect) {
+    ui.reconcile_input();
     ui.last_area = area;
     ui.save_cursor();
     ui.sync_candidates();

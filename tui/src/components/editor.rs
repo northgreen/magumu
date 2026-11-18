@@ -7,6 +7,42 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Application, Error, Result};
 use std::collections::BTreeMap;
 pub const INTERFACE: &str = "ui.editor/v1";
+/// v1适配器只接收规范化的语义编辑事件，不再让用户键位影响旧策略行为
+pub(super) fn legacy_event(
+    action: &str,
+    args: &serde_json::Value,
+    fallback: KeyEvent,
+) -> Result<KeyEvent> {
+    let code = match action {
+        "edit.submit" => KeyCode::Enter,
+        "edit.newline" => return Ok(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+        "edit.backspace" => KeyCode::Backspace,
+        "edit.delete" => KeyCode::Delete,
+        "edit.left" => KeyCode::Left,
+        "edit.right" => KeyCode::Right,
+        "edit.home" => KeyCode::Home,
+        "edit.end" => KeyCode::End,
+        "edit.up" => KeyCode::Up,
+        "edit.down" => KeyCode::Down,
+        "edit.history.previous" => return Ok(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT)),
+        "edit.history.next" => return Ok(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT)),
+        "edit.complete" => KeyCode::Tab,
+        "edit.insert" => {
+            let text = args
+                .get("text")
+                .and_then(|value| value.as_str())
+                .ok_or_else(|| Error::InvalidArguments("insert.text".into()))?;
+            if text.chars().count() != 1 {
+                return Err(Error::InvalidArguments(
+                    "旧编辑策略只支持单字符动作，批量文本请使用Paste".into(),
+                ));
+            }
+            KeyCode::Char(text.chars().next().unwrap())
+        }
+        _ => return Ok(fallback),
+    };
+    Ok(KeyEvent::new(code, KeyModifiers::NONE))
+}
 pub fn contract() -> Contract {
     Contract {
         interface: InterfaceId {
@@ -45,14 +81,34 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("编辑组件调用失败：{error}"))
 }
-pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
+pub(super) async fn install(
+    application: &Application,
+    root: &GuestContext,
+    state: std::rc::Rc<std::cell::RefCell<crate::Ui>>,
+) -> Result<()> {
     application
         .provide_in(
             root,
             contract(),
             vec![next_agent::components::workspace::INTERFACE.into()],
             move |owner, executor| {
+                let state = state.clone();
                 Box::pin(async move {
+                    let cleanup = executor.endpoint(move |_, _| {
+                        let state = state.clone();
+                        Box::pin(async move {
+                            Ok(Effect::new(
+                                Wire::Null,
+                                Box::new(move |_| {
+                                    Box::pin(async move {
+                                        state.borrow_mut().external_editor = true;
+                                        Ok(())
+                                    })
+                                }),
+                            ))
+                        })
+                    })?;
+                    owner.invoke(cleanup, Wire::Null).await?;
                     let workspace = owner
                         .require_object(next_agent::components::workspace::INTERFACE)
                         .await?;
@@ -172,16 +228,12 @@ pub fn validate(editor: &Editor) -> Result<()> {
     }
     Ok(())
 }
-pub(super) async fn key(
+pub(super) async fn legacy_key(
     application: &Application,
     root: &GuestContext,
     state: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
     event: KeyEvent,
 ) -> Result<super::desktop::InputReply> {
-    let (command, deferred) = crate::keys::key_without_editor(&mut state.borrow_mut(), event)?;
-    if !deferred {
-        return Ok(super::control::reply(&state.borrow(), command));
-    }
     let (window, buffer, revision, cursor, request) = {
         let mut state = state.borrow_mut();
         let window = state

@@ -6,6 +6,24 @@ use next_tui::{
     components::{DesktopSession, InputAction},
 };
 use std::{collections::BTreeMap, rc::Rc};
+async fn wait_command(
+    desktop: &DesktopSession,
+    text: &str,
+) -> next_tui::components::DesktopSnapshot {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let snapshot = desktop.inspect().await.unwrap();
+            if snapshot.buffers.iter().any(|buffer| buffer.text == text)
+                && snapshot.message.contains("forged")
+            {
+                return snapshot;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
 async fn setup() -> (Application, Client, DesktopSession, tempfile::TempDir) {
     let application = Application::new();
     application.start().await.unwrap();
@@ -51,8 +69,8 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
         commands:register(ctx:json_encode({name='/probe',usage='文本',description='动态命令',shortcut='Ctrl+q'}),handler)
     end"#;let provider=application.mount(loader.load(Definition{name:"lua-commands".into(),backend:"lua".into(),source:source.into(),inject:vec!["ui.desktop/v1".into(),"ui.commands/v1".into()],provide:vec![]}).unwrap(),composition_core::View::default()).await.unwrap();
     desktop.dispatch(InputAction::Paste("/pro".into())).await.unwrap();desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Tab,KeyModifiers::NONE))).await.unwrap();let completed=desktop.inspect().await.unwrap();assert!(completed.commands.iter().any(|command|command.name=="/probe"&&command.generation>0));assert!(completed.buffers.iter().any(|buffer|buffer.text=="/probe "));assert!(completed.buffers.iter().any(|buffer|buffer.text=="尚未执行"));assert!(client.snapshot().await.unwrap().tasks.is_empty());
-    let result=desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Enter,KeyModifiers::NONE))).await.unwrap();assert!(result.command.is_none(),"公共回调返回的JSON不能冒充业务命令");let invoked=desktop.inspect().await.unwrap();assert!(invoked.buffers.iter().any(|buffer|buffer.text=="执行了：/probe "));assert!(invoked.message.contains("forged"));assert!(client.snapshot().await.unwrap().tasks.is_empty());
-    desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Char('q'),KeyModifiers::CONTROL))).await.unwrap();assert!(desktop.inspect().await.unwrap().buffers.iter().any(|buffer|buffer.text=="执行了：/probe"));application.retire(provider).await.unwrap();desktop.dispatch(InputAction::State).await.unwrap();let removed=desktop.inspect().await.unwrap();assert!(!removed.commands.iter().any(|command|command.name=="/probe"));let before=removed.buffers.iter().find(|buffer|buffer.title=="命令回调面板").unwrap().revision;desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Char('q'),KeyModifiers::CONTROL))).await.unwrap();assert_eq!(desktop.inspect().await.unwrap().buffers.iter().find(|buffer|buffer.title=="命令回调面板").unwrap().revision,before);desktop.close().await.unwrap();client.shutdown().await.unwrap();application.shutdown().await.unwrap();
+    let result=desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Enter,KeyModifiers::NONE))).await.unwrap();assert!(result.command.is_none(),"公共回调返回的JSON不能冒充业务命令");let invoked=wait_command(&desktop,"执行了：/probe ").await;assert!(invoked.message.contains("forged"));assert!(client.snapshot().await.unwrap().tasks.is_empty());
+    desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Char('q'),KeyModifiers::CONTROL))).await.unwrap();wait_command(&desktop,"执行了：/probe").await;application.retire(provider).await.unwrap();desktop.dispatch(InputAction::State).await.unwrap();let removed=desktop.inspect().await.unwrap();assert!(!removed.commands.iter().any(|command|command.name=="/probe"));let before=removed.buffers.iter().find(|buffer|buffer.title=="命令回调面板").unwrap().revision;desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Char('q'),KeyModifiers::CONTROL))).await.unwrap();assert_eq!(desktop.inspect().await.unwrap().buffers.iter().find(|buffer|buffer.title=="命令回调面板").unwrap().revision,before);desktop.close().await.unwrap();client.shutdown().await.unwrap();application.shutdown().await.unwrap();
 }).await;
 }
 #[tokio::test]

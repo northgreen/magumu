@@ -22,6 +22,8 @@ macro_rules! commands {
     };
 }
 commands![
+    ("/keymap", "", "查看当前有效Keymap定义"),
+    ("/describe-key", "KEY", "解释按键，不执行动作"),
     ("/vsplit", "", "左右分割当前窗口，共享 Buffer"),
     ("/split", "", "上下分割当前窗口，共享 Buffer"),
     ("/float", "", "当前窗口切换平铺或浮动"),

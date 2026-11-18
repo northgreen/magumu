@@ -64,8 +64,12 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
             ))
         }
         BufferKind::Status => Projection::text(format!(
-            "{}\nEnter send · Alt+1–4 views · Ctrl+W windows · Ctrl+D exit",
-            ui.message
+            "{}\n[{}] {} · Enter send · Alt+1–4 views · Ctrl+W windows · Ctrl+D exit",
+            ui.keymaps
+                .hint(&ui.input_state)
+                .unwrap_or_else(|| ui.message.clone()),
+            ui.active_mode(),
+            ui.input_state.pending.join(" ")
         )),
         BufferKind::Agents => {
             let items = ui
