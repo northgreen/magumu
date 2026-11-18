@@ -112,6 +112,8 @@ impl LuaToolDefinition {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
+    #[serde(default)]
+    pub timeouts: crate::ModelTimeouts,
     pub name: String,
     pub endpoint: String,
     pub model: String,
@@ -177,6 +179,7 @@ impl Config {
         }
         names.clear();
         for model in &self.models {
+            model.timeouts.validate()?;
             let url = reqwest::Url::parse(&model.endpoint)
                 .map_err(|_| Error::Configuration("invalid model endpoint URL".into()))?;
             if !matches!(url.scheme(), "http" | "https")

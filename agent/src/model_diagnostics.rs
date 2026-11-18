@@ -96,6 +96,27 @@ impl StreamLog {
         let (chain, depth) = causes(error);
         tracing::warn!(event="model_transport_error",phase,timeout=error.is_timeout(),connect=error.is_connect(),request=error.is_request(),body=error.is_body(),decode=error.is_decode(),reason_chain=%chain,source_depth=depth,http_status=self.status,content_type=self.content_type,content_encoding=self.encoding,content_length=self.content_length,chunks=self.chunks,received_bytes=self.bytes,frames=self.frames,pending_bytes=self.pending,first_byte_ms=self.first_byte_ms,idle_ms=self.last_chunk.map(|time|time.elapsed().as_millis()as u64),elapsed_ms=self.started.elapsed().as_millis()as u64,"模型传输失败；原因链仅保留固定标签");
     }
+    pub fn deadline(&self, phase: &'static str, timeout_ms: u64) {
+        tracing::warn!(
+            event = "model_transport_error",
+            phase,
+            timeout = true,
+            timeout_ms,
+            reason_chain = "configured_deadline",
+            source_depth = 0,
+            http_status = self.status,
+            chunks = self.chunks,
+            received_bytes = self.bytes,
+            frames = self.frames,
+            pending_bytes = self.pending,
+            first_byte_ms = self.first_byte_ms,
+            idle_ms = self
+                .last_chunk
+                .map(|time| time.elapsed().as_millis() as u64),
+            elapsed_ms = self.started.elapsed().as_millis() as u64,
+            "模型阶段等待超过配置时限"
+        );
+    }
     pub fn protocol(&self, phase: &'static str, error_kind: &'static str) {
         tracing::warn!(
             event = "model_stream_protocol_error",

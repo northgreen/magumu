@@ -9,6 +9,8 @@ mod journal;
 mod lua;
 mod model;
 mod model_diagnostics;
+mod model_timeouts;
+pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 mod runner;
 mod scheduler;
 mod schema;
@@ -53,6 +55,10 @@ pub enum Error {
     ContextBudgetExceeded,
     Cancelled,
     Model(String),
+    ModelTimeout {
+        phase: ModelTimeoutPhase,
+        timeout_ms: u64,
+    },
     ModelHttp {
         status: u16,
         message: String,
@@ -74,6 +80,14 @@ pub enum Error {
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Self::ModelTimeout { phase, timeout_ms } = self {
+            let label = match phase {
+                ModelTimeoutPhase::Connect => "连接建立",
+                ModelTimeoutPhase::ResponseHeaders => "等待响应头",
+                ModelTimeoutPhase::ResponseBody => "流式读取空闲",
+            };
+            return write!(f, "模型{label}超时（{timeout_ms} ms）");
+        }
         if let Self::ModelHttp { status, message } = self {
             return write!(f, "HTTP {status}: {message}");
         }
@@ -96,6 +110,7 @@ impl Error {
             Self::ContextBudgetExceeded => "ContextBudgetExceeded",
             Self::Cancelled => "Cancelled",
             Self::Model(_) => "Model",
+            Self::ModelTimeout { .. } => "ModelTimeout",
             Self::ModelHttp { .. } => "ModelHttp",
             Self::Io(_) => "Io",
             Self::PartialEffects(_) => "PartialEffects",

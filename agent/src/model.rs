@@ -116,9 +116,11 @@ pub struct HttpModel {
     endpoint: String,
     model: String,
     key: Option<String>,
+    timeouts: crate::ModelTimeouts,
 }
 impl HttpModel {
     pub fn new(config: &crate::ModelConfig) -> Result<Self> {
+        config.timeouts.validate()?;
         let url = reqwest::Url::parse(&config.endpoint)
             .map_err(|e| Error::Configuration(e.to_string()))?;
         if !matches!(url.scheme(), "http" | "https")
@@ -138,15 +140,18 @@ impl HttpModel {
                 })
             })
             .transpose()?;
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(180))
-            .build()
-            .map_err(|e| Error::Model(e.to_string()))?;
+        // reqwest默认无总超时；连接和后续读取不共用绝对截止时间
+        let mut builder = reqwest::Client::builder();
+        if let Some(timeout) = config.timeouts.connect_ms {
+            builder = builder.connect_timeout(std::time::Duration::from_millis(timeout));
+        }
+        let client = builder.build().map_err(|e| Error::Model(e.to_string()))?;
         Ok(Self {
             client,
             endpoint: config.endpoint.clone(),
             model: config.model.clone(),
             key,
+            timeouts: config.timeouts.clone(),
         })
     }
 }
@@ -160,7 +165,7 @@ impl Model for HttpModel {
         let this = self.clone();
         static REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let span = tracing::info_span!("model_request",request_id,model=%self.model.chars().take(128).collect::<String>(),messages=request.messages.len(),tools=request.tools.len(),output_limit=request.output_limit);
+        let span = tracing::info_span!("model_request",request_id,model=%self.model.chars().take(128).collect::<String>(),messages=request.messages.len(),tools=request.tools.len(),output_limit=request.output_limit,connect_timeout_ms=self.timeouts.connect_ms,response_headers_timeout_ms=self.timeouts.response_headers_ms,read_idle_timeout_ms=self.timeouts.read_idle_ms);
         Box::pin(
             async move {
                 let started = std::time::Instant::now();
@@ -186,11 +191,19 @@ impl Model for HttpModel {
                             Error::ModelHttp { status, .. } => Some(*status),
                             _ => None,
                         };
+                        let (timeout_phase, timeout_ms) = match error {
+                            Error::ModelTimeout { phase, timeout_ms } => {
+                                (Some(phase.key()), Some(*timeout_ms))
+                            }
+                            _ => (None, None),
+                        };
                         tracing::warn!(
                             event = "model_request_failed",
                             elapsed_ms,
                             error_kind = error.kind(),
                             http_status,
+                            timeout_phase,
+                            timeout_ms,
                             "模型请求失败；不记录响应正文"
                         );
                     }
@@ -217,13 +230,40 @@ impl HttpModel {
         if let Some(key) = &self.key {
             http = http.bearer_auth(key);
         }
-        let response = http.send().await.map_err(|e| {
-            diagnostics.transport(&e, "response_headers");
+        let response = crate::model_timeouts::wait(
+            self.timeouts.response_headers_ms,
+            crate::ModelTimeoutPhase::ResponseHeaders,
+            http.send(),
+        )
+        .await
+        .inspect_err(|error| {
+            if let Error::ModelTimeout { phase, timeout_ms } = error {
+                diagnostics.deadline(phase.key(), *timeout_ms);
+            }
+        })?
+        .map_err(|e| {
+            diagnostics.transport(
+                &e,
+                if e.is_connect() {
+                    "connect"
+                } else {
+                    "response_headers"
+                },
+            );
+            if e.is_timeout()
+                && e.is_connect()
+                && let Some(timeout_ms) = self.timeouts.connect_ms
+            {
+                return Error::ModelTimeout {
+                    phase: crate::ModelTimeoutPhase::Connect,
+                    timeout_ms,
+                };
+            }
             Error::Model(e.to_string())
         })?;
         diagnostics.headers(&response);
         if !response.status().is_success() {
-            return Err(self.http_error(response).await);
+            return Err(self.http_error(response, &mut diagnostics).await);
         }
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
@@ -235,7 +275,18 @@ impl HttpModel {
                 .collect(),
             ..Default::default()
         };
-        while let Some(chunk) = stream.next().await {
+        // 每次等待下一个块都重新计时，持续输出没有总时限
+        while let Some(chunk) = crate::model_timeouts::wait(
+            self.timeouts.read_idle_ms,
+            crate::ModelTimeoutPhase::ResponseBody,
+            stream.next(),
+        )
+        .await
+        .inspect_err(|error| {
+            if let Error::ModelTimeout { phase, timeout_ms } = error {
+                diagnostics.deadline(phase.key(), *timeout_ms);
+            }
+        })? {
             let chunk = chunk.map_err(|error| {
                 diagnostics.transport(&error, "response_body");
                 Error::Model(error.to_string())
@@ -277,12 +328,35 @@ impl HttpModel {
         diagnostics.protocol("eof", "missing_done");
         Err(Error::Protocol("model stream ended without [DONE]".into()))
     }
-    async fn http_error(&self, response: reqwest::Response) -> Error {
+    async fn http_error(
+        &self,
+        response: reqwest::Response,
+        diagnostics: &mut crate::model_diagnostics::StreamLog,
+    ) -> Error {
         let status = response.status().as_u16();
         let mut body = Vec::new();
         let mut stream = response.bytes_stream();
         // 错误响应同样有界；不把密钥回显或无限日志写进持久化记录
-        while let Some(Ok(chunk)) = stream.next().await {
+        loop {
+            let next = crate::model_timeouts::wait(
+                self.timeouts.read_idle_ms,
+                crate::ModelTimeoutPhase::ResponseBody,
+                stream.next(),
+            )
+            .await;
+            let chunk = match next {
+                Ok(Some(Ok(chunk))) => chunk,
+                Ok(Some(Err(error))) => {
+                    diagnostics.transport(&error, "error_response_body");
+                    break;
+                }
+                Err(Error::ModelTimeout { timeout_ms, .. }) => {
+                    diagnostics.deadline("error_response_body", timeout_ms);
+                    break;
+                }
+                _ => break,
+            };
+            diagnostics.chunk(chunk.len());
             let remaining = 8192_usize.saturating_sub(body.len());
             body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
             if body.len() == 8192 {
@@ -445,6 +519,7 @@ mod error_tests {
                         .unwrap();
                 });
                 let model = HttpModel {
+                    timeouts: Default::default(),
                     client: reqwest::Client::new(),
                     endpoint: format!("http://{address}"),
                     model: "test".into(),

@@ -35,11 +35,20 @@ cargo run -p next-agents -- --config app/config.example.json
   "name": "provider",
   "endpoint": "https://your-provider.example/v1/chat/completions",
   "model": "your-provider-model-id",
-  "api_key_env": "AGENT_MODEL_KEY"
+  "api_key_env": "AGENT_MODEL_KEY",
+  "timeouts": {
+    "connect_ms": 30000,
+    "response_headers_ms": 180000,
+    "read_idle_ms": 180000
+  }
 }
 ```
 
 把 endpoint 换成完整接口地址，model 换成供应商实际模型 ID，在配置之外设置对应环境变量，再创建 agent 或切换模型。新建初始 agent 默认使用第一个已配置模型；恢复的 agent 保留原模型选择
+
+timeouts可省略，默认值如上，单位毫秒。connect_ms限制DNS/TCP/TLS建连；response_headers_ms限制从发起请求到收到响应头的等待（含建连，所以两个限制可能先后触发）；read_idle_ms限制收到响应头后等待下一个数据块的空闲时间，每次收到数据重新计时，不包含本地消费/绘制耗时。没有固定请求总时限，持续流式输出不会因为总耗时超过三分钟而中断
+
+每一项都可单独设为null，表示该项无限等待；要取消全部HTTP等待时限，使用`"timeouts":{"connect_ms":null,"response_headers_ms":null,"read_idle_ms":null}`。省略字段沿用默认值，null与省略不同；0、负数、小数、未知字段和无效超大时限会被拒绝。无限等待仍可主动取消，其他业务预算保持独立。修改模型配置后重启程序生效
 
 当前适配器只实现 OpenAI 兼容 Chat Completions SSE，不支持 Responses、Anthropic Messages、Gemini 原生格式及非流式 JSON。鉴权使用可选的 `Authorization: Bearer`，不支持自定义鉴权头
 

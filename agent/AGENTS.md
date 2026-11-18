@@ -15,6 +15,7 @@
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
 - `model.rs`：演示和脚本模型、OpenAI 兼容 HTTP SSE；分片 UTF-8、工具 JSON 处理及传输安全名称映射
 - `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、头值或模型正文。reqwest的decode=true不等同于压缩错误
+- `model_timeouts.rs`：模型timeouts严格配置，connect_ms/response_headers_ms/read_idle_ms分别默认30s/180s/180s，显式null禁用该项，禁止0与不可表示时限；不设置请求总超时，逐块空闲等待重置计时。超时使用ModelTimeout+明确阶段，不把它降成含糊的Model字符串
 - `components/model_budget.rs`：独立于实现语言的实际请求配额，普通生成、压缩和独立客户端共用每模型信号量，排队可取消
 - `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell
 - `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
