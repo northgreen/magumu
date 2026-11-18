@@ -109,7 +109,7 @@ def main():
                 f"""[package]\nname="app_late_{kind}"\nversion="0.1.0"\nedition="2024"\n[lib]\ncrate-type=["cdylib"]\npath="lib.rs"\n[dependencies]\ncomposition_compat={{path={json.dumps(str(ROOT / "compat"))}}}\ncomposition_native={{path={json.dumps(str(ROOT / "compat-native"))}}}\n[profile.dev]\ndebug=0\nincremental=false\n"""
             )
             source = (
-                fixture.replace(
+                ((ROOT / "app/tests/fixtures/adapter_module.rs").read_text() if kind=="adapter" else fixture).replace(
                     'std::env::var("FIXTURE_KIND").unwrap_or_default()=="model"',
                     "true" if kind == "model" else "false",
                 )
@@ -117,6 +117,11 @@ def main():
                 .replace("NATIVE_PANEL_VERSION", "NativePanel" + version)
                 .replace("NATIVE_COMMAND_VERSION", "NativeCommand" + version)
             )
+            if kind=="adapter" and version=="Bad":
+                source=source.replace('"type":"number"','"type":"string"')
+            if kind=="adapter":
+                with (package/"Cargo.toml").open("a") as manifest:
+                    manifest.write('\n[dependencies.serde_json]\nversion="1"\n')
             (package / "lib.rs").write_text(source)
             build = subprocess.Popen(
                 [
@@ -212,6 +217,7 @@ def main():
             keys_manifest=directory/"native_keys.json"
             keys_manifest.write_text(json.dumps({"name":"late-keys","backend":"native","path":str(panel),"target":{"kind":"service","interface":"late.panel/v1","ui":True},"requires":["ui.desktop/v1","ui.actions/v1"],"entry":"activate_keys"}))
             command("/component-load "+str(keys_manifest),"NativePanelKeys")
+            until(lambda:"组件 late-keys "in visible(),"native key contribution committed")
             send("\x1bOQ")
             until(lambda:"NativeCommandKeys"in visible(),"native Action and buffer-local F2 binding")
             send("\x17i")
@@ -220,6 +226,31 @@ def main():
             assert len(snapshots()["runs"]) == 2, (
                 "panel/command operations created extra runs"
             )
+            send("\x1b2")
+            until(lambda:"TASKS"in visible(),"unobscured tasks Tab for Provider management")
+            send("\x17i")
+            adapter=build("adapter","AdapterOne")
+            adapter_manifest=directory/"adapter.json"
+            adapter_manifest.write_text(json.dumps({"name":"late-api","backend":"native","path":str(adapter),"target":{"kind":"adapter","api_type":"late-native"}}))
+            command("/component-load "+str(adapter_manifest),"组件 late-api 已加载")
+            provider_path=directory/"provider.json"
+            provider_path.write_text(json.dumps({"name":"late","adapter":"late-native","endpoint":"native://local","models":[{"name":"fast","model":"remote-new","context_length":32000,"max_output_tokens":2048,"output_limit":1024,"parameters":{"temperature":0.5}}]}))
+            command("/provider-load "+str(provider_path),"Provider late 已加载")
+            send("/model late/fast\r")
+            until(lambda:next(iter(snapshots().get("agents",{}).values()),{}).get("model")=="late/fast","new Adapter Provider model selected")
+            send("verify unknown api type\r")
+            until(lambda:any(run.get("text")=="NativeModelAdapterOne:remote-new"for run in snapshots().get("runs",{}).values()),"unknown API type used by real agent")
+            build("adapter","AdapterTwo")
+            command("/component-reload late-api","组件 late-api 已加载")
+            send("verify api replacement\r")
+            until(lambda:any(run.get("text")=="NativeModelAdapterTwo:remote-new"for run in snapshots().get("runs",{}).values()),"replaced Adapter used without host rebuild")
+            assert len(snapshots()["runs"])==4,"Adapter replacement replayed a Run"
+            build("adapter","Bad")
+            command("/component-reload late-api","InvalidArguments")
+            send("verify failed adapter rollback\r")
+            until(lambda:sum(run.get("text")=="NativeModelAdapterTwo:remote-new"for run in snapshots().get("runs",{}).values())==2,"failed Adapter replacement restored previous implementation")
+            assert len(snapshots()["runs"])==5,"failed replacement replayed work"
+            command("/component-unload late-api","组件 late-api 已退役")
             assert digest() == before
             send("\x04")
             deadline = time.monotonic() + 12
@@ -229,7 +260,7 @@ def main():
             assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output
             print(
-                "PTY PASS: fixed running app -> unknown native model/panel -> same-path reload -> native Action and buffer-local F2 -> safe unload -> clean terminal; host hash unchanged"
+                "PTY PASS: fixed running app -> unknown native model/panel/Adapter -> runtime Provider and model budget -> same-path replacement without Run replay -> native Action/F2 -> safe unload; host hash unchanged"
             )
         finally:
             if process.poll() is None:

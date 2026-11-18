@@ -78,7 +78,7 @@ def main():
             for i in range(4):
                 (root / f"doc{i}.md").write_text("中文文档 原始内容与代码符号\n" * 500)
             config = {
-                "version": 1,
+                "version": 2,
                 "roles": [
                     {
                         "name": "reader",
@@ -86,15 +86,14 @@ def main():
                         "tools": ["fs.read", "history.read"],
                     }
                 ],
-                "models": [
+                "providers": [
                     {
                         "name": "local",
-                        "model": "test",
+                        "adapter":"openai-chat-completions",
+                        "models":[{"name":"test","model":"test","context_length":14000,"max_output_tokens":1024,"output_limit":1024}],
                         "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
                     }
                 ],
-                "context_limit": 14000,
-                "output_reserve": 1024,
             }
             path = root / "config.json"
             path.write_text(json.dumps(config))

@@ -55,14 +55,14 @@ def main():
             root = Path(directory)
             endpoint = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
             config = {
-                "version": 1,
+                "version": 2,
                 "roles": [
                     {"name": "reader", "system_prompt": "只回复文本", "tools": []}
                 ],
-                "models": [
-                    {"name": "bad", "model": "invalid-model", "endpoint": endpoint},
-                    {"name": "good", "model": "valid-model", "endpoint": endpoint},
-                ],
+                "providers": [{"name":"local","adapter":"openai-chat-completions","endpoint":endpoint,"models":[
+                    {"name":"bad","model":"invalid-model","context_length":32768,"max_output_tokens":8192,"output_limit":4096},
+                    {"name":"good","model":"valid-model","context_length":32768,"max_output_tokens":8192,"output_limit":4096}
+                ]}],
             }
             config_path = root / "config.json"
             config_path.write_text(json.dumps(config))
@@ -139,9 +139,9 @@ def main():
                     and failure["detail"]["status"] == 400
                 )
                 assert not snapshot()["tools"], "模型失败测试不应执行工具"
-                os.write(master, b"/model good\r")
+                os.write(master, b"/model local/good\r")
                 until(
-                    lambda: next(iter(snapshot()["agents"].values()))["model"] == "good"
+                    lambda: next(iter(snapshot()["agents"].values()))["model"] == "local/good"
                 )
                 output.clear()
                 os.write(master, "再试\r".encode())

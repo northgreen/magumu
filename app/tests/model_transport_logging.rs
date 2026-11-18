@@ -41,7 +41,7 @@ fn run(body: &str, extra_length: usize) -> Vec<serde_json::Value> {
     let directory = tempfile::tempdir().unwrap();
     let logs = directory.path().join("logs");
     let config = directory.path().join("config.json");
-    std::fs::write(&config,serde_json::json!({"version":1,"roles":[{"name":"reader","system_prompt":"PRIVATE_SYSTEM_SENTINEL","tools":[]}],"models":[{"name":"local","endpoint":format!("http://{address}/PRIVATE_URL_SENTINEL"),"model":"local-test","api_key_env":"TRANSPORT_TEST_KEY"}]}).to_string()).unwrap();
+    std::fs::write(&config,serde_json::json!({"version":2,"roles":[{"name":"reader","system_prompt":"PRIVATE_SYSTEM_SENTINEL","tools":[]}],"providers":[{"name":"local","adapter":"openai-chat-completions","endpoint":format!("http://{address}/PRIVATE_URL_SENTINEL"),"api_key_env":"TRANSPORT_TEST_KEY","models":[{"name":"test","model":"local-test","context_length":32768,"max_output_tokens":4096,"output_limit":4096}]}]}).to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
         .args([
             "--memory",

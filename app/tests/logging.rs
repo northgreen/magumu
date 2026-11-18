@@ -119,7 +119,7 @@ fn model_failure_logs_status_and_run_context_without_keys_or_error_body() {
     let dir = tempfile::tempdir().unwrap();
     let logs = dir.path().join("logs");
     let config = dir.path().join("config.json");
-    std::fs::write(&config,serde_json::json!({"version":1,"roles":[{"name":"reader","system_prompt":"SYSTEM_PROMPT_SENTINEL","tools":[]}],"models":[{"name":"local","endpoint":format!("http://{address}/v1/chat/completions"),"model":"test-model","api_key_env":"LOGGING_TEST_API_KEY"}]}).to_string()).unwrap();
+    std::fs::write(&config,serde_json::json!({"version":2,"roles":[{"name":"reader","system_prompt":"SYSTEM_PROMPT_SENTINEL","tools":[]}],"providers":[{"name":"local","adapter":"openai-chat-completions","endpoint":format!("http://{address}/v1/chat/completions"),"api_key_env":"LOGGING_TEST_API_KEY","models":[{"name":"test","model":"test-model","context_length":32768,"max_output_tokens":4096,"output_limit":4096}]}]}).to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
         .args(["--memory", "--headless", "--prompt", "USER_PROMPT_SENTINEL"])
         .arg("--config")

@@ -105,7 +105,7 @@ impl Logging {
             .secrets
             .write()
             .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
-        for model in &config.models {
+        for model in &config.providers {
             if let Some(key) = model
                 .api_key_env
                 .as_ref()
@@ -117,6 +117,24 @@ impl Logging {
             }
         }
         Ok(())
+    }
+    pub fn credential_protector(&self) -> crate::components::CredentialProtector {
+        let secrets = self.secrets.clone();
+        std::rc::Rc::new(move |provider| {
+            if let Some(name) = &provider.api_key_env {
+                let key = std::env::var(name)
+                    .map_err(|_| Error::Configuration("缺失Provider密钥环境变量".into()))?;
+                if !key.is_empty() {
+                    let mut secrets = secrets
+                        .write()
+                        .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
+                    if !secrets.contains(&key) {
+                        secrets.push(key);
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 }
 impl Drop for Logging {

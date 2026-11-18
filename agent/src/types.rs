@@ -281,6 +281,8 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 可信宿主已装配Provider后发布其模型与预算，不向模型工具授予此入口
+    RegisterProvider(Box<crate::ProviderConfig>),
     RebuildContext {
         agent: Id,
     },
@@ -386,6 +388,7 @@ impl Command {
             Self::UpdateRole(_) => "UpdateRole",
             Self::ChangeModel { .. } => "ChangeModel",
             Self::Compress { .. } => "Compress",
+            Self::RegisterProvider(_) => "RegisterProvider",
         }
     }
 }

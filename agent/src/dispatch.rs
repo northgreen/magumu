@@ -5,6 +5,41 @@ use tokio_util::sync::CancellationToken;
 impl Engine {
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
         match command {
+            Command::RegisterProvider(provider) => {
+                let provider = *provider;
+                provider.validate()?;
+                if self
+                    .config
+                    .providers
+                    .iter()
+                    .any(|known| known.name == provider.name)
+                {
+                    return Err(Error::Configuration(
+                        "Provider已存在；不允许隐式覆盖运行中的配置".into(),
+                    ));
+                }
+                for model in &provider.models {
+                    let alias = provider.model_id(model);
+                    if self.models.contains_key(&alias) {
+                        return Err(Error::Configuration("模型身份已存在".into()));
+                    }
+                    self.client
+                        .application()
+                        .interfaces()
+                        .describe(&crate::components::model::interface(&alias))
+                        .map_err(|_| Error::Configuration("Provider尚未装配".into()))?;
+                }
+                for model in &provider.models {
+                    let alias = provider.model_id(model);
+                    self.models.insert(
+                        alias.clone(),
+                        crate::components::model::client(self.client.application().clone(), &alias),
+                    );
+                }
+                self.config.providers.push(provider);
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
             Command::RebuildContext { agent } => {
                 let a = self
                     .snapshot
@@ -375,7 +410,7 @@ impl Engine {
                 let session = a.session;
                 let source = self.snapshot.sessions[&session].clone();
                 let model = self.models[&a.model].clone();
-                let builder = self.builder();
+                let builder = self.builder(&a.model);
                 let tx = self.client.tx.clone();
                 tokio::task::spawn_local(async move {
                     let result = builder

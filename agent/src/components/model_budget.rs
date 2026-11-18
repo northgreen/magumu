@@ -23,7 +23,7 @@ fn contract() -> Contract {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
 }
-pub(crate) async fn install(application: &Application, limit: usize) -> Result<()> {
+pub async fn install(application: &Application, limit: usize) -> Result<()> {
     let slots = Rc::new(RefCell::new(
         BTreeMap::<String, Arc<tokio::sync::Semaphore>>::new(),
     ));

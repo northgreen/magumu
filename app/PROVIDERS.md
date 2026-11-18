@@ -1,0 +1,113 @@
+# Provider、模型与API type
+
+应用配置只接受`version: 2`，不兼容旧开发版的根models、context_limit和output_reserve字段。Keymap配置仍是独立的version1文档，不受此变更影响
+
+## 配置模型
+
+```json
+{
+  "version": 2,
+  "roles": [{"name": "reader", "system_prompt": "先检查文件再回答", "tools": ["fs.read", "fs.list"]}],
+  "providers": [{
+    "name": "primary",
+    "adapter": "openai-chat-completions",
+    "adapter_version": 1,
+    "endpoint": "https://provider.example/v1/chat/completions",
+    "api_key_env": "PRIMARY_API_KEY",
+    "timeouts": {"connect_ms": 30000, "response_headers_ms": 180000, "read_idle_ms": null},
+    "max_concurrent": 4,
+    "retry": {"max_attempts": 3, "initial_delay_ms": 500, "max_delay_ms": 10000, "statuses": [429, 502, 503, 504], "transport_errors": false},
+    "options": {},
+    "models": [{
+      "name": "fast",
+      "model": "remote-model-id",
+      "context_length": 131072,
+      "max_output_tokens": 8192,
+      "output_limit": 4096,
+      "parameters": {"temperature": 0.7}
+    }]
+  }]
+}
+```
+
+用`--config 配置.json`加载，设置密钥环境变量后启动。agent使用稳定名称`primary/fast`，例如`/model primary/fast`；模型的name是本地名称，model是发给API的实际ID。没有配置Provider时可用离线demo模型；指定的Adapter缺失或不兼容时会报错，不退回demo或其他协议
+
+Provider名称与模型本地名称只能包含ASCII字母、数字、点、下划线和横线，组合后的provider/model完整身份最长128字节。Provider名称全局唯一，模型name在Provider内唯一；不把进程内句柄写入业务Journal。运行时载入的Provider下次启动仍需放入配置，缺失模型会明确报错，不做旧别名映射
+
+## 三层职责
+
+- Adapter是core组件提供的API type，实现请求编码、流解析和供应商错误转换。内置组件提供openai-chat-completions；其他组件可发布新type
+- Provider引用Adapter，持地址、鉴权引用、超时、重试、共享连接与并发配额
+- Model持身份、上下文长度、输出上限和生成参数。多个模型可复用同一Provider和连接池
+
+适配器按开放字符串身份和主版本解析，不依赖宿主中的协议enum或按名称switch。现有agent仍使用generate/tokens模型契约，执行循环不处理供应商JSON
+
+## 预算与参数
+
+context_length是输入与输出的上下文总预算；output_limit是本应用实际请求的输出限制，也作为输入投影时的输出预留；max_output_tokens是该模型允许的最大输出。三项必须为正整数，output_limit不能超过max_output_tokens，预算还须容纳安全余量。切换模型后，普通请求、上下文投影和摘要使用所选模型的预算，完整原始历史继续保留
+
+parameters由Adapter的参数Schema校验。内置Chat Completions支持temperature、top_p、frequency_penalty、presence_penalty、seed、stop；不能在parameters里覆盖messages、tools、stream、model、鉴权或超时。Provider的options同样由Adapter发布的Schema校验，内置组件当前只接受空对象
+
+未知字段、重复身份、未知选项、无效Schema或输出预算错误都在发布前拒绝，不以供应商静默忽略作为校验通过
+
+## 超时、配额与重试
+
+每项超时可省略使用默认值，也可显式null无限等待：
+
+| 字段 | 默认毫秒 | 作用 |
+|---|---:|---|
+| connect_ms | 30000 | DNS/TCP/TLS建连 |
+| response_headers_ms | 180000 | 请求开始至响应头，包含建连 |
+| read_idle_ms | 180000 | 响应头后等待下一个数据块，逐块重置 |
+
+没有HTTP总时限，本地消费时间不算读取空闲；不限时仍可主动取消。0、负数、小数和不可表示时限会被拒绝
+
+max_concurrent默认4，约束同一Provider所有模型的实际生成尝试。max_per_model仍是单模型调度/宿主上限，不能替代Provider共享配额
+
+retry默认max_attempts=1，即不自动重试。次数包含首次，最多10次；默认候选状态为429/502/503/504，可显式配置408/429/500/502/503/504中的状态。400/401、配置/参数/协议错误不重试；transport_errors显式开启后才允许无已发布事件的ModelTransport失败重试，本地配置触发的ModelTimeout不属于此项
+
+延迟指数增长并带小幅抖动，受max_delay_ms限制；合法Retry-After秒数或HTTP日期优先，仍受最大延迟限制。退避释放Provider并发许可，等待配额与退避均可取消。每次尝试使用独立受管子作用域，失败资源在重试前清理
+
+**发布任何模型事件后不自动重试**，包括文本、工具调用、用量或Finished。中途断流明确失败，不拼接第二次回答，不重复执行工具。即使响应尚未发布，也不能保证远端未处理/未计费；自动重试不承诺远端恰好一次
+
+## 加载新的Adapter
+
+组件清单使用明确目标：
+
+```json
+{
+  "name": "custom-api",
+  "backend": "lua",
+  "path": "adapter.lua",
+  "target": {"kind": "adapter", "api_type": "custom-chat", "version": 1},
+  "requires": []
+}
+```
+
+放入配置components后，宿主先装配Adapter，再校验和装配Provider，最后启动agent。无界面运行不依赖TUI。原生模块使用backend=native以及动态库路径，不传递Rust ABI
+
+运行中也可先`/component-load Adapter清单.json`，再`/provider-load Provider.json`；后一个文件是上例providers数组中的单个对象，没有额外根包装。新增Provider不会覆盖同名配置，也不会自动切换agent；随后用`/model Provider/Model`选择。运行时密钥引用先登记到宿主脱敏器，再交给Adapter，密钥值不写配置或日志
+
+`/component-reload 名称`替换Adapter，`/component-unload 名称`退役。候选Adapter先在短作用域中验证describe/open和现有模型的参数/客户端契约，成功后才撤下旧实现；预验证不发起模型生成。已开始请求受原代次租约监管，不跨代次重试或重放。卸载后原模型不可调用，不偷偷切到其他实现
+
+Provider模型不允许被完整Model目标覆盖，防止绕过Provider策略；独立的完整Model组件仍可用于不属于Provider的本地能力
+
+## Adapter公共契约
+
+API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约构造器见`next_agent::components::adapter::contract`。宿主加载组件时预先声明契约，Lua可用ctx:describe发现，无须逐模型编写语言绑定
+
+- describe() → JSON字符串：capabilities以及options/parameters两份严格JSON Schema。capabilities包含input（当前统一消息需要text）、tools布尔值、token_count（conservative或exact）、authentication鉴权方式名称数组；不支持工具的Adapter收到工具请求会明确拒绝，未声明鉴权能力不能配置api_key_env。Schema根必须是type=object且additionalProperties=false，使用agent支持的严格Schema子集
+- open(JSON字符串) → `api.model_client/v1`对象：输入为`{provider: ProviderConfig, model: ModelConfig}`；只创建受管客户端，不执行生成
+- 客户端generate(JSON ModelRequest, observer) → JSON序列化的Result<(), agent::Error>，例如`{"Ok":null}`
+- 客户端tokens(text) → u64：本地计数；不能计算时使用保守估算，不伪称精确tokenizer
+- observer的push(JSON ModelEvent)发布事件，cancelled()等待取消；请求结束必须释放事件发送权，不依赖Lua GC
+
+ModelEvent保持Text、Call、Usage、Finished；API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
+
+凭据仅向获授Provider配置的Adapter开放，不进入公开目录或日志。Adapter属于受信组件；进程内原生模块不是恶意代码沙箱，Lua仅拥有requires明确授予的服务目录，不借调用者私有目录扩大能力
+
+原始Adapter工厂只供可信宿主装配Provider，不能通过普通模块的requires授予，避免把任意环境变量密钥和任意端点的组合能力泄露给扩展。api命名空间也不能用通用service目标替换；必须使用adapter目标，经过工厂和模型预验证
+
+## 验证
+
+`cargo test -p next_agent --test providers --test adapter_lua`实际验证重试边界、配额、参数、模型切换预算、Lua单Adapter多Provider和严格配置。`python3 app/tests/pty_components.py`在固定app启动后才编译未知原生API type，加载Provider、执行任务、替换及拒绝坏Schema，检查宿主哈希不变且无Run重放。所有网络测试只用本地回环服务

@@ -16,7 +16,7 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 默认使用离线 DemoModel，不请求外部服务。真实 HTTP 端点和 API 密钥环境变量名必须显式配置；不得把密钥值写入示例、历史或文档
 
-每个模型可选timeouts对象：connect_ms/response_headers_ms/read_idle_ms，单位正整数毫秒或null无限，省略使用30s/180s/180s。响应头计时含连接过程，流空闲每块重置，不设置HTTP总时限。strict配置与真实TLS握手停滞/延迟响应头/停滞流/持续慢流/无限等待取消测试见agent/tests/model_timeouts.rs
+每个Provider可选timeouts对象：connect_ms/response_headers_ms/read_idle_ms，单位正整数毫秒或null无限，省略使用30s/180s/180s。响应头计时含连接过程，流空闲每块重置，不设置HTTP总时限。应用只接受version2的providers结构，不解析旧根models或全局上下文预算。Adapter按组件目标加载，不在app硬编码协议分支。strict配置与真实TLS握手停滞/延迟响应头/停滞流/持续慢流/无限等待取消测试见agent/tests/model_timeouts.rs
 
 默认按规范化工作区在用户状态目录保存数据，依次使用 XDG_STATE_HOME、LOCALAPPDATA、HOME/.local/state。--journal 覆盖路径，--memory 禁用磁盘持久化，两者互斥
 

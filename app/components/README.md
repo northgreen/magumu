@@ -16,7 +16,7 @@ TUI输入：
 
 `model.json`替换demo别名的实际模型，产生固定中文回复；`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
 
-也可以把清单对象放进版本1配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件
+也可以把清单对象放进版本2配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":1}`，由Provider选择，完整示例见[Provider指南](../PROVIDERS.md)
 
 ```json
 {

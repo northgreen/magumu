@@ -1,4 +1,17 @@
 use next_agent::*;
+#[test]
+fn adapter_factories_cannot_be_replaced_as_generic_services_or_granted_to_arbitrary_modules() {
+    let interface = components::adapter::interface("openai-chat-completions", 1);
+    let mut input = manifest();
+    input["target"] = json!({"kind":"service","interface":interface});
+    assert!(parse(input.clone()).is_err());
+    input["target"] = json!({"kind":"model","alias":"demo"});
+    input["requires"] = json!([interface]);
+    assert!(parse(input.clone()).is_err());
+    input["target"] = json!({"kind":"adapter","api_type":"custom-api"});
+    input["requires"] = json!([]);
+    assert!(parse(input).is_ok());
+}
 use serde_json::{Value, json};
 fn manifest() -> Value {
     json!({"name":"model","backend":"lua","path":"module.lua","target":{"kind":"model","alias":"demo"},"requires":[]})
@@ -66,14 +79,14 @@ fn component_lists_reject_duplicates_cycles_and_mismatched_contracts() {
     assert!(parse(input).is_err());
 }
 #[test]
-fn config_resolves_component_paths_relative_to_its_file_without_changing_version_one() {
+fn config_resolves_component_paths_relative_to_version_two_file() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = serde_json::to_value(Config::demo()).unwrap();
     config["components"] = json!([manifest()]);
     let path = directory.path().join("config.json");
     std::fs::write(&path, config.to_string()).unwrap();
     let loaded = Config::load(&path).unwrap();
-    assert_eq!(loaded.version, 1);
+    assert_eq!(loaded.version, 2);
     assert_eq!(
         loaded.components[0].path,
         directory.path().join("module.lua")

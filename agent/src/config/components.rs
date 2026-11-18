@@ -15,6 +15,11 @@ pub enum ComponentBackend {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ComponentTarget {
+    Adapter {
+        api_type: String,
+        #[serde(default = "adapter_version")]
+        version: u32,
+    },
     Model {
         alias: String,
     },
@@ -29,6 +34,9 @@ pub enum ComponentTarget {
         #[serde(default)]
         ui: bool,
     },
+}
+fn adapter_version() -> u32 {
+    1
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +56,9 @@ impl ComponentConfig {
     }
     pub fn contract(&self) -> Option<Contract> {
         match &self.target {
+            ComponentTarget::Adapter { api_type, version } => {
+                Some(crate::components::adapter::contract(api_type, *version))
+            }
             ComponentTarget::Model { alias } => Some(crate::components::model::contract(alias)),
             ComponentTarget::Context => Some(crate::components::context::contract()),
             ComponentTarget::Tool { spec } => Some(crate::components::tool::contract(spec)),
@@ -88,6 +99,17 @@ impl ComponentConfig {
             ComponentTarget::Model { alias } => {
                 if alias.is_empty() || alias.len() > 128 {
                     return Err(Error::Configuration("无效组件模型别名".into()));
+                }
+            }
+            ComponentTarget::Adapter { api_type, version } => {
+                if api_type.is_empty()
+                    || api_type.len() > 128
+                    || !api_type
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                    || *version == 0
+                {
+                    return Err(Error::Configuration("无效Adapter身份".into()));
                 }
             }
             ComponentTarget::Tool { spec } => {
@@ -164,7 +186,7 @@ impl ComponentConfig {
     }
 }
 fn validate_service(interface: &str, ui: bool) -> Result<()> {
-    if ["agent.", "app.", "application.", "composition."]
+    if ["agent.", "api.", "app.", "application.", "composition."]
         .iter()
         .any(|prefix| interface.starts_with(prefix))
     {
@@ -196,7 +218,8 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
     Ok(())
 }
 fn privileged(name: &str) -> bool {
-    name.starts_with("app.")
+    name.starts_with("api.adapter_")
+        || name.starts_with("app.")
         || name.starts_with("application.")
         || [
             "agent.coordinator/v1",

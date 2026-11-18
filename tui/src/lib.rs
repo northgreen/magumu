@@ -265,6 +265,7 @@ mod tests {
                 tools: vec![],
                 text: "partial reply".into(),
                 error: Some(next_agent::Error::ModelHttp {
+                    retry_after_ms: None,
                     status: 400,
                     message: "Unsupported model name".into(),
                 }),

@@ -17,10 +17,10 @@ async fn provider_rejections_keep_status_and_bounded_actionable_details() {
             let(mut socket,_)=listener.accept().await.unwrap();let mut request=[0;8192];assert!(socket.read(&mut request).await.unwrap()>0);
             let header=format!("HTTP/1.1 {status} Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len());socket.write_all(header.as_bytes()).await.unwrap();let _=socket.write_all(body.as_bytes()).await;
         });
-        let model=HttpModel::new(&ModelConfig{name:"local".into(),model:"wrong-name".into(),endpoint:format!("http://{address}/v1/chat/completions"),api_key_env:None,timeouts:Default::default()}).unwrap();
+        let model=HttpModel::new(&HttpModelSettings{name:"local".into(),model:"wrong-name".into(),endpoint:format!("http://{address}/v1/chat/completions"),api_key_env:None,timeouts:Default::default()}).unwrap();
         let(tx,_)=tokio::sync::mpsc::channel(4);
         let error=model.generate(ModelRequest{messages:vec![Message::text("user","hello")],tools:vec![],output_limit:32},tx,CancellationToken::new()).await.unwrap_err();
-        assert!(matches!(&error,Error::ModelHttp{status:code,message} if *code==status&&message.contains(expected)&&message.chars().count()<=2048));
+        assert!(matches!(&error,Error::ModelHttp{status:code,message,..} if *code==status&&message.contains(expected)&&message.chars().count()<=2048));
         assert!(error.to_string().contains(&format!("HTTP {status}")));server.await.unwrap();
     }
 }).await;

@@ -1,4 +1,5 @@
 //! 可信宿主组件装配。模型与脚本不能获得此管理对象
+mod adapters;
 mod commands;
 #[cfg(test)]
 mod failure_tests;
@@ -25,7 +26,7 @@ fn contract() -> Contract {
             major: 1,
         },
         types: BTreeMap::new(),
-        methods: ["load", "reload", "unload", "list"]
+        methods: ["load", "reload", "unload", "list", "provider-load"]
             .into_iter()
             .map(|name| {
                 (
@@ -52,6 +53,9 @@ struct Record {
     origin: Option<PathBuf>,
 }
 pub struct Manager {
+    credential_protector: RefCell<Option<CredentialProtector>>,
+    client: RefCell<Option<Client>>,
+    providers: RefCell<BTreeMap<String, ProviderConfig>>,
     application: Application,
     tools: Tools,
     records: RefCell<BTreeMap<String, Record>>,
@@ -59,9 +63,13 @@ pub struct Manager {
     ui: RefCell<Option<GuestContext>>,
     operations: tokio::sync::Mutex<()>,
 }
+pub(crate) type CredentialProtector = Rc<dyn Fn(&ProviderConfig) -> Result<()>>;
 impl Manager {
     pub async fn install(application: Application, tools: Tools) -> Result<Rc<Self>> {
         let manager = Rc::new(Self {
+            credential_protector: RefCell::new(None),
+            client: RefCell::new(None),
+            providers: Default::default(),
             application: application.clone(),
             tools,
             records: RefCell::new(BTreeMap::new()),
@@ -82,6 +90,7 @@ impl Manager {
                             };
                             let result = match method.as_str() {
                                 "load" => service.load_file(Path::new(&input)).await,
+                                "provider-load" => service.load_provider(Path::new(&input)).await,
                                 "reload" => service.reload(&input).await,
                                 "unload" => service.unload(&input).await,
                                 "list" => service.list().await,
@@ -100,6 +109,63 @@ impl Manager {
     }
     pub fn set_ui(&self, context: GuestContext) {
         *self.ui.borrow_mut() = Some(context);
+    }
+    pub fn set_client(&self, client: Client, providers: &[ProviderConfig]) {
+        *self.client.borrow_mut() = Some(client);
+        self.providers.borrow_mut().extend(
+            providers
+                .iter()
+                .map(|provider| (provider.name.clone(), provider.clone())),
+        );
+    }
+    async fn load_provider(&self, path: &Path) -> Result<String> {
+        let _operation = self.operations.lock().await;
+        let client = self
+            .client
+            .borrow()
+            .clone()
+            .ok_or_else(|| Error::Configuration("协调器未就绪".into()))?;
+        let input = loading::read_text(path, 2 * 1024 * 1024).await?;
+        let provider: ProviderConfig = serde_json::from_str(&input)?;
+        provider.validate()?;
+        if self.providers.borrow().contains_key(&provider.name) {
+            return Err(Error::Configuration("Provider已存在".into()));
+        }
+        if let Some(protect) = self.credential_protector.borrow().clone() {
+            protect(&provider)?;
+        } else if provider.api_key_env.is_some() {
+            return Err(Error::Configuration("宿主未安装凭据脱敏登记器".into()));
+        }
+        next_agent::components::providers::install(
+            &self.application,
+            std::slice::from_ref(&provider),
+        )
+        .await?;
+        if let Err(error) = client
+            .command(Command::RegisterProvider(Box::new(provider.clone())))
+            .await
+        {
+            for model in &provider.models {
+                if let Some(binding) = self
+                    .application
+                    .provider(&next_agent::components::model::interface(
+                        &provider.model_id(model),
+                    ))
+                    .await
+                    .map_err(bridge)?
+                {
+                    self.application
+                        .retire(binding.fiber)
+                        .await
+                        .map_err(bridge)?;
+                }
+            }
+            return Err(error);
+        }
+        self.providers
+            .borrow_mut()
+            .insert(provider.name.clone(), provider.clone());
+        Ok(format!("Provider {} 已加载", provider.name))
     }
     pub async fn install_many(&self, manifests: Vec<ComponentConfig>) -> Result<()> {
         let mut pending = manifests;
@@ -122,6 +188,9 @@ impl Manager {
         }
         Ok(())
     }
+    pub fn protect_credentials_with(&self, protect: CredentialProtector) {
+        *self.credential_protector.borrow_mut() = Some(protect);
+    }
     pub async fn load_file(&self, path: &Path) -> Result<String> {
         let source = loading::read_text(path, 2 * 1024 * 1024).await?;
         let manifest = ComponentConfig::parse(&source, path.parent().unwrap_or(Path::new(".")))?;
@@ -143,6 +212,18 @@ impl Manager {
     }
     async fn load(&self, config: ComponentConfig, origin: Option<PathBuf>) -> Result<String> {
         let _operation = self.operations.lock().await;
+        if let ComponentTarget::Model { alias } = &config.target
+            && self.providers.borrow().values().any(|provider| {
+                provider
+                    .models
+                    .iter()
+                    .any(|model| provider.model_id(model) == *alias)
+            })
+        {
+            return Err(Error::Configuration(
+                "Provider模型只能通过Adapter替换，不允许绕过Provider策略".into(),
+            ));
+        }
         let name = config.name.clone();
         let interface = config.interface();
         if self.records.borrow().get(&name).is_some_and(|record| {
@@ -172,6 +253,13 @@ impl Manager {
             None
         };
         let prepared = loading::prepare(&self.application, config).await?;
+        let providers = self
+            .providers
+            .borrow()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        adapters::preflight(&self.application, &prepared, &providers).await?;
         for required in &prepared.config.requires {
             if self
                 .application
@@ -292,7 +380,33 @@ impl Manager {
                 .map_err(bridge)?;
             let result = scope.require(&interface).await.map(|_| ()).map_err(bridge);
             let cleanup = scope.close().await.map_err(bridge);
-            result.and(cleanup)
+            result.and(cleanup)?;
+            if let ComponentTarget::Adapter { api_type, version } = &prepared.config.target {
+                let providers = self
+                    .providers
+                    .borrow()
+                    .values()
+                    .filter(|provider| {
+                        provider.adapter == *api_type && provider.adapter_version == *version
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for provider in providers {
+                    for model in &provider.models {
+                        let name =
+                            next_agent::components::model::interface(&provider.model_id(model));
+                        let scope = self
+                            .application
+                            .scope("app.adapter.verify-model", vec![name.clone()])
+                            .await
+                            .map_err(bridge)?;
+                        let result = scope.require(&name).await.map(|_| ()).map_err(bridge);
+                        let cleanup = scope.close().await.map_err(bridge);
+                        result.and(cleanup)?;
+                    }
+                }
+            }
+            Ok::<_, Error>(())
         }
         .await;
         if let Err(error) = result {

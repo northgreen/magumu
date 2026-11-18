@@ -260,7 +260,7 @@ async fn http_stream_reassembles_fragmented_utf8_and_tool_arguments() {
         let body="data: {\"choices\":[{\"delta\":{\"content\":\"中文\",\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{\"name\":\"fs.read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
         for chunk in body.as_bytes().chunks(3){socket.write_all(chunk).await.unwrap();tokio::task::yield_now().await;}
     });
-    let model=HttpModel::new(&ModelConfig{name:"local".into(),endpoint:format!("http://{address}/v1/chat/completions"),model:"fake".into(),api_key_env:None,timeouts:Default::default()}).unwrap();
+    let model=HttpModel::new(&HttpModelSettings{name:"local".into(),endpoint:format!("http://{address}/v1/chat/completions"),model:"fake".into(),api_key_env:None,timeouts:Default::default()}).unwrap();
     let(tx,mut rx)=tokio::sync::mpsc::channel(16);model.generate(ModelRequest{messages:vec![Message::text("user","hi")],tools:vec![],output_limit:100},tx,CancellationToken::new()).await.unwrap();
     let mut output=Vec::new();while let Some(event)=rx.recv().await{output.push(event);}
     assert!(matches!(&output[0],ModelEvent::Text(v) if v=="中文"));assert!(matches!(&output[1],ModelEvent::Call(c) if c.arguments==serde_json::json!({"path":"a"})));assert!(matches!(output[2],ModelEvent::Finished));server.await.unwrap();
@@ -282,7 +282,7 @@ async fn http_cancellation_does_not_wait_for_remote_completion() {
                     .unwrap();
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             });
-            let model = HttpModel::new(&ModelConfig {
+            let model = HttpModel::new(&HttpModelSettings {
                 timeouts: Default::default(),
                 name: "local".into(),
                 endpoint: format!("http://{address}/v1/chat/completions"),

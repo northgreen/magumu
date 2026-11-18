@@ -112,7 +112,7 @@ client.shutdown().await?;
 
 `HttpModel` 支持 OpenAI 兼容 **Chat Completions SSE**：分片 UTF-8、工具参数增量、usage、协议错误及取消。在线传输时，工具名无冲突映射为供应商允许的名称
 
-配置完整端点、供应商模型 ID 和可选密钥环境变量名。密钥从环境读取，不写入日志。当前不支持 Responses、Anthropic Messages、Gemini 原生协议或非流式 JSON 响应；鉴权为可选 Bearer，不支持自定义鉴权头
+配置使用version2的Provider/Model结构：Provider选择组件提供的Adapter并配置端点、鉴权、超时和重试；Model定义远端ID、上下文和输出预算。agent以provider/model寻址，切换时预算同步变化。密钥从环境读取，不写日志。内置API type仅实现Chat Completions SSE与Bearer鉴权，其他协议通过Adapter组件接入；配置与扩展契约见[Provider指南](../app/PROVIDERS.md)
 
 测试使用本地回环模拟服务器。真实付费调用需要用户配置，测试套件不会发起
 

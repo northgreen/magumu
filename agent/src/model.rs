@@ -117,9 +117,10 @@ pub struct HttpModel {
     model: String,
     key: Option<String>,
     timeouts: crate::ModelTimeouts,
+    parameters: serde_json::Value,
 }
 impl HttpModel {
-    pub fn new(config: &crate::ModelConfig) -> Result<Self> {
+    pub fn new(config: &crate::HttpModelSettings) -> Result<Self> {
         config.timeouts.validate()?;
         let url = reqwest::Url::parse(&config.endpoint)
             .map_err(|e| Error::Configuration(e.to_string()))?;
@@ -152,6 +153,7 @@ impl HttpModel {
             model: config.model.clone(),
             key,
             timeouts: config.timeouts.clone(),
+            parameters: serde_json::json!({}),
         })
     }
 }
@@ -215,6 +217,11 @@ impl Model for HttpModel {
     }
 }
 impl HttpModel {
+    pub(crate) fn for_model(mut self, model: String, parameters: serde_json::Value) -> Self {
+        self.model = model;
+        self.parameters = parameters;
+        self
+    }
     async fn stream(&self, request: ModelRequest, events: mpsc::Sender<ModelEvent>) -> Result<()> {
         let mut diagnostics = crate::model_diagnostics::StreamLog::new();
         let messages=request.messages.iter().map(|m|{
@@ -223,6 +230,11 @@ impl HttpModel {
             if let Some(id)=&m.call_id{value["tool_call_id"]=json!(id);}value
         }).collect::<Vec<_>>();
         let mut body = json!({"model":self.model,"messages":messages,"stream":true,"max_tokens":request.output_limit});
+        if let Some(parameters) = self.parameters.as_object() {
+            for (key, value) in parameters {
+                body[key] = value.clone();
+            }
+        }
         if !request.tools.is_empty() {
             body["tools"]=json!(request.tools.iter().map(|t|json!({"type":"function","function":{"name":wire_name(&t.name),"description":t.description,"parameters":t.input}})).collect::<Vec<_>>());
         }
@@ -259,7 +271,13 @@ impl HttpModel {
                     timeout_ms,
                 };
             }
-            Error::Model(e.to_string())
+            Error::ModelTransport {
+                phase: if e.is_connect() {
+                    crate::ModelTimeoutPhase::Connect
+                } else {
+                    crate::ModelTimeoutPhase::ResponseHeaders
+                },
+            }
         })?;
         diagnostics.headers(&response);
         if !response.status().is_success() {
@@ -289,7 +307,9 @@ impl HttpModel {
         })? {
             let chunk = chunk.map_err(|error| {
                 diagnostics.transport(&error, "response_body");
-                Error::Model(error.to_string())
+                Error::ModelTransport {
+                    phase: crate::ModelTimeoutPhase::ResponseBody,
+                }
             })?;
             diagnostics.chunk(chunk.len());
             buffer.extend_from_slice(&chunk);
@@ -334,6 +354,25 @@ impl HttpModel {
         diagnostics: &mut crate::model_diagnostics::StreamLog,
     ) -> Error {
         let status = response.status().as_u16();
+        let retry_after_ms = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| {
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|seconds| seconds.checked_mul(1000))
+                    .or_else(|| {
+                        httpdate::parse_http_date(value).ok().map(|deadline| {
+                            deadline
+                                .duration_since(std::time::SystemTime::now())
+                                .unwrap_or_default()
+                                .as_millis()
+                                .min(u64::MAX as u128) as u64
+                        })
+                    })
+            });
         let mut body = Vec::new();
         let mut stream = response.bytes_stream();
         // 错误响应同样有界；不把密钥回显或无限日志写进持久化记录
@@ -384,7 +423,11 @@ impl HttpModel {
         } else {
             detail.chars().take(2048).collect()
         };
-        Error::ModelHttp { status, message }
+        Error::ModelHttp {
+            status,
+            message,
+            retry_after_ms,
+        }
     }
 }
 fn boundary(buffer: &[u8]) -> Option<(usize, usize)> {
@@ -519,6 +562,7 @@ mod error_tests {
                         .unwrap();
                 });
                 let model = HttpModel {
+                    parameters: serde_json::json!({}),
                     timeouts: Default::default(),
                     client: reqwest::Client::new(),
                     endpoint: format!("http://{address}"),

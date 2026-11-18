@@ -69,12 +69,13 @@ def main():
     thread.start()
     with tempfile.TemporaryDirectory(prefix="next-agents-approval-") as directory:
         root = Path(directory)
-        config = {"version":1,"roles":[{"name":"implementer","system_prompt":"写文件前必须等待授权","tools":["fs.patch"],"write":True,"confirm_write":True}],"models":[]}
-        config["models"] = [
+        config = {"version":2,"roles":[{"name":"implementer","system_prompt":"写文件前必须等待授权","tools":["fs.patch"],"write":True,"confirm_write":True}],"providers":[]}
+        config["providers"] = [
             {
                 "name": "local",
+                "adapter":"openai-chat-completions",
                 "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
-                "model": "test",
+                "models":[{"name":"test","model":"test","context_length":32768,"max_output_tokens":4096,"output_limit":4096}],
                 "api_key_env": None,
             }
         ]

@@ -312,7 +312,7 @@ impl Engine {
                                         .into_iter()
                                         .filter(|s| role.allows(&s.name, &s.permission))
                                         .collect::<Vec<_>>();
-                                    self.builder()
+                                    self.builder(&a.model)
                                         .build(
                                             &candidate,
                                             &role.system_prompt,
@@ -409,7 +409,8 @@ impl Engine {
             tools.iter().map(|t| &t.name).collect::<Vec<_>>()
         );
         let session = self.snapshot.sessions[&a.session].clone();
-        let builder = self.builder();
+        let builder = self.builder(&a.model);
+        let output_limit = builder.output_reserve;
         // If over budget, worker receives an uncompressed request only for
         // compression planning; it must prepare again after atomic summary.
         let messages = vec![Message::text("system", role.system_prompt.clone())];
@@ -433,7 +434,7 @@ impl Engine {
             request: ModelRequest {
                 messages,
                 tools,
-                output_limit: self.config.output_reserve,
+                output_limit,
             },
             session,
             builder,

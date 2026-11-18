@@ -3,6 +3,8 @@ use super::*;
 use composition_compat::{Backend, Definition, Effect, Loader, Value as Wire};
 #[derive(Clone)]
 pub(super) struct Prepared {
+    pub probe: Option<composition_compat::Endpoint>,
+    pub interfaces: composition_compat::Interfaces,
     pub config: ComponentConfig,
     pub component: composition_core::Component,
     pub library: Option<composition_native::NativeLibrary>,
@@ -91,6 +93,8 @@ pub(super) async fn prepare(
         None
     };
     let code = library.clone();
+    let probe = factory.clone();
+    let probe_interfaces = interfaces.clone();
     let entry = config.entry.clone();
     let requires = config.requires.clone();
     let expected = expected.clone();
@@ -156,6 +160,8 @@ pub(super) async fn prepare(
         })
         .map_err(bridge)?;
     Ok(Prepared {
+        probe,
+        interfaces: probe_interfaces,
         config,
         component,
         library,

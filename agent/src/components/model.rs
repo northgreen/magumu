@@ -56,7 +56,7 @@ pub(super) fn observer_id() -> InterfaceId {
         major: 1,
     }
 }
-fn observer_contract() -> Contract {
+pub(crate) fn observer_contract() -> Contract {
     Contract {
         interface: observer_id(),
         types: BTreeMap::new(),
@@ -100,32 +100,78 @@ pub async fn install(application: &Application, models: Models) -> Result<Models
             continue;
         }
         let exported = descriptor.clone();
-        application.provide(descriptor,move|owner,executor|{
-        let implementation=implementation.clone();let descriptor=exported.clone();Box::pin(async move{Object::export(&executor,owner,descriptor,move|context,method,mut args|{let implementation=implementation.clone();Box::pin(async move{
-            let Wire::String(input)=args.remove(0)else{unreachable!()};
-            if method=="tokens"{return Ok(Effect::read(Wire::Unsigned(implementation.tokens(&input) as u64)));}
-            let Wire::Object(observer)=args.remove(0)else{unreachable!()};
-            let request:ModelRequest=serde_json::from_str(&input).map_err(|e|composition_compat::Error::Script(e.to_string()))?;
-            let cancel=CancellationToken::new();let(tx,mut events)=mpsc::channel(32);let task=tokio::task::spawn_local(composition_compat::in_context(context.clone(),implementation.generate(request,tx,cancel.clone())).in_current_span());
-            let cancelled=observer.invoke(&context,"cancelled",vec![]);tokio::pin!(cancelled);let mut cancellation_seen=false;let mut forwarding_error=None;
-            loop{tokio::select!{
-                event=events.recv()=>{let Some(event)=event else{break;};let encoded=serde_json::to_string(&event).map_err(|e|composition_compat::Error::Script(e.to_string()))?;if let Err(error)=observer.invoke(&context,"push",vec![Wire::String(encoded)]).await{forwarding_error=Some(error);cancel.cancel();break;}},
-                _=&mut cancelled,if !cancellation_seen=>{cancellation_seen=true;cancel.cancel();}
-            }}
-            drop(events);
-            let result=task.await.map_err(|e|Error::Model(e.to_string())).and_then(|r|r);if let Some(error)=forwarding_error{return Ok(Effect::failed(error,None));}
-            let encoded=serde_json::to_string(&result).map_err(|e|composition_compat::Error::Script(e.to_string()))?;Ok(Effect::read(Wire::String(encoded)))
-        })})})
-    }).await.map_err(bridge)?;
-        clients.insert(
-            alias.clone(),
-            Rc::new(ServiceModel {
-                application: application.clone(),
-                interface: interface(&alias),
-            }) as Rc<dyn Model>,
-        );
+        application
+            .provide(descriptor, move |owner, executor| {
+                let implementation = implementation.clone();
+                let descriptor = exported.clone();
+                Box::pin(async move { export(&executor, owner, descriptor, implementation) })
+            })
+            .await
+            .map_err(bridge)?;
+        clients.insert(alias.clone(), client(application.clone(), &alias));
     }
     Ok(clients)
+}
+/// Adapter客户端与普通模型使用相同的观察流/取消桥，不复制一套事件执行器
+pub(crate) fn export(
+    executor: &composition_compat::LocalExecutor,
+    owner: composition_compat::GuestContext,
+    descriptor: Contract,
+    implementation: Rc<dyn Model>,
+) -> composition_compat::Result<Object> {
+    Object::export(
+        executor,
+        owner,
+        descriptor,
+        move |context, method, mut args| {
+            let implementation = implementation.clone();
+            Box::pin(async move {
+                let Wire::String(input) = args.remove(0) else {
+                    unreachable!()
+                };
+                if method == "tokens" {
+                    return Ok(Effect::read(Wire::Unsigned(
+                        implementation.tokens(&input) as u64
+                    )));
+                }
+                let Wire::Object(observer) = args.remove(0) else {
+                    unreachable!()
+                };
+                let request: ModelRequest = serde_json::from_str(&input)
+                    .map_err(|e| composition_compat::Error::Script(e.to_string()))?;
+                let cancel = CancellationToken::new();
+                let (tx, mut events) = mpsc::channel(32);
+                let task = tokio::task::spawn_local(
+                    composition_compat::in_context(
+                        context.clone(),
+                        implementation.generate(request, tx, cancel.clone()),
+                    )
+                    .in_current_span(),
+                );
+                let cancelled = observer.invoke(&context, "cancelled", vec![]);
+                tokio::pin!(cancelled);
+                let mut cancellation_seen = false;
+                let mut forwarding_error = None;
+                loop {
+                    tokio::select! {
+                        event=events.recv()=>{let Some(event)=event else{break;};let encoded=serde_json::to_string(&event).map_err(|e|composition_compat::Error::Script(e.to_string()))?;if let Err(error)=observer.invoke(&context,"push",vec![Wire::String(encoded)]).await{forwarding_error=Some(error);cancel.cancel();break;}},
+                        _=&mut cancelled,if !cancellation_seen=>{cancellation_seen=true;cancel.cancel();}
+                    }
+                }
+                drop(events);
+                let result = task
+                    .await
+                    .map_err(|e| Error::Model(e.to_string()))
+                    .and_then(|r| r);
+                if let Some(error) = forwarding_error {
+                    return Ok(Effect::failed(error, None));
+                }
+                let encoded = serde_json::to_string(&result)
+                    .map_err(|e| composition_compat::Error::Script(e.to_string()))?;
+                Ok(Effect::read(Wire::String(encoded)))
+            })
+        },
+    )
 }
 /// 同一契约可由Lua或原生动态模块提供，此客户端不依赖实现语言
 pub fn client(application: Application, alias: &str) -> Rc<dyn Model> {

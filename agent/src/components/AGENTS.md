@@ -3,6 +3,10 @@
 这里实现真正经core调用的能力提供者与客户端，依赖composition_host::Application，不能在组件内部创建隐藏Runtime
 
 - model.rs：每模型别名对应一个自描述core服务；原生Model只保存在提供者内，外部客户端仅持Application与接口身份。generate用JSON请求和受管观察者对象发送事件，tokens返回精确无符号计数；业务错误序列化保持agent::Error类型
+- adapter.rs：开放API type的describe/open契约及内置Chat Completions组件；描述校验严格options/parameters Schema。open只建客户端，内置模型共享同Provider连接池。公共客户端契约为api.model_client/v1，generate沿用model.rs的观察/取消桥
+- providers.rs：Provider装配、跨模型信号量、逐attempt子作用域、结构化错误重试与首事件锁存；事件发布后禁止重放，退避不持并发许可。模型服务硬依赖Adapter代次，重激活只绑定配置，不运行生成。非法装配回收已建模型，不残留半套服务
+
+每次attempt的observer.cancelled必须等待本地取消token，完成后显式唤醒，再关闭attempt Scope。原请求取消观察位于父作用域，不能直接用attempt调用方身份无限转发等待，否则该等待会反过来阻止attempt清理。活跃取消测试同时检查HTTP连接EOF和根关闭端点归零
 - model_budget.rs：配额属于应用，不能在原生Model适配器中单独限流而漏掉外部服务；每次短ModelScope获得配额回执并在请求结束释放，压缩与生成共用；根关闭也唤醒模型观察者和背压发送
 - context.rs：ContextPipeline的project与compress；Coordinator只给出不可变输入，耗时工作在事件循环外完成。投影使用原有字节保守预算，并核对真实ModelProvider计数；摘要走同一个模型服务和并发上限
 - control.rs：只导出取消观察对象，CancellationToken不跨语言；调用结束显式触发子token并排空观察等待

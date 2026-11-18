@@ -133,9 +133,23 @@ async fn run() -> Result<()> {
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models =
             BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
-        for model in &config.models {
-            models.insert(model.name.clone(), Rc::new(HttpModel::new(model)?));
-        }
+        let tools = Tools::in_application(application.clone());
+        let manager = components::Manager::install(application.clone(), tools.clone()).await?;
+        manager.protect_credentials_with(diagnostics.credential_protector());
+        next_agent::components::adapter::install_builtin(&application).await?;
+        manager
+            .install_many(
+                config
+                    .components
+                    .iter()
+                    .filter(|module| matches!(module.target, ComponentTarget::Adapter { .. }))
+                    .cloned()
+                    .collect(),
+            )
+            .await?;
+        models.extend(
+            next_agent::components::providers::install(&application, &config.providers).await?,
+        );
         for component in &config.components {
             if let ComponentTarget::Model { alias } = &component.target {
                 models
@@ -144,9 +158,14 @@ async fn run() -> Result<()> {
             }
         }
         let model = config
-            .models
+            .providers
             .first()
-            .map(|m| m.name.clone())
+            .and_then(|provider| {
+                provider
+                    .models
+                    .first()
+                    .map(|model| provider.model_id(model))
+            })
             .or_else(|| {
                 config.components.iter().find_map(|component| {
                     if let ComponentTarget::Model { alias } = &component.target {
@@ -172,11 +191,10 @@ async fn run() -> Result<()> {
         } else {
             (Journal::memory(), Snapshot::default())
         };
-        let tools = Tools::default();
         let _registrations = tools.builtins()?;
         let first_role = config.roles[0].name.clone();
         let manifests = config.components.clone();
-        let module_tools = tools.clone();
+        let provider_definitions = config.providers.clone();
         let client = start_in_application(
             application.clone(),
             config,
@@ -186,12 +204,14 @@ async fn run() -> Result<()> {
             snapshot,
         )?;
         let mut snapshot = client.snapshot().await?;
-        let manager = components::Manager::install(application.clone(), module_tools).await?;
+        manager.set_client(client.clone(), &provider_definitions);
         manager
             .install_many(
                 manifests
                     .iter()
-                    .filter(|module| !module.is_ui())
+                    .filter(|module| {
+                        !module.is_ui() && !matches!(module.target, ComponentTarget::Adapter { .. })
+                    })
                     .cloned()
                     .collect(),
             )

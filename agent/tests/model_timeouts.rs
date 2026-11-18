@@ -29,7 +29,7 @@ async fn read_request(socket: &mut TcpStream) {
     }
 }
 fn model(address: std::net::SocketAddr, timeouts: ModelTimeouts, tls: bool) -> HttpModel {
-    HttpModel::new(&ModelConfig {
+    HttpModel::new(&HttpModelSettings {
         name: "local".into(),
         endpoint: format!("{}://{address}/test", if tls { "https" } else { "http" }),
         model: "test".into(),
@@ -204,7 +204,7 @@ async fn null_deadlines_allow_delayed_headers_and_body_but_still_obey_user_cance
         read_request(&mut socket).await;
         tokio::time::sleep(Duration::from_secs(1)).await;
     });
-    let model = HttpModel::new(&ModelConfig {
+    let model = HttpModel::new(&HttpModelSettings {
         name: "cancel".into(),
         endpoint: format!("http://{address}/test"),
         model: "test".into(),
@@ -231,12 +231,12 @@ async fn null_deadlines_allow_delayed_headers_and_body_but_still_obey_user_cance
 fn strict_timeout_config_preserves_omitted_defaults_and_explicit_null() {
     let base =
         serde_json::json!({"name":"local","endpoint":"http://127.0.0.1/test","model":"test"});
-    let omitted: ModelConfig = serde_json::from_value(base.clone()).unwrap();
+    let omitted: HttpModelSettings = serde_json::from_value(base.clone()).unwrap();
     assert_eq!(omitted.timeouts, ModelTimeouts::default());
     let mut config = base.clone();
     config["timeouts"] =
         serde_json::json!({"connect_ms":null,"response_headers_ms":null,"read_idle_ms":null});
-    let parsed: ModelConfig = serde_json::from_value(config).unwrap();
+    let parsed: HttpModelSettings = serde_json::from_value(config).unwrap();
     assert_eq!(
         parsed.timeouts,
         ModelTimeouts {
@@ -254,7 +254,7 @@ fn strict_timeout_config_preserves_omitted_defaults_and_explicit_null() {
     ] {
         let mut config = base.clone();
         config["timeouts"] = invalid;
-        let parsed = serde_json::from_value::<ModelConfig>(config);
+        let parsed = serde_json::from_value::<HttpModelSettings>(config);
         assert!(parsed.is_err() || HttpModel::new(&parsed.unwrap()).is_err());
     }
 }

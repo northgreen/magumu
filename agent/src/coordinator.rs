@@ -635,10 +635,17 @@ impl Engine {
         t.revision += 1;
         Ok(())
     }
-    pub(crate) fn builder(&self) -> ContextBuilder {
+    pub(crate) fn builder(&self, model: &str) -> ContextBuilder {
+        let definition = self.config.providers.iter().find_map(|provider| {
+            provider
+                .models
+                .iter()
+                .find(|definition| provider.model_id(definition) == model)
+        });
         ContextBuilder {
-            limit: self.config.context_limit,
-            output_reserve: self.config.output_reserve,
+            limit: definition.map_or(self.config.context_limit, |model| model.context_length),
+            output_reserve: definition
+                .map_or(self.config.output_reserve, |model| model.output_limit),
             margin: 512,
         }
     }

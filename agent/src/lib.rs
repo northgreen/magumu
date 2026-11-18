@@ -55,6 +55,9 @@ pub enum Error {
     ContextBudgetExceeded,
     Cancelled,
     Model(String),
+    ModelTransport {
+        phase: ModelTimeoutPhase,
+    },
     ModelTimeout {
         phase: ModelTimeoutPhase,
         timeout_ms: u64,
@@ -62,6 +65,8 @@ pub enum Error {
     ModelHttp {
         status: u16,
         message: String,
+        #[serde(default)]
+        retry_after_ms: Option<u64>,
     },
     Io(String),
     PartialEffects(String),
@@ -88,7 +93,10 @@ impl std::fmt::Display for Error {
             };
             return write!(f, "模型{label}超时（{timeout_ms} ms）");
         }
-        if let Self::ModelHttp { status, message } = self {
+        if let Self::ModelHttp {
+            status, message, ..
+        } = self
+        {
             return write!(f, "HTTP {status}: {message}");
         }
         write!(f, "{self:?}")
@@ -110,6 +118,7 @@ impl Error {
             Self::ContextBudgetExceeded => "ContextBudgetExceeded",
             Self::Cancelled => "Cancelled",
             Self::Model(_) => "Model",
+            Self::ModelTransport { .. } => "ModelTransport",
             Self::ModelTimeout { .. } => "ModelTimeout",
             Self::ModelHttp { .. } => "ModelHttp",
             Self::Io(_) => "Io",

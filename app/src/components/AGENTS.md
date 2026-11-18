@@ -4,6 +4,7 @@
 
 - `mod.rs`：管理清单、依赖顺序、替换/退役和原生代码租约；UI模块归Desktop会话，非UI能力归应用根。受管模块失败替换恢复旧工厂并报告原错误，恢复失败同时报告，不隐瞒部分结果
 - `loading.rs`：预先校验语法/ABI/契约，依赖使用Interfaces.restricted复用已授予服务槽。原生模块可直接自描述；Lua可返回Object让宿主发布，无需重复配置业务类型绑定
+- `adapters.rs`：Adapter候选工厂在撤下旧实现前验证describe/open与既有Provider模型；短Scope限制目录并回收预检效果，预检不能运行模型生成。完整模型target不能覆盖Provider模型来绕过配额/重试。运行时provider-load先登记凭据脱敏，再装配并交由Coordinator发布模型与预算
 - `commands.rs`：宿主显式注册component-load/reload/unload/components命令。公共ui.commands只能注册/列举，不能执行宿主命令；只有受限command_control入口可执行
 - `tests.rs`/`failure_tests.rs`：真实模型和未知面板、命令、失败恢复与无任务重放
 

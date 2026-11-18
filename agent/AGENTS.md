@@ -5,7 +5,7 @@
 ## 架构
 
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
-- `config.rs`：严格版本 1 JSON，提示词路径相对配置文件解析，显式工具白名单和权限标志
+- `config.rs`/`config/providers.rs`：严格版本2 JSON，providers分离连接策略与模型身份/预算；无旧格式转换。提示词路径相对配置文件解析，显式工具白名单和权限标志。context_limit/output_reserve仅是直接注入本地模型的程序内测试默认值，不接受对应磁盘字段；Provider模型预算始终来自Model定义
 - `coordinator.rs`：有界客户端命令通道、单写者业务状态和权限辅助方法
 - `components/`：模型与上下文的core服务提供者/客户端、观察流和取消契约；宿主统一使用composition_host::Application，约束见该目录AGENTS.md
 - `scheduler.rs`：队列和依赖调度、全局与单模型限额、规范化工作区写入互斥
