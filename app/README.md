@@ -2,6 +2,8 @@
 
 本地多 agent 运行时与全屏调度台
 
+模型流异常可在诊断日志中查看`model_transport_error`：phase区分响应头与响应体，reason_chain保留脱敏的错误分类链，计数显示中断前收到的字节/块/帧。`model_stream_protocol_error`区分SSE坏帧和缺少DONE，`model_stream_stopped.completed`表示是否验证完整终态。日志不含URL、密钥或正文，不会因记录日志自动重试请求
+
 agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型、工具、内容和命令。清单格式、依赖授权、替换与卸载见[动态组件指南](components/README.md)
 
 ## 离线启动

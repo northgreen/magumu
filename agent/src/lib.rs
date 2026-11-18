@@ -8,6 +8,7 @@ mod dispatch;
 mod journal;
 mod lua;
 mod model;
+mod model_diagnostics;
 mod runner;
 mod scheduler;
 mod schema;

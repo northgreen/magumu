@@ -203,6 +203,7 @@ impl Model for HttpModel {
 }
 impl HttpModel {
     async fn stream(&self, request: ModelRequest, events: mpsc::Sender<ModelEvent>) -> Result<()> {
+        let mut diagnostics = crate::model_diagnostics::StreamLog::new();
         let messages=request.messages.iter().map(|m|{
             let mut value=json!({"role":m.role,"content":m.content});
             if !m.calls.is_empty(){value["tool_calls"]=json!(m.calls.iter().map(|c|json!({"id":c.id,"type":"function","function":{"name":wire_name(&c.name),"arguments":c.arguments.to_string()}})).collect::<Vec<_>>());}
@@ -217,21 +218,10 @@ impl HttpModel {
             http = http.bearer_auth(key);
         }
         let response = http.send().await.map_err(|e| {
-            tracing::warn!(
-                event = "model_transport_error",
-                timeout = e.is_timeout(),
-                connect = e.is_connect(),
-                request = e.is_request(),
-                body = e.is_body(),
-                "模型传输失败；不记录原始请求或URL"
-            );
+            diagnostics.transport(&e, "response_headers");
             Error::Model(e.to_string())
         })?;
-        tracing::debug!(
-            event = "model_response_headers",
-            http_status = response.status().as_u16(),
-            "已收到模型响应头"
-        );
+        diagnostics.headers(&response);
         if !response.status().is_success() {
             return Err(self.http_error(response).await);
         }
@@ -246,27 +236,45 @@ impl HttpModel {
             ..Default::default()
         };
         while let Some(chunk) = stream.next().await {
-            buffer.extend_from_slice(&chunk.map_err(|e| Error::Model(e.to_string()))?);
+            let chunk = chunk.map_err(|error| {
+                diagnostics.transport(&error, "response_body");
+                Error::Model(error.to_string())
+            })?;
+            diagnostics.chunk(chunk.len());
+            buffer.extend_from_slice(&chunk);
+            diagnostics.pending = buffer.len();
             if buffer.len() > 1_048_576 {
+                diagnostics.protocol("frame_buffer", "frame_limit");
                 return Err(Error::Protocol("SSE frame exceeds 1MiB".into()));
             }
             while let Some((index, len)) = boundary(&buffer) {
-                let frame = String::from_utf8(buffer.drain(..index + len).collect())
-                    .map_err(|e| Error::Protocol(e.to_string()))?;
+                diagnostics.frames = diagnostics.frames.saturating_add(1);
+                let frame_bytes = buffer.drain(..index + len).collect();
+                diagnostics.pending = buffer.len();
+                let frame = String::from_utf8(frame_bytes).map_err(|e| {
+                    diagnostics.protocol("frame_utf8", "invalid_utf8");
+                    Error::Protocol(e.to_string())
+                })?;
                 let data = frame
                     .lines()
                     .filter_map(|s| s.strip_prefix("data:").map(str::trim_start))
                     .collect::<Vec<_>>()
                     .join("\n");
                 if data == "[DONE]" {
-                    parser.finish(&events).await?;
+                    parser.finish(&events).await.inspect_err(|error| {
+                        diagnostics.protocol("finish", error.kind());
+                    })?;
+                    diagnostics.completed = true;
                     return Ok(());
                 }
                 if !data.is_empty() {
-                    parser.frame(&data, &events).await?;
+                    parser.frame(&data, &events).await.inspect_err(|error| {
+                        diagnostics.protocol("frame_payload", error.kind());
+                    })?;
                 }
             }
         }
+        diagnostics.protocol("eof", "missing_done");
         Err(Error::Protocol("model stream ended without [DONE]".into()))
     }
     async fn http_error(&self, response: reqwest::Response) -> Error {
