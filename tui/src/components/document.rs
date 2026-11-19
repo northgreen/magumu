@@ -45,6 +45,65 @@ pub(crate) struct NativeDocument {
     pub items: Vec<ListItem<'static>>,
     pub pages: Vec<Vec<Line<'static>>>,
 }
+impl NativeDocument {
+    pub(crate) fn capture(mut projection: crate::render::content::Projection) -> Result<Self> {
+        if projection.lines.len() > 65_536
+            || projection.items.len() > 4096
+            || projection.pages.len() > 256
+            || projection.pages.iter().any(|page| page.len() > 65_536)
+        {
+            return Err(Error::InvalidOutput(
+                "内容超过行数/列表/分页上限，请分页读取".into(),
+            ));
+        }
+        fn style(s: Style) -> usize {
+            96 + 96 * usize::from(s.fg.is_some()) + 96 * usize::from(s.bg.is_some())
+        }
+        fn line(l: &Line<'_>) -> usize {
+            96 + style(l.style)
+                + l.spans
+                    .iter()
+                    .map(|s| 64 + style(s.style) + s.content.len().saturating_mul(6))
+                    .sum::<usize>()
+        }
+        let bound = 64
+            + projection.lines.iter().map(line).sum::<usize>()
+            + projection
+                .pages
+                .iter()
+                .map(|page| 32 + page.iter().map(line).sum::<usize>())
+                .sum::<usize>()
+            + projection
+                .items
+                .iter()
+                .map(|i| 64 + style(i.style) + i.text.len().saturating_mul(6))
+                .sum::<usize>();
+        if bound > 8_388_608 {
+            let document = Document::capture(projection);
+            document.check_payload()?;
+            return document.native();
+        }
+        // 原生枚举已保证样式/对齐有效，但正文仍使用和跨语言Document相同的终端字符清理
+        for line in projection
+            .lines
+            .iter_mut()
+            .chain(projection.pages.iter_mut().flatten())
+        {
+            for span in &mut line.spans {
+                span.content = crate::render::safe(&span.content).into();
+            }
+        }
+        Ok(Self {
+            lines: projection.lines,
+            pages: projection.pages,
+            items: projection
+                .items
+                .into_iter()
+                .map(|i| ListItem::new(crate::render::safe(&i.text)).style(i.style))
+                .collect(),
+        })
+    }
+}
 impl DocumentStyle {
     pub(crate) fn capture(style: Style) -> Self {
         Self {
@@ -118,6 +177,41 @@ impl DocumentLine {
     }
 }
 impl Document {
+    /// 上界内直接传递本地结果；接近载荷上限时才计算精确JSON大小，保持外部协议限制一致
+    pub(crate) fn check_payload(&self) -> Result<()> {
+        fn style(s: &DocumentStyle) -> usize {
+            96 + s
+                .foreground
+                .as_ref()
+                .map_or(0, |s| s.len().saturating_mul(6))
+                + s.background
+                    .as_ref()
+                    .map_or(0, |s| s.len().saturating_mul(6))
+        }
+        fn line(l: &DocumentLine) -> usize {
+            96 + style(&l.style)
+                + l.spans
+                    .iter()
+                    .map(|s| 64 + style(&s.style) + s.text.len().saturating_mul(6))
+                    .sum::<usize>()
+        }
+        let bound = 64
+            + self.lines.iter().map(line).sum::<usize>()
+            + self
+                .pages
+                .iter()
+                .map(|page| 32 + page.iter().map(line).sum::<usize>())
+                .sum::<usize>()
+            + self
+                .items
+                .iter()
+                .map(|i| 64 + style(&i.style) + i.text.len().saturating_mul(6))
+                .sum::<usize>();
+        if bound > 8_388_608 && serde_json::to_vec(self)?.len() > 8_388_608 {
+            return Err(Error::InvalidOutput("内容投影超过8MiB".into()));
+        }
+        Ok(())
+    }
     pub fn text(text: &str) -> Self {
         Self {
             lines: text
@@ -187,5 +281,59 @@ impl Document {
                 .map(|page| page.into_iter().map(DocumentLine::capture).collect())
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+    fn projection() -> crate::render::content::Projection {
+        crate::render::content::Projection {
+            lines: vec![
+                Line::from(vec![Span::styled(
+                    "中文\x1b[31m 👩‍💻",
+                    Style::default()
+                        .fg(Color::Rgb(1, 2, 3))
+                        .add_modifier(Modifier::BOLD),
+                )])
+                .style(Style::default().bg(Color::Indexed(4)))
+                .alignment(Alignment::Center),
+            ],
+            items: vec![
+                crate::render::content::ContentItem::new("item\x00".into())
+                    .style(Style::default().fg(Color::Green)),
+            ],
+            pages: vec![vec![Line::from("page\ttext")]],
+        }
+    }
+    #[test]
+    fn native_transfer_matches_json_document_sanitization_and_styles() {
+        let via_json: Document =
+            serde_json::from_str(&serde_json::to_string(&Document::capture(projection())).unwrap())
+                .unwrap();
+        let expected = via_json.native().unwrap();
+        let actual = NativeDocument::capture(projection()).unwrap();
+        assert_eq!(actual.lines, expected.lines);
+        assert_eq!(actual.pages, expected.pages);
+        assert_eq!(actual.items, expected.items);
+    }
+    #[test]
+    fn native_transfer_keeps_row_and_payload_limits() {
+        assert!(
+            NativeDocument::capture(crate::render::content::Projection {
+                lines: vec![Line::from(""); 65_537],
+                items: vec![],
+                pages: vec![]
+            })
+            .is_err()
+        );
+        assert!(
+            NativeDocument::capture(crate::render::content::Projection {
+                lines: vec![Line::from("a".repeat(8_388_609))],
+                items: vec![],
+                pages: vec![]
+            })
+            .is_err()
+        );
     }
 }

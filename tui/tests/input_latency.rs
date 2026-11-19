@@ -86,3 +86,126 @@ async fn typing_and_prepare_latency() {
         })
         .await;
 }
+
+#[tokio::test]
+#[ignore = "显式运行流式回复/长历史滚动基准"]
+async fn streaming_scroll_latency() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = Application::new();
+            let client = start_in_application(
+                app.clone(),
+                Config::demo(),
+                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                Tools::in_application(app.clone()),
+                Journal::memory(),
+                Snapshot::default(),
+            )
+            .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let agent = client
+                .command(Command::CreateAgent {
+                    name: "stream".into(),
+                    role: "reviewer".into(),
+                    model: "demo".into(),
+                    workspace: dir.path().into(),
+                })
+                .await
+                .unwrap();
+            let desktop = DesktopSession::mount(&client, Bindings::default())
+                .await
+                .unwrap();
+            let mut snapshot = client.snapshot().await.unwrap();
+            let session = snapshot.agents[&agent].session;
+            snapshot.sessions.get_mut(&session).unwrap().messages = (0..100)
+                .map(|_| Message::text("assistant", "历史段落 wrapped words 中文\n".repeat(100)))
+                .collect();
+            snapshot.runs.insert(
+                500,
+                Run {
+                    id: 500,
+                    agent,
+                    task: 501,
+                    lease: 1,
+                    state: RunState::Generating,
+                    prompt: String::new(),
+                    tools: vec![],
+                    text: "持续输出代码片段 wrapped streaming words 中文\n".repeat(200),
+                    error: None,
+                    steps: 1,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    requests: vec![],
+                },
+            );
+            snapshot.agents.get_mut(&agent).unwrap().current = Some(501);
+            desktop
+                .dispatch(InputAction::Snapshot(Box::new(snapshot.clone())))
+                .await
+                .unwrap();
+            desktop
+                .dispatch(InputAction::Prepare {
+                    width: 120,
+                    height: 35,
+                })
+                .await
+                .unwrap();
+            let mut frames = vec![];
+            let mut scrolls = vec![];
+            for _ in 0..20 {
+                snapshot
+                    .runs
+                    .get_mut(&500)
+                    .unwrap()
+                    .text
+                    .push_str("another streamed segment 中文\n");
+                snapshot.sequence += 1;
+                let now = Instant::now();
+                desktop
+                    .dispatch(InputAction::TextDeltas(vec![next_agent::Event {
+                        sequence: snapshot.sequence,
+                        kind: next_agent::EventKind::TextDelta {
+                            run: 500,
+                            text: "another streamed segment 中文\n".into(),
+                        },
+                    }]))
+                    .await
+                    .unwrap();
+                desktop
+                    .dispatch(InputAction::Prepare {
+                        width: 120,
+                        height: 35,
+                    })
+                    .await
+                    .unwrap();
+                frames.push(now.elapsed().as_micros());
+                let now = Instant::now();
+                desktop
+                    .dispatch(InputAction::Mouse(crossterm::event::MouseEvent {
+                        kind: crossterm::event::MouseEventKind::ScrollUp,
+                        column: 50,
+                        row: 10,
+                        modifiers: KeyModifiers::NONE,
+                    }))
+                    .await
+                    .unwrap();
+                desktop
+                    .dispatch(InputAction::Prepare {
+                        width: 120,
+                        height: 35,
+                    })
+                    .await
+                    .unwrap();
+                scrolls.push(now.elapsed().as_micros());
+            }
+            frames.sort_unstable();
+            scrolls.sort_unstable();
+            println!(
+                "STREAM_SCROLL_US update_p50={} update_p95={} scroll_p50={} scroll_p95={}",
+                frames[10], frames[19], scrolls[10], scrolls[19]
+            );
+            desktop.close().await.unwrap();
+            app.shutdown().await.unwrap();
+        })
+        .await;
+}

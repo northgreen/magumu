@@ -14,6 +14,20 @@ use std::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 struct CancelOnDrop(CancellationToken);
+// 同进程内置提供者仍经core调用，只将拥有型结果放入一次性请求槽；插件继续使用严格JSON
+struct NativeDelivery {
+    state: Rc<RefCell<Ui>>,
+    id: u64,
+}
+pub(crate) struct NativeSlot {
+    pub owner: composition_core::BindingId,
+    pub document: Rc<RefCell<Option<super::document::NativeDocument>>>,
+}
+impl Drop for NativeDelivery {
+    fn drop(&mut self) {
+        self.state.borrow_mut().native_documents.remove(&self.id);
+    }
+}
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         self.0.cancel();
@@ -131,6 +145,7 @@ pub(super) async fn install(
                             })
                         })?;
                         owner.invoke(cleanup, Wire::Null).await?;
+                        let identity = owner.identity();
                         Object::export(&executor, owner, contract(kind), move |_, _, mut args| {
                             let state = state.clone();
                             Box::pin(async move {
@@ -148,6 +163,17 @@ pub(super) async fn install(
                                     return Err(foreign("内容提供者与Buffer类型不匹配"));
                                 }
                                 let projection = crate::render::project_buffer(&state, buffer.id);
+                                if let Some(Wire::Object(source)) = args.first()
+                                    && let Some(slot) =
+                                        state.native_documents.get(&source.identity())
+                                    && slot.owner == identity
+                                {
+                                    let document =
+                                        super::document::NativeDocument::capture(projection)
+                                            .map_err(foreign)?;
+                                    *slot.document.borrow_mut() = Some(document);
+                                    return Ok(Effect::read(Wire::String(String::new())));
+                                }
                                 let output = serde_json::to_string(&Document::capture(projection))
                                     .map_err(foreign)?;
                                 if output.len() > 8_388_608 {
@@ -436,6 +462,7 @@ async fn project(
     let token = application.cancellation().child_token();
     let cancel = CancelOnDrop(token.clone());
     let revision = request.revision;
+    let state_for_delivery = state.clone();
     let source = Object::export(
         &application.executor(),
         scope.context(),
@@ -469,6 +496,18 @@ async fn project(
     let result = async {
         let owner = scope.context().provider_owner(name).await.map_err(bridge)?;
         let object = scope.require(name).await.map_err(bridge)?;
+        let slot = Rc::new(RefCell::new(None));
+        let delivery = NativeDelivery {
+            state: state_for_delivery.clone(),
+            id: source.identity(),
+        };
+        state_for_delivery.borrow_mut().native_documents.insert(
+            source.identity(),
+            NativeSlot {
+                owner: owner.identity(),
+                document: slot.clone(),
+            },
+        );
         let Wire::String(output) = scope
             .call(
                 &object,
@@ -486,8 +525,14 @@ async fn project(
         if output.len() > 8_388_608 {
             return Err(Error::InvalidOutput("内容投影超过8MiB".into()));
         }
-        let document: Document = serde_json::from_str(&output)?;
-        Ok((document.native()?, owner))
+        let local = slot.borrow_mut().take();
+        drop(delivery);
+        let document = if let Some(document) = local {
+            document
+        } else {
+            serde_json::from_str::<Document>(&output)?.native()?
+        };
+        Ok((document, owner))
     }
     .await;
     cancel.0.cancel();

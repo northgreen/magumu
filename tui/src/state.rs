@@ -30,10 +30,14 @@ pub struct Ui {
     pub(crate) paragraphs: BTreeMap<crate::framework::WindowId, crate::render::ParagraphCache>,
     pub(crate) commands_dirty: bool,
     pub(crate) content_generation: u64,
+    pub(crate) history_lines:
+        std::cell::RefCell<BTreeMap<next_agent::Id, crate::render::content::HistoryLines>>,
+    pub(crate) native_documents: BTreeMap<u64, crate::components::content::NativeSlot>,
     pub(crate) projection_cache:
         BTreeMap<crate::framework::BufferId, (u64, composition_core::BindingId, String)>,
-    pub(crate) wrap_cache:
-        std::cell::RefCell<BTreeMap<crate::framework::BufferId, (u64, u16, usize, usize)>>,
+    pub(crate) wrap_cache: std::cell::RefCell<
+        BTreeMap<(crate::framework::BufferId, u16, usize), crate::render::wrapped::WrappedLines>,
+    >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
     pub(crate) commands: Vec<crate::commands::SlashCommand>,
     pub snapshot: Snapshot,
@@ -331,6 +335,8 @@ impl Ui {
             paragraphs: BTreeMap::new(),
             commands_dirty: true,
             content_generation: 0,
+            history_lines: Default::default(),
+            native_documents: BTreeMap::new(),
             projection_cache: BTreeMap::new(),
             wrap_cache: Default::default(),
             completion_owner: None,

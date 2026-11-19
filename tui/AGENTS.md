@@ -9,6 +9,7 @@
 - `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
 - `render.rs`：prepare负责内容/候选/视口更新，render仅接受只读Ui，按Desktop布局绘制，不await服务或写入状态
 - `render/content.rs`：将运行时快照投影为 Buffer 的正文、列表或交互页；同一 Buffer 在一帧只构造一次，未展示的内容不构造
+- `render/wrapped.rs`：按Buffer/宽度/分页缓存逻辑行→屏幕行前缀索引，原始行未变时复用换行计数；只把可见附近逻辑行交给原Paragraph绘制，不能每次滚动从历史开头重新排版。prepare后只保留可见视口的索引
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - `keys.rs`：全局动作、窗口前缀、焦点窗口和具体内容的输入路由
@@ -32,6 +33,8 @@ Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一
 
 先订阅再取快照，事件缺口时重新同步。最多每秒绘制 30 次，不乐观宣称业务成功。Ctrl+C 的取消使用 CancelCurrent，不依赖旧 agent.current 快照。窗口操作只改变界面，不创建模型任务
 
+连续TextDelta按事件sequence在每帧批量应用到只读业务副本，不为每个正文片段重新传输完整Snapshot。批次先整体检查连续性及Run存在性；旧事件忽略，缺口/丢事件/结构变更重新获取权威快照，不能部分修改后报错。正文增量只使对应agent会话与顶栏失效。历史消息的排版缓存按内容比较未变前缀，不能只依赖消息数或context_revision；同sequence权威快照仍可替换内容
+
 模型、邮件、工具和粘贴内容均为数据，不能作为原始控制序列输出终端。附件经路径和大小检查。诊断日志只记录窗口/Tab/Buffer 身份和动作，不写草稿或对话正文
 
 正常与 panic 路径恢复 raw mode、括号粘贴、鼠标模式、备用屏幕和光标。NEXT_AGENTS_TEST_PANIC 仅用于调试构建的恢复回归
@@ -49,7 +52,10 @@ python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_model_error.py
 python3 app/tests/pty_long_output.py
+python3 app/tests/pty_stream_scroll.py
 ```
+
+显式性能基准：`cargo test -p next_tui --test input_latency -- --ignored --nocapture`，同时验证稳定输入和流式大历史滚动，不把机器速度用作功能测试门槛。streaming_scroll.rs及真实SSE PTY验证用户回看时锚点不跳、回到底部正文完整
 
 PTY 使用本地配置和回环模型，不依赖用户配置或付费服务。当前实际验证平台为 Linux，不宣称 Windows PTY 已验证
 

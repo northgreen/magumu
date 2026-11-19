@@ -1,6 +1,7 @@
 use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
 mod completion;
 pub(crate) mod content;
+pub(crate) mod wrapped;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -26,6 +27,24 @@ fn prepare_paragraphs(ui: &mut Ui, area: Rect) {
         .map(|placement| placement.window)
         .collect::<std::collections::BTreeSet<_>>();
     ui.paragraphs.retain(|id, _| visible.contains(id));
+    let layout_keys = placements
+        .iter()
+        .filter_map(|placement| {
+            let window = ui.desktop.window(placement.window)?;
+            Some((
+                window.buffer,
+                placement
+                    .area
+                    .width
+                    .saturating_sub(if window.border { 2 } else { 0 })
+                    .max(1),
+                window.viewport.selection,
+            ))
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    ui.wrap_cache
+        .borrow_mut()
+        .retain(|key, _| layout_keys.contains(key));
     for placement in placements {
         let Some(window) = ui.desktop.window(placement.window) else {
             continue;
@@ -72,15 +91,21 @@ fn prepare_paragraphs(ui: &mut Ui, area: Rect) {
         let lines = if matches!(content.kind, BufferKind::Inbox | BufferKind::Extension)
             && !content.pages.is_empty()
         {
-            content.pages[view.selection.min(content.pages.len() - 1)].clone()
+            &content.pages[view.selection.min(content.pages.len() - 1)]
         } else {
-            content.lines.clone()
+            &content.lines
         };
+        let mut layouts = ui.wrap_cache.borrow_mut();
+        let layout = layouts
+            .entry((window.buffer, inner.width.max(1), view.selection))
+            .or_default();
+        layout.update(buffer.revision, inner.width.max(1), lines);
+        let (range, scroll) = layout.visible(view.scroll as usize, inner.height as usize);
         let mut cells = ratatui::buffer::Buffer::empty(inner);
         cells.set_style(inner, Style::default().bg(BG).fg(INK));
-        Paragraph::new(lines)
+        Paragraph::new(lines[range].to_vec())
             .wrap(Wrap { trim: false })
-            .scroll((view.scroll, view.horizontal))
+            .scroll((scroll, view.horizontal))
             .render(inner, &mut cells);
         ui.paragraphs
             .insert(placement.window, ParagraphCache { key, cells });
@@ -139,28 +164,18 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
     let lines = if matches!(buffer.kind, BufferKind::Inbox | BufferKind::Extension)
         && !buffer.pages.is_empty()
     {
-        buffer.pages[view.selection.min(buffer.pages.len() - 1)].clone()
+        &buffer.pages[view.selection.min(buffer.pages.len() - 1)]
     } else {
-        buffer.lines.clone()
+        &buffer.lines
     };
     let width = area.width.saturating_sub(border).max(1);
     let revision = ui.desktop.buffer(window.buffer).unwrap().revision;
-    let cached = ui.wrap_cache.borrow().get(&window.buffer).copied();
-    let count = if let Some((cached_revision, cached_width, selection, count)) = cached
-        && cached_revision == revision
-        && cached_width == width
-        && selection == view.selection
-    {
-        count
-    } else {
-        let count = Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .line_count(width);
-        ui.wrap_cache
-            .borrow_mut()
-            .insert(window.buffer, (revision, width, view.selection, count));
-        count
-    };
+    let mut layouts = ui.wrap_cache.borrow_mut();
+    let layout = layouts
+        .entry((window.buffer, width, view.selection))
+        .or_default();
+    layout.update(revision, width, lines);
+    let count = layout.count();
     let max = count
         .saturating_sub(area.height.saturating_sub(border) as usize)
         .min(u16::MAX as usize) as u16;

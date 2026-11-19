@@ -84,6 +84,7 @@ where
     // 内容扩展在独立可回收任务中计算，收键和已准备画面的绘制不等待它
     let mut preparing = tokio::task::JoinSet::new();
     let mut refresh = false;
+    let mut deltas = Vec::new();
     let mut frames = 0_u8;
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
     let mut pending = Vec::new();
@@ -109,7 +110,7 @@ where
                 Some(Err(error))=>return Err(Error::Io(error.to_string())),None=>break,_=>{},
             },
             event=events.recv()=>{
-                if event.is_err()||event.as_ref().is_ok_and(|e|e.sequence>ui.sequence()){refresh=true;}
+                match event{Ok(event)if event.sequence>ui.sequence()=>{if !refresh&&matches!(event.kind,next_agent::EventKind::TextDelta{..})&&event.sequence==deltas.last().map_or(ui.sequence(),|e:&next_agent::Event|e.sequence).saturating_add(1)&&deltas.len()<4096{deltas.push(event);}else{refresh=true;deltas.clear();}},Err(_)=>{refresh=true;deltas.clear();},_=>{}}
             },
             Some(result)=replies.recv()=>{ui.dispatch(components::InputAction::Notice(match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()})).await?;refresh=true;dirty=true;},
             _=tick.tick()=>{
@@ -119,7 +120,8 @@ where
                 }
                 if ui.expire_input(){dirty=true;needs_prepare=true;}
                 frames=(frames+1)%30;if frames==0&&ui.running(){dirty=true;needs_prepare=true;}
-                if refresh{ui.dispatch(components::InputAction::Snapshot(Box::new(bridge.snapshot().await?))).await?;refresh=false;dirty=true;needs_prepare=true;}
+                if refresh{ui.dispatch(components::InputAction::Snapshot(Box::new(bridge.snapshot().await?))).await?;refresh=false;deltas.clear();dirty=true;needs_prepare=true;}
+                else if !deltas.is_empty(){if ui.dispatch(components::InputAction::TextDeltas(std::mem::take(&mut deltas))).await.is_err(){refresh=true;}dirty=true;needs_prepare=true;}
                 if dirty{
                     if needs_prepare&&preparing.is_empty(){let(width,height)=terminal.size().await?;let ui=ui.clone();preparing.spawn_local(async move{ui.dispatch(components::InputAction::Prepare{width,height}).await.map(|_|())});needs_prepare=false;}
                     terminal.draw().await?;dirty=false;

@@ -11,6 +11,12 @@ pub(crate) struct ContentItem {
     pub text: String,
     pub style: Style,
 }
+#[derive(Default)]
+pub(crate) struct HistoryLines {
+    messages: Vec<next_agent::Message>,
+    ends: Vec<usize>,
+    lines: Vec<Line<'static>>,
+}
 impl ContentItem {
     pub fn new(text: String) -> Self {
         Self {
@@ -299,7 +305,22 @@ fn conversation(ui: &Ui, agent: Id) -> Vec<Line<'static>> {
         return styled_text("Create an agent with /agent NAME ROLE");
     };
     if let Some(session) = ui.snapshot.sessions.get(&agent.session) {
-        for message in &session.messages {
+        let mut cache = ui.history_lines.borrow_mut();
+        cache.retain(|id, _| ui.snapshot.sessions.contains_key(id));
+        let history = cache.entry(agent.session).or_default();
+        let common = history
+            .messages
+            .iter()
+            .zip(&session.messages)
+            .take_while(|(old, new)| old == new)
+            .count();
+        history.messages.truncate(common);
+        history.ends.truncate(common);
+        history
+            .lines
+            .truncate(history.ends.last().copied().unwrap_or(0));
+        for message in &session.messages[common..] {
+            let lines = &mut history.lines;
             lines.push(Line::styled(
                 message.role.to_uppercase(),
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
@@ -316,7 +337,10 @@ fn conversation(ui: &Ui, agent: Id) -> Vec<Line<'static>> {
                 ));
             }
             lines.push(Line::raw(""));
+            history.ends.push(history.lines.len());
+            history.messages.push(message.clone());
         }
+        lines.extend(history.lines.iter().cloned());
         if !session.summaries.is_empty() {
             lines.push(Line::styled(
                 format!(

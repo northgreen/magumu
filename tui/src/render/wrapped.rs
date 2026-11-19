@@ -1,0 +1,128 @@
+//! 缓存逻辑行到屏幕行的索引；滚动只交给Paragraph可见附近的行，不从历史开头重新排版
+use ratatui::{
+    text::Line,
+    widgets::{Paragraph, Wrap},
+};
+#[derive(Default)]
+pub(crate) struct WrappedLines {
+    revision: Option<u64>,
+    lines: Vec<Line<'static>>,
+    offsets: Vec<usize>,
+}
+impl WrappedLines {
+    pub fn update(&mut self, revision: u64, width: u16, lines: &[Line<'static>]) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        let common = self
+            .lines
+            .iter()
+            .zip(lines)
+            .take_while(|(old, new)| old == new)
+            .count();
+        self.lines.truncate(common);
+        self.offsets.truncate(common + 1);
+        if self.offsets.is_empty() {
+            self.offsets.push(0);
+        }
+        for line in &lines[common..] {
+            let count = Paragraph::new(line.clone())
+                .wrap(Wrap { trim: false })
+                .line_count(width);
+            self.offsets
+                .push(self.offsets.last().unwrap().saturating_add(count));
+            self.lines.push(line.clone());
+        }
+        self.revision = Some(revision);
+    }
+    pub fn count(&self) -> usize {
+        self.offsets.last().copied().unwrap_or(0)
+    }
+    pub fn visible(&self, scroll: usize, height: usize) -> (std::ops::Range<usize>, u16) {
+        let start = self
+            .offsets
+            .partition_point(|offset| *offset <= scroll)
+            .saturating_sub(1)
+            .min(self.lines.len());
+        let end = self
+            .offsets
+            .partition_point(|offset| *offset < scroll.saturating_add(height))
+            .min(self.lines.len())
+            .max(start);
+        (
+            start..end,
+            scroll
+                .saturating_sub(self.offsets.get(start).copied().unwrap_or(0))
+                .min(u16::MAX as usize) as u16,
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{
+        buffer::Buffer,
+        layout::Rect,
+        style::{Color, Style},
+        text::Span,
+        widgets::Widget,
+    };
+    #[test]
+    fn indexed_view_matches_full_paragraph_for_unicode_styles_whitespace_and_all_scroll_positions()
+    {
+        let lines = vec![
+            Line::from("hello world 中文 emoji 👩‍💻"),
+            Line::from("     indent and spaces  "),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("coloured 中文", Style::default().fg(Color::Red)),
+                Span::raw(" trailing words"),
+            ]),
+            Line::from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            Line::from("last"),
+        ];
+        for width in [1, 2, 7, 12, 25] {
+            let mut layout = WrappedLines::default();
+            layout.update(1, width, &lines);
+            assert_eq!(
+                layout.count(),
+                Paragraph::new(lines.clone())
+                    .wrap(Wrap { trim: false })
+                    .line_count(width)
+            );
+            for scroll in 0..layout.count() {
+                let area = Rect::new(0, 0, width, 4);
+                let mut expected = Buffer::empty(area);
+                Paragraph::new(lines.clone())
+                    .wrap(Wrap { trim: false })
+                    .scroll((scroll as u16, 0))
+                    .render(area, &mut expected);
+                let (range, local) = layout.visible(scroll, 4);
+                let mut actual = Buffer::empty(area);
+                Paragraph::new(lines[range].to_vec())
+                    .wrap(Wrap { trim: false })
+                    .scroll((local, 0))
+                    .render(area, &mut actual);
+                assert_eq!(actual, expected, "width={width}, scroll={scroll}");
+            }
+        }
+    }
+    #[test]
+    fn append_replace_and_shrink_invalidate_only_changed_suffix() {
+        let mut layout = WrappedLines::default();
+        let mut lines = vec![Line::from("fixed history"), Line::from("tail")];
+        layout.update(1, 10, &lines);
+        lines[1] = Line::from("tail streaming longer and longer");
+        layout.update(2, 10, &lines);
+        assert_eq!(
+            layout.count(),
+            Paragraph::new(lines.clone())
+                .wrap(Wrap { trim: false })
+                .line_count(10)
+        );
+        lines.truncate(1);
+        layout.update(3, 10, &lines);
+        assert_eq!(layout.lines.len(), 1);
+        assert_eq!(layout.count(), 2);
+    }
+}

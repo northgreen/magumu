@@ -19,6 +19,7 @@ keymap.rs是ui.keymaps/v1独立组件，定义权威在keymap/registry.rs；Desk
 - input.rs：物理映射后转交Desktop，不保存另一份焦点/草稿
 - bridge.rs：ui.agent_bridge/v1转交业务命令和快照，订阅泵使用受管事件流；逆操作关闭流、等待泵并回收订阅Scope，不调用agent.shutdown
 - content.rs / document.rs：每类内置内容是独立core提供者，project返回拥有型Document；只构造可见Buffer，同一Buffer一帧只构造一次。纯绘制不调用这些服务
+- 内置原生内容project仍实际经过core租约调用，可通过请求source对象身份与提供者BindingId共同校验的一次性NativeSlot传回拥有型文档，避免同进程逐帧JSON/颜色字符串往返。原生结果保留与JSON路径相同的字符清理/行数/8MiB限制；临时槽由Drop回收，超时/取消也不能残留。外部提供者始终返回严格JSON，空字符串不能伪造本地结果，不能为插件开放该私有通道
 - editor.rs：ui.editor/v1接收文本、光标、历史和按键，返回新数据；Desktop核对窗口/Buffer/revision/光标后提交。历史不可改写，只有明确Enter能提交原文。文件补全经WorkspaceAuthority
 - completion.rs：ui.completion/v1根据只读命令目录返回名称/代次；候选引用须属于同一快照，结果不能执行命令。策略退役或250ms观察超时清空候选并保留原输入
 - providers.rs：受管监视任务只比较UI提供者身份/代次/状态变化，触发重绘但不修改输入revision；临时Scope、绘制与普通调用不触发循环刷新
