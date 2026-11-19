@@ -185,14 +185,13 @@ impl Ui {
                 BufferKind::Inbox => Some(buffer.pages.len()),
                 _ => None,
             };
-            let view = self.desktop.viewport_mut(id).unwrap();
             if let Some(count) = count {
+                let view = self.desktop.viewport_mut(id).unwrap();
                 view.selection = (view.selection as i64 + i64::from(delta))
                     .clamp(0, count.saturating_sub(1) as i64)
                     as usize;
             } else {
-                view.follow = false;
-                view.scroll = (i32::from(view.scroll) + delta).clamp(0, u16::MAX as i32) as u16;
+                self.scroll_window(id, delta);
             }
             if self.desktop.focused() == Some(id) {
                 self.sync_focus();

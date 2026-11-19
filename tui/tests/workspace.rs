@@ -223,7 +223,11 @@ fn read_only_floating_views_do_not_modify_the_shared_editor() {
     }
     assert_eq!(ui.pane().editor.text, "unsent draft");
     press(&mut ui, KeyCode::PageDown);
-    assert_eq!(ui.desktop.window(float).unwrap().viewport.scroll, 10);
+    assert_eq!(
+        ui.desktop.window(float).unwrap().viewport.scroll,
+        0,
+        "空工具详情不应滚出空白区域"
+    );
     assert_eq!(ui.desktop.window(input).unwrap().viewport.scroll, 0);
     press(&mut ui, KeyCode::Esc);
     assert_eq!(ui.desktop.focused(), Some(input));

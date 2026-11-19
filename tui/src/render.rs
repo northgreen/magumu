@@ -161,6 +161,39 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
         view.selection = view.selection.min(buffer.items.len().saturating_sub(1));
         return view;
     }
+    let max = paragraph_scroll_limit(ui, id, area);
+    if buffer.kind == BufferKind::Conversation && view.follow {
+        view.scroll = max;
+    } else {
+        view.scroll = view.scroll.min(max);
+        if buffer.kind == BufferKind::Conversation && view.scroll == max {
+            view.follow = true;
+        }
+    }
+    view
+}
+
+/// 输入与Prepare使用同一换行索引，避免输入后先绘制越界画面，再被Prepare拉回
+pub(crate) fn scroll_limit(ui: &Ui, id: WindowId) -> Option<u16> {
+    let window = ui.desktop.window(id)?;
+    let buffer = &ui.desktop.buffer(window.buffer)?.content;
+    if buffer.pane.is_some() {
+        return None;
+    }
+    let area = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .find(|placement| placement.window == id)?
+        .area;
+    Some(paragraph_scroll_limit(ui, id, area))
+}
+
+fn paragraph_scroll_limit(ui: &Ui, id: WindowId, area: Rect) -> u16 {
+    let window = ui.desktop.window(id).unwrap();
+    let buffer = &ui.desktop.buffer(window.buffer).unwrap().content;
+    let view = &window.viewport;
+    let border = if window.border { 2 } else { 0 };
     let lines = if matches!(buffer.kind, BufferKind::Inbox | BufferKind::Extension)
         && !buffer.pages.is_empty()
     {
@@ -176,18 +209,9 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
         .or_default();
     layout.update(revision, width, lines);
     let count = layout.count();
-    let max = count
+    count
         .saturating_sub(area.height.saturating_sub(border) as usize)
-        .min(u16::MAX as usize) as u16;
-    if buffer.kind == BufferKind::Conversation && view.follow {
-        view.scroll = max;
-    } else {
-        view.scroll = view.scroll.min(max);
-        if buffer.kind == BufferKind::Conversation && view.scroll == max {
-            view.follow = true;
-        }
-    }
-    view
+        .min(u16::MAX as usize) as u16
 }
 /// 仅绘制已准备内容，不改变Desktop、候选、内容或光标状态
 pub fn render(frame: &mut Frame, ui: &Ui) {

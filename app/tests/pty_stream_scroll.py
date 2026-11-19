@@ -148,6 +148,11 @@ def main():
                 until(lambda: "NEXT / AGENTS" in visible())
                 os.write(master, b"stream output\r")
                 until(lambda: "STREAM_LINE_0799" in visible())
+                bottom = anchors()
+                for _ in range(30):
+                    os.write(master, b"\x1b[<65;60;12M")
+                    pump()
+                    assert anchors() == bottom, "底部继续滚动不能先越界再回弹"
                 for _ in range(12):
                     os.write(master, b"\x1b[<64;60;12M")
                     pump()

@@ -336,9 +336,24 @@ impl Ui {
     }
     pub fn scroll_focused(&mut self, delta: i32) {
         if let Some(id) = self.desktop.focused() {
-            let view = self.desktop.viewport_mut(id).unwrap();
-            view.follow = false;
-            view.scroll = (i32::from(view.scroll) + delta).clamp(0, u16::MAX as i32) as u16;
+            self.scroll_window(id, delta);
         }
+    }
+    pub(crate) fn scroll_window(&mut self, id: WindowId, delta: i32) {
+        let limit = crate::render::scroll_limit(self, id).unwrap_or(u16::MAX);
+        let conversation = self
+            .desktop
+            .window(id)
+            .and_then(|window| self.desktop.buffer(window.buffer))
+            .is_some_and(|buffer| buffer.content.kind == BufferKind::Conversation);
+        let Ok(view) = self.desktop.viewport_mut(id) else {
+            return;
+        };
+        let next = (i64::from(view.scroll) + i64::from(delta)).clamp(0, i64::from(limit)) as u16;
+        if next == view.scroll {
+            return;
+        }
+        view.scroll = next;
+        view.follow = conversation && next == limit;
     }
 }
