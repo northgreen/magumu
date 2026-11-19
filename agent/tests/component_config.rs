@@ -1,5 +1,18 @@
 use next_agent::*;
 #[test]
+fn language_dependencies_participate_in_startup_cycle_checks_without_becoming_business_dependencies()
+ {
+    let mut config = serde_json::to_value(Config::demo()).unwrap();
+    config["components"] = json!([{"name":"lua-runtime","backend":"js","path":"lua.js","target":{"kind":"backend","language":"lua"}},{"name":"js-runtime","backend":"lua","path":"js.lua","target":{"kind":"backend","language":"js"}}]);
+    assert!(Config::parse(&config.to_string()).is_err());
+    let mut input = manifest();
+    input["requires"] = json!([composition_compat::language::identity("lua", 1).key()]);
+    assert!(
+        parse(input).is_err(),
+        "普通模块不能获得语言工厂的宿主管理能力"
+    );
+}
+#[test]
 fn adapter_factories_cannot_be_replaced_as_generic_services_or_granted_to_arbitrary_modules() {
     let interface = components::adapter::interface("openai-chat-completions", 1);
     let mut input = manifest();
@@ -24,9 +37,17 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
     let parsed = parse(manifest()).unwrap();
     assert_eq!(parsed.path, std::path::Path::new("/config/module.lua"));
     assert_eq!(parsed.interface(), "agent.model_64656d6f/v1");
+    let mut custom = manifest();
+    custom["backend"] = json!("python");
+    assert!(
+        parse(custom).is_ok(),
+        "语言名称必须开放，存在性在装配时解析"
+    );
     for value in [
         json!({"unknown":true}),
-        json!({"backend":"python"}),
+        json!({"backend":"bad/backend"}),
+        json!({"backend_version":0}),
+        json!({"limits":{"instructions":0}}),
         json!({"path":""}),
         json!({"name":"../invalid"}),
         json!({"requires":["agent.coordinator/v1"]}),

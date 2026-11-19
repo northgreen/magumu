@@ -33,7 +33,9 @@ Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看�
 
 界面采用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，独立滚动和光标；窗口支持横纵分割、平铺与浮动转换，Tab 可自由组合内容。按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、n/p 切换 Tab、i 回到输入。关闭视图不删除 Buffer，具体操作见 [TUI 指南](tui/README.md#窗口与-tab)
 
-指南：[agent 运行时](agent/README.md) · [TUI](tui/README.md) · [组合内核](core/README.md) · [语言兼容层](compat/README.md) · [LuaJIT](compat-lua/README.md)
+指南：[agent 运行时](agent/README.md) · [TUI](tui/README.md) · [组合内核](core/README.md) · [语言兼容层](compat/README.md) · [语言支持组件](language-lua/README.md)
+
+语言运行时也可动态加载：宿主不链接Lua解释器，先构建`composition_language_lua`并通过backend目标加载，再使用Lua组件和工具。替换或卸载语言发现入口不重跑现有脚本；只有显式重载业务组件才创建新状态
 
 跨语言组件使用自描述契约、通用对象和自动导出宏，Rust与Lua双向调用无需业务类型专属绑定。已有原生服务可复用同一个Key槽；[原生动态模块](compat-native/README.md)通过稳定C ABI在固定宿主中加载新类型，新增Rust实现只需编译自己的模块。上下文、View、受管子组件、任务和流也可作为通用对象提供
 

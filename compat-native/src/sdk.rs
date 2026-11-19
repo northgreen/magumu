@@ -39,6 +39,11 @@ struct Channel {
 #[derive(Clone)]
 pub struct Host(Rc<RefCell<Channel>>, Rc<RefCell<BTreeMap<u64, Handler>>>);
 impl Host {
+    pub fn forget_guest(&self, target: u64) {
+        if target != 0 {
+            self.1.borrow_mut().remove(&target);
+        }
+    }
     pub fn callback(
         &self,
         handler: impl Fn(Host, Wire) -> NativeFuture<NativeEffect> + 'static,
@@ -137,6 +142,13 @@ pub struct Module {
     calls: BTreeMap<u64, Call>,
     undos: BTreeMap<u64, Inverse>,
     next: u64,
+}
+impl Drop for Module {
+    fn drop(&mut self) {
+        self.calls.clear();
+        self.undos.clear();
+        self.objects.borrow_mut().clear();
+    }
 }
 impl Module {
     pub fn new(

@@ -44,22 +44,42 @@ impl Kernel {
         Self { loader, executor }
     }
     pub fn context(&self, owner: GuestContext) -> Result<Object> {
+        let directory = owner.interfaces();
+        let binding = owner.clone();
         let kernel = self.clone();
         let definition = contract(
             "context",
             vec![
                 ("identity", vec![], Shape::String),
+                (
+                    "epoch",
+                    vec![],
+                    Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                ),
                 ("view", vec![], Shape::Object(id("view"))),
                 ("describe", vec![Shape::String], Shape::String),
                 ("describe_metadata", vec![Shape::String], Shape::String),
                 ("require", vec![Shape::String], Shape::Dynamic),
                 ("call", vec![Shape::String, Shape::Dynamic], Shape::Dynamic),
                 (
+                    "invoke_object",
+                    vec![
+                        Shape::Dynamic,
+                        Shape::String,
+                        Shape::List(Box::new(Shape::Dynamic)),
+                    ],
+                    Shape::Dynamic,
+                ),
+                (
                     "invoke",
                     vec![Shape::Callable, Shape::Dynamic],
                     Shape::Dynamic,
                 ),
                 ("provide", vec![Shape::String, Shape::Callable], Shape::Null),
+                ("defer", vec![Shape::Callable], Shape::Null),
                 (
                     "task",
                     vec![Shape::Callable, Shape::Dynamic],
@@ -79,10 +99,20 @@ impl Kernel {
             &self.executor,
             owner,
             definition,
-            move |ctx, method, mut args| {
+            move |ctx, method, args| {
+                let ctx = ctx.with_interfaces(directory.clone());
+                let args_bound = args
+                    .into_iter()
+                    .map(|value| {
+                        crate::language::bind_value(&kernel.executor, binding.clone(), value)
+                    })
+                    .collect::<Result<Vec<_>>>();
+                let binding = binding.clone();
                 let kernel = kernel.clone();
                 Box::pin(async move {
-                    match method.as_str() {
+                    let mut args = args_bound?;
+                    let result = match method.as_str() {
+                        "epoch" => Ok(Effect::read(Value::Unsigned(ctx.identity().epoch))),
                         "identity" => {
                             Ok(Effect::read(Value::String(format!("{:?}", ctx.identity()))))
                         }
@@ -108,6 +138,16 @@ impl Kernel {
                             let output = ctx.call(&name, args.remove(0)).await?;
                             Ok(Effect::read(output))
                         }
+                        "invoke_object" => {
+                            let Value::Object(object) = args.remove(0) else {
+                                return Err(Error::ValueType("object"));
+                            };
+                            let method = string(args.remove(0))?;
+                            let Value::List(arguments) = args.remove(0) else {
+                                unreachable!()
+                            };
+                            Ok(Effect::read(object.invoke(&ctx, &method, arguments).await?))
+                        }
                         "invoke" => {
                             let endpoint = callback(args.remove(0))?;
                             Ok(Effect::read(ctx.invoke(endpoint, args.remove(0)).await?))
@@ -116,6 +156,18 @@ impl Kernel {
                             let name = string(args.remove(0))?;
                             ctx.provide(&name, callback(args.remove(0))?).await?;
                             Ok(Effect::read(Value::Null))
+                        }
+                        "defer" => {
+                            let endpoint = callback(args.remove(0))?;
+                            Ok(Effect::new(
+                                Value::Null,
+                                Box::new(move |cleanup| {
+                                    Box::pin(async move {
+                                        cleanup.invoke(endpoint, Value::Null).await?;
+                                        Ok(())
+                                    })
+                                }),
+                            ))
                         }
                         "task" => {
                             let endpoint = callback(args.remove(0))?;
@@ -165,7 +217,14 @@ impl Kernel {
                             ))
                         }
                         _ => Err(Error::UnknownMethod(method)),
-                    }
+                    }?;
+                    let value = result.value.and_then(|value| {
+                        crate::language::bind_value(&kernel.executor, binding, value)
+                    });
+                    Ok(Effect {
+                        value,
+                        undo: result.undo,
+                    })
                 })
             },
         )

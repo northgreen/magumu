@@ -5,6 +5,7 @@ mod executor;
 mod interface;
 mod json;
 mod kernel;
+pub mod language;
 pub use json::{json_decode, json_encode};
 mod object;
 pub use composition_compat_macros::{ComponentValue, component_interface, native_interface};

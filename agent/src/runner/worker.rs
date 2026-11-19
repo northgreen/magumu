@@ -419,6 +419,10 @@ impl Worker {
             .clone();
         crate::schema::validate(&spec.input, &call.arguments)?;
         match self.authorize(spec.clone(), call.clone(), false).await? {
+            Authorization::Pending(reply) => {
+                return serde_json::from_str::<Result<Value>>(&reply.wait(&self.cancel).await?)
+                    .map_err(Error::from)?;
+            }
             Authorization::Special(output) => return Ok(output),
             Authorization::Question(reply) => {
                 return Ok(json!({"answer":reply.wait(&self.cancel).await?}));
@@ -429,6 +433,12 @@ impl Worker {
                     return Err(Error::PermissionDenied("user denied operation".into()));
                 }
                 match self.authorize(spec.clone(), call.clone(), true).await? {
+                    Authorization::Pending(reply) => {
+                        return serde_json::from_str::<Result<Value>>(
+                            &reply.wait(&self.cancel).await?,
+                        )
+                        .map_err(Error::from)?;
+                    }
                     Authorization::Special(value) => return Ok(value),
                     Authorization::Allowed => {}
                     _ => {

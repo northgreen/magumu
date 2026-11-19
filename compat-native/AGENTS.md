@@ -5,6 +5,8 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
 - abi.rs：版本1函数表、临时字节writer及不透明实例
 - wire.rs：严格Serde协议，值、能力、请求和响应
 - sdk.rs：模块端单线程future轮询、独立请求恢复、Host能力调用和一次性逆操作回执
+
+语言VM可以用Host.forget_guest撤销本实例生成的派生对象，target0不得移除。模块销毁显式clear calls/undos/objects以打断闭包捕获Host形成的本地Rc环；不能用此路径掩盖failed inverse，Faulted Session仍保留代码
 - portable.rs：自动导出宏生成的数据方法到SDK的适配，拒绝直接搬运GuestContext/LocalUndo
 - typed.rs：NativeValue、Callback/RemoteObject及Published对象/回调、EffectValue；native_interface生成NativeExport，Host作为受控能力注入
 - loader/mod.rs：可信库加载、版本检查、实例/代码租约、宿主回调调度与回执执行

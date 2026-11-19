@@ -426,16 +426,9 @@ impl Engine {
                 });
                 Ok(agent)
             }
-            Command::LoadLua(definition) => {
-                let registration =
-                    self.lua
-                        .register(&self.tools, definition.spec(), definition.source.clone())?;
-                self.registrations
-                    .insert(definition.name.clone(), registration);
-                self.snapshot.lua_tools.push(definition);
-                self.publish(EventKind::Changed);
-                Ok(0)
-            }
+            Command::LoadLua(_) => Err(Error::InvalidArguments(
+                "语言工具须经宿主异步准备入口加载".into(),
+            )),
             Command::UnloadTool { name } => {
                 self.registrations
                     .remove(&name)

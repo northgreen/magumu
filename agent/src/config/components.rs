@@ -7,14 +7,25 @@ use std::{
     path::{Path, PathBuf},
 };
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ComponentBackend {
-    Lua,
-    Native,
+#[serde(transparent)]
+pub struct ComponentBackend(std::borrow::Cow<'static, str>);
+impl ComponentBackend {
+    #[allow(non_upper_case_globals)]
+    pub const Lua: Self = Self(std::borrow::Cow::Borrowed("lua"));
+    #[allow(non_upper_case_globals)]
+    pub const Native: Self = Self(std::borrow::Cow::Borrowed("native"));
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ComponentTarget {
+    Backend {
+        language: String,
+        #[serde(default = "adapter_version")]
+        version: u32,
+    },
     Adapter {
         api_type: String,
         #[serde(default = "adapter_version")]
@@ -43,6 +54,12 @@ fn adapter_version() -> u32 {
 pub struct ComponentConfig {
     pub name: String,
     pub backend: ComponentBackend,
+    #[serde(default = "adapter_version")]
+    pub backend_version: u32,
+    #[serde(default = "backend_options")]
+    pub backend_options: serde_json::Value,
+    #[serde(default)]
+    pub limits: composition_compat::language::Limits,
     pub path: PathBuf,
     pub target: ComponentTarget,
     #[serde(default)]
@@ -50,12 +67,28 @@ pub struct ComponentConfig {
     #[serde(default)]
     pub entry: Option<String>,
 }
+fn backend_options() -> serde_json::Value {
+    serde_json::json!({})
+}
 impl ComponentConfig {
+    pub fn load_dependencies(&self) -> Vec<String> {
+        let mut requires = self.requires.clone();
+        if self.backend != ComponentBackend::Native {
+            requires.push(
+                composition_compat::language::identity(self.backend.as_str(), self.backend_version)
+                    .key(),
+            );
+        }
+        requires
+    }
     pub fn is_ui(&self) -> bool {
         matches!(self.target, ComponentTarget::Service { ui: true, .. })
     }
     pub fn contract(&self) -> Option<Contract> {
         match &self.target {
+            ComponentTarget::Backend { language, version } => {
+                Some(composition_compat::language::contract(language, *version))
+            }
             ComponentTarget::Adapter { api_type, version } => {
                 Some(crate::components::adapter::contract(api_type, *version))
             }
@@ -83,6 +116,30 @@ impl ComponentConfig {
         Ok(manifest)
     }
     pub fn validate(&self) -> Result<()> {
+        if self.backend == ComponentBackend::Native
+            && (self.backend_version != 1
+                || self.backend_options != serde_json::json!({})
+                || !self.limits.required().is_empty())
+        {
+            return Err(Error::Configuration(
+                "原生引导加载器不支持解释器选项或执行预算".into(),
+            ));
+        }
+        if self.backend_version == 0
+            || self.backend.as_str().is_empty()
+            || self.backend.as_str().len() > 100
+            || !self
+                .backend
+                .as_str()
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            || !self.backend_options.is_object()
+        {
+            return Err(Error::Configuration("无效语言后端或选项".into()));
+        }
+        self.limits
+            .validate()
+            .map_err(|error| Error::Configuration(error.to_string()))?;
         if self.name.is_empty()
             || self.name.len() > 64
             || !self
@@ -96,6 +153,18 @@ impl ComponentConfig {
             return Err(Error::Configuration("无效组件名称、路径或依赖数量".into()));
         }
         match &self.target {
+            ComponentTarget::Backend { language, version } => {
+                if language == "native"
+                    || language.is_empty()
+                    || language.len() > 100
+                    || !language
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    || *version == 0
+                {
+                    return Err(Error::Configuration("无效语言运行时身份".into()));
+                }
+            }
             ComponentTarget::Model { alias } => {
                 if alias.is_empty() || alias.len() > 128 {
                     return Err(Error::Configuration("无效组件模型别名".into()));
@@ -218,7 +287,8 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
     Ok(())
 }
 fn privileged(name: &str) -> bool {
-    name.starts_with("api.adapter_")
+    name.starts_with("composition.backend_")
+        || name.starts_with("api.adapter_")
         || name.starts_with("app.")
         || name.starts_with("application.")
         || [
@@ -277,7 +347,7 @@ pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
         let before = pending.len();
         pending.retain(|component| {
             component
-                .requires
+                .load_dependencies()
                 .iter()
                 .any(|required| remaining.contains(required))
         });

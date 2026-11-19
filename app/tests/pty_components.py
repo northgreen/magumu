@@ -251,6 +251,41 @@ def main():
             until(lambda:sum(run.get("text")=="NativeModelAdapterTwo:remote-new"for run in snapshots().get("runs",{}).values())==2,"failed Adapter replacement restored previous implementation")
             assert len(snapshots()["runs"])==5,"failed replacement replayed work"
             command("/component-unload late-api","组件 late-api 已退役")
+            # 固定宿主不链接Lua；启动后才构建并载入语言支持组件
+            runtime_build=subprocess.run(["cargo","build","-p","composition_language_lua"],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            assert runtime_build.returncode==0,runtime_build.stderr
+            runtime=ROOT/"target/debug/libcomposition_language_lua.so"
+            runtime_manifest=directory/"runtime.json"
+            runtime_manifest.write_text(json.dumps({"name":"lua-runtime","backend":"native","path":str(runtime),"target":{"kind":"backend","language":"lua"}}))
+            script=directory/"language_model.lua"
+            def language_source(label):
+                script.write_text("return function(ctx) local count=0;return ctx:object(ctx:describe('agent.model_64656d6f/v1'),{tokens=function(args)return ctx:integer(tostring(#args[1]),false)end,generate=function(args)count=count+1;args[2]:push(ctx:json_encode({kind='Text',value='LANGUAGE_MODEL_"+label+":'..count}));args[2]:push(ctx:json_encode({kind='Finished'}));return '{\"Ok\":null}'end})end")
+            language_source("A")
+            script_manifest=directory/"language_model.json"
+            script_manifest.write_text(json.dumps({"name":"lua-model","backend":"lua","path":str(script),"target":{"kind":"model","alias":"demo"}}))
+            command("/component-unload late-model","组件 late-model 已退役")
+            command("/component-load "+str(script_manifest),"UnknownBackend")
+            command("/component-load "+str(runtime_manifest),"组件 lua-runtime 已加载")
+            command("/component-load "+str(script_manifest),"组件 lua-model 已加载")
+            send("/model demo\r")
+            until(lambda:next(iter(snapshots().get("agents",{}).values()),{}).get("model")=="demo","language model selected")
+            def language_run(expected,count):
+                send("verify runtime lifecycle\r")
+                until(lambda:any(run.get("text")==expected for run in snapshots().get("runs",{}).values()),expected)
+                assert len(snapshots()["runs"])==count,"language runtime transition replayed a Run"
+            language_run("LANGUAGE_MODEL_A:1",6)
+            command("/component-reload lua-runtime","组件 lua-runtime 已加载")
+            language_run("LANGUAGE_MODEL_A:2",7)
+            command("/component-unload lua-runtime","组件 lua-runtime 已退役")
+            language_run("LANGUAGE_MODEL_A:3",8)
+            command("/component-reload lua-model","UnknownBackend")
+            language_run("LANGUAGE_MODEL_A:4",9)
+            command("/component-load "+str(runtime_manifest),"组件 lua-runtime 已加载")
+            language_source("B")
+            command("/component-reload lua-model","组件 lua-model 已加载")
+            language_run("LANGUAGE_MODEL_B:1",10)
+            command("/component-unload lua-model","组件 lua-model 已退役")
+            command("/component-unload lua-runtime","组件 lua-runtime 已退役")
             assert digest() == before
             send("\x04")
             deadline = time.monotonic() + 12
@@ -260,7 +295,7 @@ def main():
             assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output
             print(
-                "PTY PASS: fixed running app -> unknown native model/panel/Adapter -> runtime Provider and model budget -> same-path replacement without Run replay -> native Action/F2 -> safe unload; host hash unchanged"
+                "PTY PASS: fixed non-Lua app -> late native model/panel/Adapter and Lua language runtime -> Provider/budget -> runtime replacement/offline preserves live VM counter -> explicit script reload -> safe unload; host hash unchanged"
             )
         finally:
             if process.poll() is None:

@@ -8,9 +8,8 @@ next_agent.workspace = true
 next_tui.workspace = true
 composition_core.workspace = true
 composition_compat.workspace = true
-composition_lua.workspace = true
+composition_host.workspace = true
 composition_native = { path = "../compat-native" }
-mlua.workspace = true
 serde.workspace = true
 tokio.workspace = true
 serde_json.workspace = true

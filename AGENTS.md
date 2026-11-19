@@ -7,6 +7,7 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `compat-macros/`：目标语言无关的ComponentValue派生及component_interface对象/客户端生成；包名composition_compat_macros
 - `compat-native/`：稳定C ABI动态模块、异步宿主回调、代码租约及安全卸载；固定宿主加载未知模块验收见tests/dynamic.rs。旧原生Key<S>通过Interfaces::bind_native复用原服务槽，内核能力通过compat::Kernel的通用Object提供
 - `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，不启用 send；包名 `composition_lua`
+- `language-lua/`：可独立编译的Lua语言支持cdylib，包名composition_language_lua；app和agent正常依赖不链接解释器，须通过backend目标显式装配
 - `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `next_agent`。权限与恢复约束见 `agent/AGENTS.md`
 - `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab 框架；包名 `next_tui`。框架契约见 tui/src/framework/AGENTS.md，业务适配见 tui/src/workspace/AGENTS.md
 - `app/`：`next-agents` 可执行程序、严格配置、示例和真实 PTY 回归测试

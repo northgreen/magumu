@@ -137,16 +137,7 @@ async fn run() -> Result<()> {
         let manager = components::Manager::install(application.clone(), tools.clone()).await?;
         manager.protect_credentials_with(diagnostics.credential_protector());
         next_agent::components::adapter::install_builtin(&application).await?;
-        manager
-            .install_many(
-                config
-                    .components
-                    .iter()
-                    .filter(|module| matches!(module.target, ComponentTarget::Adapter { .. }))
-                    .cloned()
-                    .collect(),
-            )
-            .await?;
+        manager.install_prerequisites(&config.components).await?;
         models.extend(
             next_agent::components::providers::install(&application, &config.providers).await?,
         );
@@ -209,9 +200,7 @@ async fn run() -> Result<()> {
             .install_many(
                 manifests
                     .iter()
-                    .filter(|module| {
-                        !module.is_ui() && !matches!(module.target, ComponentTarget::Adapter { .. })
-                    })
+                    .filter(|module| !module.is_ui() && !manager.is_loaded(&module.name))
                     .cloned()
                     .collect(),
             )

@@ -6,6 +6,8 @@
 
 agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型、工具、内容和命令。清单格式、依赖授权、替换与卸载见[动态组件指南](components/README.md)
 
+语言支持本身也由组件提供。宿主不链接Lua；使用Lua脚本或工具时先构建并装配`composition_language_lua`，配置及生命周期见[语言支持指南](../language-lua/README.md)。只运行内置HTTP模型或原生组件不需要Lua运行时
+
 ## 离线启动
 
 ```sh

@@ -1,6 +1,7 @@
 //! Embedded LuaJIT backend. Lua objects never implement Send and remain on the
 //! LocalSet owner thread. This backend executes trusted code, not a sandbox.
 mod object;
+pub mod portable;
 mod value;
 use composition_compat::{
     Backend, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor, Result, Value,

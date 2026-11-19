@@ -79,6 +79,7 @@ pub(crate) struct Prepared {
     pub(super) model_name: String,
 }
 pub(crate) enum Authorization {
+    Pending(oneshot::Receiver<String>),
     Allowed,
     Wait(oneshot::Receiver<String>),
     Question(oneshot::Receiver<String>),

@@ -59,7 +59,7 @@ pub(crate) async fn install(application: &Application, client: Client) -> Result
             Err(error)=>variant("error",Wire::String(serde_json::to_string(&error).map_err(foreign)?)),
             Ok(Authorization::Allowed)=>variant("allowed",Wire::Null),
             Ok(Authorization::Special(value))=>variant("special",Wire::String(serde_json::to_string(&value).map_err(foreign)?)),
-            Ok(result)=>{let(case,answer)=match result{Authorization::Wait(answer)=>("wait",answer),Authorization::Question(answer)=>("question",answer),_=>unreachable!()};
+            Ok(result)=>{let(case,answer)=match result{Authorization::Pending(answer)=>("pending",answer),Authorization::Wait(answer)=>("wait",answer),Authorization::Question(answer)=>("question",answer),_=>unreachable!()};
                 let state=Rc::new(Mutex::new(AnswerState::Pending(answer)));let descriptor=Contract{interface:identity("answer"),types:BTreeMap::new(),methods:BTreeMap::from([("wait".into(),Method{arguments:vec![Shape::Object(super::control::identity())],output:Shape::String})])};
                 let answer=Object::export(&local,context,descriptor,move|context,_,mut args|{let state=state.clone();Box::pin(async move{let Wire::Object(control)=args.remove(0)else{unreachable!()};let mut state=state.lock().await;let result=match &mut *state{AnswerState::Done(result)=>result.clone(),AnswerState::Pending(answer)=>{let result=tokio::select!{biased;_=control.invoke(&context,"wait",vec![])=>Err(Error::Cancelled),answer=answer=>answer.map_err(|_|Error::Cancelled)};*state=AnswerState::Done(result.clone());result}};Ok(Effect::read(Wire::String(serde_json::to_string(&result).map_err(foreign)?)))})})?;variant(case,Wire::Object(answer))
             }
@@ -72,6 +72,7 @@ enum AnswerState {
     Done(Result<String>),
 }
 pub(crate) enum Decision {
+    Pending(PendingAnswer),
     Allowed,
     Special(serde_json::Value),
     Wait(PendingAnswer),
@@ -154,6 +155,7 @@ pub(crate) async fn authorize(
         return Err(Error::Protocol("授权组件返回错误名义类型".into()));
     }
     match (case.as_str(), *value) {
+        ("pending", Wire::Object(object)) => Ok(Decision::Pending(PendingAnswer { scope, object })),
         ("wait", Wire::Object(object)) => Ok(Decision::Wait(PendingAnswer { scope, object })),
         ("question", Wire::Object(object)) => {
             Ok(Decision::Question(PendingAnswer { scope, object }))

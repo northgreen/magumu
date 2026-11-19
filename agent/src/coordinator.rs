@@ -9,12 +9,19 @@ pub(crate) enum Input {
         result: Result<()>,
     },
     Command(Command, oneshot::Sender<Result<Id>>),
+    PreparedLua(Box<PreparedLua>),
     Snapshot(oneshot::Sender<Snapshot>),
     Worker(crate::runner::WorkerEvent),
     Stop(
         oneshot::Sender<Result<()>>,
         Option<composition_compat::GuestContext>,
     ),
+}
+pub(crate) struct PreparedLua {
+    pub definition: LuaToolDefinition,
+    pub compiled: composition_host::language::Compiled,
+    pub reply: oneshot::Sender<Result<Id>>,
+    pub origin: Option<(Id, ToolSpec)>,
 }
 #[derive(Clone)]
 pub struct Client {
@@ -47,6 +54,25 @@ impl Client {
             return Ok(0);
         }
         let (tx, rx) = oneshot::channel();
+        if let Command::LoadLua(definition) = command {
+            crate::tools::validate_spec(&definition.spec())?;
+            let compiled = LuaTools::prepare(
+                &self.application,
+                &definition.name,
+                definition.source.clone(),
+            )
+            .await?;
+            self.tx
+                .send(Input::PreparedLua(Box::new(PreparedLua {
+                    definition,
+                    compiled,
+                    reply: tx,
+                    origin: None,
+                })))
+                .await
+                .map_err(|_| Error::Interrupted)?;
+            return rx.await.map_err(|_| Error::Interrupted)?;
+        }
         self.tx
             .send(Input::Command(command, tx))
             .await
@@ -235,16 +261,10 @@ fn start_host(
         events: events.clone(),
     };
     let lua = LuaTools::in_application(application.clone())?;
-    let mut registrations = BTreeMap::new();
+    let registrations = BTreeMap::new();
     for definition in &config.lua_tools {
         snapshot.lua_tools.retain(|d| d.name != definition.name);
         snapshot.lua_tools.push(definition.clone());
-    }
-    for definition in &snapshot.lua_tools {
-        registrations.insert(
-            definition.name.clone(),
-            lua.register(&tools, definition.spec(), definition.source.clone())?,
-        );
     }
     let engine = Engine {
         writer: None,
@@ -323,6 +343,24 @@ fn start_host(
             engine.storage_error = Some(error);
             engine.stopping = true;
         }
+        if !engine.stopping {
+            for definition in engine.snapshot.lua_tools.clone() {
+                match engine
+                    .lua
+                    .register(&engine.tools, definition.spec(), definition.source)
+                    .await
+                {
+                    Ok(registration) => {
+                        engine.registrations.insert(definition.name, registration);
+                    }
+                    Err(error) => {
+                        engine.storage_error = Some(error);
+                        engine.stopping = true;
+                        break;
+                    }
+                }
+            }
+        }
         if !engine.stopping
             && let Err(error) = crate::components::workspace::install(&application).await
         {
@@ -389,6 +427,41 @@ fn start_host(
         loop {
             let input = tokio::select! {input=rx.recv()=>match input{Some(input)=>input,None=>break},_=root_cancel.cancelled(),if !root_seen=>{root_seen=true;engine.cancel_confirmations();continue;}};
             match input {
+                Input::PreparedLua(prepared) => {
+                    let PreparedLua {
+                        definition,
+                        compiled,
+                        reply,
+                        origin,
+                    } = *prepared;
+                    let authority = origin.map_or(Ok(()), |(run, spec)| {
+                        engine.check_tool_authority(run, &spec)
+                    });
+                    let result = if engine.stopping {
+                        Err(Error::Interrupted)
+                    } else if let Err(error) = authority {
+                        Err(error)
+                    } else if !engine.admits(&Command::LoadLua(definition.clone())) {
+                        Err(Error::Protocol("Journal提交积压，暂不接受新增工作".into()))
+                    } else {
+                        engine
+                            .lua
+                            .register_prepared(&engine.tools, definition.spec(), compiled)
+                            .map(|registration| {
+                                engine
+                                    .registrations
+                                    .insert(definition.name.clone(), registration);
+                                engine
+                                    .snapshot
+                                    .lua_tools
+                                    .retain(|old| old.name != definition.name);
+                                engine.snapshot.lua_tools.push(definition);
+                                engine.publish(EventKind::Changed);
+                                0
+                            })
+                    };
+                    engine.confirm_command("LoadLua", reply, result);
+                }
                 Input::Command(command, reply) => {
                     let kind = command.kind();
                     let result = if engine.stopping {

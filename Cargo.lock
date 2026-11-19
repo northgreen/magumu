@@ -223,10 +223,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "composition_language_lua"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_host",
+ "composition_lua",
+ "composition_native",
+ "core",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "composition_lua"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_native",
  "core",
  "mlua",
  "serde_json",
@@ -1061,10 +1076,9 @@ name = "next-agents"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
- "composition_lua",
+ "composition_host",
  "composition_native",
  "core",
- "mlua",
  "next_agent",
  "next_tui",
  "serde",
@@ -1084,10 +1098,10 @@ dependencies = [
  "composition_compat",
  "composition_host",
  "composition_lua",
+ "composition_native",
  "core",
  "futures-util",
  "httpdate",
- "mlua",
  "nix",
  "reqwest",
  "serde",

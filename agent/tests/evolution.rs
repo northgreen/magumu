@@ -1,4 +1,6 @@
 use next_agent::*;
+#[path = "../../test-support/language.rs"]
+mod language;
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -36,7 +38,10 @@ async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boun
             ])));
             let mut config = Config::demo();
             config.roles[0].tools.push("lua.greet".into());
-            let client = start(
+            let app = Application::new();
+            language::install(&app).await;
+            let client = start_in_application(
+                app.clone(),
                 config,
                 BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
                 Tools::default(),
@@ -91,7 +96,11 @@ async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boun
                     if s.tasks[&t].state == TaskState::AwaitingReview {
                         let r = s.runs.values().next().unwrap();
                         assert!(!r.requests[0].tools.iter().any(|s| s.name == "lua.greet"));
-                        assert!(r.requests[1].tools.iter().any(|s| s.name == "lua.greet"));
+                        assert!(
+                            r.requests[1].tools.iter().any(|s| s.name == "lua.greet"),
+                            "{:?}",
+                            s.tools
+                        );
                         assert_eq!(
                             s.tools
                                 .iter()
@@ -125,6 +134,7 @@ async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boun
                     .all(|s| s.name != "lua.greet")
             );
             client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
         })
         .await;
 }

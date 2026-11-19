@@ -1,6 +1,6 @@
 //! 加载前校验代码、接口与授予能力；每个模块只复用明确授予的服务槽
 use super::*;
-use composition_compat::{Backend, Definition, Effect, Loader, Value as Wire};
+use composition_compat::{Definition, Effect, Loader, Value as Wire};
 #[derive(Clone)]
 pub(super) struct Prepared {
     pub probe: Option<composition_compat::Endpoint>,
@@ -61,13 +61,8 @@ pub(super) async fn prepare(
     } else {
         None
     };
-    let source = if config.backend == ComponentBackend::Lua {
-        let source = read_text(&config.path, 2 * 1024 * 1024).await?;
-        mlua::Lua::new()
-            .load(&source)
-            .into_function()
-            .map_err(|error| Error::Configuration(error.to_string()))?;
-        source
+    let source = if library.is_none() {
+        read_text(&config.path, 2 * 1024 * 1024).await?
     } else {
         String::new()
     };
@@ -78,21 +73,38 @@ pub(super) async fn prepare(
     let loader = Loader::new(executor.clone(), interfaces.clone());
     let definition = Definition {
         name: format!("module:{}", config.name),
-        backend: if library.is_some() { "native" } else { "lua" }.into(),
-        source,
+        backend: config.backend.as_str().into(),
+        source: source.clone(),
         inject: config.requires.clone(),
         provide: vec![name.clone()],
     };
     let factory = if library.is_none() {
+        let mut limits = config.limits.clone();
+        limits.no_stdout = true;
+        let compiled = application
+            .prepare_language(
+                config.backend.as_str(),
+                config.backend_version,
+                composition_compat::language::Prepare {
+                    name: definition.name.clone(),
+                    source,
+                    options: config.backend_options.clone(),
+                    limits,
+                },
+            )
+            .await
+            .map_err(bridge)?;
         Some(
-            composition_lua::LuaJit
-                .load(&executor, &definition)
+            compiled
+                .endpoint(application, interfaces.clone())
                 .map_err(bridge)?,
         )
     } else {
         None
     };
     let code = library.clone();
+    let is_backend = matches!(config.target, ComponentTarget::Backend { .. });
+    let host = application.clone();
     let probe = factory.clone();
     let probe_interfaces = interfaces.clone();
     let entry = config.entry.clone();
@@ -100,6 +112,7 @@ pub(super) async fn prepare(
     let expected = expected.clone();
     let component = loader
         .native(definition, move |context, _| {
+            let host=host.clone();
             let (executor, global, interfaces, code, factory, entry, requires, expected, name) = (
                 executor.clone(),
                 global.clone(),
@@ -112,15 +125,34 @@ pub(super) async fn prepare(
                 name.clone(),
             );
             Box::pin(async move {
+                let generation=if is_backend{Some(host.scope_root("language.generation",requires.clone()).await?)}else{None};
+                let execution = generation.as_ref().map_or_else(
+                    || context.clone(),
+                    |scope| scope.context().with_interfaces(interfaces.clone()),
+                );
                 let output = if let Some(code) = code {
-                    Wire::Object(code.object(&executor, context.clone())?)
+                    Wire::Object(code.object(&executor, execution.clone())?)
                 } else {
-                    context
-                        .invoke(factory.expect("Lua工厂已编译"), Wire::Null)
+                    execution
+                        .invoke(factory.expect("语言工厂已准备"), Wire::Null)
                         .await?
                 };
+                if matches!(&output,Wire::Variant{type_name,case,..}if type_name=="composition.activation"&&case=="continue"){return Ok(Effect::read(output));}
                 match output {
                     Wire::Object(object) => {
+                        let object = if let Some(scope) = generation {
+                            composition_host::language::discovery(
+                                &executor,
+                                context.clone(),
+                                composition_host::language::retain(
+                                    scope,
+                                    executor.clone(),
+                                    object,
+                                )?,
+                            )?
+                        } else {
+                            object
+                        };
                         let descriptor = object.contract();
                         if descriptor.interface.key() != name {
                             return Err(composition_compat::Error::ContractMismatch(name));

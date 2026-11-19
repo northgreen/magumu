@@ -1,6 +1,11 @@
 use super::*;
+#[tokio::test]
+async fn explicit_native_backend_target_can_prepare_and_activate_a_lua_model() {
+    tokio::task::LocalSet::new().run_until(async{let(application,client,manager)=setup().await;let directory=tempfile::tempdir().unwrap();let runtime=directory.path().join("runtime.json");std::fs::write(&runtime,serde_json::json!({"name":"runtime","backend":"native","path":super::test_language::library_path(),"target":{"kind":"backend","language":"lua"}}).to_string()).unwrap();manager.load_file(&runtime).await.unwrap();let manifest=Path::new(env!("CARGO_MANIFEST_DIR")).join("components/model.json");let result=manager.load_file(&manifest).await;assert!(result.is_ok(),"{result:?} state={:#?}",application.status().await.unwrap());client.shutdown().await.unwrap();application.shutdown().await.unwrap();}).await;
+}
 async fn setup() -> (Application, Client, Rc<Manager>) {
     let application = Application::new();
+    super::test_language::install(&application).await;
     let tools = Tools::in_application(application.clone());
     let client = start_in_application(
         application.clone(),

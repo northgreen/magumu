@@ -5,19 +5,21 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 impl Engine {
-    pub(super) fn authorize(
-        &mut self,
-        run: Id,
-        spec: ToolSpec,
-        call: ToolCall,
-        approved: bool,
-    ) -> Result<Authorization> {
-        let r = self.snapshot.runs[&run].clone();
-        let a = self.snapshot.agents[&r.agent].clone();
-        let t = self.snapshot.tasks[&r.task].clone();
+    pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
+        let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        let a = &self.snapshot.agents[&r.agent];
+        let t = &self.snapshot.tasks[&r.task];
         let role = &self.snapshot.roles[&a.role];
-        if self.controls[&run].cancel.is_cancelled() || t.lease != r.lease {
+        if self
+            .controls
+            .get(&run)
+            .is_none_or(|control| control.cancel.is_cancelled())
+            || t.lease != r.lease
+        {
             return Err(Error::Cancelled);
+        }
+        if spec.generation != 0 && !self.tools.available(spec) {
+            return Err(Error::Unknown("工具代次已变更".into()));
         }
         if !self.task_allows(t.id, &spec.name, &spec.permission)
             || !role.allows(&spec.name, &spec.permission)
@@ -28,8 +30,22 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|c| !c.allows(&spec.name, &spec.permission))
         {
-            return Err(Error::PermissionDenied(spec.name));
+            return Err(Error::PermissionDenied(spec.name.clone()));
         }
+        Ok(())
+    }
+    pub(super) fn authorize(
+        &mut self,
+        run: Id,
+        spec: ToolSpec,
+        call: ToolCall,
+        approved: bool,
+    ) -> Result<Authorization> {
+        self.check_tool_authority(run, &spec)?;
+        let r = self.snapshot.runs[&run].clone();
+        let a = self.snapshot.agents[&r.agent].clone();
+        let t = self.snapshot.tasks[&r.task].clone();
+        let role = &self.snapshot.roles[&a.role];
         match spec.name.as_str() {
             "component.load" | "component.retire" | "agent.create" | "agent.delegate"
             | "agent.handoff"
@@ -74,10 +90,15 @@ impl Engine {
             }
             "component.load" => {
                 let definition: LuaToolDefinition = serde_json::from_value(call.arguments)?;
-                self.command_internal(Command::LoadLua(definition))?;
-                return Ok(Authorization::Special(
-                    json!({"registered":true,"visible_from":"next model request if allowed by role"}),
-                ));
+                crate::tools::validate_spec(&definition.spec())?;
+                let client = self.client.clone();
+                let (reply, wait) = oneshot::channel();
+                tokio::task::spawn_local(async move {
+                    let result:Result<serde_json::Value>=async{let compiled=LuaTools::prepare(&client.application(),&definition.name,definition.source.clone()).await?;let(tx,rx)=oneshot::channel();client.tx.send(crate::coordinator::Input::PreparedLua(Box::new(crate::coordinator::PreparedLua{definition,compiled,reply:tx,origin:Some((run,spec))}))).await.map_err(|_|Error::Interrupted)?;rx.await.map_err(|_|Error::Interrupted)??;Ok(json!({"registered":true,"visible_from":"next model request if allowed by role"}))}.await;
+                    let _ =
+                        reply.send(serde_json::to_string(&result).expect("工具准备结果可序列化"));
+                });
+                return Ok(Authorization::Pending(wait));
             }
             "component.retire" => {
                 self.command_internal(Command::UnloadTool {

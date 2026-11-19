@@ -5,6 +5,9 @@
 - `src/lib.rs`：LuaJit Backend、每次激活的新状态、Lua Context userdata
 - `src/value.rs`：有界值转换、可调用句柄和本地逆操作
 - `src/object.rs`：通用动态对象代理，方法按Contract发现，不注册业务对象专属userdata
+- `src/portable.rs`和portable/：独立语言模块的稳定ABI后端；prepare只语法编译，instantiate建VM，Lua方法通过模块Host回调访问显式Kernel。数据转换保留null/空列表/名义标签/整数；禁止搬运GuestContext或解释器指针跨ABI
+
+portable的VM释放callback先以Kernel.defer登记，用户逆操作随后登记，LIFO确保用户清理完成后再拆对象表/宿主能力/解释器。调用完成GC释放临时observer，返回结果携带的Host能力须保留到宿主解码。回调Host通道来自CALL任务局部，Kernel目录来自代码owner；模块内部对象方法也走宿主Kernel.invoke_object以保留undo。故障保留原生Session，不能在失败inverse后强制forget_guest
 - `tests/lifecycle.rs`：语法与定义错误、激活失败回滚、输出转换失败仍保留逆操作、清理 Faulted 钉住依赖、修订使用新解释器、过期上下文、名义接口校验及数值和容器往返
 
 Lua 代码块返回激活函数。服务函数接收 `(argument, caller_context)`，返回 `(output, optional_inverse)`；逆操作接收 cleanup_context。不得用旧激活 Context 代替传入的清理 Context

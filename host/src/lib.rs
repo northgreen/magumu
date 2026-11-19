@@ -4,6 +4,7 @@ use composition_compat::{
     LocalFuture, Object, Result, Value,
 };
 use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
+pub mod language;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -227,6 +228,14 @@ impl Application {
             .map(Ok)
             .unwrap_or_else(|| self.root())?;
         self.scope_in(&parent, name, dependencies).await
+    }
+    /// 可信宿主的长寿命代码作用域，不继承当前动作/请求的临时资源归属
+    pub async fn scope_root(
+        &self,
+        name: impl Into<String>,
+        dependencies: Vec<String>,
+    ) -> Result<Scope> {
+        self.scope_in(&self.root()?, name, dependencies).await
     }
     /// 同一状态权威可发布公开与受限接口，但仍只有一个组件身份和生命周期
     pub async fn provide_bundle_in<F>(

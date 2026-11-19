@@ -1,0 +1,325 @@
+use super::{error, values};
+use composition_native::{
+    Capability, Wire,
+    sdk::{Host, NativeEffect},
+};
+use mlua::{Function, Lua, UserData, UserDataMethods};
+#[derive(Clone)]
+pub(super) struct Bridge {
+    pub host: Host,
+    pub kernel: Capability,
+    pub guests: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
+    pub imports: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
+    pub released: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
+}
+tokio::task_local! {pub(super) static CALL:Bridge;}
+impl Bridge {
+    pub fn active(&self) -> Self {
+        self.with_host(
+            CALL.try_with(|ctx| ctx.host.clone())
+                .unwrap_or_else(|_| self.host.clone()),
+        )
+    }
+    pub fn with_host(&self, host: Host) -> Self {
+        Self {
+            host,
+            kernel: self.kernel.clone(),
+            guests: self.guests.clone(),
+            imports: self.imports.clone(),
+            released: self.released.clone(),
+        }
+    }
+    async fn call(&self, method: &str, args: Vec<Wire>) -> mlua::Result<Wire> {
+        self.active()
+            .host
+            .call(self.kernel.id, method, args)
+            .await
+            .map_err(mlua::Error::external)
+    }
+    pub async fn collect(&self, lua: &Lua, output: Option<&Wire>) -> Result<(), String> {
+        let mut keep = std::collections::BTreeSet::new();
+        if let Some(value) = output {
+            values::host_ids(value, &mut keep);
+        }
+        lua.gc_collect().map_err(error)?;
+        let released = std::mem::take(&mut *self.released.borrow_mut());
+        for id in released {
+            if keep.contains(&id) {
+                self.released.borrow_mut().insert(id);
+                continue;
+            }
+            if self.imports.borrow_mut().remove(&id) {
+                self.active().host.release(id).await?;
+            }
+        }
+        Ok(())
+    }
+}
+impl UserData for Bridge {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method("json_decode", |lua, this, input: String| {
+            let value = composition_compat::json_decode(&input).map_err(mlua::Error::external)?;
+            values::to_lua(
+                lua,
+                this,
+                values::data_to_wire(value).map_err(mlua::Error::external)?,
+                0,
+            )
+        });
+        methods.add_method("json_encode", |lua, this, input: mlua::Value| {
+            let value = values::from_lua(lua, this, input, 0)?;
+            composition_compat::json_encode(
+                values::wire_to_data(value).map_err(mlua::Error::external)?,
+            )
+            .map_err(mlua::Error::external)
+        });
+        methods.add_method("integer", |lua, this, (text, signed): (String, bool)| {
+            let value = if signed {
+                Wire::Integer(text.parse().map_err(mlua::Error::external)?)
+            } else {
+                Wire::Unsigned(text.parse().map_err(mlua::Error::external)?)
+            };
+            values::to_lua(lua, this, value, 0)
+        });
+        methods.add_method(
+            "record",
+            |lua, this, (type_name, fields): (String, mlua::Table)| {
+                let Wire::Map(fields) = values::from_lua(lua, this, mlua::Value::Table(fields), 0)?
+                else {
+                    return Err(mlua::Error::external("record需要字符串字段"));
+                };
+                values::to_lua(lua, this, Wire::Record { type_name, fields }, 0)
+            },
+        );
+        methods.add_method(
+            "variant",
+            |lua, this, (type_name, case, payload): (String, String, mlua::Value)| {
+                let value = values::from_lua(lua, this, payload, 0)?;
+                values::to_lua(
+                    lua,
+                    this,
+                    Wire::Variant {
+                        type_name,
+                        case,
+                        value: Box::new(value),
+                    },
+                    0,
+                )
+            },
+        );
+        methods.add_method("describe_object", |_, _, object: mlua::AnyUserData| {
+            let proxy = object.borrow::<values::Proxy>()?;
+            serde_json::to_string(&proxy.capability.contract).map_err(mlua::Error::external)
+        });
+        methods.add_method("continue", |lua, this, function: Function| {
+            let value = values::callback(lua, this, function).map_err(mlua::Error::external)?;
+            values::to_lua(
+                lua,
+                this,
+                Wire::Variant {
+                    type_name: "composition.activation".into(),
+                    case: "continue".into(),
+                    value: Box::new(value),
+                },
+                0,
+            )
+        });
+        methods.add_async_method("describe", |_, this, name: String| async move {
+            let Wire::String(value) = this.call("describe", vec![Wire::String(name)]).await? else {
+                return Err(mlua::Error::external("描述类型错误"));
+            };
+            Ok(value)
+        });
+        methods.add_async_method("epoch", |_, this, ()| async move {
+            let Wire::Unsigned(epoch) = this.call("epoch", vec![]).await? else {
+                return Err(mlua::Error::external("代次类型错误"));
+            };
+            Ok(epoch)
+        });
+        methods.add_async_method("require", |lua, this, name: String| async move {
+            let value = this.call("require", vec![Wire::String(name)]).await?;
+            values::to_lua(&lua, &this, value, 0)
+        });
+        methods.add_async_method(
+            "call",
+            |lua, this, (name, value): (String, mlua::Value)| async move {
+                let value = values::from_lua(&lua, &this, value, 0)?;
+                let value = this.call("call", vec![Wire::String(name), value]).await?;
+                values::to_lua(&lua, &this, value, 0)
+            },
+        );
+        methods.add_async_method(
+            "provide",
+            |lua, this, (name, function): (String, Function)| async move {
+                let function =
+                    values::callback(&lua, &this, function).map_err(mlua::Error::external)?;
+                this.call("provide", vec![Wire::String(name), function])
+                    .await?;
+                Ok(())
+            },
+        );
+        methods.add_async_method(
+            "provide_object",
+            |_, this, object: mlua::AnyUserData| async move {
+                let object = object.borrow::<values::Proxy>()?.clone();
+                let name = object
+                    .capability
+                    .contract
+                    .as_ref()
+                    .ok_or_else(|| mlua::Error::external("对象缺少契约"))?
+                    .interface
+                    .key();
+                let value = if object.guest {
+                    Wire::Guest(object.capability)
+                } else {
+                    Wire::Host(object.capability)
+                };
+                let callback = this
+                    .host
+                    .callback(move |_, _| {
+                        let value = value.clone();
+                        Box::pin(async move { Ok(NativeEffect::read(value)) })
+                    })
+                    .map_err(mlua::Error::external)?;
+                this.call("provide", vec![Wire::String(name), callback])
+                    .await?;
+                Ok(())
+            },
+        );
+        methods.add_async_method(
+            "invoke",
+            |lua, this, (handle, value): (mlua::AnyUserData, mlua::Value)| async move {
+                let handle = values::from_lua(&lua, &this, mlua::Value::UserData(handle), 0)?;
+                let value = values::from_lua(&lua, &this, value, 0)?;
+                let value = this.call("invoke", vec![handle, value]).await?;
+                values::to_lua(&lua, &this, value, 0)
+            },
+        );
+        methods.add_async_method("kernel", |lua, this, ()| async move {
+            values::to_lua(&lua, &this, Wire::Host(this.kernel.clone()), 0)
+        });
+        methods.add_async_method("view", |lua, this, ()| async move {
+            let value = this.call("view", vec![]).await?;
+            values::to_lua(&lua, &this, value, 0)
+        });
+        methods.add_async_method(
+            "isolate",
+            |lua, this, (view, name): (mlua::AnyUserData, String)| async move {
+                let proxy = view.borrow::<values::Proxy>()?.clone();
+                let value = this
+                    .active()
+                    .host
+                    .call(proxy.capability.id, "isolate", vec![Wire::String(name)])
+                    .await
+                    .map_err(mlua::Error::external)?;
+                values::to_lua(&lua, &this, value, 0)
+            },
+        );
+        methods.add_async_method(
+            "spawn",
+            |lua,
+             this,
+             (name, source, inject, provide, view): (
+                String,
+                String,
+                Vec<String>,
+                Vec<String>,
+                Option<mlua::AnyUserData>,
+            )| async move {
+                let value = if let Some(view) = view {
+                    values::from_lua(&lua, &this, mlua::Value::UserData(view), 0)?
+                } else {
+                    this.call("view", vec![]).await?
+                };
+                let Wire::Host(view) = value else {
+                    return Err(mlua::Error::external("无效View"));
+                };
+                let definition = composition_compat::Definition {
+                    name,
+                    source,
+                    inject,
+                    provide,
+                    backend: "lua".into(),
+                };
+                let value = this
+                    .active()
+                    .host
+                    .call(
+                        view.id,
+                        "spawn",
+                        vec![Wire::String(
+                            serde_json::to_string(&definition).map_err(mlua::Error::external)?,
+                        )],
+                    )
+                    .await
+                    .map_err(mlua::Error::external)?;
+                values::to_lua(&lua, &this, value, 0)
+            },
+        );
+        methods.add_async_method("retire", |_, this, child: mlua::AnyUserData| async move {
+            let proxy = child.borrow::<values::Proxy>()?.clone();
+            this.active()
+                .host
+                .call(proxy.capability.id, "retire", vec![])
+                .await
+                .map_err(mlua::Error::external)?;
+            Ok(())
+        });
+        methods.add_method(
+            "object",
+            |lua, this, (description, handlers): (String, mlua::Table)| {
+                object(lua, this, description, handlers)
+            },
+        );
+    }
+}
+fn object(
+    lua: &Lua,
+    bridge: &Bridge,
+    description: String,
+    handlers: mlua::Table,
+) -> mlua::Result<mlua::Value> {
+    let contract: composition_compat::Contract =
+        serde_json::from_str(&description).map_err(mlua::Error::external)?;
+    contract.validate().map_err(mlua::Error::external)?;
+    let mut methods = std::collections::BTreeMap::new();
+    for name in contract.methods.keys() {
+        let function: Function = handlers.raw_get(name.as_str())?;
+        methods.insert(name.clone(), function);
+    }
+    let (lua_owned, owner) = (lua.clone(), bridge.clone());
+    let descriptor = contract.clone();
+    let object = bridge
+        .host
+        .object(contract, move |host, name, args| {
+            let (lua, bridge, function, descriptor) = (
+                lua_owned.clone(),
+                owner.with_host(host),
+                methods.get(&name).cloned(),
+                descriptor.clone(),
+            );
+            Box::pin(async move {
+                let function = function.ok_or("未知Lua方法")?;
+                let input =
+                    values::to_lua(&lua, &bridge, Wire::List(args.clone()), 0).map_err(error)?;
+                let (output, inverse): (mlua::Value, Option<Function>) = CALL
+                    .scope(bridge.clone(), function.call_async((input, bridge.clone())))
+                    .await
+                    .map_err(error)?;
+                let value = values::from_lua(&lua, &bridge, output, 0).map_err(error);
+                let cleanup = bridge.collect(&lua, value.as_ref().ok()).await;
+                let value = value.and_then(|value| cleanup.map(|_| value));
+                // 宿主也会校验契约；本地不丢弃转换失败时的逆操作
+                let _descriptor = descriptor;
+                Ok(NativeEffect {
+                    value,
+                    undo: inverse.map(|function| values::inverse(lua, bridge, function)),
+                })
+            })
+        })
+        .map_err(mlua::Error::external)?;
+    if let Wire::Guest(cap) = &object {
+        bridge.guests.borrow_mut().insert(cap.id);
+    }
+    values::to_lua(lua, bridge, object, 0)
+}

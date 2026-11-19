@@ -1,4 +1,7 @@
 use std::process::Command;
+#[allow(dead_code)]
+#[path = "../../test-support/language.rs"]
+mod test_language;
 #[test]
 fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
     let dir = tempfile::tempdir().unwrap();
@@ -57,7 +60,7 @@ fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_
         directory.path().join("model.lua"),
     )
     .unwrap();
-    let config = serde_json::json!({"version":2,"roles":[{"name":"reader","system_prompt":"只读测试","tools":[]}],"providers":[],"components":[{"name":"model","backend":"lua","path":"model.lua","target":{"kind":"model","alias":"demo"}},{"name":"headless-skip","backend":"lua","path":"not-installed-ui.lua","target":{"kind":"service","interface":"late.skipped/v1","ui":true}}]});
+    let config = serde_json::json!({"version":2,"roles":[{"name":"reader","system_prompt":"只读测试","tools":[]}],"providers":[],"components":[{"name":"model","backend":"lua","path":"model.lua","target":{"kind":"model","alias":"demo"}},{"name":"lua-runtime","backend":"native","path":test_language::library_path(),"target":{"kind":"backend","language":"lua"}},{"name":"headless-skip","backend":"lua","path":"not-installed-ui.lua","target":{"kind":"service","interface":"late.skipped/v1","ui":true}}]});
     let path = directory.path().join("config.json");
     std::fs::write(&path, config.to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))

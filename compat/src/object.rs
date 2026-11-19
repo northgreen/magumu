@@ -4,13 +4,27 @@ use crate::{
 };
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Object {
+    owner: composition_core::ActivationOwner,
     contract: Arc<Contract>,
     fingerprint: Arc<str>,
     endpoint: Endpoint,
 }
+impl std::fmt::Debug for Object {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Object")
+            .field("owner", &self.owner.identity())
+            .field("contract", &self.contract)
+            .field("identity", &self.identity())
+            .finish()
+    }
+}
 impl Object {
+    /// 宿主可把代码租约作为消费者资源登记；不能用它授予新的服务解析权限
+    pub async fn pin_owner(&self) -> Result<composition_core::CallLease> {
+        Ok(self.owner.pin().await?)
+    }
     pub fn identity(&self) -> u64 {
         self.endpoint.identity()
     }
@@ -42,6 +56,7 @@ impl Object {
         F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
     {
         let fingerprint: Arc<str> = contract.fingerprint()?.into();
+        let object_owner = owner.clone();
         let contract = Arc::new(contract);
         let descriptor = contract.clone();
         let handler = std::rc::Rc::new(handler);
@@ -50,7 +65,13 @@ impl Object {
             let descriptor = descriptor.clone();
             let handler = handler.clone();
             Box::pin(async move {
-                let _lease = owner.pin().await?;
+                // 自身的清理任务已经由内核监管；再次钉住busy的自身会被当成新调用拒绝
+                let _lease = if context.core.is_cleanup() && context.identity() == owner.identity()
+                {
+                    None
+                } else {
+                    Some(owner.pin().await?)
+                };
                 let Value::Map(mut call) = value else {
                     return Err(Error::ValueType("object invocation"));
                 };
@@ -73,6 +94,7 @@ impl Object {
             })
         })?;
         Ok(Self {
+            owner: object_owner,
             contract,
             fingerprint,
             endpoint,

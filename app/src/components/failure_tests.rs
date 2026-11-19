@@ -1,6 +1,7 @@
 use super::*;
 async fn setup() -> (Application, Client, Rc<Manager>) {
     let application = Application::new();
+    super::test_language::install(&application).await;
     let tools = Tools::in_application(application.clone());
     let client = start_in_application(
         application.clone(),

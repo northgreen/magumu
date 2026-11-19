@@ -22,7 +22,7 @@
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
 - `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
-- `lua.rs`：通过共享Application的Runtime/Executor与兼容层Loader执行动态可信Lua工具；每次调用新状态、调用级清理
+- `lua.rs`：通过共享Application解析已装配的Lua Backend，异步准备受限工厂；不依赖mlua或静态LuaJit。每次工具调用新状态、调用级清理；缺失Backend明确报错，不隐式安装解释器
 
 诊断事件使用 tracing，不在库内安装全局 subscriber 或写终端。Run future 及 spawn_local 的模型/摘要任务通过 Instrument 传播 span，事件带稳定 agent/task/run 身份和阶段。日志不包含提示词、消息、工具参数/正文或原始错误字符串；使用 Error::kind() 和 HTTP 状态，未知模型工具名不原样记日志。宿主负责日志文件、级别、脱敏和刷新
 
@@ -44,7 +44,7 @@
 
 进程使用 program+args 且需显式授权，输出有界，取消时终止并回收进程树，Unix 用进程组，Windows 用 taskkill。输出留在数据和事件中，不直接写 TUI stdout
 
-Lua 工具是可信纯转换，只持有显式输入输出宿主接口，不自动获得文件或网络 API。BoundedLuaJit 关闭 JIT、限制内存、安装全局协程 hook；普通 set_hook 不覆盖 mlua 异步协程。此限制不是恶意代码安全沙箱
+Lua工具是可信纯转换，只持有显式输入输出接口，不自动获得文件或网络API。Backend须支持宿主要求的200万指令/2秒/16MiB/危险全局移除/no_stdout；子脚本继承策略。工具prepare在Coordinator外等待，PreparedLua提交前复核取消、Run lease、实时角色与工具代次；注册确认仍等待Journal。后台准备使用独立Pending授权结果，不得混为用户批准或直接阻塞协调器
 
 ## 验证
 

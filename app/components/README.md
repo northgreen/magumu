@@ -4,9 +4,10 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 ## 加载
 
-TUI输入：
+先`cargo build -p composition_language_lua`构建Lua语言组件，TUI输入：
 
 ```text
+/component-load app/components/lua-runtime.json
 /component-load app/components/model.json
 /component-load app/components/panel.json
 /component-reload example-panel
@@ -31,9 +32,12 @@ TUI输入：
 ## 清单
 
 - `name`：稳定模块名，同名加载表示替换
-- `backend`：`lua`或`native`
+- `backend`：开放语言名称；`native`为稳定C ABI引导加载器，其余名称解析已装配的Backend组件
+- `backend_version`：语言后端主版本，默认1
+- `backend_options`：由Backend描述的Shape严格校验，默认空对象
+- `limits`：instructions、wall_time_ms、memory_bytes、restricted_globals、no_stdout；宿主对所有脚本强制no_stdout，native不接受解释器限制
 - `path`：脚本或原生动态库路径
-- `target.kind`：`model`（`alias`）、`context`、`tool`（完整`ToolSpec`，generation必须为0）或`service`（`interface`、可选`contract`、`ui`）
+- `target.kind`：`backend`（language/version）、`adapter`（api_type/version）、`model`（alias）、`context`、`tool`（完整ToolSpec，generation必须为0）或`service`（interface、可选contract、ui）
 - `requires`：显式授予的接口身份，包含主版本
 - `entry`：仅原生通用服务使用，接收按requires顺序排列的对象能力，返回Null
 
@@ -50,6 +54,8 @@ UI模块只在Desktop装配后加载，headless跳过UI项。替换保留草稿�
 requires复用原服务槽，不复制状态。跨语言回调保留消费者资源记账身份，但不会借用调用方的私有目录。公开命令目录可注册/列举，不能执行宿主命令；公共Desktop不能接管内置草稿或历史。模块管理仅供显式用户操作，不提供给模型工具
 
 所有扩展均为可信代码，目录隔离不是恶意脚本或原生代码的操作系统沙箱。清理失败保留Faulted和代码租约，不强制卸载
+
+Backend发现入口和编译工厂分离：入口替换或卸载只影响新的源码准备，不会停止或重激活已有VM。显式重载业务脚本才创建新实例；旧代次仍被工厂/对象/逆操作持有时保留代码。加载依赖参与启动排序和循环检查，但不变成脚本的重激活依赖。Lua运行时示例清单的库后缀为Linux.so，其他平台需修改路径，详见[语言组件](../../language-lua/README.md)
 
 ## 验证
 

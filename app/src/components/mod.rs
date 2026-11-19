@@ -3,7 +3,11 @@ mod adapters;
 mod commands;
 #[cfg(test)]
 mod failure_tests;
+mod languages;
 mod loading;
+#[cfg(test)]
+#[path = "../../../test-support/language.rs"]
+mod test_language;
 #[cfg(test)]
 mod tests;
 use composition_compat::{
@@ -65,6 +69,9 @@ pub struct Manager {
 }
 pub(crate) type CredentialProtector = Rc<dyn Fn(&ProviderConfig) -> Result<()>>;
 impl Manager {
+    pub fn is_loaded(&self, name: &str) -> bool {
+        self.records.borrow().contains_key(name)
+    }
     pub async fn install(application: Application, tools: Tools) -> Result<Rc<Self>> {
         let manager = Rc::new(Self {
             credential_protector: RefCell::new(None),
@@ -178,7 +185,7 @@ impl Manager {
                 .iter()
                 .position(|manifest| {
                     manifest
-                        .requires
+                        .load_dependencies()
                         .iter()
                         .all(|required| !interfaces.contains(required))
                 })
@@ -187,6 +194,37 @@ impl Manager {
             self.load(config, None).await?;
         }
         Ok(())
+    }
+    pub async fn install_prerequisites(&self, manifests: &[ComponentConfig]) -> Result<()> {
+        let mut needed = manifests
+            .iter()
+            .filter(|module| {
+                matches!(
+                    module.target,
+                    ComponentTarget::Adapter { .. } | ComponentTarget::Backend { .. }
+                )
+            })
+            .map(ComponentConfig::interface)
+            .collect::<std::collections::BTreeSet<_>>();
+        loop {
+            let before = needed.len();
+            for module in manifests {
+                if needed.contains(&module.interface()) {
+                    needed.extend(module.load_dependencies());
+                }
+            }
+            if needed.len() == before {
+                break;
+            }
+        }
+        self.install_many(
+            manifests
+                .iter()
+                .filter(|module| needed.contains(&module.interface()))
+                .cloned()
+                .collect(),
+        )
+        .await
     }
     pub fn protect_credentials_with(&self, protect: CredentialProtector) {
         *self.credential_protector.borrow_mut() = Some(protect);
@@ -260,6 +298,7 @@ impl Manager {
             .cloned()
             .collect::<Vec<_>>();
         adapters::preflight(&self.application, &prepared, &providers).await?;
+        languages::preflight(&self.application, &prepared).await?;
         for required in &prepared.config.requires {
             if self
                 .application
@@ -295,7 +334,7 @@ impl Manager {
             .map_err(bridge)?
             .fibers
             .iter()
-            .filter(|fiber| fiber.provided.contains(&key))
+            .filter(|fiber| !fiber.retired && fiber.provided.contains(&key))
             .map(|fiber| fiber.id)
             .collect::<Vec<_>>();
         for id in existing {
