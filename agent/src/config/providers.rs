@@ -27,8 +27,13 @@ pub struct ModelConfig {
     pub name: String,
     pub model: String,
     pub context_length: usize,
-    pub max_output_tokens: usize,
-    pub output_limit: usize,
+    #[serde(default)]
+    pub max_output_tokens: Option<usize>,
+    #[serde(default)]
+    pub output_limit: Option<usize>,
+    /// 仅用于输入预算，不作为API请求的输出截断参数
+    #[serde(default)]
+    pub output_reserve: Option<usize>,
     #[serde(default = "object")]
     pub parameters: serde_json::Value,
 }
@@ -69,16 +74,26 @@ fn identity(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 impl ModelConfig {
+    pub fn output_reserve(&self) -> usize {
+        self.output_reserve
+            .unwrap_or(self.max_output_tokens.unwrap_or(4096))
+    }
     pub fn validate(&self) -> Result<()> {
         if !identity(&self.name)
             || self.model.trim().is_empty()
             || self.model.len() > 256
-            || self.output_limit == 0
-            || self.output_limit > self.max_output_tokens
-            || self.max_output_tokens > self.context_length
+            || self.output_limit.is_some_and(|limit| {
+                limit == 0
+                    || limit > self.context_length
+                    || self.max_output_tokens.is_some_and(|max| limit > max)
+            })
+            || self.output_reserve() == 0
+            || self.max_output_tokens.is_some_and(|max| {
+                max == 0 || max > self.context_length || self.output_reserve() > max
+            })
             || self
                 .context_length
-                .checked_sub(self.output_limit)
+                .checked_sub(self.output_reserve())
                 .is_none_or(|budget| budget <= 1024)
             || !self.parameters.is_object()
         {

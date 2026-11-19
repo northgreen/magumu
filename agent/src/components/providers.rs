@@ -178,18 +178,22 @@ async fn generate(
     let Wire::String(input) = &args[0] else {
         unreachable!()
     };
-    let request: ModelRequest = serde_json::from_str(input)?;
+    let mut request: ModelRequest = serde_json::from_str(input)?;
     if !allows_tools && !request.tools.is_empty() {
         return Err(Error::InvalidArguments(
             "Adapter不支持工具调用，请选择无工具角色或支持工具的API type".into(),
         ));
     }
-    if request.output_limit == 0
-        || request.output_limit > model.max_output_tokens
-        || request.output_limit > model.output_limit
-    {
+    if request.output_limit.is_some_and(|limit| {
+        limit == 0
+            || model.max_output_tokens.is_some_and(|max| limit > max)
+            || model.output_limit.is_some_and(|cap| limit > cap)
+    }) {
         return Err(Error::InvalidArguments("生成输出超过模型限制".into()));
     }
+    // Provider限制是所有消费者的上限；null保留不发送限制的语义
+    request.output_limit = request.output_limit.or(model.output_limit);
+    args[0] = Wire::String(serde_json::to_string(&request)?);
     let Wire::Object(observer) = args.remove(1) else {
         unreachable!()
     };

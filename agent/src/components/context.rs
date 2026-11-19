@@ -16,6 +16,8 @@ pub(crate) struct Projection {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Compression {
+    #[serde(default)]
+    pub output_limit: Option<usize>,
     pub session: Session,
     pub builder: ContextBuilder,
     pub model: String,
@@ -69,7 +71,7 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
                         };
                         let output=if method=="project"{let input:Projection=serde_json::from_str(&input).map_err(|e|composition_compat::Error::Script(e.to_string()))?;serde_json::to_string(&project_native(&host,input).await)}else{
                             let input:Compression=serde_json::from_str(&input).map_err(|e|composition_compat::Error::Script(e.to_string()))?;let Wire::Object(control)=args.remove(0)else{unreachable!()};let cancel=tokio_util::sync::CancellationToken::new();
-                            let model=super::model::client(host,&input.model);let pending=input.builder.compress(&input.session,model,cancel.clone());tokio::pin!(pending);
+                            let model=super::model::client(host,&input.model);let pending=input.builder.compress_with_limit(&input.session,model,cancel.clone(),input.output_limit);tokio::pin!(pending);
                             let result=tokio::select!{result=&mut pending=>result,_=control.invoke(&context,"wait",vec![])=>{cancel.cancel();pending.await}};serde_json::to_string(&result)
                         }.map_err(|e|composition_compat::Error::Script(e.to_string()))?;
                         Ok(Effect::read(Wire::String(output)))

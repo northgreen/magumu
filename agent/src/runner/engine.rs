@@ -412,7 +412,17 @@ impl Engine {
         );
         let session = self.snapshot.sessions[&a.session].clone();
         let builder = self.builder(&a.model);
-        let output_limit = builder.output_reserve;
+        let output_limit = self
+            .config
+            .providers
+            .iter()
+            .find_map(|provider| {
+                provider
+                    .models
+                    .iter()
+                    .find(|model| provider.model_id(model) == a.model)
+            })
+            .map_or(Some(builder.output_reserve), |model| model.output_limit);
         // If over budget, worker receives an uncompressed request only for
         // compression planning; it must prepare again after atomic summary.
         let messages = vec![Message::text("system", role.system_prompt.clone())];

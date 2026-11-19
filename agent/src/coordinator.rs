@@ -727,7 +727,7 @@ impl Engine {
         ContextBuilder {
             limit: definition.map_or(self.config.context_limit, |model| model.context_length),
             output_reserve: definition
-                .map_or(self.config.output_reserve, |model| model.output_limit),
+                .map_or(self.config.output_reserve, |model| model.output_reserve()),
             margin: 512,
         }
     }

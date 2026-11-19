@@ -23,7 +23,8 @@
       "model": "remote-model-id",
       "context_length": 131072,
       "max_output_tokens": 8192,
-      "output_limit": 4096,
+       "output_limit": null,
+       "output_reserve": 8192,
       "parameters": {"temperature": 0.7}
     }]
   }]
@@ -44,7 +45,11 @@ Provider名称与模型本地名称只能包含ASCII字母、数字、点、下�
 
 ## 预算与参数
 
-context_length是输入与输出的上下文总预算；output_limit是本应用实际请求的输出限制，也作为输入投影时的输出预留；max_output_tokens是该模型允许的最大输出。三项必须为正整数，output_limit不能超过max_output_tokens，预算还须容纳安全余量。切换模型后，普通请求、上下文投影和摘要使用所选模型的预算，完整原始历史继续保留
+context_length是输入与输出的上下文总预算，必须为正整数。output_limit是可选的客户端输出限制，省略或null时普通生成请求不发送max_tokens，不额外限制回复长度；正整数表示显式限制。max_output_tokens是模型能力声明，可省略或null表示未声明，不自动变成请求参数；声明时output_limit不能超过它。服务端自身的长度上限仍有效
+
+output_reserve独立用于上下文输入预算，不控制模型输出。省略或null时使用已声明的max_output_tokens，未声明则预留4096；可显式指定正整数。预留不能超过声明的模型输出能力，输入预算还须容纳安全余量。切换模型后投影和摘要使用新预算，完整原始历史继续保留。内部摘要请求仍有独立的有界输出预算，不影响普通回答
+
+Chat Completions适配器记录finish_reason分类；length、content_filter及未知非空结束原因返回ModelIncomplete，保留部分正文并显示执行未完成，不发布截断工具调用，也不自动重试。正常stop/tool_calls和旧兼容端点仅发送[DONE]的情况保留既有行为
 
 parameters由Adapter的参数Schema校验。内置Chat Completions支持temperature、top_p、frequency_penalty、presence_penalty、seed、stop；不能在parameters里覆盖messages、tools、stream、model、鉴权或超时。Provider的options同样由Adapter发布的Schema校验，内置组件当前只接受空对象
 

@@ -51,7 +51,7 @@ async fn application_stop_unblocks_a_model_observer_under_backpressure() {
                 ModelRequest {
                     messages: vec![],
                     tools: vec![],
-                    output_limit: 100,
+                    output_limit: Some(100),
                 },
                 tx,
                 CancellationToken::new(),

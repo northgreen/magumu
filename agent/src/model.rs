@@ -17,7 +17,7 @@ pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 pub struct ModelRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
-    pub output_limit: usize,
+    pub output_limit: Option<usize>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
@@ -167,7 +167,7 @@ impl Model for HttpModel {
         let this = self.clone();
         static REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let span = tracing::info_span!("model_request",request_id,model=%self.model.chars().take(128).collect::<String>(),messages=request.messages.len(),tools=request.tools.len(),output_limit=request.output_limit,connect_timeout_ms=self.timeouts.connect_ms,response_headers_timeout_ms=self.timeouts.response_headers_ms,read_idle_timeout_ms=self.timeouts.read_idle_ms);
+        let span = tracing::info_span!("model_request",request_id,model=%self.model.chars().take(128).collect::<String>(),messages=request.messages.len(),tools=request.tools.len(),output_limit=?request.output_limit,connect_timeout_ms=self.timeouts.connect_ms,response_headers_timeout_ms=self.timeouts.response_headers_ms,read_idle_timeout_ms=self.timeouts.read_idle_ms);
         Box::pin(
             async move {
                 let started = std::time::Instant::now();
@@ -229,7 +229,10 @@ impl HttpModel {
             if !m.calls.is_empty(){value["tool_calls"]=json!(m.calls.iter().map(|c|json!({"id":c.id,"type":"function","function":{"name":wire_name(&c.name),"arguments":c.arguments.to_string()}})).collect::<Vec<_>>());}
             if let Some(id)=&m.call_id{value["tool_call_id"]=json!(id);}value
         }).collect::<Vec<_>>();
-        let mut body = json!({"model":self.model,"messages":messages,"stream":true,"max_tokens":request.output_limit});
+        let mut body = json!({"model":self.model,"messages":messages,"stream":true});
+        if let Some(limit) = request.output_limit {
+            body["max_tokens"] = json!(limit);
+        }
         if let Some(parameters) = self.parameters.as_object() {
             for (key, value) in parameters {
                 body[key] = value.clone();
@@ -447,6 +450,7 @@ struct SseParser {
     names: BTreeMap<String, String>,
     calls: BTreeMap<u64, (String, String, String)>,
     finished: bool,
+    incomplete: Option<&'static str>,
 }
 impl SseParser {
     async fn frame(&mut self, data: &str, events: &mpsc::Sender<ModelEvent>) -> Result<()> {
@@ -470,6 +474,29 @@ impl SseParser {
                 .await;
         }
         let delta = &value["choices"][0]["delta"];
+        if let Some(reason) = value["choices"][0]["finish_reason"].as_str() {
+            let category = match reason {
+                "stop" | "tool_calls" | "function_call" => None,
+                "length" => Some("length：达到输出长度上限"),
+                "content_filter" => Some("content_filter：服务端内容过滤"),
+                _ => Some("unknown_finish_reason：未知结束原因"),
+            };
+            tracing::info!(
+                event = "model_finish_reason",
+                finish_reason = match reason {
+                    "stop" => "stop",
+                    "tool_calls" => "tool_calls",
+                    "function_call" => "function_call",
+                    "length" => "length",
+                    "content_filter" => "content_filter",
+                    _ => "unknown",
+                },
+                "收到模型结束原因"
+            );
+            if category.is_some() {
+                self.incomplete = category;
+            }
+        }
         if let Some(text) = delta["content"].as_str() {
             events
                 .send(ModelEvent::Text(text.into()))
@@ -503,6 +530,12 @@ impl SseParser {
             return Err(Error::Protocol("duplicate stream finish".into()));
         }
         self.finished = true;
+        // 必须先判定完整性，截断工具参数也不能作为可执行调用发布
+        if let Some(reason) = self.incomplete {
+            return Err(Error::ModelIncomplete {
+                reason: reason.into(),
+            });
+        }
         for (_, (id, wire, args)) in std::mem::take(&mut self.calls) {
             let name = self.names.get(&wire).cloned().unwrap_or(wire);
             if id.is_empty() || name.is_empty() {
@@ -575,7 +608,7 @@ mod error_tests {
                         ModelRequest {
                             messages: vec![],
                             tools: vec![],
-                            output_limit: 1,
+                            output_limit: Some(1),
                         },
                         tx,
                         CancellationToken::new(),

@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 import pty
-import re
+import pyte
 import select
 import struct
 import subprocess
@@ -25,7 +25,12 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if request["model"] == "invalid-model":
+        if request["model"] == "truncated-model":
+            assert "max_tokens" not in request, "null输出上限不能作为max_tokens发送"
+            status = 200
+            body = ("data: " + json.dumps({"choices": [{"delta": {"content": "VISIBLE_PARTIAL_REPLY"}}]}) + "\n\ndata: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}) + "\n\ndata: [DONE]\n\n").encode()
+            content_type = "text/event-stream"
+        elif request["model"] == "invalid-model":
             status = 400
             body = json.dumps(
                 {"error": {"message": "Unsupported model name; use valid-model"}}
@@ -46,7 +51,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def main():
+def main(truncated=False):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -65,6 +70,8 @@ def main():
                 ]}],
             }
             config_path = root / "config.json"
+            if truncated:
+                config["providers"][0]["models"][0].update(model="truncated-model", output_limit=None, max_output_tokens=None, output_reserve=8192)
             config_path.write_text(json.dumps(config))
             journal = root / "session.jsonl"
             master, slave = pty.openpty()
@@ -92,6 +99,8 @@ def main():
                 env={**os.environ, "TERM": "xterm-256color"},
             )
             output = bytearray()
+            screen = pyte.Screen(120, 30)
+            screen_stream = pyte.ByteStream(screen)
 
             def snapshot():
                 if not journal.exists():
@@ -104,14 +113,16 @@ def main():
                 return {}
 
             def visible():
-                return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
+                return "\n".join(screen.display).encode()
 
             def until(check):
                 deadline = time.monotonic() + 8
                 while time.monotonic() < deadline:
                     ready, _, _ = select.select([master], [], [], 0.03)
                     if ready:
-                        output.extend(os.read(master, 65536))
+                        chunk = os.read(master, 65536)
+                        output.extend(chunk)
+                        screen_stream.feed(chunk)
                     if check():
                         return
                     assert process.poll() is None, output[-2000:]
@@ -128,16 +139,17 @@ def main():
                 )
                 until(
                     lambda: (
-                        b"HTTP 400" in visible()
-                        and b"Unsupported model name" in visible()
+                        (("未完整结束".encode() in visible() and b"VISIBLE_PARTIAL_REPLY" in visible()) if truncated else (b"HTTP 400" in visible() and b"Unsupported model name" in visible()))
                         and b"FAILED" in visible()
                     )
                 )
                 failure = next(iter(snapshot()["runs"].values()))["error"]
-                assert (
+                assert (failure["kind"] == "ModelIncomplete" if truncated else (
                     failure["kind"] == "ModelHttp"
                     and failure["detail"]["status"] == 400
-                )
+                ))
+                if truncated:
+                    assert next(iter(snapshot()["runs"].values()))["text"] == "VISIBLE_PARTIAL_REPLY"
                 assert not snapshot()["tools"], "模型失败测试不应执行工具"
                 os.write(master, b"/model local/good\r")
                 until(
@@ -158,7 +170,7 @@ def main():
                 assert process.returncode == 0
                 assert termios.tcgetattr(slave) == original
                 print(
-                    "PTY PASS: HTTP 400 details visible in conversation -> switch model -> real streamed reply"
+                    f"PTY PASS: {'length truncation with null output limit' if truncated else 'HTTP 400'} visible in conversation -> switch model -> real streamed reply"
                 )
             finally:
                 if process.poll() is None:

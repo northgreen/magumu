@@ -15,6 +15,7 @@
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
 - `approval.rs`：可信用户的YOLO范围策略与精确工具名/参数JSON正则自动批准；Snapshot持久化策略和ToolExecution.approval记录来源，正则仅修改策略时编译。默认手动，工作区开关重置已有agent局部开关，之后仍可单独覆盖。自动批准不跳过角色/父任务/lease/代次/路径检查，不回答Question；等待批准策略开启可唤醒，等待工作区锁时撤销自动批准须在真正执行前拒绝。只通过Client用户命令管理，不暴露为模型工具
 - `model.rs`：演示和脚本模型、OpenAI 兼容 HTTP SSE；分片 UTF-8、工具 JSON 处理及传输安全名称映射
+- ModelConfig.output_limit为可选请求上限，省略/null表示普通生成不发max_tokens；max_output_tokens为可选能力声明，不自动限制请求。output_reserve单独用于输入预算，默认已声明模型最大输出或4096，不与输出上限耦合。SSE finish_reason=length/content_filter/未知非空值使用ModelIncomplete保留部分正文并失败；在发布工具调用前拒绝截断，诊断仅记录固定结束原因类别。仅[DONE]兼容旧端点
 - `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、头值或模型正文。reqwest的decode=true不等同于压缩错误
 - `model_timeouts.rs`：模型timeouts严格配置，connect_ms/response_headers_ms/read_idle_ms分别默认30s/180s/180s，显式null禁用该项，禁止0与不可表示时限；不设置请求总超时，逐块空闲等待重置计时。超时使用ModelTimeout+明确阶段，不把它降成含糊的Model字符串
 - `components/model_budget.rs`：独立于实现语言的实际请求配额，普通生成、压缩和独立客户端共用每模型信号量，排队可取消

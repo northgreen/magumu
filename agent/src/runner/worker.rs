@@ -144,6 +144,7 @@ impl Worker {
             crate::components::context::compress(
                 &self.client.application(),
                 crate::components::context::Compression {
+                    output_limit: prepared.request.output_limit,
                     session: prepared.session.clone(),
                     builder: prepared.builder.clone(),
                     model: prepared.model_name.clone(),

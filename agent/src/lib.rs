@@ -57,6 +57,9 @@ pub enum Error {
     ContextBudgetExceeded,
     Cancelled,
     Model(String),
+    ModelIncomplete {
+        reason: String,
+    },
     ModelTransport {
         phase: ModelTimeoutPhase,
     },
@@ -87,6 +90,12 @@ pub enum Error {
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Self::ModelIncomplete { reason } = self {
+            return write!(
+                f,
+                "模型回复未完整结束（{reason}）；服务端提前终止输出，已收到的正文保留"
+            );
+        }
         if let Self::ModelTimeout { phase, timeout_ms } = self {
             let label = match phase {
                 ModelTimeoutPhase::Connect => "连接建立",
@@ -120,6 +129,7 @@ impl Error {
             Self::ContextBudgetExceeded => "ContextBudgetExceeded",
             Self::Cancelled => "Cancelled",
             Self::Model(_) => "Model",
+            Self::ModelIncomplete { .. } => "ModelIncomplete",
             Self::ModelTransport { .. } => "ModelTransport",
             Self::ModelTimeout { .. } => "ModelTimeout",
             Self::ModelHttp { .. } => "ModelHttp",

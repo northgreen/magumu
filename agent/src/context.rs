@@ -175,6 +175,15 @@ impl ContextBuilder {
         model: Rc<dyn Model>,
         cancel: CancellationToken,
     ) -> Result<Option<Summary>> {
+        self.compress_with_limit(session, model, cancel, None).await
+    }
+    pub(crate) async fn compress_with_limit(
+        &self,
+        session: &Session,
+        model: Rc<dyn Model>,
+        cancel: CancellationToken,
+        limit: Option<usize>,
+    ) -> Result<Option<Summary>> {
         let end = closed_prefix(&session.messages);
         if end == 0 {
             return Ok(None);
@@ -197,7 +206,11 @@ impl ContextBuilder {
                     Message::text("user", content),
                 ],
                 tools: vec![],
-                output_limit: self.output_reserve.min(4096),
+                output_limit: Some(
+                    self.output_reserve
+                        .min(4096)
+                        .min(limit.unwrap_or(usize::MAX)),
+                ),
             };
             let (tx, mut rx) = mpsc::channel(32);
             let future = model.generate(request, tx, cancel.clone());

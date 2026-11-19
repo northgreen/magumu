@@ -19,7 +19,7 @@ async fn provider_rejections_keep_status_and_bounded_actionable_details() {
         });
         let model=HttpModel::new(&HttpModelSettings{name:"local".into(),model:"wrong-name".into(),endpoint:format!("http://{address}/v1/chat/completions"),api_key_env:None,timeouts:Default::default()}).unwrap();
         let(tx,_)=tokio::sync::mpsc::channel(4);
-        let error=model.generate(ModelRequest{messages:vec![Message::text("user","hello")],tools:vec![],output_limit:32},tx,CancellationToken::new()).await.unwrap_err();
+        let error=model.generate(ModelRequest { messages:vec![Message::text("user","hello")],tools:vec![], output_limit: Some(32) },tx,CancellationToken::new()).await.unwrap_err();
         assert!(matches!(&error,Error::ModelHttp{status:code,message,..} if *code==status&&message.contains(expected)&&message.chars().count()<=2048));
         assert!(error.to_string().contains(&format!("HTTP {status}")));server.await.unwrap();
     }

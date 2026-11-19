@@ -419,10 +419,21 @@ impl Engine {
                 let source = self.snapshot.sessions[&session].clone();
                 let model = self.models[&a.model].clone();
                 let builder = self.builder(&a.model);
+                let output_limit = self
+                    .config
+                    .providers
+                    .iter()
+                    .find_map(|provider| {
+                        provider
+                            .models
+                            .iter()
+                            .find(|model| provider.model_id(model) == a.model)
+                    })
+                    .and_then(|model| model.output_limit);
                 let tx = self.client.tx.clone();
                 tokio::task::spawn_local(async move {
                     let result = builder
-                        .compress(&source, model, CancellationToken::new())
+                        .compress_with_limit(&source, model, CancellationToken::new(), output_limit)
                         .await;
                     let _ = tx
                         .send(Input::Worker(crate::runner::WorkerEvent::Summary {

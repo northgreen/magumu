@@ -72,7 +72,7 @@ cargo run -p next-agents -- --config app/config.example.json
     "response_headers_ms": 180000,
     "read_idle_ms": 180000
   },
-  "models": [{"name":"fast","model":"your-provider-model-id","context_length":131072,"max_output_tokens":8192,"output_limit":4096}]
+  "models": [{"name":"fast","model":"your-provider-model-id","context_length":131072,"max_output_tokens":8192,"output_reserve":8192,"output_limit":null}]
 }
 ```
 
