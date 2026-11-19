@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+regex = "1"
 composition_core.workspace = true
 composition_compat.workspace = true
 composition_host.workspace = true

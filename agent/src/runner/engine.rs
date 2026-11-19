@@ -251,6 +251,7 @@ impl Engine {
                     }
                 }
                 let execution = ToolExecution {
+                    approval: self.auto_grants.remove(&(run, call.id.clone())),
                     id: call.id,
                     run,
                     agent,
@@ -490,6 +491,7 @@ impl Engine {
             ),
         }
         let (agent, task, text) = (r.agent, r.task, r.text.clone());
+        self.auto_grants.retain(|(owner, _), _| *owner != run);
         self.snapshot.agents.get_mut(&agent).unwrap().current = None;
         let t = self.snapshot.tasks.get_mut(&task).unwrap();
         t.result = Some(text);
@@ -512,6 +514,7 @@ impl Engine {
         {
             i.expired = true;
             self.answers.remove(&i.id);
+            self.waiting_approvals.remove(&i.id);
         }
         if let Some(next) = control.handoff {
             let previous = self.snapshot.tasks[&task]

@@ -1,5 +1,6 @@
 //! Full-screen multi-agent scheduling client. Agent state remains authoritative.
 mod actions;
+mod approval_commands;
 mod bindings;
 mod commands;
 mod editor;

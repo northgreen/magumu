@@ -5,6 +5,14 @@ use tokio_util::sync::CancellationToken;
 impl Engine {
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
         match command {
+            Command::SetYolo { scope, enabled } => self.set_yolo(scope, enabled),
+            Command::AddApprovalRule {
+                scope,
+                tool,
+                pattern,
+            } => self.add_approval_rule(scope, tool, pattern),
+            Command::RemoveApprovalRule { scope, id } => self.remove_approval_rule(scope, Some(id)),
+            Command::ClearApprovalRules { scope } => self.remove_approval_rule(scope, None),
             Command::RegisterProvider(provider) => {
                 let provider = *provider;
                 provider.validate()?;
@@ -439,7 +447,7 @@ impl Engine {
             }
         }
     }
-    fn answer(&mut self, id: Id, answer: String) -> Result<Id> {
+    pub(crate) fn answer(&mut self, id: Id, answer: String) -> Result<Id> {
         let i = self
             .snapshot
             .interactions
@@ -462,6 +470,10 @@ impl Engine {
             return Err(Error::InvalidTransition("interaction cancelled".into()));
         }
         self.confirm_answer(sender, answer.clone());
+        if let Some((_, call)) = self.waiting_approvals.remove(&id) {
+            self.auto_grants
+                .remove(&(self.snapshot.interactions[&id].run, call.id));
+        }
         self.snapshot.interactions.get_mut(&id).unwrap().answer = Some(answer);
         tracing::info!(
             event = "interaction_answered",

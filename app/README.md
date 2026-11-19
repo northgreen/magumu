@@ -28,6 +28,35 @@ cargo run -p next-agents -- --config app/config.example.json
 
 默认按工作区在用户状态目录保存 JSONL 历史。`--journal /path/session.jsonl` 指定文件，`--memory` 禁用持久化。同一日志不能被两个进程同时打开
 
+## 自动授权
+
+默认需要确认的工具操作保持人工批准。可通过可信用户命令开启YOLO，或只批准手动正则匹配的操作；两者都不能扩大角色、任务、工作区路径或组件能力范围，也不会自动回答提问
+
+```text
+/yolo                       查看当前agent状态
+/yolo on                    当前agent自动批准
+/yolo off                   当前agent恢复人工确认
+/yolo on --agent 2          指定agent
+/yolo on --workspace        当前应用工作区的所有agent默认自动批准
+/yolo off --workspace       关闭工作区默认YOLO
+
+/approve add fs.patch "path":"notes/[a-z0-9_-]+\.md"
+/approve list
+/approve remove 123
+/approve clear
+/approve --workspace add process.exec ^\{"args":\["--version"\],"program":"cargo"\}$
+/approve --workspace list
+/approve --agent 2 clear
+```
+
+`/yolo`范围参数放在on/off/status之后，`/approve`范围参数放在add/list/remove/clear之前；不指定时使用当前agent。工作区on/off同时重置已有agent的局部开关，所有agent及随后创建的agent使用该值；之后仍可为单个agent单独开关。正则规则独立叠加：YOLO关闭不等于删除规则，需要`/approve clear`清除当前agent规则，并按需`/approve --workspace clear`清除共享规则
+
+规则使用精确工具名称，正则匹配该次调用的紧凑JSON参数；键按名称排序，字符串保留JSON转义。匹配任意子串即批准；完整限制请显式加`^`和`$`。正则尾部按原文读取，**不加shell外层引号、不使用`/regex/`分隔符**；空格和反斜杠原样保留。上述process.exec规则仅匹配`{"args":["--version"],"program":"cargo"}`，不会把program/args拼接成命令字符串。Rust regex语法不支持环视和反向引用，无效、过长或过于复杂的表达式会明确拒绝；每范围最多128条
+
+策略随Journal恢复，重启后继续生效；状态栏显示当前agent的YOLO状态和有效规则数，`/approve list`打开可滚动规则窗口。自动批准在工具记录的approval字段保留来源（Yolo或规则ID/范围），诊断日志不记录正则或工具参数
+
+开启或添加匹配规则会重新处理仍有效的待批准请求。等待工作区锁时关闭YOLO或删除匹配规则，真正执行前会再次检查并拒绝过期自动批准；已经执行的副作用不会回滚。普通人工批准仍仅对应本次调用
+
 ## 接入真实模型
 
 配置采用Provider和Model分层；在根`providers`数组加入：

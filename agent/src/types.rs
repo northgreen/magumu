@@ -197,6 +197,8 @@ pub struct Mail {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolExecution {
+    #[serde(default)]
+    pub approval: Option<crate::ApprovalSource>,
     pub id: String,
     pub run: Id,
     pub agent: Id,
@@ -214,6 +216,8 @@ pub struct ToolExecution {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub approval: crate::ApprovalPolicy,
     pub sequence: u64,
     pub next_id: Id,
     pub agents: BTreeMap<Id, Agent>,
@@ -281,6 +285,22 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    SetYolo {
+        scope: crate::ApprovalScope,
+        enabled: bool,
+    },
+    AddApprovalRule {
+        scope: crate::ApprovalScope,
+        tool: String,
+        pattern: String,
+    },
+    RemoveApprovalRule {
+        scope: crate::ApprovalScope,
+        id: Id,
+    },
+    ClearApprovalRules {
+        scope: crate::ApprovalScope,
+    },
     /// 可信宿主已装配Provider后发布其模型与预算，不向模型工具授予此入口
     RegisterProvider(Box<crate::ProviderConfig>),
     RebuildContext {
@@ -368,6 +388,10 @@ pub enum Command {
 impl Command {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            Self::SetYolo { .. } => "SetYolo",
+            Self::AddApprovalRule { .. } => "AddApprovalRule",
+            Self::RemoveApprovalRule { .. } => "RemoveApprovalRule",
+            Self::ClearApprovalRules { .. } => "ClearApprovalRules",
             Self::RebuildContext { .. } => "RebuildContext",
             Self::CancelCurrent { .. } => "CancelCurrent",
             Self::CreateWorkspace { .. } => "CreateWorkspace",

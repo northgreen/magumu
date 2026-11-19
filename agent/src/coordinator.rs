@@ -149,6 +149,9 @@ pub(crate) struct Control {
     pub handoff: Option<Id>,
 }
 pub(crate) struct Engine {
+    pub approval_matcher: crate::approval::ApprovalMatcher,
+    pub auto_grants: BTreeMap<(Id, String), ApprovalSource>,
+    pub waiting_approvals: BTreeMap<Id, (ToolSpec, ToolCall)>,
     pub writer: Option<mpsc::UnboundedSender<crate::checkpoint::Write>>,
     pub writer_task: Option<tokio::task::JoinHandle<()>>,
     pub commits: BTreeMap<u64, crate::checkpoint::Batch>,
@@ -267,6 +270,12 @@ fn start_host(
         snapshot.lua_tools.push(definition.clone());
     }
     let engine = Engine {
+        approval_matcher: crate::approval::ApprovalMatcher::compile(
+            &snapshot.approval,
+            &snapshot.agents,
+        )?,
+        auto_grants: BTreeMap::new(),
+        waiting_approvals: BTreeMap::new(),
         writer: None,
         writer_task: None,
         commits: BTreeMap::new(),

@@ -42,6 +42,32 @@ impl Engine {
         approved: bool,
     ) -> Result<Authorization> {
         self.check_tool_authority(run, &spec)?;
+        let agent = self.snapshot.runs[&run].agent;
+        let role = &self.snapshot.roles[&self.snapshot.agents[&agent].role];
+        let needs_confirmation =
+            matches!(spec.permission, Permission::Execute | Permission::Manage)
+                || (spec.permission == Permission::Write && role.confirm_write)
+                || matches!(
+                    spec.name.as_str(),
+                    "component.load"
+                        | "component.retire"
+                        | "agent.create"
+                        | "agent.delegate"
+                        | "agent.handoff"
+                );
+        let source = needs_confirmation
+            .then(|| self.automatic_source(agent, &spec.name, &call.arguments))
+            .flatten();
+        let was_auto = self.auto_grants.contains_key(&(run, call.id.clone()));
+        if approved && was_auto && source.is_none() {
+            return Err(Error::PermissionDenied("自动授权已撤销".into()));
+        }
+        let approved = if let Some(source) = source {
+            self.record_auto_grant(run, &call.id, &spec.name, source);
+            true
+        } else {
+            approved && !was_auto
+        };
         let r = self.snapshot.runs[&run].clone();
         let a = self.snapshot.agents[&r.agent].clone();
         let t = self.snapshot.tasks[&r.task].clone();
@@ -51,13 +77,7 @@ impl Engine {
             | "agent.handoff"
                 if !approved =>
             {
-                return self.interaction(
-                    run,
-                    InteractionKind::Approval {
-                        tool: spec.name,
-                        arguments: call.arguments,
-                    },
-                );
+                return self.approval_interaction(run, spec, call);
             }
             "agent.handoff" => {
                 let target = call.arguments["agent"]
@@ -202,10 +222,11 @@ impl Engine {
             .any(|t| t.run == run && t.id == call.id)
         {
             self.snapshot.tools.push(ToolExecution {
+                approval: self.auto_grants.get(&(run, call.id.clone())).cloned(),
                 id: call.id.clone(),
                 run,
                 agent: a.id,
-                name: call.name,
+                name: call.name.clone(),
                 arguments: call.arguments.clone(),
                 state: "running".into(),
                 output: None,
@@ -226,13 +247,7 @@ impl Engine {
             {
                 execution.state = "awaiting_approval".into();
             }
-            return self.interaction(
-                run,
-                InteractionKind::Approval {
-                    tool: spec.name,
-                    arguments: call.arguments,
-                },
-            );
+            return self.approval_interaction(run, spec, call);
         }
         self.snapshot.tasks.get_mut(&t.id).unwrap().state = TaskState::Running;
         if let Some(execution) = self
@@ -288,6 +303,23 @@ impl Engine {
         Ok(Authorization::Special(
             json!({"text":text.chars().skip(offset).take(limit).collect::<String>(),"offset":offset,"total_chars":text.chars().count()}),
         ))
+    }
+    fn approval_interaction(
+        &mut self,
+        run: Id,
+        spec: ToolSpec,
+        call: ToolCall,
+    ) -> Result<Authorization> {
+        let result = self.interaction(
+            run,
+            InteractionKind::Approval {
+                tool: spec.name.clone(),
+                arguments: call.arguments.clone(),
+            },
+        )?;
+        let id = self.snapshot.next_id;
+        self.waiting_approvals.insert(id, (spec, call));
+        Ok(result)
     }
     fn interaction(&mut self, run: Id, kind: InteractionKind) -> Result<Authorization> {
         let r = self.snapshot.runs[&run].clone();

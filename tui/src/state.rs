@@ -171,14 +171,20 @@ impl Ui {
         self.input_state.cancel();
     }
     fn keymap_help(&mut self, text: String) -> Result<()> {
+        self.help_document(250, "KEYMAP", text)
+    }
+    pub(crate) fn approval_help(&mut self, text: String) -> Result<()> {
+        self.help_document(251, "APPROVAL", text)
+    }
+    fn help_document(&mut self, key: u8, title: &str, text: String) -> Result<()> {
         use crate::framework::FloatPlacement;
-        let buffer = if let Some(id) = self.shared_buffers.get(&250) {
+        let buffer = if let Some(id) = self.shared_buffers.get(&key) {
             *id
         } else {
             let id = self
                 .desktop
-                .create_buffer("KEYMAP", crate::AppBuffer::extension());
-            self.shared_buffers.insert(250, id);
+                .create_buffer(title, crate::AppBuffer::extension());
+            self.shared_buffers.insert(key, id);
             id
         };
         self.desktop
@@ -502,6 +508,9 @@ impl Ui {
         }
         let mut words = text.split_whitespace();
         let name = words.next().unwrap_or("");
+        if matches!(name, "/yolo" | "/approve") {
+            return crate::approval_commands::command(self, &text);
+        }
         if name == "/keymap" {
             self.keymap_help(format!(
                 "当前模式：{}\n用户/组件合并后的有效定义：\n{}",

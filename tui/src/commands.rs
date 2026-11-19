@@ -22,6 +22,16 @@ macro_rules! commands {
     };
 }
 commands![
+    (
+        "/yolo",
+        "[on|off|status] [--agent ID|--workspace]",
+        "开关自动批准，默认当前agent"
+    ),
+    (
+        "/approve",
+        "[--agent ID|--workspace] add TOOL REGEX | list | remove ID | clear",
+        "管理按工具参数JSON匹配的自动批准正则"
+    ),
     ("/keymap", "", "查看当前有效Keymap定义"),
     ("/describe-key", "KEY", "解释按键，不执行动作"),
     ("/vsplit", "", "左右分割当前窗口，共享 Buffer"),

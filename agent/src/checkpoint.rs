@@ -193,6 +193,9 @@ impl Engine {
             return true;
         }
         match command {
+            Command::SetYolo { enabled: false, .. }
+            | Command::RemoveApprovalRule { .. }
+            | Command::ClearApprovalRules { .. } => true,
             Command::Cancel { .. }
             | Command::CancelCurrent { .. }
             | Command::Pause { .. }

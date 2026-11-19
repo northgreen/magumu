@@ -63,7 +63,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def main():
+def main(mode="manual"):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -131,17 +131,27 @@ def main():
 
         try:
             until(lambda: b"NEXT / AGENTS" in output)
+            if mode == "yolo":
+                os.write(master, b"/yolo on --workspace\r")
+                until(lambda: snapshot().get("approval", {}).get("workspace", {}).get("yolo") is True)
+            elif mode == "regex":
+                os.write(master, b'/approve add fs.patch "path":"proof\\.txt"\r')
+                until(lambda: any(settings.get("rules") for settings in snapshot().get("approval", {}).get("agents", {}).values()))
             os.write(master, b"write proof\r")
-            until(
+            if mode in ("manual", "wake"):
+                until(
                 lambda: any(
                     t["state"] == "AwaitingInput"
                     for t in snapshot().get("tasks", {}).values()
                 )
-            )
-            assert not (root / "proof.txt").exists(), "write happened before approval"
-            os.write(master, b"\x1b3")  # Alt+3：收件箱
-            until(lambda: b"INBOX" in output and b"proof.txt" in output)
-            os.write(master, b"y")
+                )
+                assert not (root / "proof.txt").exists(), "write happened before approval"
+                if mode == "wake":
+                    os.write(master, b"/yolo on\r")
+                else:
+                    os.write(master, b"\x1b3")  # Alt+3：收件箱
+                    until(lambda: b"INBOX" in output and b"proof.txt" in output)
+                    os.write(master, b"y")
             until(
                 lambda: any(
                     t["state"] == "AwaitingReview"
@@ -149,14 +159,19 @@ def main():
                 )
             )
             assert (root / "proof.txt").read_text() == "approved content"
-            assert next(iter(snapshot()["interactions"].values()))["answer"] == "allow"
+            if mode in ("manual", "wake"):
+                assert next(iter(snapshot()["interactions"].values()))["answer"] == "allow"
+            else:
+                assert not snapshot()["interactions"], "automatic approval should not ask"
             assert snapshot()["tools"][0]["state"] == "completed"
+            if mode != "manual":
+                assert snapshot()["tools"][0]["approval"]["kind"] == ("Rule" if mode == "regex" else "Yolo")
             os.write(master, b"\x04")
             process.wait(timeout=8)
             assert process.returncode == 0
             assert termios.tcgetattr(slave) == original
             print(
-                "PTY PASS: local HTTP model -> tool approval Inbox -> actual file write -> model continuation"
+                f"PTY PASS: local HTTP model -> {mode} approval -> actual file write -> model continuation"
             )
         finally:
             if process.poll() is None:

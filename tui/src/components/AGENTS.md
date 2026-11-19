@@ -6,6 +6,8 @@ keymap.rs是ui.keymaps/v1独立组件，定义权威在keymap/registry.rs；Desk
 
 公开ui.desktop只授予扩展Buffer创建/操作，不提供全局snapshot或宿主清理通知。全局快照、输入、候选撤销和命令执行归受限desktop_control/command_control，不能在公共契约中重新导出
 
+内置/yolo和/approve经相同CommandRegistry→Action路径，范围默认提交窗口当前agent，可显式--agent ID/--workspace。正则保留参数尾部原文，不做shell引号解析；/approve list使用只读帮助浮窗以免多行规则被状态行裁切。状态栏显示当前agent有效YOLO及规则数，所有策略修改经Coordinator写盘确认
+
 输入热路径不重新枚举命令：目录注册完成后及撤销时发commands_dirty/commands_changed，提供者监视补齐换代失效。通知失败必须保留注册undo。内容投影按业务快照generation、Buffer/query和提供者epoch缓存；重绘/resize/普通文字不使未变历史失效。新Snapshot即使sequence相同也增加generation
 
 主事件循环用JoinSet监管单个异步Prepare，仍可收键和绘制已准备内容；退出前取消并回收准备任务。迟到内容继续校验输入revision/Buffer revision/epoch。每次外部编辑/投影的Scope仍显式清理，不能为了复用作用域而把插件回执长期累积

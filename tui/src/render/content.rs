@@ -64,12 +64,23 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
             ))
         }
         BufferKind::Status => Projection::text(format!(
-            "{}\n[{}] {} · Enter send · Alt+1–4 views · Ctrl+W windows · Ctrl+D exit",
+            "{}\n[{}] {} · {} · Enter send · Alt+1–4 views · Ctrl+W windows · Ctrl+D exit",
             ui.keymaps
                 .hint(&ui.input_state)
                 .unwrap_or_else(|| ui.message.clone()),
             ui.active_mode(),
-            ui.input_state.pending.join(" ")
+            ui.input_state.pending.join(" "),
+            ui.agent()
+                .map(|a| format!(
+                    "YOLO {} · 自动规则 {}",
+                    if ui.snapshot.approval.yolo(a.id) {
+                        "ON"
+                    } else {
+                        "OFF"
+                    },
+                    ui.snapshot.approval.rule_count(a.id)
+                ))
+                .unwrap_or_else(|| "无agent".into())
         )),
         BufferKind::Agents => {
             let items = ui

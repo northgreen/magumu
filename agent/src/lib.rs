@@ -1,7 +1,9 @@
 //! Role-scoped, local multi-agent execution and observable dispatch.
+mod approval;
 mod checkpoint;
 pub mod components;
 mod config;
+pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings, ApprovalSource};
 mod context;
 mod coordinator;
 mod dispatch;

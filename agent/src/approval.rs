@@ -1,0 +1,304 @@
+//! 自动批准只替代人工确认；角色、任务租约和工具代次仍由实时授权检查
+#[cfg(test)]
+#[path = "approval_tests.rs"]
+mod tests;
+use crate::*;
+use regex::{Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "agent", deny_unknown_fields)]
+pub enum ApprovalScope {
+    Workspace,
+    Agent(Id),
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApprovalSettings {
+    pub yolo: Option<bool>,
+    pub rules: Vec<ApprovalRule>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalRule {
+    pub id: Id,
+    pub tool: String,
+    pub pattern: String,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApprovalPolicy {
+    pub workspace: ApprovalSettings,
+    pub agents: BTreeMap<Id, ApprovalSettings>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum ApprovalSource {
+    Yolo { scope: ApprovalScope },
+    Rule { scope: ApprovalScope, id: Id },
+}
+impl ApprovalPolicy {
+    pub fn settings(&self, scope: &ApprovalScope) -> Option<&ApprovalSettings> {
+        match scope {
+            ApprovalScope::Workspace => Some(&self.workspace),
+            ApprovalScope::Agent(id) => self.agents.get(id),
+        }
+    }
+    pub(crate) fn settings_mut(&mut self, scope: &ApprovalScope) -> &mut ApprovalSettings {
+        match scope {
+            ApprovalScope::Workspace => &mut self.workspace,
+            ApprovalScope::Agent(id) => self.agents.entry(*id).or_default(),
+        }
+    }
+    pub fn yolo(&self, agent: Id) -> bool {
+        self.agents
+            .get(&agent)
+            .and_then(|s| s.yolo)
+            .or(self.workspace.yolo)
+            .unwrap_or(false)
+    }
+    pub fn rule_count(&self, agent: Id) -> usize {
+        self.workspace.rules.len() + self.agents.get(&agent).map_or(0, |s| s.rules.len())
+    }
+}
+pub(crate) fn compile_rule(tool: &str, pattern: &str) -> Result<Regex> {
+    if tool.is_empty()
+        || tool.len() > 128
+        || !tool
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        || pattern.is_empty()
+        || pattern.len() > 4096
+    {
+        return Err(Error::InvalidArguments(
+            "自动授权需要精确工具名和1至4096字节正则".into(),
+        ));
+    }
+    RegexBuilder::new(pattern)
+        .size_limit(1_048_576)
+        .dfa_size_limit(1_048_576)
+        .build()
+        .map_err(|_| Error::InvalidArguments("无效或过于复杂的授权正则".into()))
+}
+#[derive(Default)]
+pub(crate) struct ApprovalMatcher(BTreeMap<Id, Regex>);
+impl ApprovalMatcher {
+    pub fn compile(policy: &ApprovalPolicy, agents: &BTreeMap<Id, Agent>) -> Result<Self> {
+        let mut output = Self::default();
+        for settings in std::iter::once(&policy.workspace).chain(policy.agents.values()) {
+            if settings.rules.len() > 128 {
+                return Err(Error::Configuration("每个范围最多128条自动授权规则".into()));
+            }
+            for rule in &settings.rules {
+                if rule.id == 0
+                    || output
+                        .0
+                        .insert(rule.id, compile_rule(&rule.tool, &rule.pattern)?)
+                        .is_some()
+                {
+                    return Err(Error::Configuration("自动授权规则ID重复或无效".into()));
+                }
+            }
+        }
+        if policy.agents.keys().any(|id| !agents.contains_key(id)) {
+            return Err(Error::Configuration("授权策略引用不存在的agent".into()));
+        }
+        Ok(output)
+    }
+    fn source(
+        &self,
+        policy: &ApprovalPolicy,
+        agent: Id,
+        tool: &str,
+        args: &serde_json::Value,
+    ) -> Option<ApprovalSource> {
+        if policy.yolo(agent) {
+            let scope = if policy.agents.get(&agent).and_then(|s| s.yolo) == Some(true) {
+                ApprovalScope::Agent(agent)
+            } else {
+                ApprovalScope::Workspace
+            };
+            return Some(ApprovalSource::Yolo { scope });
+        }
+        // 稳定紧凑JSON保留参数边界，绝不把program/args拼成shell字符串
+        let input = serde_json::to_string(args).ok()?;
+        for (scope, settings) in [
+            (ApprovalScope::Agent(agent), policy.agents.get(&agent)),
+            (ApprovalScope::Workspace, Some(&policy.workspace)),
+        ] {
+            if let Some(settings) = settings {
+                for rule in &settings.rules {
+                    if rule.tool == tool
+                        && self.0.get(&rule.id).is_some_and(|re| re.is_match(&input))
+                    {
+                        return Some(ApprovalSource::Rule { scope, id: rule.id });
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+impl crate::coordinator::Engine {
+    fn check_approval_scope(&self, scope: &ApprovalScope) -> Result<()> {
+        if let ApprovalScope::Agent(id) = scope
+            && !self.snapshot.agents.contains_key(id)
+        {
+            return Err(Error::Unknown("授权范围agent不存在".into()));
+        }
+        Ok(())
+    }
+    pub(crate) fn set_yolo(&mut self, scope: ApprovalScope, enabled: bool) -> Result<Id> {
+        self.check_approval_scope(&scope)?;
+        // 工作区命令明确作用于所有agent；清除既有局部开关，保留各自正则规则
+        if scope == ApprovalScope::Workspace {
+            for settings in self.snapshot.approval.agents.values_mut() {
+                settings.yolo = None;
+            }
+        }
+        self.snapshot.approval.settings_mut(&scope).yolo = Some(enabled);
+        self.snapshot.notices.push(format!(
+            "YOLO {} · {}",
+            if enabled { "开启" } else { "关闭" },
+            scope.label()
+        ));
+        self.refresh_approval_policy()?;
+        Ok(0)
+    }
+    pub(crate) fn add_approval_rule(
+        &mut self,
+        scope: ApprovalScope,
+        tool: String,
+        pattern: String,
+    ) -> Result<Id> {
+        self.check_approval_scope(&scope)?;
+        compile_rule(&tool, &pattern)?;
+        if self
+            .snapshot
+            .approval
+            .settings(&scope)
+            .is_some_and(|s| s.rules.len() >= 128)
+        {
+            return Err(Error::InvalidArguments(
+                "每个范围最多128条自动授权规则".into(),
+            ));
+        }
+        let id = self.id();
+        self.snapshot
+            .approval
+            .settings_mut(&scope)
+            .rules
+            .push(ApprovalRule { id, tool, pattern });
+        self.refresh_approval_policy()?;
+        Ok(id)
+    }
+    pub(crate) fn remove_approval_rule(
+        &mut self,
+        scope: ApprovalScope,
+        id: Option<Id>,
+    ) -> Result<Id> {
+        self.check_approval_scope(&scope)?;
+        if let Some(id) = id
+            && !self
+                .snapshot
+                .approval
+                .settings(&scope)
+                .is_some_and(|s| s.rules.iter().any(|r| r.id == id))
+        {
+            return Err(Error::Unknown("该范围内不存在此授权规则".into()));
+        }
+        self.snapshot
+            .approval
+            .settings_mut(&scope)
+            .rules
+            .retain(|r| id.is_some_and(|id| r.id != id));
+        self.refresh_approval_policy()?;
+        Ok(id.unwrap_or(0))
+    }
+    pub(crate) fn automatic_source(
+        &self,
+        agent: Id,
+        tool: &str,
+        args: &serde_json::Value,
+    ) -> Option<ApprovalSource> {
+        self.approval_matcher
+            .source(&self.snapshot.approval, agent, tool, args)
+    }
+    fn refresh_approval_policy(&mut self) -> Result<()> {
+        self.approval_matcher =
+            ApprovalMatcher::compile(&self.snapshot.approval, &self.snapshot.agents)?;
+        self.publish(EventKind::Changed);
+        // 已挂起的人工批准也可由新策略唤醒，但普通问题绝不能被自动回答
+        let waiting = self
+            .waiting_approvals
+            .iter()
+            .map(|(id, (spec, call))| (*id, spec.clone(), call.clone()))
+            .collect::<Vec<_>>();
+        for (id, spec, call) in waiting {
+            let Some(interaction) = self.snapshot.interactions.get(&id) else {
+                continue;
+            };
+            let (run, agent) = (interaction.run, interaction.agent);
+            if interaction.expired
+                || interaction.answer.is_some()
+                || self
+                    .answers
+                    .get(&id)
+                    .is_none_or(|sender| sender.is_closed())
+                || self.check_tool_authority(run, &spec).is_err()
+            {
+                continue;
+            }
+            if let Some(source) = self.automatic_source(agent, &spec.name, &call.arguments) {
+                self.answer(id, "allow".into())?;
+                self.record_auto_grant(run, &call.id, &spec.name, source);
+            }
+        }
+        self.publish(EventKind::Changed);
+        Ok(())
+    }
+    pub(crate) fn record_auto_grant(
+        &mut self,
+        run: Id,
+        call: &str,
+        tool: &str,
+        source: ApprovalSource,
+    ) {
+        if self.auto_grants.get(&(run, call.to_owned())) == Some(&source) {
+            return;
+        }
+        self.auto_grants
+            .insert((run, call.to_owned()), source.clone());
+        self.snapshot.notices.push(format!(
+            "自动批准 · Run #{run} · {tool} · {}",
+            source.label()
+        ));
+        self.publish(EventKind::Changed);
+        tracing::info!(
+            event = "tool_auto_approved",
+            run,
+            rule = match source {
+                ApprovalSource::Rule { id, .. } => id,
+                _ => 0,
+            },
+            "策略自动批准；不记录参数或正则"
+        );
+    }
+}
+impl ApprovalScope {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Workspace => "整个工作区".into(),
+            Self::Agent(id) => format!("agent #{id}"),
+        }
+    }
+}
+impl ApprovalSource {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Yolo { scope } => format!("YOLO / {}", scope.label()),
+            Self::Rule { scope, id } => format!("正则规则 #{id} / {}", scope.label()),
+        }
+    }
+}
