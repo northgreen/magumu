@@ -84,6 +84,8 @@ pub struct ToolCall {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<crate::ModelFinish>,
     pub role: String,
     pub content: String,
     #[serde(default)]
@@ -94,6 +96,7 @@ pub struct Message {
 impl Message {
     pub fn text(role: &str, content: impl Into<String>) -> Self {
         Self {
+            finish: None,
             role: role.into(),
             content: content.into(),
             calls: vec![],
@@ -140,6 +143,8 @@ pub struct Run {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RequestRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<crate::ModelFinish>,
     pub model: String,
     pub system_prompt: String,
     pub tools: Vec<ToolSpec>,

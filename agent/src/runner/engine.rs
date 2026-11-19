@@ -6,6 +6,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    Finish {
+        run: Id,
+        finish: ModelFinish,
+    },
     Phase {
         run: Id,
         state: RunState,
@@ -111,6 +115,17 @@ impl Engine {
             return;
         }
         match event {
+            WorkerEvent::Finish { run, finish } => {
+                if let Some(record) = self
+                    .snapshot
+                    .runs
+                    .get_mut(&run)
+                    .and_then(|run| run.requests.last_mut())
+                {
+                    record.finish = Some(finish);
+                }
+                self.publish(EventKind::Changed);
+            }
             WorkerEvent::Phase { run, state } => {
                 tracing::debug!(event="run_phase",run,state=?state,"执行阶段更新");
                 if let Some(r) = self.snapshot.runs.get_mut(&run) {
@@ -422,7 +437,7 @@ impl Engine {
                     .iter()
                     .find(|model| provider.model_id(model) == a.model)
             })
-            .map_or(Some(builder.output_reserve), |model| model.output_limit);
+            .map_or(Some(builder.output_reserve), |model| model.output_limit());
         // If over budget, worker receives an uncompressed request only for
         // compression planning; it must prepare again after atomic summary.
         let messages = vec![Message::text("system", role.system_prompt.clone())];

@@ -38,7 +38,10 @@ fn optional_limits_have_independent_budget_and_strict_validation() {
         .remove(0);
     assert!(model.validate().is_ok());
     assert_eq!(model.output_reserve(), 2048);
+    model.max_output_tokens = Some(8192);
+    assert_eq!(model.output_limit(), Some(8192));
     model.output_limit = Some(128);
+    assert_eq!(model.output_limit(), Some(128));
     assert_eq!(model.output_reserve(), 2048);
     assert!(model.validate().is_ok());
     for field in ["output_limit", "max_output_tokens", "output_reserve"] {
@@ -116,6 +119,9 @@ async fn truncated_tool_arguments_are_never_published_as_executable_calls() {
         )
         .await;
     assert!(matches!(result, Err(Error::ModelIncomplete { .. })));
+    assert!(
+        matches!(rx.recv().await,Some(ModelEvent::End(ModelFinish{reason:StopReason::Length,raw_reason:Some(raw)}))if raw=="length")
+    );
     assert!(rx.recv().await.is_none());
     server.await.unwrap();
 }

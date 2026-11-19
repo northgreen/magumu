@@ -250,6 +250,7 @@ impl Worker {
             self.send(WorkerEvent::Request {
                 run: self.run,
                 record: RequestRecord {
+                    finish: None,
                     model: prepared.model_name.clone(),
                     system_prompt: request.messages[0].content.clone(),
                     tools: request.tools.clone(),
@@ -262,13 +263,14 @@ impl Worker {
                 },
             })
             .await?;
-            let (text, calls) = self.generate(&prepared, request.clone()).await?;
+            let (text, calls, finish) = self.generate(&prepared, request.clone()).await?;
             if calls.iter().any(|call| !seen_calls.insert(call.id.clone())) {
                 return Err(Error::Protocol("tool call ID reused within a run".into()));
             }
             self.send(WorkerEvent::Messages {
                 run: self.run,
                 messages: vec![Message {
+                    finish: Some(finish),
                     role: "assistant".into(),
                     content: text,
                     calls: calls.clone(),
@@ -309,7 +311,7 @@ impl Worker {
         &self,
         prepared: &Prepared,
         request: ModelRequest,
-    ) -> Result<(String, Vec<ToolCall>)> {
+    ) -> Result<(String, Vec<ToolCall>, ModelFinish)> {
         let (tx, mut rx) = mpsc::channel(32);
         let model =
             crate::components::model::client(self.client.application(), &prepared.model_name);
@@ -319,6 +321,7 @@ impl Worker {
                 .in_current_span(),
         );
         let (mut text, mut calls, mut finished) = (String::new(), Vec::new(), false);
+        let mut ending = None;
         while let Some(event) = rx.recv().await {
             match event {
                 ModelEvent::Text(delta) => {
@@ -343,6 +346,17 @@ impl Worker {
                     }
                 }
                 ModelEvent::Finished => finished = true,
+                ModelEvent::End(mut finish) => {
+                    finish.raw_reason = finish
+                        .raw_reason
+                        .map(|reason| reason.chars().take(128).collect());
+                    if ending.is_some() {
+                        generation.abort();
+                        return Err(Error::Protocol("duplicate model end metadata".into()));
+                    }
+                    ending = Some(finish);
+                    finished = true;
+                }
                 ModelEvent::Usage { input, output } => {
                     self.send(WorkerEvent::Usage {
                         run: self.run,
@@ -353,27 +367,71 @@ impl Worker {
                 }
             }
         }
-        generation
+        let result = generation
             .await
-            .map_err(|e| Error::Model(e.to_string()))??;
-        if !finished {
-            return Err(Error::Protocol(
-                "model returned without terminal event".into(),
-            ));
+            .map_err(|e| Error::Model(e.to_string()))
+            .and_then(|result| result)
+            .and_then(|()| {
+                if ending
+                    .as_ref()
+                    .is_some_and(|finish| finish.error().is_some())
+                {
+                    return Ok(());
+                }
+                if !finished {
+                    return Err(Error::Protocol(
+                        "model returned without terminal event".into(),
+                    ));
+                }
+                let mut unique = std::collections::BTreeSet::new();
+                if calls
+                    .iter()
+                    .any(|call| call.id.is_empty() || !unique.insert(&call.id))
+                {
+                    return Err(Error::Protocol("empty or duplicate tool call IDs".into()));
+                }
+                if text.trim().is_empty() && calls.is_empty() {
+                    return Err(Error::Protocol(
+                        "模型未返回文本或工具调用；请检查模型及接口格式".into(),
+                    ));
+                }
+                Ok(())
+            });
+        let mut finish = ending.unwrap_or(ModelFinish {
+            reason: match &result {
+                Err(Error::Cancelled) => StopReason::Aborted,
+                Err(_) => StopReason::Error,
+                Ok(()) if !calls.is_empty() => StopReason::ToolUse,
+                Ok(()) => StopReason::Stop,
+            },
+            raw_reason: None,
+        });
+        // 即使供应商声明stop，随后传输/协议失败也不能把这次调用持久化为正常结束
+        if let Err(error) = &result {
+            match error {
+                Error::Cancelled => finish.reason = StopReason::Aborted,
+                _ if finish.error().is_none() => finish.reason = StopReason::Error,
+                _ => {}
+            }
         }
-        let mut unique = std::collections::BTreeSet::new();
-        if calls
-            .iter()
-            .any(|c| c.id.is_empty() || !unique.insert(&c.id))
-        {
-            return Err(Error::Protocol("empty or duplicate tool call IDs".into()));
+        self.send(WorkerEvent::Finish {
+            run: self.run,
+            finish: finish.clone(),
+        })
+        .await?;
+        if let Some(error) = result.err().or_else(|| finish.error()) {
+            if !text.is_empty() {
+                let mut message = Message::text("assistant", text);
+                message.finish = Some(finish);
+                self.send(WorkerEvent::Messages {
+                    run: self.run,
+                    messages: vec![message],
+                })
+                .await?;
+            }
+            return Err(error);
         }
-        if text.trim().is_empty() && calls.is_empty() {
-            return Err(Error::Protocol(
-                "模型未返回文本或工具调用；请检查模型及接口格式".into(),
-            ));
-        }
-        Ok((text, calls))
+        Ok((text, calls, finish))
     }
     async fn record_result(&self, call: ToolCall, result: Result<Value>) -> Result<()> {
         self.send(WorkerEvent::ToolDone {
@@ -396,6 +454,7 @@ impl Worker {
         self.send(WorkerEvent::Messages {
             run: self.run,
             messages: vec![Message {
+                finish: None,
                 role: "tool".into(),
                 content,
                 calls: vec![],

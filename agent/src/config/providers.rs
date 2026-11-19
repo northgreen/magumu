@@ -78,6 +78,10 @@ impl ModelConfig {
         self.output_reserve
             .unwrap_or(self.max_output_tokens.unwrap_or(4096))
     }
+    /// 未指定请求上限时使用模型能力；能力未知则由供应商决定
+    pub fn output_limit(&self) -> Option<usize> {
+        self.output_limit.or(self.max_output_tokens)
+    }
     pub fn validate(&self) -> Result<()> {
         if !identity(&self.name)
             || self.model.trim().is_empty()

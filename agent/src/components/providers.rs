@@ -192,7 +192,7 @@ async fn generate(
         return Err(Error::InvalidArguments("生成输出超过模型限制".into()));
     }
     // Provider限制是所有消费者的上限；null保留不发送限制的语义
-    request.output_limit = request.output_limit.or(model.output_limit);
+    request.output_limit = request.output_limit.or(model.output_limit());
     args[0] = Wire::String(serde_json::to_string(&request)?);
     let Wire::Object(observer) = args.remove(1) else {
         unreachable!()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""不设置max_tokens，收到服务端长度终止后明确失败，保留部分正文并可继续对话"""
+"""null默认模型最大输出能力，长度终止保留原因与正文并可继续对话"""
 
 from pty_model_error import main
 

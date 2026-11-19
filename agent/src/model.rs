@@ -24,8 +24,46 @@ pub struct ModelRequest {
 pub enum ModelEvent {
     Text(String),
     Call(ToolCall),
-    Usage { input: u64, output: u64 },
+    Usage {
+        input: u64,
+        output: u64,
+    },
     Finished,
+    /// 终态元数据；Finished保留给已有组件，消费者将其归一为Stop或ToolUse
+    End(ModelFinish),
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    Stop,
+    Length,
+    ToolUse,
+    ContentFilter,
+    Error,
+    Aborted,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelFinish {
+    pub reason: StopReason,
+    #[serde(default)]
+    pub raw_reason: Option<String>,
+}
+impl ModelFinish {
+    pub fn error(&self) -> Option<Error> {
+        match self.reason {
+            StopReason::Stop | StopReason::ToolUse => None,
+            StopReason::Aborted => Some(Error::Cancelled),
+            _ => Some(Error::ModelIncomplete {
+                reason: match self.reason {
+                    StopReason::Length => "length：达到输出长度上限",
+                    StopReason::ContentFilter => "content_filter：服务端内容过滤",
+                    _ => "error：供应商异常结束",
+                }
+                .into(),
+            }),
+        }
+    }
 }
 pub trait Model {
     fn generate(
@@ -450,7 +488,7 @@ struct SseParser {
     names: BTreeMap<String, String>,
     calls: BTreeMap<u64, (String, String, String)>,
     finished: bool,
-    incomplete: Option<&'static str>,
+    finish: Option<ModelFinish>,
 }
 impl SseParser {
     async fn frame(&mut self, data: &str, events: &mpsc::Sender<ModelEvent>) -> Result<()> {
@@ -475,12 +513,16 @@ impl SseParser {
         }
         let delta = &value["choices"][0]["delta"];
         if let Some(reason) = value["choices"][0]["finish_reason"].as_str() {
-            let category = match reason {
-                "stop" | "tool_calls" | "function_call" => None,
-                "length" => Some("length：达到输出长度上限"),
-                "content_filter" => Some("content_filter：服务端内容过滤"),
-                _ => Some("unknown_finish_reason：未知结束原因"),
-            };
+            self.finish = Some(ModelFinish {
+                reason: match reason {
+                    "stop" | "end" => StopReason::Stop,
+                    "tool_calls" | "function_call" => StopReason::ToolUse,
+                    "length" => StopReason::Length,
+                    "content_filter" => StopReason::ContentFilter,
+                    _ => StopReason::Error,
+                },
+                raw_reason: Some(reason.chars().take(128).collect()),
+            });
             tracing::info!(
                 event = "model_finish_reason",
                 finish_reason = match reason {
@@ -493,9 +535,6 @@ impl SseParser {
                 },
                 "收到模型结束原因"
             );
-            if category.is_some() {
-                self.incomplete = category;
-            }
         }
         if let Some(text) = delta["content"].as_str() {
             events
@@ -530,11 +569,22 @@ impl SseParser {
             return Err(Error::Protocol("duplicate stream finish".into()));
         }
         self.finished = true;
+        let finish = self.finish.take().unwrap_or(ModelFinish {
+            reason: if self.calls.is_empty() {
+                StopReason::Stop
+            } else {
+                StopReason::ToolUse
+            },
+            raw_reason: None,
+        });
+        let failure = finish.error();
+        events
+            .send(ModelEvent::End(finish))
+            .await
+            .map_err(|_| Error::Cancelled)?;
         // 必须先判定完整性，截断工具参数也不能作为可执行调用发布
-        if let Some(reason) = self.incomplete {
-            return Err(Error::ModelIncomplete {
-                reason: reason.into(),
-            });
+        if let Some(error) = failure {
+            return Err(error);
         }
         for (_, (id, wire, args)) in std::mem::take(&mut self.calls) {
             let name = self.names.get(&wire).cloned().unwrap_or(wire);
@@ -571,6 +621,36 @@ pub type Models = BTreeMap<String, Rc<dyn Model>>;
 #[cfg(test)]
 mod error_tests {
     use super::*;
+    #[tokio::test]
+    async fn provider_finish_reasons_are_normalized_and_preserve_raw_identity() {
+        for (raw, reason) in [
+            ("stop", StopReason::Stop),
+            ("end", StopReason::Stop),
+            ("length", StopReason::Length),
+            ("tool_calls", StopReason::ToolUse),
+            ("function_call", StopReason::ToolUse),
+            ("content_filter", StopReason::ContentFilter),
+            ("network_error", StopReason::Error),
+            ("custom_provider_failure", StopReason::Error),
+        ] {
+            let mut parser = SseParser::default();
+            let (tx, mut rx) = mpsc::channel(8);
+            parser
+                .frame(
+                    &json!({"choices":[{"delta":{},"finish_reason":raw}]}).to_string(),
+                    &tx,
+                )
+                .await
+                .unwrap();
+            let result = parser.finish(&tx).await;
+            let ModelEvent::End(finish) = rx.recv().await.unwrap() else {
+                panic!("missing end metadata")
+            };
+            assert_eq!(finish.reason, reason);
+            assert_eq!(finish.raw_reason.as_deref(), Some(raw));
+            assert_eq!(result.is_err(), finish.error().is_some());
+        }
+    }
     #[tokio::test]
     async fn reflected_credentials_are_redacted_before_errors_leave_adapter() {
         tokio::task::LocalSet::new()

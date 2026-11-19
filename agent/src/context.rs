@@ -231,6 +231,13 @@ impl ContextBuilder {
                         return Err(Error::Protocol("summarizer attempted tool use".into()));
                     }
                     ModelEvent::Finished => finished = true,
+                    ModelEvent::End(finish) => {
+                        if let Some(error) = finish.error() {
+                            task.abort();
+                            return Err(error);
+                        }
+                        finished = true;
+                    }
                     _ => {}
                 }
             }

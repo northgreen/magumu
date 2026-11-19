@@ -26,7 +26,7 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if request["model"] == "truncated-model":
-            assert "max_tokens" not in request, "null输出上限不能作为max_tokens发送"
+            assert request.get("max_tokens") == 8192, "null输出上限应使用模型最大输出能力"
             status = 200
             body = ("data: " + json.dumps({"choices": [{"delta": {"content": "VISIBLE_PARTIAL_REPLY"}}]}) + "\n\ndata: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}) + "\n\ndata: [DONE]\n\n").encode()
             content_type = "text/event-stream"
@@ -71,7 +71,7 @@ def main(truncated=False):
             }
             config_path = root / "config.json"
             if truncated:
-                config["providers"][0]["models"][0].update(model="truncated-model", output_limit=None, max_output_tokens=None, output_reserve=8192)
+                config["providers"][0]["models"][0].update(model="truncated-model", output_limit=None, max_output_tokens=8192, output_reserve=8192)
             config_path.write_text(json.dumps(config))
             journal = root / "session.jsonl"
             master, slave = pty.openpty()
@@ -150,6 +150,9 @@ def main(truncated=False):
                 ))
                 if truncated:
                     assert next(iter(snapshot()["runs"].values()))["text"] == "VISIBLE_PARTIAL_REPLY"
+                    finish = next(iter(snapshot()["runs"].values()))["requests"][-1]["finish"]
+                    assert finish == {"reason": "length", "raw_reason": "length"}
+                    assert any(message.get("finish") == finish for session in snapshot()["sessions"].values() for message in session["messages"])
                 assert not snapshot()["tools"], "模型失败测试不应执行工具"
                 os.write(master, b"/model local/good\r")
                 until(

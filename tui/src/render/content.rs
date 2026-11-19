@@ -337,6 +337,11 @@ fn conversation(ui: &Ui, agent: Id) -> Vec<Line<'static>> {
                 ));
             }
             lines.push(Line::raw(""));
+            if let Some(finish) = &message.finish
+                && let Some(error) = finish.error()
+            {
+                lines.extend(styled_text(&error.to_string()));
+            }
             history.ends.push(history.lines.len());
             history.messages.push(message.clone());
         }
