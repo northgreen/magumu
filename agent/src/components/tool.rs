@@ -171,12 +171,53 @@ async fn execute_native(
     let mut progress_closed = false;
     loop {
         tokio::select! {
-            result=&mut task=>{while let Ok(text)=progress.try_recv(){send_progress(&context,&observer,text).await?;}return result.map_err(|error|Error::PartialEffects(format!("工具可能已产生副作用后panic：{error}")))?;},
-            event=progress.recv(),if !progress_closed=>{match event{Some(text)=>{if let Err(error)=send_progress(&context,&observer,text).await{cancel.cancel();drop(progress);let _=task.await;return Err(error);}},None=>progress_closed=true}},
-            _=&mut cancelled,if !cancellation_seen=>{cancellation_seen=true;cancel.cancel();}
+            result = &mut task => {
+                return finish_native_tool(result, &mut progress, &context, &observer).await;
+            }
+            event = progress.recv(), if !progress_closed => {
+                let Some(text) = event else {
+                    progress_closed = true;
+                    continue;
+                };
+                if let Err(error) = send_progress(&context, &observer, text).await {
+                    cancel_native_tool(task, progress, &cancel).await;
+                    return Err(error);
+                }
+            }
+            _ = &mut cancelled, if !cancellation_seen => {
+                cancellation_seen = true;
+                // 取消是协作信号，不是完成；仍等待工具回收进程、锁等资源
+                cancel.cancel();
+            }
         }
     }
 }
+
+async fn finish_native_tool(
+    result: std::result::Result<Result<serde_json::Value>, tokio::task::JoinError>,
+    progress: &mut mpsc::Receiver<String>,
+    context: &GuestContext,
+    observer: &Object,
+) -> Result<serde_json::Value> {
+    // 工具已退出；先转发队列里剩下的进度，再交付终态
+    while let Ok(text) = progress.try_recv() {
+        send_progress(context, observer, text).await?;
+    }
+    result
+        .map_err(|error| Error::PartialEffects(format!("工具可能已产生副作用后panic：{error}")))?
+}
+
+async fn cancel_native_tool(
+    task: tokio::task::JoinHandle<Result<serde_json::Value>>,
+    progress: mpsc::Receiver<String>,
+    cancel: &CancellationToken,
+) {
+    cancel.cancel();
+    // 断开接收端，唤醒可能因进度背压而阻塞的工具，再等待其收尾
+    drop(progress);
+    let _ = task.await;
+}
+
 async fn send_progress(context: &GuestContext, observer: &Object, text: String) -> Result<()> {
     observer
         .invoke(context, "progress", vec![Wire::String(text)])
@@ -184,6 +225,11 @@ async fn send_progress(context: &GuestContext, observer: &Object, text: String) 
         .map_err(bridge)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tool_tests.rs"]
+mod native_task_tests;
+
 struct ObserverGuard {
     cancel: CancellationToken,
     progress: Rc<RefCell<Option<mpsc::Sender<String>>>>,
