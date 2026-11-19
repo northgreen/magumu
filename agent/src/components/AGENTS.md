@@ -13,6 +13,8 @@
 - tool.rs：工具提供者、调用观察者及外部服务适配。真实实现只留在core组件内部；调用前通过authorize回调检查当前角色/lease/generation，进度和取消走对象。工具Scope持有工作区锁回执，Lua IO/执行组件归其所有权子树
 - workspace.rs：应用级规范路径与锁权威，独立工具目录也不能复制锁实例；锁等待可取消，锁后再授权
 - coordinator.rs：命令/快照/事件服务，公开Client命令和快照经core调用；单写者Actor仍持业务状态，组件逆操作停止Actor并等待退出，异常终止不伪装成正常清理
+
+组件装配闭包只捕获依赖并调用具名装配函数；生命周期清理、方法派发和事件流分别实现，不把异步业务逻辑堆进一行嵌套闭包。coordinator.rs的register_shutdown登记回执、shutdown_actor等待权威终态、export_coordinator/dispatch处理请求、export_events/next_event管理订阅；业务错误仍编码为JSON Result，关闭等待必须沿清理上下文保留Journal依赖
 - policy.rs：将实时Authorize请求送到单写者，返回允许、拒绝、特殊结果或受管回答对象；等待回答可取消，权限不复制成缓存
 - catalog.rs：应用级工具目录，注册回执归实际提供者，查询只返回当前Active代次；不同Tools门面使用同一目录，模型可见快照和授权检查核对完整描述
 - journal.rs：受管检查点接口，原生文件写入在spawn_blocking执行；Coordinator经checkpoint.rs的有序提交泵发送不可变快照，写盘不阻塞取消/快照，命令/授权/回答确认在落盘后发送。根退役时沿Coordinator清理上下文使用已提交Journal依赖完成最终检查点
