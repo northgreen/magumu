@@ -11,6 +11,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Object {
     owner: composition_core::ActivationOwner,
+    origin: composition_core::ActivationOwner,
     contract: Arc<Contract>,
     fingerprint: Arc<str>,
     endpoint: Endpoint,
@@ -19,6 +20,7 @@ impl std::fmt::Debug for Object {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Object")
             .field("owner", &self.owner.identity())
+            .field("origin", &self.origin.identity())
             .field("contract", &self.contract)
             .field("identity", &self.identity())
             .finish()
@@ -28,6 +30,22 @@ impl Object {
     /// 宿主可把代码租约作为消费者资源登记；不能用它授予新的服务解析权限
     pub async fn pin_owner(&self) -> Result<composition_core::CallLease> {
         Ok(self.owner.pin().await?)
+    }
+    /// 注册新的能力时拒绝已退役的外层代理；此租约不授予其服务目录
+    pub async fn pin_live_owner(&self) -> Result<composition_core::CallLease> {
+        Ok(self.owner.pin_live().await?)
+    }
+    /// 语言层可以增加业务代次保护，但不能改变能力最初由谁签发
+    pub fn originates_from(
+        &self,
+        runtime: &composition_core::Runtime,
+        owner: composition_core::BindingId,
+    ) -> bool {
+        self.origin.belongs_to(runtime) && self.origin.identity() == owner
+    }
+    pub(crate) fn inherit_origin(mut self, source: &Self) -> Self {
+        self.origin = source.origin.clone();
+        self
     }
     pub fn identity(&self) -> u64 {
         self.endpoint.identity()
@@ -103,6 +121,7 @@ impl Object {
             })
         })?;
         Ok(Self {
+            origin: object_owner.clone(),
             owner: object_owner,
             contract,
             fingerprint,

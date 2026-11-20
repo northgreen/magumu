@@ -12,6 +12,8 @@ Interfaces.restricted复用明确授予接口的原服务槽，保留类型描�
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
 - `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定
 - `language.rs`：开放Backend的describe/prepare与编译工厂instantiate契约、严格能力/执行限制及业务代次包装；language生成的对象/回调绑定业务owner，不能以运行时owner寿命延长业务调用权限
+
+Object.owner是当前调用保护的所属代次，origin是最初签发对象的owner。language::bind_value增加业务保护时必须保留origin，不能把宿主授予的真实对象变成身份不明的假代理；相同契约的自建对象仍有自己的origin。核对能力签发者用Object.originates_from(Runtime, BindingId)，同时检查Runtime实例；BindingId数值不是全局唯一，也不是权限令牌。新注册可用pin_live_owner拒绝退役代理；这些API均不授予目录解析或全局Runtime控制权限
 - `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级
 - `tests/local.rs`：非 Send 资源获取、等待者取消、精确线程归属和动态接口身份回归
 

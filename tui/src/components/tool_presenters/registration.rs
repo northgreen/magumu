@@ -92,8 +92,14 @@ impl Registry {
             })
             .ok_or_else(|| foreign("工具或代次不存在"))?;
         let expected = bindings::contract(&spec);
+        let _binding = tool.pin_live_owner().await?;
+        let provider = self
+            .app
+            .provider(&expected.interface.key())
+            .await?
+            .ok_or_else(|| foreign("只读工具绑定已退役"))?;
         if tool.fingerprint() != expected.fingerprint()?
-            || self.app.provider(&expected.interface.key()).await? != Some(tool.owner_identity())
+            || !tool.originates_from(&self.app.runtime(), provider)
         {
             return Err(foreign("工具绑定不属于当前宿主签发提供者"));
         }

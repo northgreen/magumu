@@ -125,6 +125,33 @@ async fn object_validates_before_dispatch_keeps_undo_on_bad_output_and_rejects_s
                 })
             })
             .unwrap();
+            let issuer = object.owner_identity();
+            let Value::Object(delegated) =
+                language::bind_value(&executor, caller.clone(), Value::Object(object.clone()))
+                    .unwrap()
+            else {
+                panic!("object proxy required")
+            };
+            assert_eq!(delegated.owner_identity(), caller.identity());
+            assert!(
+                delegated.originates_from(&runtime, issuer),
+                "语言包装保留签发者，不改变调用保护所属业务代次"
+            );
+            let fake = Object::export(&executor, caller.clone(), contract(), |_, _, _| {
+                Box::pin(async { Ok(Effect::read(Value::Integer(1))) })
+            })
+            .unwrap();
+            assert!(
+                !fake.originates_from(&runtime, issuer),
+                "相同契约不等于持有原能力"
+            );
+            let other_runtime = Runtime::new_local();
+            assert!(
+                !delegated.originates_from(&other_runtime, issuer),
+                "不同Runtime中的相同数值ID不能互认"
+            );
+            other_runtime.shutdown().await.unwrap();
+            drop(delegated.pin_live_owner().await.unwrap());
             assert!(matches!(
                 object.invoke(&caller, "missing", vec![]).await,
                 Err(Error::UnknownMethod(_))
@@ -149,6 +176,10 @@ async fn object_validates_before_dispatch_keeps_undo_on_bad_output_and_rejects_s
             ));
             assert_eq!(effects.get(), 1);
             runtime.shutdown().await.unwrap();
+            assert!(
+                delegated.pin_live_owner().await.is_err(),
+                "退役代理不能用于新的能力注册"
+            );
             assert_eq!(effects.get(), 0);
             executor.close().await.unwrap();
         })

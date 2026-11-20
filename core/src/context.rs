@@ -29,6 +29,10 @@ pub struct ActivationOwner {
     pub(crate) who: BindingId,
 }
 impl ActivationOwner {
+    /// BindingId只在一个Runtime内唯一，跨宿主核对对象归属时不能只比较数值
+    pub fn belongs_to(&self, runtime: &Runtime) -> bool {
+        self.runtime.same_instance(runtime)
+    }
     /// 仅允许仍对外生效的当前代次，不接受退役中的新业务调用
     pub async fn pin_live(&self) -> Result<CallLease> {
         self.runtime

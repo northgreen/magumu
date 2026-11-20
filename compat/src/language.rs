@@ -174,26 +174,30 @@ impl Prepare {
 pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -> Result<Value> {
     Ok(match value {
         Value::Object(object) => {
+            let original = object.clone();
             let ex = executor.clone();
             let binding = owner.clone();
-            Value::Object(Object::export(
-                executor,
-                owner,
-                object.contract().clone(),
-                move |caller, method, args| {
-                    let object = object.clone();
-                    let ex = ex.clone();
-                    let binding = binding.clone();
-                    Box::pin(async move {
-                        let args = args
-                            .into_iter()
-                            .map(|v| bind_value(&ex, binding.clone(), v))
-                            .collect::<Result<_>>()?;
-                        let value = object.invoke(&caller, &method, args).await?;
-                        Ok(Effect::read(bind_value(&ex, binding, value)?))
-                    })
-                },
-            )?)
+            Value::Object(
+                Object::export(
+                    executor,
+                    owner,
+                    object.contract().clone(),
+                    move |caller, method, args| {
+                        let object = object.clone();
+                        let ex = ex.clone();
+                        let binding = binding.clone();
+                        Box::pin(async move {
+                            let args = args
+                                .into_iter()
+                                .map(|v| bind_value(&ex, binding.clone(), v))
+                                .collect::<Result<_>>()?;
+                            let value = object.invoke(&caller, &method, args).await?;
+                            Ok(Effect::read(bind_value(&ex, binding, value)?))
+                        })
+                    },
+                )?
+                .inherit_origin(&original),
+            )
         }
         Value::Handle(endpoint) => {
             let ex = executor.clone();
