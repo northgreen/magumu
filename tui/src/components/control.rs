@@ -1,4 +1,7 @@
 //! Desktop的受限写接口，与公开Buffer接口属于同一个core组件
+//!
+//! 本地按键先解析语义动作，再按能力派发；公开扩展不能伪造受限业务命令。
+//! RefCell借用只覆盖同步状态访问，等待组件前必须释放，避免回调重入借用冲突
 use super::desktop::{InputAction, InputReply};
 use crate::{Bindings, Ui, View};
 use composition_compat::{

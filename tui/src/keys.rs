@@ -1,4 +1,7 @@
 //! 唯一按键解释入口：本地编译Keymap产生语义动作
+//!
+//! 安全入口先处理，随后按模态范围、Hydra、瞬态模式和局部规则解析。
+//! 本模块只解析并更新Desktop输入状态，不在每个按键上查远端目录或创建组件Scope
 use crate::{
     BufferKind, Ui,
     actions::Outcome,

@@ -1,9 +1,13 @@
 //! 对象代理只保存契约和可调用能力，真实对象留在所属 LocalExecutor
+//!
+//! owner约束代码代次，调用context决定资源记账身份，两者不能互相替代。
+//! 克隆Object不会把实现迁往新提供者，也不会授予创建者的服务目录权限
 use crate::{
     Contract, Effect, Endpoint, Error, GuestContext, LocalExecutor, LocalFuture, Result, Value,
 };
 use std::sync::Arc;
 
+/// 绑定创建者代次的自描述对象能力；调用前后均按同一契约检查值
 #[derive(Clone)]
 pub struct Object {
     owner: composition_core::ActivationOwner,
@@ -83,6 +87,7 @@ impl Object {
                 };
                 descriptor.check_arguments(&method, &arguments)?;
                 let effect = handler(context, method.clone(), arguments).await?;
+                // 输出类型错误只改变结果，不能丢掉已成功获取资源的逆操作
                 let value = effect.value.and_then(|value| {
                     descriptor.check_output(&method, &value)?;
                     Ok(value)

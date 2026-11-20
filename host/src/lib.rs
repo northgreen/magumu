@@ -1,4 +1,7 @@
 //! 应用组合根。agent与TUI共享此宿主，不在子系统内部创建隐藏Runtime
+//!
+//! Runtime管理生命周期，LocalExecutor持有本线程的实现，Interfaces统一服务身份。
+//! 持有者须在退出LocalSet前显式shutdown；丢弃句柄只提交释放请求，不证明清理完成
 use composition_compat::{
     Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
     LocalFuture, Object, Result, Value,
@@ -11,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+/// 单线程应用宿主；克隆共享同一根、目录及执行器，不创建独立运行时
 #[derive(Clone)]
 pub struct Application(Rc<Host>);
 struct Host {
@@ -22,6 +26,7 @@ struct Host {
     closing: Cell<bool>,
     startup: tokio::sync::Mutex<()>,
 }
+/// 一次受管调用的所有权作用域；后代资源必须在关闭时完成清理
 #[derive(Clone)]
 pub struct Scope {
     application: Application,
@@ -41,6 +46,7 @@ impl Drop for ScopeLease {
         }
     }
 }
+/// 已挂载服务的管理句柄；组件身份与接口名字分别用于退役和发现
 #[derive(Clone)]
 pub struct Service {
     pub interface: String,
@@ -85,6 +91,7 @@ impl Application {
     pub fn loader(&self) -> Rc<Loader> {
         self.0.loader.clone()
     }
+    /// 并发安全的幂等启动；关闭后的宿主不能再次启动
     pub async fn start(&self) -> Result<()> {
         let _guard = self.0.startup.lock().await;
         if self.0.closing.get() {
@@ -159,12 +166,14 @@ impl Application {
         guard.released.set(true);
         Ok(id)
     }
+    /// 在应用根发布无依赖服务；工厂只装配实现，不执行一次性业务任务
     pub async fn provide<F>(&self, contract: Contract, factory: F) -> Result<Service>
     where
         F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Object>> + 'static,
     {
         self.provide_with(contract, vec![], factory).await
     }
+    /// 声明契约和依赖、挂载并等待激活。依赖替换可重建工厂，旧对象仍绑定旧代次
     pub async fn provide_with<F>(
         &self,
         contract: Contract,
@@ -177,6 +186,7 @@ impl Application {
         self.provide_in(&self.root()?, contract, dependencies, factory)
             .await
     }
+    /// 将服务归指定父作用域所有；父作用域退役也会回收该服务
     pub async fn provide_in<F>(
         &self,
         parent: &GuestContext,

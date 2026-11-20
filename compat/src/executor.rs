@@ -1,3 +1,7 @@
+//! 将可发送的内核调用接到LocalSet中的!Send实现
+//!
+//! 真实处理器、解释器对象与逆操作只留在当前线程，外部持有不透明Endpoint。
+//! ACTIVE_CONTEXT传播调用者的资源归属；它不是代码提供者的能力目录，不能据此扩大授权
 use crate::{Error, GuestContext, Result, Value};
 use composition_core::{Context, Undo};
 use std::{
@@ -25,7 +29,10 @@ pub async fn in_context<F: Future>(context: GuestContext, future: F) -> F::Outpu
     ACTIVE_CONTEXT.scope(context, future).await
 }
 
-/// Local inverses may capture Rc, Lua functions and other !Send resources.
+/// 本地调用结果及清理责任；逆操作可捕获Rc、Lua函数等!Send资源
+///
+/// value允许失败而undo仍存在，例如资源获取成功后输出转换失败。
+/// 调用者必须让内核接管整个Effect，不能仅取value而丢弃回执
 pub struct Effect {
     pub value: Result<Value>,
     pub undo: Option<LocalUndo>,

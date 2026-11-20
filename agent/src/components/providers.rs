@@ -1,4 +1,7 @@
 //! Provider装配与统一重试；尝试资源先排空再释放配额，协议由core组件解析
+//!
+//! Provider持有跨模型共享配额，Model只决定身份和预算，Adapter负责协议。
+//! 首个已发布事件是不可重放边界；失败只能在此前按策略重试，退避不占并发许可
 use crate::*;
 use composition_compat::{Effect, GuestContext, Object, Value as Wire};
 use std::{cell::Cell, rc::Rc, sync::Arc};

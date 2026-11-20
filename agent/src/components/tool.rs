@@ -1,3 +1,7 @@
+//! 原生/外部工具共用的组件边界：实时授权、进度、取消和调用作用域
+//!
+//! 调用作用域持有工作区锁，获取锁后再授权，避免排队时沿用已撤销权限。
+//! 原生任务取消必须等待合作式收尾；已经完成的文件或进程副作用不会自动回滚
 use crate::*;
 use composition_compat::{
     Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
@@ -134,6 +138,7 @@ pub(crate) async fn install(
         .await
         .map_err(bridge)
 }
+/// 将原生实现接到通用观察者；内部任务继承调用上下文和日志span，不能脱离Run归属
 async fn execute_native(
     implementation: Rc<dyn Tool>,
     context: GuestContext,

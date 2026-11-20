@@ -1,3 +1,7 @@
+//! 一次Run的执行者：读取不可变输入，经组件调用能力，再将事实交回Coordinator
+//!
+//! Worker不直接修改业务状态；上下文提交检查revision，工具执行检查实时授权与lease。
+//! 取消后仍须收尾已接受的调用，不能因丢弃future而假定外部副作用没有发生
 use super::{Prepared, Worker, WorkerEvent};
 use crate::components::policy::Decision as Authorization;
 use crate::coordinator::Input;
@@ -79,6 +83,7 @@ impl Worker {
             .send(Input::Worker(WorkerEvent::Done { run, result }))
             .await;
     }
+    /// 一次性入口防止依赖重新激活导致请求重放；Scope包住本次Run的全部派生资源
     async fn execute_scoped(self) -> Result<()> {
         let application = self.client.application();
         let scope = application
@@ -307,6 +312,7 @@ impl Worker {
             "maximum model steps exceeded".into(),
         ))
     }
+    /// 收集正文/工具/终态，并把部分正文与结束原因先送回单写者；异常终态不执行工具
     async fn generate(
         &self,
         prepared: &Prepared,

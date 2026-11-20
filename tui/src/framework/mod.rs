@@ -1,4 +1,7 @@
 //! 与 agent 业务无关的内容、视口和布局管理；Ratatui 仅提供矩形坐标
+//!
+//! Buffer共享内容，Window独占光标/滚动/选择，Tab只组织窗口布局与模态范围。
+//! 关闭视图不删除Buffer；内容提供者替换不能重建用户窗口或清空草稿
 mod desktop;
 mod focus;
 mod layout;
@@ -19,12 +22,14 @@ pub struct WindowId(pub u64);
 )]
 pub struct TabId(pub u64);
 
+/// 稳定身份的共享内容；revision用于拒绝迟到更新及失效排版缓存
 pub struct Buffer<B> {
     pub id: BufferId,
     pub title: String,
     pub revision: u64,
     pub content: B,
 }
+/// 单个窗口的视图状态，同一Buffer的其他窗口不受其滚动和选择影响
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Viewport {
@@ -32,6 +37,7 @@ pub struct Viewport {
     pub horizontal: u16,
     pub cursor: usize,
     pub selection: usize,
+    /// 跟随最新内容；手动上滚退出跟随，到底部才恢复
     pub follow: bool,
 }
 impl Default for Viewport {

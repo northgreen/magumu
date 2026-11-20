@@ -1,3 +1,7 @@
+//! 统一模型事件与内置Chat Completions传输实现
+//!
+//! HTTP块不是SSE帧；需累计跨块UTF-8与工具参数，终态确认前不发布可执行调用。
+//! 连接、响应头和读取空闲分别限时，不以请求总时限截断持续输出；日志不保存正文或密钥
 use crate::{Error, Message, Result, ToolCall, ToolSpec};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -14,9 +18,11 @@ use tracing::Instrument;
 
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+/// 已构造的请求输入；调用方在Provider层解析模型默认值，适配器只编码最终输出上限
 pub struct ModelRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
+    /// 最终请求上限；None表示没有可用的能力声明或显式上限，协议层可省略该参数
     pub output_limit: Option<usize>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

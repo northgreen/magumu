@@ -1,4 +1,7 @@
 //! 加载前校验代码、接口与授予能力；每个模块只复用明确授予的服务槽
+//!
+//! prepare阶段建立候选与工厂，不直接替换当前服务。原生模块是可信代码；
+//! 其他语言经开放Backend准备，授予目录始终由requires收紧，不能继承加载命令的私有能力
 use super::*;
 use composition_compat::{Definition, Effect, Loader, Value as Wire};
 #[derive(Clone)]

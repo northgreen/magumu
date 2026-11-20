@@ -1,3 +1,7 @@
+//! 稳定C ABI的宿主侧会话与代码租约
+//!
+//! 模块只交换Wire消息，不跨库传Rust所有权。Session持有库与实例，GuestLease固定对象目标；
+//! ABI或清理故障保留Session，宁可暴露Faulted也不能卸载仍可能被调用的代码
 use crate::{
     Capability, Wire,
     abi::*,
@@ -18,6 +22,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
+/// 已加载代码及其公开契约；卸载还须等待会话、对象与逆操作释放代码租约
 #[derive(Clone)]
 pub struct NativeLibrary {
     library: Rc<Library>,
@@ -35,6 +40,7 @@ struct Session {
     api: *const NativeApi,
     state: *mut c_void,
     next: Cell<u64>,
+    // 故障时有意自持有，阻止释放状态不明的模块；不是普通缓存或可随意破除的循环
     fault: RefCell<Option<Rc<Session>>>,
 }
 struct GuestLease {

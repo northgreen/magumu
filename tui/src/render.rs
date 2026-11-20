@@ -161,6 +161,7 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
         view.selection = view.selection.min(buffer.items.len().saturating_sub(1));
         return view;
     }
+    // Prepare与输入共用边界；跟随是窗口状态，不随共享Buffer复制给其他窗口
     let max = paragraph_scroll_limit(ui, id, area);
     if buffer.kind == BufferKind::Conversation && view.follow {
         view.scroll = max;

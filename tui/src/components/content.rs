@@ -1,4 +1,7 @@
 //! 内置内容也通过独立core提供者投影；异步扩展只返回Document数据
+//!
+//! 投影在绘制之外完成；提交前核对界面revision、Buffer revision和提供者代次，
+//! 迟到结果不能覆盖新草稿或替换后的内容。超时/退役保留已有内容并标记离线
 use super::document::Document;
 use crate::{BufferKind, Ui, framework::BufferId};
 use composition_compat::{
@@ -402,6 +405,7 @@ pub(super) async fn prepare(
                         continue;
                     }
                 };
+                // 等待提供者期间界面可能已更新，此时丢弃旧结果，等待下一轮重投影
                 if *changes.borrow() != revision {
                     continue;
                 }

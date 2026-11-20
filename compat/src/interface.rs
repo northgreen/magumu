@@ -1,3 +1,7 @@
+//! 动态接口名称、契约与内核服务槽之间的唯一映射
+//!
+//! 原生绑定复用原Key身份，不创建平行提供者；restricted保留类型描述发现，
+//! 只复制被授予的服务解析能力。知道一个契约不等于拥有调用该服务的权限
 use crate::{Effect, Endpoint, Error, LocalExecutor, Result, Value, core_error};
 use composition_core::{
     Activation, BoxFuture, Component, ComponentSpec, Context, Key, Operation, Step,
@@ -11,6 +15,7 @@ use tracing::Instrument;
 
 #[derive(Clone)]
 struct Service(Endpoint);
+/// 共享接口目录；创建受限目录时保留服务槽身份，但隔离未授予的解析入口
 #[derive(Clone, Default)]
 pub struct Interfaces(Arc<RwLock<InterfaceRegistry>>);
 #[derive(Default)]

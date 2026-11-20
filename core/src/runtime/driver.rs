@@ -1,3 +1,7 @@
+//! 生命周期状态的单写者：接收命令与异步完成事实，再推进可运行实例
+//!
+//! 用户步骤和逆操作在独立任务执行，本循环不能等待它们，否则取消与依赖退役会互锁。
+//! 完成事实必须先记账再回复调用者；接收方消失不代表已产生的副作用可以遗忘
 use super::{
     Runtime,
     protocol::{self, Command, Event, Reply},
@@ -88,6 +92,7 @@ impl Driver {
                         .expect("in-flight owner")
                         .error = Some(Error::TaskPanicked(message.clone()));
                 }
+                // 先接管回执，再交付结果；即使reply已被丢弃仍负责最终清理
                 let result = result.map(|effect| {
                     self.receipt(who.fiber, label, effect.undo);
                     effect.value
@@ -101,6 +106,7 @@ impl Driver {
                 if let Err(error) = result {
                     f.failed_effect = Some(label);
                     f.error = Some(error);
+                    // FnOnce清理失败不能盲目重试；保留依赖和代码，阻止不安全卸载
                     f.state = FiberState::Faulted;
                 }
             }

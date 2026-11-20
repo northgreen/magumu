@@ -1,4 +1,7 @@
-//! Full-screen multi-agent scheduling client. Agent state remains authoritative.
+//! 全屏多agent客户端：Coordinator拥有业务状态，Desktop拥有界面状态
+//!
+//! 输入匹配使用本地规则；异步内容准备在绘制之外执行，render只读已准备数据。
+//! 流式事件仅更新UI副本，sequence有缺口时回权威快照，不能让增量缓存成为业务权威
 mod actions;
 mod approval_commands;
 mod bindings;

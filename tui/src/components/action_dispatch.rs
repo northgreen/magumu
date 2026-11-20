@@ -1,4 +1,7 @@
 //! 统一动作执行计划：本地语义操作不产生目录RPC，外部handler持有代次租约
+//!
+//! 异步派发固定原窗口、Buffer和注册代次，焦点改变不能把旧结果重定向到新目标。
+//! 目录任务负责等待扩展，结果经Desktop检查后提交；取消等待不等于撤销已发生的外部操作
 use super::{
     control::{execute_text, reply},
     desktop::InputReply,

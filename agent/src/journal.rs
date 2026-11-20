@@ -1,3 +1,7 @@
+//! 独占锁保护的业务检查点，不是诊断日志，也不是外部副作用重放队列
+//!
+//! 恢复只接受完整行，末尾撕裂可截去，已提交行损坏必须报错。
+//! 未完成Run恢复为中断；不能仅凭恢复到某个任务状态就重执行文件写入或进程
 use crate::{Result, RunState, Snapshot, TaskState};
 use std::{
     fs::{File, OpenOptions},
@@ -5,8 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Append-only business checkpoints. A final torn line is recoverable; corrupt
-/// committed lines are errors. Never replay an unfinished tool on restart.
+/// 追加式检查点及独占锁；锁随Journal释放，实际磁盘操作由组件层移出Actor执行
 pub struct Journal {
     path: Option<PathBuf>,
     file: Option<File>,
@@ -20,6 +23,7 @@ impl Journal {
             _lock: None,
         }
     }
+    /// 先取得旁路lock文件的独占锁，再恢复最近完整快照并标记中断执行
     pub fn open(path: &Path) -> Result<(Self, Snapshot)> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;

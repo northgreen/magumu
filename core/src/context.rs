@@ -1,3 +1,7 @@
+//! 绑定激活代次的受管操作入口，而非可长期持有的裸服务引用
+//!
+//! 调用携带所属实例和View，内核复核依赖并接管回执；清理上下文保留已提交绑定。
+//! Context的克隆不延长代次生命周期，代码执行期间需由CallLease显式钉住
 use crate::{
     BindingId, Component, Effect, Error, FiberId, Key, Operation, Result, View,
     coeffect::{Policy, Value},
@@ -5,7 +9,7 @@ use crate::{
 };
 use std::{any::Any, future::Future, sync::Arc};
 
-/// An epoch-bound capability. Clones do not extend an activation's lifetime.
+/// 绑定某次激活的能力上下文；克隆不延长激活生命周期
 #[derive(Clone)]
 pub struct Context {
     pub(crate) runtime: Runtime,
@@ -13,7 +17,7 @@ pub struct Context {
     pub(crate) view: View,
     pub(crate) cleanup: bool,
 }
-/// An in-flight exported call pins its owner's episode through completion.
+/// 在途调用的代码租约；Drop只排队Unpin，生命周期推进由内核协调器完成
 pub struct CallLease {
     pub(crate) runtime: Runtime,
     pub(crate) who: BindingId,
@@ -34,6 +38,7 @@ impl ActivationOwner {
     pub fn identity(&self) -> BindingId {
         self.who
     }
+    /// 钉住原代次，允许已安装代码在受管清理期间继续使用；新业务入口使用pin_live
     pub async fn pin(&self) -> Result<CallLease> {
         self.runtime
             .request(|reply| Command::Pin(self.who, false, reply))

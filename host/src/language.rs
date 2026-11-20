@@ -1,8 +1,12 @@
 //! 发现服务短暂绑定当前Backend，编译工厂则持有独立代次，不形成业务重激活依赖
+//!
+//! prepare只准备工厂；实例化才运行业务代码。发现入口替换只影响后续prepare，
+//! 旧工厂/VM沿原代次完成调用和清理，不迁移对象、不重放脚本顶层副作用
 use crate::*;
 use composition_compat::{
     Contract, Definition, Effect, Endpoint, Interfaces, Kernel, Object, Value, language as protocol,
 };
+/// 固定原Backend代次的编译工厂；不是对“当前同名语言服务”的延迟查询
 #[derive(Clone)]
 pub struct Compiled {
     factory: Object,
@@ -11,6 +15,7 @@ pub struct Compiled {
     request: protocol::Prepare,
 }
 impl Application {
+    /// 校验语言描述、选项与执行限制，再取得受管工厂；缺失Backend直接报错，无静态回退
     pub async fn prepare_language(
         &self,
         name: &str,

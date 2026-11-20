@@ -1,3 +1,7 @@
+//! 可复用组件定义，不保存某次运行的可变状态
+//!
+//! Spec固定依赖和输出槽；工厂为每次激活创建独立Activation。
+//! 依赖变化可能重新激活，因此工厂不能隐式重放文件写入等业务操作
 use crate::{BoxFuture, Context, Key, Metadata, Result, Step, coeffect::Policy, key::ErasedKey};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -43,6 +47,7 @@ impl ComponentSpec {
 
 /// Each next call is an inertial step. Errors must leave no untracked effects.
 pub trait Activation: Send + 'static {
+    /// 推进一个受管步骤；成功资源必须随Step携带逆操作，不能留到后续步骤才登记
     fn next(&mut self, context: Context) -> BoxFuture<'_, Result<Step>>;
 }
 
@@ -54,6 +59,7 @@ pub struct Component {
     pub(crate) factory: Arc<dyn Fn() -> Box<dyn Activation> + Send + Sync>,
 }
 impl Component {
+    /// 仅创建定义；插入Runtime后才分配实例身份，并在依赖满足时调用工厂
     pub fn new<F, A>(name: impl Into<String>, spec: ComponentSpec, factory: F) -> Self
     where
         F: Fn() -> A + Send + Sync + 'static,

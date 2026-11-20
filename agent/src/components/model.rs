@@ -1,3 +1,7 @@
+//! 语言无关的模型服务与客户端，不把原生Model引用暴露给消费者
+//!
+//! generate用受管观察者传输事件/取消，JSON保留业务错误类型。
+//! 调用完成后显式撤销发送权，不能等待脚本GC关闭通道，否则Worker会一直等待流结束
 use crate::*;
 use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};

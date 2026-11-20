@@ -1,3 +1,7 @@
+//! 实时业务授权：由Coordinator读取当前角色、父任务链、lease和工具代次
+//!
+//! 模型可见工具快照仅用于请求构造，不能替代执行时检查。
+//! 人工批准、YOLO和正则仅满足确认步骤，不能扩大角色或工作区能力
 use super::Authorization;
 use crate::coordinator::Engine;
 use crate::*;
@@ -5,6 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 impl Engine {
+    /// 等批准、等锁和异步准备之后均需复核，拒绝排队期间已撤权或已被替换的调用
     pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
         let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let a = &self.snapshot.agents[&r.agent];

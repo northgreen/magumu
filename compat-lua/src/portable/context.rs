@@ -1,3 +1,7 @@
+//! 动态库内Lua上下文：把脚本操作转成宿主Kernel能力调用
+//!
+//! 重入回调通过CALL切换当前调用通道；kernel能力仍来自原Bridge，不能借调用者提权。
+//! guest/import/released集合记录跨ABI对象引用，解释器回收与宿主租约释放需分别完成
 use super::{error, values};
 use composition_native::{
     Capability, Wire,

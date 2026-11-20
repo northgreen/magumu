@@ -1,9 +1,14 @@
+//! agent业务状态的唯一写者，接收用户命令、Worker事实与Journal提交确认
+//!
+//! Worker在Actor之外等待模型和工具，不能让本循环等待会反向请求授权的服务。
+//! 快照表示当前内存事实；命令/批准的成功确认仍须经过有序检查点落盘
 use crate::*;
 use std::collections::BTreeMap;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum Input {
+    /// 写盘任务回报提交结果，故障会停止新工作而不报告假成功
     Checkpoint {
         sequence: u64,
         result: Result<()>,
