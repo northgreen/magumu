@@ -166,9 +166,8 @@ fn two_conversation_windows_share_live_content_but_scroll_independently() {
             .buffer(buffer)
             .unwrap()
             .content
-            .lines
-            .iter()
-            .any(|l| l.to_string().contains("UPDATED_SHARED_BUFFER"))
+            .text()
+            .contains("UPDATED_SHARED_BUFFER")
     );
     ui.close_focused().unwrap();
     assert_eq!(ui.desktop.focused(), Some(first));

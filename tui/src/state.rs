@@ -38,6 +38,9 @@ pub struct Ui {
     pub(crate) wrap_cache: std::cell::RefCell<
         BTreeMap<(crate::framework::BufferId, u16, usize), crate::render::wrapped::WrappedLines>,
     >,
+    pub(crate) block_layouts: std::cell::RefCell<
+        BTreeMap<(crate::framework::BufferId, u16), crate::render::blocks::BlockLayout>,
+    >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
     pub(crate) commands: Vec<crate::commands::SlashCommand>,
     pub snapshot: Snapshot,
@@ -339,6 +342,7 @@ impl Ui {
             native_documents: BTreeMap::new(),
             projection_cache: BTreeMap::new(),
             wrap_cache: Default::default(),
+            block_layouts: Default::default(),
             completion_owner: None,
             commands: vec![],
             snapshot,

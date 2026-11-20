@@ -7,7 +7,9 @@ pub mod document;
 pub mod keymap;
 mod keymap_buffer;
 mod snapshot;
-pub use document::{Document, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle};
+pub use document::{
+    Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
+};
 mod authority;
 mod bridge;
 mod builtin_commands;

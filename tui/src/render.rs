@@ -1,4 +1,5 @@
 use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
+pub(crate) mod blocks;
 mod completion;
 pub(crate) mod content;
 pub(crate) mod wrapped;
@@ -45,6 +46,11 @@ fn prepare_paragraphs(ui: &mut Ui, area: Rect) {
     ui.wrap_cache
         .borrow_mut()
         .retain(|key, _| layout_keys.contains(key));
+    ui.block_layouts.borrow_mut().retain(|(buffer, width), _| {
+        layout_keys
+            .iter()
+            .any(|(id, w, _)| id == buffer && w == width)
+    });
     for placement in placements {
         let Some(window) = ui.desktop.window(placement.window) else {
             continue;
@@ -88,7 +94,10 @@ fn prepare_paragraphs(ui: &mut Ui, area: Rect) {
         {
             continue;
         }
-        let lines = if matches!(content.kind, BufferKind::Inbox | BufferKind::Extension)
+        let block_lines = block_lines(ui, window.buffer, inner.width.max(1));
+        let lines = if let Some(lines) = &block_lines {
+            lines.as_slice()
+        } else if matches!(content.kind, BufferKind::Inbox | BufferKind::Extension)
             && !content.pages.is_empty()
         {
             &content.pages[view.selection.min(content.pages.len() - 1)]
@@ -107,6 +116,7 @@ fn prepare_paragraphs(ui: &mut Ui, area: Rect) {
             .wrap(Wrap { trim: false })
             .scroll((scroll, view.horizontal))
             .render(inner, &mut cells);
+        blocks::restore_wide_backgrounds(&mut cells);
         ui.paragraphs
             .insert(placement.window, ParagraphCache { key, cells });
     }
@@ -195,7 +205,10 @@ fn paragraph_scroll_limit(ui: &Ui, id: WindowId, area: Rect) -> u16 {
     let buffer = &ui.desktop.buffer(window.buffer).unwrap().content;
     let view = &window.viewport;
     let border = if window.border { 2 } else { 0 };
-    let lines = if matches!(buffer.kind, BufferKind::Inbox | BufferKind::Extension)
+    let block_lines = block_lines(ui, window.buffer, area.width.saturating_sub(border).max(1));
+    let lines = if let Some(lines) = &block_lines {
+        lines.as_slice()
+    } else if matches!(buffer.kind, BufferKind::Inbox | BufferKind::Extension)
         && !buffer.pages.is_empty()
     {
         &buffer.pages[view.selection.min(buffer.pages.len() - 1)]
@@ -213,6 +226,23 @@ fn paragraph_scroll_limit(ui: &Ui, id: WindowId, area: Rect) -> u16 {
     count
         .saturating_sub(area.height.saturating_sub(border) as usize)
         .min(u16::MAX as usize) as u16
+}
+fn block_lines(
+    ui: &Ui,
+    buffer: crate::framework::BufferId,
+    width: u16,
+) -> Option<std::rc::Rc<Vec<Line<'static>>>> {
+    let buffer_state = ui.desktop.buffer(buffer)?;
+    if buffer_state.content.blocks.is_empty() {
+        return None;
+    }
+    Some(
+        ui.block_layouts
+            .borrow_mut()
+            .entry((buffer, width))
+            .or_default()
+            .update(buffer_state.revision, width, &buffer_state.content.blocks),
+    )
 }
 /// 仅绘制已准备内容，不改变Desktop、候选、内容或光标状态
 pub fn render(frame: &mut Frame, ui: &Ui) {
@@ -265,6 +295,7 @@ fn refresh_buffers(ui: &mut Ui) {
         }
         let projection = project_buffer(ui, id);
         let buffer = ui.desktop.buffer_mut(id).unwrap();
+        buffer.content.blocks = projection.blocks;
         buffer.content.lines = projection.lines;
         buffer.content.items = projection
             .items
@@ -295,6 +326,7 @@ pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content
             })
             .collect();
         content::Projection {
+            blocks: vec![],
             lines: styled_text(&format!("筛选：{query}")),
             items,
             pages: vec![],
@@ -439,7 +471,14 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         }
         return;
     }
-    let lines = if matches!(kind, BufferKind::Inbox | BufferKind::Extension)
+    let block_lines = ui
+        .block_layouts
+        .borrow()
+        .get(&(window.buffer, block.inner(area).width.max(1)))
+        .map(|layout| layout.lines());
+    let lines = if let Some(lines) = block_lines {
+        lines.as_ref().clone()
+    } else if matches!(kind, BufferKind::Inbox | BufferKind::Extension)
         && !buffer.content.pages.is_empty()
     {
         buffer.content.pages[window

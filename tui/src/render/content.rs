@@ -1,8 +1,10 @@
 use super::*;
 use crate::workspace::BufferKind;
 use next_agent::{Id, RunState, TaskState};
+mod conversation;
 
 pub(crate) struct Projection {
+    pub blocks: Vec<crate::components::document::NativeBlock>,
     pub lines: Vec<Line<'static>>,
     pub items: Vec<ContentItem>,
     pub pages: Vec<Vec<Line<'static>>>,
@@ -15,7 +17,7 @@ pub(crate) struct ContentItem {
 pub(crate) struct HistoryLines {
     messages: Vec<next_agent::Message>,
     ends: Vec<usize>,
-    lines: Vec<Line<'static>>,
+    blocks: Vec<crate::components::document::NativeBlock>,
 }
 impl ContentItem {
     pub fn new(text: String) -> Self {
@@ -32,6 +34,7 @@ impl ContentItem {
 impl Projection {
     fn text(text: String) -> Self {
         Self {
+            blocks: vec![],
             lines: styled_text(&text),
             items: vec![],
             pages: vec![],
@@ -41,7 +44,8 @@ impl Projection {
 pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection {
     match kind {
         BufferKind::Conversation => Projection {
-            lines: conversation(ui, agent.unwrap_or(0)),
+            blocks: conversation::build(ui, agent.unwrap_or(0)),
+            lines: vec![],
             items: vec![],
             pages: vec![],
         },
@@ -131,6 +135,7 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
                 })
                 .collect();
             Projection {
+                blocks: vec![],
                 lines: vec![],
                 items,
                 pages: vec![],
@@ -156,6 +161,7 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
                 })
                 .collect();
             Projection {
+                blocks: vec![],
                 lines: vec![],
                 items,
                 pages: vec![],
@@ -170,6 +176,7 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
                 .collect::<Vec<_>>();
             let pages=pending.iter().enumerate().map(|(index,i)|styled_text(&format!("REQUEST {} of {} · ↑↓ select\nAgent {} · Task {} · Run {} · Lease {}\nWorkspace: {}\n\n{}\n\ny允许 / n拒绝 · /answer {} allow|deny|回答文本",index+1,pending.len(),i.agent,i.task,i.run,i.lease,ui.snapshot.agents.get(&i.agent).map(|a|a.workspace.display().to_string()).unwrap_or_default(),serde_json::to_string_pretty(&i.kind).unwrap_or_default(),i.id))).collect();
             Projection {
+                blocks: vec![],
                 lines: styled_text("No pending requests"),
                 items: vec![],
                 pages,
@@ -299,146 +306,7 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
         _ => Projection::text(String::new()),
     }
 }
-fn conversation(ui: &Ui, agent: Id) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let Some(agent) = ui.snapshot.agents.get(&agent) else {
-        return styled_text("Create an agent with /agent NAME ROLE");
-    };
-    if let Some(session) = ui.snapshot.sessions.get(&agent.session) {
-        let mut cache = ui.history_lines.borrow_mut();
-        cache.retain(|id, _| ui.snapshot.sessions.contains_key(id));
-        let history = cache.entry(agent.session).or_default();
-        let common = history
-            .messages
-            .iter()
-            .zip(&session.messages)
-            .take_while(|(old, new)| old == new)
-            .count();
-        history.messages.truncate(common);
-        history.ends.truncate(common);
-        history
-            .lines
-            .truncate(history.ends.last().copied().unwrap_or(0));
-        for message in &session.messages[common..] {
-            let lines = &mut history.lines;
-            lines.push(Line::styled(
-                message.role.to_uppercase(),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ));
-            lines.extend(styled_text(&if message.role == "tool" {
-                tool_preview(&message.content)
-            } else {
-                message.content.clone()
-            }));
-            for call in &message.calls {
-                lines.push(Line::styled(
-                    safe(&format!("→ {} {}", call.name, call.arguments)),
-                    Style::default().fg(MUTED),
-                ));
-            }
-            lines.push(Line::raw(""));
-            if let Some(finish) = &message.finish
-                && let Some(error) = finish.error()
-            {
-                lines.extend(styled_text(&error.to_string()));
-            }
-            history.ends.push(history.lines.len());
-            history.messages.push(message.clone());
-        }
-        lines.extend(history.lines.iter().cloned());
-        if !session.summaries.is_empty() {
-            lines.push(Line::styled(
-                format!(
-                    "Context: {} tokens · {} compression records (history preserved)",
-                    session.context_tokens,
-                    session.summaries.len()
-                ),
-                Style::default().fg(MUTED),
-            ));
-        }
-    }
-    let latest = ui
-        .snapshot
-        .runs
-        .values()
-        .rev()
-        .find(|r| r.agent == agent.id);
-    if agent.current.is_some()
-        && let Some(run) = latest
-    {
-        let label = match run.state {
-            RunState::Compressing => "正在压缩上下文（最多30秒）",
-            RunState::Generating => "正在生成回复",
-            RunState::ExecutingTools => "正在执行工具",
-            RunState::AwaitingInput => "等待用户回答 · Alt+3 收件箱",
-            _ => "正在收尾",
-        };
-        lines.push(Line::styled(label, Style::default().fg(ACCENT)));
-        lines.extend(styled_text(&run.text));
-    }
-    for mail in ui.snapshot.mail.iter().filter(|m| m.to == agent.id) {
-        lines.extend(styled_text(&format!(
-            "消息 #{} 来自 agent {}：{}",
-            mail.id, mail.from, mail.text
-        )));
-    }
-    for execution in ui
-        .snapshot
-        .tools
-        .iter()
-        .rev()
-        .filter(|t| t.agent == agent.id)
-        .take(8)
-    {
-        let end = execution.finished_ms.unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-                .min(u64::MAX as u128) as u64
-        });
-        lines.push(Line::styled(
-            format!(
-                "TOOL {} · {} · {} · {}ms",
-                execution.name,
-                execution.id,
-                execution.state,
-                end.saturating_sub(execution.started_ms)
-            ),
-            Style::default().fg(if execution.error.is_some() {
-                Color::LightRed
-            } else {
-                MUTED
-            }),
-        ));
-        if let Some(error) = &execution.error {
-            lines.extend(styled_text(&error.to_string()));
-        }
-    }
-    if let Some(run) = latest {
-        if let Some(error) = &run.error {
-            if !run.text.is_empty() {
-                lines.extend(styled_text(&format!("未完成的回复\n{}", run.text)));
-            }
-            lines.push(Line::styled(
-                format!(
-                    "执行未完成 · 任务 #{} · Run #{} · {:?}",
-                    run.task, run.id, run.state
-                ),
-                Style::default()
-                    .fg(Color::LightRed)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            lines.extend(styled_text(&error.to_string()));
-        } else if run.state == RunState::Completed && agent.current.is_none() {
-            lines.push(Line::styled(
-                format!("本轮执行已完成 · 任务 #{} · 可在任务视图验收", run.task),
-                Style::default().fg(ACCENT),
-            ));
-        }
-    }
-    lines
-}
+
 fn tool_preview(content: &str) -> String {
     let parsed = serde_json::from_str::<serde_json::Value>(content).ok();
     let text = parsed

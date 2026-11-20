@@ -40,6 +40,7 @@ impl BufferKind {
     }
 }
 pub struct AppBuffer {
+    pub(crate) blocks: Vec<crate::components::document::NativeBlock>,
     pub(crate) keymap_key: Option<String>,
     pub(crate) provider: Option<composition_core::BindingId>,
     pub offline: bool,
@@ -53,11 +54,32 @@ pub struct AppBuffer {
     pub query: String,
 }
 impl AppBuffer {
+    /// 文本读取不依赖窗口宽度，也不包含卡片内边距；完整业务原文仍保存在Journal
+    pub fn text(&self) -> String {
+        if let Some(pane) = &self.pane {
+            return pane.editor.text.clone();
+        }
+        if !self.blocks.is_empty() {
+            return self
+                .blocks
+                .iter()
+                .flat_map(|block| block.lines.iter())
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        self.lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     pub(crate) fn extension() -> Self {
         Self::view(BufferKind::Extension, None)
     }
     fn view(kind: BufferKind, agent: Option<Id>) -> Self {
         Self {
+            blocks: vec![],
             keymap_key: None,
             provider: None,
             offline: false,

@@ -416,6 +416,7 @@ pub(super) async fn prepare(
                 if target.revision != expected {
                     continue;
                 }
+                target.content.blocks = document.blocks;
                 target.content.lines = document.lines;
                 target.content.items = document.items;
                 target.content.pages = document.pages;

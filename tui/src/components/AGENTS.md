@@ -32,6 +32,8 @@ keymap.rs是ui.keymaps/v1独立组件，定义权威在keymap/registry.rs；Desk
 
 Document使用严格JSON，支持有样式的文本、列表和分页；不接受未知字段、非法颜色、修饰位或对齐。纯文本更新不超过2MiB/65536行，结构化载荷不超过8MiB
 
+Document.blocks提供text/card块，不能与lines/items/pages混用；最多4096块、合计65536源行，卡片padding为0..4。document/blocks.rs先校验协议，render/blocks.rs按窗口内宽布局卡片，稳定块前缀复用；普通正文仍使用可见范围Paragraph索引。AppBuffer.text()读取不含布局内边距的投影文本。宽字占位格恢复背景，防止Ratatui重置样式后卡片出现孔洞
+
 Buffer更新携带预期revision；同一扩展键重新装配时复用Buffer身份。退役只撤销交互/临时浮窗并标记离线，不清空用户草稿、最后内容或平铺视图。Window视口独立，关闭视图不删除Buffer；编辑经共享文本重定位规则同步各窗口光标
 
 内容投影读取不可变请求；返回后核对界面revision、Buffer revision和提供者代次。外部异步操作不持有Ui的RefCell借用，不与业务Actor形成回调等待环。观察超时不等于已接受工作被强行中止

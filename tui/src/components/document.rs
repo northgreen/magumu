@@ -1,4 +1,7 @@
 //! 语言无关的内容数据：拥有的文本、样式、列表和分页，不传Frame/Widget引用
+mod blocks;
+pub use blocks::DocumentBlock;
+pub(crate) use blocks::NativeBlock;
 use next_agent::{Error, Result};
 use ratatui::{
     layout::Alignment,
@@ -9,6 +12,7 @@ use ratatui::{
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Document {
+    pub blocks: Vec<DocumentBlock>,
     pub lines: Vec<DocumentLine>,
     pub items: Vec<DocumentItem>,
     pub pages: Vec<Vec<DocumentLine>>,
@@ -41,13 +45,34 @@ pub struct DocumentItem {
     pub style: DocumentStyle,
 }
 pub(crate) struct NativeDocument {
+    pub blocks: Vec<NativeBlock>,
     pub lines: Vec<Line<'static>>,
     pub items: Vec<ListItem<'static>>,
     pub pages: Vec<Vec<Line<'static>>>,
 }
 impl NativeDocument {
     pub(crate) fn capture(mut projection: crate::render::content::Projection) -> Result<Self> {
-        if projection.lines.len() > 65_536
+        if !projection.blocks.is_empty()
+            && (!projection.lines.is_empty()
+                || !projection.items.is_empty()
+                || !projection.pages.is_empty())
+        {
+            return Err(Error::InvalidOutput(
+                "blocks不能与lines/items/pages同时使用".into(),
+            ));
+        }
+        if projection.blocks.len() > 4096
+            || projection
+                .blocks
+                .iter()
+                .map(|block| block.lines.len())
+                .sum::<usize>()
+                > 65_536
+            || projection
+                .blocks
+                .iter()
+                .any(|block| block.card.is_some_and(|(_, padding)| padding > 4))
+            || projection.lines.len() > 65_536
             || projection.items.len() > 4096
             || projection.pages.len() > 256
             || projection.pages.iter().any(|page| page.len() > 65_536)
@@ -67,6 +92,11 @@ impl NativeDocument {
                     .sum::<usize>()
         }
         let bound = 64
+            + projection
+                .blocks
+                .iter()
+                .map(|block| 512 + block.lines.iter().map(line).sum::<usize>())
+                .sum::<usize>()
             + projection.lines.iter().map(line).sum::<usize>()
             + projection
                 .pages
@@ -88,12 +118,19 @@ impl NativeDocument {
             .lines
             .iter_mut()
             .chain(projection.pages.iter_mut().flatten())
+            .chain(
+                projection
+                    .blocks
+                    .iter_mut()
+                    .flat_map(|block| block.lines.iter_mut()),
+            )
         {
             for span in &mut line.spans {
                 span.content = crate::render::safe(&span.content).into();
             }
         }
         Ok(Self {
+            blocks: projection.blocks,
             lines: projection.lines,
             pages: projection.pages,
             items: projection
@@ -179,6 +216,13 @@ impl DocumentLine {
 impl Document {
     /// 上界内直接传递本地结果；接近载荷上限时才计算精确JSON大小，保持外部协议限制一致
     pub(crate) fn check_payload(&self) -> Result<()> {
+        blocks::validate(self)?;
+        if !self.blocks.is_empty() {
+            if serde_json::to_vec(self)?.len() > 8_388_608 {
+                return Err(Error::InvalidOutput("内容超过8MiB".into()));
+            }
+            return Ok(());
+        }
         fn style(s: &DocumentStyle) -> usize {
             96 + s
                 .foreground
@@ -228,6 +272,7 @@ impl Document {
         }
     }
     pub(crate) fn native(self) -> Result<NativeDocument> {
+        blocks::validate(&self)?;
         if self.lines.len() > 65_536
             || self.items.len() > 4096
             || self.pages.len() > 256
@@ -255,6 +300,11 @@ impl Document {
             .map(|page| page.into_iter().map(DocumentLine::native).collect())
             .collect::<Result<_>>()?;
         Ok(NativeDocument {
+            blocks: self
+                .blocks
+                .into_iter()
+                .map(DocumentBlock::native)
+                .collect::<Result<_>>()?,
             lines,
             items,
             pages,
@@ -262,6 +312,11 @@ impl Document {
     }
     pub(crate) fn capture(projection: crate::render::content::Projection) -> Self {
         Self {
+            blocks: projection
+                .blocks
+                .into_iter()
+                .map(DocumentBlock::capture)
+                .collect(),
             lines: projection
                 .lines
                 .into_iter()
@@ -289,6 +344,7 @@ mod native_tests {
     use super::*;
     fn projection() -> crate::render::content::Projection {
         crate::render::content::Projection {
+            blocks: vec![],
             lines: vec![
                 Line::from(vec![Span::styled(
                     "中文\x1b[31m 👩‍💻",
@@ -321,6 +377,7 @@ mod native_tests {
     fn native_transfer_keeps_row_and_payload_limits() {
         assert!(
             NativeDocument::capture(crate::render::content::Projection {
+                blocks: vec![],
                 lines: vec![Line::from(""); 65_537],
                 items: vec![],
                 pages: vec![]
@@ -329,6 +386,7 @@ mod native_tests {
         );
         assert!(
             NativeDocument::capture(crate::render::content::Projection {
+                blocks: vec![],
                 lines: vec![Line::from("a".repeat(8_388_609))],
                 items: vec![],
                 pages: vec![]
