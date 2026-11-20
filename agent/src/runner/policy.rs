@@ -227,6 +227,7 @@ impl Engine {
             .any(|t| t.run == run && t.id == call.id)
         {
             self.snapshot.tools.push(ToolExecution {
+                tool_session: Some(self.client.application().instance_id().into()),
                 tool_generation: spec.generation,
                 approval: self.auto_grants.get(&(run, call.id.clone())).cloned(),
                 id: call.id.clone(),

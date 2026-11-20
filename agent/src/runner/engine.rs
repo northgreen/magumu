@@ -266,6 +266,7 @@ impl Engine {
                     }
                 }
                 let execution = ToolExecution {
+                    tool_session: Some(self.client.application().instance_id().into()),
                     tool_generation: self.snapshot.runs[&run]
                         .tools
                         .iter()

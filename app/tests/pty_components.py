@@ -123,7 +123,7 @@ def main():
                 source=(ROOT/"tui/tests/fixtures/tool_presenter.rs").read_text().replace("REGISTRATION_JSON",json.dumps(tool_registration,separators=(",",":"))).replace("NATIVE_DISPLAY_VERSION","NativeTool"+version)
                 tool_type=tool_interface.removeprefix("ui.").removesuffix("/v1")
                 source=source.replace("Shape::Dynamic",'Shape::Object(InterfaceId{namespace:"ui".into(),name:'+json.dumps(tool_type)+'.into(),major:1})')
-            if kind=="adapter":
+            if kind in ("adapter","tool_display"):
                 with (package/"Cargo.toml").open("a") as manifest:
                     manifest.write('\n[dependencies.serde_json]\nversion="1"\n')
             (package / "lib.rs").write_text(source)

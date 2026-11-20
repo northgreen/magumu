@@ -347,7 +347,7 @@ impl Manager {
                 if let Some(old) = previous {
                     match self.mount(&old.prepared, parent.as_ref()).await {
                         Ok(id) => {
-                            let registration = self.register(&old.prepared.config)?;
+                            let registration = self.register(&old.prepared.config).await?;
                             self.records.borrow_mut().insert(
                                 name.clone(),
                                 Record {
@@ -369,7 +369,7 @@ impl Manager {
                 return Err(error);
             }
         };
-        let registration = match self.register(&prepared.config) {
+        let registration = match self.register(&prepared.config).await {
             Ok(registration) => registration,
             Err(error) => {
                 self.application.retire(id).await.map_err(bridge)?;
@@ -454,11 +454,13 @@ impl Manager {
         }
         Ok(id)
     }
-    fn register(&self, config: &ComponentConfig) -> Result<Option<Registration>> {
+    async fn register(&self, config: &ComponentConfig) -> Result<Option<Registration>> {
         if let ComponentTarget::Tool { spec } = &config.target {
-            self.tools
-                .register_service(spec.clone(), &config.interface())
-                .map(Some)
+            let registration = self
+                .tools
+                .register_service(spec.clone(), &config.interface())?;
+            self.tools.ready().await?;
+            Ok(Some(registration))
         } else {
             Ok(None)
         }

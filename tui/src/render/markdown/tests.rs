@@ -89,3 +89,27 @@ fn table_and_nested_lists_keep_all_cells_and_markers() {
         assert!(text.contains(part), "{text}");
     }
 }
+#[tokio::test]
+async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_independent() {
+    let source = "中文\n===\n\n| key | value |\n| :--- | ---: |\n| alpha | beta gamma delta |\n\n```rust\nfn main() { println!(\"done\"); }\n```\n\n**complete**\n";
+    for (index, _) in source.char_indices().step_by(7) {
+        prepare(vec![(source[..index].into(), true)]).await.unwrap();
+    }
+    prepare(vec![(source.into(), false)]).await.unwrap();
+    let ready = ready(source, false);
+    assert_eq!(*ready, render_mode(source, false));
+    let table = ready.iter().find(|block| block.table.is_some()).unwrap();
+    let narrow = super::super::blocks::layout_block(table, 8);
+    let wide = super::super::blocks::layout_block(table, 70);
+    assert!(narrow.iter().any(|line| line.to_string().contains(':')));
+    assert!(wide.iter().any(|line| line.to_string().contains('│')));
+    assert!(narrow.len() > wide.len());
+    assert!(
+        ready
+            .iter()
+            .flat_map(|block| block.source_lines())
+            .flat_map(|line| &line.spans)
+            .any(|span| span.content.contains("中文")
+                && span.style.add_modifier.contains(Modifier::BOLD))
+    );
+}

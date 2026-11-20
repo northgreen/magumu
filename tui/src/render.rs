@@ -136,6 +136,8 @@ pub(crate) fn begin_prepare(ui: &mut Ui, area: Rect) {
     ui.sync_candidates();
 }
 pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
+    ui.selected_tools
+        .retain(|id, _| ui.desktop.window(*id).is_some());
     ui.scroll_bounds
         .retain(|id, _| ui.desktop.window(*id).is_some());
     for placement in ui.desktop.arrange(area) {
@@ -159,6 +161,40 @@ pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
     }
     let _ = ui.desktop.take_invalidated();
     prepare_paragraphs(ui, area);
+}
+/// 只命中已展示且版本一致的布局；准备中的旧画面不能被解释成另一张新卡片
+pub(crate) fn tool_at(
+    ui: &Ui,
+    id: WindowId,
+    x: u16,
+    y: u16,
+) -> Option<crate::components::document::ToolRef> {
+    let window = ui.desktop.window(id)?;
+    let buffer = ui.desktop.buffer(window.buffer)?;
+    let place = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .find(|place| place.window == id)?;
+    let inset = u16::from(window.border);
+    if x < place.area.x + inset
+        || y < place.area.y + inset
+        || x >= place.area.right().saturating_sub(inset)
+        || y >= place.area.bottom().saturating_sub(inset)
+    {
+        return None;
+    }
+    let width = place.area.width.saturating_sub(inset * 2).max(1);
+    let wrapped = ui.wrap_cache.borrow();
+    let wrapped = wrapped.get(&(window.buffer, width, window.viewport.selection))?;
+    let layouts = ui.block_layouts.borrow();
+    let layout = layouts.get(&(window.buffer, width))?;
+    if !wrapped.current(buffer.revision) || !layout.current(buffer.revision) {
+        return None;
+    }
+    layout.tool_at_line(
+        wrapped.logical_line(window.viewport.scroll as usize + (y - place.area.y - inset) as usize),
+    )
 }
 fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Viewport {
     let window = ui.desktop.window(id).unwrap();
@@ -361,7 +397,7 @@ pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content
             pages: vec![],
         }
     } else {
-        content::build(ui, buffer.kind, buffer.agent)
+        content::build(ui, buffer.kind, buffer.agent, &buffer.query)
     }
 }
 fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {

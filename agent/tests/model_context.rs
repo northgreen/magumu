@@ -14,6 +14,7 @@ fn old_assistant_explanations_do_not_displace_new_read_evidence() {
             Message::text("user", "USER_CONSTRAINT_KEEP_VERBATIM"),
             Message::text("assistant", "过时的解释与计划 ".repeat(3000)),
             Message {
+                run: None,
                 finish: None,
                 role: "assistant".into(),
                 content: String::new(),
@@ -25,6 +26,7 @@ fn old_assistant_explanations_do_not_displace_new_read_evidence() {
                 call_id: None,
             },
             Message {
+                run: None,
                 finish: None,
                 role: "tool".into(),
                 content: recovered.clone(),
@@ -62,6 +64,7 @@ fn old_assistant_explanations_do_not_displace_new_read_evidence() {
 #[test]
 fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
     let call = |id: &str, name: &str| Message {
+        run: None,
         finish: None,
         role: "assistant".into(),
         content: String::new(),
@@ -73,6 +76,7 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
         call_id: None,
     };
     let result = |id: &str, content: String| Message {
+        run: None,
         finish: None,
         role: "tool".into(),
         content,
@@ -129,6 +133,7 @@ fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
         id: 1,
         messages: vec![
             Message {
+                run: None,
                 finish: None,
                 role: "assistant".into(),
                 content: String::new(),
@@ -140,6 +145,7 @@ fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
                 call_id: None,
             },
             Message {
+                run: None,
                 finish: None,
                 role: "tool".into(),
                 content,
@@ -178,6 +184,7 @@ fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
         messages: vec![
             Message::text("user", "保留明确约束"),
             Message {
+                run: None,
                 finish: None,
                 role: "assistant".into(),
                 content: String::new(),
@@ -189,6 +196,7 @@ fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
                 call_id: None,
             },
             Message {
+                run: None,
                 finish: None,
                 role: "tool".into(),
                 content: content.clone(),
@@ -326,7 +334,7 @@ async fn http_cancellation_does_not_wait_for_remote_completion() {
 #[tokio::test]
 async fn compression_preserves_original_user_constraints_and_complete_tool_pairs() {
     tokio::task::LocalSet::new().run_until(async{
-    let mut messages=vec![Message::text("user","NEVER modify production"),Message{finish:None,role:"assistant".into(),content:"planned, not yet verified".into(),calls:vec![ToolCall{id:"c".into(),name:"fs.read".into(),arguments:serde_json::json!({"path":"a"})}],call_id:None},Message{finish:None,role:"tool".into(),content:"found error E123 in core/a.rs".into(),calls:vec![],call_id:Some("c".into())}];
+    let mut messages=vec![Message::text("user","NEVER modify production"),Message{run:None,finish:None,role:"assistant".into(),content:"planned, not yet verified".into(),calls:vec![ToolCall{id:"c".into(),name:"fs.read".into(),arguments:serde_json::json!({"path":"a"})}],call_id:None},Message{run:None,finish:None,role:"tool".into(),content:"found error E123 in core/a.rs".into(),calls:vec![],call_id:Some("c".into())}];
     messages.extend((0..5).map(|i|Message::text("assistant",format!("recent {i}"))));
     let mut session=Session{id:1,messages,summaries:vec![],context_tokens:0,context_revision:1};let before=session.messages.len();
     let model=Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![ModelEvent::Text("Goals: inspect. Constraints: source message 0. Decisions: none. Completed: read only, message 2. Pending: verification. Paths: core/a.rs E123".into()),ModelEvent::Finished])]))));

@@ -207,13 +207,15 @@ impl DesktopSession {
         self.root.application()
     }
     pub async fn mount(client: &Client, bindings: Bindings) -> Result<Self> {
+        // 首次调用先等待agent装配完成，不能在宿主根尚未创建时提前申请UI作用域
+        let snapshot = client.snapshot().await?;
         let application = client.application();
         let (changes, changed) = tokio::sync::watch::channel(0_u64);
         let root = application
             .scope("ui.session", vec![])
             .await
             .map_err(bridge)?;
-        let state = Rc::new(RefCell::new(Ui::empty(client.snapshot().await?)));
+        let state = Rc::new(RefCell::new(Ui::empty(snapshot)));
         let registry = Rc::new(RefCell::new(BTreeMap::<String, Binding>::new()));
         let desktop_state = state.clone();
         let desktop_registry = registry.clone();

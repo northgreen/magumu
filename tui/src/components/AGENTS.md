@@ -16,6 +16,10 @@ keymap.rs是ui.keymaps/v1独立组件，定义权威在keymap/registry.rs；Desk
 
 tool_presenters.rs及其registration.rs提供独立只读展示目录：注册须持bindings.rs签发的ui.tool_binding能力并核对当前提供者，ToolExecution.tool_generation持久化原代次；绑定只describe，不授予execute，保留清单UI组件不能依赖agent.*的边界。展示者只接收匹配调用数据。100ms观察超时后使用默认摘要并负缓存，不能改变工具终态；已校验Document在计算池转为共享块，投影时不再解析JSON/颜色。卸载清除展示缓存和历史排版缓存，不删除业务记录
 
+注册核对Object.originates_from，而非外层owner_identity：动态语言会增加业务代次保护，但保留宿主能力的签发来源。仍需pin_live_owner、真实目录契约与当前提供者匹配，不能只比较描述或可伪造字符串。preparation按compact/detail分别缓存，content_version只是快照内容标识；detail始终附加原始记录，默认展示不读取工作区或执行工具。嵌套块最多8层（工具预留宿主层后7层），表格最多32列/4096行，原生/外部路径保持同样边界
+
+ToolExecution.tool_session隔离不同宿主运行；generation会在新进程中复用，不能只看数值相同便解释旧记录。缺少或不匹配来源标签的记录只走内置展示，这个标签不具备授权作用。工具动态加载成功前调用Tools.ready发布目录与原服务包装，不执行工具，允许UI伴随组件在首次调用前取得绑定
+
 生产TUI与agent共享composition_host::Application；这些服务必须在LocalSet内调用，不创建第二个Runtime
 
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作

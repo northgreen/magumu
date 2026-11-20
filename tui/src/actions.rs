@@ -29,6 +29,7 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "ui.agent.previous",
         "ui.agent.next",
         "ui.detail.tools",
+        "ui.tool.details",
         "ui.detail.diff",
         "ui.detail.summary",
         "ui.detail.prompt",
@@ -73,9 +74,27 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
     .into_iter()
     .map(|id| crate::components::action_registry::Descriptor {
         id: id.into(),
-        description: "内置语义动作".into(),
+        description: if id == "ui.tool.details" {
+            "查看指定Run与调用ID的工具详情"
+        } else {
+            "内置语义动作"
+        }
+        .into(),
         version: 1,
-        parameters: composition_compat::Shape::Dynamic,
+        parameters: if id == "ui.tool.details" {
+            composition_compat::Shape::Record(std::collections::BTreeMap::from([
+                (
+                    "run".into(),
+                    composition_compat::Shape::Integer {
+                        signed: false,
+                        bits: 64,
+                    },
+                ),
+                ("call".into(), composition_compat::Shape::String),
+            ]))
+        } else {
+            composition_compat::Shape::Dynamic
+        },
         types: Default::default(),
     })
     .collect()
@@ -116,6 +135,12 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
 }
 pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
     let valid = match id {
+        "ui.tool.details" => serde_json::from_value::<crate::components::document::ToolRef>(
+            args.clone(),
+        )
+        .is_ok_and(|reference| {
+            reference.run > 0 && !reference.call.is_empty() && reference.call.len() <= 512
+        }),
         "edit.insert" | "palette.insert" => args.as_object().is_some_and(|args| {
             args.len() == 1 && args.get("text").is_some_and(|text| text.is_string())
         }),
@@ -193,6 +218,18 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 return Err(Error::InvalidTransition("请先关闭模态窗口".into()));
             }
             ui.navigate_agent(if id.ends_with("previous") { -1 } else { 1 });
+        }
+        "ui.tool.details" => {
+            let reference: crate::components::document::ToolRef =
+                serde_json::from_value(args.clone())?;
+            if !ui.snapshot.tools.iter().any(|source| {
+                source.run == reference.run
+                    && source.id == reference.call
+                    && Some(source.agent) == ui.focused_agent()
+            }) {
+                return Err(Error::InvalidArguments("该工具调用不属于当前agent".into()));
+            }
+            ui.open_detail_for(BufferKind::Tools, false, Some(reference))?;
         }
         "ui.detail.tools"
         | "ui.detail.diff"

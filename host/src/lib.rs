@@ -18,6 +18,7 @@ use std::{
 #[derive(Clone)]
 pub struct Application(Rc<Host>);
 struct Host {
+    instance_id: String,
     cancellation: tokio_util::sync::CancellationToken,
     runtime: Runtime,
     executor: LocalExecutor,
@@ -59,10 +60,17 @@ impl Application {
     }
     /// 必须在LocalSet中创建，真实!Send对象不离开当前线程
     pub fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let executor = LocalExecutor::new();
         let interfaces = Interfaces::default();
         let loader = Rc::new(Loader::new(executor.clone(), interfaces));
         Self(Rc::new(Host {
+            instance_id: format!("{}-{time:x}-{sequence:x}", std::process::id()),
             cancellation: tokio_util::sync::CancellationToken::new(),
             runtime: Runtime::new_local(),
             executor,
@@ -71,6 +79,10 @@ impl Application {
             closing: Cell::new(false),
             startup: tokio::sync::Mutex::new(()),
         }))
+    }
+    /// 运行记录的进程/应用来源标签，不是权限令牌；恢复历史不能因数值generation复用而冒充当前调用
+    pub fn instance_id(&self) -> &str {
+        &self.0.instance_id
     }
     pub fn runtime(&self) -> Runtime {
         self.0.runtime.clone()

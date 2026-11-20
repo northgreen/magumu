@@ -171,6 +171,17 @@ impl Ui {
         }
         if window.focusable {
             self.focus_window(id)?;
+            if kind == BufferKind::Conversation {
+                if let Some(tool) = crate::render::tool_at(self, id, x, y) {
+                    self.message = format!(
+                        "已选择工具 {} · Run #{} · F5 查看完整记录",
+                        tool.call, tool.run
+                    );
+                    self.selected_tools.insert(id, tool);
+                } else {
+                    self.selected_tools.remove(&id);
+                }
+            }
         }
         Ok(())
     }

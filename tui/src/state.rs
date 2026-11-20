@@ -48,6 +48,12 @@ pub struct Ui {
     pub snapshot: Snapshot,
     pub(crate) tool_presenters: crate::components::tool_presenters::Directory,
     pub(crate) tool_views: BTreeMap<(Id, String), crate::components::tool_presenters::View>,
+    pub(crate) tool_details: BTreeMap<(Id, String), crate::components::tool_presenters::View>,
+    pub(crate) selected_tools:
+        BTreeMap<crate::framework::WindowId, crate::components::document::ToolRef>,
+    pub(crate) tool_cards: std::cell::RefCell<
+        BTreeMap<crate::components::document::ToolRef, crate::components::document::NativeBlock>,
+    >,
     pub selected_agent: usize,
     pub selected_task: usize,
     pub selected_interaction: usize,
@@ -349,6 +355,9 @@ impl Ui {
             scroll_bounds: Default::default(),
             tool_presenters: Default::default(),
             tool_views: Default::default(),
+            tool_details: Default::default(),
+            selected_tools: Default::default(),
+            tool_cards: Default::default(),
             block_layouts: Default::default(),
             completion_owner: None,
             commands: vec![],

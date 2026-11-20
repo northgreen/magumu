@@ -2,7 +2,7 @@
 mod blocks;
 mod sizing;
 pub use blocks::DocumentBlock;
-pub(crate) use blocks::NativeBlock;
+pub(crate) use blocks::{NativeBlock, NativeTable, ToolRef};
 use next_agent::{Error, Result};
 use ratatui::{
     layout::Alignment,
@@ -62,17 +62,22 @@ impl NativeDocument {
                 "blocks不能与lines/items/pages同时使用".into(),
             ));
         }
-        if projection.blocks.len() > 4096
+        if projection
+            .blocks
+            .iter()
+            .map(NativeBlock::count)
+            .sum::<usize>()
+            > 4096
             || projection
                 .blocks
                 .iter()
-                .map(|block| block.lines.len())
+                .map(|block| block.source_lines().count())
                 .sum::<usize>()
                 > 65_536
             || projection
                 .blocks
                 .iter()
-                .any(|block| block.card.is_some_and(|(_, padding)| padding > 4))
+                .any(|block| !block.valid_shape() || block.depth() > 8)
             || projection.lines.len() > 65_536
             || projection.items.len() > 4096
             || projection.pages.len() > 256
@@ -96,7 +101,7 @@ impl NativeDocument {
             + projection
                 .blocks
                 .iter()
-                .map(|block| 512 + block.lines.iter().map(line).sum::<usize>())
+                .map(|block| 512 * block.count() + block.source_lines().map(line).sum::<usize>())
                 .sum::<usize>()
             + projection.lines.iter().map(line).sum::<usize>()
             + projection
@@ -129,17 +134,7 @@ impl NativeDocument {
             }
         }
         for block in &mut projection.blocks {
-            if block.lines.iter().flat_map(|line| &line.spans).any(|span| {
-                span.content
-                    .chars()
-                    .any(|c| c.is_control() && c != '\n' && c != '\t')
-            }) {
-                for line in std::sync::Arc::make_mut(&mut block.lines) {
-                    for span in &mut line.spans {
-                        span.content = crate::render::safe(&span.content).into();
-                    }
-                }
-            }
+            block.sanitize();
         }
         Ok(Self {
             blocks: projection.blocks,
@@ -230,6 +225,11 @@ impl Document {
     pub(crate) fn tool_blocks(self) -> Result<Vec<NativeBlock>> {
         self.check_payload()?;
         let native = self.clone().native()?;
+        if native.blocks.iter().any(|block| block.depth() >= 8) {
+            return Err(Error::InvalidOutput(
+                "工具展示最多7层块，宿主卡片另占1层".into(),
+            ));
+        }
         if !native.blocks.is_empty() {
             return Ok(native.blocks);
         }
@@ -247,6 +247,7 @@ impl Document {
         Ok(vec![NativeBlock {
             lines: lines.into(),
             card: None,
+            ..Default::default()
         }])
     }
     /// 上界内直接传递本地结果；接近载荷上限时才计算精确JSON大小，保持外部协议限制一致
@@ -399,7 +400,21 @@ mod native_tests {
                     input.blocks = vec![NativeBlock {
                         lines: std::mem::take(&mut input.lines).into(),
                         card: Some((Style::default().bg(Color::Blue), 2)),
+                        ..Default::default()
                     }];
+                    input.blocks[0].children = vec![NativeBlock {
+                        table: Some(std::sync::Arc::new(NativeTable {
+                            headings: vec![
+                                Line::raw("field").alignment(alignment.unwrap_or(Alignment::Left)),
+                            ],
+                            rows: vec![vec![Line::styled(
+                                "value\n\t\"中文",
+                                Style::default().fg(Color::Cyan),
+                            )]],
+                        })),
+                        ..Default::default()
+                    }]
+                    .into();
                     input.items.clear();
                     input.pages.clear();
                 }

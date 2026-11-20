@@ -1,0 +1,279 @@
+//! 同名工具换代后，原始结果和历史展示仍绑定原代次；新展示器不能解释旧结果
+use composition_compat::{Effect, Object, Value};
+use next_agent::*;
+use next_tui::{
+    Bindings,
+    components::{DesktopSession, InputAction},
+};
+use serde_json::json;
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+    time::Duration,
+};
+struct Sample(&'static str);
+impl Tool for Sample {
+    fn execute(
+        &self,
+        _: ToolContext,
+        _: serde_json::Value,
+    ) -> LocalFuture<Result<serde_json::Value>> {
+        let label = self.0;
+        Box::pin(async move { Ok(json!({"marker":label})) })
+    }
+}
+fn spec() -> ToolSpec {
+    ToolSpec {
+        name: "sample.read".into(),
+        description: "sample".into(),
+        input: json!({"type":"object"}),
+        output: json!({"type":"object"}),
+        generation: 0,
+        permission: Permission::Read,
+        parallel: true,
+    }
+}
+async fn execute(client: &Client, agent: Id, expected: usize) {
+    let task = client
+        .command(Command::CreateTask {
+            title: format!("generation {expected}"),
+            acceptance: "original data".into(),
+            parent: None,
+            dependencies: vec![],
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::Assign {
+            task,
+            agent,
+            revision: 0,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let snapshot = client.snapshot().await.unwrap();
+            if snapshot.tools.len() == expected && snapshot.agents[&agent].current.is_none() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+async fn refresh(desktop: &DesktopSession, client: &Client) -> String {
+    // 强制经过持久化形态往返，不依赖任何进程内对象/注册句柄恢复旧代次
+    let recovered: Snapshot =
+        serde_json::from_slice(&serde_json::to_vec(&client.snapshot().await.unwrap()).unwrap())
+            .unwrap();
+    desktop
+        .dispatch(InputAction::Snapshot(Box::new(recovered)))
+        .await
+        .unwrap();
+    desktop
+        .dispatch(InputAction::Prepare {
+            width: 120,
+            height: 40,
+        })
+        .await
+        .unwrap();
+    desktop
+        .inspect()
+        .await
+        .unwrap()
+        .buffers
+        .into_iter()
+        .map(|buffer| buffer.text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+#[tokio::test]
+async fn new_generation_presenter_never_receives_old_results_even_after_snapshot_restore() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = Application::new();
+            let tools = Tools::in_application(app.clone());
+            let original = tools
+                .register(spec(), Sample("ORIGINAL_GENERATION"))
+                .unwrap();
+            let old = tools.snapshot()[0].clone();
+            let mut config = Config::demo();
+            config
+                .roles
+                .iter_mut()
+                .find(|role| role.name == "reviewer")
+                .unwrap()
+                .tools
+                .push(old.name.clone());
+            let responses = (0..2)
+                .flat_map(|_| {
+                    [
+                        Ok(vec![
+                            ModelEvent::Call(ToolCall {
+                                id: "reused".into(),
+                                name: "sample.read".into(),
+                                arguments: json!({}),
+                            }),
+                            ModelEvent::Finished,
+                        ]),
+                        Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
+                    ]
+                })
+                .collect::<VecDeque<_>>();
+            let client = start_in_application(
+                app.clone(),
+                config,
+                BTreeMap::from([(
+                    "demo".into(),
+                    Rc::new(ScriptedModel(RefCell::new(responses))) as Rc<dyn Model>,
+                )]),
+                tools.clone(),
+                Journal::memory(),
+                Snapshot::default(),
+            )
+            .unwrap();
+            let directory = tempfile::tempdir().unwrap();
+            let agent = client
+                .command(Command::CreateAgent {
+                    name: "reader".into(),
+                    role: "reviewer".into(),
+                    model: "demo".into(),
+                    workspace: directory.path().into(),
+                })
+                .await
+                .unwrap();
+            let desktop = DesktopSession::mount(&client, Bindings::default())
+                .await
+                .unwrap();
+            execute(&client, agent, 1).await;
+            drop(original);
+            let _replacement = tools
+                .register(spec(), Sample("NEW_GENERATION_RAW"))
+                .unwrap();
+            let new = tools.snapshot()[0].clone();
+            assert_ne!(old.generation, new.generation);
+            execute(&client, agent, 2).await;
+            refresh(&desktop, &client).await;
+            let interface = next_tui::components::tool_presenters::bindings::interface(&new);
+            let scope = app
+                .scope_root(
+                    "new.presenter",
+                    vec!["ui.tool_presenters/v1".into(), interface.clone()],
+                )
+                .await
+                .unwrap();
+            let count = Rc::new(Cell::new(0));
+            let called = count.clone();
+            let handler = Object::export(
+                &app.executor(),
+                scope.context(),
+                next_tui::components::tool_presenters::presenter_contract(),
+                move |_, _, args| {
+                    let Value::String(input) = &args[0] else {
+                        panic!("request required")
+                    };
+                    let request =
+                        next_tui::components::tool_presenters::Request::parse(input).unwrap();
+                    assert_eq!(request.execution.tool_generation, new.generation);
+                    assert_eq!(
+                        request.execution.output.as_ref().unwrap()["marker"],
+                        "NEW_GENERATION_RAW"
+                    );
+                    called.set(called.get() + 1);
+                    Box::pin(async {
+                        Ok(Effect::read(Value::String(
+                            r#"{"lines":[{"spans":[{"text":"NEW_RENDERER_ONLY"}]}]}"#.into(),
+                        )))
+                    })
+                },
+            )
+            .unwrap();
+            let registry = scope.require("ui.tool_presenters/v1").await.unwrap();
+            let binding = scope.require(&interface).await.unwrap();
+            let wrong = json!({"tool":"sample.read","generation":old.generation}).to_string();
+            assert!(
+                scope
+                    .call(
+                        &registry,
+                        "register",
+                        vec![
+                            Value::String(wrong),
+                            Value::Object(binding.clone()),
+                            Value::Object(handler.clone())
+                        ]
+                    )
+                    .await
+                    .is_err()
+            );
+            scope
+                .call(
+                    &registry,
+                    "register",
+                    vec![
+                        Value::String(
+                            json!({"tool":"sample.read","generation":new.generation}).to_string(),
+                        ),
+                        Value::Object(binding),
+                        Value::Object(handler),
+                    ],
+                )
+                .await
+                .unwrap();
+            // 模拟另一次进程恢复时计数器复用同一个generation：只有来源标签能区分两者
+            let mut recovered = client.snapshot().await.unwrap();
+            recovered.tools[0].tool_generation = new.generation;
+            recovered.tools[0].tool_session = Some("previous-process".into());
+            for tool in &mut recovered
+                .runs
+                .get_mut(&recovered.tools[0].run)
+                .unwrap()
+                .tools
+            {
+                tool.generation = new.generation;
+            }
+            desktop
+                .dispatch(InputAction::Snapshot(Box::new(recovered)))
+                .await
+                .unwrap();
+            desktop
+                .dispatch(InputAction::Prepare {
+                    width: 120,
+                    height: 40,
+                })
+                .await
+                .unwrap();
+            let text = desktop
+                .inspect()
+                .await
+                .unwrap()
+                .buffers
+                .into_iter()
+                .map(|buffer| buffer.text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                text.contains("ORIGINAL_GENERATION") && text.contains("NEW_RENDERER_ONLY"),
+                "{text}"
+            );
+            assert_eq!(count.get(), 1);
+            let source = client.snapshot().await.unwrap().tools[0].clone();
+            desktop
+                .dispatch(InputAction::Invoke {
+                    action: "ui.tool.details".into(),
+                    args: json!({"run":source.run,"call":source.id}),
+                })
+                .await
+                .unwrap();
+            refresh(&desktop, &client).await;
+            assert_eq!(count.get(), 1, "旧调用的detail也不能交给新展示器");
+            assert_eq!(client.snapshot().await.unwrap().runs.len(), 2);
+            scope.close().await.unwrap();
+            desktop.close().await.unwrap();
+            client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
+        })
+        .await
+}

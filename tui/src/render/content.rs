@@ -2,6 +2,7 @@ use super::*;
 use crate::workspace::BufferKind;
 use next_agent::{Id, RunState, TaskState};
 mod conversation;
+mod tool_details;
 mod tool_preview;
 
 pub(crate) struct Projection {
@@ -87,16 +88,16 @@ pub(crate) fn markdown_sources(ui: &Ui) -> Vec<(String, bool)> {
                     .map(|message| (message.content.clone(), false)),
             );
         }
-        if agent.current.is_some()
-            && let Some(run) = ui
-                .snapshot
-                .runs
-                .values()
-                .rev()
-                .find(|run| run.agent == agent.id)
+        if let Some(run) = ui
+            .snapshot
+            .runs
+            .values()
+            .rev()
+            .find(|run| run.agent == agent.id)
             && run.text.len() <= 8_388_608
+            && (agent.current.is_some() || run.error.is_some())
         {
-            sources.push((run.text.clone(), true));
+            sources.push((run.text.clone(), agent.current.is_some()));
         }
     }
     sources
@@ -123,7 +124,7 @@ impl Projection {
         }
     }
 }
-pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection {
+pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>, query: &str) -> Projection {
     match kind {
         BufferKind::Conversation => Projection {
             blocks: conversation::build(ui, agent.unwrap_or(0)),
@@ -299,44 +300,7 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
             }
             Projection::text(text)
         }
-        BufferKind::Tools => Projection::text(
-            serde_json::to_string_pretty(
-                &ui.snapshot
-                    .tools
-                    .iter()
-                    .filter(|t| agent == Some(t.agent))
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap_or_default(),
-        ),
-        BufferKind::Diff => Projection::text(
-            ui.snapshot
-                .tools
-                .iter()
-                .rev()
-                .find(|t| t.name == "fs.patch" && Some(t.agent) == agent)
-                .map(|t| {
-                    format!(
-                        "{}\n--- expected\n+++ replacement\n{}\n{}",
-                        t.arguments["path"],
-                        t.arguments["expected"]
-                            .as_str()
-                            .unwrap_or("")
-                            .lines()
-                            .map(|l| format!("-{l}"))
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                        t.arguments["replacement"]
-                            .as_str()
-                            .unwrap_or("")
-                            .lines()
-                            .map(|l| format!("+{l}"))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    )
-                })
-                .unwrap_or_else(|| "No file patch recorded".into()),
-        ),
+        BufferKind::Tools | BufferKind::Diff => tool_details::build(ui, agent, query),
         BufferKind::Summary => Projection::text(
             agent
                 .and_then(|id| ui.snapshot.agents.get(&id))

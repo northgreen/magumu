@@ -10,12 +10,15 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 /component-load app/components/lua-runtime.json
 /component-load app/components/model.json
 /component-load app/components/panel.json
+/component-load app/components/tool-presenter.json
 /component-reload example-panel
 /component-unload example-panel
 /components 
 ```
 
 `model.json`替换demo别名的实际模型，产生固定中文回复；`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
+
+`tool-presenter.json`提供初始fs.read代次的只读屏幕展示，支持compact/detail，不重新读取文件；卸载后回退到内置行号/高亮。它通过 `ui.tool_binding_66732e72656164_1/v1` 获得签发的只读绑定，不获得工具execute。已替换该工具时，需按真实ToolSpec同步修改清单和脚本中的generation。完整契约见[工具展示接口](../../tui/TOOL_PRESENTERS.md)
 
 也可以把清单对象放进版本2配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":1}`，由Provider选择，完整示例见[Provider指南](../PROVIDERS.md)
 
@@ -52,6 +55,8 @@ UI模块只在Desktop装配后加载，headless跳过UI项。替换保留草稿�
 新模型别名在启动配置中声明，运行中的模型替换使用既有别名。通用服务、未知面板和命令支持直接运行时加载
 
 requires复用原服务槽，不复制状态。跨语言回调保留消费者资源记账身份，但不会借用调用方的私有目录。公开命令目录可注册/列举，不能执行宿主命令；公共Desktop不能接管内置草稿或历史。模块管理仅供显式用户操作，不提供给模型工具
+
+动态工具加载成功时已发布受管工具目录，不必先执行一次才能挂接展示组件。展示绑定只读，注册按实际ToolSpec代次；不同宿主运行的旧记录默认回退，不能凭相同数值generation复用新展示器
 
 所有扩展均为可信代码，目录隔离不是恶意脚本或原生代码的操作系统沙箱。清理失败保留Faulted和代码租约，不强制卸载
 

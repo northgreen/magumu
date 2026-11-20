@@ -1,6 +1,14 @@
 use super::*;
 impl Ui {
     pub fn open_detail(&mut self, kind: BufferKind, modal: bool) -> Result<WindowId> {
+        self.open_detail_for(kind, modal, None)
+    }
+    pub(crate) fn open_detail_for(
+        &mut self,
+        kind: BufferKind,
+        modal: bool,
+        requested: Option<crate::components::document::ToolRef>,
+    ) -> Result<WindowId> {
         let tab = self
             .desktop
             .active_tab()
@@ -17,14 +25,58 @@ impl Ui {
         } else {
             self.focused_agent()
         };
+        let reference = if matches!(kind, BufferKind::Tools | BufferKind::Diff) {
+            let selected = self
+                .desktop
+                .focused()
+                .filter(|id| {
+                    self.desktop
+                        .window(*id)
+                        .and_then(|window| self.desktop.buffer(window.buffer))
+                        .is_some_and(|buffer| buffer.content.kind == BufferKind::Conversation)
+                })
+                .and_then(|id| self.selected_tools.get(&id))
+                .filter(|reference| {
+                    self.snapshot.tools.iter().any(|source| {
+                        source.run == reference.run
+                            && source.id == reference.call
+                            && Some(source.agent) == agent
+                            && (kind != BufferKind::Diff || source.name == "fs.patch")
+                    })
+                })
+                .cloned();
+            requested.or(selected).or_else(|| {
+                self.snapshot
+                    .tools
+                    .iter()
+                    .rev()
+                    .find(|source| {
+                        Some(source.agent) == agent
+                            && (kind != BufferKind::Diff || source.name == "fs.patch")
+                    })
+                    .map(|source| crate::components::document::ToolRef {
+                        run: source.run,
+                        call: source.id.clone(),
+                    })
+            })
+        } else {
+            None
+        };
+        let query = reference
+            .map(|reference| serde_json::to_string(&reference))
+            .transpose()?
+            .unwrap_or_default();
         let existing = self
             .desktop
             .buffers()
-            .find(|b| b.content.kind == kind && b.content.agent == agent)
+            .find(|b| {
+                b.content.kind == kind && b.content.agent == agent && b.content.query == query
+            })
             .map(|b| b.id);
         let buffer = existing.unwrap_or_else(|| {
-            self.desktop
-                .create_buffer(format!("{kind:?}"), AppBuffer::view(kind, agent))
+            let mut content = AppBuffer::view(kind, agent);
+            content.query = query;
+            self.desktop.create_buffer(format!("{kind:?}"), content)
         });
         self.save_cursor();
         let id = self

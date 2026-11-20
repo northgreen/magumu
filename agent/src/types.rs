@@ -84,6 +84,9 @@ pub struct ToolCall {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    /// 对话中的调用身份固定到原Run；供应商可以跨轮复用call_id，不能据此串联不同任务
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<crate::ModelFinish>,
     pub role: String,
@@ -96,6 +99,7 @@ pub struct Message {
 impl Message {
     pub fn text(role: &str, content: impl Into<String>) -> Self {
         Self {
+            run: None,
             finish: None,
             role: role.into(),
             content: content.into(),
@@ -202,6 +206,9 @@ pub struct Mail {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolExecution {
+    /// generation仅在注册进程内唯一；缺失或来自旧宿主时，屏幕使用默认展示，不调用当前展示器
+    #[serde(default)]
+    pub tool_session: Option<String>,
     /// 原工具注册代次，供展示器和历史关联校验；0表示旧记录无法确定代次
     #[serde(default)]
     pub tool_generation: u64,

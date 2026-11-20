@@ -10,6 +10,23 @@ pub(crate) struct WrappedLines {
     offsets: std::sync::Arc<Vec<usize>>,
 }
 impl WrappedLines {
+    pub fn screen_line(&self, logical: usize) -> usize {
+        self.offsets.get(logical).copied().unwrap_or(0)
+    }
+    pub fn row_height(&self, logical: usize) -> usize {
+        self.offsets
+            .get(logical + 1)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(self.screen_line(logical))
+            .max(1)
+    }
+    pub fn logical_line(&self, screen: usize) -> usize {
+        self.offsets
+            .partition_point(|offset| *offset <= screen)
+            .saturating_sub(1)
+            .min(self.lines.len().saturating_sub(1))
+    }
     pub(crate) fn current(&self, revision: u64) -> bool {
         self.revision == Some(revision)
     }

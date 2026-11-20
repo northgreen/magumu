@@ -63,7 +63,7 @@ impl AppBuffer {
             return self
                 .blocks
                 .iter()
-                .flat_map(|block| block.lines.iter())
+                .flat_map(|block| block.source_lines())
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("\n");

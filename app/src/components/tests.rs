@@ -1,5 +1,27 @@
 use super::*;
 #[tokio::test]
+async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_first_execution() {
+    tokio::task::LocalSet::new().run_until(async{
+        let (application,client,manager)=setup().await;
+        let directory=tempfile::tempdir().unwrap();
+        let spec=next_agent::ToolSpec{name:"late.tool".into(),description:"late".into(),input:serde_json::json!({"type":"object"}),output:serde_json::json!({"type":"object"}),generation:0,permission:next_agent::Permission::Read,parallel:true};
+        let interface=next_agent::components::tool::contract(&spec).interface.key();
+        std::fs::write(directory.path().join("tool.lua"),format!("return function(ctx) return ctx:object(ctx:describe('{interface}'),{{execute=function() error('publication must not execute a tool') end}}) end")).unwrap();
+        let path=directory.path().join("tool.json");
+        std::fs::write(&path,serde_json::json!({"name":"late-tool","backend":"lua","path":"tool.lua","target":{"kind":"tool","spec":spec}}).to_string()).unwrap();
+        manager.load_file(&path).await.unwrap();
+        let snapshot=client.snapshot().await.unwrap();let published=snapshot.catalog.iter().find(|spec|spec.name=="late.tool").expect("a successful load must publish the actual catalog entry");
+        let desktop=next_tui::components::DesktopSession::mount(&client,next_tui::Bindings::default()).await.unwrap();
+        let name=next_tui::components::tool_presenters::bindings::interface(published);
+        let scope=application.scope_root("tool-binding-test",vec![name.clone()]).await.unwrap();
+        let binding=scope.require(&name).await.unwrap();
+        let composition_compat::Value::String(description)=scope.call(&binding,"describe",vec![]).await.unwrap()else{panic!("tool description required")};
+        assert_eq!(serde_json::from_str::<next_agent::ToolSpec>(&description).unwrap().generation,published.generation);
+        assert!(client.snapshot().await.unwrap().tools.is_empty());
+        scope.close().await.unwrap();desktop.close().await.unwrap();manager.unload("late-tool").await.unwrap();client.shutdown().await.unwrap();application.shutdown().await.unwrap();
+    }).await
+}
+#[tokio::test]
 async fn explicit_native_backend_target_can_prepare_and_activate_a_lua_model() {
     tokio::task::LocalSet::new().run_until(async{let(application,client,manager)=setup().await;let directory=tempfile::tempdir().unwrap();let runtime=directory.path().join("runtime.json");std::fs::write(&runtime,serde_json::json!({"name":"runtime","backend":"native","path":super::test_language::library_path(),"target":{"kind":"backend","language":"lua"}}).to_string()).unwrap();manager.load_file(&runtime).await.unwrap();let manifest=Path::new(env!("CARGO_MANIFEST_DIR")).join("components/model.json");let result=manager.load_file(&manifest).await;assert!(result.is_ok(),"{result:?} state={:#?}",application.status().await.unwrap());client.shutdown().await.unwrap();application.shutdown().await.unwrap();}).await;
 }

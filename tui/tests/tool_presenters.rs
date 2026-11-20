@@ -64,13 +64,48 @@ async fn compile_presenter(
     let source = include_str!("fixtures/tool_presenter.rs")
         .replace("REGISTRATION_JSON", &registration)
         .replace("NATIVE_DISPLAY_VERSION", version);
-    tokio::task::spawn_blocking(move||{
-        std::fs::write(directory.join("Cargo.toml"),format!("[package]\nname=\"late_tool_presenter\"\nversion=\"0.1.0\"\nedition=\"2024\"\n[lib]\ncrate-type=[\"cdylib\"]\npath=\"module.rs\"\n[dependencies]\ncomposition_native={{path={:?}}}\ncomposition_compat={{path={:?}}}\n[profile.dev]\ndebug=0\nincremental=false\n",root.join("compat-native"),root.join("compat"))).unwrap();
-        std::fs::write(directory.join("module.rs"),source).unwrap();
-        let output=std::process::Command::new("cargo").args(["build","--offline","--manifest-path"]).arg(directory.join("Cargo.toml")).arg("--target-dir").arg(root.join("target")).output().unwrap();
-        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
-        root.join("target/debug").join(format!("{}late_tool_presenter{}",std::env::consts::DLL_PREFIX,std::env::consts::DLL_SUFFIX))
-    }).await.unwrap()
+    tokio::task::spawn_blocking(move || {
+        let manifest = format!(
+            r#"[package]
+name="late_tool_presenter"
+version="0.1.0"
+edition="2024"
+[lib]
+crate-type=["cdylib"]
+path="module.rs"
+[dependencies]
+composition_native={{path={:?}}}
+composition_compat={{path={:?}}}
+serde_json="1"
+[profile.dev]
+debug=0
+incremental=false
+"#,
+            root.join("compat-native"),
+            root.join("compat")
+        );
+        std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
+        std::fs::write(directory.join("module.rs"), source).unwrap();
+        let output = std::process::Command::new("cargo")
+            .args(["build", "--offline", "--manifest-path"])
+            .arg(directory.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(root.join("target"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        root.join("target/debug").join(format!(
+            "{}late_tool_presenter{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        ))
+    })
+    .await
+    .unwrap()
 }
 #[tokio::test]
 async fn lua_presenter_changes_only_ui_and_unload_restores_default_output() {
@@ -97,8 +132,9 @@ async fn lua_presenter_changes_only_ui_and_unload_restores_default_output() {
             local tool=ctx:require('{interface}')
             local handler=ctx:object(ctx:describe('ui.tool_presenter/v1'),{{project=function(args)
                 local request=ctx:json_decode(args[1])
-                assert(request.version==1 and request.mode=='compact')
-                return ctx:json_encode({{lines={{{{spans={{{{text='READABLE_COUNT_42'}}}}}}}}}})
+                assert(request.version==1 and (request.mode=='compact' or request.mode=='detail'))
+                local label=request.mode=='detail' and 'READABLE_DETAIL_42' or 'READABLE_COUNT_42'
+                return ctx:json_encode({{lines={{{{spans={{{{text=label}}}}}}}}}})
             end}})
             registry:register(ctx:json_encode({{tool='sample.read',generation={generation}}}),tool,handler)
         end"#,generation=spec.generation);
@@ -115,6 +151,10 @@ async fn lua_presenter_changes_only_ui_and_unload_restores_default_output() {
         let text=refresh(&desktop,&client).await;
         assert!(text.contains("READABLE_COUNT_42"),"{text}");
         assert!(!text.contains("RAW_ONLY"),"custom UI should replace JSON preview: {text}");
+        desktop.dispatch(InputAction::Invoke{action:"ui.tool.details".into(),args:json!({"run":snapshot.tools[0].run,"call":"sample-call"})}).await.unwrap();
+        let detail=refresh(&desktop,&client).await;
+        assert!(detail.contains("READABLE_DETAIL_42")&&detail.contains("RAW_ONLY"),"detail must keep the complete raw result: {detail}");
+        desktop.dispatch(InputAction::Key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc))).await.unwrap();
         app.retire(component).await.unwrap();
         let text=refresh(&desktop,&client).await;
         assert!(!text.contains("READABLE_COUNT_42"));
@@ -173,6 +213,11 @@ async fn lua_presenter_changes_only_ui_and_unload_restores_default_output() {
             scope.call(&object,"activate",vec![composition_compat::Value::Object(registry),composition_compat::Value::Object(tool)]).await.unwrap();
             let text=refresh(&desktop,&client).await;
             assert!(text.contains(version),"{text}");
+            let snapshot=client.snapshot().await.unwrap();
+            desktop.dispatch(InputAction::Invoke{action:"ui.tool.details".into(),args:json!({"run":snapshot.tools[0].run,"call":"sample-call"})}).await.unwrap();
+            let detail=refresh(&desktop,&client).await;
+            assert!(detail.contains(&format!("{version} DETAIL"))&&detail.contains("RAW_ONLY"),"{detail}");
+            desktop.dispatch(InputAction::Key(crossterm::event::KeyCode::Esc.into())).await.unwrap();
             assert_eq!(client.snapshot().await.unwrap().tools.len(),1,"替换展示器不能重跑工具");
             scope.close().await.unwrap();
             let check=app.scope_root("stale.display-check",vec!["ui.tool_presenters/v1".into(),interface.clone()]).await.unwrap();

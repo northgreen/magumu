@@ -1,7 +1,11 @@
 //! Markdown只在内容准备阶段解析，不在render或滚动时调用；原文由业务历史完整保留
 mod cache;
 mod highlight;
+pub(crate) fn code(source: &str, language: &str) -> Vec<Line<'static>> {
+    highlight::code(source, language)
+}
 use super::{ACCENT, INK, MUTED, safe};
+use crate::components::document::{NativeBlock, NativeTable};
 pub(crate) use cache::prepare;
 pub(crate) use cache::ready;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -13,6 +17,7 @@ use ratatui::{
 #[derive(Default)]
 struct Formatter {
     lines: Vec<Line<'static>>,
+    blocks: Vec<NativeBlock>,
     spans: Vec<Span<'static>>,
     styles: Vec<Style>,
     lists: Vec<Option<u64>>,
@@ -20,18 +25,41 @@ struct Formatter {
     quote: usize,
     link: Vec<String>,
     code: Option<(String, String)>,
-    table_cell: bool,
+    table: Option<TableBuilder>,
     live: bool,
 }
+#[derive(Default)]
+struct TableBuilder {
+    alignments: Vec<pulldown_cmark::Alignment>,
+    headings: Vec<Line<'static>>,
+    rows: Vec<Vec<Line<'static>>>,
+    cells: Vec<Line<'static>>,
+}
 /// CommonMark加表格/任务列表/删除线；HTML和图片仅显示安全文本，不请求网络或执行控制串
+#[cfg(test)]
 pub(crate) fn render(source: &str) -> Vec<Line<'static>> {
     render_mode(source, false)
+        .iter()
+        .flat_map(|block| super::blocks::layout_block(block, 80))
+        .collect()
 }
-fn render_mode(source: &str, live: bool) -> Vec<Line<'static>> {
+fn render_mode(source: &str, live: bool) -> Vec<NativeBlock> {
     let mut formatter = Formatter::default();
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        if let Event::Start(Tag::Table(columns)) = &event
+            && columns.len() > 32
+        {
+            return vec![NativeBlock {
+                lines: source
+                    .lines()
+                    .map(|line| Line::raw(safe(line)))
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..Default::default()
+            }];
+        }
         if matches!(event, Event::End(TagEnd::CodeBlock)) {
             let last = source[range].lines().last().unwrap_or("").trim();
             formatter.live = live && !(last.starts_with("```") || last.starts_with("~~~"));
@@ -39,9 +67,18 @@ fn render_mode(source: &str, live: bool) -> Vec<Line<'static>> {
         formatter.event(event);
     }
     formatter.flush();
-    formatter.lines
+    formatter.flush_block();
+    formatter.blocks
 }
 impl Formatter {
+    fn flush_block(&mut self) {
+        if !self.lines.is_empty() {
+            self.blocks.push(NativeBlock {
+                lines: std::mem::take(&mut self.lines).into(),
+                ..Default::default()
+            });
+        }
+    }
     fn style(&self) -> Style {
         self.styles
             .iter()
@@ -191,17 +228,18 @@ impl Formatter {
                 self.push("[图片] ");
                 self.link.push(dest_url.to_string());
             }
-            Tag::Table(_) => self.gap(),
+            Tag::Table(alignments) => {
+                self.gap();
+                self.flush_block();
+                self.table = Some(TableBuilder {
+                    alignments,
+                    ..Default::default()
+                });
+            }
             Tag::TableHead => self
                 .styles
                 .push(Style::default().add_modifier(Modifier::BOLD)),
-            Tag::TableRow => self.flush(),
-            Tag::TableCell => {
-                if self.table_cell {
-                    self.push(" │ ");
-                }
-                self.table_cell = true;
-            }
+            Tag::TableRow | Tag::TableCell => {}
             _ => {}
         }
     }
@@ -246,15 +284,57 @@ impl Formatter {
                 }
             }
             TagEnd::TableRow => {
-                self.flush();
-                self.table_cell = false;
+                if let Some(table) = &mut self.table {
+                    table.rows.push(std::mem::take(&mut table.cells));
+                }
             }
             TagEnd::TableHead => {
-                self.flush();
                 self.styles.pop();
-                self.table_cell = false;
+                if let Some(table) = &mut self.table {
+                    table.headings = std::mem::take(&mut table.cells);
+                }
             }
-            TagEnd::Table => self.gap(),
+            TagEnd::TableCell => {
+                let style = self.style();
+                if let Some(table) = &mut self.table {
+                    let alignment = match table.alignments.get(table.cells.len()) {
+                        Some(pulldown_cmark::Alignment::Center) => {
+                            ratatui::layout::Alignment::Center
+                        }
+                        Some(pulldown_cmark::Alignment::Right) => ratatui::layout::Alignment::Right,
+                        _ => ratatui::layout::Alignment::Left,
+                    };
+                    table.cells.push(
+                        Line::from(std::mem::take(&mut self.spans))
+                            .style(style)
+                            .alignment(alignment),
+                    );
+                }
+            }
+            TagEnd::Table => {
+                if let Some(table) = self.table.take() {
+                    if table.rows.len() > 4096 {
+                        self.blocks.push(NativeBlock {
+                            lines: table
+                                .headings
+                                .into_iter()
+                                .chain(table.rows.into_iter().flatten())
+                                .collect::<Vec<_>>()
+                                .into(),
+                            ..Default::default()
+                        });
+                    } else {
+                        self.blocks.push(NativeBlock {
+                            table: Some(std::sync::Arc::new(NativeTable {
+                                headings: table.headings,
+                                rows: table.rows,
+                            })),
+                            ..Default::default()
+                        });
+                    }
+                }
+                self.gap();
+            }
             _ => {}
         }
     }

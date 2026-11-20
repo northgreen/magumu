@@ -8,6 +8,7 @@ use ratatui::{
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+mod table;
 
 /// 每个可见Buffer/宽度独立缓存。稳定块前缀不重复排版，追加流式尾块只更新后缀
 #[derive(Default, Clone)]
@@ -17,7 +18,52 @@ pub(crate) struct BlockLayout {
     ends: Vec<usize>,
     lines: Arc<Vec<Line<'static>>>,
 }
+pub(crate) struct ReadingAnchor {
+    index: usize,
+    block: NativeBlock,
+    offset: usize,
+}
 impl BlockLayout {
+    pub fn anchor(&self, line: usize) -> Option<ReadingAnchor> {
+        let index = self.ends.partition_point(|end| *end <= line);
+        Some(ReadingAnchor {
+            index,
+            block: self.blocks.get(index)?.clone(),
+            offset: line.saturating_sub(index.checked_sub(1).map_or(0, |index| self.ends[index])),
+        })
+    }
+    pub fn resolve(&self, anchor: &ReadingAnchor) -> usize {
+        let same = |block: &NativeBlock| match &anchor.block.tool {
+            Some(tool) => block.tool.as_ref() == Some(tool),
+            None => Arc::ptr_eq(&block.lines, &anchor.block.lines),
+        };
+        let index = if self.blocks.get(anchor.index).is_some_and(same) {
+            anchor.index
+        } else {
+            self.blocks
+                .iter()
+                .position(same)
+                .unwrap_or(anchor.index.min(self.blocks.len().saturating_sub(1)))
+        };
+        let start = index.checked_sub(1).map_or(0, |index| self.ends[index]);
+        start
+            + anchor.offset.min(
+                self.ends
+                    .get(index)
+                    .copied()
+                    .unwrap_or(start)
+                    .saturating_sub(start + 1),
+            )
+    }
+    pub fn current(&self, revision: u64) -> bool {
+        self.revision == Some(revision)
+    }
+    pub fn tool_at_line(&self, line: usize) -> Option<crate::components::document::ToolRef> {
+        self.blocks
+            .get(self.ends.partition_point(|end| *end <= line))?
+            .tool
+            .clone()
+    }
     pub fn lines(&self) -> Arc<Vec<Line<'static>>> {
         self.lines.clone()
     }
@@ -49,7 +95,10 @@ impl BlockLayout {
         self.lines.clone()
     }
 }
-fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
+pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
+    if let Some(table) = &block.table {
+        return table::layout(table, width as usize);
+    }
     // 普通正文继续使用可见范围Paragraph索引，不提前排版整份助手回复
     let Some((style, requested)) = block.card else {
         return block.lines.as_ref().clone();
@@ -57,9 +106,13 @@ fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
     let padding = requested.min(width.saturating_sub(1) / 2) as usize;
     let body_width = width as usize - padding * 2;
     let mut output = vec![blank(width, style)];
-    for line in block.lines.iter() {
+    let children = block
+        .children
+        .iter()
+        .flat_map(|child| layout_block(child, body_width as u16));
+    for line in block.lines.iter().cloned().chain(children) {
         output.extend(
-            wrap_card_line(line, body_width)
+            wrap_card_line(&line, body_width)
                 .into_iter()
                 .map(|row| pad_row(row, width as usize, padding, style, line.alignment)),
         );

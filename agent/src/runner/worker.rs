@@ -275,6 +275,7 @@ impl Worker {
             self.send(WorkerEvent::Messages {
                 run: self.run,
                 messages: vec![Message {
+                    run: Some(self.run),
                     finish: Some(finish),
                     role: "assistant".into(),
                     content: text,
@@ -428,6 +429,7 @@ impl Worker {
         if let Some(error) = result.err().or_else(|| finish.error()) {
             if !text.is_empty() {
                 let mut message = Message::text("assistant", text);
+                message.run = Some(self.run);
                 message.finish = Some(finish);
                 self.send(WorkerEvent::Messages {
                     run: self.run,
@@ -460,6 +462,7 @@ impl Worker {
         self.send(WorkerEvent::Messages {
             run: self.run,
             messages: vec![Message {
+                run: Some(self.run),
                 finish: None,
                 role: "tool".into(),
                 content,

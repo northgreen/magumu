@@ -3,6 +3,22 @@ use super::*;
 use crate::components::document::NativeBlock;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 type Key = (crate::framework::BufferId, u16, usize);
+type Geometry = Vec<(WindowId, Rect, Option<(crate::framework::BufferId, usize)>)>;
+fn geometry(ui: &Ui, area: Rect) -> Geometry {
+    ui.desktop
+        .arrange(area)
+        .into_iter()
+        .map(|place| {
+            (
+                place.window,
+                place.area,
+                ui.desktop
+                    .window(place.window)
+                    .map(|window| (window.buffer, window.viewport.selection)),
+            )
+        })
+        .collect()
+}
 struct Job {
     key: Key,
     revision: u64,
@@ -25,23 +41,7 @@ impl Job {
 }
 /// 首次长历史排版、宽度改变和流式新增行均在计算池更新索引，输入可在等待期间继续处理
 pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::Result<()> {
-    let geometry = state
-        .borrow()
-        .desktop
-        .arrange(area)
-        .into_iter()
-        .map(|place| {
-            (
-                place.window,
-                place.area,
-                state
-                    .borrow()
-                    .desktop
-                    .window(place.window)
-                    .map(|window| (window.buffer, window.viewport.selection)),
-            )
-        })
-        .collect::<Vec<_>>();
+    let before = geometry(&state.borrow(), area);
     let jobs = {
         let ui = state.borrow();
         let mut seen = BTreeSet::new();
@@ -119,7 +119,11 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::
                 .map_err(|error| {
                     next_agent::Error::Protocol(format!("排版计算任务失败：{error}"))
                 })?;
-        let ui = state.borrow();
+        let mut ui = state.borrow_mut();
+        // 分割/切Tab/另一个宽度准备已改变几何时，连缓存也不能提交，否则会丢掉旧阅读锚点
+        if geometry(&ui, ui.last_area) != before {
+            return Ok(());
+        }
         let mut stale = false;
         for job in jobs {
             if ui
@@ -130,6 +134,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::
                 stale = true;
                 continue;
             }
+            restore_readers(&mut ui, &job);
             ui.wrap_cache.borrow_mut().insert(job.key, job.wrapped);
             ui.block_layouts
                 .borrow_mut()
@@ -139,26 +144,64 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::
             return Ok(());
         }
     }
-    let current = state
-        .borrow()
-        .desktop
-        .arrange(area)
-        .into_iter()
-        .map(|place| {
-            (
-                place.window,
-                place.area,
-                state
-                    .borrow()
-                    .desktop
-                    .window(place.window)
-                    .map(|window| (window.buffer, window.viewport.selection)),
-            )
-        })
-        .collect::<Vec<_>>();
-    if current != geometry {
+    let current = {
+        let ui = state.borrow();
+        geometry(&ui, ui.last_area)
+    };
+    if current != before {
         return Ok(());
     }
     finish_prepare(&mut state.borrow_mut(), area);
     Ok(())
+}
+/// 用提交时的最新滚动位置定位旧块，再映射到新布局；用户在计算期间继续滚动也不会被旧位置覆盖
+fn restore_readers(ui: &mut Ui, job: &Job) {
+    let windows = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .filter_map(|place| {
+            let window = ui.desktop.window(place.window)?;
+            (window.buffer == job.key.0
+                && window.viewport.selection == job.key.2
+                && !window.viewport.follow
+                && place
+                    .area
+                    .width
+                    .saturating_sub(if window.border { 2 } else { 0 })
+                    .max(1)
+                    == job.key.1)
+                .then_some((window.id, window.viewport.scroll))
+        })
+        .collect::<Vec<_>>();
+    for (id, scroll) in windows {
+        let Some((buffer, width, page, _)) = ui
+            .scroll_bounds
+            .get(&id)
+            .copied()
+            .filter(|(buffer, _, page, _)| *buffer == job.key.0 && *page == job.key.2)
+        else {
+            continue;
+        };
+        let restored = {
+            let wrappers = ui.wrap_cache.borrow();
+            let Some(old) = wrappers.get(&(buffer, width, page)) else {
+                continue;
+            };
+            let logical = old.logical_line(scroll as usize);
+            let row = (scroll as usize).saturating_sub(old.screen_line(logical));
+            let layouts = ui.block_layouts.borrow();
+            let target = if job.blocks.is_empty() {
+                logical
+            } else {
+                layouts
+                    .get(&(buffer, width))
+                    .and_then(|layout| layout.anchor(logical))
+                    .map_or(logical, |anchor| job.block_layout.resolve(&anchor))
+            };
+            job.wrapped.screen_line(target)
+                + row.min(job.wrapped.row_height(target).saturating_sub(1))
+        };
+        ui.desktop.viewport_mut(id).unwrap().scroll = restored.min(u16::MAX as usize) as u16;
+    }
 }

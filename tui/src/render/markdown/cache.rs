@@ -8,7 +8,7 @@ use std::{
 struct Entry {
     source: String,
     live: bool,
-    lines: Arc<Vec<Line<'static>>>,
+    blocks: Arc<Vec<NativeBlock>>,
 }
 static CACHE: OnceLock<Mutex<VecDeque<Entry>>> = OnceLock::new();
 fn cache() -> &'static Mutex<VecDeque<Entry>> {
@@ -22,9 +22,13 @@ fn known(source: &str, live: bool) -> bool {
         .any(|entry| entry.live == live && entry.source == source)
 }
 /// 等待中的新正文先安全显示原文；缓存未命中绝不在收键线程解析
-pub(crate) fn ready(source: &str, live: bool) -> Arc<Vec<Line<'static>>> {
+pub(crate) fn ready(source: &str, live: bool) -> Arc<Vec<NativeBlock>> {
     if source.len() > 8_388_608 {
-        return vec![Line::raw("显示内容超过8MiB；原文仍保存在会话记录中")].into();
+        return vec![NativeBlock {
+            lines: vec![Line::raw("显示内容超过8MiB；原文仍保存在会话记录中")].into(),
+            ..Default::default()
+        }]
+        .into();
     }
     if let Some(entry) = cache()
         .lock()
@@ -32,13 +36,17 @@ pub(crate) fn ready(source: &str, live: bool) -> Arc<Vec<Line<'static>>> {
         .iter()
         .find(|entry| entry.live == live && entry.source == source)
     {
-        return entry.lines.clone();
+        return entry.blocks.clone();
     }
-    source
-        .lines()
-        .map(|line| Line::raw(safe(line)))
-        .collect::<Vec<_>>()
-        .into()
+    vec![NativeBlock {
+        lines: source
+            .lines()
+            .map(|line| Line::raw(safe(line)))
+            .collect::<Vec<_>>()
+            .into(),
+        ..Default::default()
+    }]
+    .into()
 }
 /// sources只包含当前可见会话的变更后缀；缓存最多256份且原文合计不超过8MiB
 pub(crate) async fn prepare(sources: Vec<(String, bool)>) -> next_agent::Result<()> {
@@ -57,11 +65,7 @@ pub(crate) async fn prepare(sources: Vec<(String, bool)>) -> next_agent::Result<
             if known(&source, live) {
                 continue;
             }
-            let lines = if live {
-                render_mode(&source, true)
-            } else {
-                render(&source)
-            };
+            let blocks = render_mode(&source, live);
             let mut entries = cache().lock().expect("markdown cache");
             while entries.len() >= 256
                 || entries
@@ -78,7 +82,7 @@ pub(crate) async fn prepare(sources: Vec<(String, bool)>) -> next_agent::Result<
             entries.push_back(Entry {
                 source,
                 live,
-                lines: lines.into(),
+                blocks: blocks.into(),
             });
         }
     })

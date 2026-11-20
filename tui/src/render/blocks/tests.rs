@@ -13,6 +13,7 @@ fn card(input: &str) -> NativeBlock {
     NativeBlock {
         lines: vec![Line::raw(input.to_owned())].into(),
         card: Some((Style::default().bg(Color::Rgb(28, 44, 49)), 1)),
+        ..Default::default()
     }
 }
 #[test]
@@ -94,4 +95,69 @@ fn block_text_sanitizes_escape_sequences_without_losing_styles() {
         native.blocks[0].lines[0].spans[0].style.fg,
         Some(Color::Red)
     );
+}
+
+#[test]
+fn tables_wrap_columns_and_fall_back_to_fields_without_losing_cells() {
+    let table = crate::components::document::NativeTable {
+        headings: vec![Line::raw("名称"), Line::raw("value")],
+        rows: vec![vec![
+            Line::raw("中文👩‍💻"),
+            Line::raw("alpha beta gamma").alignment(Alignment::Right),
+        ]],
+    };
+    let block = NativeBlock {
+        table: Some(Arc::new(table)),
+        ..Default::default()
+    };
+    for width in [2, 8, 14, 24, 80] {
+        let lines = layout_block(&block, width);
+        assert!(
+            lines.iter().all(|line| line.width() <= width as usize),
+            "width={width}: {lines:?}"
+        );
+        let text = lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("");
+        let text = text
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '│' && *c != '─' && *c != '┼' && *c != ':')
+            .collect::<String>();
+        for value in ["名称", "value", "中文👩‍💻", "alphabetagamma"] {
+            assert!(text.contains(value), "{width}: {text}");
+        }
+        if width < 9 {
+            assert!(lines.iter().any(|line| line.to_string().contains(':')));
+        }
+    }
+}
+#[test]
+fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
+    let mut document:Document=serde_json::from_value(serde_json::json!({"blocks":[{"kind":"card","lines":[{"spans":[{"text":"header"}]}],"blocks":[{"kind":"table","headings":[{"spans":[{"text":"field"}]}],"rows":[[{"spans":[{"text":"VALUE"}]}]]}],"style":{"background":"blue"}}]})).unwrap();
+    let native = document.clone().native().unwrap();
+    let lines = layout_block(&native.blocks[0], 20);
+    let mut cells = Buffer::empty(Rect::new(0, 0, 20, lines.len() as u16));
+    Paragraph::new(lines).render(cells.area, &mut cells);
+    assert!(cells.content.iter().all(|cell| cell.bg == Color::Blue));
+    if let DocumentBlock::Card { blocks, .. } = &mut document.blocks[0]
+        && let DocumentBlock::Table { rows, .. } = &mut blocks[0]
+    {
+        rows[0].clear();
+    }
+    assert!(document.native().is_err(), "嵌套表格也必须经过严格形状校验");
+    let mut block = serde_json::json!({"kind":"text","lines":[]});
+    for _ in 0..8 {
+        block = serde_json::json!({"kind":"card","blocks":[block]});
+    }
+    let deep: Document = serde_json::from_value(serde_json::json!({"blocks":[block]})).unwrap();
+    assert!(deep.native().is_err());
+    for (columns, rows) in [(33, 1), (1, 4097)] {
+        let heading = serde_json::json!({"spans":[{"text":"cell"}]});
+        let table = serde_json::json!({"kind":"table","headings":vec![heading.clone();columns],"rows":vec![vec![heading;columns];rows]});
+        let document: Document =
+            serde_json::from_value(serde_json::json!({"blocks":[table]})).unwrap();
+        assert!(document.native().is_err(), "columns={columns}, rows={rows}");
+    }
 }

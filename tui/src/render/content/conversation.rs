@@ -1,6 +1,7 @@
-//! 对话语义投影只产生块，背景与内边距由每个窗口按自己的宽度排版
+//! 历史缓存保存稳定正文和工具占位块；调用状态在投影时替换，更新进度不重排旧消息
 use super::*;
-use crate::components::document::NativeBlock;
+use crate::components::document::{NativeBlock, ToolRef};
+use next_agent::{Message, ToolExecution};
 const USER_BG: Color = Color::Rgb(28, 44, 49);
 const TOOL_BG: Color = Color::Rgb(27, 34, 36);
 
@@ -8,7 +9,15 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     let Some(agent) = ui.snapshot.agents.get(&agent) else {
         return vec![text(styled_text("Create an agent with /agent NAME ROLE"))];
     };
-    let mut blocks = history(ui, agent.session);
+    let index = ToolIndex::new(ui, agent.id);
+    let mut blocks = history(ui, agent.session, &index);
+    // 调用占位保留在首次出现的位置，结果、进度和展示器都填入同一张卡片
+    for block in &mut blocks {
+        if let Some(reference) = block.tool.clone() {
+            let source = index.find(Some(reference.run), &reference.call, None);
+            *block = tool_card(ui, reference, block.lines.clone(), source);
+        }
+    }
     let latest = ui
         .snapshot
         .runs
@@ -26,7 +35,11 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             _ => "正在收尾",
         };
         blocks.push(text(vec![Line::styled(label, Style::default().fg(ACCENT))]));
-        blocks.push(text(crate::render::markdown::ready(&run.text, true)));
+        blocks.extend(
+            crate::render::markdown::ready(&run.text, true)
+                .iter()
+                .cloned(),
+        );
     }
     for mail in ui.snapshot.mail.iter().filter(|mail| mail.to == agent.id) {
         blocks.push(text(styled_text(&format!(
@@ -34,79 +47,53 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             mail.id, mail.from, mail.text
         ))));
     }
+    // 只有未进入消息历史的在途调用才临时附在尾部，避免状态列表与历史重复
+    let seen = blocks
+        .iter()
+        .filter_map(|block| block.tool.clone())
+        .collect::<std::collections::BTreeSet<_>>();
     for execution in ui
         .snapshot
         .tools
         .iter()
-        .rev()
-        .filter(|tool| tool.agent == agent.id)
-        .take(8)
+        .filter(|execution| execution.agent == agent.id)
     {
-        let end = execution.finished_ms.unwrap_or_else(|| {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-                .min(u64::MAX as u128) as u64
-        });
-        let mut lines = vec![Line::styled(
-            format!(
-                "TOOL {} · {} · {} · {}ms",
-                execution.name,
-                execution.id,
-                execution.state,
-                end.saturating_sub(execution.started_ms)
-            ),
-            Style::default().fg(if execution.error.is_some() {
-                Color::LightRed
-            } else {
-                MUTED
-            }),
-        )];
-        if let Some(error) = &execution.error {
-            lines.extend(styled_text(&error.to_string()));
-        }
-        if let Some(view) = ui
-            .tool_views
-            .get(&(execution.run, execution.id.clone()))
-            .filter(|view| view.source == *execution)
-        {
-            if let Some(error) = &view.error {
-                lines.push(Line::styled(
-                    format!("展示回退：{error}"),
-                    Style::default().fg(MUTED),
-                ));
-            }
-        } else if !execution.progress.is_empty() {
-            lines.extend(
-                execution
-                    .progress
-                    .lines()
-                    .rev()
-                    .take(4)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .map(|line| Line::raw(safe(line))),
-            );
-        }
-        // 已完成结果在历史中有独立卡片，这里只保留运行中/尚未归档的状态
-        if execution.finished_ms.is_none() {
-            blocks.push(card(lines, TOOL_BG));
-            if let Some(view) = ui
-                .tool_views
-                .get(&(execution.run, execution.id.clone()))
-                .filter(|view| view.source == *execution)
-                && let Some(presented) = &view.blocks
-            {
-                blocks.extend(presentation(presented));
-            }
+        let reference = ToolRef {
+            run: execution.run,
+            call: execution.id.clone(),
+        };
+        if execution.finished_ms.is_none() && !seen.contains(&reference) {
+            blocks.push(tool_card(
+                ui,
+                reference,
+                vec![
+                    Line::raw(format!("TOOL {}", execution.name)),
+                    Line::raw(arguments(&execution.arguments)),
+                ]
+                .into(),
+                Some(execution),
+            ));
         }
     }
     if let Some(run) = latest {
         if let Some(error) = &run.error {
-            if !run.text.is_empty() {
-                blocks.push(text(styled_text(&format!("未完成的回复\n{}", run.text))));
+            let archived = ui
+                .snapshot
+                .sessions
+                .get(&agent.session)
+                .is_some_and(|session| {
+                    session.messages.iter().rev().any(|message| {
+                        message.role == "assistant"
+                            && message.run == Some(run.id)
+                            && message.content == run.text
+                    })
+                });
+            if !run.text.is_empty() && !archived {
+                blocks.extend(
+                    crate::render::markdown::ready(&run.text, false)
+                        .iter()
+                        .cloned(),
+                );
             }
             blocks.push(text(vec![Line::styled(
                 format!(
@@ -127,8 +114,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     }
     blocks
 }
-
-fn history(ui: &Ui, session_id: Id) -> Vec<NativeBlock> {
+fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
     let Some(session) = ui.snapshot.sessions.get(&session_id) else {
         return vec![];
     };
@@ -146,10 +132,26 @@ fn history(ui: &Ui, session_id: Id) -> Vec<NativeBlock> {
     history
         .blocks
         .truncate(history.ends.last().copied().unwrap_or(0));
+    let paired = if common < session.messages.len() {
+        session
+            .messages
+            .iter()
+            .filter(|message| message.role == "assistant")
+            .flat_map(|message| {
+                message
+                    .calls
+                    .iter()
+                    .filter_map(|call| index.find(message.run, &call.id, Some(&call.name)))
+            })
+            .map(|source| (source.run, source.id.as_str()))
+            .collect::<std::collections::BTreeSet<_>>()
+    } else {
+        Default::default()
+    };
     for message in &session.messages[common..] {
         history
             .blocks
-            .extend(message_blocks(ui, session_id, message));
+            .extend(message_blocks(message, index, &paired));
         history.ends.push(history.blocks.len());
         history.messages.push(message.clone());
     }
@@ -166,115 +168,277 @@ fn history(ui: &Ui, session_id: Id) -> Vec<NativeBlock> {
     }
     blocks
 }
-
-fn message_blocks(ui: &Ui, session: Id, message: &next_agent::Message) -> Vec<NativeBlock> {
-    let mut lines = vec![Line::styled(
-        message.role.to_uppercase(),
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-    )];
+fn message_blocks(
+    message: &Message,
+    index: &ToolIndex<'_>,
+    paired: &std::collections::BTreeSet<(Id, &str)>,
+) -> Vec<NativeBlock> {
+    if message.role == "tool"
+        && message
+            .call_id
+            .as_deref()
+            .and_then(|id| index.find(message.run, id, None))
+            .is_some_and(|source| paired.contains(&(source.run, source.id.as_str())))
+    {
+        return vec![];
+    }
     let mut blocks = Vec::new();
-    let mut presented = None;
-    if message.role == "tool" {
-        if let Some(view) = tool_view(ui, session, message) {
-            let source = &view.source;
-            lines[0] = Line::styled(
-                format!("TOOL {} · {} · {}", source.name, source.id, source.state),
-                Style::default()
-                    .fg(if source.error.is_some() {
-                        Color::LightRed
-                    } else {
-                        ACCENT
-                    })
-                    .add_modifier(Modifier::BOLD),
-            );
-            if let Some(output) = &view.blocks {
-                presented = Some(output.as_slice());
-            } else {
-                lines.extend(styled_text(&tool_preview(&message.content)));
-            }
-            if let Some(error) = &view.error {
-                lines.push(Line::styled(
-                    format!("展示回退：{error}"),
-                    Style::default().fg(MUTED),
-                ));
-            }
-            if let Some(error) = &source.error {
-                lines.extend(styled_text(&error.to_string()));
-            }
-        } else {
-            lines.extend(styled_text(&tool_preview(&message.content)));
-        }
-    } else if message.role == "user" {
+    if message.role == "user" {
+        let mut lines = vec![Line::styled(
+            "USER",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )];
         lines.extend(message.content.lines().map(|line| Line::raw(safe(line))));
+        blocks.push(card(lines, USER_BG));
+    } else if message.role == "tool" {
+        let mut lines = vec![Line::styled(
+            format!(
+                "TOOL · {} · 历史记录",
+                message.call_id.as_deref().unwrap_or("未知调用")
+            ),
+            Style::default().fg(MUTED),
+        )];
+        lines.extend(styled_text(&tool_preview(&message.content)));
+        blocks.push(card(lines, TOOL_BG));
     } else {
-        lines.extend(
-            crate::render::markdown::ready(&message.content, false)
-                .iter()
-                .cloned(),
-        );
+        if !message.content.is_empty() {
+            blocks.push(text(vec![Line::styled(
+                message.role.to_uppercase(),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            )]));
+            blocks.extend(
+                crate::render::markdown::ready(&message.content, false)
+                    .iter()
+                    .cloned(),
+            );
+        }
+        for call in &message.calls {
+            let source = index.find(message.run, &call.id, Some(&call.name));
+            let mut block = card(
+                vec![
+                    Line::raw(format!(
+                        "TOOL {} · {}",
+                        safe(&call.name),
+                        if message.run.is_none() && source.is_none() {
+                            "历史调用（无法唯一关联）"
+                        } else {
+                            "等待执行"
+                        }
+                    )),
+                    Line::styled(arguments(&call.arguments), Style::default().fg(MUTED)),
+                ],
+                TOOL_BG,
+            );
+            block.tool = message
+                .run
+                .or_else(|| source.map(|source| source.run))
+                .map(|run| ToolRef {
+                    run,
+                    call: call.id.clone(),
+                });
+            blocks.push(block);
+        }
     }
     if let Some(finish) = &message.finish
         && let Some(error) = finish.error()
     {
-        lines.extend(styled_text(&error.to_string()));
-    }
-    blocks.push(match message.role.as_str() {
-        "user" => card(lines, USER_BG),
-        "tool" => card(lines, TOOL_BG),
-        _ => text(lines),
-    });
-    if let Some(presented) = presented {
-        blocks.extend(presentation(presented));
-    }
-    for call in &message.calls {
-        blocks.push(card(
-            vec![Line::styled(
-                safe(&format!("→ {} {}", call.name, call.arguments)),
-                Style::default().fg(MUTED),
-            )],
-            TOOL_BG,
-        ));
+        blocks.push(text(styled_text(&error.to_string())));
     }
     blocks.push(text(vec![Line::raw("")]));
     blocks
 }
-fn tool_view<'a>(
-    ui: &'a Ui,
-    session: Id,
-    message: &next_agent::Message,
-) -> Option<&'a crate::components::tool_presenters::View> {
-    let id = message.call_id.as_ref()?;
-    let mut candidates = ui.tool_views.values().filter(|view| {
-        view.source.id == *id
-            && ui
-                .snapshot
-                .agents
-                .get(&view.source.agent)
-                .is_some_and(|agent| agent.session == session)
-    });
-    let view = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
-    Some(view)
+/// 一次建立索引，避免每张历史卡片再扫描所有调用。旧记录只能使用唯一call_id
+struct ToolIndex<'a> {
+    exact: std::collections::BTreeMap<(Id, &'a str), &'a ToolExecution>,
+    legacy: std::collections::BTreeMap<&'a str, Option<&'a ToolExecution>>,
 }
-fn presentation(blocks: &[NativeBlock]) -> impl Iterator<Item = NativeBlock> + '_ {
-    blocks.iter().cloned().map(|mut block| {
-        if block.card.is_none() {
-            block.card = Some((Style::default().fg(INK).bg(TOOL_BG), 1));
+impl<'a> ToolIndex<'a> {
+    fn new(ui: &'a Ui, agent: Id) -> Self {
+        let mut exact = std::collections::BTreeMap::new();
+        let mut legacy = std::collections::BTreeMap::new();
+        for source in ui
+            .snapshot
+            .tools
+            .iter()
+            .filter(|source| source.agent == agent)
+        {
+            exact.insert((source.run, source.id.as_str()), source);
+            legacy
+                .entry(source.id.as_str())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(source));
         }
-        block
-    })
+        Self { exact, legacy }
+    }
+    fn find(&self, run: Option<Id>, id: &str, name: Option<&str>) -> Option<&'a ToolExecution> {
+        let source = if let Some(run) = run {
+            self.exact.get(&(run, id)).copied()
+        } else {
+            self.legacy.get(id).copied().flatten()
+        }?;
+        name.is_none_or(|name| name == source.name)
+            .then_some(source)
+    }
+}
+fn tool_card(
+    ui: &Ui,
+    reference: ToolRef,
+    fallback: std::sync::Arc<Vec<Line<'static>>>,
+    source: Option<&ToolExecution>,
+) -> NativeBlock {
+    if let Some(block) = ui.tool_cards.borrow().get(&reference) {
+        return block.clone();
+    }
+    let Some(source) = source else {
+        let mut block = NativeBlock {
+            lines: fallback,
+            card: Some((Style::default().fg(INK).bg(TOOL_BG), 1)),
+            tool: Some(reference.clone()),
+            ..Default::default()
+        };
+        if let Some(run) = ui.snapshot.runs.get(&reference.run)
+            && matches!(
+                run.state,
+                RunState::Completed
+                    | RunState::Cancelled
+                    | RunState::Failed
+                    | RunState::Interrupted
+            )
+        {
+            let mut lines = block.lines.as_ref().clone();
+            if let Some(first) = lines.first_mut() {
+                *first = Line::styled(
+                    format!("{} · 未执行 · {:?}", first, run.state),
+                    Style::default().fg(MUTED),
+                );
+            }
+            block.lines = lines.into();
+        }
+        return block;
+    };
+    let end = source.finished_ms.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .min(u64::MAX as u128) as u64
+    });
+    let mut lines = vec![
+        Line::styled(
+            format!(
+                "TOOL {} · {} · {} · {}ms",
+                safe(&source.name),
+                safe(&source.id),
+                safe(&source.state),
+                end.saturating_sub(source.started_ms)
+            ),
+            Style::default()
+                .fg(if source.error.is_some() {
+                    Color::LightRed
+                } else {
+                    ACCENT
+                })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Line::styled(arguments(&source.arguments), Style::default().fg(MUTED)),
+    ];
+    let view = ui
+        .tool_views
+        .get(&(source.run, source.id.clone()))
+        .filter(|view| view.source == *source);
+    if let Some(error) = &source.error {
+        lines.extend(styled_text(&error.to_string()));
+    }
+    if let Some(error) = view.and_then(|view| view.error.as_ref()) {
+        lines.push(Line::styled(
+            format!("展示回退：{error}"),
+            Style::default().fg(MUTED),
+        ));
+    }
+    if !source.progress.is_empty() {
+        lines.push(Line::styled("进度", Style::default().fg(MUTED)));
+        lines.extend(
+            source
+                .progress
+                .lines()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .map(|line| Line::raw(safe(line))),
+        );
+    }
+    let mut block = card(lines, TOOL_BG);
+    block.tool = Some(reference.clone());
+    if let Some(output) = view.and_then(|view| view.blocks.as_ref()) {
+        let mut lines = block.lines.as_ref().clone();
+        lines.push(Line::styled(
+            if source.finished_ms.is_some() {
+                "结果"
+            } else {
+                "实时展示"
+            },
+            Style::default().fg(MUTED),
+        ));
+        block.lines = lines.into();
+        block.children = output.clone().into();
+    } else if source.output.is_some() {
+        let mut lines = block.lines.as_ref().clone();
+        lines.push(Line::styled(
+            "结果正在准备 · F5 查看原始记录",
+            Style::default().fg(MUTED),
+        ));
+        block.lines = lines.into();
+    }
+    if source.finished_ms.is_some() && view.is_some() {
+        ui.tool_cards.borrow_mut().insert(reference, block.clone());
+    }
+    block
+}
+/// 只采样参数而不先序列化整个补丁/源码，避免大字符串重新进入收键线程
+fn arguments(value: &serde_json::Value) -> String {
+    fn sample(value: &serde_json::Value, depth: usize) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => Value::String(if text.chars().take(181).count() > 180 {
+                format!("{}…", safe(&text.chars().take(180).collect::<String>()))
+            } else {
+                safe(text)
+            }),
+            Value::Array(items) if depth < 3 => Value::Array(
+                items
+                    .iter()
+                    .take(4)
+                    .map(|item| sample(item, depth + 1))
+                    .chain((items.len() > 4).then(|| Value::String("…".into())))
+                    .collect(),
+            ),
+            Value::Object(items) if depth < 3 => Value::Object(
+                items
+                    .iter()
+                    .take(8)
+                    .map(|(key, value)| (safe(key), sample(value, depth + 1)))
+                    .collect(),
+            ),
+            Value::Array(_) | Value::Object(_) => Value::String("…".into()),
+            _ => value.clone(),
+        }
+    }
+    format!("参数 {}", sample(value, 0))
 }
 fn text(lines: impl Into<std::sync::Arc<Vec<Line<'static>>>>) -> NativeBlock {
     NativeBlock {
         lines: lines.into(),
-        card: None,
+        ..Default::default()
     }
 }
 fn card(lines: Vec<Line<'static>>, background: Color) -> NativeBlock {
     NativeBlock {
         lines: lines.into(),
         card: Some((Style::default().fg(INK).bg(background), 1)),
+        ..Default::default()
     }
 }
+#[cfg(test)]
+mod tests;

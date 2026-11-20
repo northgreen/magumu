@@ -1,0 +1,83 @@
+use super::*;
+fn source(state: &str) -> ToolExecution {
+    ToolExecution {
+        tool_session: None,
+        tool_generation: 1,
+        approval: None,
+        id: "same".into(),
+        run: 7,
+        agent: 1,
+        name: "sample".into(),
+        arguments: serde_json::json!({"path":"file"}),
+        state: state.into(),
+        output: None,
+        error: None,
+        progress: "old\nnew\n".into(),
+        started_ms: 1,
+        finished_ms: None,
+    }
+}
+#[test]
+fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explicit() {
+    for state in [
+        "AwaitingApproval",
+        "Executing",
+        "Rejected",
+        "Cancelled",
+        "Failed",
+        "Completed",
+    ] {
+        let mut source = source(state);
+        let mut ui = Ui::new(next_agent::Snapshot::default());
+        if matches!(state, "Rejected" | "Cancelled" | "Failed") {
+            source.error = Some(next_agent::Error::ToolUnavailable("unavailable".into()));
+        }
+        if !matches!(state, "AwaitingApproval" | "Executing") {
+            source.finished_ms = Some(10);
+        }
+        ui.tool_views.insert(
+            (source.run, source.id.clone()),
+            crate::components::tool_presenters::View {
+                source: source.clone(),
+                owner: None,
+                blocks: Some(vec![text(vec![Line::raw("CUSTOM CLAIMS SUCCESS")])]),
+                error: None,
+                raw: Default::default(),
+            },
+        );
+        let block = tool_card(
+            &ui,
+            ToolRef {
+                run: 7,
+                call: "same".into(),
+            },
+            Default::default(),
+            Some(&source),
+        );
+        assert!(block.lines[0].to_string().contains(state));
+        assert_eq!(block.children.len(), 1);
+        assert!(block.lines.iter().any(|line| line.to_string() == "进度"));
+        if source.error.is_some() {
+            assert_eq!(block.lines[0].style.fg, Some(Color::LightRed));
+            assert!(
+                block
+                    .lines
+                    .iter()
+                    .any(|line| line.to_string().contains("unavailable"))
+            );
+        }
+    }
+}
+#[test]
+fn reused_call_ids_are_not_guessed_for_legacy_messages() {
+    let mut ui = Ui::new(next_agent::Snapshot::default());
+    let mut first = source("Completed");
+    first.agent = 1;
+    let mut second = first.clone();
+    second.run = 8;
+    ui.snapshot.tools = vec![first, second];
+    let index = ToolIndex::new(&ui, 1);
+    assert!(index.find(None, "same", None).is_none());
+    assert_eq!(index.find(Some(7), "same", Some("sample")).unwrap().run, 7);
+    assert!(index.find(Some(7), "same", Some("other")).is_none());
+}

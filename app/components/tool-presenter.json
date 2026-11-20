@@ -1,0 +1,7 @@
+{
+  "name": "example-tool-presenter",
+  "backend": "lua",
+  "path": "tool-presenter.lua",
+  "target": {"kind": "service", "interface": "example.tool_presenter/v1", "ui": true},
+  "requires": ["ui.tool_presenters/v1", "ui.tool_binding_66732e72656164_1/v1"]
+}

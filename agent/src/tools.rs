@@ -112,7 +112,8 @@ impl Tools {
             .get_or_insert_with(crate::Application::new)
             .clone()
     }
-    pub(crate) async fn ready(&self) -> Result<()> {
+    /// 发布已注册工具的受管服务与目录，不执行工具；UI伴随组件可在首次调用前取得只读绑定
+    pub async fn ready(&self) -> Result<()> {
         let retired = std::mem::take(&mut self.registry.borrow_mut().retired);
         let mut pending = vec![];
         for service in retired {

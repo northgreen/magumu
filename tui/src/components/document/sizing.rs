@@ -39,6 +39,11 @@ impl Counter {
             + alignment
     }
     fn block(&mut self, block: &NativeBlock) -> usize {
+        if let Some(table) = &block.table {
+            return r#"{"kind":"table","headings":[],"rows":[]}"#.len()
+                + array(&table.headings, |line| self.line(line))
+                + array(&table.rows, |row| 2 + array(row, |line| self.line(line)));
+        }
         let lines = array(&block.lines, |line| self.line(line));
         match block.card {
             None => r#"{"kind":"text","lines":[]}"#.len() + lines,
@@ -47,6 +52,11 @@ impl Counter {
                     + lines
                     + self.style(style)
                     + padding.to_string().len()
+                    + if block.children.is_empty() {
+                        0
+                    } else {
+                        ",\"blocks\":[]".len() + array(&block.children, |child| self.block(child))
+                    }
             }
         }
     }
