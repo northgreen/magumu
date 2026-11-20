@@ -40,6 +40,7 @@ impl BufferKind {
     }
 }
 pub struct AppBuffer {
+    pub(crate) scene: Option<crate::components::surface::Content>,
     pub(crate) blocks: Vec<crate::components::document::NativeBlock>,
     pub(crate) keymap_key: Option<String>,
     pub(crate) provider: Option<composition_core::BindingId>,
@@ -56,6 +57,9 @@ pub struct AppBuffer {
 impl AppBuffer {
     /// 文本读取不依赖窗口宽度，也不包含卡片内边距；完整业务原文仍保存在Journal
     pub fn text(&self) -> String {
+        if let Some(scene) = &self.scene {
+            return scene.tree.text();
+        }
         if let Some(pane) = &self.pane {
             return pane.editor.text.clone();
         }
@@ -80,6 +84,7 @@ impl AppBuffer {
     fn view(kind: BufferKind, agent: Option<Id>) -> Self {
         Self {
             blocks: vec![],
+            scene: None,
             keymap_key: None,
             provider: None,
             offline: false,

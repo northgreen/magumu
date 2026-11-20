@@ -11,6 +11,7 @@ pub mod keymap;
 mod keys;
 pub use keys::key_action;
 pub mod framework;
+pub mod scene;
 pub use bindings::Bindings;
 mod render;
 mod state;

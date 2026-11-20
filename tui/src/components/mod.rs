@@ -10,6 +10,7 @@ mod snapshot;
 pub use document::{
     Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
 };
+pub mod appearance;
 mod authority;
 mod bridge;
 mod builtin_commands;
@@ -19,6 +20,7 @@ mod control;
 pub mod editor;
 mod input;
 mod providers;
+pub mod surface;
 mod terminal;
 pub mod tool_presenters;
 mod window;

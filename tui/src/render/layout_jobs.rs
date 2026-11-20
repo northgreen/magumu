@@ -54,7 +54,8 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::
                 continue;
             };
             let content = &buffer.content;
-            if content.pane.is_some()
+            if content.scene.is_some()
+                || content.pane.is_some()
                 || matches!(
                     content.kind,
                     BufferKind::Header

@@ -56,6 +56,17 @@ fn buffer_contract() -> Contract {
         types: BTreeMap::new(),
         methods: BTreeMap::from([
             (
+                "surface".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Object(InterfaceId {
+                        namespace: "ui".into(),
+                        name: "surface".into(),
+                        major: 1,
+                    }),
+                },
+            ),
+            (
                 "keymap".into(),
                 Method {
                     arguments: vec![Shape::String],
@@ -199,6 +210,10 @@ pub struct DesktopSession {
     root: Scope,
 }
 impl DesktopSession {
+    /// 可信宿主装配入口，不在公开Desktop契约中导出主题控制能力
+    pub fn appearance(&self) -> Option<super::appearance::Appearance> {
+        self.state.borrow().appearance.clone()
+    }
     /// 仅供可信原生宿主装配后代，不在跨语言Desktop契约中导出
     pub fn owner_context(&self) -> composition_compat::GuestContext {
         self.root.context()
@@ -216,6 +231,10 @@ impl DesktopSession {
             .await
             .map_err(bridge)?;
         let state = Rc::new(RefCell::new(Ui::empty(snapshot)));
+        let appearance = super::appearance::install(&application, &root.context(), changes.clone())
+            .await
+            .map_err(bridge)?;
+        state.borrow_mut().appearance = Some(appearance);
         let registry = Rc::new(RefCell::new(BTreeMap::<String, Binding>::new()));
         let desktop_state = state.clone();
         let desktop_registry = registry.clone();
@@ -243,7 +262,21 @@ impl DesktopSession {
                     let _lease=if caller.is_cleanup()&&caller.identity()==identity{None}else{Some(owner.pin_live().await?)};
                     if registry.borrow().get(&key).is_none_or(|binding|binding.owner.identity()!=identity){return Err(composition_compat::Error::Core(composition_core::Error::StaleActivation));}
                     if method=="window"{if caller.is_cleanup(){return Err(foreign("清理期间不能创建窗口"));}let Wire::Bool(floating)=args.remove(0)else{unreachable!()};let window={let mut state=state.borrow_mut();let tab=state.desktop.active_tab().ok_or_else(||foreign("没有活动Tab"))?;if floating{state.desktop.open_float(tab,buffer,FloatPlacement::default(),true)}else{state.desktop.add_tiled(tab,buffer,true)}.map_err(foreign)?};let temporary=registry.borrow().get(&key).unwrap().temporary.clone();if floating{temporary.borrow_mut().push(window);}let valid_registry=registry.clone();let valid_key=key.clone();let authority=super::authority::Authority{state:state.clone(),code,owner,changes:changes.clone(),valid:Rc::new(move||valid_registry.borrow().get(&valid_key).is_some_and(|binding|binding.owner.identity()==identity))};touch(&changes);return Ok(Effect::read(Wire::Object(super::window::export(&executor,authority,window,buffer,temporary)?)));}
-                     let mut state=state.borrow_mut();match method.as_str(){
+                    if method == "surface" {
+                        if caller.is_cleanup() {
+                            return Err(foreign("清理期间不能创建Surface"));
+                        }
+                        let valid_registry = registry.clone();
+                        let valid_key = key.clone();
+                        let authority = super::authority::Authority {
+                            state: state.clone(), code, owner, changes: changes.clone(),
+                            valid: Rc::new(move || valid_registry.borrow().get(&valid_key)
+                                .is_some_and(|binding| binding.owner.identity() == identity)),
+                        };
+                        let surface = super::surface::export(&executor, authority, buffer)?;
+                        return Ok(Effect::read(Wire::Object(surface)));
+                    }
+                      let mut state=state.borrow_mut();match method.as_str(){
                          "keymap"=>{let Wire::String(input)=args.remove(0)else{unreachable!()};super::keymap::bind_buffer(&mut state,&key,&input,identity).map_err(foreign)?;touch(&changes);Ok(Effect::read(Wire::Null))},
                         "text"=>{let target=state.desktop.buffer(buffer).ok_or_else(||foreign("Buffer已删除"))?;let text=target.content.text();Ok(Effect::read(Wire::String(text)))},
                         "edit"=>{let Wire::Unsigned(expected)=args.remove(0)else{unreachable!()};let Wire::String(text)=args.remove(0)else{unreachable!()};if text.len()>2_097_152{return Err(foreign("编辑内容超过2MiB"));}let target=state.desktop.buffer_mut(buffer).ok_or_else(||foreign("Buffer已删除"))?;
@@ -251,7 +284,7 @@ impl DesktopSession {
                             let revision=state.replace_editor_text(buffer,text).map_err(foreign)?;touch(&changes);Ok(Effect::read(Wire::Unsigned(revision)))},
                         "revision"=>Ok(Effect::read(Wire::Unsigned(state.desktop.buffer(buffer).ok_or_else(||foreign("Buffer已删除"))?.revision))),
                         "update"|"document"=>{let Wire::Unsigned(expected)=args.remove(0)else{unreachable!()};let Wire::String(text)=args.remove(0)else{unreachable!()};if text.len()>8_388_608{return Err(foreign("Buffer内容超过8MiB"));}let document=if method=="document"{serde_json::from_str::<super::document::Document>(&text).map_err(foreign)?}else{if text.len()>2_097_152||text.lines().take(65_537).count()>65_536{return Err(foreign("文本超过2MiB或65536行，请分页"));}super::document::Document::text(&text)};let document=document.native().map_err(foreign)?;let target=state.desktop.buffer_mut(buffer).ok_or_else(||foreign("Buffer已删除"))?;if target.revision!=expected{return Err(foreign(format!("Buffer revision冲突：expected {expected}, actual {}",target.revision)));}target.content.blocks = document.blocks;
-target.content.lines = document.lines;target.content.items=document.items;target.content.pages=document.pages;target.revision=target.revision.checked_add(1).ok_or_else(||foreign("Buffer revision耗尽"))?;let revision=target.revision;touch(&changes);Ok(Effect::read(Wire::Unsigned(revision)))},
+ target.content.scene=None;target.content.lines = document.lines;target.content.items=document.items;target.content.pages=document.pages;target.revision=target.revision.checked_add(1).ok_or_else(||foreign("Buffer revision耗尽"))?;let revision=target.revision;touch(&changes);Ok(Effect::read(Wire::Unsigned(revision)))},
                         "open"=>{if caller.is_cleanup(){return Err(foreign("退役清理期间不能创建窗口"));}let Wire::Bool(floating)=args.remove(0)else{unreachable!()};let tab=state.desktop.active_tab().ok_or_else(||foreign("没有活动Tab"))?;let window=if floating{state.desktop.open_float(tab,buffer,FloatPlacement::default(),true)}else{state.desktop.add_tiled(tab,buffer,true)}.map_err(foreign)?;if floating{registry.borrow_mut().get_mut(&key).unwrap().temporary.borrow_mut().push(window);}touch(&changes);Ok(Effect::read(Wire::Unsigned(window.0)))},
                         _=>Err(composition_compat::Error::UnknownMethod(method))
                     }

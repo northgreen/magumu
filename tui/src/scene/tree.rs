@@ -1,0 +1,336 @@
+use super::{invalid, valid_name};
+use next_agent::Result;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+pub type NodeId = u64;
+/// 尺寸以终端单元格计；Auto由内容测量，Flex参与父容器剩余空间分配
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Size {
+    #[default]
+    Auto,
+    Cells {
+        value: u16,
+    },
+    Flex {
+        weight: u16,
+    },
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    #[default]
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Geometry {
+    #[serde(default)]
+    pub width: Size,
+    #[serde(default)]
+    pub height: Size,
+    #[serde(default)]
+    pub min_width: u16,
+    #[serde(default)]
+    pub min_height: u16,
+    #[serde(default)]
+    pub max_width: Option<u16>,
+    #[serde(default)]
+    pub max_height: Option<u16>,
+    #[serde(default)]
+    pub align: Align,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    pub text: String,
+    #[serde(default)]
+    pub highlight: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Overflow {
+    #[default]
+    Wrap,
+    Clip,
+    Ellipsis,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Content {
+    Text {
+        runs: Vec<Run>,
+        #[serde(default)]
+        overflow: Overflow,
+    },
+    Row {
+        children: Vec<NodeId>,
+        #[serde(default)]
+        gap: u16,
+    },
+    Column {
+        children: Vec<NodeId>,
+        #[serde(default)]
+        gap: u16,
+    },
+    Box {
+        child: NodeId,
+        #[serde(default)]
+        padding: u16,
+        #[serde(default)]
+        border: bool,
+    },
+    /// 这里只描述可滚动区域；offset/follow属于每个Window，不能写进共享树
+    Scroll { child: NodeId },
+}
+impl Content {
+    pub fn children(&self) -> &[NodeId] {
+        match self {
+            Self::Text { .. } => &[],
+            Self::Row { children, .. } | Self::Column { children, .. } => children,
+            Self::Box { child, .. } | Self::Scroll { child } => std::slice::from_ref(child),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    pub id: NodeId,
+    #[serde(default)]
+    pub highlight: Option<String>,
+    #[serde(default)]
+    pub geometry: Geometry,
+    pub content: Content,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Edit {
+    Put { node: Node },
+    Remove { id: NodeId },
+    Root { id: NodeId },
+    Clear,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Batch {
+    pub revision: u64,
+    pub edits: Vec<Edit>,
+}
+/// 不可变节点共享内容；克隆树快照不复制文本。父索引是布局失效与命中回溯的共同依据
+#[derive(Clone, Debug, Default)]
+pub struct Tree {
+    pub(crate) identity: Arc<()>,
+    revision: u64,
+    root: Option<NodeId>,
+    nodes: BTreeMap<NodeId, Arc<Node>>,
+    parents: BTreeMap<NodeId, NodeId>,
+    high_water: NodeId,
+    versions: BTreeMap<NodeId, u64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub revision: u64,
+    pub dirty: BTreeSet<NodeId>,
+}
+impl Tree {
+    /// 读取语义原文，不包含布局补出的空格、边框或主题数据
+    pub fn text(&self) -> String {
+        let mut lines = Vec::new();
+        let mut pending = self.root.into_iter().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
+            let node = &self.nodes[&id];
+            if let Content::Text { runs, .. } = &node.content {
+                lines.push(runs.iter().map(|run| run.text.as_str()).collect::<String>());
+            }
+            pending.extend(node.content.children().iter().rev().copied());
+        }
+        lines.join("\n")
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn layout_version(&self, id: NodeId) -> Option<u64> {
+        self.versions.get(&id).copied()
+    }
+    pub fn root(&self) -> Option<NodeId> {
+        self.root
+    }
+    pub fn node(&self, id: NodeId) -> Option<&Arc<Node>> {
+        self.nodes.get(&id)
+    }
+    pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+        self.parents.get(&id).copied()
+    }
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+    /// 在候选快照上校验整批操作；失败既不改节点，也不推进revision
+    pub fn apply(&mut self, batch: Batch, groups: &BTreeSet<String>) -> Result<Commit> {
+        if batch.revision != self.revision {
+            return Err(invalid("显示树revision不匹配"));
+        }
+        if batch.edits.len() > 8192 {
+            return Err(invalid("显示树更新超过8192项"));
+        }
+        let mut next = self.clone();
+        let mut dirty = BTreeSet::new();
+        for edit in batch.edits {
+            match edit {
+                Edit::Put { node } => {
+                    if !self.nodes.contains_key(&node.id) && node.id <= self.high_water {
+                        return Err(invalid("显示节点ID已退役或未单调递增"));
+                    }
+                    next.high_water = next.high_water.max(node.id);
+                    if self
+                        .nodes
+                        .get(&node.id)
+                        .is_none_or(|old| old.as_ref() != &node)
+                    {
+                        dirty.insert(node.id);
+                    }
+                    next.nodes.insert(node.id, Arc::new(node));
+                }
+                Edit::Remove { id } => {
+                    if next.nodes.remove(&id).is_none() {
+                        return Err(invalid("删除的显示节点不存在"));
+                    }
+                    dirty.insert(id);
+                }
+                Edit::Root { id } => {
+                    if next.root != Some(id) {
+                        dirty.insert(id);
+                        if let Some(old) = next.root {
+                            dirty.insert(old);
+                        }
+                    }
+                    next.root = Some(id);
+                }
+                Edit::Clear => {
+                    dirty.extend(next.nodes.keys().copied());
+                    next.nodes.clear();
+                    next.root = None;
+                }
+            }
+        }
+        next.parents = next.validate(groups)?;
+        for id in dirty.clone() {
+            mark_ancestors(id, &self.parents, &mut dirty);
+            mark_ancestors(id, &next.parents, &mut dirty);
+        }
+        next.revision = next
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("显示树revision耗尽"))?;
+        next.versions.retain(|id, _| next.nodes.contains_key(id));
+        for id in &dirty {
+            if next.nodes.contains_key(id) {
+                next.versions.insert(*id, next.revision);
+            }
+        }
+        let result = Commit {
+            revision: next.revision,
+            dirty,
+        };
+        *self = next;
+        Ok(result)
+    }
+    fn validate(&self, groups: &BTreeSet<String>) -> Result<BTreeMap<NodeId, NodeId>> {
+        if self.nodes.len() > 4096 {
+            return Err(invalid("显示树最多4096节点"));
+        }
+        let Some(root) = self.root else {
+            if self.nodes.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+            return Err(invalid("显示树缺少根节点"));
+        };
+        let mut pending = vec![(root, 0)];
+        let mut visited = BTreeSet::new();
+        let mut parents = BTreeMap::new();
+        let mut bytes = 0usize;
+        while let Some((id, depth)) = pending.pop() {
+            if depth >= 64 || !visited.insert(id) {
+                return Err(invalid("显示树存在循环、共享子节点或深度超过64层"));
+            }
+            let node = self
+                .nodes
+                .get(&id)
+                .ok_or_else(|| invalid("显示树引用不存在节点"))?;
+            if id == 0 || node.id != id {
+                return Err(invalid("显示节点ID无效"));
+            }
+            check_group(node.highlight.as_deref(), groups)?;
+            if node.content.children().len() > 4096 {
+                return Err(invalid("单节点子节点数量超过4096"));
+            }
+            let g = &node.geometry;
+            if g.max_width.is_some_and(|max| max < g.min_width)
+                || g.max_height.is_some_and(|max| max < g.min_height)
+                || matches!(g.width, Size::Flex { weight: 0 })
+                || matches!(g.height, Size::Flex { weight: 0 })
+            {
+                return Err(invalid("显示节点尺寸约束无效"));
+            }
+            match &node.content {
+                Content::Text { runs, .. } => {
+                    if runs.len() > 65536 {
+                        return Err(invalid("文本片段数量超过65536"));
+                    }
+                    for run in runs {
+                        check_group(run.highlight.as_deref(), groups)?;
+                        bytes = bytes.saturating_add(run.text.len());
+                        if run
+                            .text
+                            .chars()
+                            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                        {
+                            return Err(invalid("显示文本包含终端控制字符"));
+                        }
+                    }
+                }
+                Content::Box { padding, .. } if *padding > 64 => {
+                    return Err(invalid("显示节点内边距超过64单元格"));
+                }
+                _ => {}
+            }
+            if bytes > 8 * 1024 * 1024 {
+                return Err(invalid("显示树文本超过8MiB"));
+            }
+            for child in node.content.children() {
+                parents.insert(*child, id);
+                pending.push((*child, depth + 1));
+            }
+        }
+        if visited.len() != self.nodes.len() {
+            return Err(invalid("显示树存在未连接节点"));
+        }
+        Ok(parents)
+    }
+}
+fn check_group(group: Option<&str>, groups: &BTreeSet<String>) -> Result<()> {
+    if let Some(group) = group
+        && (!valid_name(group) || !groups.contains(group))
+    {
+        return Err(invalid(format!("未声明高亮组：{group}")));
+    }
+    Ok(())
+}
+fn mark_ancestors(
+    mut id: NodeId,
+    parents: &BTreeMap<NodeId, NodeId>,
+    dirty: &mut BTreeSet<NodeId>,
+) {
+    while let Some(parent) = parents.get(&id) {
+        dirty.insert(*parent);
+        id = *parent;
+    }
+}

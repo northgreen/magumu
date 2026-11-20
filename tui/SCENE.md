@@ -1,0 +1,101 @@
+# 保留式显示树
+
+显示树是Buffer中的另一种内容表示，不是富文本标记或Document简写。节点有稳定身份，布局、主题和各Window的视口彼此独立
+
+现有Document/Markdown内容仍有自己的适配与缓存路径；Surface节点已经接入实际Buffer和后台绘制。两种内容不能同时占有同一个Buffer：提交Document或纯文本会切换回文档模式
+
+## 组件与配色边界
+
+- 内容组件向 `ui.highlights/v1` 声明组名和用途，不允许携带颜色或默认链接
+- 节点只保存 `highlight` 引用，不允许内联Style或颜色
+- `ui.theme/v1` 只读；独立的 `ui.theme_control/v1` 才能替换主题
+- 普通组件清单不能要求theme_control，也不能替换高亮目录或主题基础权威
+- 原生可信宿主可明确装配配色提供者；内容组件不会因此获得控制能力
+
+## Surface API
+
+通过 `ui.desktop/v1.attach(key,title)` 取得自己的Buffer，再调用 `buffer.surface()` 返回 `ui.surface/v1` 对象
+
+```text
+surface.revision() → u64
+surface.commit(批次JSON) → 新树revision
+```
+
+树revision与Buffer revision分别管理。一次树提交会推进Buffer revision；配色变化不会修改其中任何一个
+
+```json
+{
+  "revision": 0,
+  "edits": [
+    {
+      "op": "put",
+      "node": {
+        "id": 1,
+        "highlight": "example.title",
+        "content": {"kind": "text", "runs": [{"text": "标题"}]}
+      }
+    },
+    {"op": "root", "id": 1}
+  ]
+}
+```
+
+提交前，内容组件调用高亮目录：
+
+```text
+ui.highlights/v1.declare('[{"name":"example.title","purpose":"标题"}]')
+```
+
+`declare`的回执属于调用组件，退役时撤销其声明；不删除独立主题的赋值。`snapshot()`提供声明及未赋值组列表。共享语义组可以由多个组件分别声明，各自生命周期独立
+
+## 节点与事务
+
+- `text`：`runs`为`{text, highlight?}`数组，`overflow`为`wrap`、`clip`或`ellipsis`
+- `row` / `column`：`children`为节点ID数组，`gap`为终端单元格数
+- `box`：`child`、`padding`、`border`；背景来自高亮组
+- `scroll`：`child`；节点中没有offset或follow状态
+
+节点 `geometry`可设置`width`、`height`、`min_width`、`max_width`、`min_height`、`max_height`和交叉轴`align`。尺寸为`{"kind":"auto"}`、`{"kind":"cells","value":20}`或`{"kind":"flex","weight":1}`；对齐为`start`、`center`、`end`、`stretch`
+
+更新操作为`put`、`remove`、`root`、`clear`。校验整个候选树后一次性提交，失败不更新节点或revision。允许同批移动子节点；最终必须是一棵完整的树，禁止循环、共享子节点、悬空引用和未连接节点。删除父子结构时需同批移除所有相关引用，或使用clear
+
+节点ID为非零递增整数。仍存在的节点可原ID更新，已删除或clear过的ID不能复用，避免迟到事件指向新对象。不同Surface的相同ID与revision不代表同一显示树，缓存还核对独立场景身份
+
+## 主题数据
+
+主题由独立机制提交，组件声明不包含下列数据：
+
+```json
+{
+  "palette": {"accent": "#76d7b4"},
+  "groups": {
+    "example.title": {
+      "kind": "style",
+      "foreground": "accent",
+      "add": ["bold"]
+    },
+    "example.error": {"kind": "link", "group": "diagnostic.error"},
+    "diagnostic.error": {"kind": "style", "foreground": "red"}
+  }
+}
+```
+
+`style`支持foreground/background和add/remove，效果名为bold/dim/italic/underline/reverse/strike。颜色接受调色板名称或终端颜色/十六进制颜色；链接目标必须存在，循环与同时添加/移除同一效果被拒绝
+
+主题控制接口为`replace(expected_revision, JSON)`，先在计算池编译，提交前复核revision。任何错误都保留旧主题。只读`snapshot()`返回主题和当前revision
+
+未赋值的组保留基础/父级样式并出现在诊断列表中，不由内容组件偷偷补配色。主题切换只重新生成单元格，复用既有节点几何与文本流
+
+## 资源与限制
+
+树最多4096节点、64层、8MiB文本，每批最多8192项；更新JSON最多8MiB。单个Text最多65536片段，布局总共最多131072屏幕行；终端控制字符被拒绝，不作为ANSI执行
+
+Surface操作核对内容所有者代次和Buffer绑定；后台计算前后都复核，旧句柄不能转向同名新提供者。退役保留最后内容及用户窗口，拒绝新更新。纯绘制不调用组件、解析器或工作线程
+
+布局器支持各Window独立的多Scroll偏移；当前Window输入路由只控制首个Scroll，嵌套区域的命中路由尚待接入。现有内置文档与直接颜色样式的迁移仍在进行，不能把Surface入口已可用视作整个迁移完成
+
+## 验证
+
+- `cargo test -p next_tui scene::`：原子事务、图校验、ID/场景隔离、伸缩、Unicode、背景、剪裁、独立滚动和布局缓存
+- `cargo test -p next_tui --test appearance`：实际core调用的授权分离、主题失败原子性及声明清理
+- `cargo test -p next_tui --test scene_surface`：实际Buffer/Surface与终端单元格，颜色切换不改树revision，退役保留画面并拒绝迟到更新

@@ -459,6 +459,7 @@ pub(super) async fn prepare(
         }
     }
     crate::render::layout_jobs::prepare(state, area).await?;
+    crate::render::scene_jobs::prepare(state, area).await?;
     Ok(())
 }
 fn offline(state: &Rc<RefCell<Ui>>, changes: &watch::Sender<u64>, id: BufferId, error: &str) {

@@ -278,6 +278,9 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
                 "workspace",
                 "providers",
                 "tool_presenters",
+                "highlights",
+                "theme",
+                "theme_control",
             ]
             .iter()
             .any(|name| interface.starts_with(&format!("ui.{name}/v"))))
@@ -302,12 +305,14 @@ fn privileged(name: &str) -> bool {
             "agent.model_budget/v1",
             "ui.desktop_control/v1",
             "ui.command_control/v1",
+            "ui.theme_control/v1",
             "ui.terminal/v1",
             "ui.input/v1",
             "ui.agent_bridge/v1",
         ]
         .contains(&name)
 }
+
 fn validate_interface(name: &str) -> Result<()> {
     let valid = name.len() <= 256
         && name.rsplit_once("/v").is_some_and(|(path, version)| {
@@ -358,4 +363,17 @@ pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    #[test]
+    fn content_components_cannot_replace_appearance_authority_or_request_theme_control() {
+        for interface in ["ui.highlights/v1", "ui.theme/v1", "ui.theme_control/v1"] {
+            assert!(super::validate_service(interface, true).is_err());
+        }
+        assert!(super::privileged("ui.theme_control/v1"));
+        assert!(!super::privileged("ui.highlights/v1"));
+        assert!(!super::privileged("ui.theme/v1"));
+    }
 }

@@ -22,6 +22,10 @@ ToolExecution.tool_session隔离不同宿主运行；generation会在新进程�
 
 生产TUI与agent共享composition_host::Application；这些服务必须在LocalSet内调用，不创建第二个Runtime
 
+appearance.rs提供独立高亮声明与主题权威：ui.highlights/v1只接受name/purpose并登记调用者清理回执；ui.theme/v1只读，ui.theme_control/v1为受限原生宿主能力。theme_control不得经普通清单requires授予；这些基础接口不能被service目标覆盖。主题在计算池完整编译后按expected revision原子替换，不修改节点/Buffer版本
+
+surface.rs通过已有Buffer能力导出ui.surface/v1；后台候选树计算前后核对Authority、Buffer revision和原树revision。新内容所有者使用独立Tree身份，但提交成功前保留旧提供者最后画面。组件必须自己声明引用的高亮组，不能内联颜色。传统Document提交切换出scene，迟到Surface结果不能覆盖它。当前内置Document/Markdown迁移未完成，Surface入口测试不等于整个迁移完成
+
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作
 - terminal.rs：ui.terminal/v1持有Crossterm后端和恢复守卫；尺寸与draw经core调用。绘制只读已准备数据，panic恢复由宿主钩子兜底
 - input.rs：物理映射后转交Desktop，不保存另一份焦点/草稿

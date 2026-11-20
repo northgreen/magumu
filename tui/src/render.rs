@@ -4,6 +4,7 @@ mod completion;
 pub(crate) mod content;
 pub(crate) mod layout_jobs;
 pub(crate) mod markdown;
+pub(crate) mod scene_jobs;
 pub(crate) mod wrapped;
 use ratatui::{
     Frame,
@@ -61,7 +62,8 @@ fn prepare_paragraphs(ui: &mut Ui, area: Rect) {
             continue;
         };
         let content = &buffer.content;
-        if content.pane.is_some()
+        if content.scene.is_some()
+            || content.pane.is_some()
             || matches!(
                 content.kind,
                 BufferKind::Header
@@ -494,6 +496,11 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 area.y + margin + (row - scroll as usize) as u16,
             ));
         }
+        return;
+    }
+    if buffer.content.scene.is_some() {
+        frame.render_widget(block.clone(), area);
+        scene_jobs::draw(frame, ui, id, block.inner(area));
         return;
     }
     if (kind == BufferKind::Extension && !buffer.content.items.is_empty())

@@ -17,6 +17,10 @@ pub struct Pane {
     pub(crate) completion: crate::commands::Completion,
 }
 pub struct Ui {
+    pub(crate) scene_failures: BTreeMap<crate::framework::WindowId, crate::render::scene_jobs::Key>,
+    pub(crate) appearance: Option<crate::components::appearance::Appearance>,
+    pub(crate) scene_frames:
+        BTreeMap<crate::framework::WindowId, crate::render::scene_jobs::Cached>,
     pub(crate) pending_actions: std::collections::VecDeque<crate::components::desktop::InputReply>,
     pub(crate) action_generation: u64,
     pub(crate) unavailable_actions: BTreeMap<String, String>,
@@ -336,6 +340,9 @@ impl Ui {
     pub(crate) fn empty(snapshot: Snapshot) -> Self {
         Self {
             pending_actions: Default::default(),
+            appearance: None,
+            scene_frames: BTreeMap::new(),
+            scene_failures: BTreeMap::new(),
             action_generation: 0,
             unavailable_actions: BTreeMap::new(),
             keymap_directory: Default::default(),

@@ -1,0 +1,127 @@
+//! 文本流只计算字素、折行和高亮组引用，绝不把主题颜色烘焙进布局缓存
+use super::{Content, Node, Overflow, invalid};
+use next_agent::Result;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fragment {
+    pub text: String,
+    pub highlight: Option<String>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextRow {
+    pub fragments: Vec<Fragment>,
+    pub width: u16,
+}
+impl TextRow {
+    fn push(&mut self, text: &str, highlight: Option<&str>) {
+        if let Some(last) = self.fragments.last_mut()
+            && last.highlight.as_deref() == highlight
+        {
+            last.text.push_str(text);
+        } else {
+            self.fragments.push(Fragment {
+                text: text.into(),
+                highlight: highlight.map(str::to_owned),
+            });
+        }
+        self.width = self
+            .width
+            .saturating_add(text.width().min(u16::MAX as usize) as u16);
+    }
+    fn ellipsis(&mut self, width: u16) {
+        while self.width >= width {
+            let Some(last) = self.fragments.last_mut() else {
+                break;
+            };
+            let Some(glyph) = last.text.graphemes(true).next_back() else {
+                self.fragments.pop();
+                continue;
+            };
+            self.width = self.width.saturating_sub(glyph.width() as u16);
+            last.text.truncate(last.text.len() - glyph.len());
+            if last.text.is_empty() {
+                self.fragments.pop();
+            }
+        }
+        self.push("…", None);
+    }
+}
+pub fn natural_width(node: &Node) -> u32 {
+    let Content::Text { runs, .. } = &node.content else {
+        return 0;
+    };
+    // 与真实排版采用相同的tab stop，跨Run的字素不能被样式边界切开
+    let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+    text.split('\n')
+        .map(|line| {
+            let mut width = 0u32;
+            for glyph in line.graphemes(true) {
+                width = width.saturating_add(if glyph == "\t" {
+                    4 - width % 4
+                } else {
+                    glyph.width() as u32
+                });
+            }
+            width
+        })
+        .max()
+        .unwrap_or(0)
+}
+pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
+    let Content::Text { runs, overflow } = &node.content else {
+        return Err(invalid("文本排版需要Text节点"));
+    };
+    if width == 0 {
+        return Ok(Vec::new());
+    }
+    let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+    let mut result = vec![TextRow::default()];
+    let mut run_index = 0;
+    let mut end = runs.first().map_or(0, |run| run.text.len());
+    let mut clipped = false;
+    for (offset, glyph) in text.grapheme_indices(true) {
+        while offset >= end && run_index + 1 < runs.len() {
+            run_index += 1;
+            end += runs[run_index].text.len();
+        }
+        if glyph == "\n" {
+            result.push(TextRow::default());
+            clipped = false;
+        } else if !clipped {
+            let group = runs.get(run_index).and_then(|run| run.highlight.as_deref());
+            let column = result.last().unwrap().width;
+            let expanded = if glyph == "\t" {
+                " ".repeat((4 - column % 4) as usize)
+            } else {
+                glyph.into()
+            };
+            let glyph_width = expanded.width();
+            if usize::from(column) + glyph_width > usize::from(width) {
+                match overflow {
+                    Overflow::Wrap => {
+                        if column > 0 {
+                            result.push(TextRow::default());
+                        }
+                        if glyph_width > usize::from(width) {
+                            result.last_mut().unwrap().push("�", group);
+                        } else {
+                            result.last_mut().unwrap().push(&expanded, group);
+                        }
+                    }
+                    Overflow::Clip => clipped = true,
+                    Overflow::Ellipsis => {
+                        result.last_mut().unwrap().ellipsis(width);
+                        clipped = true;
+                    }
+                }
+            } else {
+                result.last_mut().unwrap().push(&expanded, group);
+            }
+        }
+        if result.len() > 131_072 {
+            return Err(invalid("文本排版超过131072屏幕行"));
+        }
+    }
+    Ok(result)
+}
