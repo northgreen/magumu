@@ -12,6 +12,10 @@ keymap.rs是ui.keymaps/v1独立组件，定义权威在keymap/registry.rs；Desk
 
 主事件循环用JoinSet监管单个异步Prepare，仍可收键和绘制已准备内容；退出前取消并回收准备任务。迟到内容继续校验输入revision/Buffer revision/epoch。每次外部编辑/投影的Scope仍显式清理，不能为了复用作用域而把插件回执长期累积
 
+完整快照同步也由独立JoinSet管理，refresh_ticket保留等待期间的新事件；退出前回收。Snapshot编解码、大于64KiB的输入解码、Markdown/工具摘要、原生载荷校验与换行索引在计算池执行，UI线程只收键、提交已校验结果和绘制可见行。不能仅spawn_local CPU工作便称其不阻塞收键
+
+tool_presenters.rs及其registration.rs提供独立只读展示目录：注册须持bindings.rs签发的ui.tool_binding能力并核对当前提供者，ToolExecution.tool_generation持久化原代次；绑定只describe，不授予execute，保留清单UI组件不能依赖agent.*的边界。展示者只接收匹配调用数据。100ms观察超时后使用默认摘要并负缓存，不能改变工具终态；已校验Document在计算池转为共享块，投影时不再解析JSON/颜色。卸载清除展示缓存和历史排版缓存，不删除业务记录
+
 生产TUI与agent共享composition_host::Application；这些服务必须在LocalSet内调用，不创建第二个Runtime
 
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作

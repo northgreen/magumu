@@ -1,5 +1,6 @@
 //! 语言无关的内容数据：拥有的文本、样式、列表和分页，不传Frame/Widget引用
 mod blocks;
+mod sizing;
 pub use blocks::DocumentBlock;
 pub(crate) use blocks::NativeBlock;
 use next_agent::{Error, Result};
@@ -108,25 +109,36 @@ impl NativeDocument {
                 .iter()
                 .map(|i| 64 + style(i.style) + i.text.len().saturating_mul(6))
                 .sum::<usize>();
-        if bound > 8_388_608 {
-            let document = Document::capture(projection);
-            document.check_payload()?;
-            return document.native();
+        if bound > 8_388_608 && sizing::projection_size(&projection) > 8_388_608 {
+            return Err(Error::InvalidOutput("内容超过8MiB".into()));
         }
         // 原生枚举已保证样式/对齐有效，但正文仍使用和跨语言Document相同的终端字符清理
         for line in projection
             .lines
             .iter_mut()
             .chain(projection.pages.iter_mut().flatten())
-            .chain(
-                projection
-                    .blocks
-                    .iter_mut()
-                    .flat_map(|block| block.lines.iter_mut()),
-            )
         {
             for span in &mut line.spans {
-                span.content = crate::render::safe(&span.content).into();
+                if span
+                    .content
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
+                {
+                    span.content = crate::render::safe(&span.content).into();
+                }
+            }
+        }
+        for block in &mut projection.blocks {
+            if block.lines.iter().flat_map(|line| &line.spans).any(|span| {
+                span.content
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
+            }) {
+                for line in std::sync::Arc::make_mut(&mut block.lines) {
+                    for span in &mut line.spans {
+                        span.content = crate::render::safe(&span.content).into();
+                    }
+                }
             }
         }
         Ok(Self {
@@ -214,6 +226,29 @@ impl DocumentLine {
     }
 }
 impl Document {
+    /// 工具卡片中的列表/分页是只读展示；在计算池转成块，绘制时不再解析颜色或JSON
+    pub(crate) fn tool_blocks(self) -> Result<Vec<NativeBlock>> {
+        self.check_payload()?;
+        let native = self.clone().native()?;
+        if !native.blocks.is_empty() {
+            return Ok(native.blocks);
+        }
+        let mut lines = native.lines;
+        for item in self.items {
+            lines.push(Line::styled(
+                crate::render::safe(&item.text),
+                item.style.native()?,
+            ));
+        }
+        for (index, page) in native.pages.into_iter().enumerate() {
+            lines.push(Line::styled(format!("页 {}", index + 1), Style::default()));
+            lines.extend(page);
+        }
+        Ok(vec![NativeBlock {
+            lines: lines.into(),
+            card: None,
+        }])
+    }
     /// 上界内直接传递本地结果；接近载荷上限时才计算精确JSON大小，保持外部协议限制一致
     pub(crate) fn check_payload(&self) -> Result<()> {
         blocks::validate(self)?;
@@ -342,6 +377,40 @@ impl Document {
 #[cfg(test)]
 mod native_tests {
     use super::*;
+    #[test]
+    fn native_payload_counter_matches_actual_json_including_blocks_and_escaping() {
+        for alignment in [
+            None,
+            Some(Alignment::Left),
+            Some(Alignment::Center),
+            Some(Alignment::Right),
+        ] {
+            for card in [false, true] {
+                let mut input = projection();
+                input.lines[0].alignment = alignment;
+                input.lines[0].spans.push(Span::styled(
+                    "中文\n\t\u{1b}\"\\",
+                    Style::default()
+                        .fg(Color::Rgb(22, 33, 44))
+                        .bg(Color::Indexed(15))
+                        .add_modifier(Modifier::ITALIC),
+                ));
+                if card {
+                    input.blocks = vec![NativeBlock {
+                        lines: std::mem::take(&mut input.lines).into(),
+                        card: Some((Style::default().bg(Color::Blue), 2)),
+                    }];
+                    input.items.clear();
+                    input.pages.clear();
+                }
+                let size = sizing::projection_size(&input);
+                assert_eq!(
+                    size,
+                    serde_json::to_vec(&Document::capture(input)).unwrap().len()
+                );
+            }
+        }
+    }
     fn projection() -> crate::render::content::Projection {
         crate::render::content::Projection {
             blocks: vec![],

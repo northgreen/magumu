@@ -2,6 +2,7 @@ use super::*;
 use crate::workspace::BufferKind;
 use next_agent::{Id, RunState, TaskState};
 mod conversation;
+mod tool_preview;
 
 pub(crate) struct Projection {
     pub blocks: Vec<crate::components::document::NativeBlock>,
@@ -18,6 +19,87 @@ pub(crate) struct HistoryLines {
     messages: Vec<next_agent::Message>,
     ends: Vec<usize>,
     blocks: Vec<crate::components::document::NativeBlock>,
+}
+pub(crate) async fn prepare_tools(
+    ui: &std::rc::Rc<std::cell::RefCell<Ui>>,
+) -> next_agent::Result<()> {
+    let sources = {
+        let ui = ui.borrow();
+        let agents = ui
+            .desktop
+            .arrange(ui.last_area)
+            .into_iter()
+            .filter_map(|place| ui.desktop.window(place.window))
+            .filter_map(|window| ui.desktop.buffer(window.buffer))
+            .filter(|buffer| buffer.content.kind == BufferKind::Conversation)
+            .filter_map(|buffer| buffer.content.agent)
+            .collect::<std::collections::BTreeSet<_>>();
+        agents
+            .into_iter()
+            .filter_map(|agent| ui.snapshot.agents.get(&agent))
+            .filter_map(|agent| ui.snapshot.sessions.get(&agent.session))
+            .flat_map(|session| {
+                session
+                    .messages
+                    .iter()
+                    .rev()
+                    .filter(|message| message.role == "tool")
+                    .take(256)
+            })
+            .filter(|message| tool_preview::needed(&message.content))
+            .map(|message| message.content.clone())
+            .collect()
+    };
+    tool_preview::prepare(sources).await
+}
+/// 只复制可见会话尚未投影的消息后缀和活跃正文；CPU解析在持有状态借用之外执行
+pub(crate) fn markdown_sources(ui: &Ui) -> Vec<(String, bool)> {
+    let agents = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .filter_map(|placement| ui.desktop.window(placement.window))
+        .filter_map(|window| ui.desktop.buffer(window.buffer))
+        .filter(|buffer| buffer.content.kind == BufferKind::Conversation)
+        .filter_map(|buffer| buffer.content.agent)
+        .collect::<std::collections::BTreeSet<_>>();
+    let histories = ui.history_lines.borrow();
+    let mut sources = Vec::new();
+    for agent in agents {
+        let Some(agent) = ui.snapshot.agents.get(&agent) else {
+            continue;
+        };
+        if let Some(session) = ui.snapshot.sessions.get(&agent.session) {
+            let common = histories.get(&agent.session).map_or(0, |history| {
+                history
+                    .messages
+                    .iter()
+                    .zip(&session.messages)
+                    .take_while(|(old, new)| old == new)
+                    .count()
+            });
+            sources.extend(
+                session.messages[common..]
+                    .iter()
+                    .filter(|message| {
+                        message.role == "assistant" && message.content.len() <= 8_388_608
+                    })
+                    .map(|message| (message.content.clone(), false)),
+            );
+        }
+        if agent.current.is_some()
+            && let Some(run) = ui
+                .snapshot
+                .runs
+                .values()
+                .rev()
+                .find(|run| run.agent == agent.id)
+            && run.text.len() <= 8_388_608
+        {
+            sources.push((run.text.clone(), true));
+        }
+    }
+    sources
 }
 impl ContentItem {
     pub fn new(text: String) -> Self {
@@ -308,20 +390,5 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>) -> Projection 
 }
 
 fn tool_preview(content: &str) -> String {
-    let parsed = serde_json::from_str::<serde_json::Value>(content).ok();
-    let text = parsed
-        .as_ref()
-        .and_then(|v| v["result"]["content"].as_str())
-        .unwrap_or(content);
-    let preview = text
-        .lines()
-        .take(8)
-        .map(|line| line.chars().take(200).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if preview != text {
-        format!("{preview}\n[工具输出已折叠 · F5 查看完整记录]")
-    } else {
-        preview
-    }
+    tool_preview::ready(content)
 }

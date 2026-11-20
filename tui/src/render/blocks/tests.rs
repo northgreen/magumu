@@ -11,7 +11,7 @@ use ratatui::{
 
 fn card(input: &str) -> NativeBlock {
     NativeBlock {
-        lines: vec![Line::raw(input.to_owned())],
+        lines: vec![Line::raw(input.to_owned())].into(),
         card: Some((Style::default().bg(Color::Rgb(28, 44, 49)), 1)),
     }
 }
@@ -43,7 +43,7 @@ fn block_cache_reuses_revision_and_replaces_only_changed_suffix() {
     let mut layout = BlockLayout::default();
     let blocks = vec![card("fixed"), card("stream")];
     let first = layout.update(1, 20, &blocks);
-    assert!(Rc::ptr_eq(&first, &layout.update(1, 20, &blocks)));
+    assert!(Arc::ptr_eq(&first, &layout.update(1, 20, &blocks)));
     let mut changed = blocks;
     changed[1] = card("new tail");
     let output = layout.update(2, 20, &changed);

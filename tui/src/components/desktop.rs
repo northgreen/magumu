@@ -281,6 +281,13 @@ target.content.lines = document.lines;target.content.items=document.items;target
         super::action_registry::install(&application, &root.context(), action_directory).await?;
         let keymap_directory = state.borrow().keymap_directory.clone();
         super::keymap::install(&application, &root.context(), keymap_directory).await?;
+        super::tool_presenters::install(
+            &application,
+            &root.context(),
+            state.clone(),
+            changes.clone(),
+        )
+        .await?;
         super::input::install(&application, &root.context(), bindings).await?;
 
         let scope = application
@@ -301,13 +308,16 @@ target.content.lines = document.lines;target.content.items=document.items;target
         })
     }
     pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
+        let input = if matches!(action, InputAction::Snapshot(_)) {
+            tokio::task::spawn_blocking(move || serde_json::to_string(&action))
+                .await
+                .map_err(|error| Error::Protocol(format!("快照编码任务失败：{error}")))??
+        } else {
+            serde_json::to_string(&action)?
+        };
         let Wire::String(output) = self
             .scope
-            .call(
-                &self.input,
-                "dispatch",
-                vec![Wire::String(serde_json::to_string(&action)?)],
-            )
+            .call(&self.input, "dispatch", vec![Wire::String(input)])
             .await
             .map_err(bridge)?
         else {

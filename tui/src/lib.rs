@@ -87,6 +87,8 @@ where
     // 内容扩展在独立可回收任务中计算，收键和已准备画面的绘制不等待它
     let mut preparing = tokio::task::JoinSet::new();
     let mut refresh = false;
+    let mut refresh_ticket = 0u64;
+    let mut syncing = tokio::task::JoinSet::new();
     let mut deltas = Vec::new();
     let mut frames = 0_u8;
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
@@ -96,6 +98,14 @@ where
         tokio::select! {
             _=changes.changed()=>{dirty=true;needs_prepare=true;},
             Some(result)=preparing.join_next(),if !preparing.is_empty()=>{result.map_err(|error|Error::Protocol(format!("内容准备任务失败：{error}")))??;dirty=true;has_prepared=true;},
+            Some(result)=syncing.join_next(),if !syncing.is_empty()=>{
+                let (ticket,result)=result.map_err(|error|Error::Protocol(format!("快照同步任务失败：{error}")))?;
+                result?;
+                // 同步期间若又收到变化，继续获取下一份快照，不能静默丢掉这些事件
+                refresh=refresh_ticket!=ticket;
+                dirty=true;
+                needs_prepare=true;
+            },
             event=input.next()=>match event{
                 Some(Ok(Event::Key(key))) if key.kind==KeyEventKind::Press=>{
                     match ui.dispatch(components::InputAction::Key(key)).await{Ok(response)=>{quitting=response.quitting;if let Some(command)=response.command{
@@ -113,9 +123,27 @@ where
                 Some(Err(error))=>return Err(Error::Io(error.to_string())),None=>break,_=>{},
             },
             event=events.recv()=>{
-                match event{Ok(event)if event.sequence>ui.sequence()=>{if !refresh&&matches!(event.kind,next_agent::EventKind::TextDelta{..})&&event.sequence==deltas.last().map_or(ui.sequence(),|e:&next_agent::Event|e.sequence).saturating_add(1)&&deltas.len()<4096{deltas.push(event);}else{refresh=true;deltas.clear();}},Err(_)=>{refresh=true;deltas.clear();},_=>{}}
+                match event {
+                    Ok(event) if event.sequence>ui.sequence()=>{
+                        if !refresh && matches!(event.kind,next_agent::EventKind::TextDelta{..})
+                            && event.sequence==deltas.last().map_or(ui.sequence(),|event:&next_agent::Event|event.sequence).saturating_add(1)
+                            && deltas.len()<4096 {
+                            deltas.push(event);
+                        }else{
+                            refresh=true;
+                            refresh_ticket=refresh_ticket.wrapping_add(1);
+                            deltas.clear();
+                        }
+                    },
+                    Err(_)=>{
+                        refresh=true;
+                        refresh_ticket=refresh_ticket.wrapping_add(1);
+                        deltas.clear();
+                    },
+                    _=>{},
+                }
             },
-            Some(result)=replies.recv()=>{ui.dispatch(components::InputAction::Notice(match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()})).await?;refresh=true;dirty=true;},
+            Some(result)=replies.recv()=>{ui.dispatch(components::InputAction::Notice(match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()})).await?;refresh=true;refresh_ticket=refresh_ticket.wrapping_add(1);dirty=true;},
             _=tick.tick()=>{
                 while let Some(response)=ui.take_action_reply(){
                     if let Some(command)=response.command{let(client,completed)=(bridge.clone(),completed.clone());let agent=response.auto_assign;pending.retain(|task:&tokio::task::JoinHandle<()>|!task.is_finished());pending.push(tokio::task::spawn_local(async move{let result=submit(&client,command,agent).await;let _=completed.send(result).await;}));}
@@ -123,8 +151,23 @@ where
                 }
                 if ui.expire_input(){dirty=true;needs_prepare=true;}
                 frames=(frames+1)%30;if frames==0&&ui.running(){dirty=true;needs_prepare=true;}
-                if refresh{ui.dispatch(components::InputAction::Snapshot(Box::new(bridge.snapshot().await?))).await?;refresh=false;deltas.clear();dirty=true;needs_prepare=true;}
-                else if !deltas.is_empty(){if ui.dispatch(components::InputAction::TextDeltas(std::mem::take(&mut deltas))).await.is_err(){refresh=true;}dirty=true;needs_prepare=true;}
+                if refresh {
+                    if syncing.is_empty(){
+                        let (bridge,ui,ticket)=(bridge.clone(),ui.clone(),refresh_ticket);
+                        syncing.spawn_local(async move{
+                            let result=async{
+                                let snapshot=bridge.snapshot().await?;
+                                ui.dispatch(components::InputAction::Snapshot(Box::new(snapshot))).await?;
+                                Ok::<_,Error>(())
+                            }.await;
+                            (ticket,result)
+                        });
+                    }
+                }else if !deltas.is_empty(){
+                    if ui.dispatch(components::InputAction::TextDeltas(std::mem::take(&mut deltas))).await.is_err(){refresh=true;refresh_ticket=refresh_ticket.wrapping_add(1);}
+                    dirty=true;
+                    needs_prepare=true;
+                }
                 if dirty{
                     if needs_prepare&&preparing.is_empty(){let(width,height)=terminal.size().await?;let ui=ui.clone();preparing.spawn_local(async move{ui.dispatch(components::InputAction::Prepare{width,height}).await.map(|_|())});needs_prepare=false;}
                     terminal.draw().await?;dirty=false;
@@ -135,6 +178,8 @@ where
     }
     preparing.abort_all();
     while preparing.join_next().await.is_some() {}
+    syncing.abort_all();
+    while syncing.join_next().await.is_some() {}
     ui.dispatch(components::InputAction::Notice(
         "Stopping agents and collecting in-flight operations…".into(),
     ))

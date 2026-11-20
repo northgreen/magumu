@@ -266,6 +266,11 @@ impl Engine {
                     }
                 }
                 let execution = ToolExecution {
+                    tool_generation: self.snapshot.runs[&run]
+                        .tools
+                        .iter()
+                        .find(|tool| tool.name == call.name)
+                        .map_or(0, |tool| tool.generation),
                     approval: self.auto_grants.remove(&(run, call.id.clone())),
                     id: call.id,
                     run,

@@ -67,6 +67,8 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
     for interface in [
         "ui.desktop/v1",
         "ui.desktop_control/v1",
+        "ui.tool_presenters/v1",
+        "ui.tool_binding_66732e6c697374_1/v1",
         "agent.policy/v1",
         "app.components/v1",
     ] {
@@ -78,6 +80,18 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
     input["target"] = json!({"kind":"service","interface":"late.panel/v1","ui":true});
     input["requires"] = json!(["agent.model_64656d6f/v1"]);
     assert!(parse(input).is_err());
+    let mut input = manifest();
+    input["target"] = json!({"kind":"service","interface":"late.display/v1","ui":true});
+    input["requires"] = json!([
+        "ui.tool_presenters/v1",
+        "ui.tool_binding_66732e6c697374_1/v1"
+    ]);
+    assert!(
+        parse(input.clone()).is_ok(),
+        "展示器只需被明确授予UI只读绑定"
+    );
+    input["requires"] = json!(["agent.tool_66732e6c697374_1/v1"]);
+    assert!(parse(input).is_err(), "界面展示不能获得真实工具执行入口");
 }
 #[test]
 fn component_lists_reject_duplicates_cycles_and_mismatched_contracts() {

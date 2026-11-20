@@ -119,6 +119,10 @@ def main():
             )
             if kind=="adapter" and version=="Bad":
                 source=source.replace('"type":"number"','"type":"string"')
+            if kind=="tool_display":
+                source=(ROOT/"tui/tests/fixtures/tool_presenter.rs").read_text().replace("REGISTRATION_JSON",json.dumps(tool_registration,separators=(",",":"))).replace("NATIVE_DISPLAY_VERSION","NativeTool"+version)
+                tool_type=tool_interface.removeprefix("ui.").removesuffix("/v1")
+                source=source.replace("Shape::Dynamic",'Shape::Object(InterfaceId{namespace:"ui".into(),name:'+json.dumps(tool_type)+'.into(),major:1})')
             if kind=="adapter":
                 with (package/"Cargo.toml").open("a") as manifest:
                     manifest.write('\n[dependencies.serde_json]\nversion="1"\n')
@@ -143,10 +147,36 @@ def main():
             assert digest() == before, "module compilation changed fixed app"
             return ROOT / "target/debug" / ("libapp_late_" + kind + suffix)
 
+        tool_registration = {}
+        tool_interface = ""
+
+        def verify_tool_presentation():
+            nonlocal tool_registration, tool_interface
+            send("verify tool presentation\r")
+            until(lambda:any(tool.get("name")=="fs.list" and tool.get("finished_ms") for tool in snapshots().get("tools",[])),"demo tool completed")
+            until(lambda:all(agent.get("current") is None for agent in snapshots().get("agents",{}).values()),"demo Run finished")
+            execution=next(tool for tool in reversed(snapshots()["tools"]) if tool["name"]=="fs.list")
+            tool_registration={"tool":execution["name"],"generation":execution["tool_generation"]}
+            tool_interface="ui.tool_binding_"+execution["name"].encode().hex()+"_"+str(execution["tool_generation"])+"/v1"
+            tool_output=execution["output"]
+            run_count=len(snapshots()["runs"])
+            display=build("tool_display","One")
+            display_manifest=directory/"tool-display.json"
+            display_manifest.write_text(json.dumps({"name":"late-tool-view","backend":"native","path":str(display),"target":{"kind":"service","interface":"late.presenter/v1","ui":True},"requires":["ui.tool_presenters/v1",tool_interface],"entry":"activate"}))
+            command("/component-load "+str(display_manifest),"NativeToolOne")
+            build("tool_display","Two")
+            command("/component-reload late-tool-view","NativeToolTwo")
+            assert snapshots()["tools"][-1]["output"]==tool_output
+            assert len(snapshots()["runs"])==run_count,"display replacement replayed the tool"
+            command("/component-unload late-tool-view","组件 late-tool-view 已退役")
+            until(lambda:"NativeToolTwo" not in visible(),"tool display fell back after unload")
+            return run_count
+
         try:
             until(
                 lambda: "NEXT / AGENTS" in visible(), "app started before module build"
             )
+            baseline_runs=verify_tool_presentation()
             model = build("model", "One")
             model_manifest = directory / "model.json"
             model_manifest.write_text(
@@ -169,7 +199,7 @@ def main():
                 "native model used by actual agent",
             )
             until(lambda: "NativeModelOne" in visible(), "native reply visible")
-            assert len(snapshots()["runs"]) == 1
+            assert len(snapshots()["runs"]) == baseline_runs+1
             panel = build("panel", "One")
             panel_manifest = directory / "panel.json"
             panel_manifest.write_text(
@@ -223,7 +253,7 @@ def main():
             send("\x17i")
             send("/component-unload late-keys\r")
             until(lambda:"组件 late-keys "in visible()and"内容提供者离线"in visible(),"native Action/keymap retired and retained panel offline")
-            assert len(snapshots()["runs"]) == 2, (
+            assert len(snapshots()["runs"]) == baseline_runs+2, (
                 "panel/command operations created extra runs"
             )
             send("\x1b2")
@@ -244,12 +274,12 @@ def main():
             command("/component-reload late-api","组件 late-api 已加载")
             send("verify api replacement\r")
             until(lambda:any(run.get("text")=="NativeModelAdapterTwo:remote-new"for run in snapshots().get("runs",{}).values()),"replaced Adapter used without host rebuild")
-            assert len(snapshots()["runs"])==4,"Adapter replacement replayed a Run"
+            assert len(snapshots()["runs"])==baseline_runs+4,"Adapter replacement replayed a Run"
             build("adapter","Bad")
             command("/component-reload late-api","InvalidArguments")
             send("verify failed adapter rollback\r")
             until(lambda:sum(run.get("text")=="NativeModelAdapterTwo:remote-new"for run in snapshots().get("runs",{}).values())==2,"failed Adapter replacement restored previous implementation")
-            assert len(snapshots()["runs"])==5,"failed replacement replayed work"
+            assert len(snapshots()["runs"])==baseline_runs+5,"failed replacement replayed work"
             command("/component-unload late-api","组件 late-api 已退役")
             # 固定宿主不链接Lua；启动后才构建并载入语言支持组件
             runtime_build=subprocess.run(["cargo","build","-p","composition_language_lua"],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
@@ -272,7 +302,7 @@ def main():
             def language_run(expected,count):
                 send("verify runtime lifecycle\r")
                 until(lambda:any(run.get("text")==expected for run in snapshots().get("runs",{}).values()),expected)
-                assert len(snapshots()["runs"])==count,"language runtime transition replayed a Run"
+                assert len(snapshots()["runs"])==baseline_runs+count,"language runtime transition replayed a Run"
             language_run("LANGUAGE_MODEL_A:1",6)
             command("/component-reload lua-runtime","组件 lua-runtime 已加载")
             language_run("LANGUAGE_MODEL_A:2",7)
@@ -295,7 +325,7 @@ def main():
             assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output
             print(
-                "PTY PASS: fixed non-Lua app -> late native model/panel/Adapter and Lua language runtime -> Provider/budget -> runtime replacement/offline preserves live VM counter -> explicit script reload -> safe unload; host hash unchanged"
+                "PTY PASS: fixed non-Lua app -> late tool display V1/V2 keeps raw result/Run unchanged -> native model/panel/Adapter and Lua runtime -> lifecycle replacement/offline -> safe unload; host hash unchanged"
             )
         finally:
             if process.poll() is None:

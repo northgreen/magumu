@@ -3,13 +3,16 @@ use ratatui::{
     text::Line,
     widgets::{Paragraph, Wrap},
 };
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct WrappedLines {
     revision: Option<u64>,
-    lines: Vec<Line<'static>>,
-    offsets: Vec<usize>,
+    lines: std::sync::Arc<Vec<Line<'static>>>,
+    offsets: std::sync::Arc<Vec<usize>>,
 }
 impl WrappedLines {
+    pub(crate) fn current(&self, revision: u64) -> bool {
+        self.revision == Some(revision)
+    }
     pub fn update(&mut self, revision: u64, width: u16, lines: &[Line<'static>]) {
         if self.revision == Some(revision) {
             return;
@@ -20,23 +23,28 @@ impl WrappedLines {
             .zip(lines)
             .take_while(|(old, new)| old == new)
             .count();
-        self.lines.truncate(common);
-        self.offsets.truncate(common + 1);
-        if self.offsets.is_empty() {
-            self.offsets.push(0);
+        let cached = std::sync::Arc::make_mut(&mut self.lines);
+        let offsets = std::sync::Arc::make_mut(&mut self.offsets);
+        cached.truncate(common);
+        offsets.truncate(common + 1);
+        if offsets.is_empty() {
+            offsets.push(0);
         }
         for line in &lines[common..] {
             let count = Paragraph::new(line.clone())
                 .wrap(Wrap { trim: false })
                 .line_count(width);
-            self.offsets
-                .push(self.offsets.last().unwrap().saturating_add(count));
-            self.lines.push(line.clone());
+            offsets.push(offsets.last().unwrap().saturating_add(count));
+            cached.push(line.clone());
         }
         self.revision = Some(revision);
     }
     pub fn count(&self) -> usize {
         self.offsets.last().copied().unwrap_or(0)
+    }
+    pub(crate) fn screen_lines(&self, scroll: usize, height: usize) -> (Vec<Line<'static>>, u16) {
+        let (range, local) = self.visible(scroll, height);
+        (self.lines[range].to_vec(), local)
     }
     pub fn visible(&self, scroll: usize, height: usize) -> (std::ops::Range<usize>, u16) {
         let start = self

@@ -5,20 +5,20 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
-use std::rc::Rc;
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// 每个可见Buffer/宽度独立缓存。稳定块前缀不重复排版，追加流式尾块只更新后缀
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct BlockLayout {
     revision: Option<u64>,
     blocks: Vec<NativeBlock>,
     ends: Vec<usize>,
-    lines: Rc<Vec<Line<'static>>>,
+    lines: Arc<Vec<Line<'static>>>,
 }
 impl BlockLayout {
-    pub fn lines(&self) -> Rc<Vec<Line<'static>>> {
+    pub fn lines(&self) -> Arc<Vec<Line<'static>>> {
         self.lines.clone()
     }
     pub fn update(
@@ -26,7 +26,7 @@ impl BlockLayout {
         revision: u64,
         width: u16,
         blocks: &[NativeBlock],
-    ) -> Rc<Vec<Line<'static>>> {
+    ) -> Arc<Vec<Line<'static>>> {
         if self.revision == Some(revision) {
             return self.lines.clone();
         }
@@ -36,7 +36,7 @@ impl BlockLayout {
             .zip(blocks)
             .take_while(|(old, new)| old == new)
             .count();
-        let lines = Rc::make_mut(&mut self.lines);
+        let lines = Arc::make_mut(&mut self.lines);
         lines.truncate(common.checked_sub(1).map_or(0, |last| self.ends[last]));
         self.blocks.truncate(common);
         self.ends.truncate(common);
@@ -52,12 +52,12 @@ impl BlockLayout {
 fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
     // 普通正文继续使用可见范围Paragraph索引，不提前排版整份助手回复
     let Some((style, requested)) = block.card else {
-        return block.lines.clone();
+        return block.lines.as_ref().clone();
     };
     let padding = requested.min(width.saturating_sub(1) / 2) as usize;
     let body_width = width as usize - padding * 2;
     let mut output = vec![blank(width, style)];
-    for line in &block.lines {
+    for line in block.lines.iter() {
         output.extend(
             wrap_card_line(line, body_width)
                 .into_iter()

@@ -265,6 +265,7 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
     }
     if interface.starts_with("ui.")
         && (!ui
+            || interface.starts_with("ui.tool_binding_")
             || [
                 "desktop",
                 "desktop_control",
@@ -276,6 +277,7 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
                 "builtin_commands",
                 "workspace",
                 "providers",
+                "tool_presenters",
             ]
             .iter()
             .any(|name| interface.starts_with(&format!("ui.{name}/v"))))

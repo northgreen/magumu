@@ -181,7 +181,10 @@ impl AgentBridge {
         else {
             return Err(Error::Protocol("agent快照返回错误类型".into()));
         };
-        serde_json::from_str::<Result<Snapshot>>(&output).map_err(Error::from)?
+        tokio::task::spawn_blocking(move || serde_json::from_str::<Result<Snapshot>>(&output))
+            .await
+            .map_err(|error| Error::Protocol(format!("快照解码任务失败：{error}")))?
+            .map_err(Error::from)?
     }
     pub async fn command(&self, command: Command) -> Result<next_agent::Id> {
         let Wire::String(output) = self

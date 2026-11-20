@@ -20,6 +20,7 @@ pub mod editor;
 mod input;
 mod providers;
 mod terminal;
+pub mod tool_presenters;
 mod window;
 mod workspace;
 pub use bridge::AgentBridge;

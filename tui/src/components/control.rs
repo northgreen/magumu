@@ -307,7 +307,14 @@ impl Control {
                             command.map(|command| reply(&state, command))
                         }
                     } else {
-                        let input: InputAction = serde_json::from_str(&input).map_err(foreign)?;
+                        let input: InputAction = if input.len() > 65_536 {
+                            tokio::task::spawn_blocking(move || serde_json::from_str(&input))
+                                .await
+                                .map_err(foreign)?
+                                .map_err(foreign)?
+                        } else {
+                            serde_json::from_str(&input).map_err(foreign)?
+                        };
                         let safety = if let InputAction::Key(key) = &input {
                             crate::keys::safety(&control.state.borrow(), *key).map(|_| *key)
                         } else {

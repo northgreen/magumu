@@ -1,6 +1,9 @@
 //! Markdown只在内容准备阶段解析，不在render或滚动时调用；原文由业务历史完整保留
+mod cache;
 mod highlight;
 use super::{ACCENT, INK, MUTED, safe};
+pub(crate) use cache::prepare;
+pub(crate) use cache::ready;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ratatui::{
     style::{Color, Modifier, Style},
@@ -18,13 +21,21 @@ struct Formatter {
     link: Vec<String>,
     code: Option<(String, String)>,
     table_cell: bool,
+    live: bool,
 }
 /// CommonMark加表格/任务列表/删除线；HTML和图片仅显示安全文本，不请求网络或执行控制串
 pub(crate) fn render(source: &str) -> Vec<Line<'static>> {
+    render_mode(source, false)
+}
+fn render_mode(source: &str, live: bool) -> Vec<Line<'static>> {
     let mut formatter = Formatter::default();
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
-    for event in Parser::new_ext(source, options) {
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        if matches!(event, Event::End(TagEnd::CodeBlock)) {
+            let last = source[range].lines().last().unwrap_or("").trim();
+            formatter.live = live && !(last.starts_with("```") || last.starts_with("~~~"));
+        }
         formatter.event(event);
     }
     formatter.flush();
@@ -84,7 +95,11 @@ impl Formatter {
                     ),
                     Style::default().fg(MUTED),
                 ));
-                self.lines.extend(highlight::code(&source, &language));
+                self.lines.extend(if self.live {
+                    highlight::stream(&source, &language)
+                } else {
+                    highlight::code(&source, &language)
+                });
                 self.lines
                     .push(Line::styled("└", Style::default().fg(MUTED)));
                 self.gap();

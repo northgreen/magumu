@@ -26,7 +26,7 @@ fn default_padding() -> u16 {
 /// 已校验的块；宽度属于Window，因此转换时尚不折行
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NativeBlock {
-    pub lines: Vec<Line<'static>>,
+    pub lines: std::sync::Arc<Vec<Line<'static>>>,
     pub card: Option<(Style, u16)>,
 }
 impl DocumentBlock {
@@ -53,12 +53,18 @@ impl DocumentBlock {
             lines: lines
                 .into_iter()
                 .map(DocumentLine::native)
-                .collect::<Result<_>>()?,
+                .collect::<Result<Vec<_>>>()?
+                .into(),
             card,
         })
     }
     pub(super) fn capture(block: NativeBlock) -> Self {
-        let lines = block.lines.into_iter().map(DocumentLine::capture).collect();
+        let lines = block
+            .lines
+            .iter()
+            .cloned()
+            .map(DocumentLine::capture)
+            .collect();
         match block.card {
             Some((style, padding)) => Self::Card {
                 lines,

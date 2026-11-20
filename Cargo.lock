@@ -1138,6 +1138,7 @@ dependencies = [
  "composition_compat",
  "composition_host",
  "composition_lua",
+ "composition_native",
  "core",
  "crossterm",
  "futures-util",

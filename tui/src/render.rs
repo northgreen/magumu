@@ -2,6 +2,7 @@ use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
 pub(crate) mod blocks;
 mod completion;
 pub(crate) mod content;
+pub(crate) mod layout_jobs;
 pub(crate) mod markdown;
 pub(crate) mod wrapped;
 use ratatui::{
@@ -135,10 +136,25 @@ pub(crate) fn begin_prepare(ui: &mut Ui, area: Rect) {
     ui.sync_candidates();
 }
 pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
+    ui.scroll_bounds
+        .retain(|id, _| ui.desktop.window(*id).is_some());
     for placement in ui.desktop.arrange(area) {
         if placement.area.width > 0 && placement.area.height > 0 {
             let viewport = prepared_viewport(ui, placement.window, placement.area);
             *ui.desktop.viewport_mut(placement.window).unwrap() = viewport;
+            let window = ui.desktop.window(placement.window).unwrap();
+            let buffer = window.buffer;
+            let width = placement
+                .area
+                .width
+                .saturating_sub(if window.border { 2 } else { 0 })
+                .max(1);
+            let page = window.viewport.selection;
+            if ui.desktop.buffer(buffer).unwrap().content.pane.is_none() {
+                let max = paragraph_scroll_limit(ui, placement.window, placement.area);
+                ui.scroll_bounds
+                    .insert(placement.window, (buffer, width, page, max));
+            }
         }
     }
     let _ = ui.desktop.take_invalidated();
@@ -198,7 +214,19 @@ pub(crate) fn scroll_limit(ui: &Ui, id: WindowId) -> Option<u16> {
         .into_iter()
         .find(|placement| placement.window == id)?
         .area;
-    Some(paragraph_scroll_limit(ui, id, area))
+    let width = area
+        .width
+        .saturating_sub(if window.border { 2 } else { 0 })
+        .max(1);
+    // 读取最近已展示画面的边界；新内容在后台排版时，收键不能同步重算整段历史
+    Some(
+        ui.scroll_bounds
+            .get(&id)
+            .filter(|(buffer, w, page, _)| {
+                *buffer == window.buffer && *w == width && *page == window.viewport.selection
+            })
+            .map_or(0, |(_, _, _, max)| *max),
+    )
 }
 
 fn paragraph_scroll_limit(ui: &Ui, id: WindowId, area: Rect) -> u16 {
@@ -232,7 +260,7 @@ fn block_lines(
     ui: &Ui,
     buffer: crate::framework::BufferId,
     width: u16,
-) -> Option<std::rc::Rc<Vec<Line<'static>>>> {
+) -> Option<std::sync::Arc<Vec<Line<'static>>>> {
     let buffer_state = ui.desktop.buffer(buffer)?;
     if buffer_state.content.blocks.is_empty() {
         return None;
@@ -472,29 +500,36 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         }
         return;
     }
-    let block_lines = ui
-        .block_layouts
+    let inner = block.inner(area);
+    let prepared = ui
+        .wrap_cache
         .borrow()
-        .get(&(window.buffer, block.inner(area).width.max(1)))
-        .map(|layout| layout.lines());
-    let lines = if let Some(lines) = block_lines {
-        lines.as_ref().clone()
-    } else if matches!(kind, BufferKind::Inbox | BufferKind::Extension)
-        && !buffer.content.pages.is_empty()
-    {
-        buffer.content.pages[window
-            .viewport
-            .selection
-            .min(buffer.content.pages.len() - 1)]
-        .clone()
-    } else {
-        buffer.content.lines.clone()
-    };
+        .get(&(window.buffer, inner.width.max(1), view.selection))
+        .map(|layout| layout.screen_lines(view.scroll as usize, inner.height as usize));
+    let (lines, scroll) = prepared.unwrap_or_else(|| {
+        let block_lines = ui
+            .block_layouts
+            .borrow()
+            .get(&(window.buffer, block.inner(area).width.max(1)))
+            .map(|layout| layout.lines());
+        let lines = if let Some(lines) = block_lines {
+            lines.as_ref().clone()
+        } else if matches!(kind, BufferKind::Inbox | BufferKind::Extension)
+            && !buffer.content.pages.is_empty()
+        {
+            buffer.content.pages[window
+                .viewport
+                .selection
+                .min(buffer.content.pages.len() - 1)]
+            .clone()
+        } else {
+            buffer.content.lines.clone()
+        };
+        (lines, view.scroll)
+    });
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     frame.render_widget(
-        paragraph
-            .scroll((view.scroll, view.horizontal))
-            .block(block),
+        paragraph.scroll((scroll, view.horizontal)).block(block),
         area,
     );
 }

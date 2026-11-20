@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    code = os.environ.get("NEXT_AGENTS_PTY_CODE") == "1"
     resume = threading.Event()
     half = threading.Event()
     finish = threading.Event()
@@ -45,14 +46,17 @@ def main():
                 self.wfile.flush()
 
             try:
-                emit("".join(f"STREAM_LINE_{i:04} 中文历史\n" for i in range(800)))
+                if code:
+                    emit("```rust\n" + "".join(f'let STREAM_LINE_{i:04} = "中文历史";\n' for i in range(800)))
+                else:
+                    emit("".join(f"STREAM_LINE_{i:04} 中文历史\n" for i in range(800)))
                 assert resume.wait(12)
                 for i in range(25):
                     emit(f"LIVE_DELTA_{i:03}\n")
                     time.sleep(0.04)
                 half.set()
                 assert finish.wait(12)
-                emit("STREAM_FINAL_COMPLETE")
+                emit(("```\n" if code else "") + "STREAM_FINAL_COMPLETE")
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
@@ -148,6 +152,8 @@ def main():
                 until(lambda: "NEXT / AGENTS" in visible())
                 os.write(master, b"stream output\r")
                 until(lambda: "STREAM_LINE_0799" in visible())
+                if code:
+                    assert any(cell.fg == "c6a0de" for row in screen.buffer.values() for cell in row.values()), "代码关键字应有Tree-sitter语义着色"
                 bottom = anchors()
                 for _ in range(30):
                     os.write(master, b"\x1b[<65;60;12M")
@@ -163,6 +169,12 @@ def main():
                     pump()
                 before = anchors()
                 resume.set()
+                if code:
+                    started = time.monotonic()
+                    # 测单个真实按键到输入窗口显示，避免把批量字符吞吐误当成单键延迟
+                    os.write(master, "響".encode())
+                    until(lambda: any("響" in line for line in screen.display[-6:]))
+                    print(f"PTY CODE input_to_screen_ms={(time.monotonic()-started)*1000:.1f}")
                 until(half.is_set)
                 deadline = time.monotonic() + 0.3
                 while time.monotonic() < deadline:

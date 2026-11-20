@@ -50,20 +50,7 @@ pub(super) fn capture(ui: &crate::Ui) -> DesktopSnapshot {
                 id: buffer.id.0,
                 title: buffer.title.clone(),
                 revision: buffer.revision,
-                text: buffer
-                    .content
-                    .pane
-                    .as_ref()
-                    .map(|pane| pane.editor.text.clone())
-                    .unwrap_or_else(|| {
-                        buffer
-                            .content
-                            .lines
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    }),
+                text: buffer.content.text(),
                 items: buffer.content.items.len(),
             })
             .collect(),

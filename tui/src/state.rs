@@ -38,12 +38,16 @@ pub struct Ui {
     pub(crate) wrap_cache: std::cell::RefCell<
         BTreeMap<(crate::framework::BufferId, u16, usize), crate::render::wrapped::WrappedLines>,
     >,
+    pub(crate) scroll_bounds:
+        BTreeMap<crate::framework::WindowId, (crate::framework::BufferId, u16, usize, u16)>,
     pub(crate) block_layouts: std::cell::RefCell<
         BTreeMap<(crate::framework::BufferId, u16), crate::render::blocks::BlockLayout>,
     >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
     pub(crate) commands: Vec<crate::commands::SlashCommand>,
     pub snapshot: Snapshot,
+    pub(crate) tool_presenters: crate::components::tool_presenters::Directory,
+    pub(crate) tool_views: BTreeMap<(Id, String), crate::components::tool_presenters::View>,
     pub selected_agent: usize,
     pub selected_task: usize,
     pub selected_interaction: usize,
@@ -342,6 +346,9 @@ impl Ui {
             native_documents: BTreeMap::new(),
             projection_cache: BTreeMap::new(),
             wrap_cache: Default::default(),
+            scroll_bounds: Default::default(),
+            tool_presenters: Default::default(),
+            tool_views: Default::default(),
             block_layouts: Default::default(),
             completion_owner: None,
             commands: vec![],

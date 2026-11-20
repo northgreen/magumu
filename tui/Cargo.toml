@@ -31,3 +31,4 @@ tree-sitter-bash.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 composition_lua.workspace = true
+composition_native = { path = "../compat-native" }

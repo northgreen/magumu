@@ -177,7 +177,14 @@ async fn dispatch(
             let command: Command = serde_json::from_str(&input).map_err(foreign)?;
             json_result(client.raw_command(command).await)
         }
-        "snapshot" => json_result(snapshot_with_catalog(&client).await),
+        "snapshot" => {
+            let snapshot = snapshot_with_catalog(&client).await;
+            let output = tokio::task::spawn_blocking(move || serde_json::to_string(&snapshot))
+                .await
+                .map_err(foreign)?
+                .map_err(foreign)?;
+            Ok(Effect::read(Wire::String(output)))
+        }
         "subscribe" => export_events(&executor, caller, client.subscribe()),
         _ => Err(composition_compat::Error::UnknownMethod(method)),
     }
@@ -273,7 +280,10 @@ pub(crate) async fn command(client: &Client, command: Command) -> Result<Id> {
     .map_err(Error::from)?
 }
 pub(crate) async fn snapshot(client: &Client) -> Result<Snapshot> {
-    serde_json::from_str::<Result<Snapshot>>(&call(client, "snapshot", vec![]).await?)
+    let output = call(client, "snapshot", vec![]).await?;
+    tokio::task::spawn_blocking(move || serde_json::from_str::<Result<Snapshot>>(&output))
+        .await
+        .map_err(|error| Error::Protocol(format!("快照解码任务失败：{error}")))?
         .map_err(Error::from)?
 }
 

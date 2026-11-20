@@ -157,28 +157,45 @@ pub(super) async fn install(
                                 };
                                 let request: ContentRequest =
                                     serde_json::from_str(&input).map_err(foreign)?;
-                                let state = state.borrow();
-                                let buffer = state
-                                    .desktop
-                                    .buffer(BufferId(request.buffer))
-                                    .ok_or_else(|| foreign("Buffer不存在"))?;
-                                if buffer.content.kind != kind {
-                                    return Err(foreign("内容提供者与Buffer类型不匹配"));
-                                }
-                                let projection = crate::render::project_buffer(&state, buffer.id);
-                                if let Some(Wire::Object(source)) = args.first()
-                                    && let Some(slot) =
-                                        state.native_documents.get(&source.identity())
-                                    && slot.owner == identity
-                                {
-                                    let document =
+                                let (projection, slot) = {
+                                    let state = state.borrow();
+                                    let buffer = state
+                                        .desktop
+                                        .buffer(BufferId(request.buffer))
+                                        .ok_or_else(|| foreign("Buffer不存在"))?;
+                                    if buffer.content.kind != kind {
+                                        return Err(foreign("内容提供者与Buffer类型不匹配"));
+                                    }
+                                    let projection =
+                                        crate::render::project_buffer(&state, buffer.id);
+                                    let slot = args.first().and_then(|value| {
+                                        let Wire::Object(source) = value else {
+                                            return None;
+                                        };
+                                        state
+                                            .native_documents
+                                            .get(&source.identity())
+                                            .filter(|slot| slot.owner == identity)
+                                            .map(|slot| slot.document.clone())
+                                    });
+                                    (projection, slot)
+                                };
+                                if let Some(slot) = slot {
+                                    let document = tokio::task::spawn_blocking(move || {
                                         super::document::NativeDocument::capture(projection)
-                                            .map_err(foreign)?;
-                                    *slot.document.borrow_mut() = Some(document);
+                                    })
+                                    .await
+                                    .map_err(foreign)?
+                                    .map_err(foreign)?;
+                                    *slot.borrow_mut() = Some(document);
                                     return Ok(Effect::read(Wire::String(String::new())));
                                 }
-                                let output = serde_json::to_string(&Document::capture(projection))
-                                    .map_err(foreign)?;
+                                let output = tokio::task::spawn_blocking(move || {
+                                    serde_json::to_string(&Document::capture(projection))
+                                })
+                                .await
+                                .map_err(foreign)?
+                                .map_err(foreign)?;
                                 if output.len() > 8_388_608 {
                                     return Err(foreign("内容投影超过8MiB，请分页读取"));
                                 }
@@ -300,6 +317,14 @@ pub(super) async fn prepare(
 ) -> Result<()> {
     let area = ratatui::layout::Rect::new(0, 0, width, height);
     crate::render::begin_prepare(&mut state.borrow_mut(), area);
+    let markdown = crate::render::content::markdown_sources(&state.borrow());
+    let generation = state.borrow().content_generation;
+    crate::render::markdown::prepare(markdown).await?;
+    crate::render::content::prepare_tools(state).await?;
+    if state.borrow().content_generation != generation {
+        return Ok(());
+    }
+    super::tool_presenters::prepare(application, root, state, changes).await?;
     let revision = *changes.borrow();
     let plans = {
         let state = state.borrow();
@@ -433,7 +458,7 @@ pub(super) async fn prepare(
             Err(error) => offline(state, changes, buffer, &error.to_string()),
         }
     }
-    crate::render::finish_prepare(&mut state.borrow_mut(), area);
+    crate::render::layout_jobs::prepare(state, area).await?;
     Ok(())
 }
 fn offline(state: &Rc<RefCell<Ui>>, changes: &watch::Sender<u64>, id: BufferId, error: &str) {

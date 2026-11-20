@@ -200,8 +200,11 @@ pub struct Mail {
     pub reply_to: Option<Id>,
     pub text: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolExecution {
+    /// 原工具注册代次，供展示器和历史关联校验；0表示旧记录无法确定代次
+    #[serde(default)]
+    pub tool_generation: u64,
     #[serde(default)]
     pub approval: Option<crate::ApprovalSource>,
     pub id: String,

@@ -3,6 +3,7 @@ use super::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
+    sync::{Mutex, OnceLock},
 };
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 const CAPTURES: &[&str] = &[
@@ -23,8 +24,22 @@ struct Engine {
     highlighter: Highlighter,
     configurations: BTreeMap<&'static str, Option<HighlightConfiguration>>,
     cache: VecDeque<(&'static str, String, Vec<Line<'static>>)>,
+    streams: VecDeque<Stream>,
 }
-thread_local! { static ENGINE:RefCell<Engine>=RefCell::new(Engine::default()); }
+#[derive(Clone)]
+struct Stream {
+    language: String,
+    source: String,
+    lines: Vec<Line<'static>>,
+}
+static ENGINE: OnceLock<Mutex<RefCell<Engine>>> = OnceLock::new();
+fn with_engine<T>(handler: impl FnOnce(&RefCell<Engine>) -> T) -> T {
+    let guard = ENGINE
+        .get_or_init(|| Mutex::new(RefCell::new(Engine::default())))
+        .lock()
+        .expect("highlight engine");
+    handler(&guard)
+}
 fn language(name: &str) -> Option<&'static str> {
     match name.to_ascii_lowercase().as_str() {
         "rust" | "rs" => Some("rust"),
@@ -115,7 +130,7 @@ pub(super) fn code(source: &str, name: &str) -> Vec<Line<'static>> {
     if source.len() > 65_536 {
         return plain();
     }
-    ENGINE.with(|engine| {
+    with_engine(|engine| {
         let mut engine = engine.borrow_mut();
         if let Some((_, _, lines)) = engine
             .cache
@@ -181,4 +196,54 @@ fn append(lines: &mut Vec<Line<'static>>, text: &str, style: Style) {
                 .push(Span::styled(safe(part), style));
         }
     }
+}
+
+/// 流式着色是临时视图：追加只重新着色尾部32行，闭合代码块始终重新做完整语义校验
+/// 不把临时颜色写入历史，也不把字符串/注释边界尚未闭合的着色当作最终结果
+pub(super) fn stream(source: &str, name: &str) -> Vec<Line<'static>> {
+    let previous = with_engine(|engine| {
+        engine
+            .borrow()
+            .streams
+            .iter()
+            .rev()
+            .find(|entry| entry.language == name && source.starts_with(&entry.source))
+            .cloned()
+    });
+    if let Some(previous) = &previous
+        && previous.source == source
+    {
+        return previous.lines.clone();
+    }
+    let mut lines = if let Some(previous) = previous {
+        let offset = previous
+            .source
+            .rmatch_indices('\n')
+            .nth(32)
+            .map_or(0, |(offset, _)| offset + 1);
+        let prefix = previous.source[..offset].lines().count();
+        let mut lines = previous.lines[..prefix.min(previous.lines.len())].to_vec();
+        lines.extend(code(&source[offset..], name));
+        lines
+    } else {
+        code(source, name)
+    };
+    if source.ends_with('\n') && lines.last().is_some_and(|line| line.spans.is_empty()) {
+        lines.pop();
+    }
+    if source.len() <= 1_048_576 {
+        with_engine(|engine| {
+            let mut engine = engine.borrow_mut();
+            engine.streams.retain(|entry| entry.language != name);
+            if engine.streams.len() >= 4 {
+                engine.streams.pop_front();
+            }
+            engine.streams.push_back(Stream {
+                language: name.into(),
+                source: source.into(),
+                lines: lines.clone(),
+            });
+        });
+    }
+    lines
 }

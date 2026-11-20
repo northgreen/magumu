@@ -90,6 +90,7 @@ async fn typing_and_prepare_latency() {
 #[tokio::test]
 #[ignore = "显式运行流式回复/长历史滚动基准"]
 async fn streaming_scroll_latency() {
+    let code = std::env::var_os("NEXT_TUI_BENCH_CODE").is_some();
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -130,7 +131,14 @@ async fn streaming_scroll_latency() {
                     state: RunState::Generating,
                     prompt: String::new(),
                     tools: vec![],
-                    text: "持续输出代码片段 wrapped streaming words 中文\n".repeat(200),
+                    text: if code {
+                        format!(
+                            "```rust\n{}",
+                            "fn example() { let value = 42; println!(\"中文\"); }\n".repeat(800)
+                        )
+                    } else {
+                        "持续输出代码片段 wrapped streaming words 中文\n".repeat(200)
+                    },
                     error: None,
                     steps: 1,
                     input_tokens: 0,
@@ -138,6 +146,17 @@ async fn streaming_scroll_latency() {
                     requests: vec![],
                 },
             );
+            let stop = Rc::new(std::cell::Cell::new(false));
+            let finished = stop.clone();
+            let responsiveness = tokio::task::spawn_local(async move {
+                let mut delays = Vec::new();
+                while !finished.get() {
+                    let start = Instant::now();
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    delays.push(start.elapsed().as_micros());
+                }
+                delays
+            });
             snapshot.agents.get_mut(&agent).unwrap().current = Some(501);
             desktop
                 .dispatch(InputAction::Snapshot(Box::new(snapshot.clone())))
@@ -203,6 +222,15 @@ async fn streaming_scroll_latency() {
             println!(
                 "STREAM_SCROLL_US update_p50={} update_p95={} scroll_p50={} scroll_p95={}",
                 frames[10], frames[19], scrolls[10], scrolls[19]
+            );
+            stop.set(true);
+            let mut delays = responsiveness.await.unwrap();
+            delays.sort_unstable();
+            println!(
+                "UI_THREAD_US heartbeat_p50={} heartbeat_p95={} heartbeat_max={}",
+                delays[delays.len() / 2],
+                delays[delays.len() * 95 / 100],
+                delays.last().unwrap()
             );
             desktop.close().await.unwrap();
             app.shutdown().await.unwrap();

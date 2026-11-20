@@ -32,6 +32,10 @@ impl Object {
     pub fn identity(&self) -> u64 {
         self.endpoint.identity()
     }
+    /// 创建者身份仅用于核对对象归属，不授予其依赖目录或代次租约
+    pub fn owner_identity(&self) -> composition_core::BindingId {
+        self.owner.identity()
+    }
     pub fn contract(&self) -> &Contract {
         &self.contract
     }
