@@ -26,7 +26,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             _ => "正在收尾",
         };
         blocks.push(text(vec![Line::styled(label, Style::default().fg(ACCENT))]));
-        blocks.push(text(styled_text(&run.text)));
+        blocks.push(text(crate::render::markdown::render(&run.text)));
     }
     for mail in ui.snapshot.mail.iter().filter(|mail| mail.to == agent.id) {
         blocks.push(text(styled_text(&format!(
@@ -144,7 +144,7 @@ fn message_blocks(message: &next_agent::Message) -> Vec<NativeBlock> {
     } else if message.role == "user" {
         lines.extend(message.content.lines().map(|line| Line::raw(safe(line))));
     } else {
-        lines.extend(styled_text(&message.content));
+        lines.extend(crate::render::markdown::render(&message.content));
     }
     if let Some(finish) = &message.finish
         && let Some(error) = finish.error()

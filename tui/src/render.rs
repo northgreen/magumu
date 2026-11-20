@@ -2,6 +2,7 @@ use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
 pub(crate) mod blocks;
 mod completion;
 pub(crate) mod content;
+pub(crate) mod markdown;
 pub(crate) mod wrapped;
 use ratatui::{
     Frame,
