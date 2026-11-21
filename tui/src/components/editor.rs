@@ -1,12 +1,121 @@
 //! 编辑策略是纯数据组件，文本/光标最终由Desktop按版本提交
 use crate::{BufferKind, Editor};
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
+    Contract, Effect, ExportObject, GuestContext, Value as Wire, component_interface,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Application, Error, Result};
-use std::collections::BTreeMap;
 pub const INTERFACE: &str = "ui.editor/v1";
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_editor_keeps_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "editor".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "key".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
+}
+struct EditorPolicy {
+    workspace: next_agent::components::workspace::WorkspaceServiceClient,
+}
+#[component_interface(namespace = "ui", name = "editor", version = 1)]
+impl EditorPolicy {
+    pub async fn key(
+        &self,
+        context: GuestContext,
+        input: String,
+    ) -> composition_compat::Result<String> {
+        let request: EditorRequest = serde_json::from_str(&input).map_err(foreign)?;
+        serde_json::to_string(&self.apply_key(context, request).await).map_err(foreign)
+    }
+}
+impl EditorPolicy {
+    async fn apply_key(
+        &self,
+        context: GuestContext,
+        mut request: EditorRequest,
+    ) -> Result<EditorReply> {
+        validate(&request.editor)?;
+        let mut submit = None;
+        let mut scroll = 0;
+        let ctrl = request.key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = request.key.modifiers.contains(KeyModifiers::ALT);
+        match request.key.code {
+            KeyCode::Enter if alt || !request.submit_on_enter => request.editor.insert("\n"),
+            KeyCode::Enter => submit = Some(request.editor.take()),
+            KeyCode::Char(character) if !ctrl => request.editor.insert(&character.to_string()),
+            KeyCode::Backspace => request.editor.backspace(),
+            KeyCode::Delete => request.editor.delete(),
+            KeyCode::Left => request.editor.left(),
+            KeyCode::Right => request.editor.right(),
+            KeyCode::Home => request.editor.home(),
+            KeyCode::End => request.editor.end(),
+            KeyCode::Up => {
+                if request.editor.text.contains('\n') && !alt {
+                    request.editor.vertical(false)
+                } else {
+                    request.editor.previous()
+                }
+            }
+            KeyCode::Down => {
+                if request.editor.text.contains('\n') && !alt {
+                    request.editor.vertical(true)
+                } else {
+                    request.editor.next_history()
+                }
+            }
+            KeyCode::PageUp => scroll = -10,
+            KeyCode::PageDown => scroll = 10,
+            KeyCode::Tab => {
+                if let Some(root) = &request.workspace
+                    && let Some(prefix) = request
+                        .editor
+                        .text
+                        .split_whitespace()
+                        .last()
+                        .and_then(|value| value.strip_prefix('@'))
+                {
+                    let output = self
+                        .workspace
+                        .in_context(context)
+                        .complete(root.clone(), prefix.into())
+                        .await
+                        .map_err(bridge)?;
+                    if let Some(value) = serde_json::from_str::<Result<Option<String>>>(&output)?? {
+                        let cut = request.editor.text.len() - prefix.len();
+                        request.editor.text = format!("{}{}", &request.editor.text[..cut], value);
+                        request.editor.cursor = request.editor.text.len();
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(EditorReply {
+            editor: request.editor,
+            submit,
+            scroll,
+        })
+    }
+}
 /// v1适配器只接收规范化的语义编辑事件，不再让用户键位影响旧策略行为
 pub(super) fn legacy_event(
     action: &str,
@@ -44,21 +153,7 @@ pub(super) fn legacy_event(
     Ok(KeyEvent::new(code, KeyModifiers::NONE))
 }
 pub fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "editor".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "key".into(),
-            Method {
-                arguments: vec![Shape::String],
-                output: Shape::String,
-            },
-        )]),
-    }
+    EditorPolicy::contract()
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,93 +207,14 @@ pub(super) async fn install(
                     let workspace = owner
                         .require_object(next_agent::components::workspace::INTERFACE)
                         .await?;
-                    Object::export(&executor, owner, contract(), move |context, _, mut args| {
-                        let workspace = workspace.clone();
-                        Box::pin(async move {
-                            let Wire::String(input) = args.remove(0) else {
-                                unreachable!()
-                            };
-                            let mut request: EditorRequest =
-                                serde_json::from_str(&input).map_err(foreign)?;
-                            let output = async {
-                                validate(&request.editor)?;
-                                let mut submit = None;
-                                let mut scroll = 0;
-                                let ctrl = request.key.modifiers.contains(KeyModifiers::CONTROL);
-                                let alt = request.key.modifiers.contains(KeyModifiers::ALT);
-                                match request.key.code {
-                                    KeyCode::Enter if alt || !request.submit_on_enter => {
-                                        request.editor.insert("\n")
-                                    }
-                                    KeyCode::Enter => submit = Some(request.editor.take()),
-                                    KeyCode::Char(character) if !ctrl => {
-                                        request.editor.insert(&character.to_string())
-                                    }
-                                    KeyCode::Backspace => request.editor.backspace(),
-                                    KeyCode::Delete => request.editor.delete(),
-                                    KeyCode::Left => request.editor.left(),
-                                    KeyCode::Right => request.editor.right(),
-                                    KeyCode::Home => request.editor.home(),
-                                    KeyCode::End => request.editor.end(),
-                                    KeyCode::Up => {
-                                        if request.editor.text.contains('\n') && !alt {
-                                            request.editor.vertical(false)
-                                        } else {
-                                            request.editor.previous()
-                                        }
-                                    }
-                                    KeyCode::Down => {
-                                        if request.editor.text.contains('\n') && !alt {
-                                            request.editor.vertical(true)
-                                        } else {
-                                            request.editor.next_history()
-                                        }
-                                    }
-                                    KeyCode::PageUp => scroll = -10,
-                                    KeyCode::PageDown => scroll = 10,
-                                    KeyCode::Tab => {
-                                        if let Some(root) = &request.workspace
-                                            && let Some(prefix) = request
-                                                .editor
-                                                .text
-                                                .split_whitespace()
-                                                .last()
-                                                .and_then(|value| value.strip_prefix('@'))
-                                        {
-                                            let client = next_agent::components::workspace::WorkspaceServiceClient::new(
-                                                workspace.clone(), context.clone(),
-                                            ).map_err(bridge)?;
-                                            let output = client.complete(root.clone(), prefix.into())
-                                                .await.map_err(bridge)?;
-                                            if let Some(value) =
-                                                serde_json::from_str::<Result<Option<String>>>(
-                                                    &output,
-                                                )??
-                                            {
-                                                let cut = request.editor.text.len() - prefix.len();
-                                                request.editor.text = format!(
-                                                    "{}{}",
-                                                    &request.editor.text[..cut],
-                                                    value
-                                                );
-                                                request.editor.cursor = request.editor.text.len();
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                                Ok::<_, Error>(EditorReply {
-                                    editor: request.editor,
-                                    submit,
-                                    scroll,
-                                })
-                            }
-                            .await;
-                            Ok(Effect::read(Wire::String(
-                                serde_json::to_string(&output).map_err(foreign)?,
-                            )))
-                        })
-                    })
+                    {
+                        let workspace =
+                            next_agent::components::workspace::WorkspaceServiceClient::new(
+                                workspace,
+                                owner.clone(),
+                            )?;
+                        std::rc::Rc::new(EditorPolicy { workspace }).export(&executor, owner)
+                    }
                 })
             },
         )
@@ -257,17 +273,11 @@ pub(super) async fn legacy_key(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let Wire::String(output) = scope
-            .call(
-                &object,
-                "key",
-                vec![Wire::String(serde_json::to_string(&request)?)],
-            )
+        let client = EditorPolicyClient::new(object, scope.context()).map_err(bridge)?;
+        let output = client
+            .key(serde_json::to_string(&request)?)
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("编辑组件返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         let reply = serde_json::from_str::<Result<EditorReply>>(&output)??;
         validate(&reply.editor)?;
         validate_reply(&request, &reply)?;
