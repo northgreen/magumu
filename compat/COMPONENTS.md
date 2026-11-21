@@ -1,148 +1,189 @@
-# 组件接口、创建与装配
+# 声明、组装和使用组件
 
-接口描述和组件生命周期是两件事：`component_interface` 生成对象协议，`Application` 把对象工厂装配成由 core 管理的组件
+组件有两份明确的声明：
 
-可运行的完整例子：
+- `#[component_interface]` 写在方法实现上，描述对外接口，生成契约、分派和客户端
+- `#[derive(Component)]` 写在组件结构体上，描述依赖与宿主输入，生成装配过程
+
+实际安装仍由 `Application` 发起，生命周期由 core 管理。宏不会创建第二套容器或运行时
+
+完整可运行例子：
 
 ```sh
 cargo run -p example --bin components
 ```
 
-源码在 [example/src/bin/components.rs](../example/src/bin/components.rs)，包含两个真正依赖和调用的服务，最后检查执行器资源归零
+源码：[example/src/bin/components.rs](../example/src/bin/components.rs)
 
-## 1. 声明接口并定义实现
+## 1. 声明组件与接口
 
 ```rust,ignore
-struct Echo;
+use composition_compat::{component_interface, GuestContext, Result};
+use composition_host::Component;
 
-#[component_interface(namespace = "demo", name = "echo", version = 1)]
-impl Echo {
-    pub fn echo(&self, text: String) -> Result<String> {
-        Ok(text)
+#[derive(Component)]
+struct Greeter {
+    #[inject]
+    echo: EchoClient,
+
+    #[input]
+    prefix: String,
+}
+
+#[component_interface(namespace = "demo", name = "greeter", version = 1)]
+impl Greeter {
+    pub async fn greet(&self, caller: GuestContext, name: String) -> Result<String> {
+        self.echo
+            .in_context(caller)
+            .echo(format!("{}，{name}", self.prefix))
+            .await
     }
 }
 ```
 
-这是一处定义，产生：
+`echo` 只声明一次，宏会从 `EchoClient` 取得接口身份，生成 core 依赖列表，并在每次激活时取得和验证服务，再填入该字段。不再手写 `vec!["demo.echo/v1"]`、`require_object` 和 `EchoClient::new`
 
-- `demo.echo/v1` 的 `Contract`：方法、参数、返回类型及指纹
-- 参数转换和方法分派，不需要再写 `match method`
-- `EchoClient`：调用方直接使用 `echo(text).await`
+`prefix` 是宿主输入，不是服务依赖。它会进入生成的 `GreeterInputs`，不会被当成可从目录查找的服务
 
-此时没有运行实例。普通 struct 保存实现和状态，宏不替它创建 Runtime、授予权限或装配依赖
+每个字段必须明确标记 `inject` 或 `input`。没有标记、重复标记或未知选项会报错，不根据字段类型偷偷猜测权限
 
-## 2. 创建对象并装配成组件
+## 2. 组装
 
 ```rust,ignore
-application
-    .provide(Echo::contract(), |owner, executor| {
-        Box::pin(async move {
-            Rc::new(Echo).export(&executor, owner)
-        })
-    })
-    .await?;
+application.install::<Greeter>(GreeterInputs {
+    prefix: "你好".into(),
+}).await?;
 ```
 
-这里才发生实际装配：
+这次调用依次完成：
 
-1. `provide` 根据契约定义提供项，将工厂挂到应用根
-2. core 在依赖满足时激活工厂
-3. `Rc::new(Echo)` 创建实现，`export` 发布原代次的对象
-4. 返回的 `Service` 用于管理这项已安装服务
+1. 根据输入固定接口身份与依赖绑定，校验契约及冲突
+2. 将装配定义挂到应用根，由 core 解析依赖
+3. 激活时解析已声明依赖、创建实现、运行具名初始化
+4. 导出对象并发布服务
 
-工厂只解析依赖、创建具名对象并登记必要清理，不内联业务分派或长生命周期循环。构造失败要沿原作用域回收，不能把“登记了契约”当成“服务已可用”
+返回 `InstalledComponent`，含组件 ID 和提供的接口列表，可显式 `retire().await`。单接口可以 `into_service()` 转为原有 `Service` 管理门面，不重复安装
 
-## 3. 声明并取得依赖
-
-依赖 Echo 的 Greeter 使用 `provide_with`，需要显式声明 Echo：
+安装到指定生命周期下：
 
 ```rust,ignore
-application
-    .provide_with(
-        Greeter::contract(),
-        vec![Echo::interface_id().key()],
-        |owner, executor| {
-            Box::pin(async move {
-                let object = owner.require_object(&Echo::interface_id().key()).await?;
-                let echo = EchoClient::new(object, owner.clone())?;
-                Rc::new(Greeter { echo }).export(&executor, owner)
-            })
-        },
-    )
-    .await?;
+application.install_in::<Greeter>(&parent, inputs).await?;
 ```
 
-依赖解析、激活、退役和逆操作仍属于 core。一个状态权威需要同时提供公开和受限接口时，使用 `provide_bundle_in` 发布多个对象，共享一份实现状态，不拆成两个权威
+子组件随父作用域退役；依赖的服务不因此成为它的子组件。跨 Runtime 的父作用域会被拒绝
 
-## 4. 使用生成客户端
+## 3. 输入不是用户配置格式
+
+`GreeterInputs` 是宿主构造参数，需要 `Clone + 'static`，不要求 `Send`、`Serialize` 或 `Default`
+
+输入可以是经过严格解析的配置，也可以是 `Rc`、共享状态、通道等可信宿主资源。`Clone` 的含义由类型决定：克隆 `Rc` 共享权威状态，不等于复制数据库、任务历史或权限
+
+每次激活重新构造组件。需要新建的状态放在具名初始化或导出函数中，不把上次激活的服务对象当输入复用
+
+## 4. 动态接口身份
+
+依赖使用配置选择的运行时接口：
 
 ```rust,ignore
-let interface = Greeter::interface_id().key();
-let caller = application.scope("example.caller", vec![interface.clone()]).await?;
-let object = caller.require(&interface).await?;
-let greeter = GreeterClient::new(object, caller.context())?;
-let reply = greeter.greet("世界".into()).await?;
-caller.close().await?;
+#[inject(identity = inputs.settings.model_identity())]
+model: ModelServiceClient,
 ```
 
-客户端构造会核对完整契约指纹，调用仍经过 core，不返回原始 `Rc<Greeter>`。Lua 和原生模块使用同一个对象协议，Rust 的生成客户端不要求另一份语言专用服务
+表达式在 `prepare` 时只执行一次。声明依赖和激活解析使用同一个 `Dependency<ModelServiceClient>`，重激活不会重新求值配置或重新猜服务名
 
-服务需要继续调用依赖时，方法接收注入的 `GuestContext`：
+默认单接口的提供身份也可以指定：
 
 ```rust,ignore
-pub async fn greet(&self, caller: GuestContext, name: String) -> Result<String> {
-    self.echo.in_context(caller).echo(format!("你好，{name}")).await
+#[component(identity = inputs.settings.service_identity())]
+```
+
+身份变化需要重新装配。方法的参数 Shape、wire 名称、版本校验和指纹验证不会被放宽
+
+## 5. 具名初始化
+
+```rust,ignore
+#[derive(Component)]
+#[component(initialize = initialize_greeter)]
+struct Greeter {
+    #[inject]
+    echo: EchoClient,
+}
+
+async fn initialize_greeter(
+    instance: Greeter,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Greeter> {
+    // 在此登记受管订阅或清理责任
+    Ok(instance)
 }
 ```
 
-`GuestContext` 不进入 wire 参数，也不出现在生成客户端的参数中。`in_context` 只更换此次调用的记账上下文，保留原对象及代次，不重新解析同名服务、不增加权限
+初始化在依赖解析后、服务发布前执行。部分失败时，已登记的回执仍归 core 清理；清理失败保留 Faulted，不靠丢弃对象伪造成功
 
-## 5. 运行时身份与对象能力
+初始化不应发送一次性模型请求或执行工具。依赖替换可能重新激活组件，任务必须继续使用协调器的一次性执行许可
 
-模型别名、工具名、API type 和语言名可以在运行时变化，方法集合仍由宏定义：
+## 6. 多接口共享状态与异步装配
 
-- `Service::contract_at(identity)`：只替换根接口身份，方法 Shape 不变
-- `ServiceClient::new_at(object, context, identity)`：按该身份校验完整指纹
-- `Rc<Service>::export_owned(executor, code_owner, identity)`：固定原代码所有者
-- `ObjectRef<Interface>`：已知对象参数和返回值，构造时核对完整指纹
+Desktop 等单一状态权威可声明一组提供项：
 
-窗口 `split` 返回同类窗口对象时，Shape 只引用接口身份，不递归构造整份窗口契约
+```rust,ignore
+#[derive(Component)]
+#[component(
+    contracts = desktop_contracts(),
+    exports = export_desktop
+)]
+struct DesktopAssembly {
+    #[input]
+    state: Rc<RefCell<Ui>>,
+}
+```
 
-代码所有者与业务资源所有者不能合并。Desktop 导出的 Buffer／Window／Surface 由 Desktop 代码实现，但每次操作还要通过保存的 `Authority` 核对原内容提供者、绑定和 revision；宏不会代替这些业务检查
+`exports` 是具名函数：接收 `Rc<DesktopAssembly>`、本次 `GuestContext` 和 `LocalExecutor`，返回 `Result<Vec<Object>>`。返回集合必须与声明完全一致；公开和受限门面仍属于一个 core 组件、同一个 owner，不能复制状态权威
 
-## 6. 错误、回执和数据格式
+导出需要异步准备时，使用 `exports_async = export_provider`；函数返回 Future，宏显式等待。不能同时配置 `exports` 与 `exports_async`，多接口必须同时声明 `contracts`
 
-- `Result<T>` 表达对象调用错误，或通过受管子调用完成资源登记后的数据结果
-- `Result<TypedEffect<T>>` 同时交付数据与逆操作；输出转换失败也保留 `undo`
-- 业务原本使用 `String(JSON Result)` 时，仍返回这个字符串，不把业务失败改成桥接错误
-- `ComponentValue` 的 Record／Variant 带名义类型身份，不能在同一个协议版本里替换原来的 JSON 字符串
-- 明确为 `Dynamic` 的边界才使用 `Value`，已知对象用 `ObjectRef`，不靠宽泛类型绕过校验
+初始化、导出函数保持普通 Rust 可读结构，不把长业务闭包塞进属性。Buffer／Window／Surface 等子能力仍是对象，不自动变成 core 组件；它们原来的 `Authority`、代码 owner 和内容 owner 检查继续存在
 
-`#[component_method(name = "provider-load")]` 可让 Rust 的 `provider_load` 保留原 wire 名称。重复名称、非法选项、零版本、泛型方法和不支持的 receiver 会报错，不静默略过
+## 7. 使用服务
 
-## 7. 在真实业务中从哪里看
+生成客户端继续提供语义方法：
 
-| 调用链 | 定义与创建 | 调用方 |
-|---|---|---|
-| Coordinator 与事件流 | `agent/src/components/coordinator.rs` 的具名服务与安装函数 | 同文件对外 Client 门面、`tui/src/components/bridge.rs` |
-| 模型与观察者 | `agent/src/components/model.rs` | 模型请求及上下文压缩使用的受管模型客户端 |
-| Provider／Adapter | `agent/src/components/adapter.rs` | `agent/src/components/providers.rs`、app 的候选预检 |
-| 组件管理命令 | `app/src/components/service.rs`、`commands.rs` | 管理命令通过 `ManagerServiceClient` 调用 |
-| Desktop 子能力 | `tui/src/components/desktop_service.rs`、`buffer.rs`、`window.rs`、`surface.rs` | `tui/tests/typed_interfaces.rs` 的外部 Rust 调用 |
-| Action／Command | `tui/src/components/action_registry.rs`、`command_registry.rs` | 统一动作派发及默认命令组件 |
-| 内容与主题 | `content.rs`、`appearance.rs`、`theme_provider.rs` | 后台内容准备与独立主题刷新 |
+```rust,ignore
+let name = Greeter::interface_id().key();
+let caller = application.scope("caller", vec![name.clone()]).await?;
+let greeter = GreeterClient::new(caller.require(&name).await?, caller.context())?;
+let result = greeter.greet("世界".into()).await?;
+caller.close().await?;
+```
 
-TUI 重导出公开的 `DesktopClient`、`BufferClient`、`WindowClient`、`SurfaceClient` 及对应接口类型；不重导出受限 Control 能力。客户端类型存在不等于持有对象或获授调用权限
+组件字段里的依赖已自动解析。这里的 `Scope` 是一次外部调用的生命周期，不是重复安装 Greeter
 
-## 8. 手写协议仍适用的边界
+方法注入的 `GuestContext` 不进入 wire 参数。`client.in_context(caller)` 保留原对象和代次，只改变本次调用的资源记账上下文；不会解析同名新实现或增加目录权限
 
-业务固定接口不再维护平行的手写 `Contract`、字符串分派和客户端。下面几类仍需要动态协议操作：
+Rust、Lua 和原生模块仍调用同一份服务，不存在语言专属注册表
 
-- `compat` 的 Kernel、`bind_native` 等底座：从运行时目录处理任意业务契约
-- `host::language` 与 `compat::language::bind_value` 的通用代理：转发事先未知的方法和对象，同时保留代码租约与原签发者
-- `compat-native`、Lua 代理及语言运行时的 ABI 编解码：处理外部模块提供的任意契约
-- app 清单配置的可选入口：方法名与参数接口由清单在运行时决定
-- 一次性工厂、逆操作和 Run 启动的 `Endpoint`：它们是生命周期调用，不是重复的对象接口
-- 测试里的旧手写契约与恶意对象：用于独立核对指纹和拒绝行为
+## 8. 动态清单与底层入口
 
-语言 Backend 的固定 `describe/prepare` 与工厂 `instantiate` 本身也使用生成契约和客户端；保留的是它们周围真正的通用转发层
+普通 Rust 组件使用派生装配。运行时才知道接口的清单由 `PreparedAssembly::native` 保存 `Definition` 和激活工厂，再经 `component` 生成同一 core 组件定义
+
+动态装配保留未知契约、语言工厂的 Continue 和自发布行为；依赖来自清单 `requires`，仍按原受限目录解析，不能以动态为由获得宿主控制面
+
+`provide*`、`Loader::native` 仍是底层公开 API，供通用 Kernel、ABI、语言代次代理、测试和特殊运行时桥接使用。业务安装点不再手工复制依赖列表和客户端构造
+
+## 9. 实际代码导航
+
+| 场景 | 位置 |
+|---|---|
+| 依赖绑定与客户端能力 | `compat/src/binding.rs` |
+| 派生字段、输入及初始化生成 | `compat-macros/src/assembly.rs` |
+| 装配准备、安装及动态桥接 | `host/src/assembly.rs` |
+| 两个互相调用的最小组件 | `example/src/bin/components.rs` |
+| 基础服务 | `agent/src/components/journal.rs`、`catalog.rs`、`workspace.rs` |
+| 动态模型、工具与 Provider | `agent/src/components/model.rs`、`tool.rs`、`providers.rs` |
+| 管理命令依赖注入 | `app/src/components/commands.rs` |
+| Desktop 多接口共享权威 | `tui/src/components/desktop_service.rs` |
+| 默认工作区及初始化 | `tui/src/components/workspace.rs` |
+| 动态清单 | `app/src/components/loading.rs` |
+
+接口格式和业务行为保持原约定：JSON Result 不改成桥接错误，已知对象使用 `ObjectRef`，回执使用 `TypedEffect`，输出转换失败不丢 `undo`。装配声明不会替代权限、取消、lease、generation 或 revision 检查

@@ -2,6 +2,8 @@
 
 同一Application中的可信装配入口；不暴露给模型工具或普通扩展
 
+管理服务和命令通过derive(Component)/install装配，inject字段生成依赖列表和受检客户端，inputs不当用户JSON格式。loading.rs将清单Definition放入同一PreparedAssembly::native，再生成core Component；保留未知契约/Continue/自发布与受限目录，factory/entry仍是运行时协议，不能强行归为Rust静态字段
+
 - `mod.rs`：管理清单、依赖顺序、替换/退役和原生代码租约；UI模块归Desktop会话，非UI能力归应用根。受管模块失败替换恢复旧工厂并报告原错误，恢复失败同时报告，不隐瞒部分结果
 - `service.rs`：ManagerService用component_interface生成固定管理契约与Client，provider_load映射既有provider-load。业务方法结果继续编码JSON Result，不能改成桥接Err；命令回调用原context构造生成Client，不把调用者资源身份换成装配owner
 - `loading.rs`：预先校验语法/ABI/契约，依赖使用Interfaces.restricted复用已授予服务槽。原生模块可直接自描述；Lua可返回Object让宿主发布，无需重复配置业务类型绑定

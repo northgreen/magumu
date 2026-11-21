@@ -3,6 +3,7 @@
 包名composition_host；必须在Tokio LocalSet中创建，Application持有一个core Runtime、一个compat LocalExecutor和统一Interfaces目录。agent、TUI和宿主扩展共享同一个Application，不在子系统中私建Runtime
 
 - lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
+- assembly.rs：ComponentAssembly/PreparedAssembly/InstalledComponent；Component派生的inject字段生成同一Dependency描述及resolve，input只接收可信宿主参数。install/install_in复用core挂载；多接口检查返回集合，初始化部分失败保留原回执清理。动态清单用PreparedAssembly::native保留Continue/自发布和受限Interfaces，不另建容器
 - language.rs：prepare_language短暂解析Backend发现入口，Compiled固定原工厂；retain让代码generation Scope随派生工厂存活，discovery仅绑定可退役的入口。scope_root用于可信长寿命代码代次，不继承临时加载动作。实例最先登记Object.pin_owner租约，最后释放，根关闭时必须先完成VM清理再允许语言代次退役
 - 语言固定describe/prepare/instantiate通过compat::language生成Client调用；retain/discovery仍按传入对象契约转发事先未知的方法，不把任意业务对象降级成固定语言接口，也不复制契约或改变签发来源
 - tests/lifecycle.rs：并发幂等启动、共享根、调用回执释放及旧调用者拒绝
@@ -18,6 +19,10 @@ Service和Scope不在Drop中执行异步清理。Scope最后一个句柄丢弃�
 scope会继承compat::active_context中的真实调用者作为父作用域，但必须验证属于同一Runtime；跨服务派生的短作用域不能挂到代码提供者或另一应用下。provide/mount仍显式装配到应用根，避免共享服务随某个Run一起退役
 
 provide_with声明服务依赖；provide_in和scope_in显式绑定父作用域并继承其View，供UI等独立所有权子树使用。provide_bundle_in让同一状态权威发布多个契约并验证返回集合完全一致，不能为公开/受限门面复制状态权威。provider只读取当前可发现的提供者身份，不返回服务值或提供调用权限
+
+业务组件优先derive(Component)和install/install_in，不再同时手写依赖字符串与require_object。prepare固化动态身份，激活只克隆绑定、解析原身份并创建对象；初始化/导出是显式具名函数。ClientBinding只生成契约/构造受检客户端，Dependency不会解析未声明服务或借装配时机扩大权限。既有provide接口保留为通用底层，不能让业务并存两份装配实现
+
+tests/assembly.rs、assembly_bundle.rs覆盖依赖重绑定、动态身份只求值一次、初始化失败回收、重复依赖去重、缺失依赖错误、多接口单owner和跨Runtime父域拒绝；最终须连同所有动态模块和PTY运行，不能只验宏展开
 
 Application.cancellation提供根关闭信号，Run使用其子token；shutdown先触发协作取消，再退役树。core自动回收已移除子组件对应的父级退役回执，短作用域不会在长寿命应用根累积无效回执
 

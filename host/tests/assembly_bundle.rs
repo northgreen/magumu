@@ -110,3 +110,44 @@ async fn foreign_parent_is_rejected_without_creating_component_state() {
         })
         .await;
 }
+
+#[derive(Component)]
+#[component(contracts=bundle_contracts(),exports_async=export_incomplete_bundle)]
+struct IncompleteBundle {
+    #[input]
+    calls: Rc<Cell<usize>>,
+}
+async fn export_incomplete_bundle(
+    instance: Rc<IncompleteBundle>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> Result<Vec<Object>> {
+    tokio::task::yield_now().await;
+    instance.calls.set(instance.calls.get() + 1);
+    let reader = Rc::new(Counter {
+        value: Rc::new(Cell::new(0)),
+    });
+    Ok(vec![reader.export(&executor, owner)?])
+}
+#[tokio::test]
+async fn incomplete_async_exports_are_rejected_and_the_failed_component_is_reclaimed() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = Application::new();
+            app.start().await.unwrap();
+            let calls = Rc::new(Cell::new(0));
+            assert!(
+                app.install::<IncompleteBundle>(IncompleteBundleInputs {
+                    calls: calls.clone()
+                })
+                .await
+                .is_err()
+            );
+            assert_eq!(calls.get(), 1);
+            assert!(app.provider("bundle.read/v1").await.unwrap().is_none());
+            assert!(app.provider("bundle.control/v1").await.unwrap().is_none());
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
+}

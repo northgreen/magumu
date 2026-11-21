@@ -2,6 +2,8 @@
 
 过程宏包 composition_compat_macros，只依赖 syn/quote，不依赖语言解释器或运行时；由 composition_compat 重新导出
 
+assembly.rs的derive(Component)由composition_host重导出，生成ComponentAssembly和同名Inputs；字段必须显式inject/input，只允许具体具名结构体。inject(identity=inputs.foo())在prepare求值一次，声明和每次激活resolve共用同一Dependency；生成局部变量使用字段序号避免前导下划线/同名组合冲突。inputs要求Clone+'static不要求Send/Serialize；初始化和同步/异步多接口导出只调用具名函数，不藏业务控制流。未知/重复选项、未分类字段与不完整多接口选项必须报错；assembly_tests.rs保留拒绝案例
+
 quote!内部同样按普通Rust代码分行，重复字段Shape和参数解码生成使用具名片段，不以整行TokenStream隐藏分支和错误路径。调整排版不改变生成的公开契约、字段顺序、方法注入、回执或类型化客户端校验；需通过全工作区宏使用者与动态加载测试
 
 native.rs中的native_interface生成composition_native::typed::NativeExport，使用NativeValue转换普通数据/能力，Host参数注入而非外部反序列化，EffectValue保持回执。该宏同样不包含业务语言绑定

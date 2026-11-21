@@ -8,6 +8,6 @@
 
 共享版本和依赖写入根 Cargo.toml，不添加成员级 Cargo.lock
 
-src/bin/components.rs使用component_interface与composition_host公开API，串联Echo与依赖它的Greeter，展示声明/创建/装配/依赖/类型化调用。运行cargo run -p example --bin components；必须实际断言返回值、显式关闭调用Scope和Application，并检查执行器端点归零。跨服务调用使用注入caller和生成客户端in_context，不误用装配者的资源身份
+src/bin/components.rs使用component_interface、derive(Component)与composition_host公开API，串联Echo与依赖它的Greeter，展示inject一次声明依赖、input传入prefix、install创建/装配及类型化调用。运行cargo run -p example --bin components；必须实际断言返回值、显式关闭调用Scope和Application，并检查执行器端点归零。跨服务调用使用注入caller和生成客户端in_context，不误用装配者的资源身份
 
 `src/bin/lua.rs` 是 Rust/LuaJIT 协作示例，脚本位于 `lua/`。运行 `cargo run -p example --bin lua`。在一个 LocalSet 中使用 Runtime::new_local 和兼容层 LocalExecutor；原生回调捕获 Rc 并断言所属线程。保留嵌入式 LuaJIT 的 `jit.version` 断言及关闭后资源归零检查。原 Rust 示例保持为默认二进制

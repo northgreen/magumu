@@ -2,6 +2,8 @@
 
 这里实现真正经core调用的能力提供者与客户端，依赖composition_host::Application，不能在组件内部创建隐藏Runtime
 
+安装统一通过derive(Component)/install：inject字段一次声明服务依赖，input字段接收宿主配置/共享资源。复杂Provider/Coordinator/Tool使用具名Assembly及初始化/导出函数；运行时模型/工具描述挂载前固定。不能重新手写依赖列表和require_object来重复字段声明。普通Observer/Answer等调用级对象不安装成core组件；短调用Scope仍归原Run，不因宏迁移长寿命化
+
 - model.rs：每模型别名对应一个自描述core服务；原生Model只保存在提供者内，外部客户端仅持Application与接口身份。generate用JSON请求和受管观察者对象发送事件，tokens返回精确无符号计数；业务错误序列化保持agent::Error类型
 - adapter.rs：开放API type的describe/open契约及内置Chat Completions组件；描述校验严格options/parameters Schema。open只建客户端，内置模型共享同Provider连接池。公共客户端契约为api.model_client/v1，generate沿用model.rs的观察/取消桥
 - providers.rs：Provider装配、跨模型信号量、逐attempt子作用域、结构化错误重试与首事件锁存；事件发布后禁止重放，退避不持并发许可。模型服务硬依赖Adapter代次，重激活只绑定配置，不运行生成。非法装配回收已建模型，不残留半套服务

@@ -2,6 +2,8 @@
 
 装配闭包只克隆具名实现并转交，不在provide/provide_bundle/Object::export中嵌套展开注册、清理和整份方法分派。资源释放写成具名函数，明确原owner与当前绑定；每种Buffer操作独立方法，不以压成一行规避函数拆分。格式检查通过不代表结构可读
 
+所有安装点使用derive(Component)和install_in；inject字段同时声明/解析依赖，input保留原Ui/目录/通道身份。Desktop、Theme、CommandRegistry以单个Assembly导出公开/受限门面，仍只有一个owner；内容、工具绑定的动态契约只准备一次。initialize/exports/exports_async为具名函数，注册回执/终端恢复/订阅泵收尾保持显式。调用时Scope和Buffer/Window/Surface子对象不是独立装配组件，不为使用派生而制造生命周期层级
+
 固定服务和子能力统一用component_interface及生成Client；contract函数只转交生成契约，运行时内容/工具绑定身份用contract_at。components重导出公开DesktopClient/BufferClient/WindowClient/SurfaceClient及接口类型，控制面不随之公开。客户端和方法存在不等于获授对象；Authority、原owner、revision和模态检查仍在具名实现里。原生快路径不因迁移重新增加每键RPC/JSON往返
 
 action_registry.rs是ui.actions/v1独立目录，动作实现归提供者；action_dispatch.rs统一键盘/命令的语义执行、参数/公开版本/代次检查。可信本地操作不RPC；外部按键动作由目录监管后台任务、同视图非重入，退出回收。旧异步失败只取消原输入generation，不干预新Hydra

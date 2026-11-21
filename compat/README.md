@@ -35,6 +35,8 @@
 
 组件从声明、创建、装配到实际调用的完整说明见[组件接口指南](COMPONENTS.md)，可运行 `cargo run -p example --bin components`
 
+业务装配使用composition_host重导出的derive(Component)：inject字段经ClientBinding生成唯一Dependency描述，install时自动声明并解析；input字段只接收宿主参数。接口宏仍只描述方法，不把依赖/安装/生命周期隐式混进对象调用协议
+
 ```rust,ignore
 use composition_compat::{ComponentValue, component_interface, Result};
 

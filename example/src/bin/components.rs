@@ -3,11 +3,14 @@ use composition_compat::{ExportObject, GuestContext, Result, component_interface
 use composition_host::{Application, Component};
 
 #[derive(Component)]
-struct Echo {}
+struct Echo {
+    #[input]
+    prefix: String,
+}
 #[component_interface(namespace = "demo", name = "echo", version = 1)]
 impl Echo {
     pub fn echo(&self, text: String) -> Result<String> {
-        Ok(text)
+        Ok(format!("{}{text}", self.prefix))
     }
 }
 
@@ -15,6 +18,8 @@ impl Echo {
 struct Greeter {
     #[inject]
     echo: EchoClient,
+    #[input]
+    prefix: String,
 }
 #[component_interface(namespace = "demo", name = "greeter", version = 1)]
 impl Greeter {
@@ -22,7 +27,7 @@ impl Greeter {
         // 依赖能力来自装配，资源记账沿本次实际调用者，不能误用装配者的上下文
         self.echo
             .in_context(caller)
-            .echo(format!("你好，{name}"))
+            .echo(format!("{}，{name}", self.prefix))
             .await
     }
 }
@@ -36,10 +41,18 @@ async fn run() -> Result<()> {
     let application = Application::new();
     application.start().await?;
 
-    // 接口宏没有创建组件；provide才将工厂挂到应用根，由core激活和发布对象
-    application.install::<Echo>(EchoInputs {}).await?;
+    // 接口宏不创建组件；install根据装配声明挂载工厂，再由core激活和发布
+    let echo = application
+        .install::<Echo>(EchoInputs {
+            prefix: String::new(),
+        })
+        .await?;
 
-    application.install::<Greeter>(GreeterInputs {}).await?;
+    application
+        .install::<Greeter>(GreeterInputs {
+            prefix: "你好".into(),
+        })
+        .await?;
 
     let name = Greeter::interface_id().key();
     let caller = application
@@ -50,6 +63,24 @@ async fn run() -> Result<()> {
     assert_eq!(reply, "你好，世界");
     println!("{reply}");
 
+    caller.close().await?;
+    // 依赖更换后core重建Greeter绑定；旧客户端仍绑原代次，不静默指向新实现
+    echo.retire().await?;
+    application
+        .install::<Echo>(EchoInputs {
+            prefix: "回声2:".into(),
+        })
+        .await?;
+    application.runtime().settle().await?;
+    assert!(greeter.greet("旧调用".into()).await.is_err());
+    let caller = application
+        .scope("replacement.caller", vec![Greeter::interface_id().key()])
+        .await?;
+    let object = caller.require(&Greeter::interface_id().key()).await?;
+    let greeter = GreeterClient::new(object, caller.context())?;
+    let reply = greeter.greet("世界".into()).await?;
+    assert_eq!(reply, "回声2:你好，世界");
+    println!("{reply}");
     caller.close().await?;
     application.shutdown().await?;
     assert_eq!(application.executor().live_endpoints(), 0);

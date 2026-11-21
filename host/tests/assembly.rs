@@ -125,11 +125,12 @@ async fn dynamic_dependency_identity_is_evaluated_only_when_preparing() {
         .run_until(async {
             let app = Application::new();
             app.start().await.unwrap();
-            app.install::<Echo>(EchoInputs {
-                prefix: String::new(),
-            })
-            .await
-            .unwrap();
+            let provider = app
+                .install::<Echo>(EchoInputs {
+                    prefix: String::new(),
+                })
+                .await
+                .unwrap();
             let evaluations = Rc::new(Cell::new(0));
             let prepared = Selected::prepare(SelectedInputs {
                 selection: Selection {
@@ -143,6 +144,28 @@ async fn dynamic_dependency_identity_is_evaluated_only_when_preparing() {
                 .await
                 .unwrap();
             assert_eq!(evaluations.get(), 1);
+            provider.retire().await.unwrap();
+            app.install::<Echo>(EchoInputs {
+                prefix: "replacement:".into(),
+            })
+            .await
+            .unwrap();
+            app.runtime().settle().await.unwrap();
+            let caller = app
+                .scope_root("selected-caller", vec![Selected::interface_id().key()])
+                .await
+                .unwrap();
+            let object = caller
+                .require(&Selected::interface_id().key())
+                .await
+                .unwrap();
+            let client = SelectedClient::new(object, caller.context()).unwrap();
+            assert_eq!(
+                client.echo("hello".into()).await.unwrap(),
+                "replacement:hello"
+            );
+            assert_eq!(evaluations.get(), 1, "重激活不能重新计算配置中的依赖身份");
+            caller.close().await.unwrap();
             parent.close().await.unwrap();
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
@@ -228,4 +251,69 @@ fn conflicting_dependencies_and_duplicate_exports_are_rejected_before_mount() {
             Box::pin(async { Ok(vec![]) })
         });
     assert!(result.is_err());
+}
+
+#[derive(Component)]
+struct TwoReferences {
+    #[inject]
+    first: EchoClient,
+    #[inject]
+    second: EchoClient,
+}
+#[component_interface(namespace = "assembly", name = "two_refs", version = 1)]
+impl TwoReferences {
+    pub async fn join(&self, caller: GuestContext) -> Result<String> {
+        let first = self
+            .first
+            .in_context(caller.clone())
+            .echo("one".into())
+            .await?;
+        let second = self.second.in_context(caller).echo("two".into()).await?;
+        Ok(format!("{first}/{second}"))
+    }
+}
+#[tokio::test]
+async fn repeated_fields_share_a_dependency_slot_but_both_resolve() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let prepared = TwoReferences::prepare(TwoReferencesInputs {}).unwrap();
+            assert_eq!(prepared.dependencies().len(), 1);
+            let app = Application::new();
+            app.start().await.unwrap();
+            app.install::<Echo>(EchoInputs {
+                prefix: "ok:".into(),
+            })
+            .await
+            .unwrap();
+            app.install::<TwoReferences>(TwoReferencesInputs {})
+                .await
+                .unwrap();
+            let scope = app
+                .scope_root("two-refs", vec![TwoReferences::interface_id().key()])
+                .await
+                .unwrap();
+            let client = TwoReferencesClient::new(
+                scope
+                    .require(&TwoReferences::interface_id().key())
+                    .await
+                    .unwrap(),
+                scope.context(),
+            )
+            .unwrap();
+            assert_eq!(client.join().await.unwrap(), "ok:one/ok:two");
+            scope.close().await.unwrap();
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+#[tokio::test]
+async fn missing_dependency_returns_an_error_and_reclaims_the_unstarted_component() {
+    tokio::task::LocalSet::new().run_until(async{
+        let app=Application::new();app.start().await.unwrap();
+        let result=app.install::<Consumer>(ConsumerInputs{suffix:"!".into()}).await;
+        assert!(matches!(result,Err(composition_compat::Error::InvalidDefinition(message))if message.contains("依赖未就绪")));
+        app.shutdown().await.unwrap();
+        assert_eq!(app.executor().live_endpoints(),0);
+    }).await;
 }
