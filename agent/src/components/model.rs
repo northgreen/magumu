@@ -108,8 +108,13 @@ fn identity_for_key(key: &str) -> InterfaceId {
         major: 1,
     }
 }
-struct ModelService {
+pub(crate) struct ModelService {
     implementation: Rc<dyn Model>,
+}
+impl ModelService {
+    pub(crate) fn new(implementation: Rc<dyn Model>) -> Self {
+        Self { implementation }
+    }
 }
 #[component_interface(namespace = "agent", name = "model_template", version = 1)]
 impl ModelService {
@@ -128,7 +133,7 @@ impl ModelService {
         generate_observed(self.implementation.clone(), context, observer, request).await
     }
 }
-pub(crate) struct ModelObserver {
+pub struct ModelObserver {
     root_cancel: CancellationToken,
     cancel: CancellationToken,
     events: Rc<RefCell<Option<mpsc::Sender<ModelEvent>>>>,

@@ -41,13 +41,13 @@ pub(super) async fn preflight(
         {
             return Err(Error::Configuration("Adapter工厂契约不匹配".into()));
         }
-        let Wire::String(description) = object
-            .invoke(&context, "describe", vec![])
-            .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Configuration("Adapter描述类型错误".into()));
-        };
+        let factory = next_agent::components::adapter::AdapterFactoryClient::new_at(
+            object,
+            context.clone(),
+            next_agent::components::adapter::contract(api_type, *version).interface,
+        )
+        .map_err(bridge)?;
+        let description = factory.describe().await.map_err(bridge)?;
         let descriptor: next_agent::components::adapter::Descriptor =
             serde_json::from_str(&description)?;
         descriptor.validate()?;
@@ -60,17 +60,17 @@ pub(super) async fn preflight(
                     provider: provider.clone(),
                     model: model.clone(),
                 };
-                let Wire::Object(client) = object
-                    .invoke(
-                        &context,
-                        "open",
-                        vec![Wire::String(serde_json::to_string(&request)?)],
-                    )
+                let client = factory
+                    .open(serde_json::to_string(&request)?)
                     .await
-                    .map_err(bridge)?
-                else {
-                    return Err(Error::Configuration("Adapter.open返回类型错误".into()));
-                };
+                    .map_err(|error| {
+                        if matches!(error, composition_compat::Error::ContractMismatch(_)) {
+                            Error::Configuration("Adapter客户端契约不匹配".into())
+                        } else {
+                            bridge(error)
+                        }
+                    })?
+                    .object;
                 if client.contract().fingerprint().map_err(bridge)?
                     != next_agent::components::adapter::client_contract()
                         .fingerprint()

@@ -3,7 +3,7 @@
 //! Provider持有跨模型共享配额，Model只决定身份和预算，Adapter负责协议。
 //! 首个已发布事件是不可重放边界；失败只能在此前按策略重试，退避不占并发许可
 use crate::*;
-use composition_compat::{Effect, GuestContext, Object, Value as Wire};
+use composition_compat::{ExportObject, GuestContext, Object, ObjectRef, component_interface};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -18,6 +18,60 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 struct Policy {
     budget: Arc<Semaphore>,
     retry: RetryPolicy,
+}
+struct ProviderModelService {
+    application: Application,
+    client: Object,
+    policy: Policy,
+    model: ModelConfig,
+    provider: String,
+    allows_tools: bool,
+}
+#[component_interface(namespace = "agent", name = "provider_model_template", version = 1)]
+impl ProviderModelService {
+    pub async fn tokens(
+        &self,
+        context: GuestContext,
+        input: String,
+    ) -> composition_compat::Result<u64> {
+        let client = super::adapter::ApiModelServiceClient::new(self.client.clone(), context)?;
+        let span = tracing::info_span!("provider_request", provider = %self.provider, model = %self.model.name);
+        client.tokens(input).instrument(span).await
+    }
+    pub async fn generate(
+        &self,
+        context: GuestContext,
+        input: String,
+        observer: ObjectRef<super::model::ModelObserver>,
+    ) -> composition_compat::Result<String> {
+        let span = tracing::info_span!("provider_request", provider = %self.provider, model = %self.model.name);
+        let result = generate(self, &context, input, observer.object)
+            .instrument(span)
+            .await;
+        serde_json::to_string(&result).map_err(foreign)
+    }
+}
+struct AttemptObserver {
+    observer: Object,
+    published: Rc<Cell<bool>>,
+    stop: CancellationToken,
+}
+#[component_interface(namespace = "agent", name = "model_observer", version = 1)]
+impl AttemptObserver {
+    pub async fn cancelled(&self) -> composition_compat::Result<()> {
+        self.stop.cancelled().await;
+        Ok(())
+    }
+    pub async fn push(
+        &self,
+        caller: GuestContext,
+        input: String,
+    ) -> composition_compat::Result<()> {
+        self.published.set(true);
+        super::model::ModelObserverClient::new(self.observer.clone(), caller)?
+            .push(input)
+            .await
+    }
 }
 
 pub async fn install(application: &Application, providers: &[ProviderConfig]) -> Result<Models> {
@@ -132,56 +186,48 @@ async fn bind(
         provider: provider.clone(),
         model: model.clone(),
     };
-    let Wire::Object(client) = adapter
-        .invoke(
-            &owner,
-            "open",
-            vec![Wire::String(
-                serde_json::to_string(&request).map_err(foreign)?,
-            )],
-        )
-        .await?
-    else {
-        return Err(foreign("Adapter.open未返回客户端"));
-    };
+    let factory = super::adapter::AdapterFactoryClient::new_at(
+        adapter,
+        owner.clone(),
+        super::adapter::contract(&provider.adapter, provider.adapter_version).interface,
+    )?;
+    let client = factory
+        .open(serde_json::to_string(&request).map_err(foreign)?)
+        .await
+        .map_err(|error| {
+            if matches!(error, composition_compat::Error::ContractMismatch(_)) {
+                foreign("Adapter客户端契约不匹配")
+            } else {
+                error
+            }
+        })?
+        .object;
     if client.contract().fingerprint()? != super::adapter::client_contract().fingerprint()? {
         return Err(foreign("Adapter客户端契约不匹配"));
     }
-    let host = application.clone();
     let contract = super::model::contract(&provider.model_id(&model));
-    Object::export(executor, owner, contract, move |context, method, args| {
-        let (host, client, policy, model) =
-            (host.clone(), client.clone(), policy.clone(), model.clone());
-        let span =
-            tracing::info_span!("provider_request",provider=%provider.name,model=%model.name);
-        Box::pin(
-            async move {
-                if method == "tokens" {
-                    return Ok(Effect::read(client.invoke(&context, &method, args).await?));
-                }
-                let result =
-                    generate(&host, &context, &client, args, &model, policy, allows_tools).await;
-                Ok(Effect::read(Wire::String(
-                    serde_json::to_string(&result).map_err(foreign)?,
-                )))
-            }
-            .instrument(span),
-        )
+    Rc::new(ProviderModelService {
+        application: application.clone(),
+        client,
+        policy,
+        model,
+        provider: provider.name,
+        allows_tools,
     })
+    .export_owned(executor, owner.core_owner(), contract.interface)
 }
 async fn generate(
-    application: &Application,
+    service: &ProviderModelService,
     context: &GuestContext,
-    client: &Object,
-    mut args: Vec<Wire>,
-    model: &ModelConfig,
-    policy: Policy,
-    allows_tools: bool,
+    input: String,
+    observer: Object,
 ) -> Result<()> {
-    let Wire::String(input) = &args[0] else {
-        unreachable!()
-    };
-    let mut request: ModelRequest = serde_json::from_str(input)?;
+    let application = &service.application;
+    let client = &service.client;
+    let model = &service.model;
+    let policy = service.policy.clone();
+    let allows_tools = service.allows_tools;
+    let mut request: ModelRequest = serde_json::from_str(&input)?;
     if !allows_tools && !request.tools.is_empty() {
         return Err(Error::InvalidArguments(
             "Adapter不支持工具调用，请选择无工具角色或支持工具的API type".into(),
@@ -196,12 +242,11 @@ async fn generate(
     }
     // Provider限制是所有消费者的上限；null保留不发送限制的语义
     request.output_limit = request.output_limit.or(model.output_limit());
-    args[0] = Wire::String(serde_json::to_string(&request)?);
-    let Wire::Object(observer) = args.remove(1) else {
-        unreachable!()
-    };
+    let input = serde_json::to_string(&request)?;
     let published = Rc::new(Cell::new(false));
-    let cancelled = observer.invoke(context, "cancelled", vec![]);
+    let observer_client = super::model::ModelObserverClient::new(observer.clone(), context.clone())
+        .map_err(bridge)?;
+    let cancelled = observer_client.cancelled();
     tokio::pin!(cancelled);
     for attempt in 1..=policy.retry.max_attempts {
         let permit = tokio::select! {biased;_=&mut cancelled=>return Err(Error::Cancelled),permit=policy.budget.acquire()=>permit.map_err(|_|Error::Cancelled)?};
@@ -229,13 +274,9 @@ async fn generate(
             let started = Cell::new(false);
             let operation = async {
                 started.set(true);
-                scope
-                    .call(
-                        client,
-                        "generate",
-                        vec![args[0].clone(), Wire::Object(proxy)],
-                    )
-                    .await
+                let client =
+                    super::adapter::ApiModelServiceClient::new(client.clone(), scope.context())?;
+                client.generate(input.clone(), ObjectRef::new(proxy)?).await
             };
             tokio::pin!(operation);
             tokio::select!{biased;_=&mut cancelled=>{cancelled_request=true;stop.cancel();if started.get(){operation.await}else{Err(composition_compat::Error::Closed)}},result=&mut operation=>result}.map_err(bridge)
@@ -255,9 +296,6 @@ async fn generate(
                     "Provider尝试资源清理失败：{error}"
                 )));
             }
-        };
-        let Wire::String(value) = value else {
-            return Err(Error::Protocol("Adapter客户端终态类型错误".into()));
         };
         let result: Result<()> = serde_json::from_str(&value)?;
         if !retryable(&result, &policy.retry)
@@ -284,22 +322,12 @@ fn attempt_observer(
     published: Rc<Cell<bool>>,
     stop: CancellationToken,
 ) -> composition_compat::Result<Object> {
-    Object::export(
-        &application.executor(),
-        owner,
-        super::model::observer_contract(),
-        move |caller, method, args| {
-            let (observer, published, stop) = (observer.clone(), published.clone(), stop.clone());
-            Box::pin(async move {
-                if method == "cancelled" {
-                    stop.cancelled().await;
-                    return Ok(Effect::read(Wire::Null));
-                }
-                published.set(true);
-                Ok(Effect::read(observer.invoke(&caller, "push", args).await?))
-            })
-        },
-    )
+    Rc::new(AttemptObserver {
+        observer,
+        published,
+        stop,
+    })
+    .export(&application.executor(), owner)
 }
 fn retryable(result: &Result<()>, policy: &RetryPolicy) -> bool {
     match result {
