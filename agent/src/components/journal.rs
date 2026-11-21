@@ -1,10 +1,7 @@
 //! Journal写入是独立受管服务；业务确认只能在checkpoint完成后发出
 use crate::*;
 use composition_compat::{Contract, ExportObject, component_interface};
-use std::{
-    rc::Rc,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 pub const INTERFACE: &str = "agent.journal/v1";
 pub fn contract() -> Contract {
     JournalService::contract()
@@ -15,7 +12,9 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
+#[derive(composition_host::Component)]
 struct JournalService {
+    #[input]
     journal: Arc<Mutex<Journal>>,
 }
 #[component_interface(namespace = "agent", name = "journal", version = 1)]
@@ -47,10 +46,7 @@ pub(crate) async fn install(application: &Application, journal: Journal) -> Resu
     }
     let journal = Arc::new(Mutex::new(journal));
     application
-        .provide(contract(), move |owner, executor| {
-            let journal = journal.clone();
-            Box::pin(async move { Rc::new(JournalService { journal }).export(&executor, owner) })
-        })
+        .install::<JournalService>(JournalServiceInputs { journal })
         .await
         .map_err(bridge)?;
     Ok(JournalClient {

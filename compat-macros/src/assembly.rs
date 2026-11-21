@@ -65,7 +65,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut dependency_contracts = Vec::new();
     let mut resolve = Vec::new();
     let mut construct = Vec::new();
-    for field in &fields.named {
+    for (index, field) in fields.named.iter().enumerate() {
         let field_name = field.ident.as_ref().unwrap();
         let ty: &Type = &field.ty;
         let attrs = field
@@ -98,7 +98,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 Ok(())
             })?;
         }
-        let binding = format_ident!("__dependency_{}", field_name);
+        let binding = format_ident!("__dependency_{index}");
         let create = match binding_identity {
             Some(expr) => quote! {::composition_compat::Dependency::<#ty>::at(#expr)?},
             None => quote! {::composition_compat::Dependency::<#ty>::new()?},

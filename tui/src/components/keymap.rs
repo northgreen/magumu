@@ -31,7 +31,11 @@ mod contract_tests {
         );
     }
 }
+#[derive(composition_host::Component)]
 struct KeymapService {
+    #[inject]
+    _actions: super::action_registry::ActionRegistryClient,
+    #[input]
     directory: Rc<RefCell<crate::keymap::registry::Directory>>,
 }
 #[component_interface(namespace = "ui", name = "keymaps", version = 1)]
@@ -50,16 +54,8 @@ pub(super) async fn install(
     root: &GuestContext,
     directory: Rc<RefCell<crate::keymap::registry::Directory>>,
 ) -> Result<()> {
-    app.provide_in(
-        root,
-        contract(),
-        vec![super::action_registry::INTERFACE.into()],
-        move |owner, executor| {
-            let directory = directory.clone();
-            Box::pin(async move { Rc::new(KeymapService { directory }).export(&executor, owner) })
-        },
-    )
-    .await
-    .map_err(|error| Error::Protocol(error.to_string()))?;
+    app.install_in::<KeymapService>(root, KeymapServiceInputs { directory })
+        .await
+        .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())
 }

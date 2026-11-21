@@ -1,6 +1,5 @@
 use crate::*;
 use composition_compat::{Contract, ExportObject, GuestContext, ObjectRef, component_interface};
-use std::rc::Rc;
 
 #[cfg(test)]
 mod tests {
@@ -76,7 +75,9 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
+#[derive(composition_host::Component)]
 struct ContextService {
+    #[input]
     application: Application,
 }
 #[component_interface(namespace = "agent", name = "context", version = 1)]
@@ -119,13 +120,9 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
         }
         return Ok(());
     }
-    let host = application.clone();
     application
-        .provide(contract(), move |owner, executor| {
-            let host = host.clone();
-            Box::pin(async move {
-                Rc::new(ContextService { application: host }).export(&executor, owner)
-            })
+        .install::<ContextService>(ContextServiceInputs {
+            application: application.clone(),
         })
         .await
         .map_err(bridge)?;

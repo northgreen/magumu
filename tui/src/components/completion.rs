@@ -37,7 +37,36 @@ mod tests {
 pub fn contract() -> Contract {
     CompletionPolicy::contract()
 }
-struct CompletionPolicy;
+#[derive(composition_host::Component)]
+#[component(initialize=initialize_completion)]
+struct CompletionPolicy {
+    #[inject]
+    desktop: super::control::ControlClient,
+}
+async fn initialize_completion(
+    instance: CompletionPolicy,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<CompletionPolicy> {
+    let desktop = instance.desktop.clone();
+    let cleanup = executor.endpoint(move |_, _| {
+        let desktop = desktop.clone();
+        Box::pin(async move {
+            Ok(Effect::new(
+                Wire::Null,
+                Box::new(move |context| Box::pin(mark_completion_offline(desktop, context))),
+            ))
+        })
+    })?;
+    owner.invoke(cleanup, Wire::Null).await?;
+    Ok(instance)
+}
+async fn mark_completion_offline(
+    desktop: super::control::ControlClient,
+    context: GuestContext,
+) -> composition_compat::Result<()> {
+    desktop.in_context(context).completion_offline().await
+}
 #[component_interface(namespace = "ui", name = "completion", version = 1)]
 impl CompletionPolicy {
     pub fn filter(&self, input: String) -> composition_compat::Result<String> {
@@ -82,33 +111,7 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 }
 pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
     application
-        .provide_in(
-            root,
-            contract(),
-            vec![super::control::INTERFACE.into()],
-            move |owner, executor| {
-                Box::pin(async move {
-                    let desktop = owner.require_object(super::control::INTERFACE).await?;
-                    let desktop = super::control::ControlClient::new(desktop, owner.clone())?;
-                    let cleanup = executor.endpoint(move |_, _| {
-                        let desktop = desktop.clone();
-                        Box::pin(async move {
-                            Ok(Effect::new(
-                                Wire::Null,
-                                Box::new(move |context| {
-                                    Box::pin(async move {
-                                        desktop.in_context(context).completion_offline().await?;
-                                        Ok(())
-                                    })
-                                }),
-                            ))
-                        })
-                    })?;
-                    owner.invoke(cleanup, Wire::Null).await?;
-                    Rc::new(CompletionPolicy).export(&executor, owner)
-                })
-            },
-        )
+        .install_in::<CompletionPolicy>(root, CompletionPolicyInputs {})
         .await
         .map_err(bridge)?;
     Ok(())

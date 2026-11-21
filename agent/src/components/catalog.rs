@@ -17,8 +17,11 @@ struct Entry {
     spec: ToolSpec,
     owner: composition_core::BindingId,
 }
-pub(crate) struct CatalogService {
+#[derive(composition_host::Component)]
+struct CatalogService {
+    #[input]
     entries: Rc<RefCell<BTreeMap<String, Entry>>>,
+    #[input]
     runtime: composition_core::Runtime,
 }
 #[component_interface(namespace = "agent", name = "tools", version = 1)]
@@ -96,13 +99,7 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
     let entries = Rc::new(RefCell::new(BTreeMap::new()));
     let runtime = application.runtime();
     application
-        .provide(contract(), move |owner, executor| {
-            let service = Rc::new(CatalogService {
-                entries: entries.clone(),
-                runtime: runtime.clone(),
-            });
-            Box::pin(async move { service.export(&executor, owner) })
-        })
+        .install::<CatalogService>(CatalogServiceInputs { entries, runtime })
         .await
         .map_err(bridge)?;
     Ok(())

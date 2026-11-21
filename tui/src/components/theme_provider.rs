@@ -30,7 +30,9 @@ mod contract_tests {
         );
     }
 }
+#[derive(composition_host::Component)]
 struct ThemeProvider {
+    #[input]
     source: String,
 }
 #[component_interface(namespace = "ui", name = "theme_provider", version = 1)]
@@ -50,12 +52,7 @@ pub(super) async fn install_default(
     let source = serde_json::to_string(&default_theme())
         .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
     application
-        .provide_in(parent, contract(), vec![], move |owner, executor| {
-            let source = source.clone();
-            Box::pin(
-                async move { std::rc::Rc::new(ThemeProvider { source }).export(&executor, owner) },
-            )
-        })
+        .install_in::<ThemeProvider>(parent, ThemeProviderInputs { source })
         .await?;
     Ok(())
 }

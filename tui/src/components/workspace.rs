@@ -1,8 +1,12 @@
 //! 默认四Tab装配只初始化一次，不随依赖重新激活覆盖用户布局
-use composition_compat::{Contract, ExportObject, GuestContext, component_interface};
+#[cfg(test)]
+use composition_compat::{Contract, ExportObject};
+use composition_compat::{GuestContext, component_interface};
 use next_agent::{Application, Error, Result};
-use std::rc::Rc;
+#[derive(composition_host::Component)]
+#[component(initialize=initialize_workspace)]
 struct DefaultWorkspace {
+    #[inject]
     control: super::control::ControlClient,
 }
 #[component_interface(namespace = "ui", name = "workspace", version = 1)]
@@ -11,27 +15,24 @@ impl DefaultWorkspace {
         self.control.in_context(context).select(index).await
     }
 }
+#[cfg(test)]
 fn contract() -> Contract {
     DefaultWorkspace::contract()
 }
 pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
     application
-        .provide_in(
-            root,
-            contract(),
-            vec![super::control::INTERFACE.into()],
-            move |owner, executor| {
-                Box::pin(async move {
-                    let control = owner.require_object(super::control::INTERFACE).await?;
-                    let control = super::control::ControlClient::new(control, owner.clone())?;
-                    control.initialize().await?;
-                    Rc::new(DefaultWorkspace { control }).export(&executor, owner)
-                })
-            },
-        )
+        .install_in::<DefaultWorkspace>(root, DefaultWorkspaceInputs {})
         .await
         .map_err(|error| Error::Protocol(format!("默认工作区装配失败：{error}")))?;
     Ok(())
+}
+async fn initialize_workspace(
+    instance: DefaultWorkspace,
+    _owner: GuestContext,
+    _executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<DefaultWorkspace> {
+    instance.control.initialize().await?;
+    Ok(instance)
 }
 #[cfg(test)]
 mod tests {

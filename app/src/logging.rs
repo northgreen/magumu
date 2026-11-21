@@ -1,5 +1,7 @@
 //! 独立诊断日志：后台有界队列、完整 JSONL 事件轮转、跨进程串行写入
-use composition_compat::{ExportObject, component_interface};
+#[cfg(test)]
+use composition_compat::ExportObject;
+use composition_compat::component_interface;
 use next_agent::{Error, Result};
 use std::{
     fs::{File, OpenOptions},
@@ -23,7 +25,9 @@ pub struct Logging {
     write_errors: Arc<AtomicUsize>,
     secrets: Arc<RwLock<Vec<String>>>,
 }
+#[derive(composition_host::Component)]
 struct Diagnostics {
+    #[input]
     logging: std::rc::Rc<Logging>,
 }
 #[component_interface(namespace = "app", name = "diagnostics", version = 1)]
@@ -39,13 +43,9 @@ impl Logging {
         self: &std::rc::Rc<Self>,
         application: &next_agent::Application,
     ) -> next_agent::Result<()> {
-        let diagnostics = self.clone();
         application
-            .provide(Diagnostics::contract(), move |owner, executor| {
-                let service = std::rc::Rc::new(Diagnostics {
-                    logging: diagnostics.clone(),
-                });
-                Box::pin(async move { service.export(&executor, owner) })
+            .install::<Diagnostics>(DiagnosticsInputs {
+                logging: self.clone(),
             })
             .await
             .map_err(|error| next_agent::Error::Protocol(error.to_string()))?;
