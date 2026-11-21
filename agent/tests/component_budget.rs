@@ -1,16 +1,165 @@
-use composition_compat::{Effect, Object, Value as Wire};
+//! 外部模型客户端共用宿主配额；排队取消不能影响正在生成的请求
+use composition_compat::{Effect, GuestContext, LocalExecutor, Object, Value as Wire};
 use next_agent::*;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Default)]
+struct QuotaProbe {
+    active: Rc<Cell<usize>>,
+    peak: Rc<Cell<usize>>,
+    entered: Rc<Cell<usize>>,
+    signal: Rc<tokio::sync::Notify>,
+    release: CancellationToken,
+}
+impl QuotaProbe {
+    fn export(
+        &self,
+        owner: GuestContext,
+        executor: &LocalExecutor,
+    ) -> composition_compat::Result<Object> {
+        let probe = self.clone();
+        Object::export(
+            executor,
+            owner,
+            components::model::contract("shared"),
+            move |context, method, args| {
+                let probe = probe.clone();
+                Box::pin(async move { probe.invoke(context, method, args).await })
+            },
+        )
+    }
+    async fn invoke(
+        &self,
+        context: GuestContext,
+        method: String,
+        mut args: Vec<Wire>,
+    ) -> composition_compat::Result<Effect> {
+        let Wire::String(input) = args.remove(0) else {
+            unreachable!()
+        };
+        if method == "tokens" {
+            return Ok(Effect::read(Wire::Unsigned(input.len() as u64)));
+        }
+        let Wire::Object(observer) = args.remove(0) else {
+            unreachable!()
+        };
+        self.active.set(self.active.get() + 1);
+        self.peak.set(self.peak.get().max(self.active.get()));
+        self.entered.set(self.entered.get() + 1);
+        self.signal.notify_one();
+
+        let result = tokio::select! {
+            _ = self.release.cancelled() => Ok(()),
+            _ = observer.invoke(&context, "cancelled", vec![]) => Err(Error::Cancelled),
+        };
+        if result.is_ok() {
+            let event = serde_json::to_string(&ModelEvent::Finished).unwrap();
+            observer
+                .invoke(&context, "push", vec![Wire::String(event)])
+                .await?;
+        }
+        self.active.set(self.active.get() - 1);
+        Ok(Effect::read(Wire::String(
+            serde_json::to_string(&result).unwrap(),
+        )))
+    }
+}
+
+fn generate(
+    model: Rc<dyn Model>,
+    cancel: CancellationToken,
+) -> tokio::task::JoinHandle<Result<()>> {
+    tokio::task::spawn_local(async move {
+        let (sender, _receiver) = tokio::sync::mpsc::channel(4);
+        let request = ModelRequest {
+            messages: vec![],
+            tools: vec![],
+            output_limit: Some(100),
+        };
+        model.generate(request, sender, cancel).await
+    })
+}
+
 #[tokio::test]
 async fn external_model_clients_share_host_quota_and_cancel_while_queued() {
-    tokio::task::LocalSet::new().run_until(async{
-    let application=Application::new();application.start().await.unwrap();let active=Rc::new(Cell::new(0));let peak=Rc::new(Cell::new(0));let entered=Rc::new(Cell::new(0));let signal=Rc::new(tokio::sync::Notify::new());let release=CancellationToken::new();let(a,p,e,n,r)=(active.clone(),peak.clone(),entered.clone(),signal.clone(),release.clone());
-    application.provide(components::model::contract("shared"),move|owner,executor|{let(a,p,e,n,r)=(a.clone(),p.clone(),e.clone(),n.clone(),r.clone());Box::pin(async move{Object::export(&executor,owner,components::model::contract("shared"),move|context,method,mut args|{let(a,p,e,n,r)=(a.clone(),p.clone(),e.clone(),n.clone(),r.clone());Box::pin(async move{
-        let Wire::String(input)=args.remove(0)else{unreachable!()};if method=="tokens"{return Ok(Effect::read(Wire::Unsigned(input.len()as u64)));}let Wire::Object(observer)=args.remove(0)else{unreachable!()};a.set(a.get()+1);p.set(p.get().max(a.get()));e.set(e.get()+1);n.notify_one();let result=tokio::select!{_=r.cancelled()=>Ok(()),_=observer.invoke(&context,"cancelled",vec![])=>Err(Error::Cancelled)};if result.is_ok(){observer.invoke(&context,"push",vec![Wire::String(serde_json::to_string(&ModelEvent::Finished).unwrap())]).await?;}a.set(a.get()-1);Ok(Effect::read(Wire::String(serde_json::to_string(&result).unwrap())))
-    })})})}).await.unwrap();let mut config=Config::demo();config.max_per_model=1;let client=start_in_application(application.clone(),config,BTreeMap::from([("shared".into(),Rc::new(DemoModel)as Rc<dyn Model>)]),Tools::in_application(application.clone()),Journal::memory(),Snapshot::default()).unwrap();client.snapshot().await.unwrap();
-    let request=||ModelRequest { messages:vec![],tools:vec![], output_limit: Some(100) };let first=components::model::client(application.clone(),"shared");let second=components::model::client(application.clone(),"shared");let third=components::model::client(application.clone(),"shared");let task=tokio::task::spawn_local(async move{let(tx,_rx)=tokio::sync::mpsc::channel(4);first.generate(request(),tx,CancellationToken::new()).await});tokio::time::timeout(Duration::from_secs(2),signal.notified()).await.unwrap();
-    let waiting=tokio::task::spawn_local(async move{let(tx,_rx)=tokio::sync::mpsc::channel(4);second.generate(request(),tx,CancellationToken::new()).await});let token=CancellationToken::new();let cancelled=token.clone();let cancel=tokio::task::spawn_local(async move{let(tx,_rx)=tokio::sync::mpsc::channel(4);third.generate(request(),tx,cancelled).await});
-    tokio::time::timeout(Duration::from_secs(2),async{loop{if application.status().await.unwrap().fibers.iter().filter(|fiber|fiber.name=="model.request").count()==3{break;}tokio::task::yield_now().await;}}).await.unwrap();assert_eq!(active.get(),1);assert!(!waiting.is_finished());token.cancel();assert_eq!(tokio::time::timeout(Duration::from_secs(2),cancel).await.unwrap().unwrap(),Err(Error::Cancelled));assert_eq!(active.get(),1);release.cancel();task.await.unwrap().unwrap();waiting.await.unwrap().unwrap();assert_eq!(entered.get(),2);assert_eq!(peak.get(),1);assert_eq!(active.get(),0);client.shutdown().await.unwrap();application.shutdown().await.unwrap();
-}).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            application.start().await.unwrap();
+            let probe = QuotaProbe::default();
+            let implementation = probe.clone();
+            application
+                .provide(
+                    components::model::contract("shared"),
+                    move |owner, executor| {
+                        let implementation = implementation.clone();
+                        Box::pin(async move { implementation.export(owner, &executor) })
+                    },
+                )
+                .await
+                .unwrap();
+            let mut config = Config::demo();
+            config.max_per_model = 1;
+            let models = BTreeMap::from([("shared".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+            let client = start_in_application(
+                application.clone(),
+                config,
+                models,
+                Tools::in_application(application.clone()),
+                Journal::memory(),
+                Snapshot::default(),
+            )
+            .unwrap();
+            client.snapshot().await.unwrap();
+
+            // 第一个请求占满配额，其余两个客户端只能等待宿主队列
+            let first = components::model::client(application.clone(), "shared");
+            let second = components::model::client(application.clone(), "shared");
+            let third = components::model::client(application.clone(), "shared");
+            let task = generate(first, CancellationToken::new());
+            tokio::time::timeout(Duration::from_secs(2), probe.signal.notified())
+                .await
+                .unwrap();
+            let waiting = generate(second, CancellationToken::new());
+            let token = CancellationToken::new();
+            let cancelled = generate(third, token.clone());
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let status = application.status().await.unwrap();
+                    let requests = status
+                        .fibers
+                        .iter()
+                        .filter(|fiber| fiber.name == "model.request")
+                        .count();
+                    if requests == 3 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(probe.active.get(), 1);
+            assert!(!waiting.is_finished());
+
+            token.cancel();
+            let result = tokio::time::timeout(Duration::from_secs(2), cancelled)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(result, Err(Error::Cancelled));
+            assert_eq!(probe.active.get(), 1);
+
+            // 释放原请求后只有未取消的等待者进入，峰值并发始终为1
+            probe.release.cancel();
+            task.await.unwrap().unwrap();
+            waiting.await.unwrap().unwrap();
+            assert_eq!(probe.entered.get(), 2);
+            assert_eq!(probe.peak.get(), 1);
+            assert_eq!(probe.active.get(), 0);
+            client.shutdown().await.unwrap();
+            application.shutdown().await.unwrap();
+        })
+        .await;
 }

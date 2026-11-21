@@ -4,7 +4,10 @@ use crate::{
     coordinator::Input,
     runner::{Authorization, WorkerEvent},
 };
-use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
+use composition_compat::{
+    Contract, Effect, GuestContext, InterfaceId, LocalExecutor, Method, Object, Shape,
+    Value as Wire,
+};
 use std::{collections::BTreeMap, rc::Rc};
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -51,21 +54,137 @@ fn variant(case: &str, value: Wire) -> Wire {
     }
 }
 pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
-    application.provide_with(contract(),vec![super::coordinator::INTERFACE.into()],move|owner,executor|{let client=client.clone();Box::pin(async move{let local=executor.clone();Object::export(&executor,owner,contract(),move|context,_,mut args|{let client=client.clone();let local=local.clone();Box::pin(async move{
-        let Wire::String(input)=args.remove(0)else{unreachable!()};let request:Request=serde_json::from_str(&input).map_err(foreign)?;
-        if request.spec.generation!=0{let actual=super::catalog::snapshot(&client.application()).await.map_err(foreign)?;let expected=serde_json::to_value(&request.spec).map_err(foreign)?;if !actual.iter().any(|spec|serde_json::to_value(spec).is_ok_and(|spec|spec==expected)){return Ok(Effect::read(variant("error",Wire::String(serde_json::to_string(&Error::ToolUnavailable(request.spec.name)).map_err(foreign)?))));}}
-        let(tx,rx)=oneshot::channel();client.tx.send(Input::Worker(WorkerEvent::Authorize{run:request.run,spec:request.spec,call:request.call,approved:request.approved,reply:tx})).await.map_err(foreign)?;
-        let output=match rx.await.map_err(foreign)?{
-            Err(error)=>variant("error",Wire::String(serde_json::to_string(&error).map_err(foreign)?)),
-            Ok(Authorization::Allowed)=>variant("allowed",Wire::Null),
-            Ok(Authorization::Special(value))=>variant("special",Wire::String(serde_json::to_string(&value).map_err(foreign)?)),
-            Ok(result)=>{let(case,answer)=match result{Authorization::Pending(answer)=>("pending",answer),Authorization::Wait(answer)=>("wait",answer),Authorization::Question(answer)=>("question",answer),_=>unreachable!()};
-                let state=Rc::new(Mutex::new(AnswerState::Pending(answer)));let descriptor=Contract{interface:identity("answer"),types:BTreeMap::new(),methods:BTreeMap::from([("wait".into(),Method{arguments:vec![Shape::Object(super::control::identity())],output:Shape::String})])};
-                let answer=Object::export(&local,context,descriptor,move|context,_,mut args|{let state=state.clone();Box::pin(async move{let Wire::Object(control)=args.remove(0)else{unreachable!()};let mut state=state.lock().await;let result=match &mut *state{AnswerState::Done(result)=>result.clone(),AnswerState::Pending(answer)=>{let result=tokio::select!{biased;_=control.invoke(&context,"wait",vec![])=>Err(Error::Cancelled),answer=answer=>answer.map_err(|_|Error::Cancelled)};*state=AnswerState::Done(result.clone());result}};Ok(Effect::read(Wire::String(serde_json::to_string(&result).map_err(foreign)?)))})})?;variant(case,Wire::Object(answer))
-            }
-        };Ok(Effect::read(output))
-    })})})}).await.map_err(bridge)?;
+    application
+        .provide_with(
+            contract(),
+            vec![super::coordinator::INTERFACE.into()],
+            move |owner, executor| {
+                let client = client.clone();
+                Box::pin(async move { export_policy(&executor, owner, client) })
+            },
+        )
+        .await
+        .map_err(bridge)?;
     Ok(())
+}
+fn export_policy(
+    executor: &LocalExecutor,
+    owner: GuestContext,
+    client: Client,
+) -> composition_compat::Result<Object> {
+    let local = executor.clone();
+    Object::export(executor, owner, contract(), move |context, _, args| {
+        Box::pin(request_authorization(
+            client.clone(),
+            local.clone(),
+            context,
+            args,
+        ))
+    })
+}
+async fn request_authorization(
+    client: Client,
+    executor: LocalExecutor,
+    context: GuestContext,
+    mut args: Vec<Wire>,
+) -> composition_compat::Result<Effect> {
+    let Wire::String(input) = args.remove(0) else {
+        unreachable!("授权契约已校验String参数")
+    };
+    let request: Request = serde_json::from_str(&input).map_err(foreign)?;
+    if !current_tool(&client, &request.spec).await? {
+        let error = Error::ToolUnavailable(request.spec.name);
+        return Ok(Effect::read(variant("error", json_value(&error)?)));
+    }
+    let (reply, answer) = oneshot::channel();
+    client
+        .tx
+        .send(Input::Worker(WorkerEvent::Authorize {
+            run: request.run,
+            spec: request.spec,
+            call: request.call,
+            approved: request.approved,
+            reply,
+        }))
+        .await
+        .map_err(foreign)?;
+    let decision = answer.await.map_err(foreign)?;
+    let output = export_decision(&executor, context, decision)?;
+    Ok(Effect::read(output))
+}
+async fn current_tool(client: &Client, spec: &ToolSpec) -> composition_compat::Result<bool> {
+    if spec.generation == 0 {
+        return Ok(true);
+    }
+    let actual = super::catalog::snapshot(&client.application())
+        .await
+        .map_err(foreign)?;
+    let expected = serde_json::to_value(spec).map_err(foreign)?;
+    Ok(actual
+        .iter()
+        .any(|spec| serde_json::to_value(spec).is_ok_and(|spec| spec == expected)))
+}
+fn json_value(value: &impl serde::Serialize) -> composition_compat::Result<Wire> {
+    Ok(Wire::String(serde_json::to_string(value).map_err(foreign)?))
+}
+fn export_decision(
+    executor: &LocalExecutor,
+    context: GuestContext,
+    decision: Result<Authorization>,
+) -> composition_compat::Result<Wire> {
+    let (case, answer) = match decision {
+        Err(error) => return Ok(variant("error", json_value(&error)?)),
+        Ok(Authorization::Allowed) => return Ok(variant("allowed", Wire::Null)),
+        Ok(Authorization::Special(value)) => return Ok(variant("special", json_value(&value)?)),
+        Ok(Authorization::Pending(answer)) => ("pending", answer),
+        Ok(Authorization::Wait(answer)) => ("wait", answer),
+        Ok(Authorization::Question(answer)) => ("question", answer),
+    };
+    let state = Rc::new(Mutex::new(AnswerState::Pending(answer)));
+    let answer = Object::export(
+        executor,
+        context,
+        answer_contract(),
+        move |context, _, args| Box::pin(wait_for_answer(state.clone(), context, args)),
+    )?;
+    Ok(variant(case, Wire::Object(answer)))
+}
+fn answer_contract() -> Contract {
+    Contract {
+        interface: identity("answer"),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([(
+            "wait".into(),
+            Method {
+                arguments: vec![Shape::Object(super::control::identity())],
+                output: Shape::String,
+            },
+        )]),
+    }
+}
+/// 锁保护一次性接收者与缓存终态；重复wait复用同一答案，取消优先于排队答案
+async fn wait_for_answer(
+    state: Rc<Mutex<AnswerState>>,
+    context: GuestContext,
+    mut args: Vec<Wire>,
+) -> composition_compat::Result<Effect> {
+    let Wire::Object(control) = args.remove(0) else {
+        unreachable!("回答契约已校验控制对象")
+    };
+    let mut state = state.lock().await;
+    let result = match &mut *state {
+        AnswerState::Done(result) => result.clone(),
+        AnswerState::Pending(answer) => {
+            let result = tokio::select! {
+                biased;
+                _ = control.invoke(&context, "wait", vec![]) => Err(Error::Cancelled),
+                answer = answer => answer.map_err(|_| Error::Cancelled),
+            };
+            *state = AnswerState::Done(result.clone());
+            result
+        }
+    };
+    Ok(Effect::read(json_value(&result)?))
 }
 enum AnswerState {
     Pending(oneshot::Receiver<String>),

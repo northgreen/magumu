@@ -46,12 +46,27 @@ fn derive(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 indexes.iter().map(|n| quote!(self.#n)).collect()
             };
             let construct = construct(quote!(Self), &data.fields, &names, &bindings);
-            let shape = quote!(::composition_compat::Shape::Record(::std::collections::BTreeMap::from([#((#keys.into(),<#types as ::composition_compat::ComponentValue>::shape(types))),*])));
-            let encode = quote!(Ok(::composition_compat::Value::Record{type_name:#type_name,fields: ::std::collections::BTreeMap::from([#((#keys.into(),::composition_compat::ComponentValue::into_value(#accesses)?)),*])}));
+            let shape = record_shape(&keys, &types);
+            let encode = quote! {
+                Ok(::composition_compat::Value::Record {
+                    type_name: #type_name,
+                    fields: ::std::collections::BTreeMap::from([
+                        #((#keys.into(), ::composition_compat::ComponentValue::into_value(#accesses)?)),*
+                    ])
+                })
+            };
             let decode = quote! {
-                let ::composition_compat::Value::Record{type_name,mut fields}=value else{return Err(::composition_compat::Error::ValueType(stringify!(#name)));};
-                if type_name.as_str()!=::std::any::type_name::<Self>()||fields.len()!=#len{return Err(::composition_compat::Error::ValueType(stringify!(#name)));}
-                #(let #bindings=<#types as ::composition_compat::ComponentValue>::from_value(fields.remove(#keys).ok_or(::composition_compat::Error::ValueType(#keys))?)?;)*
+                let ::composition_compat::Value::Record { type_name, mut fields } = value else {
+                    return Err(::composition_compat::Error::ValueType(stringify!(#name)));
+                };
+                if type_name.as_str() != ::std::any::type_name::<Self>() || fields.len() != #len {
+                    return Err(::composition_compat::Error::ValueType(stringify!(#name)));
+                }
+                #(
+                    let #bindings = <#types as ::composition_compat::ComponentValue>::from_value(
+                        fields.remove(#keys).ok_or(::composition_compat::Error::ValueType(#keys))?
+                    )?;
+                )*
                 Ok(#construct)
             };
             (shape, encode, decode)
@@ -71,27 +86,81 @@ fn derive(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 let keys = names.iter().map(ToString::to_string).collect::<Vec<_>>();
                 let len = names.len();
                 let pattern = construct(quote!(Self::#v), &variant.fields, &names, &bindings);
-                let shape = quote!(::composition_compat::Shape::Record(::std::collections::BTreeMap::from([#((#keys.into(),<#types as ::composition_compat::ComponentValue>::shape(types))),*])));
+                let shape = record_shape(&keys, &types);
                 shapes.push(quote!((#case.into(),#shape)));
-                encodes.push(quote!(#pattern=>Ok(::composition_compat::Value::Variant{type_name:#type_name,case:#case.into(),value:Box::new(::composition_compat::Value::Map(::std::collections::BTreeMap::from([#((#keys.into(),::composition_compat::ComponentValue::into_value(#bindings)?)),*])))})));
-                decodes.push(quote!(#case=>{let ::composition_compat::Value::Map(mut fields)=*payload else{return Err(::composition_compat::Error::ValueType(#case));};if fields.len()!=#len{return Err(::composition_compat::Error::ValueType(#case));}#(let #bindings=<#types as ::composition_compat::ComponentValue>::from_value(fields.remove(#keys).ok_or(::composition_compat::Error::ValueType(#keys))?)?;)*Ok(#pattern)}));
+                encodes.push(quote! {
+                    #pattern => Ok(::composition_compat::Value::Variant {
+                        type_name: #type_name,
+                        case: #case.into(),
+                        value: Box::new(::composition_compat::Value::Map(
+                            ::std::collections::BTreeMap::from([
+                                #((#keys.into(), ::composition_compat::ComponentValue::into_value(#bindings)?)),*
+                            ])
+                        ))
+                    })
+                });
+                decodes.push(quote! {
+                    #case => {
+                        let ::composition_compat::Value::Map(mut fields) = *payload else {
+                            return Err(::composition_compat::Error::ValueType(#case));
+                        };
+                        if fields.len() != #len {
+                            return Err(::composition_compat::Error::ValueType(#case));
+                        }
+                        #(
+                            let #bindings = <#types as ::composition_compat::ComponentValue>::from_value(
+                                fields.remove(#keys).ok_or(::composition_compat::Error::ValueType(#keys))?
+                            )?;
+                        )*
+                        Ok(#pattern)
+                    }
+                });
             }
             (
                 quote!(::composition_compat::Shape::Variant(::std::collections::BTreeMap::from([#(#shapes),*]))),
                 quote!(match self{#(#encodes),*}),
-                quote! {let ::composition_compat::Value::Variant{type_name,case,value:payload}=value else{return Err(::composition_compat::Error::ValueType(stringify!(#name)));};if type_name.as_str()!=::std::any::type_name::<Self>(){return Err(::composition_compat::Error::ValueType(stringify!(#name)));}match case.as_str(){#(#decodes),*,_=>Err(::composition_compat::Error::ValueType(stringify!(#name)))}},
+                quote! {
+                    let ::composition_compat::Value::Variant { type_name, case, value: payload } = value else {
+                        return Err(::composition_compat::Error::ValueType(stringify!(#name)));
+                    };
+                    if type_name.as_str() != ::std::any::type_name::<Self>() {
+                        return Err(::composition_compat::Error::ValueType(stringify!(#name)));
+                    }
+                    match case.as_str() {
+                        #(#decodes),*,
+                        _ => Err(::composition_compat::Error::ValueType(stringify!(#name)))
+                    }
+                },
             )
         }
         Data::Union(_) => return Err(syn::Error::new_spanned(name, "union 不能自动导出")),
     };
     Ok(
         quote! {impl #impl_g ::composition_compat::ComponentValue for #name #type_g #where_c{
-            fn shape(types:&mut ::std::collections::BTreeMap<String,::composition_compat::Shape>)->::composition_compat::Shape{let name=#type_name;if !types.contains_key(&name){types.insert(name.clone(),::composition_compat::Shape::Null);let shape=#shape;types.insert(name.clone(),shape);}::composition_compat::Shape::Ref(name)}
+            fn shape(
+                types: &mut ::std::collections::BTreeMap<String, ::composition_compat::Shape>
+            ) -> ::composition_compat::Shape {
+                let name = #type_name;
+                if !types.contains_key(&name) {
+                    types.insert(name.clone(), ::composition_compat::Shape::Null);
+                    let shape = #shape;
+                    types.insert(name.clone(), shape);
+                }
+                ::composition_compat::Shape::Ref(name)
+            }
             fn into_value(self)->::composition_compat::Result<::composition_compat::Value>{#encode}
             fn from_value(value: ::composition_compat::Value)->::composition_compat::Result<Self>{#decode}
         }},
     )
 }
+fn record_shape(keys: &[String], types: &[&Type]) -> proc_macro2::TokenStream {
+    quote! {
+        ::composition_compat::Shape::Record(::std::collections::BTreeMap::from([
+            #((#keys.into(), <#types as ::composition_compat::ComponentValue>::shape(types))),*
+        ]))
+    }
+}
+
 fn fields(fields: &Fields) -> (Vec<syn::Ident>, Vec<&Type>) {
     fields
         .iter()
@@ -234,7 +303,12 @@ fn interface(
         };
         let (output, effect) = result_type(ret)?;
         let await_call = signature.asyncness.map(|_| quote!(.await));
-        descriptions.push(quote!((#label.into(),::composition_compat::Method{arguments:vec![#(<#types as ::composition_compat::ComponentValue>::shape(&mut types)),*],output:<#output as ::composition_compat::ComponentValue>::shape(&mut types)})));
+        descriptions.push(quote! {
+            (#label.into(), ::composition_compat::Method {
+                arguments: vec![#(<#types as ::composition_compat::ComponentValue>::shape(&mut types)),*],
+                output: <#output as ::composition_compat::ComponentValue>::shape(&mut types)
+            })
+        });
         let convert = if effect {
             quote!(Ok(result.erase()))
         } else {
@@ -242,25 +316,127 @@ fn interface(
                 ::composition_compat::ComponentValue::into_value(result)?
             )))
         };
-        let arm = quote!(#label=>{let mut arguments=arguments.into_iter();#(let #bindings=<#types as ::composition_compat::ComponentValue>::from_value(arguments.next().ok_or(::composition_compat::Error::ValueType("argument"))?)?;)*let result=instance.#m(#(#call_args),*)#await_call?;#convert});
+        let decode_arguments = quote! {
+            let mut arguments = arguments.into_iter();
+            #(
+                let #bindings = <#types as ::composition_compat::ComponentValue>::from_value(
+                    arguments.next().ok_or(::composition_compat::Error::ValueType("argument"))?
+                )?;
+            )*
+        };
+        let arm = quote! {
+            #label => {
+                #decode_arguments
+                let result = instance.#m(#(#call_args),*)#await_call?;
+                #convert
+            }
+        };
         if !contextual && !effect {
             portable_descriptions.push(descriptions.last().unwrap().clone());
-            portable_arms.push(quote!(#label=>{let mut arguments=arguments.into_iter();#(let #bindings=<#types as ::composition_compat::ComponentValue>::from_value(arguments.next().ok_or(::composition_compat::Error::ValueType("argument"))?)?;)*let result=instance.#m(#(#call_args),*)#await_call?;::composition_compat::ComponentValue::into_value(result)}));
+            portable_arms.push(quote! {
+                #label => {
+                    #decode_arguments
+                    let result = instance.#m(#(#call_args),*)#await_call?;
+                    ::composition_compat::ComponentValue::into_value(result)
+                }
+            });
         }
         arms.push(arm);
-        clients.push(quote!(pub async fn #m(&self,#(#bindings:#types),*)->::composition_compat::Result<#output>{let output=self.object.invoke(&self.context,#label,vec![#(::composition_compat::ComponentValue::into_value(#bindings)?),*]).await?;<#output as ::composition_compat::ComponentValue>::from_value(output)}));
+        clients.push(quote! {
+            pub async fn #m(&self, #(#bindings: #types),*) -> ::composition_compat::Result<#output> {
+                let output = self.object.invoke(
+                    &self.context,
+                    #label,
+                    vec![#(::composition_compat::ComponentValue::into_value(#bindings)?),*]
+                ).await?;
+                <#output as ::composition_compat::ComponentValue>::from_value(output)
+            }
+        });
     }
     Ok(
         quote! {#item impl ::composition_compat::ExportObject for #ty{
-            fn portable_contract()->::composition_compat::Contract{let mut types=::std::collections::BTreeMap::new();let methods=::std::collections::BTreeMap::from([#(#portable_descriptions),*]);::composition_compat::Contract{interface: ::composition_compat::InterfaceId{namespace:#namespace.into(),name:#name.into(),major:#version},types,methods}}
-            fn dispatch_portable(&self,method:String,arguments:Vec<::composition_compat::Value>)->::std::pin::Pin<Box<dyn ::std::future::Future<Output=::composition_compat::Result<::composition_compat::Value>>+'_>>{let _instance=self;let _arguments=&arguments;Box::pin(async move{let instance=_instance;let _=&instance;match method.as_str(){#(#portable_arms,)*_=>Err(::composition_compat::Error::UnknownMethod(method))}})}
-            fn dispatch(&self,_context: ::composition_compat::GuestContext,method:String,arguments:Vec<::composition_compat::Value>)->::std::pin::Pin<Box<dyn ::std::future::Future<Output=::composition_compat::Result<::composition_compat::Effect>>+'_>>{let instance=self;Box::pin(async move{match method.as_str(){#(#arms),*,_=>Err(::composition_compat::Error::UnknownMethod(method))}})}
-            fn contract()->::composition_compat::Contract{let mut types=::std::collections::BTreeMap::new();let methods=::std::collections::BTreeMap::from([#(#descriptions),*]);::composition_compat::Contract{interface: ::composition_compat::InterfaceId{namespace:#namespace.into(),name:#name.into(),major:#version},types,methods}}
-            fn export(self: ::std::rc::Rc<Self>,executor:&::composition_compat::LocalExecutor,owner: ::composition_compat::GuestContext)->::composition_compat::Result<::composition_compat::Object>{::composition_compat::Object::export(executor,owner,Self::contract(),move|context,method,arguments|{let instance=self.clone();Box::pin(async move{::composition_compat::ExportObject::dispatch(instance.as_ref(),context,method,arguments).await})})}
+            fn portable_contract() -> ::composition_compat::Contract {
+                let mut types = ::std::collections::BTreeMap::new();
+                let methods = ::std::collections::BTreeMap::from([#(#portable_descriptions),*]);
+                ::composition_compat::Contract {
+                    interface: ::composition_compat::InterfaceId {
+                        namespace: #namespace.into(), name: #name.into(), major: #version
+                    },
+                    types,
+                    methods
+                }
+            }
+            fn dispatch_portable(
+                &self, method: String, arguments: Vec<::composition_compat::Value>
+            ) -> ::std::pin::Pin<Box<dyn ::std::future::Future<
+                Output = ::composition_compat::Result<::composition_compat::Value>
+            > + '_>> {
+                let _instance = self;
+                let _arguments = &arguments;
+                Box::pin(async move {
+                    let instance = _instance;
+                    let _ = &instance;
+                    match method.as_str() {
+                        #(#portable_arms,)*
+                        _ => Err(::composition_compat::Error::UnknownMethod(method))
+                    }
+                })
+            }
+            fn dispatch(
+                &self,
+                _context: ::composition_compat::GuestContext,
+                method: String,
+                arguments: Vec<::composition_compat::Value>
+            ) -> ::std::pin::Pin<Box<dyn ::std::future::Future<
+                Output = ::composition_compat::Result<::composition_compat::Effect>
+            > + '_>> {
+                let instance = self;
+                Box::pin(async move {
+                    match method.as_str() {
+                        #(#arms),*,
+                        _ => Err(::composition_compat::Error::UnknownMethod(method))
+                    }
+                })
+            }
+            fn contract() -> ::composition_compat::Contract {
+                let mut types = ::std::collections::BTreeMap::new();
+                let methods = ::std::collections::BTreeMap::from([#(#descriptions),*]);
+                ::composition_compat::Contract {
+                    interface: ::composition_compat::InterfaceId {
+                        namespace: #namespace.into(), name: #name.into(), major: #version
+                    },
+                    types,
+                    methods
+                }
+            }
+            fn export(
+                self: ::std::rc::Rc<Self>,
+                executor: &::composition_compat::LocalExecutor,
+                owner: ::composition_compat::GuestContext
+            ) -> ::composition_compat::Result<::composition_compat::Object> {
+                ::composition_compat::Object::export(
+                    executor, owner, Self::contract(), move |context, method, arguments| {
+                        let instance = self.clone();
+                        Box::pin(async move {
+                            ::composition_compat::ExportObject::dispatch(
+                                instance.as_ref(), context, method, arguments
+                            ).await
+                        })
+                    }
+                )
+            }
         }
         #[derive(Clone)]pub struct #client{object: ::composition_compat::Object,context: ::composition_compat::GuestContext}
         impl #client{
-            pub fn new(object: ::composition_compat::Object,context: ::composition_compat::GuestContext)->::composition_compat::Result<Self>{if object.fingerprint()!=<#ty as ::composition_compat::ExportObject>::contract().fingerprint()?{return Err(::composition_compat::Error::ContractMismatch("typed client".into()));}Ok(Self{object,context})}
+            pub fn new(
+                object: ::composition_compat::Object,
+                context: ::composition_compat::GuestContext
+            ) -> ::composition_compat::Result<Self> {
+                if object.fingerprint() != <#ty as ::composition_compat::ExportObject>::contract().fingerprint()? {
+                    return Err(::composition_compat::Error::ContractMismatch("typed client".into()));
+                }
+                Ok(Self { object, context })
+            }
             #(#clients)*
         }},
     )

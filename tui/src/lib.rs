@@ -97,8 +97,15 @@ where
     let mut quitting = false;
     while !quitting {
         tokio::select! {
-            _=changes.changed()=>{dirty=true;needs_prepare=true;},
-            Some(result)=preparing.join_next(),if !preparing.is_empty()=>{result.map_err(|error|Error::Protocol(format!("内容准备任务失败：{error}")))??;dirty=true;has_prepared=true;},
+            _ = changes.changed() => {
+                dirty = true;
+                needs_prepare = true;
+            }
+            Some(result) = preparing.join_next(), if !preparing.is_empty() => {
+                result.map_err(|error| Error::Protocol(format!("内容准备任务失败：{error}")))??;
+                dirty = true;
+                has_prepared = true;
+            }
             Some(result)=syncing.join_next(),if !syncing.is_empty()=>{
                 let (ticket,result)=result.map_err(|error|Error::Protocol(format!("快照同步任务失败：{error}")))?;
                 result?;
@@ -109,25 +116,48 @@ where
             },
             event=input.next()=>match event{
                 Some(Ok(Event::Key(key))) if key.kind==KeyEventKind::Press=>{
-                    match ui.dispatch(components::InputAction::Key(key)).await{Ok(response)=>{quitting=response.quitting;if let Some(command)=response.command{
-                        let(client,completed)=(bridge.clone(),completed.clone());
-                        let agent=response.auto_assign;
-                        ui.dispatch(components::InputAction::Notice("Request pending…".into())).await?;
-                        pending.retain(|task:&tokio::task::JoinHandle<()>|!task.is_finished());
-                        pending.push(tokio::task::spawn_local(async move{let result=submit(&client,command,agent).await;let _=completed.send(result).await;}));
-                    }},Err(error)=>{ui.dispatch(components::InputAction::Notice(error.to_string())).await?;}}
-                    dirty=true;needs_prepare=true;
+                    match ui.dispatch(components::InputAction::Key(key)).await {
+                        Ok(response) => {
+                            quitting = response.quitting;
+                            if let Some(command) = response.command {
+                                ui.dispatch(components::InputAction::Notice("Request pending…".into())).await?;
+                                queue_command(&mut pending, &bridge, &completed, command, response.auto_assign);
+                            }
+                        }
+                        Err(error) => {
+                            ui.dispatch(components::InputAction::Notice(error.to_string())).await?;
+                        }
+                    }
+                    dirty = true;
+                    needs_prepare = true;
                 },
-                Some(Ok(Event::Paste(text)))=>{ui.dispatch(components::InputAction::Paste(text)).await?;dirty=true;needs_prepare=true;},
-                Some(Ok(Event::Mouse(event)))=>{if let Err(error)=ui.dispatch(components::InputAction::Mouse(event)).await{ui.dispatch(components::InputAction::Notice(error.to_string())).await?;}dirty=true;needs_prepare=true;},
-                Some(Ok(Event::Resize(..)))=>{dirty=true;needs_prepare=true;},
-                Some(Err(error))=>return Err(Error::Io(error.to_string())),None=>break,_=>{},
+                Some(Ok(Event::Paste(text))) => {
+                    ui.dispatch(components::InputAction::Paste(text)).await?;
+                    dirty = true;
+                    needs_prepare = true;
+                }
+                Some(Ok(Event::Mouse(event))) => {
+                    if let Err(error) = ui.dispatch(components::InputAction::Mouse(event)).await {
+                        ui.dispatch(components::InputAction::Notice(error.to_string())).await?;
+                    }
+                    dirty = true;
+                    needs_prepare = true;
+                }
+                Some(Ok(Event::Resize(..))) => {
+                    dirty = true;
+                    needs_prepare = true;
+                }
+                Some(Err(error)) => return Err(Error::Io(error.to_string())),
+                None => break,
+                _ => {},
             },
             event=events.recv()=>{
                 match event {
                     Ok(event) if event.sequence>ui.sequence()=>{
+                        let previous = deltas.last()
+                            .map_or(ui.sequence(), |event: &next_agent::Event| event.sequence);
                         if !refresh && matches!(event.kind,next_agent::EventKind::TextDelta{..})
-                            && event.sequence==deltas.last().map_or(ui.sequence(),|event:&next_agent::Event|event.sequence).saturating_add(1)
+                            && event.sequence == previous.saturating_add(1)
                             && deltas.len()<4096 {
                             deltas.push(event);
                         }else{
@@ -144,14 +174,34 @@ where
                     _=>{},
                 }
             },
-            Some(result)=replies.recv()=>{ui.dispatch(components::InputAction::Notice(match result{Ok(id)=>format!("Confirmed #{id}"),Err(error)=>error.to_string()})).await?;refresh=true;refresh_ticket=refresh_ticket.wrapping_add(1);dirty=true;},
+            Some(result) = replies.recv() => {
+                let notice = match result {
+                    Ok(id) => format!("Confirmed #{id}"),
+                    Err(error) => error.to_string(),
+                };
+                ui.dispatch(components::InputAction::Notice(notice)).await?;
+                refresh = true;
+                refresh_ticket = refresh_ticket.wrapping_add(1);
+                dirty = true;
+            }
             _=tick.tick()=>{
                 while let Some(response)=ui.take_action_reply(){
-                    if let Some(command)=response.command{let(client,completed)=(bridge.clone(),completed.clone());let agent=response.auto_assign;pending.retain(|task:&tokio::task::JoinHandle<()>|!task.is_finished());pending.push(tokio::task::spawn_local(async move{let result=submit(&client,command,agent).await;let _=completed.send(result).await;}));}
-                    if response.quitting{quitting=true;}
+                    if let Some(command) = response.command {
+                        queue_command(&mut pending, &bridge, &completed, command, response.auto_assign);
+                    }
+                    if response.quitting {
+                        quitting = true;
+                    }
                 }
-                if ui.expire_input(){dirty=true;needs_prepare=true;}
-                frames=(frames+1)%30;if frames==0&&ui.running(){dirty=true;needs_prepare=true;}
+                if ui.expire_input() {
+                    dirty = true;
+                    needs_prepare = true;
+                }
+                frames = (frames + 1) % 30;
+                if frames == 0 && ui.running() {
+                    dirty = true;
+                    needs_prepare = true;
+                }
                 if refresh {
                     if syncing.is_empty(){
                         let (bridge,ui,ticket)=(bridge.clone(),ui.clone(),refresh_ticket);
@@ -165,14 +215,31 @@ where
                         });
                     }
                 }else if !deltas.is_empty(){
-                    if ui.dispatch(components::InputAction::TextDeltas(std::mem::take(&mut deltas))).await.is_err(){refresh=true;refresh_ticket=refresh_ticket.wrapping_add(1);}
+                    let update = components::InputAction::TextDeltas(std::mem::take(&mut deltas));
+                    if ui.dispatch(update).await.is_err() {
+                        refresh = true;
+                        refresh_ticket = refresh_ticket.wrapping_add(1);
+                    }
                     dirty=true;
                     needs_prepare=true;
                 }
                 if dirty{
-                    if needs_prepare&&preparing.is_empty(){let(width,height)=terminal.size().await?;let ui=ui.clone();preparing.spawn_local(async move{ui.dispatch(components::InputAction::Prepare{width,height}).await.map(|_|())});needs_prepare=false;}
-                    terminal.draw().await?;dirty=false;
-                    if has_prepared&&cfg!(debug_assertions)&&std::env::var_os("NEXT_AGENTS_TEST_PANIC").is_some(){panic!("terminal restoration test");}
+                    if needs_prepare && preparing.is_empty() {
+                        let (width, height) = terminal.size().await?;
+                        let ui = ui.clone();
+                        preparing.spawn_local(async move {
+                            ui.dispatch(components::InputAction::Prepare { width, height })
+                                .await.map(|_| ())
+                        });
+                        needs_prepare = false;
+                    }
+                    terminal.draw().await?;
+                    dirty = false;
+                    if has_prepared && cfg!(debug_assertions)
+                        && std::env::var_os("NEXT_AGENTS_TEST_PANIC").is_some()
+                    {
+                        panic!("terminal restoration test");
+                    }
                 }
             },
         }
@@ -199,6 +266,23 @@ where
     tracing::info!(event = "tui_stopped", "终端执行收尾完成");
     Ok(())
 }
+/// 两个输入入口共用同一提交路径；后台任务由主循环在退出时统一回收
+fn queue_command(
+    pending: &mut Vec<tokio::task::JoinHandle<()>>,
+    bridge: &components::AgentBridge,
+    completed: &tokio::sync::mpsc::Sender<Result<next_agent::Id>>,
+    command: Command,
+    agent: Option<next_agent::Id>,
+) {
+    let bridge = bridge.clone();
+    let completed = completed.clone();
+    pending.retain(|task| !task.is_finished());
+    pending.push(tokio::task::spawn_local(async move {
+        let result = submit(&bridge, command, agent).await;
+        let _ = completed.send(result).await;
+    }));
+}
+
 async fn submit(
     client: &components::AgentBridge,
     command: Command,
@@ -239,7 +323,27 @@ mod tests {
                     enabled: true,
                 },
             );
-            snapshot.sessions.insert(1,next_agent::Session{id:1,messages:vec![next_agent::Message::text("tool",serde_json::json!({"ok":true,"result":{"content":"很长的工具原文\n".repeat(2000)}}).to_string()),next_agent::Message::text("assistant",format!("{}\nFINAL_RESULT_VISIBLE", "longword 中文段落 wrapped words ".repeat(500)))],summaries:vec![],context_tokens:0,context_revision:0});
+            let tool_result = serde_json::json!({
+                "ok": true,
+                "result": {"content": "很长的工具原文\n".repeat(2000)}
+            });
+            let answer = format!(
+                "{}\nFINAL_RESULT_VISIBLE",
+                "longword 中文段落 wrapped words ".repeat(500)
+            );
+            snapshot.sessions.insert(
+                1,
+                next_agent::Session {
+                    id: 1,
+                    messages: vec![
+                        next_agent::Message::text("tool", tool_result.to_string()),
+                        next_agent::Message::text("assistant", answer),
+                    ],
+                    summaries: vec![],
+                    context_tokens: 0,
+                    context_revision: 0,
+                },
+            );
             snapshot.runs.insert(
                 2,
                 next_agent::Run {

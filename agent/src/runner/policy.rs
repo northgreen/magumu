@@ -119,7 +119,32 @@ impl Engine {
                 let client = self.client.clone();
                 let (reply, wait) = oneshot::channel();
                 tokio::task::spawn_local(async move {
-                    let result:Result<serde_json::Value>=async{let compiled=LuaTools::prepare(&client.application(),&definition.name,definition.source.clone()).await?;let(tx,rx)=oneshot::channel();client.tx.send(crate::coordinator::Input::PreparedLua(Box::new(crate::coordinator::PreparedLua{definition,compiled,reply:tx,origin:Some((run,spec))}))).await.map_err(|_|Error::Interrupted)?;rx.await.map_err(|_|Error::Interrupted)??;Ok(json!({"registered":true,"visible_from":"next model request if allowed by role"}))}.await;
+                    let result: Result<serde_json::Value> = async {
+                        let compiled = LuaTools::prepare(
+                            &client.application(),
+                            &definition.name,
+                            definition.source.clone(),
+                        )
+                        .await?;
+                        let (reply, response) = oneshot::channel();
+                        let prepared = crate::coordinator::PreparedLua {
+                            definition,
+                            compiled,
+                            reply,
+                            origin: Some((run, spec)),
+                        };
+                        client
+                            .tx
+                            .send(crate::coordinator::Input::PreparedLua(Box::new(prepared)))
+                            .await
+                            .map_err(|_| Error::Interrupted)?;
+                        response.await.map_err(|_| Error::Interrupted)??;
+                        Ok(json!({
+                            "registered": true,
+                            "visible_from": "next model request if allowed by role"
+                        }))
+                    }
+                    .await;
                     let _ =
                         reply.send(serde_json::to_string(&result).expect("工具准备结果可序列化"));
                 });
@@ -367,14 +392,126 @@ impl Engine {
     }
 }
 pub(super) fn special_specs() -> Vec<ToolSpec> {
-    [("component.list",Permission::Read,json!({"type":"object","additionalProperties":false})),
-    ("component.load",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"},"input":{"type":"object"},"output":{"type":"object"},"source":{"type":"string","maxLength":131072}},"required":["name","description","input","output","source"],"additionalProperties":false})),
-    ("component.retire",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false})),
-    ("agent.create",Permission::Manage,json!({"type":"object","properties":{"name":{"type":"string"},"role":{"type":"string"},"model":{"type":"string"},"workspace":{"type":"string"}},"required":["name","role","model","workspace"],"additionalProperties":false})),
-    ("history.read",Permission::Read,json!({"type":"object","properties":{"run":{"type":"integer"},"call":{"type":"string"},"message_start":{"type":"integer","minimum":0},"message_limit":{"type":"integer","minimum":1,"maximum":20},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":8192}},"required":["run"],"additionalProperties":false})),
-    ("agent.handoff",Permission::Manage,json!({"type":"object","properties":{"agent":{"type":"integer"}},"required":["agent"],"additionalProperties":false})),
-    ("agent.send",Permission::Read,json!({"type":"object","properties":{"to":{"type":"integer"},"text":{"type":"string"}},"required":["to","text"],"additionalProperties":false})),
-    ("agent.delegate",Permission::Manage,json!({"type":"object","properties":{"agent":{"type":"integer"},"title":{"type":"string"},"acceptance":{"type":"string"}},"required":["agent","title","acceptance"],"additionalProperties":false})),
-    ("agent.ask",Permission::Read,json!({"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}))]
-    .into_iter().map(|(name,permission,input)|ToolSpec{name:name.into(),description:name.into(),input,output:json!({"type":"object"}),generation:0,permission,parallel:true}).collect()
+    [
+        (
+            "component.list",
+            Permission::Read,
+            json!({
+                "type": "object", "additionalProperties": false
+            }),
+        ),
+        (
+            "component.load",
+            Permission::Manage,
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "input": {"type": "object"},
+                    "output": {"type": "object"},
+                    "source": {"type": "string", "maxLength": 131072}
+                },
+                "required": ["name", "description", "input", "output", "source"],
+                "additionalProperties": false
+            }),
+        ),
+        (
+            "component.retire",
+            Permission::Manage,
+            json!({
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+                "additionalProperties": false
+            }),
+        ),
+        (
+            "agent.create",
+            Permission::Manage,
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "role": {"type": "string"},
+                    "model": {"type": "string"},
+                    "workspace": {"type": "string"}
+                },
+                "required": ["name", "role", "model", "workspace"],
+                "additionalProperties": false
+            }),
+        ),
+        (
+            "history.read",
+            Permission::Read,
+            json!({
+                "type": "object",
+                "properties": {
+                    "run": {"type": "integer"},
+                    "call": {"type": "string"},
+                    "message_start": {"type": "integer", "minimum": 0},
+                    "message_limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 8192}
+                },
+                "required": ["run"],
+                "additionalProperties": false
+            }),
+        ),
+        (
+            "agent.handoff",
+            Permission::Manage,
+            json!({
+                "type": "object",
+                "properties": {"agent": {"type": "integer"}},
+                "required": ["agent"],
+                "additionalProperties": false
+            }),
+        ),
+        (
+            "agent.send",
+            Permission::Read,
+            json!({
+                "type": "object",
+                "properties": {"to": {"type": "integer"}, "text": {"type": "string"}},
+                "required": ["to", "text"],
+                "additionalProperties": false
+            }),
+        ),
+        (
+            "agent.delegate",
+            Permission::Manage,
+            json!({
+                "type": "object",
+                "properties": {
+                    "agent": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "acceptance": {"type": "string"}
+                },
+                "required": ["agent", "title", "acceptance"],
+                "additionalProperties": false
+            }),
+        ),
+        (
+            "agent.ask",
+            Permission::Read,
+            json!({
+                "type": "object",
+                "properties": {"question": {"type": "string"}},
+                "required": ["question"],
+                "additionalProperties": false
+            }),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, permission, input)| ToolSpec {
+        name: name.into(),
+        description: name.into(),
+        input,
+        output: json!({"type": "object"}),
+        generation: 0,
+        permission,
+        parallel: true,
+    })
+    .collect()
 }

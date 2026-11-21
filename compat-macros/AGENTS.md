@@ -2,6 +2,8 @@
 
 过程宏包 composition_compat_macros，只依赖 syn/quote，不依赖语言解释器或运行时；由 composition_compat 重新导出
 
+quote!内部同样按普通Rust代码分行，重复字段Shape和参数解码生成使用具名片段，不以整行TokenStream隐藏分支和错误路径。调整排版不改变生成的公开契约、字段顺序、方法注入、回执或类型化客户端校验；需通过全工作区宏使用者与动态加载测试
+
 native.rs中的native_interface生成composition_native::typed::NativeExport，使用NativeValue转换普通数据/能力，Host参数注入而非外部反序列化，EffectValue保持回执。该宏同样不包含业务语言绑定
 
 `ComponentValue` 为结构体、元组结构体、枚举和具体泛型实例生成语言无关类型描述与值转换。名义类型名称来自完整Rust类型名，递归描述先占位再递归填充，字段集合和分支转换严格校验。不得通过serde_json转换业务Value，否则会丢失对象、函数句柄或整数精度
