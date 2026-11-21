@@ -1,6 +1,6 @@
 //! 宿主组件管理命令的装配、注册与调用。公开目录可列举命令，不授予管理能力
 use super::*;
-use composition_compat::LocalExecutor;
+use composition_compat::{ExportObject, LocalExecutor, component_interface};
 use next_tui::components::command_registry;
 
 struct CommandDefinition {
@@ -44,22 +44,41 @@ const COMMANDS: &[CommandDefinition] = &[
     },
 ];
 
-pub(super) fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "app".into(),
-            name: "component_commands".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "ready".into(),
-            Method {
-                arguments: vec![],
-                output: Shape::Null,
-            },
-        )]),
+struct ComponentCommands;
+#[component_interface(namespace = "app", name = "component_commands", version = 1)]
+impl ComponentCommands {
+    pub fn ready(&self) -> composition_compat::Result<()> {
+        Ok(())
     }
+}
+struct ManagementCommand {
+    manager: Object,
+}
+#[component_interface(namespace = "ui", name = "command_handler", version = 1)]
+impl ManagementCommand {
+    pub async fn invoke(
+        &self,
+        context: GuestContext,
+        input: String,
+    ) -> composition_compat::Result<String> {
+        let request: command_registry::Invocation =
+            serde_json::from_str(&input).map_err(foreign)?;
+        let command = ParsedCommand::parse(&request.text)?;
+        let manager = super::service::ManagerServiceClient::new(self.manager.clone(), context)?;
+        let argument = command.argument.to_owned();
+        let output = match command.method {
+            "load" => manager.load(argument).await?,
+            "provider-load" => manager.provider_load(argument).await?,
+            "reload" => manager.reload(argument).await?,
+            "unload" => manager.unload(argument).await?,
+            "list" => manager.list(argument).await?,
+            _ => unreachable!("命令定义只映射已知管理方法"),
+        };
+        command_result(Wire::String(output))
+    }
+}
+pub(super) fn contract() -> Contract {
+    ComponentCommands::contract()
 }
 
 impl Manager {
@@ -93,12 +112,7 @@ fn export_handler(
     owner: &GuestContext,
     manager: Object,
 ) -> composition_compat::Result<Object> {
-    Object::export(
-        executor,
-        owner.clone(),
-        command_registry::handler_contract(),
-        move |context, _, args| Box::pin(invoke_command(manager.clone(), context, args)),
-    )
+    Rc::new(ManagementCommand { manager }).export(executor, owner.clone())
 }
 
 async fn register_commands(
@@ -131,9 +145,7 @@ fn export_ready(
     executor: &LocalExecutor,
     owner: GuestContext,
 ) -> composition_compat::Result<Object> {
-    Object::export(executor, owner, contract(), |_, _, _| {
-        Box::pin(async { Ok(Effect::read(Wire::Null)) })
-    })
+    Rc::new(ComponentCommands).export(executor, owner)
 }
 
 struct ParsedCommand<'a> {
@@ -160,28 +172,7 @@ impl<'a> ParsedCommand<'a> {
     }
 }
 
-async fn invoke_command(
-    manager: Object,
-    context: GuestContext,
-    mut args: Vec<Wire>,
-) -> composition_compat::Result<Effect> {
-    // 对象契约已校验参数类型；仅在边界解码一次，不对路径尾部做shell拆词
-    let Wire::String(input) = args.remove(0) else {
-        unreachable!("命令处理器契约已校验String参数")
-    };
-    let request: command_registry::Invocation = serde_json::from_str(&input).map_err(foreign)?;
-    let command = ParsedCommand::parse(&request.text)?;
-    let output = manager
-        .invoke(
-            &context,
-            command.method,
-            vec![Wire::String(command.argument.into())],
-        )
-        .await?;
-    command_result(output)
-}
-
-fn command_result(output: Wire) -> composition_compat::Result<Effect> {
+fn command_result(output: Wire) -> composition_compat::Result<String> {
     let Wire::String(output) = output else {
         return Err(foreign("组件管理器返回错误类型"));
     };
@@ -191,12 +182,39 @@ fn command_result(output: Wire) -> composition_compat::Result<Effect> {
         Ok(message) => message,
         Err(error) => error.to_string(),
     };
-    Ok(Effect::read(Wire::String(message)))
+    Ok(message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    #[test]
+    fn generated_command_interfaces_preserve_existing_wire_contracts() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "app".into(),
+                name: "component_commands".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "ready".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            )]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+        assert_eq!(
+            ManagementCommand::contract().fingerprint().unwrap(),
+            command_registry::handler_contract().fingerprint().unwrap()
+        );
+    }
 
     #[test]
     fn registered_commands_parse_to_their_methods_without_splitting_the_argument() {
@@ -227,13 +245,11 @@ mod tests {
         let success: Result<String> = Ok("已加载".into());
         let effect =
             command_result(Wire::String(serde_json::to_string(&success).unwrap())).unwrap();
-        assert!(matches!(effect.value, Ok(Wire::String(message)) if message == "已加载"));
+        assert_eq!(effect, "已加载");
         let failure: Result<String> = Err(Error::Unknown("component".into()));
         let effect =
             command_result(Wire::String(serde_json::to_string(&failure).unwrap())).unwrap();
-        assert!(
-            matches!(effect.value, Ok(Wire::String(message)) if message == Error::Unknown("component".into()).to_string())
-        );
+        assert_eq!(effect, Error::Unknown("component".into()).to_string());
         assert!(command_result(Wire::Null).is_err());
         assert!(command_result(Wire::String("not JSON".into())).is_err());
     }

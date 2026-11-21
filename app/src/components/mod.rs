@@ -5,14 +5,13 @@ mod commands;
 mod failure_tests;
 mod languages;
 mod loading;
+mod service;
 #[cfg(test)]
 #[path = "../../../test-support/language.rs"]
 mod test_language;
 #[cfg(test)]
 mod tests;
-use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
-};
+use composition_compat::{Contract, GuestContext, Object, Value as Wire};
 use loading::Prepared;
 use next_agent::*;
 use std::{
@@ -23,26 +22,7 @@ use std::{
 };
 pub const INTERFACE: &str = "app.components/v1";
 fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "app".into(),
-            name: "components".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: ["load", "reload", "unload", "list", "provider-load"]
-            .into_iter()
-            .map(|name| {
-                (
-                    name.into(),
-                    Method {
-                        arguments: vec![Shape::String],
-                        output: Shape::String,
-                    },
-                )
-            })
-            .collect(),
-    }
+    service::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("组件装配：{error}"))
@@ -89,25 +69,8 @@ impl Manager {
             .provide(contract(), move |owner, executor| {
                 let service = service.clone();
                 Box::pin(async move {
-                    Object::export(&executor, owner, contract(), move |_, method, mut args| {
-                        let service = service.clone();
-                        Box::pin(async move {
-                            let Wire::String(input) = args.remove(0) else {
-                                unreachable!()
-                            };
-                            let result = match method.as_str() {
-                                "load" => service.load_file(Path::new(&input)).await,
-                                "provider-load" => service.load_provider(Path::new(&input)).await,
-                                "reload" => service.reload(&input).await,
-                                "unload" => service.unload(&input).await,
-                                "list" => service.list().await,
-                                _ => Err(Error::InvalidArguments("未知组件管理方法".into())),
-                            };
-                            Ok(Effect::read(Wire::String(
-                                serde_json::to_string(&result).map_err(foreign)?,
-                            )))
-                        })
-                    })
+                    use composition_compat::ExportObject;
+                    Rc::new(service::ManagerService { manager: service }).export(&executor, owner)
                 })
             })
             .await
