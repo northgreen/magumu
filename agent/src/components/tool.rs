@@ -4,9 +4,9 @@
 //! 原生任务取消必须等待合作式收尾；已经完成的文件或进程副作用不会自动回滚
 use crate::*;
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
+    Contract, ExportObject, GuestContext, InterfaceId, ObjectRef, component_interface,
 };
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
@@ -42,45 +42,59 @@ pub fn contract(spec: &ToolSpec) -> Contract {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    Contract {
-        interface: identity(&format!("tool_{encoded}_{}", spec.generation)),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "execute".into(),
-            Method {
-                arguments: vec![Shape::String, Shape::Object(identity("tool_observer"))],
-                output: Shape::String,
-            },
-        )]),
-    }
+    ToolService::contract_at(identity(&format!("tool_{encoded}_{}", spec.generation)))
 }
 pub fn observer_contract() -> Contract {
-    Contract {
-        interface: identity("tool_observer"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "authorize".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "cancelled".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "progress".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::Null,
-                },
-            ),
-        ]),
+    ToolObserver::contract()
+}
+struct ToolService {
+    implementation: Rc<dyn Tool>,
+}
+#[component_interface(namespace = "agent", name = "tool_template", version = 1)]
+impl ToolService {
+    pub async fn execute(
+        &self,
+        context: GuestContext,
+        input: String,
+        observer: ObjectRef<ToolObserver>,
+    ) -> composition_compat::Result<String> {
+        let input = serde_json::from_str(&input).map_err(foreign)?;
+        let observer = ToolObserverClient::new(observer.object, context.clone())?;
+        let result = execute_native(self.implementation.clone(), context, observer, input).await;
+        serde_json::to_string(&result).map_err(foreign)
+    }
+}
+type AuthorizationCheck = Box<dyn FnOnce() -> LocalFuture<Result<()>>>;
+pub struct ToolObserver {
+    cancel: CancellationToken,
+    progress: Rc<RefCell<Option<mpsc::Sender<String>>>>,
+    authorization: RefCell<Option<AuthorizationCheck>>,
+}
+#[component_interface(namespace = "agent", name = "tool_observer", version = 1)]
+impl ToolObserver {
+    pub async fn cancelled(&self) -> composition_compat::Result<()> {
+        self.cancel.cancelled().await;
+        Ok(())
+    }
+    pub async fn authorize(&self) -> composition_compat::Result<String> {
+        if self.cancel.is_cancelled() {
+            return serde_json::to_string(&Err::<(), _>(Error::Cancelled)).map_err(foreign);
+        }
+        let check = self.authorization.borrow_mut().take();
+        let result = match check {
+            Some(check) => check().await,
+            None => Err(Error::PermissionDenied("工具授权已消费".into())),
+        };
+        serde_json::to_string(&result).map_err(foreign)
+    }
+    pub async fn progress(&self, text: String) -> composition_compat::Result<()> {
+        let sender = self
+            .progress
+            .borrow()
+            .as_ref()
+            .cloned()
+            .ok_or(composition_compat::Error::Closed)?;
+        sender.send(text).await.map_err(foreign)
     }
 }
 fn bridge(error: composition_compat::Error) -> Error {
@@ -112,24 +126,11 @@ pub(crate) async fn install(
                     catalog
                         .register(serde_json::to_string(&spec).map_err(foreign)?)
                         .await?;
-                    Object::export(&executor, owner, descriptor, move |context, _, mut args| {
-                        let implementation = implementation.clone();
-                        Box::pin(async move {
-                            let Wire::String(input) = args.remove(0) else {
-                                unreachable!()
-                            };
-                            let Wire::Object(observer) = args.remove(0) else {
-                                unreachable!()
-                            };
-                            let input: Invocation =
-                                serde_json::from_str(&input).map_err(foreign)?;
-                            let result =
-                                execute_native(implementation, context, observer, input).await;
-                            Ok(Effect::read(Wire::String(
-                                serde_json::to_string(&result).map_err(foreign)?,
-                            )))
-                        })
-                    })
+                    Rc::new(ToolService { implementation }).export_owned(
+                        &executor,
+                        owner.core_owner(),
+                        descriptor.interface,
+                    )
                 })
             },
         )
@@ -140,16 +141,10 @@ pub(crate) async fn install(
 async fn execute_native(
     implementation: Rc<dyn Tool>,
     context: GuestContext,
-    observer: Object,
+    observer: ToolObserverClient,
     input: Invocation,
 ) -> Result<serde_json::Value> {
-    let Wire::String(answer) = observer
-        .invoke(&context, "authorize", vec![])
-        .await
-        .map_err(bridge)?
-    else {
-        return Err(Error::Protocol("工具授权返回错误类型".into()));
-    };
+    let answer = observer.authorize().await.map_err(bridge)?;
     serde_json::from_str::<Result<()>>(&answer)??;
     let (tx, mut progress) = mpsc::channel(16);
     let cancel = CancellationToken::new();
@@ -168,21 +163,21 @@ async fn execute_native(
         })
         .in_current_span(),
     );
-    let cancelled = observer.invoke(&context, "cancelled", vec![]);
+    let cancelled = observer.cancelled();
     tokio::pin!(cancelled);
     let mut cancellation_seen = false;
     let mut progress_closed = false;
     loop {
         tokio::select! {
             result = &mut task => {
-                return finish_native_tool(result, &mut progress, &context, &observer).await;
+                return finish_native_tool(result, &mut progress, &observer).await;
             }
             event = progress.recv(), if !progress_closed => {
                 let Some(text) = event else {
                     progress_closed = true;
                     continue;
                 };
-                if let Err(error) = send_progress(&context, &observer, text).await {
+                if let Err(error) = send_progress(&observer, text).await {
                     cancel_native_tool(task, progress, &cancel).await;
                     return Err(error);
                 }
@@ -199,12 +194,11 @@ async fn execute_native(
 async fn finish_native_tool(
     result: std::result::Result<Result<serde_json::Value>, tokio::task::JoinError>,
     progress: &mut mpsc::Receiver<String>,
-    context: &GuestContext,
-    observer: &Object,
+    observer: &ToolObserverClient,
 ) -> Result<serde_json::Value> {
     // 工具已退出；先转发队列里剩下的进度，再交付终态
     while let Ok(text) = progress.try_recv() {
-        send_progress(context, observer, text).await?;
+        send_progress(observer, text).await?;
     }
     result
         .map_err(|error| Error::PartialEffects(format!("工具可能已产生副作用后panic：{error}")))?
@@ -221,11 +215,8 @@ async fn cancel_native_tool(
     let _ = task.await;
 }
 
-async fn send_progress(context: &GuestContext, observer: &Object, text: String) -> Result<()> {
-    observer
-        .invoke(context, "progress", vec![Wire::String(text)])
-        .await
-        .map_err(bridge)?;
+async fn send_progress(observer: &ToolObserverClient, text: String) -> Result<()> {
+    observer.progress(text).await.map_err(bridge)?;
     Ok(())
 }
 
@@ -283,54 +274,13 @@ where
         cancel: cancel.clone(),
         progress: progress.clone(),
     };
-    let authorization = Rc::new(RefCell::new(Some(authorize)));
-    let observer = Object::export(
-        &bound.application.executor(),
-        scope.context(),
-        observer_contract(),
-        move |_, method, mut args| {
-            let cancel = cancel.clone();
-            let progress = progress.clone();
-            let authorization = authorization.clone();
-            Box::pin(async move {
-                match method.as_str() {
-                    "cancelled" => {
-                        cancel.cancelled().await;
-                        Ok(Effect::read(Wire::Null))
-                    }
-                    "authorize" => {
-                        if cancel.is_cancelled() {
-                            return Ok(Effect::read(Wire::String(
-                                serde_json::to_string(&Err::<(), _>(Error::Cancelled))
-                                    .map_err(foreign)?,
-                            )));
-                        }
-                        let check = authorization.borrow_mut().take();
-                        let result = match check {
-                            Some(check) => check().await,
-                            None => Err(Error::PermissionDenied("工具授权已消费".into())),
-                        };
-                        Ok(Effect::read(Wire::String(
-                            serde_json::to_string(&result).map_err(foreign)?,
-                        )))
-                    }
-                    "progress" => {
-                        let Wire::String(text) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let sender = progress
-                            .borrow()
-                            .as_ref()
-                            .cloned()
-                            .ok_or(composition_compat::Error::Closed)?;
-                        sender.send(text).await.map_err(foreign)?;
-                        Ok(Effect::read(Wire::Null))
-                    }
-                    _ => Err(composition_compat::Error::UnknownMethod(method)),
-                }
-            })
-        },
-    )
+    let authorization = RefCell::new(Some(Box::new(authorize) as AuthorizationCheck));
+    let observer = Rc::new(ToolObserver {
+        cancel,
+        progress,
+        authorization,
+    })
+    .export(&bound.application.executor(), scope.context())
     .map_err(bridge)?;
     let input = Invocation {
         agent: context.agent,
@@ -341,20 +291,23 @@ where
     };
     let result = async {
         let object = scope.require(&bound.interface).await.map_err(bridge)?;
-        let Wire::String(output) = scope
-            .call(
-                &object,
-                "execute",
-                vec![
-                    Wire::String(serde_json::to_string(&input)?),
-                    Wire::Object(observer),
-                ],
+        let expected = identity(
+            bound
+                .interface
+                .strip_prefix("agent.")
+                .unwrap()
+                .strip_suffix("/v1")
+                .unwrap(),
+        );
+        let client =
+            ToolServiceClient::new_at(object, scope.context(), expected).map_err(bridge)?;
+        let output = client
+            .execute(
+                serde_json::to_string(&input)?,
+                ObjectRef::new(observer).map_err(bridge)?,
             )
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("工具组件返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         serde_json::from_str::<Result<serde_json::Value>>(&output).map_err(Error::from)?
     }
     .await;

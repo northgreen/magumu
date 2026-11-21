@@ -1,4 +1,66 @@
 use super::*;
+use composition_compat::{Effect, Object, Value as Wire};
+#[test]
+fn generated_tool_and_observer_keep_previous_wire_contracts() {
+    use composition_compat::{Method, Shape};
+    use std::collections::BTreeMap;
+    let observer_id = identity("tool_observer");
+    let previous_observer = Contract {
+        interface: observer_id.clone(),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([
+            (
+                "authorize".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            ),
+            (
+                "cancelled".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            ),
+            (
+                "progress".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::Null,
+                },
+            ),
+        ]),
+    };
+    assert_eq!(
+        observer_contract().fingerprint().unwrap(),
+        previous_observer.fingerprint().unwrap()
+    );
+    let spec = ToolSpec {
+        name: "s".into(),
+        description: "sample".into(),
+        generation: 42,
+        input: serde_json::json!({"type":"object"}),
+        output: serde_json::json!({"type":"object"}),
+        permission: Permission::Read,
+        parallel: true,
+    };
+    let previous = Contract {
+        interface: identity("tool_73_42"),
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([(
+            "execute".into(),
+            Method {
+                arguments: vec![Shape::String, Shape::Object(observer_id)],
+                output: Shape::String,
+            },
+        )]),
+    };
+    assert_eq!(
+        contract(&spec).fingerprint().unwrap(),
+        previous.fingerprint().unwrap()
+    );
+}
 use std::time::Duration;
 
 #[tokio::test]
@@ -60,6 +122,7 @@ async fn completion_drains_progress_in_order_and_keeps_tool_or_panic_result() {
                 },
             )
             .unwrap();
+            let observer = ToolObserverClient::new(observer, scope.context()).unwrap();
             for panic in [false, true] {
                 received.borrow_mut().clear();
                 let (sender, mut progress) = mpsc::channel(4);
@@ -69,9 +132,7 @@ async fn completion_drains_progress_in_order_and_keeps_tool_or_panic_result() {
                     assert!(!panic, "test tool panic after progress");
                     Err(Error::InvalidArguments("tool error".into()))
                 });
-                let result =
-                    finish_native_tool(task.await, &mut progress, &scope.context(), &observer)
-                        .await;
+                let result = finish_native_tool(task.await, &mut progress, &observer).await;
                 assert_eq!(&*received.borrow(), &["first", "last"]);
                 if panic {
                     assert!(matches!(result, Err(Error::PartialEffects(_))));
