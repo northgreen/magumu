@@ -1,72 +1,55 @@
 //! 业务状态仍由单写者处理；此服务只提供受管的命令、快照和事件能力
 use crate::*;
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, LocalExecutor, Method, Object, Shape,
-    Value as Wire,
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, TypedEffect,
+    Value as Wire, component_interface,
 };
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 pub const INTERFACE: &str = "agent.coordinator/v1";
 type Completion = watch::Receiver<Option<Result<()>>>;
 
-fn identity(name: &str) -> InterfaceId {
-    InterfaceId {
-        namespace: "agent".into(),
-        name: name.into(),
-        major: 1,
-    }
-}
 pub fn contract() -> Contract {
-    Contract {
-        interface: identity("coordinator"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "command".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "snapshot".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "subscribe".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Object(identity("events")),
-                },
-            ),
-        ]),
+    CoordinatorService::contract()
+}
+pub struct CoordinatorService {
+    client: Client,
+    executor: LocalExecutor,
+}
+#[component_interface(namespace = "agent", name = "coordinator", version = 1)]
+impl CoordinatorService {
+    pub async fn command(&self, input: String) -> composition_compat::Result<String> {
+        let command = serde_json::from_str(&input).map_err(foreign)?;
+        json_result(self.client.raw_command(command).await)
+    }
+    pub async fn snapshot(&self) -> composition_compat::Result<String> {
+        let snapshot = snapshot_with_catalog(&self.client).await;
+        tokio::task::spawn_blocking(move || serde_json::to_string(&snapshot))
+            .await
+            .map_err(foreign)?
+            .map_err(foreign)
+    }
+    pub fn subscribe(
+        &self,
+        caller: GuestContext,
+    ) -> composition_compat::Result<TypedEffect<ObjectRef<EventStream>>> {
+        export_events(&self.executor, caller, self.client.subscribe())
     }
 }
-fn events_contract() -> Contract {
-    Contract {
-        interface: identity("events"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "next".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "close".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-        ]),
+pub struct EventStream {
+    events: Mutex<broadcast::Receiver<Event>>,
+    cancel: CancellationToken,
+}
+#[component_interface(namespace = "agent", name = "events", version = 1)]
+impl EventStream {
+    pub fn close(&self) -> composition_compat::Result<()> {
+        self.cancel.cancel();
+        Ok(())
+    }
+    pub async fn next(&self) -> composition_compat::Result<String> {
+        json_result(next_event(&self.events, &self.cancel).await)
     }
 }
 fn bridge(error: composition_compat::Error) -> Error {
@@ -153,41 +136,11 @@ fn export_coordinator(
     owner: GuestContext,
     client: Client,
 ) -> composition_compat::Result<Object> {
-    let local = executor.clone();
-    Object::export(executor, owner, contract(), move |context, method, args| {
-        let client = client.clone();
-        let executor = local.clone();
-        Box::pin(dispatch(client, executor, context, method, args))
+    Rc::new(CoordinatorService {
+        client,
+        executor: executor.clone(),
     })
-}
-
-async fn dispatch(
-    client: Client,
-    executor: LocalExecutor,
-    caller: GuestContext,
-    method: String,
-    mut args: Vec<Wire>,
-) -> composition_compat::Result<Effect> {
-    match method.as_str() {
-        "command" => {
-            // Object入口已按契约检查参数形状
-            let Wire::String(input) = args.remove(0) else {
-                unreachable!()
-            };
-            let command: Command = serde_json::from_str(&input).map_err(foreign)?;
-            json_result(client.raw_command(command).await)
-        }
-        "snapshot" => {
-            let snapshot = snapshot_with_catalog(&client).await;
-            let output = tokio::task::spawn_blocking(move || serde_json::to_string(&snapshot))
-                .await
-                .map_err(foreign)?
-                .map_err(foreign)?;
-            Ok(Effect::read(Wire::String(output)))
-        }
-        "subscribe" => export_events(&executor, caller, client.subscribe()),
-        _ => Err(composition_compat::Error::UnknownMethod(method)),
-    }
+    .export(executor, owner)
 }
 
 async fn snapshot_with_catalog(client: &Client) -> Result<Snapshot> {
@@ -197,9 +150,8 @@ async fn snapshot_with_catalog(client: &Client) -> Result<Snapshot> {
 }
 
 /// 业务失败仍在JSON的Result内传递，不能降成跨语言桥接错误
-fn json_result<T: serde::Serialize>(result: Result<T>) -> composition_compat::Result<Effect> {
-    let output = serde_json::to_string(&result).map_err(foreign)?;
-    Ok(Effect::read(Wire::String(output)))
+fn json_result<T: serde::Serialize>(result: Result<T>) -> composition_compat::Result<String> {
+    serde_json::to_string(&result).map_err(foreign)
 }
 
 /// 每次订阅有独立的接收游标和取消信号，生命周期归调用者作用域
@@ -207,26 +159,16 @@ fn export_events(
     executor: &LocalExecutor,
     caller: GuestContext,
     events: broadcast::Receiver<Event>,
-) -> composition_compat::Result<Effect> {
-    let events = Rc::new(Mutex::new(events));
+) -> composition_compat::Result<TypedEffect<ObjectRef<EventStream>>> {
     let cancel = CancellationToken::new();
     let cleanup = cancel.clone();
-    let object = Object::export(executor, caller, events_contract(), move |_, method, _| {
-        let events = events.clone();
-        let cancel = cancel.clone();
-        Box::pin(async move {
-            match method.as_str() {
-                "close" => {
-                    cancel.cancel();
-                    Ok(Effect::read(Wire::Null))
-                }
-                "next" => json_result(next_event(&events, &cancel).await),
-                _ => Err(composition_compat::Error::UnknownMethod(method)),
-            }
-        })
-    })?;
-    Ok(Effect::new(
-        Wire::Object(object),
+    let object = Rc::new(EventStream {
+        events: Mutex::new(events),
+        cancel,
+    })
+    .export(executor, caller)?;
+    Ok(TypedEffect::new(
+        ObjectRef::new(object)?,
         Box::new(move |_| {
             Box::pin(async move {
                 cleanup.cancel();
@@ -250,7 +192,7 @@ async fn next_event(
     }
 }
 
-async fn call(client: &Client, method: &str, args: Vec<Wire>) -> Result<String> {
+async fn call(client: &Client, command: Option<String>) -> Result<String> {
     client.wait_ready().await?;
     let application = client.application();
     let scope = application
@@ -259,28 +201,22 @@ async fn call(client: &Client, method: &str, args: Vec<Wire>) -> Result<String> 
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let Wire::String(output) = scope.call(&object, method, args).await.map_err(bridge)? else {
-            return Err(Error::Protocol("调度组件返回错误类型".into()));
-        };
-        Ok(output)
+        let service = CoordinatorServiceClient::new(object, scope.context()).map_err(bridge)?;
+        match command {
+            Some(input) => service.command(input).await.map_err(bridge),
+            None => service.snapshot().await.map_err(bridge),
+        }
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|output| cleanup.map(|_| output))
 }
 pub(crate) async fn command(client: &Client, command: Command) -> Result<Id> {
-    serde_json::from_str::<Result<Id>>(
-        &call(
-            client,
-            "command",
-            vec![Wire::String(serde_json::to_string(&command)?)],
-        )
-        .await?,
-    )
-    .map_err(Error::from)?
+    serde_json::from_str::<Result<Id>>(&call(client, Some(serde_json::to_string(&command)?)).await?)
+        .map_err(Error::from)?
 }
 pub(crate) async fn snapshot(client: &Client) -> Result<Snapshot> {
-    let output = call(client, "snapshot", vec![]).await?;
+    let output = call(client, None).await?;
     tokio::task::spawn_blocking(move || serde_json::from_str::<Result<Snapshot>>(&output))
         .await
         .map_err(|error| Error::Protocol(format!("快照解码任务失败：{error}")))?
@@ -290,6 +226,75 @@ pub(crate) async fn snapshot(client: &Client) -> Result<Snapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_coordinator_and_event_stream_preserve_previous_contracts() {
+        let events_id = InterfaceId {
+            namespace: "agent".into(),
+            name: "events".into(),
+            major: 1,
+        };
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "agent".into(),
+                name: "coordinator".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "command".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "snapshot".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "subscribe".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Object(events_id.clone()),
+                    },
+                ),
+            ]),
+        };
+        let events = Contract {
+            interface: events_id,
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "next".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "close".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Null,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+        assert_eq!(
+            EventStream::contract().fingerprint().unwrap(),
+            events.fingerprint().unwrap()
+        );
+    }
 
     #[tokio::test]
     async fn event_stream_preserves_order_and_reports_lag_as_resync_error() {
