@@ -343,10 +343,9 @@ async fn declare_content_groups(owner: &GuestContext) -> composition_compat::Res
         })
         .collect::<Vec<_>>();
     let directory = owner.require_object(super::appearance::HIGHLIGHTS).await?;
+    let directory = super::appearance::HighlightsServiceClient::new(directory, owner.clone())?;
     let input = serde_json::to_string(&declarations).map_err(foreign)?;
-    directory
-        .invoke(owner, "declare", vec![Wire::String(input)])
-        .await?;
+    directory.declare(input).await?;
     Ok(())
 }
 fn read(state: &Ui, request: Read) -> Result<serde_json::Value> {
