@@ -31,9 +31,8 @@ impl Appearance {
             .await?;
         let result = async {
             let object = scope.require(theme_provider::INTERFACE).await?;
-            let Value::String(input) = scope.call(&object, "snapshot", vec![]).await? else {
-                return Err(foreign("配色提供者必须返回主题JSON"));
-            };
+            let client = theme_provider::ThemeProviderClient::new(object, scope.context())?;
+            let input = client.snapshot().await?;
             let revision = self.theme().revision;
             let (theme, resolved) = Self::compile_theme(revision, input).await?;
             if application.provider(theme_provider::INTERFACE).await? != Some(provider) {

@@ -1,26 +1,46 @@
 //! 独立配色实现；内容组件只引用组名，不从这个模块导入颜色常量
-use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Result, Shape, Value,
-};
+use composition_compat::{Contract, ExportObject, GuestContext, Result, component_interface};
 use composition_host::Application;
-use std::collections::BTreeMap;
 pub const INTERFACE: &str = "ui.theme_provider/v1";
-pub fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "theme_provider".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "snapshot".into(),
-            Method {
-                arguments: vec![],
-                output: Shape::String,
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_theme_provider_keeps_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "theme_provider".into(),
+                major: 1,
             },
-        )]),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "snapshot".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
     }
+}
+struct ThemeProvider {
+    source: String,
+}
+#[component_interface(namespace = "ui", name = "theme_provider", version = 1)]
+impl ThemeProvider {
+    pub fn snapshot(&self) -> Result<String> {
+        Ok(self.source.clone())
+    }
+}
+pub fn contract() -> Contract {
+    ThemeProvider::contract()
 }
 /// 默认配色也是独立core提供者；外部实现可按相同契约替换，不持有theme_control
 pub(super) async fn install_default(
@@ -32,12 +52,9 @@ pub(super) async fn install_default(
     application
         .provide_in(parent, contract(), vec![], move |owner, executor| {
             let source = source.clone();
-            Box::pin(async move {
-                Object::export(&executor, owner, contract(), move |_, _, _| {
-                    let source = source.clone();
-                    Box::pin(async move { Ok(Effect::read(Value::String(source))) })
-                })
-            })
+            Box::pin(
+                async move { std::rc::Rc::new(ThemeProvider { source }).export(&executor, owner) },
+            )
         })
         .await?;
     Ok(())
