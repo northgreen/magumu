@@ -1,6 +1,51 @@
 //! 给UI展示器的只读工具绑定，不暴露execute，保持界面组件不能获得agent控制服务的边界
 use super::*;
 use next_agent::ToolSpec;
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use composition_compat::{Method, Shape};
+    #[test]
+    fn generated_readonly_binding_keeps_runtime_identity_and_previous_contract() {
+        let spec = ToolSpec {
+            name: "fs.read".into(),
+            description: "read".into(),
+            input: serde_json::json!({"type":"object"}),
+            output: serde_json::json!({"type":"object"}),
+            generation: 7,
+            permission: next_agent::Permission::Read,
+            parallel: true,
+        };
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "tool_binding_66732e72656164_7".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "describe".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        assert_eq!(
+            contract(&spec).fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
+}
+pub struct ReadOnlyToolBinding {
+    description: String,
+}
+#[component_interface(namespace = "ui", name = "tool_binding_template", version = 1)]
+impl ReadOnlyToolBinding {
+    pub fn describe(&self) -> composition_compat::Result<String> {
+        Ok(self.description.clone())
+    }
+}
 pub fn interface(spec: &ToolSpec) -> String {
     contract(spec).interface.key()
 }
@@ -11,17 +56,7 @@ pub fn contract(spec: &ToolSpec) -> Contract {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    Contract {
-        interface: id(&format!("tool_binding_{encoded}_{}", spec.generation)),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "describe".into(),
-            Method {
-                arguments: vec![],
-                output: Shape::String,
-            },
-        )]),
-    }
+    ReadOnlyToolBinding::contract_at(id(&format!("tool_binding_{encoded}_{}", spec.generation)))
 }
 pub(super) async fn ensure(
     app: &Application,
@@ -50,10 +85,11 @@ pub(super) async fn ensure(
                 let descriptor = descriptor.clone();
                 let description = description.clone();
                 Box::pin(async move {
-                    Object::export(&executor, owner, descriptor, move |_, _, _| {
-                        let description = description.clone();
-                        Box::pin(async move { Ok(Effect::read(Value::String(description))) })
-                    })
+                    Rc::new(ReadOnlyToolBinding { description }).export_owned(
+                        &executor,
+                        owner.core_owner(),
+                        descriptor.interface,
+                    )
                 })
             },
         )

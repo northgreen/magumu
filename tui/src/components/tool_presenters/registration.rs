@@ -1,11 +1,14 @@
 //! 工厂只装配目录；注册校验和撤销责任分别实现，避免把生命周期藏在多层闭包里
 use super::*;
 #[derive(Clone)]
-struct Registry {
+struct PresenterRegistry {
     app: Application,
     directory: Directory,
     state: Rc<RefCell<crate::Ui>>,
     changes: watch::Sender<u64>,
+}
+pub(super) fn contract() -> Contract {
+    PresenterRegistry::contract()
 }
 pub(in crate::components) async fn install(
     app: &Application,
@@ -16,7 +19,7 @@ pub(in crate::components) async fn install(
     app.interfaces()
         .declare_contract(presenter_contract())
         .map_err(bridge)?;
-    let registry = Registry {
+    let registry = PresenterRegistry {
         app: app.clone(),
         directory: state.borrow().tool_presenters.clone(),
         state: state.clone(),
@@ -25,31 +28,25 @@ pub(in crate::components) async fn install(
     bindings::ensure(app, root, &registry.directory, catalog(app).await?).await?;
     app.provide_in(root, contract(), vec![], move |owner, executor| {
         let registry = registry.clone();
-        Box::pin(async move {
-            Object::export(&executor, owner, contract(), move |caller, _, args| {
-                Box::pin(registry.clone().register(caller, args))
-            })
-        })
+        Box::pin(async move { Rc::new(registry).export(&executor, owner) })
     })
     .await
     .map_err(bridge)?;
     Ok(())
 }
-impl Registry {
-    async fn register(
-        self,
+#[component_interface(namespace = "ui", name = "tool_presenters", version = 1)]
+impl PresenterRegistry {
+    pub async fn register(
+        &self,
         caller: GuestContext,
-        mut args: Vec<Value>,
-    ) -> composition_compat::Result<Effect> {
-        let Value::String(input) = args.remove(0) else {
-            unreachable!()
-        };
+        input: String,
+        // v1把运行时工具身份放在Dynamic参数里；validate仍核对完整指纹及宿主签发源
+        tool: Value,
+        handler: ObjectRef<ToolPresenter>,
+    ) -> composition_compat::Result<TypedEffect<()>> {
         let registration: Registration = serde_json::from_str(&input).map_err(foreign)?;
-        let Value::Object(tool) = args.remove(0) else {
+        let Value::Object(tool) = tool else {
             return Err(foreign("注册展示器需要只读工具绑定能力"));
-        };
-        let Value::Object(handler) = args.remove(0) else {
-            unreachable!()
         };
         let tool_owner = self.validate(&registration, &tool).await?;
         let key = (registration.tool, registration.generation);
@@ -64,15 +61,16 @@ impl Registry {
             Entry {
                 owner: caller.core_owner(),
                 tool: tool_owner,
-                handler,
+                handler: handler.object,
             },
         );
         changed(&self.state, &self.changes);
-        Ok(Effect::new(
-            Value::Null,
+        let registry = self.clone();
+        Ok(TypedEffect::new(
+            (),
             Box::new(move |_| {
                 Box::pin(async move {
-                    self.remove(key, identity);
+                    registry.remove(key, identity);
                     Ok(())
                 })
             }),

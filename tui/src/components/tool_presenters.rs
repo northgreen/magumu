@@ -6,13 +6,125 @@ mod preparation;
 mod registration;
 use super::document::{Document, NativeBlock};
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value,
+    Contract, ExportObject, GuestContext, InterfaceId, Object, ObjectRef, TypedEffect, Value,
+    component_interface,
 };
 use composition_host::Application;
 use next_agent::{Error, Result, ToolExecution};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::sync::watch;
 pub const INTERFACE: &str = "ui.tool_presenters/v1";
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use composition_compat::{Method, Shape};
+    #[test]
+    fn generated_presenter_and_registry_keep_previous_wire_contracts() {
+        let presenter_id = id("tool_presenter");
+        let presenter = Contract {
+            interface: presenter_id.clone(),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "project".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        let registry = Contract {
+            interface: id("tool_presenters"),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "register".into(),
+                Method {
+                    arguments: vec![Shape::String, Shape::Dynamic, Shape::Object(presenter_id)],
+                    output: Shape::Null,
+                },
+            )]),
+        };
+        assert_eq!(
+            presenter_contract().fingerprint().unwrap(),
+            presenter.fingerprint().unwrap()
+        );
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            registry.fingerprint().unwrap()
+        );
+    }
+    #[tokio::test]
+    async fn generated_presenter_uses_the_same_readonly_projection_as_the_native_fast_path() {
+        let execution = ToolExecution {
+            tool_session: None,
+            tool_generation: 1,
+            approval: None,
+            id: "call".into(),
+            run: 1,
+            agent: 2,
+            name: "fs.read".into(),
+            arguments: serde_json::json!({"path":"does-not-exist.rs","start_line":51}),
+            state: "Completed".into(),
+            output: Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"})),
+            error: None,
+            progress: String::new(),
+            started_ms: 1,
+            finished_ms: Some(2),
+        };
+        let request = Request {
+            version: 1,
+            mode: Mode::Detail,
+            content_version: "same-result".into(),
+            execution,
+        };
+        let expected = Document::capture(crate::render::content::Projection {
+            blocks: ToolPresenter::blocks(&request.execution, request.mode),
+            lines: vec![],
+            items: vec![],
+            pages: vec![],
+        });
+        let output = ToolPresenter
+            .project(serde_json::to_string(&request).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&output).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        assert!(
+            !serde_json::from_str::<Document>(&output)
+                .unwrap()
+                .tool_blocks()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+pub use registration::PresenterRegistryClient as ToolPresenterRegistryClient;
+/// 默认展示实现与外部展示器共用同一协议；本地投影仍直接调用blocks，不引入额外RPC
+pub struct ToolPresenter;
+#[component_interface(namespace = "ui", name = "tool_presenter", version = 1)]
+impl ToolPresenter {
+    pub async fn project(&self, input: String) -> composition_compat::Result<String> {
+        tokio::task::spawn_blocking(move || {
+            let request = Request::parse(&input).map_err(foreign)?;
+            let document = Document::capture(crate::render::content::Projection {
+                blocks: Self::blocks(&request.execution, request.mode),
+                lines: vec![],
+                items: vec![],
+                pages: vec![],
+            });
+            document.check_payload().map_err(foreign)?;
+            serde_json::to_string(&document).map_err(foreign)
+        })
+        .await
+        .map_err(foreign)?
+    }
+}
+impl ToolPresenter {
+    fn blocks(source: &ToolExecution, mode: Mode) -> Vec<NativeBlock> {
+        defaults::project(source, mode == Mode::Detail)
+    }
+}
 #[derive(Clone, Default)]
 pub(crate) struct Directory {
     entries: Rc<RefCell<BTreeMap<(String, u64), Entry>>>,
@@ -84,34 +196,10 @@ fn id(name: &str) -> InterfaceId {
     }
 }
 pub fn presenter_contract() -> Contract {
-    Contract {
-        interface: id("tool_presenter"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "project".into(),
-            Method {
-                arguments: vec![Shape::String],
-                output: Shape::String,
-            },
-        )]),
-    }
+    ToolPresenter::contract()
 }
 pub fn contract() -> Contract {
-    Contract {
-        interface: id("tool_presenters"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "register".into(),
-            Method {
-                arguments: vec![
-                    Shape::String,
-                    Shape::Dynamic,
-                    Shape::Object(id("tool_presenter")),
-                ],
-                output: Shape::Null,
-            },
-        )]),
-    }
+    registration::contract()
 }
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
@@ -127,13 +215,10 @@ async fn catalog(app: &Application) -> Result<Vec<next_agent::ToolSpec>> {
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(name).await.map_err(bridge)?;
-        let Value::String(output) = scope
-            .call(&object, "snapshot", vec![])
-            .await
-            .map_err(bridge)?
-        else {
-            return Err(bridge("工具目录返回类型错误"));
-        };
+        let client =
+            next_agent::components::catalog::CatalogServiceClient::new(object, scope.context())
+                .map_err(bridge)?;
+        let output = client.snapshot().await.map_err(bridge)?;
         Ok(serde_json::from_str(&output)?)
     }
     .await;
@@ -187,21 +272,15 @@ async fn project(
     })
     .await
     .map_err(bridge)??;
-    let result = tokio::time::timeout(
-        Duration::from_millis(100),
-        entry
-            .handler
-            .invoke(&scope.context(), "project", vec![Value::String(input)]),
-    )
-    .await
-    .map_err(|_| bridge("展示器超过100ms预算"));
+    let handler =
+        ToolPresenterClient::new(entry.handler.clone(), scope.context()).map_err(bridge)?;
+    let result = tokio::time::timeout(Duration::from_millis(100), handler.project(input))
+        .await
+        .map_err(|_| bridge("展示器超过100ms预算"));
     // 超时仅停止等待，Scope Drop请求回收；不能在此无限等待一个坏展示器阻塞所有内容
     let result = result
         .and_then(|result| result.map_err(bridge))
-        .and_then(|value| {
-            let Value::String(json) = value else {
-                return Err(bridge("展示器结果必须是Document JSON"));
-            };
+        .and_then(|json| {
             if json.len() > 8_388_608 {
                 return Err(bridge("展示结果超过8MiB"));
             }

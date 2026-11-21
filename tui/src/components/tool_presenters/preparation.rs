@@ -41,7 +41,7 @@ pub(in crate::components) async fn prepare(
         };
         let input = source.clone();
         let (blocks, raw) = tokio::task::spawn_blocking(move || {
-            let blocks = blocks.unwrap_or_else(|| defaults::project(&input, mode == Mode::Detail));
+            let blocks = blocks.unwrap_or_else(|| ToolPresenter::blocks(&input, mode));
             let raw = if mode == Mode::Detail {
                 serde_json::to_string_pretty(&input).map(|raw| {
                     raw.lines()
