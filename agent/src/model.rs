@@ -211,7 +211,18 @@ impl Model for HttpModel {
         let this = self.clone();
         static REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let span = tracing::info_span!("model_request",request_id,model=%self.model.chars().take(128).collect::<String>(),messages=request.messages.len(),tools=request.tools.len(),output_limit=?request.output_limit,connect_timeout_ms=self.timeouts.connect_ms,response_headers_timeout_ms=self.timeouts.response_headers_ms,read_idle_timeout_ms=self.timeouts.read_idle_ms);
+        let model = self.model.chars().take(128).collect::<String>();
+        let span = tracing::info_span!(
+            "model_request",
+            request_id,
+            model = %model,
+            messages = request.messages.len(),
+            tools = request.tools.len(),
+            output_limit = ?request.output_limit,
+            connect_timeout_ms = self.timeouts.connect_ms,
+            response_headers_timeout_ms = self.timeouts.response_headers_ms,
+            read_idle_timeout_ms = self.timeouts.read_idle_ms,
+        );
         Box::pin(
             async move {
                 let started = std::time::Instant::now();
@@ -268,11 +279,34 @@ impl HttpModel {
     }
     async fn stream(&self, request: ModelRequest, events: mpsc::Sender<ModelEvent>) -> Result<()> {
         let mut diagnostics = crate::model_diagnostics::StreamLog::new();
-        let messages=request.messages.iter().map(|m|{
-            let mut value=json!({"role":m.role,"content":m.content});
-            if !m.calls.is_empty(){value["tool_calls"]=json!(m.calls.iter().map(|c|json!({"id":c.id,"type":"function","function":{"name":wire_name(&c.name),"arguments":c.arguments.to_string()}})).collect::<Vec<_>>());}
-            if let Some(id)=&m.call_id{value["tool_call_id"]=json!(id);}value
-        }).collect::<Vec<_>>();
+        let messages = request
+            .messages
+            .iter()
+            .map(|message| {
+                let mut value = json!({"role": message.role, "content": message.content});
+                if !message.calls.is_empty() {
+                    let calls = message
+                        .calls
+                        .iter()
+                        .map(|call| {
+                            json!({
+                                "id": call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": wire_name(&call.name),
+                                    "arguments": call.arguments.to_string()
+                                }
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    value["tool_calls"] = json!(calls);
+                }
+                if let Some(id) = &message.call_id {
+                    value["tool_call_id"] = json!(id);
+                }
+                value
+            })
+            .collect::<Vec<_>>();
         let mut body = json!({"model":self.model,"messages":messages,"stream":true});
         if let Some(limit) = request.output_limit {
             body["max_tokens"] = json!(limit);

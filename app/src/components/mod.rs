@@ -497,8 +497,41 @@ impl Manager {
         self.retained
             .borrow_mut()
             .retain(|(_, library)| library.live_instances() != 0);
-        let modules=self.records.borrow().iter().map(|(name,record)|{let fiber=status.get(record.id);serde_json::json!({"name":name,"interface":record.prepared.config.interface(),"id":format!("{:?}",record.id),"state":fiber.map(|fiber|format!("{:?}",fiber.state)).unwrap_or_else(||"Removed".into()),"epoch":fiber.map(|fiber|fiber.epoch),"native_instances":record.prepared.library.as_ref().map(|library|library.live_instances()).unwrap_or(0)})}).collect::<Vec<_>>();
-        let retained=self.retained.borrow().iter().map(|(name,library)|serde_json::json!({"name":name,"native_instances":library.live_instances()})).collect::<Vec<_>>();
+        let modules = self
+            .records
+            .borrow()
+            .iter()
+            .map(|(name, record)| {
+                let fiber = status.get(record.id);
+                let state = fiber
+                    .map(|fiber| format!("{:?}", fiber.state))
+                    .unwrap_or_else(|| "Removed".into());
+                let native_instances = record
+                    .prepared
+                    .library
+                    .as_ref()
+                    .map_or(0, |library| library.live_instances());
+                serde_json::json!({
+                    "name": name,
+                    "interface": record.prepared.config.interface(),
+                    "id": format!("{:?}", record.id),
+                    "state": state,
+                    "epoch": fiber.map(|fiber| fiber.epoch),
+                    "native_instances": native_instances
+                })
+            })
+            .collect::<Vec<_>>();
+        let retained = self
+            .retained
+            .borrow()
+            .iter()
+            .map(|(name, library)| {
+                serde_json::json!({
+                    "name": name,
+                    "native_instances": library.live_instances()
+                })
+            })
+            .collect::<Vec<_>>();
         serde_json::to_string_pretty(
             &serde_json::json!({"modules":modules,"retained_code":retained}),
         )

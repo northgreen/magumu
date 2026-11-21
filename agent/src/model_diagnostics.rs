@@ -68,7 +68,16 @@ impl StreamLog {
         self.content_type = content_type;
         self.encoding = encoding;
         self.content_length = response.content_length();
-        tracing::debug!(event="model_response_headers",http_status=response.status().as_u16(),http_version=?response.version(),headers_ms=self.started.elapsed().as_millis()as u64,content_length=response.content_length(),content_type,content_encoding=encoding,"已收到模型响应头；只记录协议元数据");
+        tracing::debug!(
+            event = "model_response_headers",
+            http_status = response.status().as_u16(),
+            http_version = ?response.version(),
+            headers_ms = self.started.elapsed().as_millis() as u64,
+            content_length = response.content_length(),
+            content_type,
+            content_encoding = encoding,
+            "已收到模型响应头；只记录协议元数据"
+        );
     }
     pub fn chunk(&mut self, size: usize) {
         self.last_chunk = Some(Instant::now());
@@ -94,7 +103,33 @@ impl StreamLog {
     }
     pub fn transport(&self, error: &reqwest::Error, phase: &'static str) {
         let (chain, depth) = causes(error);
-        tracing::warn!(event="model_transport_error",phase,timeout=error.is_timeout(),connect=error.is_connect(),request=error.is_request(),body=error.is_body(),decode=error.is_decode(),reason_chain=%chain,source_depth=depth,http_status=self.status,content_type=self.content_type,content_encoding=self.encoding,content_length=self.content_length,chunks=self.chunks,received_bytes=self.bytes,frames=self.frames,pending_bytes=self.pending,first_byte_ms=self.first_byte_ms,idle_ms=self.last_chunk.map(|time|time.elapsed().as_millis()as u64),elapsed_ms=self.started.elapsed().as_millis()as u64,"模型传输失败；原因链仅保留固定标签");
+        let idle_ms = self
+            .last_chunk
+            .map(|time| time.elapsed().as_millis() as u64);
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        tracing::warn!(
+            event = "model_transport_error",
+            phase,
+            timeout = error.is_timeout(),
+            connect = error.is_connect(),
+            request = error.is_request(),
+            body = error.is_body(),
+            decode = error.is_decode(),
+            reason_chain = %chain,
+            source_depth = depth,
+            http_status = self.status,
+            content_type = self.content_type,
+            content_encoding = self.encoding,
+            content_length = self.content_length,
+            chunks = self.chunks,
+            received_bytes = self.bytes,
+            frames = self.frames,
+            pending_bytes = self.pending,
+            first_byte_ms = self.first_byte_ms,
+            idle_ms,
+            elapsed_ms,
+            "模型传输失败；原因链仅保留固定标签"
+        );
     }
     pub fn deadline(&self, phase: &'static str, timeout_ms: u64) {
         tracing::warn!(

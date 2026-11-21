@@ -1,4 +1,7 @@
 //! 独立诊断日志：后台有界队列、完整 JSONL 事件轮转、跨进程串行写入
+use composition_compat::{
+    Contract, Effect, GuestContext, InterfaceId, LocalExecutor, Method, Object, Shape, Value,
+};
 use next_agent::{Error, Result};
 use std::{
     fs::{File, OpenOptions},
@@ -28,7 +31,6 @@ impl Logging {
         self: &std::rc::Rc<Self>,
         application: &next_agent::Application,
     ) -> next_agent::Result<()> {
-        use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value};
         use std::collections::BTreeMap;
         let descriptor = Contract {
             interface: InterfaceId {
@@ -46,8 +48,36 @@ impl Logging {
             )]),
         };
         let diagnostics = self.clone();
-        application.provide(descriptor.clone(),move|owner,executor|{let diagnostics=diagnostics.clone();let descriptor=descriptor.clone();Box::pin(async move{Object::export(&executor,owner,descriptor,move|_,_,_|{let diagnostics=diagnostics.clone();Box::pin(async move{Ok(Effect::read(Value::String(serde_json::json!({"enabled":diagnostics.directory.is_some(),"dropped":diagnostics.dropped_lines(),"write_errors":diagnostics.write_errors.load(std::sync::atomic::Ordering::Relaxed)}).to_string())))})})})}).await.map_err(|error|next_agent::Error::Protocol(error.to_string()))?;
+        application
+            .provide(descriptor.clone(), move |owner, executor| {
+                let diagnostics = diagnostics.clone();
+                let descriptor = descriptor.clone();
+                Box::pin(async move { diagnostics.export_status(&executor, owner, descriptor) })
+            })
+            .await
+            .map_err(|error| next_agent::Error::Protocol(error.to_string()))?;
         Ok(())
+    }
+    fn export_status(
+        self: &std::rc::Rc<Self>,
+        executor: &LocalExecutor,
+        owner: GuestContext,
+        descriptor: Contract,
+    ) -> composition_compat::Result<Object> {
+        let diagnostics = self.clone();
+        Object::export(executor, owner, descriptor, move |_, _, _| {
+            let diagnostics = diagnostics.clone();
+            Box::pin(async move { Ok(Effect::read(Value::String(diagnostics.status_json()))) })
+        })
+    }
+    /// 只读取诊断计数，不访问业务历史、密钥表或日志正文
+    fn status_json(&self) -> String {
+        serde_json::json!({
+            "enabled": self.directory.is_some(),
+            "dropped": self.dropped_lines(),
+            "write_errors": self.write_errors.load(Ordering::Relaxed)
+        })
+        .to_string()
     }
     pub fn init(directory: Option<PathBuf>, level: &str) -> Result<Self> {
         let level = LevelFilter::from_str(level).map_err(|_| {
