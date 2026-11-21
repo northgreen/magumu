@@ -1,33 +1,39 @@
 //! Journal写入是独立受管服务；业务确认只能在checkpoint完成后发出
 use crate::*;
-use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
+use composition_compat::{Contract, ExportObject, component_interface};
 use std::{
-    collections::BTreeMap,
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 pub const INTERFACE: &str = "agent.journal/v1";
 pub fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "agent".into(),
-            name: "journal".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "append".into(),
-            Method {
-                arguments: vec![Shape::String],
-                output: Shape::String,
-            },
-        )]),
-    }
+    JournalService::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("Journal组件调用失败：{error}"))
 }
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
+}
+struct JournalService {
+    journal: Arc<Mutex<Journal>>,
+}
+#[component_interface(namespace = "agent", name = "journal", version = 1)]
+impl JournalService {
+    pub async fn append(&self, input: String) -> composition_compat::Result<String> {
+        let snapshot: Snapshot = serde_json::from_str(&input).map_err(foreign)?;
+        let journal = self.journal.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            journal
+                .lock()
+                .map_err(|_| Error::Io("Journal写入锁损坏".into()))?
+                .append(&snapshot)
+        })
+        .await
+        .map_err(|error| Error::Io(error.to_string()))
+        .and_then(|result| result);
+        serde_json::to_string(&result).map_err(foreign)
+    }
 }
 pub(crate) async fn install(application: &Application, journal: Journal) -> Result<JournalClient> {
     if let Ok(previous) = application.interfaces().describe(INTERFACE) {
@@ -43,29 +49,7 @@ pub(crate) async fn install(application: &Application, journal: Journal) -> Resu
     application
         .provide(contract(), move |owner, executor| {
             let journal = journal.clone();
-            Box::pin(async move {
-                Object::export(&executor, owner, contract(), move |_, _, mut args| {
-                    let journal = journal.clone();
-                    Box::pin(async move {
-                        let Wire::String(input) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let snapshot: Snapshot = serde_json::from_str(&input).map_err(foreign)?;
-                        let result = tokio::task::spawn_blocking(move || {
-                            journal
-                                .lock()
-                                .map_err(|_| Error::Io("Journal写入锁损坏".into()))?
-                                .append(&snapshot)
-                        })
-                        .await
-                        .map_err(|error| Error::Io(error.to_string()))
-                        .and_then(|result| result);
-                        Ok(Effect::read(Wire::String(
-                            serde_json::to_string(&result).map_err(foreign)?,
-                        )))
-                    })
-                })
-            })
+            Box::pin(async move { Rc::new(JournalService { journal }).export(&executor, owner) })
         })
         .await
         .map_err(bridge)?;
@@ -110,16 +94,39 @@ impl JournalClient {
 }
 async fn append_in(context: &composition_compat::GuestContext, snapshot: &Snapshot) -> Result<()> {
     let object = context.require_object(INTERFACE).await.map_err(bridge)?;
-    let Wire::String(output) = object
-        .invoke(
-            context,
-            "append",
-            vec![Wire::String(serde_json::to_string(snapshot)?)],
-        )
+    let client = JournalServiceClient::new(object, context.clone()).map_err(bridge)?;
+    let output = client
+        .append(serde_json::to_string(snapshot)?)
         .await
-        .map_err(bridge)?
-    else {
-        return Err(Error::Protocol("Journal返回错误类型".into()));
-    };
+        .map_err(bridge)?;
     serde_json::from_str::<Result<()>>(&output).map_err(Error::from)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_journal_matches_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "agent".into(),
+                name: "journal".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "append".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
 }

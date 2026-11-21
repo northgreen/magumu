@@ -1,10 +1,9 @@
 //! 只委托取消观察能力，不将CancellationToken跨语言传递
 use crate::*;
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, LocalExecutor, Method, Object, Shape,
-    Value as Wire,
+    ExportObject, GuestContext, InterfaceId, LocalExecutor, Object, component_interface,
 };
-use std::collections::BTreeMap;
+use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
 pub(crate) struct Cancellation(pub CancellationToken);
 impl Drop for Cancellation {
@@ -12,12 +11,18 @@ impl Drop for Cancellation {
         self.0.cancel();
     }
 }
-pub(crate) fn identity() -> InterfaceId {
-    InterfaceId {
-        namespace: "agent".into(),
-        name: "cancellation".into(),
-        major: 1,
+pub(crate) struct CancellationService {
+    token: CancellationToken,
+}
+#[component_interface(namespace = "agent", name = "cancellation", version = 1)]
+impl CancellationService {
+    pub async fn wait(&self) -> composition_compat::Result<()> {
+        self.token.cancelled().await;
+        Ok(())
     }
+}
+pub(crate) fn identity() -> InterfaceId {
+    CancellationService::contract().interface
 }
 pub(crate) fn export(
     executor: &LocalExecutor,
@@ -26,24 +31,36 @@ pub(crate) fn export(
 ) -> Result<(Object, Cancellation)> {
     let token = parent.child_token();
     let guard = Cancellation(token.clone());
-    let descriptor = Contract {
-        interface: identity(),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "wait".into(),
-            Method {
-                arguments: vec![],
-                output: Shape::Null,
-            },
-        )]),
-    };
-    let object = Object::export(executor, owner, descriptor, move |_, _, _| {
-        let token = token.clone();
-        Box::pin(async move {
-            token.cancelled().await;
-            Ok(Effect::read(Wire::Null))
-        })
-    })
-    .map_err(|error| Error::Protocol(error.to_string()))?;
+    let object = Rc::new(CancellationService { token })
+        .export(executor, owner)
+        .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok((object, guard))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{Contract, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn cancellation_keeps_original_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "agent".into(),
+                name: "cancellation".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "wait".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            )]),
+        };
+        assert_eq!(
+            CancellationService::contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
 }

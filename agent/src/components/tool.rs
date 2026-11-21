@@ -107,12 +107,10 @@ pub(crate) async fn install(
                 let spec = spec.clone();
                 Box::pin(async move {
                     let catalog = owner.require_object(super::catalog::INTERFACE).await?;
+                    let catalog =
+                        super::catalog::CatalogServiceClient::new(catalog, owner.clone())?;
                     catalog
-                        .invoke(
-                            &owner,
-                            "register",
-                            vec![Wire::String(serde_json::to_string(&spec).map_err(foreign)?)],
-                        )
+                        .register(serde_json::to_string(&spec).map_err(foreign)?)
                         .await?;
                     Object::export(&executor, owner, descriptor, move |context, _, mut args| {
                         let implementation = implementation.clone();

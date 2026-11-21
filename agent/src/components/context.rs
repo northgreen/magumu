@@ -1,6 +1,51 @@
 use crate::*;
-use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
-use std::collections::BTreeMap;
+use composition_compat::{Contract, ExportObject, GuestContext, ObjectRef, component_interface};
+use std::rc::Rc;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_context_matches_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "agent".into(),
+                name: "context".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "project".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "compress".into(),
+                    Method {
+                        arguments: vec![
+                            Shape::String,
+                            Shape::Object(InterfaceId {
+                                namespace: "agent".into(),
+                                name: "cancellation".into(),
+                                major: 1,
+                            }),
+                        ],
+                        output: Shape::String,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
+}
 
 pub const INTERFACE: &str = "agent.context/v1";
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -23,33 +68,49 @@ pub(crate) struct Compression {
     pub model: String,
 }
 pub fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "agent".into(),
-            name: "context".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "project".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "compress".into(),
-                Method {
-                    arguments: vec![Shape::String, Shape::Object(super::control::identity())],
-                    output: Shape::String,
-                },
-            ),
-        ]),
-    }
+    ContextService::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("上下文组件调用失败：{error}"))
+}
+fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
+    composition_compat::Error::Script(error.to_string())
+}
+struct ContextService {
+    application: Application,
+}
+#[component_interface(namespace = "agent", name = "context", version = 1)]
+impl ContextService {
+    pub async fn project(&self, input: String) -> composition_compat::Result<String> {
+        let input = serde_json::from_str(&input).map_err(foreign)?;
+        serde_json::to_string(&project_native(&self.application, input).await).map_err(foreign)
+    }
+    pub async fn compress(
+        &self,
+        context: GuestContext,
+        input: String,
+        control: ObjectRef<super::control::CancellationService>,
+    ) -> composition_compat::Result<String> {
+        let input: Compression = serde_json::from_str(&input).map_err(foreign)?;
+        let control = super::control::CancellationServiceClient::new(control.object, context)?;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let model = super::model::client(self.application.clone(), &input.model);
+        let pending = input.builder.compress_with_limit(
+            &input.session,
+            model,
+            cancel.clone(),
+            input.output_limit,
+        );
+        tokio::pin!(pending);
+        let result = tokio::select! {
+            result = &mut pending => result,
+            _ = control.wait() => {
+                cancel.cancel();
+                pending.await
+            }
+        };
+        serde_json::to_string(&result).map_err(foreign)
+    }
 }
 pub(crate) async fn install(application: &Application) -> Result<()> {
     if let Ok(previous) = application.interfaces().describe(INTERFACE) {
@@ -63,20 +124,7 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
         .provide(contract(), move |owner, executor| {
             let host = host.clone();
             Box::pin(async move {
-                Object::export(&executor, owner, contract(), move |context, method, mut args| {
-                    let host = host.clone();
-                    Box::pin(async move {
-                        let Wire::String(input) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let output=if method=="project"{let input:Projection=serde_json::from_str(&input).map_err(|e|composition_compat::Error::Script(e.to_string()))?;serde_json::to_string(&project_native(&host,input).await)}else{
-                            let input:Compression=serde_json::from_str(&input).map_err(|e|composition_compat::Error::Script(e.to_string()))?;let Wire::Object(control)=args.remove(0)else{unreachable!()};let cancel=tokio_util::sync::CancellationToken::new();
-                            let model=super::model::client(host,&input.model);let pending=input.builder.compress_with_limit(&input.session,model,cancel.clone(),input.output_limit);tokio::pin!(pending);
-                            let result=tokio::select!{result=&mut pending=>result,_=control.invoke(&context,"wait",vec![])=>{cancel.cancel();pending.await}};serde_json::to_string(&result)
-                        }.map_err(|e|composition_compat::Error::Script(e.to_string()))?;
-                        Ok(Effect::read(Wire::String(output)))
-                    })
-                })
+                Rc::new(ContextService { application: host }).export(&executor, owner)
             })
         })
         .await
@@ -96,20 +144,12 @@ pub(crate) async fn compress(
         super::control::export(&application.executor(), scope.context(), &cancel)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let Wire::String(output) = scope
-            .call(
-                &object,
-                "compress",
-                vec![
-                    Wire::String(serde_json::to_string(&input)?),
-                    Wire::Object(control),
-                ],
-            )
+        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let control = ObjectRef::new(control).map_err(bridge)?;
+        let output = client
+            .compress(serde_json::to_string(&input)?, control)
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("压缩组件返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         serde_json::from_str::<Result<Option<Summary>>>(&output).map_err(Error::from)?
     }
     .await;
@@ -156,17 +196,11 @@ pub(crate) async fn project(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let Wire::String(output) = scope
-            .call(
-                &object,
-                "project",
-                vec![Wire::String(serde_json::to_string(&input)?)],
-            )
+        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let output = client
+            .project(serde_json::to_string(&input)?)
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("上下文组件返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         serde_json::from_str::<Result<(Vec<Message>, usize)>>(&output).map_err(Error::from)?
     }
     .await;
