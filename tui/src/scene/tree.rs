@@ -103,10 +103,20 @@ impl Content {
 pub struct Node {
     pub id: NodeId,
     #[serde(default)]
+    pub click: Option<Action>,
+    #[serde(default)]
     pub highlight: Option<String>,
     #[serde(default)]
     pub geometry: Geometry,
     pub content: Content,
+}
+/// 节点只声明语义动作，不携带回调或宿主控制能力；权限在Surface提交和实际点击时复核
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    pub id: String,
+    pub version: u32,
+    pub arguments: serde_json::Value,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -163,6 +173,9 @@ impl Tree {
     }
     pub fn node(&self, id: NodeId) -> Option<&Arc<Node>> {
         self.nodes.get(&id)
+    }
+    pub fn nodes(&self) -> impl Iterator<Item = &Arc<Node>> {
+        self.nodes.values()
     }
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.parents.get(&id).copied()
@@ -269,6 +282,18 @@ impl Tree {
                 return Err(invalid("显示节点ID无效"));
             }
             check_group(node.highlight.as_deref(), groups)?;
+            if let Some(action) = &node.click {
+                if !valid_name(&action.id) || action.version == 0 {
+                    return Err(invalid("节点动作引用无效"));
+                }
+                let size = serde_json::to_vec(&action.arguments)
+                    .map_err(|error| invalid(error.to_string()))?
+                    .len();
+                if size > 65536 {
+                    return Err(invalid("节点动作参数超过64KiB"));
+                }
+                bytes = bytes.saturating_add(size);
+            }
             if node.content.children().len() > 4096 {
                 return Err(invalid("单节点子节点数量超过4096"));
             }

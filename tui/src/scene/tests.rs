@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 fn text(id: u64, value: &str) -> Node {
     Node {
         id,
+        click: None,
         highlight: Some("sample.text".into()),
         geometry: Geometry::default(),
         content: Content::Text {
@@ -86,6 +87,7 @@ fn batch_failure_is_atomic_and_only_changed_ancestors_are_dirty() {
     assert_eq!(tree.revision(), 1);
     let root = Node {
         id: 3,
+        click: None,
         highlight: None,
         geometry: Geometry::default(),
         content: Content::Row {
@@ -137,6 +139,7 @@ fn invalid_graphs_control_sequences_and_recycled_ids_are_rejected() {
     let mut tree = initial();
     let cyclic = Node {
         id: 2,
+        click: None,
         highlight: None,
         geometry: Geometry::default(),
         content: Content::Column {

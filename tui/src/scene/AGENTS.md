@@ -10,4 +10,4 @@
 
 实际core接口见components/appearance.rs及surface.rs；实际后台排版/着色提交见render/scene_jobs.rs。不要为了调用便利把Ui的RefCell借用带入计算池或跨await，不要把旧Surface默默转到新内容所有者
 
-迁移约束：Surface入口已接入Buffer，但现有Document/Markdown/工具内容迁移未完成。不可用入口测试替代主链路验收。workspace/scene.rs保存每个Window/Buffer的活动Scroll和偏移，点击/滚轮使用已展示的Layout命中最内层Scroll；不把这些状态写入共享树。节点动作接入仍需完成。完整接口与当前边界见tui/SCENE.md
+迁移约束：Surface入口已接入Buffer，但现有Document/Markdown/工具内容迁移未完成。不可用入口测试替代主链路验收。workspace/scene.rs保存每个Window/Buffer的活动Scroll和偏移，点击/滚轮使用已展示的Layout命中最内层Scroll；不把这些状态写入共享树。Node.click只是动作数据，组件归属/参数/原目标复核与异步派发归components/scene_actions.rs和ActionRegistry。完整接口与当前边界见tui/SCENE.md

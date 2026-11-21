@@ -22,6 +22,7 @@ mod control;
 pub mod editor;
 mod input;
 mod providers;
+mod scene_actions;
 pub mod surface;
 mod terminal;
 pub mod theme_provider;

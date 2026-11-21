@@ -1,11 +1,12 @@
-//! Buffer的保留式显示能力。提交过程不借用Desktop跨await，提交前重新核对原内容所有者
-use super::authority::Authority;
+//! Buffer的保留式显示能力。准备和提交分开，任何await都不持Desktop借用
+use super::{authority::Authority, scene_actions};
 use crate::{
     framework::BufferId,
     scene::{Batch, Tree},
 };
 use composition_compat::{
-    Contract, Effect, Error, InterfaceId, LocalExecutor, Method, Object, Result, Shape, Value,
+    Contract, Effect, Error, GuestContext, InterfaceId, LocalExecutor, Method, Object, Result,
+    Shape, Value,
 };
 use composition_core::BindingId;
 use std::{collections::BTreeMap, sync::Arc};
@@ -49,88 +50,137 @@ pub fn contract() -> Contract {
 fn foreign(error: impl std::fmt::Display) -> Error {
     Error::Script(error.to_string())
 }
-fn current(authority: &Authority, buffer: BufferId) -> Result<(u64, Arc<Tree>)> {
-    let ui = authority.state.borrow();
-    let content = ui
-        .desktop
-        .buffer(buffer)
-        .ok_or_else(|| foreign("Buffer已删除"))?;
-    let tree = content
-        .content
-        .scene
-        .as_ref()
-        .filter(|scene| scene.owner == authority.owner.identity())
-        .map(|scene| scene.tree.clone())
-        .unwrap_or_else(|| Arc::new(Tree::default()));
-    Ok((content.revision, tree))
+#[derive(Clone)]
+struct Surface {
+    authority: Authority,
+    buffer: BufferId,
+}
+struct Prepared {
+    buffer_revision: u64,
+    tree_revision: u64,
+    tree: Arc<Tree>,
+    actions: Arc<scene_actions::Actions>,
 }
 pub(super) fn export(
     executor: &LocalExecutor,
     authority: Authority,
     buffer: BufferId,
 ) -> Result<Object> {
+    let surface = Surface { authority, buffer };
     Object::export_owner(
         executor,
-        authority.code.clone(),
+        surface.authority.code.clone(),
         contract(),
-        move |caller, method, mut args| {
-            let authority = authority.clone();
-            Box::pin(async move {
-                let _lease = authority.pin(&caller).await?;
-                let (buffer_revision, tree) = current(&authority, buffer)?;
-                match method.as_str() {
-                    "revision" => Ok(Effect::read(Value::Unsigned(tree.revision()))),
-                    "commit" => {
-                        if caller.is_cleanup() {
-                            return Err(foreign("清理阶段不能更新显示树"));
-                        }
-                        let Value::String(input) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        if input.len() > 8_388_608 {
-                            return Err(foreign("显示更新超过8MiB"));
-                        }
-                        let appearance = authority
-                            .state
-                            .borrow()
-                            .appearance
-                            .clone()
-                            .ok_or(Error::Closed)?;
-                        let groups = appearance.groups(authority.owner.identity());
-                        let expected = tree.revision();
-                        let updated = tokio::task::spawn_blocking(move || {
-                            let batch: Batch = serde_json::from_str(&input).map_err(foreign)?;
-                            let mut candidate = tree.as_ref().clone();
-                            candidate.apply(batch, &groups).map_err(foreign)?;
-                            Ok::<_, Error>(Arc::new(candidate))
-                        })
-                        .await
-                        .map_err(foreign)??;
-                        // CPU准备期间允许正常收键；所有权/Buffer或树发生变化就拒绝，绝不重定向
-                        let _lease = authority.pin(&caller).await?;
-                        let (actual_buffer, actual_tree) = current(&authority, buffer)?;
-                        if actual_buffer != buffer_revision || actual_tree.revision() != expected {
-                            return Err(Error::RevisionConflict {
-                                expected: buffer_revision,
-                                actual: actual_buffer,
-                            });
-                        }
-                        let revision = updated.revision();
-                        let mut state = authority.state.borrow_mut();
-                        let target = state.desktop.buffer_mut(buffer).ok_or(Error::Closed)?;
-                        let next = target.revision.checked_add(1).ok_or(Error::Closed)?;
-                        target.content.scene = Some(Content {
-                            owner: authority.owner.identity(),
-                            tree: updated,
-                        });
-                        target.revision = next;
-                        drop(state);
-                        authority.touch();
-                        Ok(Effect::read(Value::Unsigned(revision)))
-                    }
-                    _ => Err(Error::UnknownMethod(method)),
-                }
-            })
+        move |caller, method, args| {
+            let surface = surface.clone();
+            Box::pin(async move { surface.dispatch(caller, method, args).await })
         },
     )
+}
+impl Surface {
+    fn current(&self) -> Result<(u64, Arc<Tree>)> {
+        let ui = self.authority.state.borrow();
+        let buffer = ui
+            .desktop
+            .buffer(self.buffer)
+            .ok_or_else(|| foreign("Buffer已删除"))?;
+        let tree = buffer
+            .content
+            .scene
+            .as_ref()
+            .filter(|scene| scene.owner == self.authority.owner.identity())
+            .map(|scene| scene.tree.clone())
+            .unwrap_or_else(|| Arc::new(Tree::default()));
+        Ok((buffer.revision, tree))
+    }
+    async fn dispatch(
+        &self,
+        caller: GuestContext,
+        method: String,
+        mut args: Vec<Value>,
+    ) -> Result<Effect> {
+        let _lease = self.authority.pin(&caller).await?;
+        let value = match method.as_str() {
+            "revision" => Value::Unsigned(self.current()?.1.revision()),
+            "commit" => {
+                if caller.is_cleanup() {
+                    return Err(foreign("清理阶段不能更新显示树"));
+                }
+                let Value::String(input) = args.remove(0) else {
+                    unreachable!("已校验的显示树JSON参数")
+                };
+                let prepared = self.prepare(input).await?;
+                // 在计算池运行期间可正常收键；提交前拒绝退役owner与已经改变的绑定
+                let _lease = self.authority.pin(&caller).await?;
+                self.publish(prepared)?
+            }
+            _ => return Err(Error::UnknownMethod(method)),
+        };
+        Ok(Effect::read(value))
+    }
+    async fn prepare(&self, input: String) -> Result<Prepared> {
+        if input.len() > 8_388_608 {
+            return Err(foreign("显示更新超过8MiB"));
+        }
+        let (buffer_revision, tree) = self.current()?;
+        let owner = self.authority.owner.identity();
+        let appearance = self
+            .authority
+            .state
+            .borrow()
+            .appearance
+            .clone()
+            .ok_or(Error::Closed)?;
+        let groups = appearance.groups(owner);
+        let actions =
+            scene_actions::snapshot(&self.authority.state.borrow().action_directory, owner);
+        let checked_actions = actions.clone();
+        let tree_revision = tree.revision();
+        let updated = tokio::task::spawn_blocking(move || {
+            let batch: Batch = serde_json::from_str(&input).map_err(foreign)?;
+            let mut candidate = tree.as_ref().clone();
+            candidate.apply(batch, &groups).map_err(foreign)?;
+            scene_actions::validate(&candidate, &checked_actions).map_err(foreign)?;
+            Ok::<_, Error>(Arc::new(candidate))
+        })
+        .await
+        .map_err(foreign)??;
+        Ok(Prepared {
+            buffer_revision,
+            tree_revision,
+            tree: updated,
+            actions,
+        })
+    }
+    fn publish(&self, prepared: Prepared) -> Result<Value> {
+        let (actual_buffer, actual_tree) = self.current()?;
+        if actual_buffer != prepared.buffer_revision
+            || actual_tree.revision() != prepared.tree_revision
+        {
+            return Err(Error::RevisionConflict {
+                expected: prepared.buffer_revision,
+                actual: actual_buffer,
+            });
+        }
+        let mut ui = self.authority.state.borrow_mut();
+        if !scene_actions::unchanged(
+            &ui,
+            &prepared.tree,
+            self.authority.owner.identity(),
+            &prepared.actions,
+        ) {
+            return Err(foreign("节点动作注册在准备期间已改变"));
+        }
+        let target = ui.desktop.buffer_mut(self.buffer).ok_or(Error::Closed)?;
+        let next = target.revision.checked_add(1).ok_or(Error::Closed)?;
+        let revision = prepared.tree.revision();
+        target.content.scene = Some(Content {
+            owner: self.authority.owner.identity(),
+            tree: prepared.tree,
+        });
+        target.revision = next;
+        drop(ui);
+        self.authority.touch();
+        Ok(Value::Unsigned(revision))
+    }
 }

@@ -392,6 +392,7 @@ impl Control {
                             .await
                             .map(|_| reply(&control.state.borrow(), None)),
                             InputAction::Key(key) => control.key(key).await,
+                            InputAction::Mouse(event) => mouse(&control, event),
                             input => super::desktop::dispatch(
                                 &mut control.state.borrow_mut(),
                                 &Bindings::default(),
@@ -410,6 +411,34 @@ impl Control {
             },
         )
     }
+}
+fn mouse(control: &Control, event: crossterm::event::MouseEvent) -> next_agent::Result<InputReply> {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let click = if event.kind == MouseEventKind::Down(MouseButton::Left) {
+        super::scene_actions::hit(&control.state.borrow(), event.column, event.row)
+    } else {
+        None
+    };
+    let response = super::desktop::dispatch(
+        &mut control.state.borrow_mut(),
+        &Bindings::default(),
+        InputAction::Mouse(event),
+    )?;
+    if let Some(click) = click {
+        if !click.target.valid(&control.state.borrow()) {
+            return Err(next_agent::Error::InvalidTransition(
+                "节点目标已改变，未执行".into(),
+            ));
+        }
+        return super::action_dispatch::schedule_node(
+            &control.application,
+            &control.root,
+            &control.state,
+            &control.changes,
+            click,
+        );
+    }
+    Ok(response)
 }
 pub(super) async fn execute_text(
     application: &Application,

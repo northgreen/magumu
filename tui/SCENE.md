@@ -70,6 +70,16 @@ ui.highlights/v1.declare('[{"name":"example.title","purpose":"标题"}]')
 
 更新操作为`put`、`remove`、`root`、`clear`。校验整个候选树后一次性提交，失败不更新节点或revision。允许同批移动子节点；最终必须是一棵完整的树，禁止循环、共享子节点、悬空引用和未连接节点。删除父子结构时需同批移除所有相关引用，或使用clear
 
+节点可携带`click`：
+
+```json
+{"id":1,"click":{"id":"example.inspect","version":1,"arguments":"inspect"},"content":{"kind":"text","runs":[{"text":"查看"}]}}
+```
+
+内容组件须先向ActionRegistry注册自己的动作，节点不能借用宿主或其他组件动作。Surface在计算池校验公开版本与参数Schema，提交前复核注册者和handler身份。点击命中最内层有click的节点（没有时向父节点查找），经同一个ActionRegistry异步执行，不直接调用组件回调
+
+动作请求在已有window/buffer字段之外附加`node: {node, revision}`。排队和调用前核对原窗口、Buffer、内容owner、树身份、树revision及handler身份；画面过期或焦点转移不会把旧点击指向同名新节点。普通键位动作不携带node。每个节点动作参数最多64KiB，计入树载荷预算
+
 节点ID为非零递增整数。仍存在的节点可原ID更新，已删除或clear过的ID不能复用，避免迟到事件指向新对象。不同Surface的相同ID与revision不代表同一显示树，缓存还核对独立场景身份
 
 ## 主题数据

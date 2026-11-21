@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 fn node(id: u64, content: Content) -> Node {
     Node {
         id,
+        click: None,
         highlight: None,
         geometry: Geometry::default(),
         content,

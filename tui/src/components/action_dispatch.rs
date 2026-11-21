@@ -17,6 +17,35 @@ pub(super) fn schedule(
     action: String,
     args: serde_json::Value,
 ) -> Result<InputReply> {
+    enqueue(app, root, state, changes, action, args, None)
+}
+pub(super) fn schedule_node(
+    app: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<crate::Ui>>,
+    changes: &tokio::sync::watch::Sender<u64>,
+    click: super::scene_actions::Click,
+) -> Result<InputReply> {
+    let action = format!("{}@{}", click.action.id, click.action.version);
+    enqueue(
+        app,
+        root,
+        state,
+        changes,
+        action,
+        click.action.arguments,
+        Some(click.target),
+    )
+}
+fn enqueue(
+    app: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<crate::Ui>>,
+    changes: &tokio::sync::watch::Sender<u64>,
+    action: String,
+    args: serde_json::Value,
+    target: Option<super::scene_actions::Target>,
+) -> Result<InputReply> {
     let directory = state.borrow().action_directory.clone();
     let expected_command = action.strip_prefix("command:").and_then(|name| {
         state
@@ -74,7 +103,8 @@ pub(super) fn schedule(
                         .find(|spec| spec.name == name)
                         .map(|spec| spec.generation)
                 });
-                command == expected_command
+                target.as_ref().is_none_or(|target| target.valid(&ui))
+                    && command == expected_command
                     && ui
                         .action_directory
                         .entries
@@ -87,7 +117,7 @@ pub(super) fn schedule(
                         == buffer
             };
             let result = if valid {
-                invoke(&app, &root, &state, &action, args).await
+                invoke_with_target(&app, &root, &state, &action, args, target).await
             } else {
                 Err(Error::InvalidTransition("动作目标已改变，未执行".into()))
             };
@@ -119,6 +149,16 @@ pub(super) async fn invoke(
     state: &Rc<RefCell<crate::Ui>>,
     action: &str,
     args: serde_json::Value,
+) -> Result<InputReply> {
+    invoke_with_target(app, root, state, action, args, None).await
+}
+async fn invoke_with_target(
+    app: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<crate::Ui>>,
+    action: &str,
+    args: serde_json::Value,
+    target: Option<super::scene_actions::Target>,
 ) -> Result<InputReply> {
     let (action, version) = super::action_registry::reference(action);
     if let Some(text) = action.strip_prefix("command:") {
@@ -178,6 +218,7 @@ pub(super) async fn invoke(
             let state = state.borrow();
             let window = state.desktop.focused();
             super::action_registry::Invocation {
+                node: target.as_ref().map(|target| target.event.clone()),
                 action: action.into(),
                 version: entry.descriptor.version,
                 arguments: args,
@@ -200,7 +241,8 @@ pub(super) async fn invoke(
             .map_err(|error| Error::Protocol(error.to_string()))?;
         let valid = {
             let ui = state.borrow();
-            ui.desktop.focused().map(|id| id.0) == request.window
+            target.as_ref().is_none_or(|target| target.valid(&ui))
+                && ui.desktop.focused().map(|id| id.0) == request.window
                 && ui
                     .desktop
                     .focused()

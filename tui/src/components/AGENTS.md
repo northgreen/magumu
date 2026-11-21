@@ -30,6 +30,8 @@ theme_provider.rs是独立默认配色组件，ui.theme_provider/v1只返回主�
 
 surface.rs通过已有Buffer能力导出ui.surface/v1；后台候选树计算前后核对Authority、Buffer revision和原树revision。新内容所有者使用独立Tree身份，但提交成功前保留旧提供者最后画面。组件必须自己声明引用的高亮组，不能内联颜色。传统Document提交切换出scene，迟到Surface结果不能覆盖它。当前内置Document/Markdown迁移未完成，Surface入口测试不等于整个迁移完成
 
+scene_actions.rs校验节点click仅引用原内容owner注册的动作；参数Schema在计算池校验，提交前核对原handler身份。鼠标命中使用已展示Layout，click向父节点冒泡；Control只调统一ActionRegistry，不创建第二套执行目录。Target固定原Window/Buffer/场景身份/树revision/owner/公开版本/handler；排队和实际调用前复核，NodeEvent只提供node及revision，不授予业务控制能力。surface.rs具名分离prepare/publish，禁止把新逻辑重新塞入Object::export闭包
+
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作
 - desktop_service.rs：公开Desktop方法、内容绑定与AttachmentCleanup；工厂闭包只克隆具名实现并转交。绑定检查的pin请求不持注册表借用，清理固定原所有者及临时浮窗，不删除Buffer最后内容或用户平铺窗口
 - buffer.rs：BoundBuffer具名分派keymap/text/edit/update/open/window/surface，所有调用先用同一Authority复核代次和绑定。文档解析与可变Ui借用分开；同一owner再次attach时，旧句柄创建的浮窗仍登记到当前附着的临时窗口集合，不能冻结为旧句柄快照

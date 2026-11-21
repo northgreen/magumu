@@ -5,6 +5,7 @@ use composition_compat::{
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 pub const INTERFACE: &str = "ui.actions/v1";
+pub use super::scene_actions::NodeEvent;
 pub(crate) fn reference(id: &str) -> (&str, u32) {
     id.rsplit_once('@')
         .and_then(|(name, version)| version.parse().ok().map(|version| (name, version)))
@@ -53,6 +54,8 @@ pub(crate) struct Directory {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Invocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<NodeEvent>,
     pub action: String,
     pub version: u32,
     pub arguments: serde_json::Value,

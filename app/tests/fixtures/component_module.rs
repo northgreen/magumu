@@ -11,11 +11,28 @@ fn module()->Module{
         ("generate".into(),method(vec![Shape::String,Shape::Object(id("agent","model_observer"))],Shape::String))
     ])}else{BTreeMap::from([
         ("activate".into(),method(vec![Shape::Object(id("ui","desktop")),Shape::Object(id("ui","commands"))],Shape::Null)),
-        ("activate_keys".into(),method(vec![Shape::Object(id("ui","desktop")),Shape::Object(id("ui","actions"))],Shape::Null))
+        ("activate_keys".into(),method(vec![Shape::Object(id("ui","desktop")),Shape::Object(id("ui","actions"))],Shape::Null)),
+        ("activate_scene".into(),method(vec![Shape::Object(id("ui","desktop")),Shape::Object(id("ui","actions")),Shape::Object(id("ui","highlights"))],Shape::Null))
     ])};
     let descriptor=Contract{interface:if model{id("agent","model_64656d6f")}else{id("late","panel")},types:BTreeMap::new(),methods};
     Module::new(descriptor,move|host,name,mut args|Box::pin(async move{
         match name.as_str(){
+            "activate_scene" => {
+                let Wire::Host(desktop) = args.remove(0) else { return Err("desktop".into()) };
+                let Wire::Host(actions) = args.remove(0) else { return Err("actions".into()) };
+                let Wire::Host(highlights) = args.remove(0) else { return Err("highlights".into()) };
+                host.call(highlights.id,"declare",vec![Wire::String(r#"[{"name":"ui.title","purpose":"原生节点标题"}]"#.into())]).await?;
+                let Wire::Host(buffer) = host.call(desktop.id,"attach",vec![Wire::String("late.native.scene".into()),Wire::String("NativeSceneWindow".into())]).await? else { return Err("buffer".into()) };
+                let handler = host.object(Contract {
+                    interface:id("ui","action_handler"),types:BTreeMap::new(),
+                    methods:BTreeMap::from([("invoke".into(),method(vec![Shape::String],Shape::String))]),
+                }, move|_,_,_|Box::pin(async{Ok(NativeEffect::read(Wire::String("NativeNodeClicked".into())))}))?;
+                host.call(actions.id,"register",vec![Wire::String(r#"{"id":"late.scene.click","description":"原生节点点击","version":1,"parameters":{"kind":"String"}}"#.into()),handler]).await?;
+                let Wire::Host(surface) = host.call(buffer.id,"surface",vec![]).await? else { return Err("surface".into()) };
+                host.call(surface.id,"commit",vec![Wire::String(r#"{"revision":0,"edits":[{"op":"put","node":{"id":1,"highlight":"ui.title","click":{"id":"late.scene.click","version":1,"arguments":"inspect"},"content":{"kind":"text","runs":[{"text":"NATIVE_SCENE_VERSION"}]}}},{"op":"root","id":1}]}"#.into())]).await?;
+                host.call(buffer.id,"open",vec![Wire::Bool(false)]).await?;
+                Ok(NativeEffect::read(Wire::Null))
+            },
             "tokens"=>{
                 let Wire::String(text)=args.remove(0)else{return Err("text".into())};
                 Ok(NativeEffect::read(Wire::Unsigned(text.len()as u64)))
