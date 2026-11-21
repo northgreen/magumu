@@ -314,6 +314,14 @@ def main():
             language_source("B")
             command("/component-reload lua-model","组件 lua-model 已加载")
             language_run("LANGUAGE_MODEL_B:1",10)
+            command("/component-load "+str(ROOT/"app/components/scene.json"),"组件 example-scene 已加载")
+            until(lambda:"组件定义结构" in visible(),"unknown retained layout")
+            send("\x17i")
+            command("/component-load "+str(ROOT/"app/components/theme.json"),"组件 example-theme 已加载")
+            until(lambda:any(cell.data=="组" and cell.fg=="76d7b4" for row in screen.buffer.values() for cell in row.values()),"independent theme colours the scene without rewriting it")
+            assert len(snapshots()["runs"])==baseline_runs+10,"theme/scene caused a model Run"
+            command("/component-unload example-scene","组件 example-scene 已退役")
+            command("/component-unload example-theme","组件 example-theme 已退役")
             command("/component-unload lua-model","组件 lua-model 已退役")
             command("/component-unload lua-runtime","组件 lua-runtime 已退役")
             assert digest() == before
@@ -325,7 +333,7 @@ def main():
             assert termios.tcgetattr(slave) == original, "terminal flags not restored"
             assert b"\x1b[?1049l" in output
             print(
-                "PTY PASS: fixed non-Lua app -> late tool display V1/V2 keeps raw result/Run unchanged -> native model/panel/Adapter and Lua runtime -> lifecycle replacement/offline -> safe unload; host hash unchanged"
+                "PTY PASS: fixed non-Lua app -> late tools/model/Adapter/runtime -> unknown retained scene and independent theme -> lifecycle replacement/offline -> safe unload; host hash unchanged"
             )
         finally:
             if process.poll() is None:

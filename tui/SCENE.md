@@ -12,6 +12,17 @@
 - 普通组件清单不能要求theme_control，也不能替换高亮目录或主题基础权威
 - 原生可信宿主可明确装配配色提供者；内容组件不会因此获得控制能力
 
+`ui.theme_provider/v1.snapshot()`返回主题JSON，默认配色也是独立core组件。Lua/原生主题组件可通过普通UI服务目标替换它，既不要求Desktop也不要求theme_control。宿主监视提供者代次，只在变更时读取/编译主题；普通按键不查询目录。坏JSON、坏链接或退役的迟到结果保留原主题，同一坏代次不逐帧重试。提供者卸载后保留最后有效配色
+
+加载Lua运行时后可直接运行：
+
+```text
+/component-load app/components/scene.json
+/component-load app/components/theme.json
+```
+
+scene组件只声明example.panel.*并创建布局；theme组件只提供对应配色。两者互不持有对方的修改权限，也不创建模型任务
+
 ## Surface API
 
 通过 `ui.desktop/v1.attach(key,title)` 取得自己的Buffer，再调用 `buffer.surface()` 返回 `ui.surface/v1` 对象

@@ -24,6 +24,8 @@ ToolExecution.tool_session隔离不同宿主运行；generation会在新进程�
 
 appearance.rs提供独立高亮声明与主题权威：ui.highlights/v1只接受name/purpose并登记调用者清理回执；ui.theme/v1只读，ui.theme_control/v1为受限原生宿主能力。theme_control不得经普通清单requires授予；这些基础接口不能被service目标覆盖。主题在计算池完整编译后按expected revision原子替换，不修改节点/Buffer版本
 
+theme_provider.rs是独立默认配色组件，ui.theme_provider/v1只返回主题JSON，允许UI服务目标替换。appearance/source.rs在现有提供者监视器置脏后才读取目录；按尝试过的原BindingId负缓存，编译后再次核对提供者代次，避免退役结果覆盖新主题。普通按键不查询目录，主题提供者不获得theme_control；卸载保留最后有效配色
+
 surface.rs通过已有Buffer能力导出ui.surface/v1；后台候选树计算前后核对Authority、Buffer revision和原树revision。新内容所有者使用独立Tree身份，但提交成功前保留旧提供者最后画面。组件必须自己声明引用的高亮组，不能内联颜色。传统Document提交切换出scene，迟到Surface结果不能覆盖它。当前内置Document/Markdown迁移未完成，Surface入口测试不等于整个迁移完成
 
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作

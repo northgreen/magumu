@@ -316,6 +316,12 @@ pub(super) async fn prepare(
     height: u16,
 ) -> Result<()> {
     let area = ratatui::layout::Rect::new(0, 0, width, height);
+    let appearance = state.borrow().appearance.clone();
+    if let Some(appearance) = appearance
+        && let Err(error) = appearance.refresh_source(application, root).await
+    {
+        state.borrow_mut().message = format!("配色更新失败（保留原主题）：{error}");
+    }
     crate::render::begin_prepare(&mut state.borrow_mut(), area);
     let markdown = crate::render::content::markdown_sources(&state.borrow());
     let generation = state.borrow().content_generation;

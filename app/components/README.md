@@ -11,6 +11,8 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 /component-load app/components/model.json
 /component-load app/components/panel.json
 /component-load app/components/tool-presenter.json
+/component-load app/components/scene.json
+/component-load app/components/theme.json
 /component-reload example-panel
 /component-unload example-panel
 /components 
@@ -19,6 +21,8 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 `model.json`替换demo别名的实际模型，产生固定中文回复；`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
 
 `tool-presenter.json`提供初始fs.read代次的只读屏幕展示，支持compact/detail，不重新读取文件；卸载后回退到内置行号/高亮。它通过 `ui.tool_binding_66732e72656164_1/v1` 获得签发的只读绑定，不获得工具execute。已替换该工具时，需按真实ToolSpec同步修改清单和脚本中的generation。完整契约见[工具展示接口](../../tui/TOOL_PRESENTERS.md)
+
+`scene.json`使用保留式节点创建自定义布局，只声明高亮组；`theme.json`独立提供配色数据，两者可以分别加载/卸载。主题接口为 `ui.theme_provider/v1.snapshot() -> 主题JSON`，无requires，不持有主题控制入口。主机在配色提供者变更时编译并提交主题，错误保留上一份有效配色；完整协议见[Surface显示树](../../tui/SCENE.md)
 
 也可以把清单对象放进版本2配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":1}`，由Provider选择，完整示例见[Provider指南](../PROVIDERS.md)
 

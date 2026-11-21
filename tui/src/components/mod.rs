@@ -22,6 +22,7 @@ mod input;
 mod providers;
 pub mod surface;
 mod terminal;
+pub mod theme_provider;
 pub mod tool_presenters;
 mod window;
 mod workspace;

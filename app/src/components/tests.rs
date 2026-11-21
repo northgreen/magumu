@@ -1,5 +1,68 @@
 use super::*;
 #[tokio::test]
+async fn portable_scene_and_independent_theme_examples_use_the_same_surface_contract() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (application, client, manager) = setup().await;
+            let desktop =
+                next_tui::components::DesktopSession::mount(&client, next_tui::Bindings::default())
+                    .await
+                    .unwrap();
+            manager.set_ui(desktop.owner_context());
+            let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("components");
+            manager.load_file(&base.join("scene.json")).await.unwrap();
+            let original = desktop.inspect().await.unwrap();
+            let text = original
+                .buffers
+                .iter()
+                .find(|buffer| buffer.text.contains("组件定义结构"))
+                .expect("portable Lua must commit an actual Surface")
+                .text
+                .clone();
+            assert!(text.contains("左侧") && text.contains("右侧"));
+            manager.load_file(&base.join("theme.json")).await.unwrap();
+            let appearance = desktop.appearance().unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                loop {
+                    desktop
+                        .dispatch(next_tui::components::InputAction::Prepare {
+                            width: 120,
+                            height: 40,
+                        })
+                        .await
+                        .unwrap();
+                    if appearance.theme().assigned("example.panel.title") {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let after = desktop.inspect().await.unwrap();
+            assert!(after.buffers.iter().any(|buffer| buffer.text == text));
+            assert!(
+                client.snapshot().await.unwrap().runs.is_empty(),
+                "配色和节点不能触发业务任务"
+            );
+            manager.unload("example-scene").await.unwrap();
+            assert!(
+                desktop
+                    .inspect()
+                    .await
+                    .unwrap()
+                    .buffers
+                    .iter()
+                    .any(|buffer| buffer.text == text && buffer.offline)
+            );
+            manager.unload("example-theme").await.unwrap();
+            desktop.close().await.unwrap();
+            client.shutdown().await.unwrap();
+            application.shutdown().await.unwrap();
+        })
+        .await
+}
+#[tokio::test]
 async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_first_execution() {
     tokio::task::LocalSet::new().run_until(async{
         let (application,client,manager)=setup().await;

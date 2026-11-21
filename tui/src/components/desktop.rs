@@ -234,6 +234,13 @@ impl DesktopSession {
         let appearance = super::appearance::install(&application, &root.context(), changes.clone())
             .await
             .map_err(bridge)?;
+        super::theme_provider::install_default(&application, &root.context())
+            .await
+            .map_err(bridge)?;
+        appearance
+            .refresh_source(&application, &root.context())
+            .await
+            .map_err(bridge)?;
         state.borrow_mut().appearance = Some(appearance);
         let registry = Rc::new(RefCell::new(BTreeMap::<String, Binding>::new()));
         let desktop_state = state.clone();

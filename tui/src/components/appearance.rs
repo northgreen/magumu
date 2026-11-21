@@ -12,11 +12,13 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::watch;
+mod source;
 pub const HIGHLIGHTS: &str = "ui.highlights/v1";
 pub const THEME: &str = "ui.theme/v1";
 pub const CONTROL: &str = "ui.theme_control/v1";
 #[derive(Default)]
 struct State {
+    source: Option<BindingId>,
     next: u64,
     declarations: BTreeMap<(BindingId, u64), Vec<Declaration>>,
     theme: Theme,
@@ -25,6 +27,7 @@ struct State {
 /// 只交给可信原生装配器；组件只能通过获授的契约访问声明或主题控制接口
 #[derive(Clone)]
 pub struct Appearance {
+    source_dirty: Rc<std::cell::Cell<bool>>,
     state: Rc<RefCell<State>>,
     changes: watch::Sender<u64>,
 }
@@ -84,17 +87,29 @@ impl Appearance {
         ))
     }
     async fn replace(&self, expected: u64, input: String) -> Result<Value> {
+        let (theme, resolved) = Self::compile_theme(expected, input).await?;
+        self.commit_theme(expected, theme, resolved)
+    }
+    async fn compile_theme(expected: u64, input: String) -> Result<(Theme, Arc<ResolvedTheme>)> {
         if input.len() > 8_388_608 {
             return Err(foreign("主题超过8MiB"));
         }
         let revision = expected.checked_add(1).ok_or(Error::Closed)?;
-        let (theme, resolved) = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let theme: Theme = serde_json::from_str(&input).map_err(foreign)?;
             let resolved = theme.compile(revision).map_err(foreign)?;
             Ok::<_, Error>((theme, Arc::new(resolved)))
         })
         .await
-        .map_err(foreign)??;
+        .map_err(foreign)?
+    }
+    fn commit_theme(
+        &self,
+        expected: u64,
+        theme: Theme,
+        resolved: Arc<ResolvedTheme>,
+    ) -> Result<Value> {
+        let revision = resolved.revision;
         let mut state = self.state.borrow_mut();
         let actual = state.resolved.revision;
         if expected != actual {
@@ -161,6 +176,7 @@ pub async fn install(
     changes: watch::Sender<u64>,
 ) -> Result<Appearance> {
     let appearance = Appearance {
+        source_dirty: Rc::new(std::cell::Cell::new(true)),
         state: Rc::new(RefCell::new(State::default())),
         changes,
     };

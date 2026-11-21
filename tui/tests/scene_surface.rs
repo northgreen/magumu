@@ -51,7 +51,8 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
         let text=initial.content().iter().map(|cell|cell.symbol()).collect::<String>();assert!(text.contains("HELLO NODE"),"{text}");
         assert!(owner.require(appearance::CONTROL).await.is_err());
         let painter=app.scope_root("independent.theme",vec![appearance::CONTROL.into()]).await.unwrap();let control=painter.require(appearance::CONTROL).await.unwrap();
-        for(revision,color,expected)in [(0,"red",Color::Red),(1,"green",Color::Green)]{
+        let base=desktop.appearance().unwrap().theme().revision;
+        for(revision,color,expected)in [(base,"red",Color::Red),(base+1,"green",Color::Green)]{
             painter.call(&control,"replace",vec![Value::Unsigned(revision),Value::String(json!({"groups":{"sample.title":{"kind":"style","foreground":color}}}).to_string())]).await.unwrap();
             let cells=prepare(&desktop).await;assert!(cells.content().iter().any(|cell|cell.symbol()=="H"&&cell.fg==expected));
             let Value::Unsigned(tree_revision)=owner.call(&surface,"revision",vec![]).await.unwrap()else{panic!("revision required")};assert_eq!(tree_revision,1,"换主题不能更新显示树");

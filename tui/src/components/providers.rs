@@ -88,6 +88,9 @@ pub(super) async fn install(
                                         epoch: fiber.epoch,
                                     });
                                 let mut ui = state.borrow_mut();
+                                if let Some(appearance) = &ui.appearance {
+                                    appearance.source_changed();
+                                }
                                 ui.external_editor = editor != ui.native_editor;
                                 drop(ui);
                                 state.borrow_mut().commands_dirty = true;

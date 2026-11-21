@@ -1,0 +1,7 @@
+{
+  "name": "example-theme",
+  "backend": "lua",
+  "path": "theme.lua",
+  "target": {"kind": "service", "interface": "ui.theme_provider/v1", "ui": true},
+  "requires": []
+}
