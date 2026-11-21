@@ -5,83 +5,96 @@
 use super::desktop::{InputAction, InputReply};
 use crate::{Bindings, Ui, View};
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, LocalExecutor, Method, Object, Shape,
-    Value as Wire,
+    Contract, ExportObject, GuestContext, LocalExecutor, Object, component_interface,
 };
 use next_agent::{Application, Error};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
 pub(super) const INTERFACE: &str = "ui.desktop_control/v1";
-pub(super) fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "desktop_control".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "commands_dirty".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "snapshot".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "completion_offline".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "commands_changed".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "dispatch".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "command".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "initialize".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "select".into(),
-                Method {
-                    arguments: vec![Shape::Integer {
-                        signed: false,
-                        bits: 8,
-                    }],
-                    output: Shape::Null,
-                },
-            ),
-        ]),
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_control_keeps_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "desktop_control".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "commands_dirty".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Null,
+                    },
+                ),
+                (
+                    "snapshot".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "completion_offline".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Null,
+                    },
+                ),
+                (
+                    "commands_changed".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::Null,
+                    },
+                ),
+                (
+                    "dispatch".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "command".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "initialize".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Null,
+                    },
+                ),
+                (
+                    "select".into(),
+                    Method {
+                        arguments: vec![Shape::Integer {
+                            signed: false,
+                            bits: 8,
+                        }],
+                        output: Shape::Null,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
     }
+}
+pub(super) fn contract() -> Contract {
+    Control::contract()
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +112,171 @@ pub(super) struct Control {
 }
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
+}
+#[component_interface(namespace = "ui", name = "desktop_control", version = 1)]
+impl Control {
+    pub fn commands_dirty(&self) -> composition_compat::Result<()> {
+        self.state.borrow_mut().commands_dirty = true;
+        Ok(())
+    }
+    pub fn snapshot(&self) -> composition_compat::Result<String> {
+        serde_json::to_string(&super::snapshot::capture(&self.state.borrow())).map_err(foreign)
+    }
+    pub fn completion_offline(&self, caller: GuestContext) -> composition_compat::Result<()> {
+        let mut state = self.state.borrow_mut();
+        if state.completion_owner == Some(caller.identity()) {
+            state.completion_owner = None;
+            super::completion::empty(&mut state, Some("候选提供者离线"));
+            super::desktop::touch(&self.changes);
+        }
+        Ok(())
+    }
+    pub fn commands_changed(&self, input: String) -> composition_compat::Result<()> {
+        let (name, generation): (String, u64) = serde_json::from_str(&input).map_err(foreign)?;
+        let mut state = self.state.borrow_mut();
+        state.commands_dirty = true;
+        let commands = state
+            .commands
+            .iter()
+            .filter(|command| command.name != name || command.generation != generation)
+            .cloned()
+            .collect();
+        state.set_commands(commands);
+        state.sync_candidates();
+        super::desktop::touch(&self.changes);
+        Ok(())
+    }
+    pub fn initialize(&self) -> composition_compat::Result<()> {
+        let mut state = self.state.borrow_mut();
+        if state.defaults.is_empty() {
+            state.initialize_workspace();
+            super::desktop::touch(&self.changes);
+        }
+        Ok(())
+    }
+    pub fn select(&self, index: u8) -> composition_compat::Result<()> {
+        let view = match index {
+            0 => View::Agents,
+            1 => View::Tasks,
+            2 => View::Inbox,
+            3 => View::Components,
+            _ => return Err(foreign("默认视图索引必须为0..3")),
+        };
+        self.state.borrow_mut().select_view(view).map_err(foreign)?;
+        super::desktop::touch(&self.changes);
+        Ok(())
+    }
+    pub fn command(&self, input: String) -> composition_compat::Result<String> {
+        let request: CommandInput = serde_json::from_str(&input).map_err(foreign)?;
+        let mut state = self.state.borrow_mut();
+        let output = if state.desktop.focused().map(|id| id.0) != request.window
+            || state
+                .desktop
+                .focused()
+                .and_then(|id| state.desktop.window(id))
+                .map(|window| window.buffer.0)
+                != request.buffer
+            || state.agent().map(|agent| agent.id) != request.agent
+        {
+            Err(Error::InvalidTransition(
+                "命令目标窗口已变化，内容保留在输入历史".into(),
+            ))
+        } else {
+            state
+                .command(request.text)
+                .map(|command| reply(&state, command))
+        };
+        serde_json::to_string(&output).map_err(foreign)
+    }
+    pub async fn dispatch(&self, input: String) -> composition_compat::Result<String> {
+        let input: InputAction = if input.len() > 65_536 {
+            tokio::task::spawn_blocking(move || serde_json::from_str(&input))
+                .await
+                .map_err(foreign)?
+                .map_err(foreign)?
+        } else {
+            serde_json::from_str(&input).map_err(foreign)?
+        };
+        let safety = if let InputAction::Key(key) = &input {
+            crate::keys::safety(&self.state.borrow(), *key).map(|_| *key)
+        } else {
+            None
+        };
+        if let Some(key) = safety {
+            let response = self.key(key).await;
+            super::desktop::touch(&self.changes);
+            return serde_json::to_string(&response).map_err(foreign);
+        }
+        let notify = !matches!(input, InputAction::Prepare { .. } | InputAction::State);
+        self.refresh_commands().await?;
+        if matches!(
+            input,
+            InputAction::Key(_) | InputAction::Prepare { .. } | InputAction::Mouse(_)
+        ) {
+            super::completion::refresh(&self.application, &self.root, &self.state)
+                .await
+                .map_err(foreign)?;
+        }
+        let output = match input {
+            InputAction::Invoke { action, args } => {
+                super::action_dispatch::invoke(
+                    &self.application,
+                    &self.root,
+                    &self.state,
+                    &action,
+                    args,
+                )
+                .await
+            }
+            InputAction::Prepare { width, height } => super::content::prepare(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+                width,
+                height,
+            )
+            .await
+            .map(|_| reply(&self.state.borrow(), None)),
+            InputAction::Key(key) => self.key(key).await,
+            InputAction::Mouse(event) => mouse(self, event),
+            input => {
+                super::desktop::dispatch(&mut self.state.borrow_mut(), &Bindings::default(), input)
+            }
+        };
+        if notify {
+            super::desktop::touch(&self.changes);
+        }
+        serde_json::to_string(&output).map_err(foreign)
+    }
+}
+impl Control {
+    async fn refresh_commands(&self) -> composition_compat::Result<()> {
+        if !self.state.borrow().commands_dirty {
+            return Ok(());
+        }
+        self.state.borrow_mut().commands_dirty = false;
+        let catalogue = if self
+            .application
+            .provider(super::command_registry::INTERFACE)
+            .await?
+            .is_some()
+        {
+            super::command_registry::snapshot(&self.application, &self.root).await
+        } else {
+            Err(Error::Unknown("命令目录离线".into()))
+        };
+        match catalogue {
+            Ok(catalogue) => self.state.borrow_mut().set_commands(catalogue),
+            Err(error) => {
+                let mut state = self.state.borrow_mut();
+                state.set_commands(vec![]);
+                state.message = error.to_string();
+                state.sync_candidates();
+            }
+        }
+        Ok(())
+    }
 }
 impl Control {
     async fn key(&self, key: crossterm::event::KeyEvent) -> next_agent::Result<InputReply> {
@@ -206,210 +384,7 @@ impl Control {
         owner: GuestContext,
         executor: &LocalExecutor,
     ) -> composition_compat::Result<Object> {
-        let control = Rc::new(self);
-        Object::export(
-            executor,
-            owner,
-            contract(),
-            move |caller, method, mut args| {
-                let control = control.clone();
-                Box::pin(async move {
-                    if method == "commands_dirty" {
-                        control.state.borrow_mut().commands_dirty = true;
-                        return Ok(Effect::read(Wire::Null));
-                    }
-                    if method == "snapshot" {
-                        return Ok(Effect::read(Wire::String(
-                            serde_json::to_string(&super::snapshot::capture(
-                                &control.state.borrow(),
-                            ))
-                            .map_err(foreign)?,
-                        )));
-                    }
-                    if method == "completion_offline" {
-                        let mut state = control.state.borrow_mut();
-                        if state.completion_owner == Some(caller.identity()) {
-                            state.completion_owner = None;
-                            super::completion::empty(&mut state, Some("候选提供者离线"));
-                            super::desktop::touch(&control.changes);
-                        }
-                        return Ok(Effect::read(Wire::Null));
-                    }
-                    if method == "commands_changed" {
-                        let Wire::String(input) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let (name, generation): (String, u64) =
-                            serde_json::from_str(&input).map_err(foreign)?;
-                        let mut state = control.state.borrow_mut();
-                        state.commands_dirty = true;
-                        let commands = state
-                            .commands
-                            .iter()
-                            .filter(|command| {
-                                command.name != name || command.generation != generation
-                            })
-                            .cloned()
-                            .collect();
-                        state.set_commands(commands);
-                        state.sync_candidates();
-                        super::desktop::touch(&control.changes);
-                        return Ok(Effect::read(Wire::Null));
-                    }
-                    if method == "initialize" {
-                        let mut state = control.state.borrow_mut();
-                        if state.defaults.is_empty() {
-                            state.initialize_workspace();
-                            super::desktop::touch(&control.changes);
-                        }
-                        return Ok(Effect::read(Wire::Null));
-                    }
-                    if method == "select" {
-                        let Wire::Unsigned(index) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let view = match index {
-                            0 => View::Agents,
-                            1 => View::Tasks,
-                            2 => View::Inbox,
-                            3 => View::Components,
-                            _ => return Err(foreign("默认视图索引必须为0..3")),
-                        };
-                        control
-                            .state
-                            .borrow_mut()
-                            .select_view(view)
-                            .map_err(foreign)?;
-                        super::desktop::touch(&control.changes);
-                        return Ok(Effect::read(Wire::Null));
-                    }
-                    let Wire::String(input) = args.remove(0) else {
-                        unreachable!()
-                    };
-                    let output = if method == "command" {
-                        let request: CommandInput =
-                            serde_json::from_str(&input).map_err(foreign)?;
-                        let mut state = control.state.borrow_mut();
-                        if state.desktop.focused().map(|id| id.0) != request.window
-                            || state
-                                .desktop
-                                .focused()
-                                .and_then(|id| state.desktop.window(id))
-                                .map(|window| window.buffer.0)
-                                != request.buffer
-                            || state.agent().map(|agent| agent.id) != request.agent
-                        {
-                            Err(Error::InvalidTransition(
-                                "命令目标窗口已变化，内容保留在输入历史".into(),
-                            ))
-                        } else {
-                            let command = state.command(request.text);
-                            command.map(|command| reply(&state, command))
-                        }
-                    } else {
-                        let input: InputAction = if input.len() > 65_536 {
-                            tokio::task::spawn_blocking(move || serde_json::from_str(&input))
-                                .await
-                                .map_err(foreign)?
-                                .map_err(foreign)?
-                        } else {
-                            serde_json::from_str(&input).map_err(foreign)?
-                        };
-                        let safety = if let InputAction::Key(key) = &input {
-                            crate::keys::safety(&control.state.borrow(), *key).map(|_| *key)
-                        } else {
-                            None
-                        };
-                        if let Some(key) = safety {
-                            let response = control.key(key).await;
-                            super::desktop::touch(&control.changes);
-                            return Ok(Effect::read(Wire::String(
-                                serde_json::to_string(&response).map_err(foreign)?,
-                            )));
-                        }
-                        let notify =
-                            !matches!(input, InputAction::Prepare { .. } | InputAction::State);
-                        let refresh_catalogue = control.state.borrow().commands_dirty;
-                        if refresh_catalogue {
-                            control.state.borrow_mut().commands_dirty = false;
-                            let catalogue = if control
-                                .application
-                                .provider(super::command_registry::INTERFACE)
-                                .await?
-                                .is_some()
-                            {
-                                super::command_registry::snapshot(
-                                    &control.application,
-                                    &control.root,
-                                )
-                                .await
-                            } else {
-                                Err(Error::Unknown("命令目录离线".into()))
-                            };
-                            match catalogue {
-                                Ok(catalogue) => control.state.borrow_mut().set_commands(catalogue),
-                                Err(error) => {
-                                    let mut state = control.state.borrow_mut();
-                                    state.set_commands(vec![]);
-                                    state.message = error.to_string();
-                                    state.sync_candidates();
-                                }
-                            }
-                        }
-                        if matches!(
-                            input,
-                            InputAction::Key(_)
-                                | InputAction::Prepare { .. }
-                                | InputAction::Mouse(_)
-                        ) {
-                            super::completion::refresh(
-                                &control.application,
-                                &control.root,
-                                &control.state,
-                            )
-                            .await
-                            .map_err(foreign)?;
-                        }
-                        let output = match input {
-                            InputAction::Invoke { action, args } => {
-                                super::action_dispatch::invoke(
-                                    &control.application,
-                                    &control.root,
-                                    &control.state,
-                                    &action,
-                                    args,
-                                )
-                                .await
-                            }
-                            InputAction::Prepare { width, height } => super::content::prepare(
-                                &control.application,
-                                &control.root,
-                                &control.state,
-                                &control.changes,
-                                width,
-                                height,
-                            )
-                            .await
-                            .map(|_| reply(&control.state.borrow(), None)),
-                            InputAction::Key(key) => control.key(key).await,
-                            InputAction::Mouse(event) => mouse(&control, event),
-                            input => super::desktop::dispatch(
-                                &mut control.state.borrow_mut(),
-                                &Bindings::default(),
-                                input,
-                            ),
-                        };
-                        if notify {
-                            super::desktop::touch(&control.changes);
-                        }
-                        output
-                    };
-                    Ok(Effect::read(Wire::String(
-                        serde_json::to_string(&output).map_err(foreign)?,
-                    )))
-                })
-            },
-        )
+        ExportObject::export(Rc::new(self), executor, owner)
     }
 }
 fn mouse(control: &Control, event: crossterm::event::MouseEvent) -> next_agent::Result<InputReply> {

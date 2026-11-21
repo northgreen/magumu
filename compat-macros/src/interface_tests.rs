@@ -19,6 +19,8 @@ fn duplicate_wire_methods_are_rejected() {
 #[test]
 fn unsupported_receivers_generics_and_method_options_are_rejected() {
     for item in [
+        parse_quote! { impl Service { pub fn in_context(&self) -> Result<()> { Ok(()) } } },
+        parse_quote! { impl Service { pub fn call(&self) -> bool { true } } },
         parse_quote! { impl Service { pub fn call(&mut self) -> Result<()> { Ok(()) } } },
         parse_quote! { impl Service { pub fn call<T>(&self, value:T) -> Result<()> { Ok(()) } } },
         parse_quote! { impl Service { #[component_method(other="call")] pub fn call(&self) -> Result<()> { Ok(()) } } },

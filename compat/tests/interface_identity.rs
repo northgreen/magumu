@@ -16,6 +16,9 @@ impl NamedService {
     pub fn caller(&self, context: GuestContext) -> Result<u64> {
         Ok(context.identity().epoch)
     }
+    pub fn caller_identity(&self, context: GuestContext) -> Result<String> {
+        Ok(format!("{:?}", context.identity()))
+    }
     pub fn passthrough(&self, value: Value) -> Result<Value> {
         Ok(value)
     }
@@ -33,6 +36,13 @@ fn renamed_method_and_dynamic_identity_preserve_independent_manual_contract() {
         interface: identity(),
         types: BTreeMap::new(),
         methods: BTreeMap::from([
+            (
+                "caller_identity".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::String,
+                },
+            ),
             (
                 "provider-load".into(),
                 Method {
@@ -124,6 +134,45 @@ async fn generated_owned_export_uses_original_owner_and_runtime_identity() {
             );
             assert_eq!(client.exact(u64::MAX).await.unwrap(), u64::MAX);
             assert_eq!(client.caller().await.unwrap(), context.identity().epoch);
+            let caller_slot = Rc::new(std::cell::RefCell::new(None));
+            let destination = caller_slot.clone();
+            let consumer = loader
+                .native(
+                    Definition {
+                        name: "different-caller".into(),
+                        backend: "native".into(),
+                        source: String::new(),
+                        inject: vec![],
+                        provide: vec![],
+                    },
+                    move |caller, _| {
+                        let destination = destination.clone();
+                        Box::pin(async move {
+                            *destination.borrow_mut() = Some(caller);
+                            Ok(Effect::read(Value::Null))
+                        })
+                    },
+                )
+                .unwrap();
+            runtime.insert(consumer, View::default()).await.unwrap();
+            runtime.settle().await.unwrap();
+            let caller = caller_slot.borrow_mut().take().unwrap();
+            assert_ne!(caller.identity(), context.identity());
+            let rebound = client.in_context(caller.clone());
+            assert_eq!(
+                rebound.provider_load("same target".into()).await.unwrap(),
+                "same target"
+            );
+            assert_eq!(
+                rebound.caller_identity().await.unwrap(),
+                format!("{:?}", caller.identity())
+            );
+            assert_eq!(
+                client.caller_identity().await.unwrap(),
+                format!("{:?}", context.identity())
+            );
+            drop(rebound);
+            drop(caller);
             assert!(matches!(
                 client.passthrough(Value::Unsigned(u64::MAX)).await.unwrap(),
                 Value::Unsigned(u64::MAX)

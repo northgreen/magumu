@@ -285,6 +285,12 @@ fn interface(
         method.attrs = attributes;
         let signature = &method.sig;
         let m = &signature.ident;
+        if matches!(m.to_string().as_str(), "new" | "new_at" | "in_context") {
+            return Err(syn::Error::new_spanned(
+                signature,
+                "方法名与生成客户端保留方法冲突",
+            ));
+        }
         let label = wire_name
             .map(|name| name.value())
             .unwrap_or_else(|| m.to_string());
@@ -463,6 +469,10 @@ fn interface(
         }
         #[derive(Clone)]pub struct #client{object: ::composition_compat::Object,context: ::composition_compat::GuestContext}
         impl #client{
+            /// 复用已验证的对象身份，显式使用本次实际调用者的资源上下文
+            pub fn in_context(&self, context: ::composition_compat::GuestContext) -> Self {
+                Self { object: self.object.clone(), context }
+            }
             pub fn new_at(
                 object: ::composition_compat::Object,
                 context: ::composition_compat::GuestContext,

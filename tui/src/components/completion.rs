@@ -89,6 +89,7 @@ pub(super) async fn install(application: &Application, root: &GuestContext) -> R
             move |owner, executor| {
                 Box::pin(async move {
                     let desktop = owner.require_object(super::control::INTERFACE).await?;
+                    let desktop = super::control::ControlClient::new(desktop, owner.clone())?;
                     let cleanup = executor.endpoint(move |_, _| {
                         let desktop = desktop.clone();
                         Box::pin(async move {
@@ -96,9 +97,7 @@ pub(super) async fn install(application: &Application, root: &GuestContext) -> R
                                 Wire::Null,
                                 Box::new(move |context| {
                                     Box::pin(async move {
-                                        desktop
-                                            .invoke(&context, "completion_offline", vec![])
-                                            .await?;
+                                        desktop.in_context(context).completion_offline().await?;
                                         Ok(())
                                     })
                                 }),

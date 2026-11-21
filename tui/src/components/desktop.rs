@@ -1,5 +1,5 @@
 use crate::{Bindings, Ui, key_action};
-use composition_compat::{Contract, InterfaceId, Method, Shape, Value as Wire};
+use composition_compat::{Contract, InterfaceId, Method, Shape};
 use composition_host::Scope;
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use next_agent::{Client, Command, Error, Result, Snapshot};
@@ -75,6 +75,7 @@ pub struct DesktopSession {
     state: Rc<RefCell<Ui>>,
     scope: Scope,
     input: super::input::InputServiceClient,
+    control: super::control::ControlClient,
     root: Scope,
 }
 impl DesktopSession {
@@ -163,11 +164,18 @@ impl DesktopSession {
         let input = scope.require(INPUT).await.map_err(bridge)?;
         let input =
             super::input::InputServiceClient::new(input, scope.context()).map_err(bridge)?;
+        let control = scope
+            .require(super::control::INTERFACE)
+            .await
+            .map_err(bridge)?;
+        let control =
+            super::control::ControlClient::new(control, scope.context()).map_err(bridge)?;
         Ok(Self {
             changed,
             state,
             scope,
             input,
+            control,
             root,
         })
     }
@@ -186,19 +194,7 @@ impl DesktopSession {
         self.changed.clone()
     }
     pub async fn inspect(&self) -> Result<super::DesktopSnapshot> {
-        let desktop = self
-            .scope
-            .require(super::control::INTERFACE)
-            .await
-            .map_err(bridge)?;
-        let Wire::String(output) = self
-            .scope
-            .call(&desktop, "snapshot", vec![])
-            .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("Desktop快照返回错误类型".into()));
-        };
+        let output = self.control.snapshot().await.map_err(bridge)?;
         serde_json::from_str(&output).map_err(Error::from)
     }
     pub fn draw(&self, frame: &mut Frame) {
