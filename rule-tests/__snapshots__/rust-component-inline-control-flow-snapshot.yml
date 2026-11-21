@@ -1,0 +1,382 @@
+id: rust-component-inline-control-flow
+snapshots:
+  ? |
+    fn install() {
+      Object::export(&executor, owner, contract(), move |_, method, _| {
+        Box::pin(async move {
+          match method.as_str() {
+            "text" => text(),
+            "edit" => edit(),
+            "open" => open(),
+            "surface" => surface(),
+            _ => unknown(),
+          }
+        })
+      });
+    }
+  : labels:
+    - source: |-
+        move |_, method, _| {
+            Box::pin(async move {
+              match method.as_str() {
+                "text" => text(),
+                "edit" => edit(),
+                "open" => open(),
+                "surface" => surface(),
+                _ => unknown(),
+              }
+            })
+          }
+      style: primary
+      start: 62
+      end: 292
+    - source: _ => unknown(),
+      style: secondary
+      start: 258
+      end: 273
+    - source: |-
+        {
+                "text" => text(),
+                "edit" => edit(),
+                "open" => open(),
+                "surface" => surface(),
+                _ => unknown(),
+              }
+      style: secondary
+      start: 138
+      end: 281
+    - source: |-
+        match method.as_str() {
+                "text" => text(),
+                "edit" => edit(),
+                "open" => open(),
+                "surface" => surface(),
+                _ => unknown(),
+              }
+      style: secondary
+      start: 116
+      end: 281
+    - source: Object::export
+      style: secondary
+      start: 17
+      end: 31
+    - source: |-
+        Object::export(&executor, owner, contract(), move |_, method, _| {
+            Box::pin(async move {
+              match method.as_str() {
+                "text" => text(),
+                "edit" => edit(),
+                "open" => open(),
+                "surface" => surface(),
+                _ => unknown(),
+              }
+            })
+          })
+      style: secondary
+      start: 17
+      end: 293
+    - source: |-
+        (&executor, owner, contract(), move |_, method, _| {
+            Box::pin(async move {
+              match method.as_str() {
+                "text" => text(),
+                "edit" => edit(),
+                "open" => open(),
+                "surface" => surface(),
+                _ => unknown(),
+              }
+            })
+          })
+      style: secondary
+      start: 31
+      end: 293
+  ? |
+    fn install() {
+      Object::export::<_>(executor, owner, contract(), |_, value, _| {
+        match value { A => a(), B => b(), C => c(), D => d(), _ => other() }
+      });
+    }
+  : labels:
+    - source: |-
+        |_, value, _| {
+            match value { A => a(), B => b(), C => c(), D => d(), _ => other() }
+          }
+      style: primary
+      start: 66
+      end: 158
+    - source: _ => other()
+      style: secondary
+      start: 140
+      end: 152
+    - source: '{ A => a(), B => b(), C => c(), D => d(), _ => other() }'
+      style: secondary
+      start: 98
+      end: 154
+    - source: match value { A => a(), B => b(), C => c(), D => d(), _ => other() }
+      style: secondary
+      start: 86
+      end: 154
+    - source: Object::export::<_>
+      style: secondary
+      start: 17
+      end: 36
+    - source: |-
+        Object::export::<_>(executor, owner, contract(), |_, value, _| {
+            match value { A => a(), B => b(), C => c(), D => d(), _ => other() }
+          })
+      style: secondary
+      start: 17
+      end: 159
+    - source: |-
+        (executor, owner, contract(), |_, value, _| {
+            match value { A => a(), B => b(), C => c(), D => d(), _ => other() }
+          })
+      style: secondary
+      start: 36
+      end: 159
+  ? |
+    fn install() {
+      app.provide_bundle_in(root, contracts, vec![], move |owner, executor| {
+        Box::pin(async move {
+          Object::export(&executor, owner, contract(), move |caller, _, _| {
+            executor.endpoint(move |_, _| {
+              Effect::new(null, move |_| {
+                if caller.is_cleanup() { release() } else { reject() }
+              })
+            })
+          })
+        })
+      });
+    }
+  : labels:
+    - source: |-
+        move |owner, executor| {
+            Box::pin(async move {
+              Object::export(&executor, owner, contract(), move |caller, _, _| {
+                executor.endpoint(move |_, _| {
+                  Effect::new(null, move |_| {
+                    if caller.is_cleanup() { release() } else { reject() }
+                  })
+                })
+              })
+            })
+          }
+      style: primary
+      start: 64
+      end: 377
+    - source: |-
+        move |_, _| {
+                  Effect::new(null, move |_| {
+                    if caller.is_cleanup() { release() } else { reject() }
+                  })
+                }
+      style: secondary
+      start: 214
+      end: 356
+    - source: |-
+        move |caller, _, _| {
+                executor.endpoint(move |_, _| {
+                  Effect::new(null, move |_| {
+                    if caller.is_cleanup() { release() } else { reject() }
+                  })
+                })
+              }
+      style: secondary
+      start: 166
+      end: 365
+    - source: if caller.is_cleanup() { release() } else { reject() }
+      style: secondary
+      start: 279
+      end: 333
+    - source: app.provide_bundle_in
+      style: secondary
+      start: 17
+      end: 38
+    - source: |-
+        app.provide_bundle_in(root, contracts, vec![], move |owner, executor| {
+            Box::pin(async move {
+              Object::export(&executor, owner, contract(), move |caller, _, _| {
+                executor.endpoint(move |_, _| {
+                  Effect::new(null, move |_| {
+                    if caller.is_cleanup() { release() } else { reject() }
+                  })
+                })
+              })
+            })
+          })
+      style: secondary
+      start: 17
+      end: 378
+    - source: |-
+        (root, contracts, vec![], move |owner, executor| {
+            Box::pin(async move {
+              Object::export(&executor, owner, contract(), move |caller, _, _| {
+                executor.endpoint(move |_, _| {
+                  Effect::new(null, move |_| {
+                    if caller.is_cleanup() { release() } else { reject() }
+                  })
+                })
+              })
+            })
+          })
+      style: secondary
+      start: 38
+      end: 378
+  ? |
+    fn install() {
+      composition_compat::Object::export_owner(executor, owner, contract(), |_, method, _| {
+        match method { A => a(), B => b(), C => c(), D => d(), E => e() }
+      });
+    }
+  : labels:
+    - source: |-
+        |_, method, _| {
+            match method { A => a(), B => b(), C => c(), D => d(), E => e() }
+          }
+      style: primary
+      start: 87
+      end: 177
+    - source: E => e()
+      style: secondary
+      start: 163
+      end: 171
+    - source: '{ A => a(), B => b(), C => c(), D => d(), E => e() }'
+      style: secondary
+      start: 121
+      end: 173
+    - source: match method { A => a(), B => b(), C => c(), D => d(), E => e() }
+      style: secondary
+      start: 108
+      end: 173
+    - source: composition_compat::Object::export_owner
+      style: secondary
+      start: 17
+      end: 57
+    - source: |-
+        composition_compat::Object::export_owner(executor, owner, contract(), |_, method, _| {
+            match method { A => a(), B => b(), C => c(), D => d(), E => e() }
+          })
+      style: secondary
+      start: 17
+      end: 178
+    - source: |-
+        (executor, owner, contract(), |_, method, _| {
+            match method { A => a(), B => b(), C => c(), D => d(), E => e() }
+          })
+      style: secondary
+      start: 57
+      end: 178
+  ? |
+    fn install() {
+      executor.endpoint(move |_, _| {
+        wrap(move |_| {
+          defer(move |_| { tokio::select! { _ = stop() => cancel(), v = next() => done(v) } })
+        })
+      });
+    }
+  : labels:
+    - source: |-
+        move |_, _| {
+            wrap(move |_| {
+              defer(move |_| { tokio::select! { _ = stop() => cancel(), v = next() => done(v) } })
+            })
+          }
+      style: primary
+      start: 35
+      end: 170
+    - source: move |_| { tokio::select! { _ = stop() => cancel(), v = next() => done(v) } }
+      style: secondary
+      start: 81
+      end: 158
+    - source: |-
+        move |_| {
+              defer(move |_| { tokio::select! { _ = stop() => cancel(), v = next() => done(v) } })
+            }
+      style: secondary
+      start: 58
+      end: 165
+    - source: tokio::select
+      style: secondary
+      start: 92
+      end: 105
+    - source: tokio::select! { _ = stop() => cancel(), v = next() => done(v) }
+      style: secondary
+      start: 92
+      end: 156
+    - source: executor.endpoint
+      style: secondary
+      start: 17
+      end: 34
+    - source: |-
+        executor.endpoint(move |_, _| {
+            wrap(move |_| {
+              defer(move |_| { tokio::select! { _ = stop() => cancel(), v = next() => done(v) } })
+            })
+          })
+      style: secondary
+      start: 17
+      end: 171
+    - source: |-
+        (move |_, _| {
+            wrap(move |_| {
+              defer(move |_| { tokio::select! { _ = stop() => cancel(), v = next() => done(v) } })
+            })
+          })
+      style: secondary
+      start: 34
+      end: 171
+  ? |
+    fn install() {
+      executor.endpoint(move |_, _| {
+        wrap(move |value| {
+          defer(move |_| { for item in value { process(item); } })
+        })
+      });
+    }
+  : labels:
+    - source: |-
+        move |_, _| {
+            wrap(move |value| {
+              defer(move |_| { for item in value { process(item); } })
+            })
+          }
+      style: primary
+      start: 35
+      end: 146
+    - source: move |_| { for item in value { process(item); } }
+      style: secondary
+      start: 85
+      end: 134
+    - source: |-
+        move |value| {
+              defer(move |_| { for item in value { process(item); } })
+            }
+      style: secondary
+      start: 58
+      end: 141
+    - source: for item in value { process(item); }
+      style: secondary
+      start: 96
+      end: 132
+    - source: executor.endpoint
+      style: secondary
+      start: 17
+      end: 34
+    - source: |-
+        executor.endpoint(move |_, _| {
+            wrap(move |value| {
+              defer(move |_| { for item in value { process(item); } })
+            })
+          })
+      style: secondary
+      start: 17
+      end: 147
+    - source: |-
+        (move |_, _| {
+            wrap(move |value| {
+              defer(move |_| { for item in value { process(item); } })
+            })
+          })
+      style: secondary
+      start: 34
+      end: 147

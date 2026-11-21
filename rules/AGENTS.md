@@ -1,0 +1,9 @@
+# AST规则约束
+
+规则使用仓库根sgconfig.yml加载，规则/测试/工具目录采用相对路径。Rust结构规则必须通过当前ast-grep版本的真实CLI测试，不凭Tree-sitter节点名猜测成立
+
+rust-component-inline-control-flow检查组件API直接接收的closure_expression。关系检查显式指定stopBy；大型分派通过match_block中第5个match_arm识别，嵌套通过祖先/后代关系而不是闭包文本数量识别。select是macro_invocation，不假装其token_tree已展开为Rust分支AST
+
+修改阈值或API范围时同步正反例与诊断快照，至少保留薄工厂、具名分派、小match、兄弟闭包、纯转交、限定路径与显式泛型用例。默认warning并保留人工判断，不添加自动fix重排所有权或逆操作；不要用大量忽略注解让扫描假装干净
+
+验证ast-grep test、全仓ast-grep scan。此目录只定义检查，不为诊断自动改动业务Rust源码；维护当前行为说明在README.md

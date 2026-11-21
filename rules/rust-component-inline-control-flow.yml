@@ -1,0 +1,63 @@
+id: rust-component-inline-control-flow
+language: Rust
+severity: warning
+message: 组件装配/回调内嵌了大型分派或深层控制流，请提取具名实现与清理函数
+note: |
+  工厂闭包应仅克隆状态并转交。检查所有权、await借用范围和逆操作归属，
+  将方法分派、绑定和清理拆为具名函数。此规则不提供自动修复。
+  触发条件：至少5个match分支；或至少3层闭包并包含控制流。
+rule:
+  kind: closure_expression
+  inside:
+    kind: arguments
+    stopBy: neighbor
+    inside:
+      matches: component-call
+      stopBy: neighbor
+  any:
+    - has:
+        matches: large-dispatch
+        stopBy: end
+    - all:
+        - has:
+            kind: closure_expression
+            stopBy: end
+            has:
+              kind: closure_expression
+              stopBy: end
+        - has:
+            matches: control-flow
+            stopBy: end
+utils:
+  component-call:
+    kind: call_expression
+    has:
+      field: function
+      regex: '(?:^|::|\.)(?:provide|provide_with|provide_in|provide_bundle_in|export|export_owner|endpoint)(?:\s*::<[\s\S]*>)?$'
+      stopBy: neighbor
+  large-dispatch:
+    kind: match_expression
+    has:
+      field: body
+      kind: match_block
+      stopBy: neighbor
+      has:
+        kind: match_arm
+        nthChild:
+          position: 5
+          ofRule:
+            kind: match_arm
+        stopBy: neighbor
+  control-flow:
+    any:
+      - kind: if_expression
+      - kind: match_expression
+      - kind: loop_expression
+      - kind: while_expression
+      - kind: for_expression
+      - all:
+          - kind: macro_invocation
+          - has:
+              field: macro
+              regex: '(?:^|::)select$'
+              stopBy: neighbor

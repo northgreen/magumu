@@ -1,0 +1,123 @@
+id: rust-component-inline-control-flow
+valid:
+  # 5分支阈值以下，不把所有小match都判为问题
+  - |
+    fn install() {
+      executor.endpoint(|_, value| {
+        match value { A => a(), B => b(), C => c(), _ => other() }
+      });
+    }
+  # 兄弟闭包不是嵌套层级
+  - |
+    fn install() {
+      app.provide(contract(), |_, _| {
+        first(|value| if value { a() } else { b() });
+        second(|value| if value { c() } else { d() });
+      });
+    }
+  # 具名实现可保留完整分派，不因match分支多误报
+  - |
+    fn dispatch(method: &str) {
+      match method { "a" => a(), "b" => b(), "c" => c(), "d" => d(), _ => other() }
+    }
+  # 工厂只捕获状态并转交具名方法
+  - |
+    fn install() {
+      app.provide_bundle_in(root, contracts, vec![], move |owner, executor| {
+        let service = service.clone();
+        Box::pin(async move { service.export(owner, executor) })
+      });
+    }
+  # 小型有界回调允许简单分支
+  - |
+    fn install() {
+      Object::export(&executor, owner, contract(), move |_, method, _| {
+        Box::pin(async move { match method.as_str() { "ready" => ready(), _ => unknown() } })
+      });
+    }
+  # 深层纯转交没有业务控制流，不是本规则的目标
+  - |
+    fn install() {
+      app.provide(contract(), move |owner, ex| {
+        ex.endpoint(move |ctx, value| {
+          defer(move |_| cleanup(ctx, value))
+        })
+      });
+    }
+  # 普通集合操作不属于组件装配API
+  - |
+    fn process() {
+      items.map(|item| {
+        nested(|x| deeper(|y| { if y { a() } else { b() } }))
+      });
+    }
+  # 方法名称必须精确，不能因包含export子串命中
+  - |
+    fn install() {
+      report.export_report(|x| {
+        match x { 0 => a(), 1 => b(), 2 => c(), 3 => d(), _ => e() }
+      });
+    }
+invalid:
+  # 显式泛型不应绕过检查
+  - |
+    fn install() {
+      Object::export::<_>(executor, owner, contract(), |_, value, _| {
+        match value { A => a(), B => b(), C => c(), D => d(), _ => other() }
+      });
+    }
+  # 即使重新换行，仍应捕获内联业务分派
+  - |
+    fn install() {
+      Object::export(&executor, owner, contract(), move |_, method, _| {
+        Box::pin(async move {
+          match method.as_str() {
+            "text" => text(),
+            "edit" => edit(),
+            "open" => open(),
+            "surface" => surface(),
+            _ => unknown(),
+          }
+        })
+      });
+    }
+  # 原问题的结构：工厂→对象处理器→清理端点→逆操作，控制流藏在闭包内部
+  - |
+    fn install() {
+      app.provide_bundle_in(root, contracts, vec![], move |owner, executor| {
+        Box::pin(async move {
+          Object::export(&executor, owner, contract(), move |caller, _, _| {
+            executor.endpoint(move |_, _| {
+              Effect::new(null, move |_| {
+                if caller.is_cleanup() { release() } else { reject() }
+              })
+            })
+          })
+        })
+      });
+    }
+  # 三层闭包+循环
+  - |
+    fn install() {
+      executor.endpoint(move |_, _| {
+        wrap(move |value| {
+          defer(move |_| { for item in value { process(item); } })
+        })
+      });
+    }
+  # select宏内部不是Rust表达式AST，需要限定macro节点识别
+  - |
+    fn install() {
+      executor.endpoint(move |_, _| {
+        wrap(move |_| {
+          defer(move |_| { tokio::select! { _ = stop() => cancel(), v = next() => done(v) } })
+        })
+      });
+    }
+  # 全限定路径同样识别
+  - |
+    fn install() {
+      composition_compat::Object::export_owner(executor, owner, contract(), |_, method, _| {
+        match method { A => a(), B => b(), C => c(), D => d(), E => e() }
+      });
+    }
