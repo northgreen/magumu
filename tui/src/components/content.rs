@@ -5,18 +5,90 @@
 use super::document::Document;
 use crate::{BufferKind, Ui, framework::BufferId};
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
+    Contract, Effect, ExportObject, GuestContext, InterfaceId, ObjectRef, Value as Wire,
+    component_interface,
 };
 use next_agent::{Application, Error, Result};
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 struct CancelOnDrop(CancellationToken);
+struct ContentSource {
+    state: Rc<RefCell<Ui>>,
+    changes: watch::Sender<u64>,
+    token: CancellationToken,
+    revision: u64,
+}
+#[component_interface(namespace = "ui", name = "content_source", version = 1)]
+impl ContentSource {
+    pub async fn cancelled(&self) -> composition_compat::Result<()> {
+        self.token.cancelled().await;
+        Ok(())
+    }
+    pub fn read(&self, input: String) -> composition_compat::Result<String> {
+        if self.token.is_cancelled() || *self.changes.borrow() != self.revision {
+            return Err(foreign("内容快照已过期"));
+        }
+        let query = serde_json::from_str(&input).map_err(foreign)?;
+        let output = serde_json::to_string(&read(&self.state.borrow(), query)).map_err(foreign)?;
+        if output.len() > 8_388_608 {
+            return Err(foreign("读取结果超过8MiB，请分页"));
+        }
+        Ok(output)
+    }
+}
+struct ContentProvider {
+    state: Rc<RefCell<Ui>>,
+    kind: BufferKind,
+    identity: composition_core::BindingId,
+}
+#[component_interface(namespace = "ui", name = "content_template", version = 1)]
+impl ContentProvider {
+    pub async fn project(
+        &self,
+        input: String,
+        source: ObjectRef<ContentSource>,
+    ) -> composition_compat::Result<String> {
+        let request: ContentRequest = serde_json::from_str(&input).map_err(foreign)?;
+        let (projection, slot) = {
+            let state = self.state.borrow();
+            let buffer = state
+                .desktop
+                .buffer(BufferId(request.buffer))
+                .ok_or_else(|| foreign("Buffer不存在"))?;
+            if buffer.content.kind != self.kind {
+                return Err(foreign("内容提供者与Buffer类型不匹配"));
+            }
+            let projection = crate::render::project_buffer(&state, buffer.id);
+            let slot = state
+                .native_documents
+                .get(&source.object.identity())
+                .filter(|slot| slot.owner == self.identity)
+                .map(|slot| slot.document.clone());
+            (projection, slot)
+        };
+        if let Some(slot) = slot {
+            let document = tokio::task::spawn_blocking(move || {
+                super::document::NativeDocument::capture(projection)
+            })
+            .await
+            .map_err(foreign)?
+            .map_err(foreign)?;
+            *slot.borrow_mut() = Some(document);
+            return Ok(String::new());
+        }
+        let output = tokio::task::spawn_blocking(move || {
+            serde_json::to_string(&Document::capture(projection))
+        })
+        .await
+        .map_err(foreign)?
+        .map_err(foreign)?;
+        if output.len() > 8_388_608 {
+            return Err(foreign("内容投影超过8MiB，请分页读取"));
+        }
+        Ok(output)
+    }
+}
 // 同进程内置提供者仍经core调用，只将拥有型结果放入一次性请求槽；插件继续使用严格JSON
 struct NativeDelivery {
     state: Rc<RefCell<Ui>>,
@@ -51,6 +123,68 @@ const KINDS: &[BufferKind] = &[
     BufferKind::Buffers,
     BufferKind::Palette,
 ];
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use composition_compat::{Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_content_and_source_keep_previous_wire_contracts() {
+        let source_id = InterfaceId {
+            namespace: "ui".into(),
+            name: "content_source".into(),
+            major: 1,
+        };
+        let source = Contract {
+            interface: source_id.clone(),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "read".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "cancelled".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Null,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            ContentSource::contract().fingerprint().unwrap(),
+            source.fingerprint().unwrap()
+        );
+        for (kind, name) in [
+            (BufferKind::Conversation, "content_conversation"),
+            (BufferKind::Palette, "content_palette"),
+        ] {
+            let previous = Contract {
+                interface: InterfaceId {
+                    namespace: "ui".into(),
+                    name: name.into(),
+                    major: 1,
+                },
+                types: BTreeMap::new(),
+                methods: BTreeMap::from([(
+                    "project".into(),
+                    Method {
+                        arguments: vec![Shape::String, Shape::Object(source_id.clone())],
+                        output: Shape::String,
+                    },
+                )]),
+            };
+            assert_eq!(
+                contract(kind).fingerprint().unwrap(),
+                previous.fingerprint().unwrap()
+            );
+        }
+    }
+}
 pub fn interface(kind: BufferKind) -> String {
     format!("ui.content_{}/v1", format!("{kind:?}").to_ascii_lowercase())
 }
@@ -69,20 +203,10 @@ fn id(name: &str) -> InterfaceId {
     }
 }
 pub fn contract(kind: BufferKind) -> Contract {
-    Contract {
-        interface: id(&format!(
-            "content_{}",
-            format!("{kind:?}").to_ascii_lowercase()
-        )),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "project".into(),
-            Method {
-                arguments: vec![Shape::String, Shape::Object(id("content_source"))],
-                output: Shape::String,
-            },
-        )]),
-    }
+    ContentProvider::contract_at(id(&format!(
+        "content_{}",
+        format!("{kind:?}").to_ascii_lowercase()
+    )))
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -153,59 +277,16 @@ pub(super) async fn install(
                         })?;
                         owner.invoke(cleanup, Wire::Null).await?;
                         let identity = owner.identity();
-                        Object::export(&executor, owner, contract(kind), move |_, _, mut args| {
-                            let state = state.clone();
-                            Box::pin(async move {
-                                let Wire::String(input) = args.remove(0) else {
-                                    unreachable!()
-                                };
-                                let request: ContentRequest =
-                                    serde_json::from_str(&input).map_err(foreign)?;
-                                let (projection, slot) = {
-                                    let state = state.borrow();
-                                    let buffer = state
-                                        .desktop
-                                        .buffer(BufferId(request.buffer))
-                                        .ok_or_else(|| foreign("Buffer不存在"))?;
-                                    if buffer.content.kind != kind {
-                                        return Err(foreign("内容提供者与Buffer类型不匹配"));
-                                    }
-                                    let projection =
-                                        crate::render::project_buffer(&state, buffer.id);
-                                    let slot = args.first().and_then(|value| {
-                                        let Wire::Object(source) = value else {
-                                            return None;
-                                        };
-                                        state
-                                            .native_documents
-                                            .get(&source.identity())
-                                            .filter(|slot| slot.owner == identity)
-                                            .map(|slot| slot.document.clone())
-                                    });
-                                    (projection, slot)
-                                };
-                                if let Some(slot) = slot {
-                                    let document = tokio::task::spawn_blocking(move || {
-                                        super::document::NativeDocument::capture(projection)
-                                    })
-                                    .await
-                                    .map_err(foreign)?
-                                    .map_err(foreign)?;
-                                    *slot.borrow_mut() = Some(document);
-                                    return Ok(Effect::read(Wire::String(String::new())));
-                                }
-                                let output = tokio::task::spawn_blocking(move || {
-                                    serde_json::to_string(&Document::capture(projection))
-                                })
-                                .await
-                                .map_err(foreign)?
-                                .map_err(foreign)?;
-                                if output.len() > 8_388_608 {
-                                    return Err(foreign("内容投影超过8MiB，请分页读取"));
-                                }
-                                Ok(Effect::read(Wire::String(output)))
-                            })
+                        Rc::new(ContentProvider {
+                            state,
+                            kind,
+                            identity,
                         })
+                        .export_owned(
+                            &executor,
+                            owner.core_owner(),
+                            contract(kind).interface,
+                        )
                     })
                 },
             )
@@ -265,28 +346,6 @@ async fn declare_content_groups(owner: &GuestContext) -> composition_compat::Res
         .invoke(owner, "declare", vec![Wire::String(input)])
         .await?;
     Ok(())
-}
-fn source_contract() -> Contract {
-    Contract {
-        interface: id("content_source"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "read".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "cancelled".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-        ]),
-    }
 }
 fn read(state: &Ui, request: Read) -> Result<serde_json::Value> {
     if request.limit == 0 || request.limit > 100 {
@@ -556,35 +615,13 @@ async fn project(
     let cancel = CancelOnDrop(token.clone());
     let revision = request.revision;
     let state_for_delivery = state.clone();
-    let source = Object::export(
-        &application.executor(),
-        scope.context(),
-        source_contract(),
-        move |_, method, mut args| {
-            let state = state.clone();
-            let changes = changes.clone();
-            let token = token.clone();
-            Box::pin(async move {
-                if method == "cancelled" {
-                    token.cancelled().await;
-                    return Ok(Effect::read(Wire::Null));
-                }
-                if token.is_cancelled() || *changes.borrow() != revision {
-                    return Err(foreign("内容快照已过期"));
-                }
-                let Wire::String(input) = args.remove(0) else {
-                    unreachable!()
-                };
-                let query: Read = serde_json::from_str(&input).map_err(foreign)?;
-                let output =
-                    serde_json::to_string(&read(&state.borrow(), query)).map_err(foreign)?;
-                if output.len() > 8_388_608 {
-                    return Err(foreign("读取结果超过8MiB，请分页"));
-                }
-                Ok(Effect::read(Wire::String(output)))
-            })
-        },
-    )
+    let source = Rc::new(ContentSource {
+        state,
+        changes,
+        token,
+        revision,
+    })
+    .export(&application.executor(), scope.context())
     .map_err(bridge)?;
     let result = async {
         let owner = scope.context().provider_owner(name).await.map_err(bridge)?;
@@ -601,20 +638,16 @@ async fn project(
                 document: slot.clone(),
             },
         );
-        let Wire::String(output) = scope
-            .call(
-                &object,
-                "project",
-                vec![
-                    Wire::String(serde_json::to_string(&request)?),
-                    Wire::Object(source),
-                ],
+        let expected = object.contract().interface.clone();
+        let client =
+            ContentProviderClient::new_at(object, scope.context(), expected).map_err(bridge)?;
+        let output = client
+            .project(
+                serde_json::to_string(&request)?,
+                ObjectRef::new(source).map_err(bridge)?,
             )
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("内容组件返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         if output.len() > 8_388_608 {
             return Err(Error::InvalidOutput("内容投影超过8MiB".into()));
         }
