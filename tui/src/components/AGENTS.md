@@ -1,5 +1,7 @@
 # TUI能力组件
 
+装配闭包只克隆具名实现并转交，不在provide/provide_bundle/Object::export中嵌套展开注册、清理和整份方法分派。资源释放写成具名函数，明确原owner与当前绑定；每种Buffer操作独立方法，不以压成一行规避函数拆分。格式检查通过不代表结构可读
+
 action_registry.rs是ui.actions/v1独立目录，动作实现归提供者；action_dispatch.rs统一键盘/命令的语义执行、参数/公开版本/代次检查。可信本地操作不RPC；外部按键动作由目录监管后台任务、同视图非重入，退出回收。旧异步失败只取消原输入generation，不干预新Hydra
 
 keymap.rs是ui.keymaps/v1独立组件，定义权威在keymap/registry.rs；Desktop只持编译快照及InputState。keymap_buffer.rs只允许获授Buffer局部注册、限定命名空间及buffer_view Hydra，不能借注册获得全局控制权限。生命周期回执撤销动作/局部贡献，保留用户定义；同名新实现须重新验证公开版本和参数，排队旧调用保留原代次
@@ -29,6 +31,8 @@ theme_provider.rs是独立默认配色组件，ui.theme_provider/v1只返回主�
 surface.rs通过已有Buffer能力导出ui.surface/v1；后台候选树计算前后核对Authority、Buffer revision和原树revision。新内容所有者使用独立Tree身份，但提交成功前保留旧提供者最后画面。组件必须自己声明引用的高亮组，不能内联颜色。传统Document提交切换出scene，迟到Surface结果不能覆盖它。当前内置Document/Markdown迁移未完成，Surface入口测试不等于整个迁移完成
 
 - desktop.rs / control.rs：同一个core组件发布ui.desktop/v1和受限ui.desktop_control/v1；Ui是唯一可变状态，公开接口提供Buffer能力，控制接口提交输入、快照、布局与已确认的命令动作
+- desktop_service.rs：公开Desktop方法、内容绑定与AttachmentCleanup；工厂闭包只克隆具名实现并转交。绑定检查的pin请求不持注册表借用，清理固定原所有者及临时浮窗，不删除Buffer最后内容或用户平铺窗口
+- buffer.rs：BoundBuffer具名分派keymap/text/edit/update/open/window/surface，所有调用先用同一Authority复核代次和绑定。文档解析与可变Ui借用分开；同一owner再次attach时，旧句柄创建的浮窗仍登记到当前附着的临时窗口集合，不能冻结为旧句柄快照
 - terminal.rs：ui.terminal/v1持有Crossterm后端和恢复守卫；尺寸与draw经core调用。绘制只读已准备数据，panic恢复由宿主钩子兜底
 - input.rs：物理映射后转交Desktop，不保存另一份焦点/草稿
 - bridge.rs：ui.agent_bridge/v1转交业务命令和快照，订阅泵使用受管事件流；逆操作关闭流、等待泵并回收订阅Scope，不调用agent.shutdown

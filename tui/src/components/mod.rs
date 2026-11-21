@@ -1,8 +1,10 @@
 //! TUI组件服务；绘制只读Desktop，交互和扩展通过受管能力更新
 mod action_dispatch;
 pub mod action_registry;
+mod buffer;
 pub mod content;
 pub(crate) mod desktop;
+mod desktop_service;
 pub mod document;
 pub mod keymap;
 mod keymap_buffer;

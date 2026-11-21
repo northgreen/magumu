@@ -1,0 +1,305 @@
+//! Desktop能力装配与内容绑定生命周期。业务状态只在Ui中，注册表仅保存能力归属
+use super::{
+    authority::Authority,
+    buffer::BoundBuffer,
+    control::Control,
+    desktop::{desktop_contract, touch},
+};
+use crate::{
+    Ui,
+    framework::{BufferId, WindowId},
+    workspace::AppBuffer,
+};
+use composition_compat::{
+    Effect, Error, GuestContext, LocalExecutor, Object, Result, Value as Wire,
+};
+use composition_core::{ActivationOwner, BindingId};
+use composition_host::Application;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use tokio::sync::watch;
+pub(super) type Registry = Rc<RefCell<BTreeMap<String, Binding>>>;
+#[derive(Clone)]
+pub(super) struct Binding {
+    buffer: BufferId,
+    owner: ActivationOwner,
+    temporary: Rc<RefCell<Vec<WindowId>>>,
+}
+/// 句柄可能在同一owner再次attach后继续使用，浮窗归当前附着清理，而不是旧句柄快照
+pub(super) fn temporary_windows(registry: &Registry, key: &str) -> Rc<RefCell<Vec<WindowId>>> {
+    registry
+        .borrow()
+        .get(key)
+        .expect("调用前已校验内容绑定")
+        .temporary
+        .clone()
+}
+#[derive(Clone)]
+struct DesktopService {
+    state: Rc<RefCell<Ui>>,
+    registry: Registry,
+    changes: watch::Sender<u64>,
+}
+fn foreign(error: impl std::fmt::Display) -> Error {
+    Error::Script(error.to_string())
+}
+/// 只装配同一组件的公开Desktop与受限Control，不在工厂里展开实际方法实现
+pub(super) async fn install(
+    application: &Application,
+    root: &GuestContext,
+    state: Rc<RefCell<Ui>>,
+    changes: watch::Sender<u64>,
+) -> Result<()> {
+    let desktop = DesktopService {
+        state,
+        registry: Rc::new(RefCell::new(BTreeMap::new())),
+        changes,
+    };
+    let host = application.clone();
+    let control_root = root.clone();
+    application
+        .provide_bundle_in(
+            root,
+            vec![desktop_contract(), super::control::contract()],
+            vec![],
+            move |owner, executor| {
+                let desktop = desktop.clone();
+                let application = host.clone();
+                let root = control_root.clone();
+                Box::pin(async move {
+                    let control = Control {
+                        application,
+                        root,
+                        state: desktop.state.clone(),
+                        changes: desktop.changes.clone(),
+                    };
+                    let public = desktop.export(&owner, &executor)?;
+                    let private = control.export(owner, &executor)?;
+                    Ok(vec![public, private])
+                })
+            },
+        )
+        .await?;
+    Ok(())
+}
+impl DesktopService {
+    fn export(&self, owner: &GuestContext, executor: &LocalExecutor) -> Result<Object> {
+        let service = self.clone();
+        let local = executor.clone();
+        let code = owner.core_owner();
+        Object::export(
+            executor,
+            owner.clone(),
+            desktop_contract(),
+            move |caller, method, args| {
+                let service = service.clone();
+                let executor = local.clone();
+                let code = code.clone();
+                Box::pin(
+                    async move { service.dispatch(caller, method, args, executor, code).await },
+                )
+            },
+        )
+    }
+    async fn dispatch(
+        &self,
+        caller: GuestContext,
+        method: String,
+        mut args: Vec<Wire>,
+        executor: LocalExecutor,
+        code: ActivationOwner,
+    ) -> Result<Effect> {
+        match method.as_str() {
+            "detach" => {
+                self.detach(caller.identity());
+                Ok(Effect::read(Wire::Null))
+            }
+            "attach" => {
+                let Wire::String(key) = args.remove(0) else {
+                    unreachable!("已校验的Buffer键")
+                };
+                let Wire::String(title) = args.remove(0) else {
+                    unreachable!("已校验的Buffer标题")
+                };
+                let buffer = self.attach(&caller, &executor, code, key, title).await?;
+                Ok(Effect::read(Wire::Object(buffer)))
+            }
+            _ => Err(Error::UnknownMethod(method)),
+        }
+    }
+    fn detach(&self, identity: BindingId) {
+        let mut ui = self.state.borrow_mut();
+        let buffers = ui
+            .desktop
+            .buffers()
+            .filter(|buffer| buffer.content.provider == Some(identity))
+            .map(|buffer| buffer.id)
+            .collect::<Vec<_>>();
+        for id in buffers {
+            ui.desktop.buffer_mut(id).unwrap().content.offline = true;
+        }
+        touch(&self.changes);
+    }
+    async fn attach(
+        &self,
+        caller: &GuestContext,
+        executor: &LocalExecutor,
+        code: ActivationOwner,
+        key: String,
+        title: String,
+    ) -> Result<Object> {
+        validate_identity(&key, &title)?;
+        self.check_available(&key, caller.identity()).await?;
+        let binding = self.bind(&key, title, caller.core_owner())?;
+        let cleanup = AttachmentCleanup {
+            service: self.clone(),
+            key: key.clone(),
+            binding: binding.clone(),
+        };
+        register_cleanup(caller, executor, cleanup).await?;
+        let buffer = BoundBuffer {
+            authority: self.authority(&key, &binding, code),
+            key,
+            id: binding.buffer,
+            registry: self.registry.clone(),
+        };
+        touch(&self.changes);
+        buffer.export(executor)
+    }
+    async fn check_available(&self, key: &str, identity: BindingId) -> Result<()> {
+        // 不让注册表借用跨越内核pin请求；旧内容提供者退役后允许复用Buffer身份
+        let previous = self
+            .registry
+            .borrow()
+            .get(key)
+            .map(|binding| binding.owner.clone());
+        if let Some(previous) = previous
+            && previous.identity() != identity
+            && previous.pin_live().await.is_ok()
+        {
+            return Err(foreign("Buffer仍有活跃内容提供者"));
+        }
+        Ok(())
+    }
+    fn bind(&self, key: &str, title: String, owner: ActivationOwner) -> Result<Binding> {
+        let existing = self
+            .registry
+            .borrow()
+            .get(key)
+            .map(|binding| binding.buffer);
+        let mut ui = self.state.borrow_mut();
+        if existing.is_none()
+            && ui.desktop.buffers().any(|buffer| {
+                super::content::buffer_key(buffer.content.kind, buffer.content.agent) == key
+            })
+        {
+            return Err(foreign(
+                "内置Buffer由内容提供者更新，扩展不能接管用户草稿或历史",
+            ));
+        }
+        let id = existing.unwrap_or_else(|| {
+            ui.desktop
+                .create_buffer(title.clone(), AppBuffer::extension())
+        });
+        if let Some(buffer) = ui.desktop.buffer_mut(id) {
+            buffer.title = title;
+            buffer.content.keymap_key = Some(key.into());
+            buffer.content.provider = Some(owner.identity());
+            buffer.content.offline = false;
+            buffer.content.error = None;
+        }
+        let binding = Binding {
+            buffer: id,
+            owner,
+            temporary: Rc::new(RefCell::new(Vec::new())),
+        };
+        self.registry
+            .borrow_mut()
+            .insert(key.into(), binding.clone());
+        Ok(binding)
+    }
+    fn authority(&self, key: &str, binding: &Binding, code: ActivationOwner) -> Authority {
+        let registry = self.registry.clone();
+        let key = key.to_owned();
+        let identity = binding.owner.identity();
+        Authority {
+            state: self.state.clone(),
+            code,
+            owner: binding.owner.clone(),
+            changes: self.changes.clone(),
+            valid: Rc::new(move || {
+                registry
+                    .borrow()
+                    .get(&key)
+                    .is_some_and(|binding| binding.owner.identity() == identity)
+            }),
+        }
+    }
+}
+/// 清理固定原绑定，不查找同名新提供者的资源；用户窗口和Buffer最后内容保留
+#[derive(Clone)]
+struct AttachmentCleanup {
+    service: DesktopService,
+    key: String,
+    binding: Binding,
+}
+impl AttachmentCleanup {
+    fn effect(self) -> Effect {
+        Effect::new(
+            Wire::Null,
+            Box::new(move |_| Box::pin(async move { self.release() })),
+        )
+    }
+    fn release(self) -> Result<()> {
+        let windows = std::mem::take(&mut *self.binding.temporary.borrow_mut());
+        let mut ui = self.service.state.borrow_mut();
+        for window in windows {
+            if ui.desktop.window(window).is_some() {
+                ui.close_window(window).map_err(foreign)?;
+            }
+        }
+        self.remove_keymap(&mut ui);
+        let identity = self.binding.owner.identity();
+        let still_bound = self
+            .service
+            .registry
+            .borrow()
+            .get(&self.key)
+            .is_some_and(|binding| binding.owner.identity() == identity);
+        if still_bound && let Some(buffer) = ui.desktop.buffer_mut(self.binding.buffer) {
+            buffer.content.offline = true;
+        }
+        touch(&self.service.changes);
+        Ok(())
+    }
+    fn remove_keymap(&self, ui: &mut Ui) {
+        let identity = self.binding.owner.identity();
+        let remove = ui
+            .keymap_directory
+            .borrow()
+            .local
+            .get(&self.key)
+            .is_some_and(|(owner, _)| *owner == identity);
+        if remove {
+            ui.keymap_directory.borrow_mut().local.remove(&self.key);
+            ui.compile_keymaps();
+        }
+    }
+}
+async fn register_cleanup(
+    caller: &GuestContext,
+    executor: &LocalExecutor,
+    cleanup: AttachmentCleanup,
+) -> Result<()> {
+    let endpoint = executor.endpoint(move |_, _| {
+        let cleanup = cleanup.clone();
+        Box::pin(async move { Ok(cleanup.effect()) })
+    })?;
+    caller.invoke(endpoint, Wire::Null).await?;
+    Ok(())
+}
+fn validate_identity(key: &str, title: &str) -> Result<()> {
+    if key.is_empty() || key.len() > 128 || title.len() > 256 {
+        return Err(foreign("无效Buffer键或标题"));
+    }
+    Ok(())
+}
