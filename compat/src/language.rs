@@ -2,6 +2,106 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    #[test]
+    fn generated_backend_and_factory_keep_the_existing_sdk_contracts() {
+        let factory_id = InterfaceId {
+            namespace: "composition".into(),
+            name: "language_factory".into(),
+            major: 1,
+        };
+        let factory = Contract {
+            interface: factory_id.clone(),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "instantiate".into(),
+                Method {
+                    arguments: vec![Shape::Dynamic],
+                    output: Shape::Dynamic,
+                },
+            )]),
+        };
+        let backend = Contract {
+            interface: InterfaceId {
+                namespace: "composition".into(),
+                name: "backend_6c7561".into(),
+                major: 3,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "describe".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::String,
+                    },
+                ),
+                (
+                    "prepare".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::Object(factory_id),
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            factory_contract().fingerprint().unwrap(),
+            factory.fingerprint().unwrap()
+        );
+        assert_eq!(
+            contract("lua", 3).fingerprint().unwrap(),
+            backend.fingerprint().unwrap()
+        );
+    }
+}
+/// 语言发现协议的类型化转接器；外部运行时仍可通过稳定ABI提供相同协议
+pub struct BackendInterface {
+    delegate: BackendInterfaceClient,
+}
+#[component_interface(namespace = "composition", name = "backend_template", version = 1)]
+impl BackendInterface {
+    pub async fn describe(&self, caller: GuestContext) -> Result<String> {
+        self.delegate.in_context(caller).describe().await
+    }
+    pub async fn prepare(
+        &self,
+        caller: GuestContext,
+        input: String,
+    ) -> Result<ObjectRef<FactoryInterface>> {
+        self.delegate.in_context(caller).prepare(input).await
+    }
+}
+impl BackendInterface {
+    pub fn from_object(
+        object: Object,
+        context: GuestContext,
+        identity: InterfaceId,
+    ) -> Result<Self> {
+        Ok(Self {
+            delegate: BackendInterfaceClient::new_at(object, context, identity)?,
+        })
+    }
+}
+/// 工厂实例化载荷包含运行时内核能力，保留v1的Dynamic参数和结果
+pub struct FactoryInterface {
+    delegate: FactoryInterfaceClient,
+}
+#[component_interface(namespace = "composition", name = "language_factory", version = 1)]
+impl FactoryInterface {
+    pub async fn instantiate(&self, caller: GuestContext, input: Value) -> Result<Value> {
+        self.delegate.in_context(caller).instantiate(input).await
+    }
+}
+impl FactoryInterface {
+    pub fn from_object(object: Object, context: GuestContext) -> Result<Self> {
+        Ok(Self {
+            delegate: FactoryInterfaceClient::new(object, context)?,
+        })
+    }
+}
 pub fn identity(name: &str, version: u32) -> InterfaceId {
     InterfaceId {
         namespace: "composition".into(),
@@ -16,43 +116,10 @@ pub fn identity(name: &str, version: u32) -> InterfaceId {
     }
 }
 pub fn contract(name: &str, version: u32) -> Contract {
-    Contract {
-        interface: identity(name, version),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "describe".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            ),
-            (
-                "prepare".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::Object(factory_contract().interface),
-                },
-            ),
-        ]),
-    }
+    BackendInterface::contract_at(identity(name, version))
 }
 pub fn factory_contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "composition".into(),
-            name: "language_factory".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "instantiate".into(),
-            Method {
-                arguments: vec![Shape::Dynamic],
-                output: Shape::Dynamic,
-            },
-        )]),
-    }
+    FactoryInterface::contract()
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

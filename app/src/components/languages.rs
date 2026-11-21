@@ -37,13 +37,13 @@ pub(super) async fn preflight(application: &Application, prepared: &Prepared) ->
         {
             return Err(Error::Configuration("语言组件契约不匹配".into()));
         }
-        let Wire::String(description) = object
-            .invoke(&context, "describe", vec![])
-            .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Configuration("语言描述类型错误".into()));
-        };
+        let backend = composition_compat::language::BackendInterfaceClient::new_at(
+            object,
+            context,
+            composition_compat::language::identity(language, *version),
+        )
+        .map_err(bridge)?;
+        let description = backend.describe().await.map_err(bridge)?;
         let descriptor: composition_compat::language::Description =
             serde_json::from_str(&description)?;
         descriptor.validate().map_err(bridge)?;

@@ -1,4 +1,5 @@
 //! Thread-bound language execution with core-owned lifecycle and inverses.
+extern crate self as composition_compat;
 mod contract;
 mod convert;
 mod executor;

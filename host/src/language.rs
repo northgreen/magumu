@@ -32,28 +32,25 @@ impl Application {
             .await?;
         let result = async {
             let backend = scope.require(&interface).await?;
-            let Value::String(description) = scope.call(&backend, "describe", vec![]).await? else {
-                return Err(Error::ValueType("language description"));
-            };
+            let backend = protocol::BackendInterfaceClient::new_at(
+                backend,
+                scope.context(),
+                protocol::identity(name, version),
+            )?;
+            let description = backend.describe().await?;
             let description: protocol::Description = serde_json::from_str(&description)
                 .map_err(|e| Error::InvalidDefinition(e.to_string()))?;
             if description.name != name {
                 return Err(Error::InvalidDefinition("语言后端名称不匹配".into()));
             }
             description.check(&request)?;
-            let Value::Object(factory) = scope
-                .call(
-                    &backend,
-                    "prepare",
-                    vec![Value::String(
-                        serde_json::to_string(&request)
-                            .map_err(|e| Error::InvalidDefinition(e.to_string()))?,
-                    )],
+            let factory = backend
+                .prepare(
+                    serde_json::to_string(&request)
+                        .map_err(|error| Error::InvalidDefinition(error.to_string()))?,
                 )
                 .await?
-            else {
-                return Err(Error::ValueType("language factory"));
-            };
+                .object;
             if factory.fingerprint() != protocol::factory_contract().fingerprint()? {
                 return Err(Error::ContractMismatch("language factory".into()));
             }
@@ -109,10 +106,11 @@ impl Compiled {
                 )?;
                 let loader = std::rc::Rc::new(loader);
                 let kernel = Kernel::new(loader, app.executor()).context(caller.clone())?;
-                let output = compiled
-                    .factory
-                    .invoke(&caller, "instantiate", vec![Value::Object(kernel)])
-                    .await?;
+                let factory = protocol::FactoryInterfaceClient::new(
+                    compiled.factory.clone(),
+                    caller.clone(),
+                )?;
+                let output = factory.instantiate(Value::Object(kernel)).await?;
                 Ok(Effect::read(protocol::bind_value(
                     &app.executor(),
                     caller,
