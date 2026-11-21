@@ -7,6 +7,7 @@
 - `languages.rs`：Backend候选描述预验证；清单backend开放字符串，native保留为C ABI引导加载器，其他名称由prepare_language解析。Backend代码generation Scope归应用根，与发现服务分离；替换/卸载入口不重激活现有脚本，旧工厂持续持有代码。install_prerequisites按加载依赖排序Backend及Adapter前置服务，业务core依赖中不得混入语言发现入口
 - `adapters.rs`：Adapter候选工厂在撤下旧实现前验证describe/open与既有Provider模型；短Scope限制目录并回收预检效果，预检不能运行模型生成。完整模型target不能覆盖Provider模型来绕过配额/重试。运行时provider-load先登记凭据脱敏，再装配并交由Coordinator发布模型与预算
 - `commands.rs`：宿主显式注册component-load/reload/unload/components命令。公共ui.commands只能注册/列举，不能执行宿主命令；只有受限command_control入口可执行
+- 命令装配只转交activate；注册与解析共用COMMANDS，export_handler只转交invoke_command，command_result区分业务提示与协议失败。路径参数保留完整尾部，不做shell拆词；实际调用保留命令调用者context，不能改用装配owner扩大能力。禁止将注册循环、参数解析和manager.invoke重新内联进工厂闭包
 - `tests.rs`/`failure_tests.rs`：真实模型和未知面板、命令、失败恢复与无任务重放
 
 不得允许清单替换Coordinator、Journal、终端、Desktop或权限权威。跨语言回调保留消费者资源记账，但解析目录限制为代码所有者授予集合；描述发现不等于服务调用能力。合作式目录隔离不是原生恶意代码安全边界

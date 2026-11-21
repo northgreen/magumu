@@ -1,5 +1,49 @@
-//! 组件管理命令只由宿主注册，公开命令目录不提供执行它们的权限
+//! 宿主组件管理命令的装配、注册与调用。公开目录可列举命令，不授予管理能力
 use super::*;
+use composition_compat::LocalExecutor;
+use next_tui::components::command_registry;
+
+struct CommandDefinition {
+    name: &'static str,
+    method: &'static str,
+    usage: &'static str,
+    description: &'static str,
+}
+
+// 注册与解析共用同一份定义，避免新增命令时遗漏其管理器方法映射
+const COMMANDS: &[CommandDefinition] = &[
+    CommandDefinition {
+        name: "/component-load",
+        method: "load",
+        usage: "清单.json",
+        description: "加载或替换可信组件",
+    },
+    CommandDefinition {
+        name: "/component-reload",
+        method: "reload",
+        usage: "名称",
+        description: "重新加载组件实现",
+    },
+    CommandDefinition {
+        name: "/component-unload",
+        method: "unload",
+        usage: "名称",
+        description: "退役组件并保留用户数据",
+    },
+    CommandDefinition {
+        name: "/components",
+        method: "list",
+        usage: "",
+        description: "查看组件及原生代码租约",
+    },
+    CommandDefinition {
+        name: "/provider-load",
+        method: "provider-load",
+        usage: "Provider.json",
+        description: "加载Provider及其模型",
+    },
+];
+
 pub(super) fn contract() -> Contract {
     Contract {
         interface: InterfaceId {
@@ -17,15 +61,180 @@ pub(super) fn contract() -> Contract {
         )]),
     }
 }
+
 impl Manager {
     pub async fn install_commands(&self, parent: &GuestContext) -> Result<()> {
-        self.application.provide_in(parent,contract(),vec![INTERFACE.into(),next_tui::components::command_registry::INTERFACE.into()],move|owner,executor|Box::pin(async move{
-        let manager=owner.require_object(INTERFACE).await?;let registry=owner.require_object(next_tui::components::command_registry::INTERFACE).await?;let callback=Object::export(&executor,owner.clone(),next_tui::components::command_registry::handler_contract(),move|context,_,mut args|{let manager=manager.clone();Box::pin(async move{
-            let Wire::String(input)=args.remove(0)else{unreachable!()};let request:next_tui::components::command_registry::Invocation=serde_json::from_str(&input).map_err(foreign)?;let mut words=request.text.splitn(2,char::is_whitespace);let method=match words.next().unwrap_or(""){"/component-load"=>"load","/component-reload"=>"reload","/component-unload"=>"unload","/components"=>"list","/provider-load"=>"provider-load",_=>return Err(foreign("未知组件管理命令"))};let argument=words.next().unwrap_or("").trim();if method!="list"&&argument.is_empty(){return Err(foreign("组件管理命令缺少参数"));}let Wire::String(output)=manager.invoke(&context,method,vec![Wire::String(argument.into())]).await?else{return Err(foreign("组件管理器返回错误类型"));};let result:Result<String>=serde_json::from_str(&output).map_err(foreign)?;Ok(Effect::read(Wire::String(match result{Ok(message)=>message,Err(error)=>error.to_string()})))
-        })})?;
-        for(name,usage,description)in [("/component-load","清单.json","加载或替换可信组件"),("/component-reload","名称","重新加载组件实现"),("/component-unload","名称","退役组件并保留用户数据"),("/components","","查看组件及原生代码租约"),("/provider-load","Provider.json","加载Provider及其模型")]{let spec=next_tui::SlashCommand{name:name.into(),usage:usage.into(),description:description.into(),shortcut:None,generation:0};registry.invoke(&owner,"register",vec![Wire::String(serde_json::to_string(&spec).map_err(foreign)?),Wire::Object(callback.clone())]).await?;}
-        Object::export(&executor,owner,contract(),move|_,_,_|Box::pin(async{Ok(Effect::read(Wire::Null))}))
-    })).await.map_err(bridge)?;
+        self.application
+            .provide_in(
+                parent,
+                contract(),
+                vec![INTERFACE.into(), command_registry::INTERFACE.into()],
+                |owner, executor| Box::pin(activate(owner, executor)),
+            )
+            .await
+            .map_err(bridge)?;
         Ok(())
+    }
+}
+
+async fn activate(
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Object> {
+    let manager = owner.require_object(INTERFACE).await?;
+    let registry = owner.require_object(command_registry::INTERFACE).await?;
+    let handler = export_handler(&executor, &owner, manager)?;
+    register_commands(&owner, &registry, &handler).await?;
+    export_ready(&executor, owner)
+}
+
+fn export_handler(
+    executor: &LocalExecutor,
+    owner: &GuestContext,
+    manager: Object,
+) -> composition_compat::Result<Object> {
+    Object::export(
+        executor,
+        owner.clone(),
+        command_registry::handler_contract(),
+        move |context, _, args| Box::pin(invoke_command(manager.clone(), context, args)),
+    )
+}
+
+async fn register_commands(
+    owner: &GuestContext,
+    registry: &Object,
+    handler: &Object,
+) -> composition_compat::Result<()> {
+    for command in COMMANDS {
+        let spec = next_tui::SlashCommand {
+            name: command.name.into(),
+            usage: command.usage.into(),
+            description: command.description.into(),
+            shortcut: None,
+            generation: 0,
+        };
+        let input = serde_json::to_string(&spec).map_err(foreign)?;
+        // 注册效果归本次激活所有，退役时由命令目录撤销原代次注册
+        registry
+            .invoke(
+                owner,
+                "register",
+                vec![Wire::String(input), Wire::Object(handler.clone())],
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+fn export_ready(
+    executor: &LocalExecutor,
+    owner: GuestContext,
+) -> composition_compat::Result<Object> {
+    Object::export(executor, owner, contract(), |_, _, _| {
+        Box::pin(async { Ok(Effect::read(Wire::Null)) })
+    })
+}
+
+struct ParsedCommand<'a> {
+    method: &'static str,
+    argument: &'a str,
+}
+
+impl<'a> ParsedCommand<'a> {
+    fn parse(text: &'a str) -> composition_compat::Result<Self> {
+        let mut words = text.splitn(2, char::is_whitespace);
+        let name = words.next().unwrap_or("");
+        let command = COMMANDS
+            .iter()
+            .find(|command| command.name == name)
+            .ok_or_else(|| foreign("未知组件管理命令"))?;
+        let argument = words.next().unwrap_or("").trim();
+        if !command.usage.is_empty() && argument.is_empty() {
+            return Err(foreign("组件管理命令缺少参数"));
+        }
+        Ok(Self {
+            method: command.method,
+            argument,
+        })
+    }
+}
+
+async fn invoke_command(
+    manager: Object,
+    context: GuestContext,
+    mut args: Vec<Wire>,
+) -> composition_compat::Result<Effect> {
+    // 对象契约已校验参数类型；仅在边界解码一次，不对路径尾部做shell拆词
+    let Wire::String(input) = args.remove(0) else {
+        unreachable!("命令处理器契约已校验String参数")
+    };
+    let request: command_registry::Invocation = serde_json::from_str(&input).map_err(foreign)?;
+    let command = ParsedCommand::parse(&request.text)?;
+    let output = manager
+        .invoke(
+            &context,
+            command.method,
+            vec![Wire::String(command.argument.into())],
+        )
+        .await?;
+    command_result(output)
+}
+
+fn command_result(output: Wire) -> composition_compat::Result<Effect> {
+    let Wire::String(output) = output else {
+        return Err(foreign("组件管理器返回错误类型"));
+    };
+    // 管理器业务失败仍是命令提示文本；桥接/协议失败继续作为调用错误传播
+    let result: Result<String> = serde_json::from_str(&output).map_err(foreign)?;
+    let message = match result {
+        Ok(message) => message,
+        Err(error) => error.to_string(),
+    };
+    Ok(Effect::read(Wire::String(message)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registered_commands_parse_to_their_methods_without_splitting_the_argument() {
+        for command in COMMANDS {
+            let input = format!("{}  路径 with spaces/配置.json  ", command.name);
+            let parsed = ParsedCommand::parse(&input).unwrap();
+            assert_eq!(parsed.method, command.method);
+            assert_eq!(parsed.argument, "路径 with spaces/配置.json");
+        }
+        let parsed = ParsedCommand::parse("/component-load\t清单.json").unwrap();
+        assert_eq!(parsed.argument, "清单.json");
+        assert_eq!(ParsedCommand::parse("/components").unwrap().argument, "");
+    }
+
+    #[test]
+    fn unknown_commands_and_missing_required_arguments_are_rejected() {
+        for name in ["", "/unknown", "/component-load-extra"] {
+            assert!(ParsedCommand::parse(name).is_err());
+        }
+        for command in COMMANDS.iter().filter(|command| !command.usage.is_empty()) {
+            assert!(ParsedCommand::parse(command.name).is_err());
+            assert!(ParsedCommand::parse(&format!("{} \t ", command.name)).is_err());
+        }
+    }
+
+    #[test]
+    fn manager_business_errors_remain_messages_but_invalid_wire_results_fail() {
+        let success: Result<String> = Ok("已加载".into());
+        let effect =
+            command_result(Wire::String(serde_json::to_string(&success).unwrap())).unwrap();
+        assert!(matches!(effect.value, Ok(Wire::String(message)) if message == "已加载"));
+        let failure: Result<String> = Err(Error::Unknown("component".into()));
+        let effect =
+            command_result(Wire::String(serde_json::to_string(&failure).unwrap())).unwrap();
+        assert!(
+            matches!(effect.value, Ok(Wire::String(message)) if message == Error::Unknown("component".into()).to_string())
+        );
+        assert!(command_result(Wire::Null).is_err());
+        assert!(command_result(Wire::String("not JSON".into())).is_err());
     }
 }
