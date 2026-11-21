@@ -1,22 +1,26 @@
 //! 默认命令集只负责注册，不直接拥有Desktop或业务状态
-use super::{
-    command_registry as registry,
-    control::{CommandInput, INTERFACE as DESKTOP_CONTROL},
-    desktop::InputReply,
-};
+use super::{command_registry as registry, control::CommandInput, desktop::InputReply};
 use composition_compat::{
-    Contract, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, component_interface,
+    ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
 use next_agent::{Application, Command, Error, Result};
 use std::rc::Rc;
-struct BuiltinCommands;
+#[derive(composition_host::Component)]
+#[component(initialize=activate)]
+struct BuiltinCommands {
+    #[inject]
+    directory: registry::CommandControlClient,
+    #[inject]
+    control: super::control::ControlClient,
+}
 #[component_interface(namespace = "ui", name = "builtin_commands", version = 1)]
 impl BuiltinCommands {
     pub fn ready(&self) -> composition_compat::Result<()> {
         Ok(())
     }
 }
-fn contract() -> Contract {
+#[cfg(test)]
+fn contract() -> composition_compat::Contract {
     BuiltinCommands::contract()
 }
 pub struct CommandHandler {
@@ -61,34 +65,28 @@ fn bridge(error: composition_compat::Error) -> Error {
 }
 pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
     application
-        .provide_in(
-            root,
-            contract(),
-            vec![registry::CONTROL.into(), DESKTOP_CONTROL.into()],
-            move |owner, executor| Box::pin(activate(owner, executor)),
-        )
+        .install_in::<BuiltinCommands>(root, BuiltinCommandsInputs {})
         .await
         .map_err(bridge)?;
     Ok(())
 }
 async fn activate(
+    instance: BuiltinCommands,
     owner: GuestContext,
     executor: LocalExecutor,
-) -> composition_compat::Result<Object> {
-    let directory = owner.require_object(registry::CONTROL).await?;
-    let directory = registry::CommandControlClient::new(directory, owner.clone())?;
-    let control = owner.require_object(DESKTOP_CONTROL).await?;
-    let control = super::control::ControlClient::new(control, owner.clone())?;
+) -> composition_compat::Result<BuiltinCommands> {
+    let control = instance.control.clone();
     let handler = Rc::new(CommandHandler { control }).export(&executor, owner.clone())?;
     for spec in crate::commands::builtins() {
-        directory
+        instance
+            .directory
             .register(
                 serde_json::to_string(&spec).map_err(foreign)?,
                 ObjectRef::new(handler.clone())?,
             )
             .await?;
     }
-    Rc::new(BuiltinCommands).export(&executor, owner)
+    Ok(instance)
 }
 async fn load_file_command(text: &str) -> Result<Option<Command>> {
     let mut words = text.split_whitespace();
@@ -130,7 +128,7 @@ async fn read(path: &std::path::Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use composition_compat::{InterfaceId, Method, Shape};
+    use composition_compat::{Contract, InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
     fn generated_builtin_and_handler_keep_previous_contracts() {

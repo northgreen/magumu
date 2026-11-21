@@ -44,7 +44,14 @@ const COMMANDS: &[CommandDefinition] = &[
     },
 ];
 
-struct ComponentCommands;
+#[derive(composition_host::Component)]
+#[component(initialize=activate)]
+struct ComponentCommands {
+    #[inject]
+    manager: super::service::ManagerServiceClient,
+    #[inject]
+    registry: command_registry::CommandDirectoryClient,
+}
 #[component_interface(namespace = "app", name = "component_commands", version = 1)]
 impl ComponentCommands {
     pub fn ready(&self) -> composition_compat::Result<()> {
@@ -52,7 +59,7 @@ impl ComponentCommands {
     }
 }
 struct ManagementCommand {
-    manager: Object,
+    manager: super::service::ManagerServiceClient,
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 1)]
 impl ManagementCommand {
@@ -64,7 +71,7 @@ impl ManagementCommand {
         let request: command_registry::Invocation =
             serde_json::from_str(&input).map_err(foreign)?;
         let command = ParsedCommand::parse(&request.text)?;
-        let manager = super::service::ManagerServiceClient::new(self.manager.clone(), context)?;
+        let manager = self.manager.in_context(context);
         let argument = command.argument.to_owned();
         let output = match command.method {
             "load" => manager.load(argument).await?,
@@ -77,6 +84,7 @@ impl ManagementCommand {
         command_result(Wire::String(output))
     }
 }
+#[cfg(test)]
 pub(super) fn contract() -> Contract {
     ComponentCommands::contract()
 }
@@ -84,12 +92,7 @@ pub(super) fn contract() -> Contract {
 impl Manager {
     pub async fn install_commands(&self, parent: &GuestContext) -> Result<()> {
         self.application
-            .provide_in(
-                parent,
-                contract(),
-                vec![INTERFACE.into(), command_registry::INTERFACE.into()],
-                |owner, executor| Box::pin(activate(owner, executor)),
-            )
+            .install_in::<ComponentCommands>(parent, ComponentCommandsInputs {})
             .await
             .map_err(bridge)?;
         Ok(())
@@ -97,30 +100,27 @@ impl Manager {
 }
 
 async fn activate(
+    instance: ComponentCommands,
     owner: GuestContext,
     executor: LocalExecutor,
-) -> composition_compat::Result<Object> {
-    let manager = owner.require_object(INTERFACE).await?;
-    let registry = owner.require_object(command_registry::INTERFACE).await?;
-    let handler = export_handler(&executor, &owner, manager)?;
-    register_commands(&owner, &registry, &handler).await?;
-    export_ready(&executor, owner)
+) -> composition_compat::Result<ComponentCommands> {
+    let handler = export_handler(&executor, &owner, instance.manager.clone())?;
+    register_commands(&instance.registry, &handler).await?;
+    Ok(instance)
 }
 
 fn export_handler(
     executor: &LocalExecutor,
     owner: &GuestContext,
-    manager: Object,
+    manager: super::service::ManagerServiceClient,
 ) -> composition_compat::Result<Object> {
     Rc::new(ManagementCommand { manager }).export(executor, owner.clone())
 }
 
 async fn register_commands(
-    owner: &GuestContext,
-    registry: &Object,
+    registry: &command_registry::CommandDirectoryClient,
     handler: &Object,
 ) -> composition_compat::Result<()> {
-    let registry = command_registry::CommandDirectoryClient::new(registry.clone(), owner.clone())?;
     for command in COMMANDS {
         let spec = next_tui::SlashCommand {
             name: command.name.into(),
@@ -136,13 +136,6 @@ async fn register_commands(
             .await?;
     }
     Ok(())
-}
-
-fn export_ready(
-    executor: &LocalExecutor,
-    owner: GuestContext,
-) -> composition_compat::Result<Object> {
-    Rc::new(ComponentCommands).export(executor, owner)
 }
 
 struct ParsedCommand<'a> {

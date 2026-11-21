@@ -34,8 +34,34 @@ mod contract_tests {
         );
     }
 }
+#[derive(composition_host::Component)]
+#[component(initialize=initialize_editor)]
 struct EditorPolicy {
+    #[inject]
     workspace: next_agent::components::workspace::WorkspaceServiceClient,
+    #[input]
+    state: std::rc::Rc<std::cell::RefCell<crate::Ui>>,
+}
+async fn initialize_editor(
+    instance: EditorPolicy,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<EditorPolicy> {
+    let state = instance.state.clone();
+    let cleanup = executor.endpoint(move |_, _| {
+        let state = state.clone();
+        Box::pin(async move {
+            Ok(Effect::new(
+                Wire::Null,
+                Box::new(move |_| {
+                    state.borrow_mut().external_editor = true;
+                    Box::pin(async { Ok(()) })
+                }),
+            ))
+        })
+    })?;
+    owner.invoke(cleanup, Wire::Null).await?;
+    Ok(instance)
 }
 #[component_interface(namespace = "ui", name = "editor", version = 1)]
 impl EditorPolicy {
@@ -182,42 +208,7 @@ pub(super) async fn install(
     state: std::rc::Rc<std::cell::RefCell<crate::Ui>>,
 ) -> Result<()> {
     application
-        .provide_in(
-            root,
-            contract(),
-            vec![next_agent::components::workspace::INTERFACE.into()],
-            move |owner, executor| {
-                let state = state.clone();
-                Box::pin(async move {
-                    let cleanup = executor.endpoint(move |_, _| {
-                        let state = state.clone();
-                        Box::pin(async move {
-                            Ok(Effect::new(
-                                Wire::Null,
-                                Box::new(move |_| {
-                                    Box::pin(async move {
-                                        state.borrow_mut().external_editor = true;
-                                        Ok(())
-                                    })
-                                }),
-                            ))
-                        })
-                    })?;
-                    owner.invoke(cleanup, Wire::Null).await?;
-                    let workspace = owner
-                        .require_object(next_agent::components::workspace::INTERFACE)
-                        .await?;
-                    {
-                        let workspace =
-                            next_agent::components::workspace::WorkspaceServiceClient::new(
-                                workspace,
-                                owner.clone(),
-                            )?;
-                        std::rc::Rc::new(EditorPolicy { workspace }).export(&executor, owner)
-                    }
-                })
-            },
-        )
+        .install_in::<EditorPolicy>(root, EditorPolicyInputs { state })
         .await
         .map_err(bridge)?;
     Ok(())

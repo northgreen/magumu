@@ -20,7 +20,6 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
 };
-pub const INTERFACE: &str = "app.components/v1";
 fn contract() -> Contract {
     service::contract()
 }
