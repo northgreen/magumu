@@ -1,5 +1,7 @@
 //! 目标语言无关的描述和分派代码生成
 use proc_macro::TokenStream;
+#[cfg(test)]
+mod interface_tests;
 mod native;
 #[proc_macro_attribute]
 pub fn native_interface(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -219,7 +221,7 @@ fn result_type(ty: &Type) -> syn::Result<(&Type, bool)> {
 }
 fn interface(
     args: proc_macro2::TokenStream,
-    item: ItemImpl,
+    mut item: ItemImpl,
 ) -> syn::Result<proc_macro2::TokenStream> {
     let mut namespace = None;
     let mut name = None;
@@ -241,6 +243,9 @@ fn interface(
     let namespace = namespace.ok_or_else(error)?;
     let name = name.ok_or_else(error)?;
     let version = version.ok_or_else(error)?;
+    if version.base10_parse::<u32>()? == 0 {
+        return Err(syn::Error::new_spanned(&version, "接口版本必须大于0"));
+    }
     if item.trait_.is_some() || !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(&item, "请导出具体类型的固有 impl"));
     }
@@ -254,16 +259,46 @@ fn interface(
         return Err(syn::Error::new_spanned(ty, "需要命名对象类型"));
     };
     let client = format_ident!("{}Client", path.path.segments.last().unwrap().ident);
-    for member in &item.items {
+    let mut labels = std::collections::BTreeSet::new();
+    for member in &mut item.items {
         let syn::ImplItem::Fn(method) = member else {
             continue;
         };
         if !matches!(method.vis, syn::Visibility::Public(_)) {
             continue;
         }
+        let mut wire_name = None;
+        let mut attributes = Vec::new();
+        for attribute in std::mem::take(&mut method.attrs) {
+            if attribute.path().is_ident("component_method") {
+                attribute.parse_nested_meta(|meta| {
+                    if !meta.path.is_ident("name") || wire_name.is_some() {
+                        return Err(meta.error("仅允许一个wire方法name"));
+                    }
+                    wire_name = Some(meta.value()?.parse::<syn::LitStr>()?);
+                    Ok(())
+                })?;
+            } else {
+                attributes.push(attribute);
+            }
+        }
+        method.attrs = attributes;
         let signature = &method.sig;
         let m = &signature.ident;
-        let label = m.to_string();
+        let label = wire_name
+            .map(|name| name.value())
+            .unwrap_or_else(|| m.to_string());
+        if label.is_empty()
+            || label.len() > 128
+            || !label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        {
+            return Err(syn::Error::new_spanned(signature, "wire方法名无效"));
+        }
+        if !labels.insert(label.clone()) {
+            return Err(syn::Error::new_spanned(signature, "wire方法名重复"));
+        }
         if !signature.generics.params.is_empty() {
             return Err(syn::Error::new_spanned(
                 signature,
@@ -428,6 +463,17 @@ fn interface(
         }
         #[derive(Clone)]pub struct #client{object: ::composition_compat::Object,context: ::composition_compat::GuestContext}
         impl #client{
+            pub fn new_at(
+                object: ::composition_compat::Object,
+                context: ::composition_compat::GuestContext,
+                interface: ::composition_compat::InterfaceId
+            ) -> ::composition_compat::Result<Self> {
+                let expected = <#ty as ::composition_compat::ExportObject>::contract_at(interface);
+                if object.fingerprint() != expected.fingerprint()? {
+                    return Err(::composition_compat::Error::ContractMismatch("typed client identity".into()));
+                }
+                Ok(Self { object, context })
+            }
             pub fn new(
                 object: ::composition_compat::Object,
                 context: ::composition_compat::GuestContext

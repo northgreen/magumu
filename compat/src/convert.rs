@@ -24,11 +24,54 @@ pub trait ExportObject: Sized + 'static {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Effect>> + '_>>;
     fn contract() -> Contract;
     fn export(self: Rc<Self>, executor: &LocalExecutor, owner: GuestContext) -> Result<Object>;
+    /// 固定方法集合可使用运行时服务身份，不放宽任何方法或参数约束
+    fn contract_at(interface: crate::InterfaceId) -> Contract {
+        let mut contract = Self::contract();
+        contract.interface = interface;
+        contract
+    }
+    /// 对象代码归原所有者；业务资源仍通过实际调用者上下文记账
+    fn export_owned(
+        self: Rc<Self>,
+        executor: &LocalExecutor,
+        owner: composition_core::ActivationOwner,
+        interface: crate::InterfaceId,
+    ) -> Result<Object> {
+        Object::export_owner(
+            executor,
+            owner,
+            Self::contract_at(interface),
+            move |context, method, args| {
+                let instance = self.clone();
+                Box::pin(async move { instance.dispatch(context, method, args).await })
+            },
+        )
+    }
+}
+/// 仅用于契约本身明确声明Dynamic的边界；不将已知对象接口自动降级为Dynamic
+impl ComponentValue for Value {
+    fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Dynamic
+    }
+    fn into_value(self) -> Result<Value> {
+        Ok(self)
+    }
+    fn from_value(value: Value) -> Result<Self> {
+        Ok(value)
+    }
 }
 /// 类型化 Rust 对象引用，与动态 Object 共享同一身份和调用路径
 pub struct ObjectRef<T: ExportObject> {
     pub object: Object,
     marker: std::marker::PhantomData<fn() -> T>,
+}
+impl<T: ExportObject> Clone for ObjectRef<T> {
+    fn clone(&self) -> Self {
+        Self {
+            object: self.object.clone(),
+            marker: std::marker::PhantomData,
+        }
+    }
 }
 impl<T: ExportObject> ObjectRef<T> {
     pub fn new(object: Object) -> Result<Self> {

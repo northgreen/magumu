@@ -14,4 +14,6 @@ native.rs中的native_interface生成composition_native::typed::NativeExport，�
 
 GuestContext参数由调用器注入，不出现在契约参数和类型化Client方法中。portable_contract/dispatch_portable只导出无GuestContext及非TypedEffect的数据方法，供原生SDK使用；不能公布不支持的方法或跨ABI搬运本地逆操作
 
+component_method(name="wire-name")只映射公开wire名称，宏展开时移除此辅助属性；重复名称、非法字符和零版本必须拒绝。ExportObject::contract_at/生成Client::new_at显式绑定运行时根接口身份，方法Shape不变；export_owned固定原代码owner，业务资源仍按传入GuestContext记账。Value的ComponentValue仅对应明确Dynamic接口，已知对象优先ObjectRef，不以Dynamic绕过指纹检查
+
 宏运行行为测试见compat/tests/macros.rs，真实Lua对象互操作测试见compat-lua/tests/lifecycle.rs。动态库ABI在compat-native，固定宿主加载验收见其tests/dynamic.rs；自动分派生成不能单独当作动态加载验收证据
