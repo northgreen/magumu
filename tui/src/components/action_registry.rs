@@ -1,9 +1,14 @@
-//! 动作目录独立于Keymap；本地可信动作与外部命令共享身份/调用入口
+//! 动作目录独立于Keymap；固定接口由宏生成，参数Schema仍是运行时数据
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value,
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Method, Object, ObjectRef, Shape,
+    TypedEffect, Value, component_interface,
 };
 use next_agent::{Application, Error, Result};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 pub const INTERFACE: &str = "ui.actions/v1";
 pub use super::scene_actions::NodeEvent;
 pub(crate) fn reference(id: &str) -> (&str, u32) {
@@ -22,6 +27,7 @@ pub struct Descriptor {
     pub types: BTreeMap<String, Shape>,
 }
 impl Descriptor {
+    /// 这是用户动作参数的动态校验模型，不是另一个对外服务或手写调用分派
     pub fn argument_contract(&self) -> Contract {
         Contract {
             interface: handler_contract().interface,
@@ -45,10 +51,10 @@ pub(crate) struct Entry {
 #[derive(Clone, Default)]
 pub(crate) struct Directory {
     pub commands: Rc<RefCell<Vec<crate::SlashCommand>>>,
-    pub generation: Rc<std::cell::Cell<u64>>,
+    pub generation: Rc<Cell<u64>>,
     pub entries: Rc<RefCell<BTreeMap<String, Entry>>>,
-    pub busy: Rc<RefCell<std::collections::BTreeSet<String>>>,
-    pub queued: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    pub busy: Rc<RefCell<BTreeSet<String>>>,
+    pub queued: Rc<RefCell<BTreeSet<String>>>,
     pub tasks: Rc<RefCell<BTreeMap<String, tokio::task::JoinHandle<()>>>>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -64,50 +70,151 @@ pub struct Invocation {
     pub agent: Option<u64>,
 }
 pub fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "actions".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "register".into(),
-                Method {
-                    arguments: vec![Shape::String, Shape::Object(handler_contract().interface)],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "snapshot".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            ),
-        ]),
-    }
+    ActionRegistry::contract()
 }
 pub fn handler_contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "action_handler".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "invoke".into(),
-            Method {
-                arguments: vec![Shape::String],
-                output: Shape::String,
-            },
-        )]),
-    }
+    RegisteredAction::contract()
 }
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
+}
+pub struct RegisteredAction {
+    busy: Rc<RefCell<BTreeSet<String>>>,
+    delegate: RegisteredActionClient,
+}
+#[component_interface(namespace = "ui", name = "action_handler", version = 1)]
+impl RegisteredAction {
+    pub async fn invoke(
+        &self,
+        context: GuestContext,
+        input: String,
+    ) -> composition_compat::Result<String> {
+        let request: Invocation = serde_json::from_str(&input).map_err(foreign)?;
+        let key = format!(
+            "{}:{:?}",
+            request.action,
+            request.window.map(crate::framework::WindowId)
+        );
+        if !self.busy.borrow_mut().insert(key.clone()) {
+            return Err(foreign("动作正在执行"));
+        }
+        let _busy = super::action_dispatch::Busy {
+            entries: self.busy.clone(),
+            key,
+        };
+        self.delegate.in_context(context).invoke(input).await
+    }
+}
+struct ActionRegistry {
+    directory: Directory,
+    executor: LocalExecutor,
+}
+#[component_interface(namespace = "ui", name = "actions", version = 1)]
+impl ActionRegistry {
+    pub fn snapshot(&self) -> composition_compat::Result<String> {
+        let mut descriptors = self
+            .directory
+            .entries
+            .borrow()
+            .values()
+            .map(|entry| entry.descriptor.clone())
+            .collect::<Vec<_>>();
+        descriptors.extend(crate::actions::descriptors());
+        descriptors.extend(
+            self.directory
+                .commands
+                .borrow()
+                .iter()
+                .map(|command| Descriptor {
+                    id: format!("command:{}", command.name),
+                    description: command.description.clone(),
+                    version: 1,
+                    parameters: Shape::Dynamic,
+                    types: BTreeMap::new(),
+                }),
+        );
+        serde_json::to_string(&descriptors).map_err(foreign)
+    }
+    pub fn register(
+        &self,
+        caller: GuestContext,
+        input: String,
+        handler: ObjectRef<RegisteredAction>,
+    ) -> composition_compat::Result<TypedEffect<()>> {
+        let descriptor: Descriptor = serde_json::from_str(&input).map_err(foreign)?;
+        validate_descriptor(&self.directory, &descriptor)?;
+        descriptor.argument_contract().validate()?;
+        let id = descriptor.id.clone();
+        let identity = caller.identity();
+        let delegate = RegisteredActionClient::new(handler.object, caller.clone())?;
+        let handler = Rc::new(RegisteredAction {
+            busy: self.directory.busy.clone(),
+            delegate,
+        })
+        .export(&self.executor, caller.clone())?;
+        self.directory.entries.borrow_mut().insert(
+            id.clone(),
+            Entry {
+                descriptor,
+                owner: caller.core_owner(),
+                handler,
+            },
+        );
+        self.directory
+            .generation
+            .set(self.directory.generation.get().wrapping_add(1));
+        let directory = self.directory.clone();
+        Ok(TypedEffect::new(
+            (),
+            Box::new(move |_| {
+                Box::pin(async move {
+                    if directory
+                        .entries
+                        .borrow()
+                        .get(&id)
+                        .is_some_and(|entry| entry.owner.identity() == identity)
+                    {
+                        directory.entries.borrow_mut().remove(&id);
+                        directory
+                            .generation
+                            .set(directory.generation.get().wrapping_add(1));
+                    }
+                    Ok(())
+                })
+            }),
+        ))
+    }
+}
+fn validate_descriptor(
+    directory: &Directory,
+    descriptor: &Descriptor,
+) -> composition_compat::Result<()> {
+    if descriptor.id.is_empty()
+        || descriptor.description.trim().is_empty()
+        || !descriptor.id.contains('.')
+        || !descriptor
+            .id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        || descriptor.id.len() > 128
+        || descriptor.version == 0
+        || descriptor.description.len() > 512
+        || descriptor.id.starts_with("ui.")
+        || descriptor.id.starts_with("edit.")
+        || descriptor.id.starts_with("agent.")
+        || crate::actions::descriptors()
+            .iter()
+            .any(|native| native.id == descriptor.id)
+    {
+        return Err(foreign("无效或保留Action身份"));
+    }
+    if directory.entries.borrow().len() >= 256 {
+        return Err(foreign("动作目录最多256项"));
+    }
+    if directory.entries.borrow().contains_key(&descriptor.id) {
+        return Err(foreign("Action已注册"));
+    }
+    Ok(())
 }
 pub(super) async fn install(
     app: &Application,
@@ -120,157 +227,99 @@ pub(super) async fn install(
     app.provide_in(root, contract(), vec![], move |owner, executor| {
         let directory = directory.clone();
         Box::pin(async move {
-            let tasks = directory.tasks.clone();
-            let cleanup = executor.endpoint(move |_, _| {
-                let tasks = tasks.clone();
-                Box::pin(async move {
-                    Ok(Effect::new(
-                        Value::Null,
-                        Box::new(move |_| {
-                            Box::pin(async move {
-                                let tasks = std::mem::take(&mut *tasks.borrow_mut());
-                                for task in tasks.values() {
-                                    task.abort();
-                                }
-                                for task in tasks.into_values() {
-                                    let _ = task.await;
-                                }
-                                Ok(())
-                            })
-                        }),
-                    ))
-                })
-            })?;
-            owner.invoke(cleanup, Value::Null).await?;
-            let local = executor.clone();
-            Object::export(
-                &executor,
-                owner,
-                contract(),
-                move |caller, method, mut args| {
-                    let directory = directory.clone();
-                    let executor = local.clone();
-                    Box::pin(async move {
-                        if method == "snapshot" {
-                            let mut descriptors = directory
-                                .entries
-                                .borrow()
-                                .values()
-                                .map(|entry| entry.descriptor.clone())
-                                .collect::<Vec<_>>();
-                            descriptors.extend(crate::actions::descriptors());
-                            descriptors.extend(directory.commands.borrow().iter().map(|command| {
-                                Descriptor {
-                                    id: format!("command:{}", command.name),
-                                    description: command.description.clone(),
-                                    version: 1,
-                                    parameters: Shape::Dynamic,
-                                    types: BTreeMap::new(),
-                                }
-                            }));
-                            return Ok(Effect::read(Value::String(
-                                serde_json::to_string(&descriptors).map_err(foreign)?,
-                            )));
-                        }
-                        let Value::String(input) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let descriptor: Descriptor =
-                            serde_json::from_str(&input).map_err(foreign)?;
-                        if descriptor.id.is_empty()
-                            || descriptor.description.trim().is_empty()
-                            || !descriptor.id.contains('.')
-                            || !descriptor.id.chars().all(|character| {
-                                character.is_ascii_alphanumeric() || "._-".contains(character)
-                            })
-                            || descriptor.id.len() > 128
-                            || descriptor.version == 0
-                            || descriptor.description.len() > 512
-                            || descriptor.id.starts_with("ui.")
-                            || descriptor.id.starts_with("edit.")
-                            || descriptor.id.starts_with("agent.")
-                            || crate::actions::descriptors()
-                                .iter()
-                                .any(|native| native.id == descriptor.id)
-                        {
-                            return Err(foreign("无效或保留Action身份"));
-                        }
-                        if directory.entries.borrow().len() >= 256 {
-                            return Err(foreign("动作目录最多256项"));
-                        }
-                        if directory.entries.borrow().contains_key(&descriptor.id) {
-                            return Err(foreign("Action已注册"));
-                        }
-                        descriptor.argument_contract().validate()?;
-                        let Value::Object(handler) = args.remove(0) else {
-                            unreachable!()
-                        };
-                        let id = descriptor.id.clone();
-                        let identity = caller.identity();
-                        let busy = directory.busy.clone();
-                        let handler = Object::export(
-                            &executor,
-                            caller.clone(),
-                            handler_contract(),
-                            move |context, _, args| {
-                                let busy = busy.clone();
-                                let handler = handler.clone();
-                                Box::pin(async move {
-                                    let Some(Value::String(input)) = args.first() else {
-                                        return Err(foreign("动作调用参数类型错误"));
-                                    };
-                                    let request: Invocation =
-                                        serde_json::from_str(input).map_err(foreign)?;
-                                    let key = format!(
-                                        "{}:{:?}",
-                                        request.action,
-                                        request.window.map(crate::framework::WindowId)
-                                    );
-                                    if !busy.borrow_mut().insert(key.clone()) {
-                                        return Err(foreign("动作正在执行"));
-                                    }
-                                    let _busy = super::action_dispatch::Busy { entries: busy, key };
-                                    let result = handler.invoke(&context, "invoke", args).await?;
-                                    Ok(Effect::read(result))
-                                })
-                            },
-                        )?;
-                        directory.entries.borrow_mut().insert(
-                            id.clone(),
-                            Entry {
-                                descriptor,
-                                owner: caller.core_owner(),
-                                handler,
-                            },
-                        );
-                        directory
-                            .generation
-                            .set(directory.generation.get().wrapping_add(1));
-                        Ok(Effect::new(
-                            Value::Null,
-                            Box::new(move |_| {
-                                Box::pin(async move {
-                                    if directory
-                                        .entries
-                                        .borrow()
-                                        .get(&id)
-                                        .is_some_and(|entry| entry.owner.identity() == identity)
-                                    {
-                                        directory.entries.borrow_mut().remove(&id);
-                                        directory
-                                            .generation
-                                            .set(directory.generation.get().wrapping_add(1));
-                                    }
-                                    Ok(())
-                                })
-                            }),
-                        ))
-                    })
-                },
-            )
+            register_cleanup(&owner, &executor, directory.tasks.clone()).await?;
+            Rc::new(ActionRegistry {
+                directory,
+                executor: executor.clone(),
+            })
+            .export(&executor, owner)
         })
     })
     .await
     .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())
+}
+type Tasks = Rc<RefCell<BTreeMap<String, tokio::task::JoinHandle<()>>>>;
+async fn register_cleanup(
+    owner: &GuestContext,
+    executor: &LocalExecutor,
+    tasks: Tasks,
+) -> composition_compat::Result<()> {
+    let cleanup = executor.endpoint(move |_, _| {
+        let tasks = tasks.clone();
+        Box::pin(async move {
+            Ok(Effect::new(
+                Value::Null,
+                Box::new(move |_| Box::pin(cancel_tasks(tasks))),
+            ))
+        })
+    })?;
+    owner.invoke(cleanup, Value::Null).await?;
+    Ok(())
+}
+async fn cancel_tasks(tasks: Tasks) -> composition_compat::Result<()> {
+    let tasks = std::mem::take(&mut *tasks.borrow_mut());
+    for task in tasks.values() {
+        task.abort();
+    }
+    for task in tasks.into_values() {
+        let _ = task.await;
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::InterfaceId;
+    #[test]
+    fn generated_action_registry_and_handler_keep_previous_contracts() {
+        let id = InterfaceId {
+            namespace: "ui".into(),
+            name: "action_handler".into(),
+            major: 1,
+        };
+        let handler = Contract {
+            interface: id.clone(),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "invoke".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        let registry = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "actions".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "register".into(),
+                    Method {
+                        arguments: vec![Shape::String, Shape::Object(id)],
+                        output: Shape::Null,
+                    },
+                ),
+                (
+                    "snapshot".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::String,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            registry.fingerprint().unwrap()
+        );
+        assert_eq!(
+            handler_contract().fingerprint().unwrap(),
+            handler.fingerprint().unwrap()
+        );
+    }
 }

@@ -5,25 +5,52 @@ use super::{
     desktop::InputReply,
 };
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
+    Contract, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, component_interface,
 };
 use next_agent::{Application, Command, Error, Result};
-use std::collections::BTreeMap;
+use std::rc::Rc;
+struct BuiltinCommands;
+#[component_interface(namespace = "ui", name = "builtin_commands", version = 1)]
+impl BuiltinCommands {
+    pub fn ready(&self) -> composition_compat::Result<()> {
+        Ok(())
+    }
+}
 fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "builtin_commands".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "ready".into(),
-            Method {
-                arguments: vec![],
-                output: Shape::Null,
-            },
-        )]),
+    BuiltinCommands::contract()
+}
+pub struct CommandHandler {
+    control: super::control::ControlClient,
+}
+#[component_interface(namespace = "ui", name = "command_handler", version = 1)]
+impl CommandHandler {
+    pub async fn invoke(
+        &self,
+        context: GuestContext,
+        input: String,
+    ) -> composition_compat::Result<String> {
+        let invocation: registry::Invocation = serde_json::from_str(&input).map_err(foreign)?;
+        match load_file_command(&invocation.text).await {
+            Ok(Some(command)) => serde_json::to_string(&Ok::<_, Error>(InputReply {
+                command: Some(command),
+                auto_assign: None,
+                quitting: false,
+            }))
+            .map_err(foreign),
+            Ok(None) => {
+                let request = CommandInput {
+                    buffer: invocation.buffer,
+                    text: invocation.text,
+                    window: invocation.window,
+                    agent: invocation.agent,
+                };
+                self.control
+                    .in_context(context)
+                    .command(serde_json::to_string(&request).map_err(foreign)?)
+                    .await
+            }
+            Err(error) => serde_json::to_string(&Err::<InputReply, _>(error)).map_err(foreign),
+        }
     }
 }
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
@@ -38,84 +65,30 @@ pub(super) async fn install(application: &Application, root: &GuestContext) -> R
             root,
             contract(),
             vec![registry::CONTROL.into(), DESKTOP_CONTROL.into()],
-            move |owner, executor| {
-                Box::pin(async move {
-                    let registry = owner.require_object(registry::CONTROL).await?;
-                    let control = owner.require_object(DESKTOP_CONTROL).await?;
-                    let handler = Object::export(
-                        &executor,
-                        owner.clone(),
-                        registry::handler_contract(),
-                        move |context, _, mut args| {
-                            let control = control.clone();
-                            Box::pin(async move {
-                                let Wire::String(input) = args.remove(0) else {
-                                    unreachable!()
-                                };
-                                let invocation: registry::Invocation =
-                                    serde_json::from_str(&input).map_err(foreign)?;
-                                let command = load_file_command(&invocation.text).await;
-                                let output = match command {
-                                    Ok(Some(command)) => {
-                                        serde_json::to_string(&Ok::<_, Error>(InputReply {
-                                            command: Some(command),
-                                            auto_assign: None,
-                                            quitting: false,
-                                        }))
-                                        .map_err(foreign)?
-                                    }
-                                    Ok(None) => {
-                                        let request = CommandInput {
-                                            buffer: invocation.buffer,
-                                            text: invocation.text,
-                                            window: invocation.window,
-                                            agent: invocation.agent,
-                                        };
-                                        let Wire::String(output) = control
-                                            .invoke(
-                                                &context,
-                                                "command",
-                                                vec![Wire::String(
-                                                    serde_json::to_string(&request)
-                                                        .map_err(foreign)?,
-                                                )],
-                                            )
-                                            .await?
-                                        else {
-                                            return Err(foreign("Desktop命令返回错误类型"));
-                                        };
-                                        output
-                                    }
-                                    Err(error) => {
-                                        serde_json::to_string(&Err::<InputReply, _>(error))
-                                            .map_err(foreign)?
-                                    }
-                                };
-                                Ok(Effect::read(Wire::String(output)))
-                            })
-                        },
-                    )?;
-                    for spec in crate::commands::builtins() {
-                        registry
-                            .invoke(
-                                &owner,
-                                "register",
-                                vec![
-                                    Wire::String(serde_json::to_string(&spec).map_err(foreign)?),
-                                    Wire::Object(handler.clone()),
-                                ],
-                            )
-                            .await?;
-                    }
-                    Object::export(&executor, owner, contract(), move |_, _, _| {
-                        Box::pin(async { Ok(Effect::read(Wire::Null)) })
-                    })
-                })
-            },
+            move |owner, executor| Box::pin(activate(owner, executor)),
         )
         .await
         .map_err(bridge)?;
     Ok(())
+}
+async fn activate(
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Object> {
+    let directory = owner.require_object(registry::CONTROL).await?;
+    let directory = registry::CommandControlClient::new(directory, owner.clone())?;
+    let control = owner.require_object(DESKTOP_CONTROL).await?;
+    let control = super::control::ControlClient::new(control, owner.clone())?;
+    let handler = Rc::new(CommandHandler { control }).export(&executor, owner.clone())?;
+    for spec in crate::commands::builtins() {
+        directory
+            .register(
+                serde_json::to_string(&spec).map_err(foreign)?,
+                ObjectRef::new(handler.clone())?,
+            )
+            .await?;
+    }
+    Rc::new(BuiltinCommands).export(&executor, owner)
 }
 async fn load_file_command(text: &str) -> Result<Option<Command>> {
     let mut words = text.split_whitespace();
@@ -153,4 +126,51 @@ async fn read(path: &std::path::Path) -> Result<String> {
         return Err(Error::Configuration("命令配置/提示词文件超过2MiB".into()));
     }
     Ok(text)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_builtin_and_handler_keep_previous_contracts() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "builtin_commands".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "ready".into(),
+                Method {
+                    arguments: vec![],
+                    output: Shape::Null,
+                },
+            )]),
+        };
+        let handler = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "command_handler".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "invoke".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+        assert_eq!(
+            CommandHandler::contract().fingerprint().unwrap(),
+            handler.fingerprint().unwrap()
+        );
+    }
 }

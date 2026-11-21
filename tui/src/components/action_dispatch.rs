@@ -6,7 +6,7 @@ use super::{
     control::{execute_text, reply},
     desktop::InputReply,
 };
-use composition_compat::{GuestContext, Value};
+use composition_compat::GuestContext;
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
 pub(super) fn schedule(
@@ -257,15 +257,17 @@ async fn invoke_with_target(
                 .map_err(|error| Error::Protocol(error.to_string()))?;
             return Err(Error::InvalidTransition("动作目标在执行前已改变".into()));
         }
-        let result = scope
-            .call(&entry.handler, "invoke", vec![Value::String(input)])
-            .await;
+        let result = async {
+            let handler = super::action_registry::RegisteredActionClient::new(
+                entry.handler,
+                scope.context(),
+            )?;
+            handler.invoke(input).await
+        }
+        .await;
         let cleanup = scope.close().await;
-        let value = result.map_err(|error| Error::Protocol(error.to_string()))?;
+        let message = result.map_err(|error| Error::Protocol(error.to_string()))?;
         cleanup.map_err(|error| Error::Protocol(error.to_string()))?;
-        let Value::String(message) = value else {
-            return Err(Error::InvalidOutput("动作结果必须是提示文本".into()));
-        };
         if message.len() > 16_384 {
             return Err(Error::InvalidOutput("动作提示超过16KiB".into()));
         }

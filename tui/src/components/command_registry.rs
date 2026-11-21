@@ -1,69 +1,152 @@
 //! 命令描述与处理器统一注册；公共回调只能返回提示，业务命令需要显式受限能力
 use crate::{bindings::parse_key, commands::SlashCommand};
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
+    ComponentValue, Contract, Effect, ExportObject, GuestContext, Object, ObjectRef, TypedEffect,
+    Value as Wire, component_interface,
 };
 use crossterm::event::{KeyCode, KeyModifiers};
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 pub const INTERFACE: &str = "ui.commands/v1";
 pub(super) const CONTROL: &str = "ui.command_control/v1";
-fn id(name: &str) -> InterfaceId {
-    InterfaceId {
-        namespace: "ui".into(),
-        name: name.into(),
-        major: 1,
-    }
-}
+pub use super::builtin_commands::{CommandHandler, CommandHandlerClient};
 pub fn handler_contract() -> Contract {
-    Contract {
-        interface: id("command_handler"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "invoke".into(),
-            Method {
-                arguments: vec![Shape::String],
-                output: Shape::String,
-            },
-        )]),
-    }
+    CommandHandler::contract()
 }
 pub fn contract() -> Contract {
-    Contract {
-        interface: id("commands"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "register".into(),
-                Method {
-                    arguments: vec![Shape::String, Shape::Object(id("command_handler"))],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "snapshot".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            ),
-        ]),
-    }
+    CommandDirectory::contract()
 }
 fn control_contract() -> Contract {
-    Contract {
-        interface: id("command_control"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            ("register".into(), contract().methods["register"].clone()),
-            (
-                "execute".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::String,
-                },
-            ),
-        ]),
+    CommandControl::contract()
+}
+pub struct CommandDirectory {
+    registry: Rc<Registry>,
+}
+#[component_interface(namespace = "ui", name = "commands", version = 1)]
+impl CommandDirectory {
+    pub async fn snapshot(&self) -> composition_compat::Result<String> {
+        self.registry.snapshot().await
+    }
+    pub async fn register(
+        &self,
+        caller: GuestContext,
+        input: String,
+        callback: ObjectRef<CommandHandler>,
+    ) -> composition_compat::Result<TypedEffect<()>> {
+        let spec = serde_json::from_str(&input).map_err(foreign)?;
+        typed_registration(
+            self.registry
+                .clone()
+                .register(caller, spec, callback.object, false)
+                .await?,
+        )
+    }
+}
+pub(super) struct CommandControl {
+    registry: Rc<Registry>,
+}
+#[component_interface(namespace = "ui", name = "command_control", version = 1)]
+impl CommandControl {
+    pub async fn register(
+        &self,
+        caller: GuestContext,
+        input: String,
+        callback: ObjectRef<CommandHandler>,
+    ) -> composition_compat::Result<TypedEffect<()>> {
+        let spec = serde_json::from_str(&input).map_err(foreign)?;
+        typed_registration(
+            self.registry
+                .clone()
+                .register(caller, spec, callback.object, true)
+                .await?,
+        )
+    }
+    pub async fn execute(
+        &self,
+        caller: GuestContext,
+        input: String,
+    ) -> composition_compat::Result<String> {
+        let request = serde_json::from_str(&input).map_err(foreign)?;
+        serde_json::to_string(&self.registry.execute(caller, request).await).map_err(foreign)
+    }
+}
+fn typed_registration(effect: Effect) -> composition_compat::Result<TypedEffect<()>> {
+    // 通知失败也不能用?丢掉注册回执；value与undo必须原样一起交回内核
+    Ok(TypedEffect {
+        value: effect.value.and_then(<() as ComponentValue>::from_value),
+        undo: effect.undo,
+    })
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    #[test]
+    fn generated_public_and_control_directories_keep_previous_contracts() {
+        let handler = InterfaceId {
+            namespace: "ui".into(),
+            name: "command_handler".into(),
+            major: 1,
+        };
+        let register = Method {
+            arguments: vec![Shape::String, Shape::Object(handler)],
+            output: Shape::Null,
+        };
+        let public = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "commands".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                ("register".into(), register.clone()),
+                (
+                    "snapshot".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::String,
+                    },
+                ),
+            ]),
+        };
+        let control = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "command_control".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                ("register".into(), register),
+                (
+                    "execute".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::String,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            public.fingerprint().unwrap()
+        );
+        assert_eq!(
+            control_contract().fingerprint().unwrap(),
+            control.fingerprint().unwrap()
+        );
+    }
+    #[test]
+    fn failed_notification_keeps_the_registration_cleanup_receipt() {
+        let effect = Effect::failed(
+            composition_compat::Error::Closed,
+            Some(Box::new(|_| Box::pin(async { Ok(()) }))),
+        );
+        let typed = typed_registration(effect).unwrap();
+        assert_eq!(typed.value, Err(composition_compat::Error::Closed));
+        assert!(typed.undo.is_some());
     }
 }
 #[derive(Clone)]
@@ -89,7 +172,7 @@ pub enum Execution {
     Builtin(super::desktop::InputReply),
 }
 struct Registry {
-    desktop: RefCell<Option<Object>>,
+    desktop: RefCell<Option<super::control::ControlClient>>,
     entries: RefCell<BTreeMap<String, Entry>>,
     next: std::cell::Cell<u64>,
     runtime: composition_core::Runtime,
@@ -166,29 +249,15 @@ pub(super) async fn install(
             move |owner, executor| {
                 let registry = registry.clone();
                 Box::pin(async move {
+                    let desktop = owner.require_object(super::control::INTERFACE).await?;
                     *registry.desktop.borrow_mut() =
-                        Some(owner.require_object(super::control::INTERFACE).await?);
-                    let mut objects = vec![];
-                    for trusted in [false, true] {
-                        let registry = registry.clone();
-                        let descriptor = if trusted {
-                            control_contract()
-                        } else {
-                            contract()
-                        };
-                        objects.push(Object::export(
-                            &executor,
-                            owner.clone(),
-                            descriptor,
-                            move |caller, method, args| {
-                                let registry = registry.clone();
-                                Box::pin(async move {
-                                    registry.dispatch(caller, &method, args, trusted).await
-                                })
-                            },
-                        )?);
-                    }
-                    Ok(objects)
+                        Some(super::control::ControlClient::new(desktop, owner.clone())?);
+                    let public = Rc::new(CommandDirectory {
+                        registry: registry.clone(),
+                    })
+                    .export(&executor, owner.clone())?;
+                    let private = Rc::new(CommandControl { registry }).export(&executor, owner)?;
+                    Ok(vec![public, private])
                 })
             },
         )
@@ -197,52 +266,36 @@ pub(super) async fn install(
     Ok(())
 }
 impl Registry {
-    async fn dispatch(
+    async fn snapshot(&self) -> composition_compat::Result<String> {
+        let status = self.runtime.status().await?;
+        let specs = self
+            .entries
+            .borrow()
+            .values()
+            .filter(|entry| {
+                status
+                    .get(entry.owner.identity().fiber)
+                    .is_some_and(|fiber| {
+                        fiber.epoch == entry.owner.identity().epoch
+                            && !fiber.retired
+                            && fiber.state == composition_core::FiberState::Active
+                    })
+            })
+            .map(|entry| entry.spec.clone())
+            .collect::<Vec<_>>();
+        serde_json::to_string(&specs).map_err(foreign)
+    }
+    async fn register(
         self: Rc<Self>,
         caller: GuestContext,
-        method: &str,
-        mut args: Vec<Wire>,
+        mut spec: SlashCommand,
+        callback: Object,
         trusted: bool,
     ) -> composition_compat::Result<Effect> {
-        if method == "snapshot" {
-            let status = self.runtime.status().await?;
-            let specs = self
-                .entries
-                .borrow()
-                .values()
-                .filter(|entry| {
-                    status
-                        .get(entry.owner.identity().fiber)
-                        .is_some_and(|fiber| {
-                            fiber.epoch == entry.owner.identity().epoch
-                                && !fiber.retired
-                                && fiber.state == composition_core::FiberState::Active
-                        })
-                })
-                .map(|entry| entry.spec.clone())
-                .collect::<Vec<_>>();
-            return Ok(Effect::read(Wire::String(
-                serde_json::to_string(&specs).map_err(foreign)?,
-            )));
-        }
-        let Wire::String(input) = args.remove(0) else {
-            unreachable!()
-        };
-        if method == "execute" {
-            let request: Invocation = serde_json::from_str(&input).map_err(foreign)?;
-            let output = self.execute(caller, request).await;
-            return Ok(Effect::read(Wire::String(
-                serde_json::to_string(&output).map_err(foreign)?,
-            )));
-        }
-        let mut spec: SlashCommand = serde_json::from_str(&input).map_err(foreign)?;
         if self.entries.borrow().len() >= 256 {
             return Err(foreign("命令目录最多256项"));
         }
         validate(&spec).map_err(foreign)?;
-        let Wire::Object(callback) = args.remove(0) else {
-            unreachable!()
-        };
         if callback.fingerprint() != handler_contract().fingerprint()? {
             return Err(composition_compat::Error::ContractMismatch(
                 "ui.command_handler/v1".into(),
@@ -297,7 +350,8 @@ impl Registry {
         // 先发布再失效缓存；即使通知失败也必须返回注册回执供调用方清理
         let notification = if let Some(desktop) = desktop {
             desktop
-                .invoke(&caller, "commands_dirty", vec![])
+                .in_context(caller.clone())
+                .commands_dirty()
                 .await
                 .map(|_| Wire::Null)
         } else {
@@ -317,13 +371,9 @@ impl Registry {
                         let desktop = self.desktop.borrow().clone();
                         if let Some(desktop) = desktop {
                             desktop
-                                .invoke(
-                                    &context,
-                                    "commands_changed",
-                                    vec![Wire::String(
-                                        serde_json::to_string(&(name, generation))
-                                            .map_err(foreign)?,
-                                    )],
+                                .in_context(context)
+                                .commands_changed(
+                                    serde_json::to_string(&(name, generation)).map_err(foreign)?,
                                 )
                                 .await?;
                         }
@@ -351,18 +401,11 @@ impl Registry {
             .pin_live()
             .await
             .map_err(|error| bridge(error.into()))?;
-        let Wire::String(output) = entry
-            .callback
-            .invoke(
-                &caller,
-                "invoke",
-                vec![Wire::String(serde_json::to_string(&request)?)],
-            )
+        let callback = CommandHandlerClient::new(entry.callback, caller).map_err(bridge)?;
+        let output = callback
+            .invoke(serde_json::to_string(&request)?)
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::InvalidOutput("命令处理器返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         if entry.trusted {
             let reply = serde_json::from_str::<Result<super::desktop::InputReply>>(&output)??;
             Ok(Execution::Builtin(reply))
@@ -384,13 +427,8 @@ pub(super) async fn snapshot(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let Wire::String(output) = scope
-            .call(&object, "snapshot", vec![])
-            .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("命令目录返回错误类型".into()));
-        };
+        let client = CommandDirectoryClient::new(object, scope.context()).map_err(bridge)?;
+        let output = client.snapshot().await.map_err(bridge)?;
         serde_json::from_str(&output).map_err(Error::from)
     }
     .await;
@@ -408,17 +446,11 @@ pub(super) async fn execute(
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(CONTROL).await.map_err(bridge)?;
-        let Wire::String(output) = scope
-            .call(
-                &object,
-                "execute",
-                vec![Wire::String(serde_json::to_string(&request)?)],
-            )
+        let client = CommandControlClient::new(object, scope.context()).map_err(bridge)?;
+        let output = client
+            .execute(serde_json::to_string(&request)?)
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("命令处理器返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         serde_json::from_str::<Result<Execution>>(&output).map_err(Error::from)?
     }
     .await;

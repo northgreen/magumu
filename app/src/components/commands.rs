@@ -1,6 +1,6 @@
 //! 宿主组件管理命令的装配、注册与调用。公开目录可列举命令，不授予管理能力
 use super::*;
-use composition_compat::{ExportObject, LocalExecutor, component_interface};
+use composition_compat::{ExportObject, LocalExecutor, ObjectRef, component_interface};
 use next_tui::components::command_registry;
 
 struct CommandDefinition {
@@ -120,6 +120,7 @@ async fn register_commands(
     registry: &Object,
     handler: &Object,
 ) -> composition_compat::Result<()> {
+    let registry = command_registry::CommandDirectoryClient::new(registry.clone(), owner.clone())?;
     for command in COMMANDS {
         let spec = next_tui::SlashCommand {
             name: command.name.into(),
@@ -131,11 +132,7 @@ async fn register_commands(
         let input = serde_json::to_string(&spec).map_err(foreign)?;
         // 注册效果归本次激活所有，退役时由命令目录撤销原代次注册
         registry
-            .invoke(
-                owner,
-                "register",
-                vec![Wire::String(input), Wire::Object(handler.clone())],
-            )
+            .register(input, ObjectRef::new(handler.clone())?)
             .await?;
     }
     Ok(())
