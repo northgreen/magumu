@@ -1,0 +1,176 @@
+use super::*;
+use composition_compat::{Shape, Value};
+
+#[test]
+fn structured_errors_preserve_every_inspectable_field() {
+    let errors = [
+        Error::Conflict {
+            expected: 7,
+            actual: 9,
+        },
+        Error::ModelTimeout {
+            phase: ModelTimeoutPhase::ResponseBody,
+            timeout_ms: 42,
+        },
+        Error::ModelHttp {
+            status: 429,
+            message: "bounded".into(),
+            retry_after_ms: Some(83),
+        },
+        Error::CommandFailed {
+            code: Some(3),
+            stdout: "out".into(),
+            stderr: "err".into(),
+            truncated: true,
+        },
+        Error::PartialEffects("already written".into()),
+    ];
+    for error in errors {
+        let value = error.clone().into_value().unwrap();
+        assert!(matches!(value, Value::Variant { .. }));
+        assert_eq!(Error::from_value(value).unwrap(), error);
+    }
+}
+
+#[test]
+fn snapshot_keeps_typed_id_keys_and_rejects_duplicates() {
+    let mut snapshot = Snapshot::default();
+    snapshot
+        .approval
+        .agents
+        .insert(u64::MAX, ApprovalSettings::default());
+    let value = snapshot.into_value().unwrap();
+    let restored = Snapshot::from_value(value).unwrap();
+    assert!(restored.approval.agents.contains_key(&u64::MAX));
+    type Map = BTreeMap<Id, ApprovalSettings>;
+    let entries = vec![
+        (1, ApprovalSettings::default()),
+        (1, ApprovalSettings::default()),
+    ];
+    let wire = entries;
+    assert!(<Map as ProtocolField>::from_wire(wire).is_err());
+}
+
+#[test]
+fn open_fields_are_data_not_json_strings_or_capabilities() {
+    let call = ToolCall {
+        id: "call".into(),
+        name: "test".into(),
+        arguments: serde_json::json!({"max": u64::MAX, "empty": [], "null": null}),
+    };
+    let value = call.clone().into_value().unwrap();
+    let Value::Record { fields, .. } = &value else {
+        panic!("record required")
+    };
+    assert!(matches!(fields["arguments"], Value::Map(_)));
+    assert_eq!(ToolCall::from_value(value).unwrap(), call);
+    let mut forged = call.into_value().unwrap();
+    let Value::Record { fields, .. } = &mut forged else {
+        unreachable!()
+    };
+    fields.insert(
+        "arguments".into(),
+        Value::Record {
+            type_name: "forged.capability/v1".into(),
+            fields: BTreeMap::new(),
+        },
+    );
+    assert!(ToolCall::from_value(forged).is_err());
+    let mut types = BTreeMap::new();
+    assert!(!matches!(Snapshot::shape(&mut types), Shape::String));
+    assert!(types.contains_key("agent.snapshot/v1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_path_roundtrip_is_lossless_and_windows_is_rejected() {
+    use std::os::unix::ffi::OsStringExt;
+    let path = PathBuf::from(std::ffi::OsString::from_vec(vec![b'/', 0xff]));
+    let wire = PathValue::from(path.clone()).into_value().unwrap();
+    assert_eq!(
+        PathBuf::try_from(PathValue::from_value(wire).unwrap()).unwrap(),
+        path
+    );
+    assert!(
+        PathBuf::try_from(PathValue::Windows {
+            units: vec![0xd800]
+        })
+        .is_err()
+    );
+}
+
+/// 此项在 Linux 上只证明 wire UTF-16 载荷无损，不代表 Windows OsString。
+#[test]
+fn windows_wire_preserves_every_utf16_unit_including_surrogates() {
+    for unit in 0..=u16::MAX {
+        let path = PathValue::Windows { units: vec![unit] };
+        let value = path.clone().into_value().unwrap();
+        assert_eq!(PathValue::from_value(value).unwrap(), path);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_os_string_preserves_all_bytes_and_rejects_foreign_payloads() {
+    use std::os::unix::ffi::OsStringExt;
+    let cases = [
+        vec![],
+        (0..=u8::MAX).collect(),
+        b"/tmp/../a\\b\0".to_vec(),
+        vec![0xc0, 0x80, 0xed, 0xa0, 0x80, 0xff],
+    ];
+    for bytes in cases {
+        let original = PathBuf::from(std::ffi::OsString::from_vec(bytes.clone()));
+        let wire = PathValue::from(original).into_value().unwrap();
+        let restored = PathBuf::try_from(PathValue::from_value(wire).unwrap()).unwrap();
+        assert_eq!(restored.into_os_string().into_vec(), bytes);
+    }
+    for units in [
+        vec![],
+        vec![0],
+        vec![0xd800],
+        vec![0xdc00],
+        vec![0xd800, 0xdc00],
+    ] {
+        assert!(matches!(
+            PathBuf::try_from(PathValue::Windows { units }),
+            Err(composition_compat::Error::ValueType(_))
+        ));
+    }
+}
+
+/// 只在真正 Windows 上执行：OsString::from_wide/encode_wide 的无损属性。
+#[cfg(windows)]
+#[test]
+fn windows_os_string_roundtrip_preserves_utf16_properties() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    fn roundtrip(units: Vec<u16>) {
+        let path = PathBuf::from(std::ffi::OsString::from_wide(&units));
+        let wire = PathValue::from(path).into_value().unwrap();
+        let restored = PathBuf::try_from(PathValue::from_value(wire).unwrap()).unwrap();
+        assert_eq!(
+            restored.as_os_str().encode_wide().collect::<Vec<_>>(),
+            units
+        );
+    }
+    // 穷举全部单码元，覆盖独立高/低代理项，且不依赖随机样本命中。
+    for unit in 0..=u16::MAX {
+        roundtrip(vec![unit]);
+    }
+    roundtrip((0..=u16::MAX).collect());
+    for units in [
+        vec![],
+        vec![0, 0xd800, 0, 0xdc00],
+        vec![0xd800, 0xdc00, 0xdbff, 0xdfff],
+        vec![0xdc00, 0xd800, 0xd800],
+        "C:\\目录\\..\\file".encode_utf16().collect(),
+    ] {
+        roundtrip(units);
+    }
+    assert!(matches!(
+        PathBuf::try_from(PathValue::Unix {
+            bytes: composition_compat::Bytes(vec![b'/', 0xff]),
+        }),
+        Err(composition_compat::Error::ValueType(_))
+    ));
+}

@@ -5,6 +5,7 @@ use crate::{
     framework::{BufferId, WindowId},
     scene::{Action, NodeId, Tree},
 };
+use composition_compat::ComponentValue;
 use composition_core::BindingId;
 use next_agent::{Error, Result};
 use std::{collections::BTreeMap, sync::Arc};
@@ -34,7 +35,8 @@ pub(super) fn validate(tree: &Tree, actions: &Actions) -> Result<()> {
         if descriptor.version != action.version {
             return Err(Error::InvalidArguments("节点动作版本不匹配".into()));
         }
-        let value = composition_compat::json_decode(&action.arguments.to_string())
+        let value = super::data_tree::DataTree(action.arguments.clone())
+            .into_value()
             .map_err(|error| Error::InvalidArguments(error.to_string()))?;
         descriptor
             .argument_contract()
@@ -59,6 +61,8 @@ pub(super) fn unchanged(ui: &Ui, tree: &Tree, owner: BindingId, actions: &Action
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.node_event", version = 2)]
 pub struct NodeEvent {
     pub node: NodeId,
     pub revision: u64,

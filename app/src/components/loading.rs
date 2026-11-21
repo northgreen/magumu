@@ -90,7 +90,8 @@ pub(super) async fn prepare(
                 composition_compat::language::Prepare {
                     name: definition.name.clone(),
                     source,
-                    options: config.backend_options.clone(),
+                    options: composition_compat::Data::from_json(config.backend_options.clone())
+                        .map_err(bridge)?,
                     limits,
                 },
             )

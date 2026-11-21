@@ -8,7 +8,7 @@ use next_agent::{Application, Client, Command, Error, Event, Result, Snapshot};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
-const INTERFACE: &str = "ui.agent_bridge/v1";
+const INTERFACE: &str = "ui.agent_bridge/v2";
 #[cfg(test)]
 use composition_compat::{Contract, ExportObject};
 #[cfg(test)]
@@ -31,16 +31,19 @@ struct BridgeService {
     #[input]
     events: broadcast::Sender<Event>,
 }
-#[component_interface(namespace = "ui", name = "agent_bridge", version = 1)]
+#[component_interface(namespace = "ui", name = "agent_bridge", version = 2)]
 impl BridgeService {
     pub async fn command(
         &self,
         context: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<String> {
+        input: Command,
+    ) -> composition_compat::Result<Result<next_agent::Id>> {
         self.backend.in_context(context).command(input).await
     }
-    pub async fn snapshot(&self, context: GuestContext) -> composition_compat::Result<String> {
+    pub async fn snapshot(
+        &self,
+        context: GuestContext,
+    ) -> composition_compat::Result<Result<Snapshot>> {
         self.backend.in_context(context).snapshot().await
     }
 }
@@ -102,8 +105,8 @@ async fn pump_events(
             break;
         }
         match result {
-            Ok(input) => match serde_json::from_str::<Result<Event>>(&input) {
-                Ok(Ok(event)) => {
+            Ok(input) => match input {
+                Ok(event) => {
                     let _ = events.send(event);
                 }
                 _ => {
@@ -195,19 +198,10 @@ impl AgentBridge {
         self.events.subscribe()
     }
     pub async fn snapshot(&self) -> Result<Snapshot> {
-        let output = self.client.snapshot().await.map_err(bridge)?;
-        tokio::task::spawn_blocking(move || serde_json::from_str::<Result<Snapshot>>(&output))
-            .await
-            .map_err(|error| Error::Protocol(format!("快照解码任务失败：{error}")))?
-            .map_err(Error::from)?
+        self.client.snapshot().await.map_err(bridge)?
     }
     pub async fn command(&self, command: Command) -> Result<next_agent::Id> {
-        let output = self
-            .client
-            .command(serde_json::to_string(&command)?)
-            .await
-            .map_err(bridge)?;
-        serde_json::from_str::<Result<next_agent::Id>>(&output).map_err(Error::from)?
+        self.client.command(command).await.map_err(bridge)?
     }
     pub async fn close(self) -> Result<()> {
         self.scope.close().await.map_err(bridge)?;
@@ -236,7 +230,7 @@ mod tests {
     use std::collections::BTreeMap;
     #[test]
     fn generated_bridge_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "agent_bridge".into(),
@@ -260,6 +254,14 @@ mod tests {
                 ),
             ]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        previous.methods.get_mut("command").unwrap().arguments =
+            vec![Command::shape(&mut previous.types)];
+        previous.methods.get_mut("command").unwrap().output =
+            Result::<next_agent::Id>::shape(&mut previous.types);
+        previous.methods.get_mut("snapshot").unwrap().output =
+            Result::<Snapshot>::shape(&mut previous.types);
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()

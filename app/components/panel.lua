@@ -1,18 +1,36 @@
--- 模块自行发布未知契约，宿主只需配置接口身份和明确授予的依赖
+-- 模块自行发布未知契约；固定业务载荷均为明确的Record/Variant
 return function(ctx)
-    local desktop=ctx:require('ui.desktop/v1')
-    assert(not pcall(function()desktop:snapshot()end),'扩展不能读取全局草稿快照')
-    local buffer=desktop:attach('example.panel','Lua扩展面板')
-    buffer:update(buffer:revision(),'来自动态Lua组件的面板')
+    local desktop = ctx:require('ui.desktop/v2')
+    assert(not pcall(function() desktop:snapshot() end), '扩展不能读取全局草稿快照')
+    local buffer = desktop:attach('example.panel', 'Lua扩展面板')
+    buffer:update(buffer:revision(), '来自动态Lua组件的面板')
     buffer:open(false)
-    local commands=ctx:require('ui.commands/v1')
-    local handler=ctx:object(ctx:describe('ui.command_handler/v1'),{
-        invoke=function(args)
-            local request=ctx:json_decode(args[1])
-            buffer:update(buffer:revision(),'命令已执行：'..request.text)
-            return '动态面板已更新'
+    local commands = ctx:require('ui.commands/v2')
+    local handler = ctx:object(ctx:describe('ui.command_handler/v2'), {
+        invoke = function(args)
+            buffer:update(buffer:revision(), '命令已执行：' .. args[1].text)
+            local notice = ctx:variant('ui.command.execution/v2', 'Notice', {
+                _0 = '动态面板已更新'
+            })
+            return ctx:variant('Result', 'ok', notice)
         end,
     })
-    commands:register(ctx:json_encode({name='/panel-hello',usage='',description='更新Lua面板'}),handler)
-    return ctx:object('{"interface":{"namespace":"example","name":"panel","major":1},"types":{},"methods":{"ready":{"arguments":[],"output":{"kind":"Null"}}}}',{ready=function() return nil end})
+    commands:register(ctx:record('ui.command.description/v2', {
+        name = '/panel-hello', usage = '', description = '更新Lua面板',
+        shortcut = ctx:variant('Option', 'none', nil), generation = ctx:integer('0', false),
+    }), handler)
+    -- 空参数必须保留List标记，不能被解释为Map
+    return ctx:object({
+        interface = {
+            namespace = 'example', name = 'panel',
+            major = ctx:integer('1', false),
+        },
+        types = {},
+        methods = {ready = {
+            arguments = setmetatable({}, {__composition_list = true}),
+            output = ctx:variant('composition.shape/v2', 'Null', {}),
+        }},
+    }, {
+        ready = function() return nil end,
+    })
 end

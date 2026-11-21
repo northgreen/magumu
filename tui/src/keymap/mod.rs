@@ -3,6 +3,8 @@ mod config;
 mod defaults;
 mod matcher;
 pub(crate) mod registry;
+mod sizing;
+mod wire;
 pub use config::{Binding, BufferRule, Config, Hydra, InputBehavior, Mode, Target, When};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use defaults::defaults;

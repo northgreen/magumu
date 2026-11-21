@@ -5,6 +5,7 @@
 ## 架构
 
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
+- `protocol/`：业务表示到固定 ComponentValue DTO 的显式字段映射，稳定 agent.* 名义身份（新DTO为v1，授权结果为v2）；组件方法与观察者契约为 v2。开放 JSON 字段仅显式转 Data；类型化 map 使用有类型键的 entry 列表，拒绝重复键；路径使用带平台标记的 PathValue，无损或明确拒绝。契约见 PROTOCOL.md
 - `config.rs`/`config/providers.rs`：严格版本2 JSON，providers分离连接策略与模型身份/预算；无旧格式转换。提示词路径相对配置文件解析，显式工具白名单和权限标志。context_limit/output_reserve仅是直接注入本地模型的程序内测试默认值，不接受对应磁盘字段；Provider模型预算始终来自Model定义
 - `coordinator.rs`：有界客户端命令通道、单写者业务状态和权限辅助方法
 - `components/`：模型与上下文的core服务提供者/客户端、观察流和取消契约；宿主统一使用composition_host::Application，约束见该目录AGENTS.md

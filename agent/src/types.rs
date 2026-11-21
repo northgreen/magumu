@@ -156,7 +156,7 @@ pub struct RequestRecord {
     #[serde(default)]
     pub runtime_context: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
     pub name: String,
     pub description: String,

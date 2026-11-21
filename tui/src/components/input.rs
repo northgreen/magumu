@@ -12,20 +12,16 @@ struct InputService {
     #[input]
     bindings: Bindings,
 }
-#[component_interface(namespace = "ui", name = "input", version = 1)]
+#[component_interface(namespace = "ui", name = "input", version = 2)]
 impl InputService {
     pub async fn dispatch(
         &self,
         caller: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<String> {
-        let action: InputAction = serde_json::from_str(&input)
-            .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))?;
+        action: InputAction,
+    ) -> composition_compat::Result<Result<super::desktop::InputReply>> {
         // 物理键只由统一Keymap解释，旧配置已在安装时转换成Action绑定
         let _ = &self.bindings;
-        let input = serde_json::to_string(&action)
-            .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))?;
-        self.control.in_context(caller).dispatch(input).await
+        self.control.in_context(caller).dispatch(action).await
     }
 }
 #[cfg(test)]
@@ -50,7 +46,7 @@ mod tests {
     use std::collections::BTreeMap;
     #[test]
     fn generated_input_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "input".into(),
@@ -65,6 +61,14 @@ mod tests {
                 },
             )]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        let mut types = BTreeMap::new();
+        previous.methods.get_mut("dispatch").unwrap().arguments =
+            vec![InputAction::shape(&mut types)];
+        previous.methods.get_mut("dispatch").unwrap().output =
+            Result::<super::super::desktop::InputReply>::shape(&mut types);
+        previous.types = types;
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()

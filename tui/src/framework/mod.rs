@@ -10,16 +10,49 @@ pub use layout::*;
 use ratatui::layout::Rect;
 
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
 )]
+#[component_value(name = "ui.buffer.id", version = 2)]
 pub struct BufferId(pub u64);
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
 )]
+#[component_value(name = "ui.window.id", version = 2)]
 pub struct WindowId(pub u64);
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
 )]
+#[component_value(name = "ui.tab.id", version = 2)]
 pub struct TabId(pub u64);
 
 /// 稳定身份的共享内容；revision用于拒绝迟到更新及失效排版缓存
@@ -32,6 +65,8 @@ pub struct Buffer<B> {
 /// 单个窗口的视图状态，同一Buffer的其他窗口不受其滚动和选择影响
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.window.viewport", version = 2)]
 pub struct Viewport {
     pub scroll: u16,
     pub horizontal: u16,
@@ -79,12 +114,32 @@ pub struct Tab {
     pub focus: Option<WindowId>,
     pub(crate) floats: Vec<WindowId>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.window.anchor", version = 2)]
 pub enum Anchor {
     Tab,
     Window(WindowId),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.window.align", version = 2)]
 pub enum Align {
     Center,
     TopLeft,
@@ -93,7 +148,17 @@ pub enum Align {
     AboveLeft,
     BelowLeft,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.window.dimension", version = 2)]
 pub enum Dimension {
     Cells(u16),
     Percent(u16),
@@ -108,6 +173,8 @@ impl Dimension {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.window.placement", version = 2)]
 pub struct FloatPlacement {
     pub anchor: Anchor,
     pub align: Align,

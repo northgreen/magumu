@@ -9,7 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
-pub const INTERFACE: &str = "ui.actions/v1";
+pub const INTERFACE: &str = "ui.actions/v2";
 pub use super::scene_actions::NodeEvent;
 pub(crate) fn reference(id: &str) -> (&str, u32) {
     id.rsplit_once('@')
@@ -82,14 +82,13 @@ pub struct RegisteredAction {
     busy: Rc<RefCell<BTreeSet<String>>>,
     delegate: RegisteredActionClient,
 }
-#[component_interface(namespace = "ui", name = "action_handler", version = 1)]
+#[component_interface(namespace = "ui", name = "action_handler", version = 2)]
 impl RegisteredAction {
     pub async fn invoke(
         &self,
         context: GuestContext,
-        input: String,
+        request: Invocation,
     ) -> composition_compat::Result<String> {
-        let request: Invocation = serde_json::from_str(&input).map_err(foreign)?;
         let key = format!(
             "{}:{:?}",
             request.action,
@@ -102,7 +101,7 @@ impl RegisteredAction {
             entries: self.busy.clone(),
             key,
         };
-        self.delegate.in_context(context).invoke(input).await
+        self.delegate.in_context(context).invoke(request).await
     }
 }
 #[derive(composition_host::Component)]
@@ -113,9 +112,9 @@ struct ActionRegistry {
     #[input]
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "ui", name = "actions", version = 1)]
+#[component_interface(namespace = "ui", name = "actions", version = 2)]
 impl ActionRegistry {
-    pub fn snapshot(&self) -> composition_compat::Result<String> {
+    pub fn snapshot(&self) -> composition_compat::Result<Vec<Descriptor>> {
         let mut descriptors = self
             .directory
             .entries
@@ -137,15 +136,14 @@ impl ActionRegistry {
                     types: BTreeMap::new(),
                 }),
         );
-        serde_json::to_string(&descriptors).map_err(foreign)
+        Ok(descriptors)
     }
     pub fn register(
         &self,
         caller: GuestContext,
-        input: String,
+        descriptor: Descriptor,
         handler: ObjectRef<RegisteredAction>,
     ) -> composition_compat::Result<TypedEffect<()>> {
-        let descriptor: Descriptor = serde_json::from_str(&input).map_err(foreign)?;
         validate_descriptor(&self.directory, &descriptor)?;
         descriptor.argument_contract().validate()?;
         let id = descriptor.id.clone();
@@ -284,9 +282,9 @@ mod tests {
         let id = InterfaceId {
             namespace: "ui".into(),
             name: "action_handler".into(),
-            major: 1,
+            major: 2,
         };
-        let handler = Contract {
+        let mut handler = Contract {
             interface: id.clone(),
             types: BTreeMap::new(),
             methods: BTreeMap::from([(
@@ -297,7 +295,7 @@ mod tests {
                 },
             )]),
         };
-        let registry = Contract {
+        let mut registry = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "actions".into(),
@@ -321,6 +319,14 @@ mod tests {
                 ),
             ]),
         };
+        use composition_compat::ComponentValue;
+        registry.interface.major = 2;
+        registry.methods.get_mut("register").unwrap().arguments[0] =
+            Descriptor::shape(&mut registry.types);
+        registry.methods.get_mut("snapshot").unwrap().output =
+            Vec::<Descriptor>::shape(&mut registry.types);
+        handler.methods.get_mut("invoke").unwrap().arguments =
+            vec![Invocation::shape(&mut handler.types)];
         assert_eq!(
             contract().fingerprint().unwrap(),
             registry.fingerprint().unwrap()

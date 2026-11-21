@@ -2,7 +2,7 @@
 use composition_compat::{Contract, ExportObject, GuestContext, component_interface};
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
-pub const INTERFACE: &str = "ui.keymaps/v1";
+pub const INTERFACE: &str = "ui.keymaps/v2";
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -10,7 +10,7 @@ mod contract_tests {
     use std::collections::BTreeMap;
     #[test]
     fn generated_keymap_service_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "keymaps".into(),
@@ -25,6 +25,10 @@ mod contract_tests {
                 },
             )]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        previous.methods.get_mut("snapshot").unwrap().output =
+            crate::keymap::Config::shape(&mut previous.types);
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -38,11 +42,10 @@ struct KeymapService {
     #[input]
     directory: Rc<RefCell<crate::keymap::registry::Directory>>,
 }
-#[component_interface(namespace = "ui", name = "keymaps", version = 1)]
+#[component_interface(namespace = "ui", name = "keymaps", version = 2)]
 impl KeymapService {
-    pub fn snapshot(&self) -> composition_compat::Result<String> {
-        serde_json::to_string(&self.directory.borrow().compiled.config)
-            .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))
+    pub fn snapshot(&self) -> composition_compat::Result<crate::keymap::Config> {
+        Ok(self.directory.borrow().compiled.config.clone())
     }
 }
 pub(super) use super::keymap_buffer::bind as bind_buffer;

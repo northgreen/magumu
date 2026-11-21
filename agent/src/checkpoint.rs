@@ -73,12 +73,12 @@ impl Engine {
             let _ = reply.send(error.map_or(result, Err));
         }));
     }
-    pub(crate) fn confirm_answer(&mut self, reply: oneshot::Sender<String>, answer: String) {
-        self.confirmations.push(Box::new(move |error| {
-            if error.is_none() {
-                let _ = reply.send(answer);
-            }
-        }));
+    pub(crate) fn confirm_answer(
+        &mut self,
+        reply: oneshot::Sender<Result<crate::components::policy::Answer>>,
+        answer: crate::components::policy::Answer,
+    ) {
+        self.confirm(reply, Ok(answer));
     }
     pub(crate) fn persist(&mut self) {
         if self.client.application().cancellation().is_cancelled()

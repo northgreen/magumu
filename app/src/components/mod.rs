@@ -3,6 +3,7 @@ mod adapters;
 mod commands;
 #[cfg(test)]
 mod failure_tests;
+mod inventory;
 mod languages;
 mod loading;
 mod service;
@@ -24,9 +25,6 @@ use std::{
 };
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("组件装配：{error}"))
-}
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::InvalidOperation(error.to_string())
 }
 struct Record {
     prepared: Prepared,
@@ -448,7 +446,7 @@ impl Manager {
             .borrow_mut()
             .retain(|(_, library)| library.live_instances() != 0);
     }
-    pub async fn list(&self) -> Result<String> {
+    pub async fn list(&self) -> Result<inventory::Inventory> {
         let status = self.application.status().await.map_err(bridge)?;
         self.retained
             .borrow_mut()
@@ -459,38 +457,35 @@ impl Manager {
             .iter()
             .map(|(name, record)| {
                 let fiber = status.get(record.id);
-                let state = fiber
-                    .map(|fiber| format!("{:?}", fiber.state))
-                    .unwrap_or_else(|| "Removed".into());
                 let native_instances = record
                     .prepared
                     .library
                     .as_ref()
                     .map_or(0, |library| library.live_instances());
-                serde_json::json!({
-                    "name": name,
-                    "interface": record.prepared.config.interface(),
-                    "id": format!("{:?}", record.id),
-                    "state": state,
-                    "epoch": fiber.map(|fiber| fiber.epoch),
-                    "native_instances": native_instances
-                })
+                inventory::Module {
+                    name: name.clone(),
+                    interface: record.prepared.config.interface(),
+                    id: format!("{:?}", record.id),
+                    state: fiber.map_or(inventory::ModuleState::Removed, |fiber| {
+                        inventory::ModuleState::from(fiber.state)
+                    }),
+                    epoch: fiber.map(|fiber| fiber.epoch),
+                    native_instances,
+                }
             })
             .collect::<Vec<_>>();
         let retained = self
             .retained
             .borrow()
             .iter()
-            .map(|(name, library)| {
-                serde_json::json!({
-                    "name": name,
-                    "native_instances": library.live_instances()
-                })
+            .map(|(name, library)| inventory::RetainedCode {
+                name: name.clone(),
+                native_instances: library.live_instances(),
             })
             .collect::<Vec<_>>();
-        serde_json::to_string_pretty(
-            &serde_json::json!({"modules":modules,"retained_code":retained}),
-        )
-        .map_err(Error::from)
+        Ok(inventory::Inventory {
+            modules,
+            retained_code: retained,
+        })
     }
 }

@@ -1,7 +1,7 @@
 //! 独立配色实现；内容组件只引用组名，不从这个模块导入颜色常量
 use composition_compat::{Contract, ExportObject, GuestContext, Result, component_interface};
 use composition_host::Application;
-pub const INTERFACE: &str = "ui.theme_provider/v1";
+pub const INTERFACE: &str = "ui.theme_provider/v2";
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -9,7 +9,7 @@ mod contract_tests {
     use std::collections::BTreeMap;
     #[test]
     fn generated_theme_provider_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "theme_provider".into(),
@@ -24,6 +24,10 @@ mod contract_tests {
                 },
             )]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        previous.methods.get_mut("snapshot").unwrap().output =
+            crate::scene::highlight::Theme::shape(&mut previous.types);
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -33,11 +37,11 @@ mod contract_tests {
 #[derive(composition_host::Component)]
 struct ThemeProvider {
     #[input]
-    source: String,
+    source: crate::scene::highlight::Theme,
 }
-#[component_interface(namespace = "ui", name = "theme_provider", version = 1)]
+#[component_interface(namespace = "ui", name = "theme_provider", version = 2)]
 impl ThemeProvider {
-    pub fn snapshot(&self) -> Result<String> {
+    pub fn snapshot(&self) -> Result<crate::scene::highlight::Theme> {
         Ok(self.source.clone())
     }
 }
@@ -49,8 +53,7 @@ pub(super) async fn install_default(
     application: &Application,
     parent: &GuestContext,
 ) -> Result<()> {
-    let source = serde_json::to_string(&default_theme())
-        .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+    let source = default_theme();
     application
         .install_in::<ThemeProvider>(parent, ThemeProviderInputs { source })
         .await?;
@@ -58,23 +61,26 @@ pub(super) async fn install_default(
 }
 
 pub(crate) fn default_theme() -> crate::scene::highlight::Theme {
-    let mut data = serde_json::json!({
-        "palette":{"text":"#dadfd8","background":"#11191c","accent":"#76d7b4","muted":"#849591","user":"#1c2c31","tool":"#1b2224","error":"#f08080","warning":"#e5b567"},
-        "groups":{
-            "ui.text":{"kind":"style","foreground":"text"},
-            "ui.surface":{"kind":"style","foreground":"text","background":"background"},
-            "ui.title":{"kind":"style","foreground":"accent","add":["bold"]},
-            "ui.muted":{"kind":"style","foreground":"muted"},
-            "user.surface":{"kind":"style","foreground":"text","background":"user"},
-            "tool.surface":{"kind":"style","foreground":"text","background":"tool"},
-            "tool.title":{"kind":"link","group":"ui.title"},
-            "tool.error":{"kind":"link","group":"diagnostic.error"},
-            "diagnostic.error":{"kind":"style","foreground":"error"},
-            "diagnostic.warning":{"kind":"style","foreground":"warning"}
-        }
-    });
-    let groups = data["groups"].as_object_mut().expect("默认主题组");
+    use crate::scene::highlight::{Assignment, Effect, Theme};
+    let mut theme = Theme::default();
+    for (name, color) in [
+        ("text", "#dadfd8"),
+        ("background", "#11191c"),
+        ("accent", "#76d7b4"),
+        ("muted", "#849591"),
+        ("user", "#1c2c31"),
+        ("tool", "#1b2224"),
+        ("error", "#f08080"),
+        ("warning", "#e5b567"),
+    ] {
+        theme.palette.insert(name.into(), color.into());
+    }
+    let groups = &mut theme.groups;
     for (name, foreground) in [
+        ("ui.text", "text"),
+        ("ui.muted", "muted"),
+        ("diagnostic.error", "error"),
+        ("diagnostic.warning", "warning"),
         ("ui.accent", "accent"),
         ("diff.header", "cyan"),
         ("diff.add", "lightgreen"),
@@ -91,41 +97,59 @@ pub(crate) fn default_theme() -> crate::scene::highlight::Theme {
         ("syntax.punctuation", "text"),
         ("syntax.plain", "#c1c79b"),
     ] {
+        groups.insert(name.into(), style(Some(foreground), None, vec![]));
+    }
+    for (name, target) in [
+        ("markdown.heading", "ui.title"),
+        ("tool.title", "ui.title"),
+        ("tool.error", "diagnostic.error"),
+    ] {
         groups.insert(
             name.into(),
-            serde_json::json!({"kind":"style","foreground":foreground}),
+            Assignment::Link {
+                group: target.into(),
+            },
         );
     }
-    groups.insert(
-        "markdown.heading".into(),
-        serde_json::json!({"kind":"link","group":"ui.title"}),
-    );
-    groups.insert("ui.selected".into(), serde_json::json!({"kind":"style","foreground":"accent","background":"#223a38","add":["bold"]}));
-    groups.insert(
-        "markdown.link".into(),
-        serde_json::json!({"kind":"style","foreground":"accent","add":["underline"]}),
-    );
-    groups.insert(
-        "markdown.code".into(),
-        serde_json::json!({"kind":"style","foreground":"#e3c380","background":"#1e282a"}),
-    );
-    for effect in ["bold", "dim", "italic", "underline", "reverse", "strike"] {
-        groups.insert(
-            format!("text.{effect}"),
-            serde_json::json!({"kind":"style","add":[effect]}),
-        );
+    for (name, foreground, background, effects) in [
+        ("ui.surface", "text", Some("background"), vec![]),
+        ("user.surface", "text", Some("user"), vec![]),
+        ("tool.surface", "text", Some("tool"), vec![]),
+        ("ui.title", "accent", None, vec![Effect::Bold]),
+        ("ui.selected", "accent", Some("#223a38"), vec![Effect::Bold]),
+        ("markdown.link", "accent", None, vec![Effect::Underline]),
+        ("markdown.code", "#e3c380", Some("#1e282a"), vec![]),
+    ] {
+        groups.insert(name.into(), style(Some(foreground), background, effects));
+    }
+    for (name, effect) in [
+        ("bold", Effect::Bold),
+        ("dim", Effect::Dim),
+        ("italic", Effect::Italic),
+        ("underline", Effect::Underline),
+        ("reverse", Effect::Reverse),
+        ("strike", Effect::Strike),
+    ] {
+        groups.insert(format!("text.{name}"), style(None, None, vec![effect]));
     }
     for name in LEGACY_COLORS {
-        groups.insert(
-            format!("legacy.fg.{name}"),
-            serde_json::json!({"kind":"style","foreground":name}),
-        );
-        groups.insert(
-            format!("legacy.bg.{name}"),
-            serde_json::json!({"kind":"style","background":name}),
-        );
+        groups.insert(format!("legacy.fg.{name}"), style(Some(name), None, vec![]));
+        groups.insert(format!("legacy.bg.{name}"), style(None, Some(name), vec![]));
     }
-    serde_json::from_value(data).expect("默认主题协议")
+    theme
+}
+
+fn style(
+    foreground: Option<&str>,
+    background: Option<&str>,
+    add: Vec<crate::scene::highlight::Effect>,
+) -> crate::scene::highlight::Assignment {
+    crate::scene::highlight::Assignment::Style {
+        foreground: foreground.map(str::to_owned),
+        background: background.map(str::to_owned),
+        add,
+        remove: vec![],
+    }
 }
 
 const LEGACY_COLORS: &[&str] = &[

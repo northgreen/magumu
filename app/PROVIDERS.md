@@ -11,7 +11,7 @@
   "providers": [{
     "name": "primary",
     "adapter": "openai-chat-completions",
-    "adapter_version": 1,
+    "adapter_version": 2,
     "endpoint": "https://provider.example/v1/chat/completions",
     "api_key_env": "PRIMARY_API_KEY",
     "timeouts": {"connect_ms": 30000, "response_headers_ms": 180000, "read_idle_ms": null},
@@ -43,6 +43,8 @@ Provider名称与模型本地名称只能包含ASCII字母、数字、点、下�
 
 适配器按开放字符串身份和主版本解析，不依赖宿主中的协议enum或按名称switch。现有agent仍使用generate/tokens模型契约，执行循环不处理供应商JSON
 
+配置根 `version` 是配置文件语法版本；`adapter_version` 是所选 Adapter 工厂的组件接口 major。两者独立演进，当前恰好都是 2。省略 `adapter_version` 或 Adapter 目标的 `version` 时，共用 `ADAPTER_PROTOCOL_MAJOR`，与内置工厂安装身份一致；显式指定其他 major 时只查找该版本，不降级回退
+
 ## 预算与参数
 
 context_length是输入与输出的上下文总预算，必须为正整数。output_limit是可选请求上限，省略或null时使用模型max_output_tokens作为缺省值；正整数表示显式限制，不能超过模型声明能力。max_output_tokens是模型最大输出能力；未声明（省略/null）且output_limit也为空时，才不发送max_tokens，由供应商决定。建议明确填写真实模型能力，服务端自身的长度上限仍有效
@@ -71,7 +73,9 @@ max_concurrent默认4，约束同一Provider所有模型的实际生成尝试。
 
 retry默认max_attempts=1，即不自动重试。次数包含首次，最多10次；默认候选状态为429/502/503/504，可显式配置408/429/500/502/503/504中的状态。400/401、配置/参数/协议错误不重试；transport_errors显式开启后才允许无已发布事件的ModelTransport失败重试，本地配置触发的ModelTimeout不属于此项
 
-延迟指数增长并带小幅抖动，受max_delay_ms限制；合法Retry-After秒数或HTTP日期优先，仍受最大延迟限制。退避释放Provider并发许可，等待配额与退避均可取消。每次尝试使用独立受管子作用域，失败资源在重试前清理
+第 n 次失败后的基准延迟为 `min(initial_delay_ms × 2^min(n-1,16), max_delay_ms)`，再加 `0..=基准/4` 毫秒时钟抖动，最终仍截到 `max_delay_ms`。合法 Retry-After 秒数或 HTTP 日期优先，直接截到最大延迟且不加抖动；0 和已过期日期表示立即重试，无效值回退指数策略
+
+每次尝试使用独立受管子作用域。完成或取消时先触发该次观察者的停止 token，排空执行并关闭 Scope，然后释放 Provider 并发许可；清理失败不会重试。退避不持许可，等待配额、执行与退避均可取消。执行中的取消等待该次调用协作收尾，不是强行丢弃仍有副作用的 future
 
 **发布任何模型事件后不自动重试**，包括文本、工具调用、用量或Finished。中途断流明确失败，不拼接第二次回答，不重复执行工具。即使响应尚未发布，也不能保证远端未处理/未计费；自动重试不承诺远端恰好一次
 
@@ -84,7 +88,7 @@ retry默认max_attempts=1，即不自动重试。次数包含首次，最多10�
   "name": "custom-api",
   "backend": "lua",
   "path": "adapter.lua",
-  "target": {"kind": "adapter", "api_type": "custom-chat", "version": 1},
+  "target": {"kind": "adapter", "api_type": "custom-chat", "version": 2},
   "requires": []
 }
 ```
@@ -101,11 +105,13 @@ Provider模型不允许被完整Model目标覆盖，防止绕过Provider策略�
 
 API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约构造器见`next_agent::components::adapter::contract`。宿主加载组件时预先声明契约，Lua可用ctx:describe发现，无须逐模型编写语言绑定
 
-- describe() → JSON字符串：capabilities以及options/parameters两份严格JSON Schema。capabilities包含input（当前统一消息需要text）、tools布尔值、token_count（conservative或exact）、authentication鉴权方式名称数组；不支持工具的Adapter收到工具请求会明确拒绝，未声明鉴权能力不能配置api_key_env。Schema根必须是type=object且additionalProperties=false，使用agent支持的严格Schema子集
-- open(JSON字符串) → `api.model_client/v1`对象：输入为`{provider: ProviderConfig, model: ModelConfig}`；只创建受管客户端，不执行生成
-- 客户端generate(JSON ModelRequest, observer) → JSON序列化的Result<(), agent::Error>，例如`{"Ok":null}`
-- 客户端tokens(text) → u64：本地计数；不能计算时使用保守估算，不伪称精确tokenizer
-- observer的push(JSON ModelEvent)发布事件，cancelled()等待取消；请求结束必须释放事件发送权，不依赖Lua GC
+- describe() → 结构化Descriptor：capabilities以及options/parameters两份严格JSON Schema数据树。capabilities包含input（当前统一消息需要text）、tools布尔值、token_count（Conservative或Exact）、authentication鉴权方式名称数组；不支持工具的Adapter收到工具请求会明确拒绝，未声明鉴权能力不能配置api_key_env。Schema根必须是type=object且additionalProperties=false，使用agent支持的严格Schema子集
+- open(OpenRequest) → `Result<api.model_client/v2对象, Error>`：请求含provider和model字段；只创建受管客户端，不执行生成
+- 客户端generate(ModelRequest, observer) → `Result<(), Error>`，保留业务错误分支及完整字段
+- 客户端tokens(TokenInput) → u64：输入为Text、Messages或Tools；不能计算时使用保守估算，不伪称精确tokenizer
+- observer的push(ModelEvent) → `Result<(), Error>`发布事件，cancelled()等待取消；请求结束必须释放事件发送权，不依赖Lua GC
+
+以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data，不构造组件JSON封包。内置Adapter、Provider.adapter_version及Adapter目标version的默认主版本为2；配置根仍为2，Backend版本仍为1。原生模块须重编译为MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
 
 ModelEvent保持Text、Call、Usage、Finished；API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
 

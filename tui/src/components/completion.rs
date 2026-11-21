@@ -5,7 +5,7 @@ use composition_compat::{
 };
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
-pub const INTERFACE: &str = "ui.completion/v1";
+pub const INTERFACE: &str = "ui.completion/v2";
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -13,7 +13,7 @@ mod tests {
     use std::collections::BTreeMap;
     #[test]
     fn generated_completion_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "completion".into(),
@@ -28,6 +28,13 @@ mod tests {
                 },
             )]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        let mut types = BTreeMap::new();
+        previous.methods.get_mut("filter").unwrap().arguments = vec![Request::shape(&mut types)];
+        previous.methods.get_mut("filter").unwrap().output =
+            Result::<Vec<Choice>>::shape(&mut types);
+        previous.types = types;
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -67,10 +74,9 @@ async fn mark_completion_offline(
 ) -> composition_compat::Result<()> {
     desktop.in_context(context).completion_offline().await
 }
-#[component_interface(namespace = "ui", name = "completion", version = 1)]
+#[component_interface(namespace = "ui", name = "completion", version = 2)]
 impl CompletionPolicy {
-    pub fn filter(&self, input: String) -> composition_compat::Result<String> {
-        let request: Request = serde_json::from_str(&input).map_err(foreign)?;
+    pub fn filter(&self, request: Request) -> composition_compat::Result<Result<Vec<Choice>>> {
         let choices = if request.cursor == request.text.len()
             && request.text.starts_with('/')
             && !request.text.chars().any(char::is_whitespace)
@@ -87,10 +93,11 @@ impl CompletionPolicy {
         } else {
             vec![]
         };
-        serde_json::to_string(&Ok::<_, Error>(choices)).map_err(foreign)
+        Ok(Ok(choices))
     }
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue)]
+#[component_value(name = "ui.completion.request", version = 2)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub text: String,
@@ -99,15 +106,14 @@ pub struct Request {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.completion.choice", version = 2)]
 pub struct Choice {
     pub name: String,
     pub generation: u64,
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("候选组件：{error}"))
-}
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::InvalidOperation(error.to_string())
 }
 pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
     application
@@ -259,11 +265,7 @@ async fn project(
             .map_err(bridge)?;
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = CompletionPolicyClient::new(object, scope.context()).map_err(bridge)?;
-        let output = client
-            .filter(serde_json::to_string(request)?)
-            .await
-            .map_err(bridge)?;
-        let choices = serde_json::from_str::<Result<Vec<Choice>>>(&output)??;
+        let choices = client.filter(request.clone()).await.map_err(bridge)??;
         Ok((choices, owner))
     }
     .await;

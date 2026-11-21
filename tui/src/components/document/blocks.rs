@@ -5,7 +5,10 @@ const MAX_BLOCKS: usize = 4096;
 const MAX_LINES: usize = 65_536;
 
 /// 文本块与卡片共享样式行；卡片只增加布局，不改变正文内容
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.document.block", version = 2)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DocumentBlock {
     Text {
@@ -42,7 +45,9 @@ pub(crate) struct NativeBlock {
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ToolRef {
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.tool.reference", version = 2)]
+pub struct ToolRef {
     pub run: u64,
     pub call: String,
 }

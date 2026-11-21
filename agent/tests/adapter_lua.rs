@@ -4,14 +4,32 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters() {
     tokio::task::LocalSet::new().run_until(async{
- let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();let contract=components::adapter::contract("lua-api",1);let interface=contract.interface.key();app.interfaces().declare_contract(contract).unwrap();
+ let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();let contract=components::adapter::contract("lua-api",2);let interface=contract.interface.key();app.interfaces().declare_contract(contract).unwrap();
  let source=format!(r#"return function(ctx)
  local adapter=ctx:object(ctx:describe('{interface}'),{{
- describe=function(args)return '{{"capabilities":{{"input":["text"],"tools":false,"token_count":"conservative","authentication":[]}},"options":{{"type":"object","additionalProperties":false}},"parameters":{{"type":"object","properties":{{"style":{{"type":"string"}}}},"additionalProperties":false}}}}' end,
- open=function(args)local config=ctx:json_decode(args[1]);assert(config.model.model~='broken','invalid model configuration');return ctx:object(ctx:describe('api.model_client/v1'),{{
- tokens=function(args)return ctx:integer(tostring(#args[1]),false)end,
- generate=function(args)local request=ctx:json_decode(args[1]);assert(request.output_limit==128);args[2]:push(ctx:json_encode({{kind='Text',value=config.provider.name..':'..config.model.model..':'..config.model.parameters.style}}));args[2]:push('{{"kind":"Finished"}}');return '{{"Ok":null}}'end
- }})end
+ describe=function(args)
+   local capabilities=ctx:record('agent.adapter_capabilities/v1',{{
+     input={{'text'}}, tools=false,
+     token_count=ctx:variant('agent.token_counting/v1','Conservative',{{}}),
+     authentication=setmetatable({{}},{{__composition_list=true}})
+   }})
+   return ctx:record('agent.adapter_descriptor/v1',{{
+     capabilities=capabilities,
+     options={{type='object',additionalProperties=false}},
+     parameters={{type='object',properties={{style={{type='string'}}}},additionalProperties=false}}
+   }})
+ end,
+ open=function(args)local config=args[1];assert(config.model.model~='broken','invalid model configuration');local model=ctx:object(ctx:describe('api.model_client/v2'),{{
+ tokens=function(args)return ctx:integer('1',false)end,
+ generate=function(args)
+   local request=args[1]
+   assert(request.output_limit.case=='some')
+   assert(tostring(request.output_limit.value)=='128')
+   args[2]:push(ctx:variant('agent.model_event/v1','Text',{{text=config.provider.name..':'..config.model.model..':'..config.model.parameters.style}}))
+   args[2]:push(ctx:variant('agent.model_event/v1','Finished',{{}}))
+   return ctx:variant('Result','ok',nil)
+ end
+ }})return ctx:variant('Result','ok',model)end
  }});ctx:provide('{interface}',function()return adapter end)end"#);
  let mut loader=Loader::new(app.executor(),app.interfaces());loader.backend("lua",composition_lua::LuaJit).unwrap();let id=app.mount(loader.load(Definition{name:"lua-adapter".into(),backend:"lua".into(),source,inject:vec![],provide:vec![interface.clone()]}).unwrap(),composition_core::View::default()).await.unwrap();
  let make=|name:&str,remote:&str|serde_json::from_value::<ProviderConfig>(serde_json::json!({"name":name,"adapter":"lua-api","endpoint":"lua://local","models":[{"name":"fast","model":remote,"context_length":8192,"max_output_tokens":512,"output_limit":128,"parameters":{"style":"brief"}}]})).unwrap();

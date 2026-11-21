@@ -43,9 +43,7 @@ pub(super) async fn preflight(application: &Application, prepared: &Prepared) ->
             composition_compat::language::identity(language, *version),
         )
         .map_err(bridge)?;
-        let description = backend.describe().await.map_err(bridge)?;
-        let descriptor: composition_compat::language::Description =
-            serde_json::from_str(&description)?;
+        let descriptor = backend.describe().await.map_err(bridge)?;
         descriptor.validate().map_err(bridge)?;
         if descriptor.name != *language {
             return Err(Error::Configuration("语言描述与目标名称不匹配".into()));

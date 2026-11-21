@@ -5,20 +5,20 @@ use crate::{
     runner::{Authorization, WorkerEvent},
 };
 use composition_compat::{
-    Contract, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Value as Wire,
+    Contract, Data, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef,
     component_interface,
 };
 use std::rc::Rc;
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
-pub const INTERFACE: &str = "agent.policy/v1";
+pub const INTERFACE: &str = "agent.policy/v2";
 #[cfg(test)]
 mod tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
-    fn generated_policy_and_answer_keep_previous_wire_contracts() {
+    fn generated_policy_and_answer_reject_previous_wire_contracts() {
         let policy = Contract {
             interface: InterfaceId {
                 namespace: "agent".into(),
@@ -53,11 +53,11 @@ mod tests {
                 },
             )]),
         };
-        assert_eq!(
+        assert_ne!(
             contract().fingerprint().unwrap(),
             policy.fingerprint().unwrap()
         );
-        assert_eq!(
+        assert_ne!(
             AnswerService::contract().fingerprint().unwrap(),
             answer.fingerprint().unwrap()
         );
@@ -70,37 +70,37 @@ struct PolicyService {
     client: Client,
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "agent", name = "policy", version = 1)]
+#[component_interface(namespace = "agent", name = "policy", version = 2)]
 impl PolicyService {
     pub async fn authorize(
         &self,
         context: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<Wire> {
+        input: Request,
+    ) -> composition_compat::Result<Result<AuthorizationReply>> {
         request_authorization(self.client.clone(), self.executor.clone(), context, input).await
     }
 }
-struct AnswerService {
+pub struct AnswerService {
     state: Rc<Mutex<AnswerState>>,
 }
-#[component_interface(namespace = "agent", name = "answer", version = 1)]
+#[component_interface(namespace = "agent", name = "answer", version = 2)]
 impl AnswerService {
     pub async fn wait(
         &self,
         context: GuestContext,
         control: ObjectRef<super::control::CancellationService>,
-    ) -> composition_compat::Result<String> {
+    ) -> composition_compat::Result<Result<Answer>> {
         let control = super::control::CancellationServiceClient::new(control.object, context)?;
         wait_for_answer(self.state.clone(), control).await
     }
 }
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    run: Id,
-    spec: ToolSpec,
-    call: ToolCall,
-    approved: bool,
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.authorization_request", version = 1)]
+pub struct Request {
+    pub run: Id,
+    pub spec: ToolSpec,
+    pub call: ToolCall,
+    pub approved: bool,
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("授权组件调用失败：{error}"))
@@ -108,12 +108,23 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
-fn variant(case: &str, value: Wire) -> Wire {
-    Wire::Variant {
-        type_name: "agent.authorization".into(),
-        case: case.into(),
-        value: Box::new(value),
-    }
+/// 回答对象仍归请求 Scope；授权分支不能被开放 Map 或字符串伪造。
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.authorization", version = 2)]
+pub enum AuthorizationReply {
+    Allowed,
+    Special { value: Data },
+    Pending { answer: ObjectRef<AnswerService> },
+    Wait { answer: ObjectRef<AnswerService> },
+    Question { answer: ObjectRef<AnswerService> },
+}
+/// 回答只在来源边界分类；用户正文永不用于解析准备结果或授权状态。
+#[derive(Clone, Debug, PartialEq, composition_compat::ComponentValue)]
+#[component_value(name = "agent.answer_value", version = 1)]
+pub enum Answer {
+    User { text: String },
+    Approval { allowed: bool },
+    PreparedLua,
 }
 pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
     application
@@ -156,12 +167,11 @@ async fn request_authorization(
     client: Client,
     executor: LocalExecutor,
     context: GuestContext,
-    input: String,
-) -> composition_compat::Result<Wire> {
-    let request: Request = serde_json::from_str(&input).map_err(foreign)?;
+    request: Request,
+) -> composition_compat::Result<Result<AuthorizationReply>> {
     if !current_tool(&client, &request.spec).await? {
         let error = Error::ToolUnavailable(request.spec.name);
-        return Ok(variant("error", json_value(&error)?));
+        return Ok(Err(error));
     }
     let (reply, answer) = oneshot::channel();
     client
@@ -185,36 +195,44 @@ async fn current_tool(client: &Client, spec: &ToolSpec) -> composition_compat::R
     let actual = super::catalog::snapshot(&client.application())
         .await
         .map_err(foreign)?;
-    let expected = serde_json::to_value(spec).map_err(foreign)?;
-    Ok(actual
-        .iter()
-        .any(|spec| serde_json::to_value(spec).is_ok_and(|spec| spec == expected)))
-}
-fn json_value(value: &impl serde::Serialize) -> composition_compat::Result<Wire> {
-    Ok(Wire::String(serde_json::to_string(value).map_err(foreign)?))
+    Ok(actual.iter().any(|actual| actual == spec))
 }
 fn export_decision(
     executor: &LocalExecutor,
     context: GuestContext,
     decision: Result<Authorization>,
-) -> composition_compat::Result<Wire> {
-    let (case, answer) = match decision {
-        Err(error) => return Ok(variant("error", json_value(&error)?)),
-        Ok(Authorization::Allowed) => return Ok(variant("allowed", Wire::Null)),
-        Ok(Authorization::Special(value)) => return Ok(variant("special", json_value(&value)?)),
-        Ok(Authorization::Pending(answer)) => ("pending", answer),
-        Ok(Authorization::Wait(answer)) => ("wait", answer),
-        Ok(Authorization::Question(answer)) => ("question", answer),
-    };
+) -> composition_compat::Result<Result<AuthorizationReply>> {
+    Ok(Ok(match decision {
+        Err(error) => return Ok(Err(error)),
+        Ok(Authorization::Allowed) => AuthorizationReply::Allowed,
+        Ok(Authorization::Special(value)) => AuthorizationReply::Special {
+            value: crate::protocol::data(value)?,
+        },
+        Ok(Authorization::Pending(answer)) => AuthorizationReply::Pending {
+            answer: export_answer(executor, context, answer)?,
+        },
+        Ok(Authorization::Wait(answer)) => AuthorizationReply::Wait {
+            answer: export_answer(executor, context, answer)?,
+        },
+        Ok(Authorization::Question(answer)) => AuthorizationReply::Question {
+            answer: export_answer(executor, context, answer)?,
+        },
+    }))
+}
+fn export_answer(
+    executor: &LocalExecutor,
+    context: GuestContext,
+    answer: oneshot::Receiver<Result<Answer>>,
+) -> composition_compat::Result<ObjectRef<AnswerService>> {
     let state = Rc::new(Mutex::new(AnswerState::Pending(answer)));
     let answer = Rc::new(AnswerService { state }).export(executor, context)?;
-    Ok(variant(case, Wire::Object(answer)))
+    ObjectRef::new(answer)
 }
 /// 锁保护一次性接收者与缓存终态；重复wait复用同一答案，取消优先于排队答案
 async fn wait_for_answer(
     state: Rc<Mutex<AnswerState>>,
     control: super::control::CancellationServiceClient,
-) -> composition_compat::Result<String> {
+) -> composition_compat::Result<Result<Answer>> {
     let mut state = state.lock().await;
     let result = match &mut *state {
         AnswerState::Done(result) => result.clone(),
@@ -222,17 +240,17 @@ async fn wait_for_answer(
             let result = tokio::select! {
                 biased;
                 _ = control.wait() => Err(Error::Cancelled),
-                answer = answer => answer.map_err(|_| Error::Cancelled),
+                answer = answer => answer.unwrap_or(Err(Error::Cancelled)),
             };
             *state = AnswerState::Done(result.clone());
             result
         }
     };
-    serde_json::to_string(&result).map_err(foreign)
+    Ok(result)
 }
 enum AnswerState {
-    Pending(oneshot::Receiver<String>),
-    Done(Result<String>),
+    Pending(oneshot::Receiver<Result<Answer>>),
+    Done(Result<Answer>),
 }
 pub(crate) enum Decision {
     Pending(PendingAnswer),
@@ -246,7 +264,7 @@ pub(crate) struct PendingAnswer {
     object: Object,
 }
 impl PendingAnswer {
-    pub async fn wait(self, cancel: &CancellationToken) -> Result<String> {
+    pub async fn wait(self, cancel: &CancellationToken) -> Result<Answer> {
         let application = self.scope.context();
         let executor = self.object.clone();
         let host = self.scope.application();
@@ -255,8 +273,7 @@ impl PendingAnswer {
         let result = async {
             let client = AnswerServiceClient::new(executor, application).map_err(bridge)?;
             let control = ObjectRef::new(control).map_err(bridge)?;
-            let output = client.wait(control).await.map_err(bridge)?;
-            serde_json::from_str::<Result<String>>(&output).map_err(Error::from)?
+            client.wait(control).await.map_err(bridge)?
         }
         .await;
         guard.0.cancel();
@@ -285,52 +302,38 @@ pub(crate) async fn authorize(
             approved,
         };
         let client = PolicyServiceClient::new(object, scope.context()).map_err(bridge)?;
-        client
-            .authorize(serde_json::to_string(&request)?)
-            .await
-            .map_err(bridge)
+        client.authorize(request).await.map_err(bridge)
     }
     .await;
-    let Wire::Variant {
-        type_name,
-        case,
-        value,
-    } = (match output {
-        Ok(value) => value,
-        Err(error) => {
+    let output = match output {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) | Err(error) => {
             scope.close().await.map_err(bridge)?;
             return Err(error);
         }
-    })
-    else {
-        scope.close().await.map_err(bridge)?;
-        return Err(Error::Protocol("授权组件返回错误类型".into()));
     };
-    if type_name != "agent.authorization" {
-        scope.close().await.map_err(bridge)?;
-        return Err(Error::Protocol("授权组件返回错误名义类型".into()));
-    }
-    match (case.as_str(), *value) {
-        ("pending", Wire::Object(object)) => Ok(Decision::Pending(PendingAnswer { scope, object })),
-        ("wait", Wire::Object(object)) => Ok(Decision::Wait(PendingAnswer { scope, object })),
-        ("question", Wire::Object(object)) => {
-            Ok(Decision::Question(PendingAnswer { scope, object }))
-        }
-        ("allowed", Wire::Null) => {
+    match output {
+        AuthorizationReply::Pending { answer } => Ok(Decision::Pending(PendingAnswer {
+            scope,
+            object: answer.object,
+        })),
+        AuthorizationReply::Wait { answer } => Ok(Decision::Wait(PendingAnswer {
+            scope,
+            object: answer.object,
+        })),
+        AuthorizationReply::Question { answer } => Ok(Decision::Question(PendingAnswer {
+            scope,
+            object: answer.object,
+        })),
+        AuthorizationReply::Allowed => {
             scope.close().await.map_err(bridge)?;
             Ok(Decision::Allowed)
         }
-        ("special", Wire::String(value)) => {
+        AuthorizationReply::Special { value } => {
             scope.close().await.map_err(bridge)?;
-            Ok(Decision::Special(serde_json::from_str(&value)?))
-        }
-        ("error", Wire::String(error)) => {
-            scope.close().await.map_err(bridge)?;
-            Err(serde_json::from_str(&error)?)
-        }
-        _ => {
-            scope.close().await.map_err(bridge)?;
-            Err(Error::Protocol("授权组件返回未知分支".into()))
+            Ok(Decision::Special(
+                crate::protocol::json(value).map_err(bridge)?,
+            ))
         }
     }
 }

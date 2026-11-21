@@ -19,20 +19,20 @@ pub(crate) struct BoundTool {
     pub interface: String,
     pub serial: bool,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Invocation {
-    agent: Id,
-    task: Id,
-    run: Id,
-    workspace: std::path::PathBuf,
-    arguments: serde_json::Value,
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.tool_invocation", version = 1)]
+pub struct Invocation {
+    pub agent: Id,
+    pub task: Id,
+    pub run: Id,
+    pub workspace: crate::protocol::PathValue,
+    pub arguments: composition_compat::Data,
 }
 fn identity(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "agent".into(),
         name: name.into(),
-        major: 1,
+        major: 2,
     }
 }
 pub fn contract(spec: &ToolSpec) -> Contract {
@@ -50,18 +50,17 @@ pub fn observer_contract() -> Contract {
 struct ToolService {
     implementation: Rc<dyn Tool>,
 }
-#[component_interface(namespace = "agent", name = "tool_template", version = 1)]
+#[component_interface(namespace = "agent", name = "tool_template", version = 2)]
 impl ToolService {
     pub async fn execute(
         &self,
         context: GuestContext,
-        input: String,
+        input: Invocation,
         observer: ObjectRef<ToolObserver>,
-    ) -> composition_compat::Result<String> {
-        let input = serde_json::from_str(&input).map_err(foreign)?;
+    ) -> composition_compat::Result<Result<composition_compat::Data>> {
         let observer = ToolObserverClient::new(observer.object, context.clone())?;
         let result = execute_native(self.implementation.clone(), context, observer, input).await;
-        serde_json::to_string(&result).map_err(foreign)
+        Ok(result.and_then(|value| crate::protocol::data(value).map_err(bridge)))
     }
 }
 type AuthorizationCheck = Box<dyn FnOnce() -> LocalFuture<Result<()>>>;
@@ -70,22 +69,22 @@ pub struct ToolObserver {
     progress: Rc<RefCell<Option<mpsc::Sender<String>>>>,
     authorization: RefCell<Option<AuthorizationCheck>>,
 }
-#[component_interface(namespace = "agent", name = "tool_observer", version = 1)]
+#[component_interface(namespace = "agent", name = "tool_observer", version = 2)]
 impl ToolObserver {
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         self.cancel.cancelled().await;
         Ok(())
     }
-    pub async fn authorize(&self) -> composition_compat::Result<String> {
+    pub async fn authorize(&self) -> composition_compat::Result<Result<()>> {
         if self.cancel.is_cancelled() {
-            return serde_json::to_string(&Err::<(), _>(Error::Cancelled)).map_err(foreign);
+            return Ok(Err(Error::Cancelled));
         }
         let check = self.authorization.borrow_mut().take();
         let result = match check {
             Some(check) => check().await,
             None => Err(Error::PermissionDenied("工具授权已消费".into())),
         };
-        serde_json::to_string(&result).map_err(foreign)
+        Ok(result)
     }
     pub async fn progress(&self, text: String) -> composition_compat::Result<()> {
         let sender = self
@@ -137,8 +136,9 @@ async fn initialize_tool(
 ) -> composition_compat::Result<ToolAssembly> {
     instance
         .catalog
-        .register(serde_json::to_string(&instance.spec).map_err(foreign)?)
-        .await?;
+        .register(instance.spec.clone())
+        .await?
+        .map_err(foreign)?;
     Ok(instance)
 }
 fn export_tool(
@@ -164,21 +164,27 @@ async fn execute_native(
     input: Invocation,
 ) -> Result<serde_json::Value> {
     let answer = observer.authorize().await.map_err(bridge)?;
-    serde_json::from_str::<Result<()>>(&answer)??;
+    answer?;
+    let workspace = input
+        .workspace
+        .try_into()
+        .map_err(|error: composition_compat::Error| Error::InvalidArguments(error.to_string()))?;
+    let arguments = crate::protocol::json(input.arguments)
+        .map_err(|error| Error::InvalidArguments(error.to_string()))?;
     let (tx, mut progress) = mpsc::channel(16);
     let cancel = CancellationToken::new();
     let tool_context = ToolContext {
         agent: input.agent,
         task: input.task,
         run: input.run,
-        workspace: input.workspace,
+        workspace,
         cancel: cancel.clone(),
         progress: tx,
     };
     let scope = context.clone();
     let mut task = tokio::task::spawn_local(
         composition_compat::in_context(scope, async move {
-            implementation.execute(tool_context, input.arguments).await
+            implementation.execute(tool_context, arguments).await
         })
         .in_current_span(),
     );
@@ -305,8 +311,8 @@ where
         agent: context.agent,
         task: context.task,
         run: context.run,
-        workspace: context.workspace,
-        arguments: args,
+        workspace: context.workspace.into(),
+        arguments: crate::protocol::data(args).map_err(bridge)?,
     };
     let result = async {
         let object = scope.require(&bound.interface).await.map_err(bridge)?;
@@ -315,19 +321,16 @@ where
                 .interface
                 .strip_prefix("agent.")
                 .unwrap()
-                .strip_suffix("/v1")
+                .strip_suffix("/v2")
                 .unwrap(),
         );
         let client =
             ToolServiceClient::new_at(object, scope.context(), expected).map_err(bridge)?;
         let output = client
-            .execute(
-                serde_json::to_string(&input)?,
-                ObjectRef::new(observer).map_err(bridge)?,
-            )
+            .execute(input, ObjectRef::new(observer).map_err(bridge)?)
             .await
             .map_err(bridge)?;
-        serde_json::from_str::<Result<serde_json::Value>>(&output).map_err(Error::from)?
+        crate::protocol::json(output?).map_err(bridge)
     }
     .await;
     guard.cancel.cancel();

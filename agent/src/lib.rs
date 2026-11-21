@@ -12,6 +12,7 @@ mod lua;
 mod model;
 mod model_diagnostics;
 mod model_timeouts;
+pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 mod runner;
 mod scheduler;

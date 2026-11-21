@@ -5,10 +5,56 @@ use std::{cell::RefCell, rc::Rc};
 
 #[tokio::test]
 async fn child_spawning_preserves_bounded_backend_execution_limits() {
-    tokio::task::LocalSet::new().run_until(async{
-        let executor=LocalExecutor::new();let mut loader=Loader::new(executor.clone(),Interfaces::default());loader.backend("lua",composition_lua::BoundedLuaJit{instruction_limit:10_000,timeout:std::time::Duration::from_secs(2)}).unwrap();let runtime=Runtime::new_local();
-        let source="return function(ctx) ctx:spawn('bounded-child','return function() while true do end end',{}, {}) end";let parent=runtime.insert(loader.load(definition("bounded-parent",source,&[],&[])).unwrap(),View::default()).await.unwrap();let snapshot=runtime.settle_timeout(std::time::Duration::from_secs(3)).await.unwrap();assert_eq!(snapshot.get(parent).unwrap().state,FiberState::Active);let child=snapshot.fibers.iter().find(|f|f.parent==Some(parent)).unwrap();assert_eq!(child.state,FiberState::Failed);assert!(child.error.as_ref().unwrap().to_string().contains("budget exceeded"));runtime.shutdown().await.unwrap();executor.close().await.unwrap();
-    }).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let executor = LocalExecutor::new();
+            let mut loader = Loader::new(executor.clone(), Interfaces::default());
+            loader
+                .backend(
+                    "lua",
+                    composition_lua::BoundedLuaJit {
+                        instruction_limit: 10_000,
+                        timeout: std::time::Duration::from_secs(2),
+                    },
+                )
+                .unwrap();
+            let runtime = Runtime::new_local();
+            let source = r#"return function(ctx)
+                ctx:spawn('bounded-child',
+                    'return function() while true do end end', {}, {})
+            end"#;
+            let parent = runtime
+                .insert(
+                    loader
+                        .load(definition("bounded-parent", source, &[], &[]))
+                        .unwrap(),
+                    View::default(),
+                )
+                .await
+                .unwrap();
+            let snapshot = runtime
+                .settle_timeout(std::time::Duration::from_secs(3))
+                .await
+                .unwrap();
+            assert_eq!(snapshot.get(parent).unwrap().state, FiberState::Active);
+            let child = snapshot
+                .fibers
+                .iter()
+                .find(|fiber| fiber.parent == Some(parent))
+                .unwrap();
+            assert_eq!(child.state, FiberState::Failed);
+            assert!(
+                child
+                    .error
+                    .as_ref()
+                    .unwrap()
+                    .to_string()
+                    .contains("budget exceeded")
+            );
+            runtime.shutdown().await.unwrap();
+            executor.close().await.unwrap();
+        })
+        .await;
 }
 fn definition(name: &str, source: &str, inject: &[&str], provide: &[&str]) -> Definition {
     Definition {
@@ -99,7 +145,8 @@ async fn kernel_capabilities_are_generic_objects_with_tasks_streams_and_owned_ch
             local task=kernel:task(function(value) return 'task:'..value end,'ready')
             assert(task:result()=='task:ready')
             assert(task:result()=='task:ready')
-            local child=kernel:view():spawn([=[{child}]=])
+            local definition=ctx:json_decode([=[{child}]=])
+            local child=kernel:view():spawn(definition)
             ctx:call('sink/v1','parent-ready')
             return function(cleanup) cleanup:call('sink/v1','first-cleanup') end,
                 function(_,step)

@@ -2,20 +2,24 @@
 
 composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 模块；不依赖双方 Rust ABI 一致
 
-- abi.rs：版本1函数表、临时字节writer及不透明实例
-- wire.rs：严格Serde协议，值、能力、请求和响应
+- abi.rs：版本2函数表、composition_module_v2入口、临时字节writer及不透明实例；旧v1入口仅用于加载时明确拒绝，不调用
+- wire.rs：严格Serde协议，显式字符串标签、值、能力、请求和响应；Bytes只用MessagePack bin
+- codec.rs及codec/：MessagePack [2,payload]，固定92 02前缀；先校验长度/深度/节点/UTF-8/有限浮点/重复键及尾随，再构建值树；输出budget在进入子容器/复制blob前检查限制，不能只在递归序列化后检查深度。限制和完整编码见WIRE.md
+- codec/strict/：原生边界的map-only读取器。ProtocolDecode根及嵌套Capability/Contract/Shape/匿名变体载荷都必须显式走map读取，防止Serde缓冲枚举内容后恢复位置数组；共享契约Serde定义变化时同步这里的原生读取形状和全变体测试。合法arguments/List/Tuple仍为array
 - sdk.rs：模块端单线程future轮询、独立请求恢复、Host能力调用和一次性逆操作回执
-
-语言VM可以用Host.forget_guest撤销本实例生成的派生对象，target0不得移除。模块销毁显式clear calls/undos/objects以打断闭包捕获Host形成的本地Rc环；不能用此路径掩盖failed inverse，Faulted Session仍保留代码
 - portable.rs：自动导出宏生成的数据方法到SDK的适配，拒绝直接搬运GuestContext/LocalUndo
 - typed.rs：NativeValue、Callback/RemoteObject及Published对象/回调、EffectValue；native_interface生成NativeExport，Host作为受控能力注入
 - loader/mod.rs：可信库加载、版本检查、实例/代码租约、宿主回调调度与回执执行
 - loader/codec.rs：动态Value/Wire转换，能力只解析已委托的实例内ID
 - examples/host.rs：固定宿主；examples/module为独立构建模块及Lua客户端
 
+语言VM可以用Host.forget_guest撤销本实例生成的派生对象，target0不得移除。模块销毁显式clear calls/undos/objects以打断闭包捕获Host形成的本地Rc环；不能用此路径掩盖failed inverse，Faulted Session仍保留代码
+
+无参控制消息使用空结构体变体而非unit，确保Serde的deny_unknown_fields生效；Capability.contract和Complete.receipt必须显式存在，不能让Option缺字段静默变成None。预扫描须拒绝整数枚举tag，Serde默认identifier会按声明顺序接受整数，不能只依赖rename。输入容器在分配键集合前检查剩余节点的最小需求，输出budget逐节点计数且不计map键，超限头部不能进入子项序列化
+
 所有语言/模块对象保持在所属LocalSet，不为Library状态、解释器或Rc添加unsafe Send。NativeApi只含不可变函数指针，自动满足Sync，无需unsafe实现。native step必须非阻塞；宿主等待Pending时让出执行，模块Host回调不能同步重入仍借用的模块对象
 
-输入字节仅在step中借用，writer立即复制输出。内存由分配方释放；不跨ABI传Rust容器、Future、trait object、TypeId。create无外部副作用，destroy不得跨ABI panic；export_module捕获unwind但不能防止abort或内存破坏
+输入字节仅在step中借用，writer恰好一次立即复制完整输出；无输出/重复/超长/空指针均为协议故障，不静默截断。内存由分配方释放；不跨ABI传Rust容器、Future、trait object、TypeId。create无外部副作用，destroy不得跨ABI panic；export_module捕获unwind但不能防止abort或内存破坏
 
 Root对象、派生对象、在途请求和逆操作持有Session/库租约。GuestLease按模块target去重，最后引用释放后发送Release；模块target描述不能中途变更。Host能力表属于模块实例，显式release或销毁释放，不能把数字ID当成跨实例授权。根对象target=0保留到Session销毁
 
@@ -26,3 +30,7 @@ Module::from_export使用portable_contract，只公布无宿主Context且不返�
 完整类型化模块使用native_interface及Module::from_native，支持Host注入、Callback、PublishedObject/PublishedCallback及EffectValue；不需要手动分派。SDK与宏都不得在数据转换失败时丢弃EffectValue中的逆操作。接收的Host能力在release前可跨多次调用保留，返回的Guest能力以共享GuestLease保持代码，禁止提前Release或把同一target换成其他契约
 
 测试必须先固定宿主，再单独编译未知模块，并比较宿主hash；应包含正常卸载、旧代次、逆操作失败、Lua重入和ABI panic。运行cargo test -p composition_native及工作区Clippy。Linux为已验收平台，其他平台不宣称已实测
+
+codec/properties.rs使用Proptest生成有界递归Wire、Contract/Shape和协议消息，直接比较原值与解码值的逐类型语义，有限Float按位比较以保留正负零。随机字节只验证不panic；超限头部无载荷测试验证具体Limit先于载荷读取，不宣称测量堆分配预算。独立golden与固定安全回归不能被属性测试替代
+
+tests/dynamic/fixture.rs让唯一包名复用根target中的依赖缓存，只回收本次包的库、depfile、deps和fingerprint，不清理共享依赖。动态场景在固定宿主子进程执行，版本化映像使用fixture私有TMPDIR；正常租约释放时删除映像，Faulted映像保留至子进程退出，再由父进程TempDir回收。不得在子进程退出前删除仍加载的故障映像，也不得清理其他测试的产物

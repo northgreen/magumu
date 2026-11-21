@@ -17,6 +17,23 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
+/// 计数输入保留结构；只在原生 tokenizer 边缘构造待计数字符串。
+/// 这里的 JSON 是供应商请求的估算表示，不是组件传输封包。
+#[derive(Clone)]
+pub enum TokenInput {
+    Text(String),
+    Messages(Vec<Message>),
+    Tools(Vec<ToolSpec>),
+}
+impl TokenInput {
+    pub(crate) fn tokenizer_text(self) -> Result<String> {
+        Ok(match self {
+            Self::Text(text) => text,
+            Self::Messages(messages) => serde_json::to_string(&messages)?,
+            Self::Tools(tools) => serde_json::to_string(&tools)?,
+        })
+    }
+}
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 /// 已构造的请求输入；调用方在Provider层解析模型默认值，适配器只编码最终输出上限
 pub struct ModelRequest {

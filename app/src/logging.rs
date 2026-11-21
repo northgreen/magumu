@@ -30,11 +30,18 @@ struct Diagnostics {
     #[input]
     logging: std::rc::Rc<Logging>,
 }
-#[component_interface(namespace = "app", name = "diagnostics", version = 1)]
+#[derive(Debug, PartialEq, composition_compat::ComponentValue)]
+#[component_value(name = "app.diagnostics_status", version = 1)]
+struct DiagnosticsStatus {
+    enabled: bool,
+    dropped: usize,
+    write_errors: usize,
+}
+#[component_interface(namespace = "app", name = "diagnostics", version = 2)]
 impl Diagnostics {
     /// 只读取计数，不获得业务历史、密钥表或日志正文
-    pub fn status(&self) -> composition_compat::Result<String> {
-        Ok(self.logging.status_json())
+    pub fn status(&self) -> composition_compat::Result<DiagnosticsStatus> {
+        Ok(self.logging.status())
     }
 }
 impl Logging {
@@ -52,13 +59,12 @@ impl Logging {
         Ok(())
     }
     /// 只读取诊断计数，不访问业务历史、密钥表或日志正文
-    fn status_json(&self) -> String {
-        serde_json::json!({
-            "enabled": self.directory.is_some(),
-            "dropped": self.dropped_lines(),
-            "write_errors": self.write_errors.load(Ordering::Relaxed)
-        })
-        .to_string()
+    fn status(&self) -> DiagnosticsStatus {
+        DiagnosticsStatus {
+            enabled: self.directory.is_some(),
+            dropped: self.dropped_lines(),
+            write_errors: self.write_errors.load(Ordering::Relaxed),
+        }
     }
     pub fn init(directory: Option<PathBuf>, level: &str) -> Result<Self> {
         let level = LevelFilter::from_str(level).map_err(|_| {
@@ -348,26 +354,12 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn generated_diagnostics_preserves_manual_contract_and_status_payload() {
-        use composition_compat::{Contract, InterfaceId, Method, Shape};
-        use std::{collections::BTreeMap, rc::Rc};
-        let previous = Contract {
-            interface: InterfaceId {
-                namespace: "app".into(),
-                name: "diagnostics".into(),
-                major: 1,
-            },
-            types: BTreeMap::new(),
-            methods: BTreeMap::from([(
-                "status".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::String,
-                },
-            )]),
-        };
+        use composition_compat::ComponentValue;
+        use std::rc::Rc;
+        assert_eq!(Diagnostics::contract().interface.major, 2);
         assert_eq!(
-            Diagnostics::contract().fingerprint().unwrap(),
-            previous.fingerprint().unwrap()
+            Diagnostics::contract().methods["status"].output,
+            DiagnosticsStatus::shape(&mut Default::default())
         );
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -376,16 +368,19 @@ mod tests {
                 let logging = Rc::new(Logging::init(None, "off").unwrap());
                 logging.install(&application).await.unwrap();
                 let scope = application
-                    .scope("diagnostics.test", vec!["app.diagnostics/v1".into()])
+                    .scope("diagnostics.test", vec!["app.diagnostics/v2".into()])
                     .await
                     .unwrap();
-                let object = scope.require("app.diagnostics/v1").await.unwrap();
+                let object = scope.require("app.diagnostics/v2").await.unwrap();
                 let client = DiagnosticsClient::new(object, scope.context()).unwrap();
-                let payload: serde_json::Value =
-                    serde_json::from_str(&client.status().await.unwrap()).unwrap();
+                let payload = client.status().await.unwrap();
                 assert_eq!(
                     payload,
-                    serde_json::json!({"enabled":false,"dropped":0,"write_errors":0})
+                    DiagnosticsStatus {
+                        enabled: false,
+                        dropped: 0,
+                        write_errors: 0
+                    }
                 );
                 scope.close().await.unwrap();
                 assert!(client.status().await.is_err());

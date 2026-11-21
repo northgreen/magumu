@@ -26,21 +26,19 @@ fn contract() -> composition_compat::Contract {
 pub struct CommandHandler {
     control: super::control::ControlClient,
 }
-#[component_interface(namespace = "ui", name = "command_handler", version = 1)]
+#[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl CommandHandler {
     pub async fn invoke(
         &self,
         context: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<String> {
-        let invocation: registry::Invocation = serde_json::from_str(&input).map_err(foreign)?;
+        invocation: registry::Invocation,
+    ) -> composition_compat::Result<Result<registry::Execution>> {
         match load_file_command(&invocation.text).await {
-            Ok(Some(command)) => serde_json::to_string(&Ok::<_, Error>(InputReply {
+            Ok(Some(command)) => Ok(Ok(registry::Execution::Builtin(InputReply {
                 command: Some(command),
                 auto_assign: None,
                 quitting: false,
-            }))
-            .map_err(foreign),
+            }))),
             Ok(None) => {
                 let request = CommandInput {
                     buffer: invocation.buffer,
@@ -48,17 +46,12 @@ impl CommandHandler {
                     window: invocation.window,
                     agent: invocation.agent,
                 };
-                self.control
-                    .in_context(context)
-                    .command(serde_json::to_string(&request).map_err(foreign)?)
-                    .await
+                let reply = self.control.in_context(context).command(request).await?;
+                Ok(reply.map(registry::Execution::Builtin))
             }
-            Err(error) => serde_json::to_string(&Err::<InputReply, _>(error)).map_err(foreign),
+            Err(error) => Ok(Err(error)),
         }
     }
-}
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::InvalidOperation(error.to_string())
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("默认命令组件：{error}"))
@@ -80,10 +73,7 @@ async fn activate(
     for spec in crate::commands::builtins() {
         instance
             .directory
-            .register(
-                serde_json::to_string(&spec).map_err(foreign)?,
-                ObjectRef::new(handler.clone())?,
-            )
+            .register(spec, ObjectRef::new(handler.clone())?)
             .await?;
     }
     Ok(instance)
@@ -147,7 +137,7 @@ mod tests {
                 },
             )]),
         };
-        let handler = Contract {
+        let mut handler = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "command_handler".into(),
@@ -162,6 +152,12 @@ mod tests {
                 },
             )]),
         };
+        use composition_compat::ComponentValue;
+        handler.interface.major = 2;
+        handler.methods.get_mut("invoke").unwrap().arguments =
+            vec![registry::Invocation::shape(&mut handler.types)];
+        handler.methods.get_mut("invoke").unwrap().output =
+            Result::<registry::Execution>::shape(&mut handler.types);
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()

@@ -10,7 +10,19 @@ use crate::{
 use crate::{render::content::ContentItem, scene::text::Line};
 use next_agent::{Error, Id, Result};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.buffer.kind", version = 2)]
 pub enum BufferKind {
     Header,
     Status,
@@ -54,6 +66,7 @@ pub struct AppBuffer {
     pub pages: Vec<Vec<Line<'static>>>,
     pub pane: Option<Pane>,
     pub query: String,
+    pub(crate) tool_reference: Option<crate::components::document::ToolRef>,
 }
 impl AppBuffer {
     /// 文本读取不依赖窗口宽度，也不包含卡片内边距；完整业务原文仍保存在Journal
@@ -101,6 +114,7 @@ impl AppBuffer {
                 None
             },
             query: String::new(),
+            tool_reference: None,
         }
     }
 }

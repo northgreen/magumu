@@ -1,10 +1,12 @@
 # Buffer内容格式
 
-组件通过 `buffer:document(revision, json)` 提交结构化内容，更新必须携带当前 `revision`。Document是保留式显示树的上层适配器；内置对话、Markdown、代码、列表、卡片与工具展示均使用scene的节点、布局和单元格绘制。显示结果与工具原始输出分开，文档不包含可执行终端命令
+组件通过 `ui.buffer/v2.document(revision, Document)` 直接提交结构化值，更新必须携带当前 `revision`，不传JSON字符串。稳定名义类型为`ui.document/v2`，完整调用与枚举表示见[结构化协议](PROTOCOLS.md)。Document是保留式显示树的上层适配器；内置对话、Markdown、代码、列表、卡片与工具展示均使用scene的节点、布局和单元格绘制。显示结果与工具原始输出分开，文档不包含可执行终端命令
 
 ## 样式与块
 
 `lines` 表示样式行，`items` 表示列表，`pages` 表示分页。需要卡片背景和内边距时使用 `blocks`，不能同时设置其他三个非空正文字段
+
+下列JSON仅说明内容结构。实际协议使用具名Record/Variant；所有字段须明确存在，不能依赖Serde默认值。Rust客户端可直接使用Document、DocumentBlock及Default构造完整DTO
 
 ```json
 {
@@ -26,7 +28,7 @@
 }
 ```
 
-- 新组件的样式只使用 `groups`，按顺序组合高亮组；内容组件向 `ui.highlights/v1` 声明组名与用途，颜色与效果由独立 `ui.theme_provider/v1` 定义，见[SCENE.md](SCENE.md)
+- 新组件的样式只使用 `groups`，按顺序组合高亮组；内容组件向 `ui.highlights/v2` 声明组名与用途，颜色与效果由独立 `ui.theme_provider/v2` 定义，见[SCENE.md](SCENE.md)
 - 行样式先于片段样式组合，父卡片背景继承；Markdown嵌套强调与Tree-sitter捕获保留语义组，不在解析缓存中保存颜色
 - 旧输入适配只接受终端命名色及旧示例前景色 `#76d7b4`，转为独立主题管理的语义组；任意RGB/Indexed与非零 `remove` 明确拒绝。`add`效果位适配成 `text.*` 组，新组件无需使用这些旧字段
 - 行可设置 `alignment: "left" | "center" | "right"`

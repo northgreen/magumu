@@ -9,7 +9,7 @@ impl Drop for Cancellation {
         self.0.cancel();
     }
 }
-pub(crate) struct CancellationService {
+pub struct CancellationService {
     token: CancellationToken,
 }
 #[component_interface(namespace = "agent", name = "cancellation", version = 1)]

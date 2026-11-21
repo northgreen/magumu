@@ -1,10 +1,13 @@
 use super::*;
 use composition_compat::{Effect, Object, Value as Wire};
 #[test]
-fn generated_tool_and_observer_keep_previous_wire_contracts() {
+fn generated_tool_and_observer_reject_previous_wire_contracts() {
     use composition_compat::{Method, Shape};
     use std::collections::BTreeMap;
-    let observer_id = identity("tool_observer");
+    let observer_id = InterfaceId {
+        major: 1,
+        ..identity("tool_observer")
+    };
     let previous_observer = Contract {
         interface: observer_id.clone(),
         types: BTreeMap::new(),
@@ -32,7 +35,7 @@ fn generated_tool_and_observer_keep_previous_wire_contracts() {
             ),
         ]),
     };
-    assert_eq!(
+    assert_ne!(
         observer_contract().fingerprint().unwrap(),
         previous_observer.fingerprint().unwrap()
     );
@@ -46,7 +49,10 @@ fn generated_tool_and_observer_keep_previous_wire_contracts() {
         parallel: true,
     };
     let previous = Contract {
-        interface: identity("tool_73_42"),
+        interface: InterfaceId {
+            major: 1,
+            ..identity("tool_73_42")
+        },
         types: BTreeMap::new(),
         methods: BTreeMap::from([(
             "execute".into(),
@@ -56,7 +62,7 @@ fn generated_tool_and_observer_keep_previous_wire_contracts() {
             },
         )]),
     };
-    assert_eq!(
+    assert_ne!(
         contract(&spec).fingerprint().unwrap(),
         previous.fingerprint().unwrap()
     );

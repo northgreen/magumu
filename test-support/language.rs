@@ -22,7 +22,7 @@ pub fn library_path() -> std::path::PathBuf {
 pub async fn install(app: &composition_host::Application) {
     let object = root(app).await;
     app.provide(
-        composition_compat::language::contract("lua", 1),
+        composition_compat::language::contract("lua", 2),
         move |owner, executor| {
             let object = object.clone();
             Box::pin(async move { composition_host::language::discovery(&executor, owner, object) })

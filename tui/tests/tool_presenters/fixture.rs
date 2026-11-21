@@ -70,23 +70,22 @@ impl Fixture {
     pub fn binding_interface(&self) -> String {
         tool_presenters::bindings::interface(&self.spec)
     }
-    pub fn registration_json(&self) -> String {
-        serde_json::to_string(&tool_presenters::Registration {
-            tool: self.spec.name.clone(),
-            generation: self.spec.generation,
-        })
-        .unwrap()
+    pub fn registration_lua(&self) -> String {
+        format!(
+            "{{tool={:?},generation={}}}",
+            self.spec.name, self.spec.generation
+        )
     }
     pub async fn mount_lua(&self, name: &str, source: &str) -> FiberId {
         let source = source
             .replace("TOOL_INTERFACE", &self.binding_interface())
-            .replace("REGISTRATION_JSON", &self.registration_json());
+            .replace("REGISTRATION_DATA", &self.registration_lua());
         let component = self
             .loader
             .load(Definition {
                 name: name.into(),
                 backend: "lua".into(),
-                source,
+                source: super::support::lua(source),
                 inject: vec![tool_presenters::INTERFACE.into(), self.binding_interface()],
                 provide: vec![],
             })

@@ -1,4 +1,5 @@
 //! 真实Lua组件注册动作并创建可点击节点；检查实际画面、原节点上下文与权限边界
+mod support;
 use composition_compat::{Definition, Loader};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use next_agent::*;
@@ -15,22 +16,23 @@ async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity(
         let desktop=DesktopSession::mount(&client,Bindings::default()).await.unwrap();
         let mut loader=Loader::new(app.executor(),app.interfaces());loader.backend("lua",composition_lua::LuaJit).unwrap();
         let source=r#"return function(ctx)
-            local buffer=ctx:require('ui.desktop/v1'):attach('test.node.action','NODE ACTION')
+            local p=protocol(ctx)
+            local buffer=ctx:require('ui.desktop/v2'):attach('test.node.action','NODE ACTION')
             local surface=buffer:surface()
-            local actions=ctx:require('ui.actions/v1')
+            local actions=ctx:require('ui.actions/v2')
             local calls=0
-            local handler=ctx:object(ctx:describe('ui.action_handler/v1'),{invoke=function(args)
-                local request=ctx:json_decode(args[1])
+            local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{invoke=function(args)
+                local request=args[1]
                 calls=calls+1
-                assert(request.action=='example.node' and request.version==1)
-                assert(request.node.node==1 and request.node.revision==1)
+                assert(request.action=='example.node' and tostring(request.version)=='1')
+                assert(tostring(request.node.value.node)=='1' and tostring(request.node.value.revision)=='1')
                 assert(request.window~=nil and request.buffer~=nil and request.arguments=='accepted')
                 buffer:update(buffer:revision(),'NODE_CLICK_RESULT')
                 return 'NODE_CLICK_DONE_'..calls
             end})
-            actions:register('{"id":"example.node","description":"节点动作","version":1,"parameters":{"kind":"String"}}',handler)
+            p.call(actions,'ui.actions/v2','register',{{id='example.node',description='节点动作',version=1,parameters={kind='String'}},handler})
             local function update(action,version,value)
-                return surface:commit(ctx:json_encode({revision=surface:revision(),edits={{op='put',node={id=1,click={id=action,version=version,arguments=value},content={kind='text',runs={{text='CLICK_NODE'}}}}},{op='root',id=1}}}))
+                return p.call(surface,'ui.surface/v2','commit',{{revision=surface:revision(),edits={{op='put',node={id=1,click={id=action,version=version,arguments=value},content={kind='text',runs={{text='CLICK_NODE'}}}}},{op='root',id=1}}}})
             end
             assert(not pcall(function()update('ui.quit',1,'accepted')end),'节点不能借用宿主动作')
             assert(not pcall(function()update('example.node',2,'accepted')end),'公开版本必须匹配')
@@ -38,7 +40,7 @@ async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity(
             update('example.node',1,'accepted')
             buffer:open(false)
         end"#;
-        let component=loader.load(Definition{name:"node.action".into(),backend:"lua".into(),source:source.into(),inject:vec!["ui.desktop/v1".into(),"ui.actions/v1".into()],provide:vec![]}).unwrap();
+        let component=loader.load(Definition{name:"node.action".into(),backend:"lua".into(),source:support::lua(source),inject:vec!["ui.desktop/v2".into(),"ui.actions/v2".into()],provide:vec![]}).unwrap();
         let provider=app.mount_in(&desktop.owner_context(),component).await.unwrap();
         desktop.dispatch(InputAction::Prepare{width:120,height:40}).await.unwrap();
         let mut terminal=Terminal::new(TestBackend::new(120,40)).unwrap();terminal.draw(|frame|desktop.draw(frame)).unwrap();

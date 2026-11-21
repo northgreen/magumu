@@ -74,3 +74,62 @@ pub(super) fn projection_size(projection: &crate::render::content::Projection) -
             2 + array(page, |line| counter.line(line))
         })
 }
+
+/// 与历史载荷预算一致的字节计数；不分配整份编码结果
+pub(super) fn document_size(document: &Document) -> usize {
+    fn style(style: &DocumentStyle) -> usize {
+        r#"{"foreground":,"background":,"add":,"remove":}"#.len()
+            + style.foreground.as_ref().map_or(4, |value| text(value))
+            + style.background.as_ref().map_or(4, |value| text(value))
+            + style.add.to_string().len()
+            + style.remove.to_string().len()
+            + if style.groups.is_empty() {
+                0
+            } else {
+                ",\"groups\":[]".len() + array(&style.groups, |value| text(value))
+            }
+    }
+    fn line(line: &DocumentLine) -> usize {
+        r#"{"spans":[],"style":,"alignment":}"#.len()
+            + array(&line.spans, |span| {
+                r#"{"text":,"style":}"#.len() + text(&span.text) + style(&span.style)
+            })
+            + style(&line.style)
+            + line.alignment.as_ref().map_or(4, |value| text(value))
+    }
+    fn block(value: &DocumentBlock) -> usize {
+        match value {
+            DocumentBlock::Text { lines } => {
+                r#"{"kind":"text","lines":[]}"#.len() + array(lines, line)
+            }
+            DocumentBlock::Card {
+                lines,
+                blocks,
+                style: value,
+                padding,
+            } => {
+                r#"{"kind":"card","lines":[],"style":,"padding":}"#.len()
+                    + array(lines, line)
+                    + style(value)
+                    + padding.to_string().len()
+                    + if blocks.is_empty() {
+                        0
+                    } else {
+                        ",\"blocks\":[]".len() + array(blocks, block)
+                    }
+            }
+            DocumentBlock::Table { headings, rows } => {
+                r#"{"kind":"table","headings":[],"rows":[]}"#.len()
+                    + array(headings, line)
+                    + array(rows, |row| 2 + array(row, line))
+            }
+        }
+    }
+    r#"{"blocks":[],"lines":[],"items":[],"pages":[]}"#.len()
+        + array(&document.blocks, block)
+        + array(&document.lines, line)
+        + array(&document.items, |item| {
+            r#"{"text":,"style":}"#.len() + text(&item.text) + style(&item.style)
+        })
+        + array(&document.pages, |page| 2 + array(page, line))
+}

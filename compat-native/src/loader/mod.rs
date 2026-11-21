@@ -8,6 +8,8 @@ use crate::{
     wire::{Request, Response},
 };
 mod codec;
+#[cfg(test)]
+mod frame_tests;
 use codec::{decode, encode};
 use composition_compat::{
     Backend, Contract, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor, Object,
@@ -91,21 +93,25 @@ impl Session {
         }))
     }
     fn step(&self, request: &Request) -> Result<Response> {
-        let input = serde_json::to_vec(request).map_err(|e| Error::Script(e.to_string()))?;
-        let mut output = Vec::<u8>::new();
+        let input =
+            crate::codec::encode(request).map_err(|e| Error::NativeProtocol(e.to_string()))?;
+        let mut output = FrameOutput::default();
         let code = unsafe {
             ((*self.api).step)(
                 self.state,
                 input.as_ptr(),
                 input.len(),
                 copy_output,
-                (&mut output as *mut Vec<u8>).cast(),
+                (&mut output as *mut FrameOutput).cast(),
             )
         };
         if code != 0 {
             return Err(Error::NativeAbi(code));
         }
-        serde_json::from_slice(&output).map_err(|e| Error::NativeProtocol(e.to_string()))
+        if output.invalid || !output.written {
+            return Err(Error::NativeProtocol("无效或重复的writer输出".into()));
+        }
+        crate::codec::decode(&output.bytes).map_err(|e| Error::NativeProtocol(e.to_string()))
     }
     async fn run(
         self: Rc<Self>,
@@ -122,7 +128,7 @@ impl Session {
         let mut response = self.checked_step(&request)?;
         loop {
             match response {
-                Response::Pending => {
+                Response::Pending {} => {
                     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                     response = self.checked_step(&Request::Poll { request: id })?;
                 }
@@ -248,14 +254,22 @@ impl Session {
         id
     }
 }
+#[derive(Default)]
+struct FrameOutput {
+    bytes: Vec<u8>,
+    written: bool,
+    invalid: bool,
+}
 unsafe extern "C" fn copy_output(user: *mut c_void, bytes: *const u8, length: usize) {
-    if length > 16 * 1024 * 1024 || bytes.is_null() {
+    let output = unsafe { &mut *user.cast::<FrameOutput>() };
+    if output.written || length > crate::codec::MAX_FRAME_BYTES || bytes.is_null() {
+        output.invalid = true;
         return;
     }
-    let output = unsafe { &mut *user.cast::<Vec<u8>>() };
-    if output.len().saturating_add(length) <= 16 * 1024 * 1024 {
-        output.extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, length) });
-    }
+    output.written = true;
+    output
+        .bytes
+        .extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, length) });
 }
 impl NativeLibrary {
     /// # Safety
@@ -264,8 +278,16 @@ impl NativeLibrary {
         let library = Rc::new(
             unsafe { Library::new(path.as_ref()) }.map_err(|e| Error::Script(e.to_string()))?,
         );
-        let entry = unsafe { library.get::<Entry>(b"composition_module_v1\0") }
-            .map_err(|e| Error::Script(e.to_string()))?;
+        let entry = match unsafe { library.get::<Entry>(b"composition_module_v2\0") } {
+            Ok(entry) => entry,
+            Err(error) => {
+                // Detect the old symbol without calling any old function table.
+                if unsafe { library.get::<Entry>(b"composition_module_v1\0") }.is_ok() {
+                    return Err(Error::UnsupportedAbi(1));
+                }
+                return Err(Error::NativeProtocol(format!("缺少ABI v2入口: {error}")));
+            }
+        };
         let api = unsafe { entry() };
         if api.is_null() {
             return Err(Error::NativeProtocol("空ABI入口".into()));
@@ -275,7 +297,7 @@ impl NativeLibrary {
             return Err(Error::UnsupportedAbi(version));
         }
         let probe = Session::new(library.clone(), api, None)?;
-        let Response::Description { contract } = probe.step(&Request::Describe)? else {
+        let Response::Description { contract } = probe.step(&Request::Describe {})? else {
             return Err(Error::InvalidContract("原生模块没有描述".into()));
         };
         contract.validate()?;

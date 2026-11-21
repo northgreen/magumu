@@ -4,7 +4,7 @@
 //! 旧工厂/VM沿原代次完成调用和清理，不迁移对象、不重放脚本顶层副作用
 use crate::*;
 use composition_compat::{
-    Contract, Definition, Effect, Endpoint, Interfaces, Kernel, Object, Value, language as protocol,
+    Definition, Effect, Endpoint, Interfaces, Kernel, Object, Value, language as protocol,
 };
 /// 固定原Backend代次的编译工厂；不是对“当前同名语言服务”的延迟查询
 #[derive(Clone)]
@@ -38,19 +38,11 @@ impl Application {
                 protocol::identity(name, version),
             )?;
             let description = backend.describe().await?;
-            let description: protocol::Description = serde_json::from_str(&description)
-                .map_err(|e| Error::InvalidDefinition(e.to_string()))?;
             if description.name != name {
                 return Err(Error::InvalidDefinition("语言后端名称不匹配".into()));
             }
             description.check(&request)?;
-            let factory = backend
-                .prepare(
-                    serde_json::to_string(&request)
-                        .map_err(|error| Error::InvalidDefinition(error.to_string()))?,
-                )
-                .await?
-                .object;
+            let factory = backend.prepare(request.clone()).await?.object;
             if factory.fingerprint() != protocol::factory_contract().fingerprint()? {
                 return Err(Error::ContractMismatch("language factory".into()));
             }
@@ -110,7 +102,11 @@ impl Compiled {
                     compiled.factory.clone(),
                     caller.clone(),
                 )?;
-                let output = factory.instantiate(Value::Object(kernel)).await?;
+                let output = factory
+                    .instantiate(protocol::Instantiate {
+                        kernel: Value::Object(kernel),
+                    })
+                    .await?;
                 Ok(Effect::read(protocol::bind_value(
                     &app.executor(),
                     caller,
@@ -165,54 +161,12 @@ pub fn retain(
     executor: composition_compat::LocalExecutor,
     object: Object,
 ) -> Result<Object> {
-    let contract: Contract = object.contract().clone();
-    let local = executor.clone();
-    Object::export(
-        &executor,
-        scope.context(),
-        contract,
-        move |caller, method, args| {
-            let (scope, executor, object) = (scope.clone(), local.clone(), object.clone());
-            Box::pin(async move {
-                let value = object.invoke(&caller, &method, args).await?;
-                Ok(Effect::read(retain_value(scope, executor, value)?))
-            })
-        },
-    )
+    object.retain(&executor, scope.context(), scope)
 }
 pub fn discovery(
     executor: &composition_compat::LocalExecutor,
     owner: composition_compat::GuestContext,
     object: Object,
 ) -> Result<Object> {
-    Object::export(
-        executor,
-        owner,
-        object.contract().clone(),
-        move |caller, method, args| {
-            let object = object.clone();
-            Box::pin(async move { Ok(Effect::read(object.invoke(&caller, &method, args).await?)) })
-        },
-    )
-}
-fn retain_value(
-    scope: Scope,
-    executor: composition_compat::LocalExecutor,
-    value: Value,
-) -> Result<Value> {
-    Ok(match value {
-        Value::Object(object) => Value::Object(retain(scope, executor, object)?),
-        Value::Handle(endpoint) => {
-            let local = executor.clone();
-            Value::Handle(executor.endpoint(move |caller, input| {
-                let (scope, executor, endpoint) = (scope.clone(), local.clone(), endpoint.clone());
-                Box::pin(async move {
-                    let _pin = scope.context().pin_installed().await?;
-                    let value = caller.invoke(endpoint, input).await?;
-                    Ok(Effect::read(retain_value(scope, executor, value)?))
-                })
-            })?)
-        }
-        other => other,
-    })
+    object.forward(executor, owner)
 }

@@ -47,6 +47,54 @@ impl Object {
         self.origin = source.origin.clone();
         self
     }
+    /// 增加外层owner和保活资源，只能转发原对象，不能替换实现或伪造origin。
+    /// 返回的嵌套能力同样保活；普通数据不经过重新编码。
+    pub fn forward(&self, executor: &LocalExecutor, owner: GuestContext) -> Result<Self> {
+        self.forward_guarded(executor, owner, (), false)
+    }
+    /// 原工厂及其派生能力持有同一保活资源，入口代理本身不延长业务owner。
+    pub fn retain<T: Clone + 'static>(
+        &self,
+        executor: &LocalExecutor,
+        owner: GuestContext,
+        keepalive: T,
+    ) -> Result<Self> {
+        self.forward_guarded(executor, owner, keepalive, true)
+    }
+    fn forward_guarded<T: Clone + 'static>(
+        &self,
+        executor: &LocalExecutor,
+        owner: GuestContext,
+        keepalive: T,
+        retain_outputs: bool,
+    ) -> Result<Self> {
+        let object = self.clone();
+        let local = executor.clone();
+        let binding = owner.clone();
+        Self::export(
+            executor,
+            owner,
+            self.contract().clone(),
+            move |caller, method, args| {
+                let (object, executor, owner, keepalive) = (
+                    object.clone(),
+                    local.clone(),
+                    binding.clone(),
+                    keepalive.clone(),
+                );
+                Box::pin(async move {
+                    let value = object.invoke(&caller, &method, args).await?;
+                    let value = if retain_outputs {
+                        retain_value(&executor, owner, keepalive, value)?
+                    } else {
+                        value
+                    };
+                    Ok(Effect::read(value))
+                })
+            },
+        )
+        .map(|object| object.inherit_origin(self))
+    }
     pub fn identity(&self) -> u64 {
         self.endpoint.identity()
     }
@@ -90,35 +138,7 @@ impl Object {
             let owner = owner.clone();
             let descriptor = descriptor.clone();
             let handler = handler.clone();
-            Box::pin(async move {
-                // 自身的清理任务已经由内核监管；再次钉住busy的自身会被当成新调用拒绝
-                let _lease = if context.core.is_cleanup() && context.identity() == owner.identity()
-                {
-                    None
-                } else {
-                    Some(owner.pin().await?)
-                };
-                let Value::Map(mut call) = value else {
-                    return Err(Error::ValueType("object invocation"));
-                };
-                let Some(Value::String(method)) = call.remove("method") else {
-                    return Err(Error::ValueType("method"));
-                };
-                let Some(Value::List(arguments)) = call.remove("arguments") else {
-                    return Err(Error::ValueType("arguments"));
-                };
-                descriptor.check_arguments(&method, &arguments)?;
-                let effect = handler(context, method.clone(), arguments).await?;
-                // 输出类型错误只改变结果，不能丢掉已成功获取资源的逆操作
-                let value = effect.value.and_then(|value| {
-                    descriptor.check_output(&method, &value)?;
-                    Ok(value)
-                });
-                Ok(Effect {
-                    value,
-                    undo: effect.undo,
-                })
-            })
+            Box::pin(dispatch_object(context, owner, descriptor, handler, value))
         })?;
         Ok(Self {
             origin: object_owner.clone(),
@@ -146,4 +166,116 @@ impl Object {
             )
             .await
     }
+}
+
+/// 端点只装配捕获；租约、解包及输出校验在同一具名调用中保持清理责任。
+async fn dispatch_object<F>(
+    context: GuestContext,
+    owner: composition_core::ActivationOwner,
+    descriptor: Arc<Contract>,
+    handler: std::rc::Rc<F>,
+    value: Value,
+) -> Result<Effect>
+where
+    F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
+{
+    // 自身清理由内核监管；再次钉住busy的自身会被当成新调用拒绝。
+    let _lease = if context.core.is_cleanup() && context.identity() == owner.identity() {
+        None
+    } else {
+        Some(owner.pin().await?)
+    };
+    let Value::Map(mut call) = value else {
+        return Err(Error::ValueType("object invocation"));
+    };
+    let Some(Value::String(method)) = call.remove("method") else {
+        return Err(Error::ValueType("method"));
+    };
+    let Some(Value::List(arguments)) = call.remove("arguments") else {
+        return Err(Error::ValueType("arguments"));
+    };
+    descriptor.check_arguments(&method, &arguments)?;
+    let effect = handler(context, method.clone(), arguments).await?;
+    // 输出类型错误只改变结果，不能丢掉已成功获取资源的逆操作。
+    let value = effect.value.and_then(|value| {
+        descriptor.check_output(&method, &value)?;
+        Ok(value)
+    });
+    Ok(Effect {
+        value,
+        undo: effect.undo,
+    })
+}
+
+fn retain_value<T: Clone + 'static>(
+    executor: &LocalExecutor,
+    owner: GuestContext,
+    keepalive: T,
+    value: Value,
+) -> Result<Value> {
+    Ok(match value {
+        Value::Object(object) => Value::Object(object.retain(executor, owner, keepalive)?),
+        Value::Handle(endpoint) => {
+            let local = executor.clone();
+            Value::Handle(executor.endpoint(move |caller, input| {
+                let (executor, owner, keepalive, endpoint) = (
+                    local.clone(),
+                    owner.clone(),
+                    keepalive.clone(),
+                    endpoint.clone(),
+                );
+                Box::pin(async move {
+                    let _lease =
+                        if caller.core.is_cleanup() && caller.identity() == owner.identity() {
+                            None
+                        } else {
+                            Some(owner.pin_installed().await?)
+                        };
+                    let value = caller.invoke(endpoint, input).await?;
+                    Ok(Effect::read(retain_value(
+                        &executor, owner, keepalive, value,
+                    )?))
+                })
+            })?)
+        }
+        Value::List(values) => Value::List(
+            values
+                .into_iter()
+                .map(|v| retain_value(executor, owner.clone(), keepalive.clone(), v))
+                .collect::<Result<_>>()?,
+        ),
+        Value::Map(values) => Value::Map(
+            values
+                .into_iter()
+                .map(|(k, v)| {
+                    Ok((
+                        k,
+                        retain_value(executor, owner.clone(), keepalive.clone(), v)?,
+                    ))
+                })
+                .collect::<Result<_>>()?,
+        ),
+        Value::Record { type_name, fields } => Value::Record {
+            type_name,
+            fields: fields
+                .into_iter()
+                .map(|(k, v)| {
+                    Ok((
+                        k,
+                        retain_value(executor, owner.clone(), keepalive.clone(), v)?,
+                    ))
+                })
+                .collect::<Result<_>>()?,
+        },
+        Value::Variant {
+            type_name,
+            case,
+            value,
+        } => Value::Variant {
+            type_name,
+            case,
+            value: Box::new(retain_value(executor, owner, keepalive, *value)?),
+        },
+        value => value,
+    })
 }

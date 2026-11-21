@@ -3,6 +3,7 @@
 //! 重入回调通过CALL切换当前调用通道；kernel能力仍来自原Bridge，不能借调用者提权。
 //! guest/import/released集合记录跨ABI对象引用，解释器回收与宿主租约释放需分别完成
 use super::{error, values};
+use composition_compat::ComponentValue;
 use composition_native::{
     Capability, Wire,
     sdk::{Host, NativeEffect},
@@ -16,7 +17,9 @@ pub(super) struct Bridge {
     pub imports: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
     pub released: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
 }
-tokio::task_local! {pub(super) static CALL:Bridge;}
+tokio::task_local! {
+    pub(super) static CALL: Bridge;
+}
 impl Bridge {
     pub fn active(&self) -> Self {
         self.with_host(
@@ -111,9 +114,16 @@ impl UserData for Bridge {
                 )
             },
         );
-        methods.add_method("describe_object", |_, _, object: mlua::AnyUserData| {
+        methods.add_method("describe_object", |lua, this, object: mlua::AnyUserData| {
             let proxy = object.borrow::<values::Proxy>()?;
-            serde_json::to_string(&proxy.capability.contract).map_err(mlua::Error::external)
+            let contract = proxy
+                .capability
+                .contract
+                .clone()
+                .ok_or_else(|| mlua::Error::external("对象缺少契约"))?;
+            let value = contract.into_value().map_err(mlua::Error::external)?;
+            let wire = values::data_to_wire(value).map_err(mlua::Error::external)?;
+            values::to_lua(lua, this, wire, 0)
         });
         methods.add_method("continue", |lua, this, function: Function| {
             let value = values::callback(lua, this, function).map_err(mlua::Error::external)?;
@@ -128,11 +138,9 @@ impl UserData for Bridge {
                 0,
             )
         });
-        methods.add_async_method("describe", |_, this, name: String| async move {
-            let Wire::String(value) = this.call("describe", vec![Wire::String(name)]).await? else {
-                return Err(mlua::Error::external("描述类型错误"));
-            };
-            Ok(value)
+        methods.add_async_method("describe", |lua, this, name: String| async move {
+            let value = this.call("describe", vec![Wire::String(name)]).await?;
+            values::to_lua(&lua, &this, value, 0)
         });
         methods.add_async_method("epoch", |_, this, ()| async move {
             let Wire::Unsigned(epoch) = this.call("epoch", vec![]).await? else {
@@ -251,9 +259,12 @@ impl UserData for Bridge {
                     .call(
                         view.id,
                         "spawn",
-                        vec![Wire::String(
-                            serde_json::to_string(&definition).map_err(mlua::Error::external)?,
-                        )],
+                        vec![
+                            values::data_to_wire(
+                                definition.into_value().map_err(mlua::Error::external)?,
+                            )
+                            .map_err(mlua::Error::external)?,
+                        ],
                     )
                     .await
                     .map_err(mlua::Error::external)?;
@@ -271,7 +282,7 @@ impl UserData for Bridge {
         });
         methods.add_method(
             "object",
-            |lua, this, (description, handlers): (String, mlua::Table)| {
+            |lua, this, (description, handlers): (mlua::Value, mlua::Table)| {
                 object(lua, this, description, handlers)
             },
         );
@@ -280,11 +291,13 @@ impl UserData for Bridge {
 fn object(
     lua: &Lua,
     bridge: &Bridge,
-    description: String,
+    description: mlua::Value,
     handlers: mlua::Table,
 ) -> mlua::Result<mlua::Value> {
-    let contract: composition_compat::Contract =
-        serde_json::from_str(&description).map_err(mlua::Error::external)?;
+    let description = values::from_lua(lua, bridge, description, 0)?;
+    let description = values::wire_to_data(description).map_err(mlua::Error::external)?;
+    let contract =
+        composition_compat::Contract::from_value(description).map_err(mlua::Error::external)?;
     contract.validate().map_err(mlua::Error::external)?;
     let mut methods = std::collections::BTreeMap::new();
     for name in contract.methods.keys() {
@@ -292,38 +305,41 @@ fn object(
         methods.insert(name.clone(), function);
     }
     let (lua_owned, owner) = (lua.clone(), bridge.clone());
-    let descriptor = contract.clone();
     let object = bridge
         .host
         .object(contract, move |host, name, args| {
-            let (lua, bridge, function, descriptor) = (
+            let (lua, bridge, function) = (
                 lua_owned.clone(),
                 owner.with_host(host),
                 methods.get(&name).cloned(),
-                descriptor.clone(),
             );
-            Box::pin(async move {
-                let function = function.ok_or("未知Lua方法")?;
-                let input =
-                    values::to_lua(&lua, &bridge, Wire::List(args.clone()), 0).map_err(error)?;
-                let (output, inverse): (mlua::Value, Option<Function>) = CALL
-                    .scope(bridge.clone(), function.call_async((input, bridge.clone())))
-                    .await
-                    .map_err(error)?;
-                let value = values::from_lua(&lua, &bridge, output, 0).map_err(error);
-                let cleanup = bridge.collect(&lua, value.as_ref().ok()).await;
-                let value = value.and_then(|value| cleanup.map(|_| value));
-                // 宿主也会校验契约；本地不丢弃转换失败时的逆操作
-                let _descriptor = descriptor;
-                Ok(NativeEffect {
-                    value,
-                    undo: inverse.map(|function| values::inverse(lua, bridge, function)),
-                })
-            })
+            Box::pin(invoke_method(lua, bridge, function, args))
         })
         .map_err(mlua::Error::external)?;
     if let Wire::Guest(cap) = &object {
         bridge.guests.borrow_mut().insert(cap.id);
     }
     values::to_lua(lua, bridge, object, 0)
+}
+
+/// bridge保留代码owner目录，CALL只切换本次宿主回调通道；转换失败仍交回inverse。
+async fn invoke_method(
+    lua: Lua,
+    bridge: Bridge,
+    function: Option<Function>,
+    args: Vec<Wire>,
+) -> Result<NativeEffect, String> {
+    let function = function.ok_or("未知Lua方法")?;
+    let input = values::to_lua(&lua, &bridge, Wire::List(args), 0).map_err(error)?;
+    let (output, inverse): (mlua::Value, Option<Function>) = CALL
+        .scope(bridge.clone(), function.call_async((input, bridge.clone())))
+        .await
+        .map_err(error)?;
+    let value = values::from_lua(&lua, &bridge, output, 0).map_err(error);
+    let cleanup = bridge.collect(&lua, value.as_ref().ok()).await;
+    let value = value.and_then(|value| cleanup.map(|_| value));
+    Ok(NativeEffect {
+        value,
+        undo: inverse.map(|function| values::inverse(lua, bridge, function)),
+    })
 }

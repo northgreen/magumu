@@ -16,7 +16,7 @@ mod tests {
     use std::collections::BTreeMap;
     #[test]
     fn generated_surface_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "surface".into(),
@@ -46,6 +46,10 @@ mod tests {
                 ),
             ]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        previous.methods.get_mut("commit").unwrap().arguments =
+            vec![Batch::shape(&mut previous.types)];
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -68,18 +72,18 @@ pub struct Surface {
     authority: Authority,
     buffer: BufferId,
 }
-#[component_interface(namespace = "ui", name = "surface", version = 1)]
+#[component_interface(namespace = "ui", name = "surface", version = 2)]
 impl Surface {
     pub async fn revision(&self, caller: GuestContext) -> Result<u64> {
         let _lease = self.authority.pin(&caller).await?;
         Ok(self.current()?.1.revision())
     }
-    pub async fn commit(&self, caller: GuestContext, input: String) -> Result<u64> {
+    pub async fn commit(&self, caller: GuestContext, batch: Batch) -> Result<u64> {
         let _lease = self.authority.pin(&caller).await?;
         if caller.is_cleanup() {
             return Err(foreign("清理阶段不能更新显示树"));
         }
-        let prepared = self.prepare(input).await?;
+        let prepared = self.prepare(batch).await?;
         // 计算池运行期间可收键；必须再次核对原内容owner与绑定，不能仅信任初次pin
         let _commit_lease = self.authority.pin(&caller).await?;
         self.publish(prepared)
@@ -116,8 +120,11 @@ impl Surface {
         Ok((buffer.revision, tree))
     }
 
-    async fn prepare(&self, input: String) -> Result<Prepared> {
-        if input.len() > 8_388_608 {
+    async fn prepare(&self, batch: Batch) -> Result<Prepared> {
+        if batch.edits.len() > 8192 {
+            return Err(foreign("每批显示更新最多8192项"));
+        }
+        if batch.payload_size() > 8_388_608 {
             return Err(foreign("显示更新超过8MiB"));
         }
         let (buffer_revision, tree) = self.current()?;
@@ -135,7 +142,6 @@ impl Surface {
         let checked_actions = actions.clone();
         let tree_revision = tree.revision();
         let updated = tokio::task::spawn_blocking(move || {
-            let batch: Batch = serde_json::from_str(&input).map_err(foreign)?;
             let mut candidate = tree.as_ref().clone();
             candidate.apply(batch, &groups).map_err(foreign)?;
             scene_actions::validate(&candidate, &checked_actions).map_err(foreign)?;

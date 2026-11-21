@@ -6,13 +6,13 @@ Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产
 
 ## 组件与配色边界
 
-- 内容组件向 `ui.highlights/v1` 声明组名和用途，不允许携带颜色或默认链接
+- 内容组件向 `ui.highlights/v2` 声明Declaration列表，不允许携带颜色或默认链接
 - 节点只保存 `highlight` 引用，不允许内联Style或颜色
-- `ui.theme/v1` 只读；独立的 `ui.theme_control/v1` 才能替换主题
+- `ui.theme/v2` 只读；独立的 `ui.theme_control/v2` 才能替换主题
 - 普通组件清单不能要求theme_control，也不能替换高亮目录或主题基础权威
 - 原生可信宿主可明确装配配色提供者；内容组件不会因此获得控制能力
 
-`ui.theme_provider/v1.snapshot()`返回主题JSON，默认配色也是独立core组件。Lua/原生主题组件可通过普通UI服务目标替换它，既不要求Desktop也不要求theme_control。宿主监视提供者代次，只在变更时读取/编译主题；普通按键不查询目录。坏JSON、坏链接或退役的迟到结果保留原主题，同一坏代次不逐帧重试。提供者卸载后保留最后有效配色
+`ui.theme_provider/v2.snapshot()`直接返回Theme，默认配色也是独立core组件。Lua/原生主题组件可通过普通UI服务目标替换它，既不要求Desktop也不要求theme_control。宿主监视提供者代次，只在变更时读取/编译主题；普通按键不查询目录。错类型、坏链接或退役的迟到结果保留原主题，同一坏代次不逐帧重试。提供者卸载后保留最后有效配色
 
 加载Lua运行时后可直接运行：
 
@@ -25,14 +25,16 @@ scene组件只声明example.panel.*并创建布局；theme组件只提供对应�
 
 ## Surface API
 
-通过 `ui.desktop/v1.attach(key,title)` 取得自己的Buffer，再调用 `buffer.surface()` 返回 `ui.surface/v1` 对象
+通过 `ui.desktop/v2.attach(key,title)` 取得自己的Buffer，再调用 `buffer.surface()` 返回 `ui.surface/v2` 对象
 
 ```text
 surface.revision() → u64
-surface.commit(批次JSON) → 新树revision
+surface.commit(Batch) → 新树revision
 ```
 
 树revision与Buffer revision分别管理。一次树提交会推进Buffer revision；配色变化不会修改其中任何一个
+
+以下JSON只说明数据结构，不是请求文本。实际Batch、Edit、Node、Content和Geometry使用稳定名义Record/Variant，Rust客户端直接接DTO，Lua通过通用record/variant构造同一协议。完整规则见[PROTOCOLS.md](PROTOCOLS.md)
 
 ```json
 {
@@ -54,7 +56,7 @@ surface.commit(批次JSON) → 新树revision
 提交前，内容组件调用高亮目录：
 
 ```text
-ui.highlights/v1.declare('[{"name":"example.title","purpose":"标题"}]')
+ui.highlights/v2.declare(Vec<Declaration>)
 ```
 
 `declare`的回执属于调用组件，退役时撤销其声明；不删除独立主题的赋值。`snapshot()`提供声明及未赋值组列表。共享语义组可以由多个组件分别声明，各自生命周期独立
@@ -103,13 +105,13 @@ ui.highlights/v1.declare('[{"name":"example.title","purpose":"标题"}]')
 
 `style`支持foreground/background和add/remove，效果名为bold/dim/italic/underline/reverse/strike。颜色接受调色板名称或终端颜色/十六进制颜色；链接目标必须存在，循环与同时添加/移除同一效果被拒绝
 
-主题控制接口为`replace(expected_revision, JSON)`，先在计算池编译，提交前复核revision。任何错误都保留旧主题。只读`snapshot()`返回主题和当前revision
+主题控制接口为`replace(expected_revision, Theme)`，先在计算池编译，提交前复核revision。任何错误都保留旧主题。只读`snapshot()`返回ThemeSnapshot，包含主题和当前revision
 
 未赋值的组保留基础/父级样式并出现在诊断列表中，不由内容组件偷偷补配色。主题切换只重新生成单元格，复用既有节点几何与文本流
 
 ## 资源与限制
 
-树最多4096节点、64层、8MiB文本，每批最多8192项；更新JSON最多8MiB。单个Text最多65536片段，布局总共最多131072屏幕行；终端控制字符被拒绝，不作为ANSI执行
+树最多4096节点、64层、8MiB文本，每批最多8192项；类型化批次仍受8MiB载荷预算限制。单个Text最多65536片段，布局总共最多131072屏幕行；终端控制字符被拒绝，不作为ANSI执行
 
 可信Document适配器有独立的源行预算：最多65536源行、65538内部节点，通常每64行合为一页，不能通过Surface获得这个扩大的节点额度。内容更新候选失败不发布节点或索引；窗口布局缓存只保留当前可见宽度与分页。词边界页按稳定前缀复用已有Placement和文本流，避免每次追加重复测量整段历史
 

@@ -7,8 +7,8 @@ use composition_compat::{
 use crossterm::event::{KeyCode, KeyModifiers};
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-pub const INTERFACE: &str = "ui.commands/v1";
-pub(super) const CONTROL: &str = "ui.command_control/v1";
+pub const INTERFACE: &str = "ui.commands/v2";
+pub(super) const CONTROL: &str = "ui.command_control/v2";
 pub use super::builtin_commands::{CommandHandler, CommandHandlerClient};
 pub fn handler_contract() -> Contract {
     CommandHandler::contract()
@@ -22,18 +22,17 @@ fn control_contract() -> Contract {
 pub struct CommandDirectory {
     registry: Rc<Registry>,
 }
-#[component_interface(namespace = "ui", name = "commands", version = 1)]
+#[component_interface(namespace = "ui", name = "commands", version = 2)]
 impl CommandDirectory {
-    pub async fn snapshot(&self) -> composition_compat::Result<String> {
+    pub async fn snapshot(&self) -> composition_compat::Result<Vec<SlashCommand>> {
         self.registry.snapshot().await
     }
     pub async fn register(
         &self,
         caller: GuestContext,
-        input: String,
+        spec: SlashCommand,
         callback: ObjectRef<CommandHandler>,
     ) -> composition_compat::Result<TypedEffect<()>> {
-        let spec = serde_json::from_str(&input).map_err(foreign)?;
         typed_registration(
             self.registry
                 .clone()
@@ -45,15 +44,14 @@ impl CommandDirectory {
 pub(super) struct CommandControl {
     registry: Rc<Registry>,
 }
-#[component_interface(namespace = "ui", name = "command_control", version = 1)]
+#[component_interface(namespace = "ui", name = "command_control", version = 2)]
 impl CommandControl {
     pub async fn register(
         &self,
         caller: GuestContext,
-        input: String,
+        spec: SlashCommand,
         callback: ObjectRef<CommandHandler>,
     ) -> composition_compat::Result<TypedEffect<()>> {
-        let spec = serde_json::from_str(&input).map_err(foreign)?;
         typed_registration(
             self.registry
                 .clone()
@@ -64,10 +62,9 @@ impl CommandControl {
     pub async fn execute(
         &self,
         caller: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<String> {
-        let request = serde_json::from_str(&input).map_err(foreign)?;
-        serde_json::to_string(&self.registry.execute(caller, request).await).map_err(foreign)
+        request: Invocation,
+    ) -> composition_compat::Result<Result<Execution>> {
+        Ok(self.registry.execute(caller, request).await)
     }
 }
 fn typed_registration(effect: Effect) -> composition_compat::Result<TypedEffect<()>> {
@@ -87,13 +84,13 @@ mod contract_tests {
         let handler = InterfaceId {
             namespace: "ui".into(),
             name: "command_handler".into(),
-            major: 1,
+            major: 2,
         };
         let register = Method {
             arguments: vec![Shape::String, Shape::Object(handler)],
             output: Shape::Null,
         };
-        let public = Contract {
+        let mut public = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "commands".into(),
@@ -111,7 +108,7 @@ mod contract_tests {
                 ),
             ]),
         };
-        let control = Contract {
+        let mut control = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "command_control".into(),
@@ -129,6 +126,18 @@ mod contract_tests {
                 ),
             ]),
         };
+        public.interface.major = 2;
+        control.interface.major = 2;
+        public.methods.get_mut("register").unwrap().arguments[0] =
+            SlashCommand::shape(&mut public.types);
+        control.methods.get_mut("register").unwrap().arguments[0] =
+            SlashCommand::shape(&mut control.types);
+        public.methods.get_mut("snapshot").unwrap().output =
+            Vec::<SlashCommand>::shape(&mut public.types);
+        control.methods.get_mut("execute").unwrap().arguments =
+            vec![Invocation::shape(&mut control.types)];
+        control.methods.get_mut("execute").unwrap().output =
+            Result::<Execution>::shape(&mut control.types);
         assert_eq!(
             contract().fingerprint().unwrap(),
             public.fingerprint().unwrap()
@@ -148,6 +157,170 @@ mod contract_tests {
         assert_eq!(typed.value, Err(composition_compat::Error::Closed));
         assert!(typed.undo.is_some());
     }
+
+    #[tokio::test]
+    async fn public_handler_cannot_return_a_structured_builtin_reply() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let app = Application::new();
+                app.start().await.unwrap();
+                let scope = app.scope_root("public.command", vec![]).await.unwrap();
+                let owner = scope.context();
+                let callback = Object::export(
+                    &app.executor(),
+                    owner.clone(),
+                    handler_contract(),
+                    |_, _, _| {
+                        Box::pin(async {
+                            let output = Execution::Builtin(super::super::desktop::InputReply {
+                                command: Some(next_agent::Command::CreateTask {
+                                    title: "forged".into(),
+                                    acceptance: "forged".into(),
+                                    parent: None,
+                                    dependencies: vec![],
+                                }),
+                                auto_assign: None,
+                                quitting: false,
+                            });
+                            Ok(Effect::read(Ok::<_, Error>(output).into_value()?))
+                        })
+                    },
+                )
+                .unwrap();
+                let (changes, _) = tokio::sync::watch::channel(0);
+                let registry = Registry {
+                    desktop: RefCell::new(None),
+                    entries: RefCell::new(BTreeMap::from([(
+                        "/spoof".into(),
+                        Entry {
+                            spec: SlashCommand {
+                                name: "/spoof".into(),
+                                usage: String::new(),
+                                description: "untrusted".into(),
+                                shortcut: None,
+                                generation: 1,
+                            },
+                            owner: owner.core_owner(),
+                            callback,
+                            trusted: false,
+                        },
+                    )])),
+                    next: std::cell::Cell::new(2),
+                    runtime: app.runtime(),
+                    changes,
+                };
+                let result = registry
+                    .execute(
+                        owner,
+                        Invocation {
+                            text: "/spoof".into(),
+                            generation: 1,
+                            window: None,
+                            buffer: None,
+                            agent: None,
+                        },
+                    )
+                    .await;
+                assert!(matches!(result, Err(Error::InvalidOutput(_))));
+                drop(registry);
+                scope.close().await.unwrap();
+                app.shutdown().await.unwrap();
+                assert_eq!(app.executor().live_endpoints(), 0);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn late_command_reply_cannot_cross_registration_generations() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let app = Application::new();
+                app.start().await.unwrap();
+                let scope = app.scope_root("late.command", vec![]).await.unwrap();
+                let owner = scope.context();
+                let entered = Rc::new(tokio::sync::Notify::new());
+                let release = Rc::new(tokio::sync::Notify::new());
+                let callback = {
+                    let entered = entered.clone();
+                    let release = release.clone();
+                    Object::export(
+                        &app.executor(),
+                        owner.clone(),
+                        handler_contract(),
+                        move |_, _, _| {
+                            let entered = entered.clone();
+                            let release = release.clone();
+                            Box::pin(async move {
+                                entered.notify_one();
+                                release.notified().await;
+                                let result = Ok::<_, Error>(Execution::Notice("旧结果".into()));
+                                Ok(Effect::read(result.into_value()?))
+                            })
+                        },
+                    )
+                    .unwrap()
+                };
+                let (changes, _) = tokio::sync::watch::channel(0);
+                let registry = Rc::new(Registry {
+                    desktop: RefCell::new(None),
+                    entries: RefCell::new(BTreeMap::from([(
+                        "/late".into(),
+                        Entry {
+                            spec: SlashCommand {
+                                name: "/late".into(),
+                                usage: String::new(),
+                                description: "迟到回调".into(),
+                                shortcut: None,
+                                generation: 1,
+                            },
+                            owner: owner.core_owner(),
+                            callback,
+                            trusted: false,
+                        },
+                    )])),
+                    next: std::cell::Cell::new(2),
+                    runtime: app.runtime(),
+                    changes,
+                });
+                let invocation = Invocation {
+                    text: "/late".into(),
+                    generation: 1,
+                    window: None,
+                    buffer: None,
+                    agent: None,
+                };
+                let task = {
+                    let registry = registry.clone();
+                    tokio::task::spawn_local(
+                        async move { registry.execute(owner, invocation).await },
+                    )
+                };
+                tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
+                    .await
+                    .unwrap();
+
+                // 同名、同owner、同handler仍不代表同一次注册。
+                registry
+                    .entries
+                    .borrow_mut()
+                    .get_mut("/late")
+                    .unwrap()
+                    .spec
+                    .generation = 2;
+                release.notify_one();
+                let result = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(result, Err(Error::InvalidTransition(message))
+                    if message == "命令注册代次已变化"));
+                drop(registry);
+                scope.close().await.unwrap();
+                app.shutdown().await.unwrap();
+                assert_eq!(app.executor().live_endpoints(), 0);
+            })
+            .await;
+    }
 }
 #[derive(Clone)]
 struct Entry {
@@ -156,8 +329,10 @@ struct Entry {
     callback: Object,
     trusted: bool,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.command.invocation", version = 2)]
 pub struct Invocation {
     pub text: String,
     pub generation: u64,
@@ -167,6 +342,8 @@ pub struct Invocation {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.command.execution", version = 2)]
 pub enum Execution {
     Notice(String),
     Builtin(super::desktop::InputReply),
@@ -272,7 +449,7 @@ fn export_command_registry(
     Ok(vec![public, private])
 }
 impl Registry {
-    async fn snapshot(&self) -> composition_compat::Result<String> {
+    async fn snapshot(&self) -> composition_compat::Result<Vec<SlashCommand>> {
         let status = self.runtime.status().await?;
         let specs = self
             .entries
@@ -289,7 +466,7 @@ impl Registry {
             })
             .map(|entry| entry.spec.clone())
             .collect::<Vec<_>>();
-        serde_json::to_string(&specs).map_err(foreign)
+        Ok(specs)
     }
     async fn register(
         self: Rc<Self>,
@@ -304,7 +481,7 @@ impl Registry {
         validate(&spec).map_err(foreign)?;
         if callback.fingerprint() != handler_contract().fingerprint()? {
             return Err(composition_compat::Error::ContractMismatch(
-                "ui.command_handler/v1".into(),
+                "ui.command_handler/v2".into(),
             ));
         }
         let previous = self.entries.borrow().get(&spec.name).cloned();
@@ -378,9 +555,7 @@ impl Registry {
                         if let Some(desktop) = desktop {
                             desktop
                                 .in_context(context)
-                                .commands_changed(
-                                    serde_json::to_string(&(name, generation)).map_err(foreign)?,
-                                )
+                                .commands_changed(name, generation)
                                 .await?;
                         }
                     }
@@ -392,6 +567,7 @@ impl Registry {
         Ok(effect)
     }
     async fn execute(&self, caller: GuestContext, request: Invocation) -> Result<Execution> {
+        // 查找并捕获原注册；回调不能在等待后被同名新代次接管。
         let name = request.text.split_whitespace().next().unwrap_or("");
         let entry = self
             .entries
@@ -407,19 +583,38 @@ impl Registry {
             .pin_live()
             .await
             .map_err(|error| bridge(error.into()))?;
-        let callback = CommandHandlerClient::new(entry.callback, caller).map_err(bridge)?;
-        let output = callback
-            .invoke(serde_json::to_string(&request)?)
-            .await
-            .map_err(bridge)?;
-        if entry.trusted {
-            let reply = serde_json::from_str::<Result<super::desktop::InputReply>>(&output)??;
-            Ok(Execution::Builtin(reply))
-        } else {
-            if output.len() > 16_384 {
+        self.validate_current(name, &entry)?;
+        let callback = CommandHandlerClient::new(entry.callback.clone(), caller).map_err(bridge)?;
+        let name = name.to_owned();
+        let output = callback.invoke(request).await.map_err(bridge)??;
+        // pin及回调都可能让出调度权，返回值验证不能替代注册身份复核。
+        self.validate_current(&name, &entry)?;
+        validate_execution(output, entry.trusted)
+    }
+
+    fn validate_current(&self, name: &str, expected: &Entry) -> Result<()> {
+        let current = self.entries.borrow();
+        if !current.get(name).is_some_and(|entry| {
+            entry.spec.generation == expected.spec.generation
+                && entry.owner.identity() == expected.owner.identity()
+                && entry.callback.identity() == expected.callback.identity()
+        }) {
+            return Err(Error::InvalidTransition("命令注册代次已变化".into()));
+        }
+        Ok(())
+    }
+}
+
+/// 权限判定属于目录，不信任扩展自己声明的Execution分支。
+fn validate_execution(output: Execution, trusted: bool) -> Result<Execution> {
+    match output {
+        Execution::Builtin(reply) if trusted => Ok(Execution::Builtin(reply)),
+        Execution::Builtin(_) => Err(Error::InvalidOutput("公共命令回调不能返回业务操作".into())),
+        Execution::Notice(message) => {
+            if message.len() > 16_384 {
                 return Err(Error::InvalidOutput("命令提示超过16KiB".into()));
             }
-            Ok(Execution::Notice(output))
+            Ok(Execution::Notice(message))
         }
     }
 }
@@ -434,8 +629,7 @@ pub(super) async fn snapshot(
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = CommandDirectoryClient::new(object, scope.context()).map_err(bridge)?;
-        let output = client.snapshot().await.map_err(bridge)?;
-        serde_json::from_str(&output).map_err(Error::from)
+        client.snapshot().await.map_err(bridge)
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);
@@ -453,11 +647,7 @@ pub(super) async fn execute(
     let result = async {
         let object = scope.require(CONTROL).await.map_err(bridge)?;
         let client = CommandControlClient::new(object, scope.context()).map_err(bridge)?;
-        let output = client
-            .execute(serde_json::to_string(&request)?)
-            .await
-            .map_err(bridge)?;
-        serde_json::from_str::<Result<Execution>>(&output).map_err(Error::from)?
+        client.execute(request).await.map_err(bridge)?
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);

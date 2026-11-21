@@ -5,15 +5,84 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 #[tokio::test]
 async fn objects_created_during_a_call_belong_to_lua_owner_not_rust_caller() {
-    tokio::task::LocalSet::new().run_until(async{
-        use std::collections::BTreeMap;
-        let f=Fixture::new().await;let contract=Contract{interface:InterfaceId{namespace:"demo".into(),name:"created".into(),major:1},types:BTreeMap::new(),methods:BTreeMap::from([("get".into(),Method{arguments:vec![],output:Shape::String})])};
-        let source=format!(r#"return function(ctx) ctx:provide('test.lua/v1',function(_,caller) return caller:object([=[{}]=],{{get=function() return 'owned-by-lua' end}}) end) end"#,serde_json::to_string(&contract).unwrap());
-        let owner=f.rt.insert(f.loader.load(definition("owner",&source,&[],&["test.lua/v1"])).unwrap(),View::default()).await.unwrap();f.observer().await;quiet(&f.rt).await;let ctx=f.ctx.borrow().clone().unwrap();let Value::Object(object)=ctx.call("test.lua/v1",Value::Null).await.unwrap()else{panic!("expected object");};
-        let slot=Rc::new(RefCell::new(None));let save=slot.clone();let client=f.loader.native(definition("independent-client","",&[],&[]),move|ctx,_|{let save=save.clone();Box::pin(async move{*save.borrow_mut()=Some(ctx);Ok(Effect::read(Value::Null))})}).unwrap();f.rt.insert(client,View::default()).await.unwrap();quiet(&f.rt).await;let independent=slot.borrow().clone().unwrap();
-        assert_eq!(object.invoke(&independent,"get",vec![]).await.unwrap().string().unwrap(),"owned-by-lua");f.rt.retire(owner).await.unwrap();quiet(&f.rt).await;
-        assert!(matches!(object.invoke(&independent,"get",vec![]).await,Err(Error::Core(composition_core::Error::StaleActivation))));f.close().await;
-    }).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use std::collections::BTreeMap;
+            let f = Fixture::new().await;
+            let contract = Contract {
+                interface: InterfaceId {
+                    namespace: "demo".into(),
+                    name: "created".into(),
+                    major: 1,
+                },
+                types: BTreeMap::new(),
+                methods: BTreeMap::from([(
+                    "get".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::String,
+                    },
+                )]),
+            };
+            f.loader.interfaces().declare_contract(contract).unwrap();
+            let source = r#"return function(ctx)
+            ctx:provide('test.lua/v1',function(_,caller)
+                return caller:object(caller:describe('demo.created/v1'), {
+                    get=function() return 'owned-by-lua' end
+                })
+            end)
+        end"#;
+            let owner =
+                f.rt.insert(
+                    f.loader
+                        .load(definition("owner", source, &[], &["test.lua/v1"]))
+                        .unwrap(),
+                    View::default(),
+                )
+                .await
+                .unwrap();
+            f.observer().await;
+            quiet(&f.rt).await;
+            let ctx = f.ctx.borrow().clone().unwrap();
+            let Value::Object(object) = ctx.call("test.lua/v1", Value::Null).await.unwrap() else {
+                panic!("expected object");
+            };
+            let slot = Rc::new(RefCell::new(None));
+            let save = slot.clone();
+            let client = f
+                .loader
+                .native(
+                    definition("independent-client", "", &[], &[]),
+                    move |ctx, _| {
+                        let save = save.clone();
+                        Box::pin(async move {
+                            *save.borrow_mut() = Some(ctx);
+                            Ok(Effect::read(Value::Null))
+                        })
+                    },
+                )
+                .unwrap();
+            f.rt.insert(client, View::default()).await.unwrap();
+            quiet(&f.rt).await;
+            let independent = slot.borrow().clone().unwrap();
+            assert_eq!(
+                object
+                    .invoke(&independent, "get", vec![])
+                    .await
+                    .unwrap()
+                    .string()
+                    .unwrap(),
+                "owned-by-lua"
+            );
+            f.rt.retire(owner).await.unwrap();
+            quiet(&f.rt).await;
+            assert!(matches!(
+                object.invoke(&independent, "get", vec![]).await,
+                Err(Error::Core(composition_core::Error::StaleActivation))
+            ));
+            f.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -163,20 +232,19 @@ async fn unknown_object_methods_are_proxied_both_directions_without_type_binding
                     },
                 )]),
             };
-            let source = format!(
+            f.loader.interfaces().declare_contract(contract.clone()).unwrap();
+            let source =
                 r#"return function(ctx)
-            local guest = ctx:object([=[{}]=], {{ echo=function(args) return args[1] end }})
+            local guest = ctx:object(ctx:describe('runtime.unknown-object/v1'), { echo=function(args) return args[1] end })
             ctx:provide('test.lua/v1', function(value)
-                return {{ value.object:echo(value.number), guest }}
+                return { value.object:echo(value.number), guest }
             end)
-        end"#,
-                serde_json::to_string(&contract).unwrap()
-            );
+        end"#;
             // 测试代码只依赖通用 Object，不注册这个业务类型的 Lua UserData
             let provider =
                 f.rt.insert(
                     f.loader
-                        .load(definition("objects", &source, &[], &["test.lua/v1"]))
+                        .load(definition("objects", source, &[], &["test.lua/v1"]))
                         .unwrap(),
                     View::default(),
                 )

@@ -10,15 +10,46 @@ use composition_compat::{
 use next_agent::{Application, Error};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
-pub(super) const INTERFACE: &str = "ui.desktop_control/v1";
+pub(super) const INTERFACE: &str = "ui.desktop_control/v2";
 #[cfg(test)]
 mod contract_tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
+    fn notice_can_change_focus_but_not_origin_binding_or_registration() {
+        let mut ui = Ui::new(next_agent::Snapshot::default());
+        ui.initialize_workspace();
+        let tab = ui.desktop.active_tab().unwrap();
+        let original = ui.desktop.focused().unwrap();
+        ui.commands.push(crate::commands::SlashCommand {
+            name: "/probe".into(),
+            usage: String::new(),
+            description: "test".into(),
+            shortcut: None,
+            generation: 7,
+        });
+        let request = capture_command(&ui, "/probe".into()).unwrap();
+        let buffer = ui
+            .desktop
+            .create_buffer("panel", crate::AppBuffer::extension());
+        let panel = ui.desktop.add_tiled(tab, buffer, true).unwrap();
+        ui.desktop.focus(panel).unwrap();
+        assert!(validate_notice_target(&ui, &request).is_ok());
+        assert!(matches!(
+            validate_command_target(&ui, &request),
+            Err(Error::InvalidTransition(_))
+        ));
+
+        ui.commands.last_mut().unwrap().generation = 8;
+        assert!(validate_notice_target(&ui, &request).is_err());
+        ui.commands.last_mut().unwrap().generation = 7;
+        ui.desktop.close_window(original).unwrap();
+        assert!(validate_notice_target(&ui, &request).is_err());
+    }
+    #[test]
     fn generated_control_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "desktop_control".into(),
@@ -87,6 +118,26 @@ mod contract_tests {
                 ),
             ]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        previous
+            .methods
+            .get_mut("commands_changed")
+            .unwrap()
+            .arguments = vec![
+            String::shape(&mut previous.types),
+            u64::shape(&mut previous.types),
+        ];
+        previous.methods.get_mut("snapshot").unwrap().output =
+            super::super::DesktopSnapshot::shape(&mut previous.types);
+        previous.methods.get_mut("dispatch").unwrap().arguments =
+            vec![InputAction::shape(&mut previous.types)];
+        previous.methods.get_mut("dispatch").unwrap().output =
+            next_agent::Result::<InputReply>::shape(&mut previous.types);
+        previous.methods.get_mut("command").unwrap().arguments =
+            vec![CommandInput::shape(&mut previous.types)];
+        previous.methods.get_mut("command").unwrap().output =
+            next_agent::Result::<InputReply>::shape(&mut previous.types);
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -98,6 +149,8 @@ pub(super) fn contract() -> Contract {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.command.input", version = 2)]
 pub(super) struct CommandInput {
     pub buffer: Option<u64>,
     pub text: String,
@@ -113,14 +166,14 @@ pub(super) struct Control {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
 }
-#[component_interface(namespace = "ui", name = "desktop_control", version = 1)]
+#[component_interface(namespace = "ui", name = "desktop_control", version = 2)]
 impl Control {
     pub fn commands_dirty(&self) -> composition_compat::Result<()> {
         self.state.borrow_mut().commands_dirty = true;
         Ok(())
     }
-    pub fn snapshot(&self) -> composition_compat::Result<String> {
-        serde_json::to_string(&super::snapshot::capture(&self.state.borrow())).map_err(foreign)
+    pub fn snapshot(&self) -> composition_compat::Result<super::DesktopSnapshot> {
+        Ok(super::snapshot::capture(&self.state.borrow()))
     }
     pub fn completion_offline(&self, caller: GuestContext) -> composition_compat::Result<()> {
         let mut state = self.state.borrow_mut();
@@ -131,8 +184,11 @@ impl Control {
         }
         Ok(())
     }
-    pub fn commands_changed(&self, input: String) -> composition_compat::Result<()> {
-        let (name, generation): (String, u64) = serde_json::from_str(&input).map_err(foreign)?;
+    pub fn commands_changed(
+        &self,
+        name: String,
+        generation: u64,
+    ) -> composition_compat::Result<()> {
         let mut state = self.state.borrow_mut();
         state.commands_dirty = true;
         let commands = state
@@ -166,8 +222,10 @@ impl Control {
         super::desktop::touch(&self.changes);
         Ok(())
     }
-    pub fn command(&self, input: String) -> composition_compat::Result<String> {
-        let request: CommandInput = serde_json::from_str(&input).map_err(foreign)?;
+    pub fn command(
+        &self,
+        request: CommandInput,
+    ) -> composition_compat::Result<next_agent::Result<InputReply>> {
         let mut state = self.state.borrow_mut();
         let output = if state.desktop.focused().map(|id| id.0) != request.window
             || state
@@ -186,17 +244,12 @@ impl Control {
                 .command(request.text)
                 .map(|command| reply(&state, command))
         };
-        serde_json::to_string(&output).map_err(foreign)
+        Ok(output)
     }
-    pub async fn dispatch(&self, input: String) -> composition_compat::Result<String> {
-        let input: InputAction = if input.len() > 65_536 {
-            tokio::task::spawn_blocking(move || serde_json::from_str(&input))
-                .await
-                .map_err(foreign)?
-                .map_err(foreign)?
-        } else {
-            serde_json::from_str(&input).map_err(foreign)?
-        };
+    pub async fn dispatch(
+        &self,
+        input: InputAction,
+    ) -> composition_compat::Result<next_agent::Result<InputReply>> {
         let safety = if let InputAction::Key(key) = &input {
             crate::keys::safety(&self.state.borrow(), *key).map(|_| *key)
         } else {
@@ -205,7 +258,7 @@ impl Control {
         if let Some(key) = safety {
             let response = self.key(key).await;
             super::desktop::touch(&self.changes);
-            return serde_json::to_string(&response).map_err(foreign);
+            return Ok(response);
         }
         let notify = !matches!(input, InputAction::Prepare { .. } | InputAction::State);
         self.refresh_commands().await?;
@@ -247,7 +300,7 @@ impl Control {
         if notify {
             super::desktop::touch(&self.changes);
         }
-        serde_json::to_string(&output).map_err(foreign)
+        Ok(output)
     }
 }
 impl Control {
@@ -316,11 +369,11 @@ impl Control {
             }
         }
         if action.starts_with("edit.") && self.state.borrow().external_editor {
-            return super::editor::legacy_key(
+            return super::editor::external_key(
                 &self.application,
                 &self.root,
                 &self.state,
-                super::editor::legacy_event(&action, &args, key)?,
+                super::editor::semantic_event(&action, &args, key)?,
             )
             .await;
         }
@@ -452,33 +505,92 @@ pub(super) async fn execute_command(
         let command = state.command(text)?;
         return Ok(reply(&state, command));
     }
-    let request = {
-        let state = state.borrow();
-        let name = text.split_whitespace().next().unwrap_or("");
-        let command = state
-            .commands
-            .iter()
-            .find(|spec| spec.name == name)
-            .ok_or_else(|| Error::InvalidArguments(format!("命令不存在或已卸载：{name}")))?;
-        let window = state.desktop.focused();
-        super::command_registry::Invocation {
-            text,
-            generation: command.generation,
-            window: window.map(|id| id.0),
-            buffer: window
-                .and_then(|id| state.desktop.window(id))
-                .map(|window| window.buffer.0),
-            agent: state.agent().map(|agent| agent.id),
+    let request = capture_command(&state.borrow(), text)?;
+    let output = super::command_registry::execute(application, root, request.clone()).await?;
+    match output {
+        // 内置窗口命令可主动切焦点；业务提交的返回值必须仍属于原目标。
+        super::command_registry::Execution::Builtin(response) => {
+            if response.command.is_some() || response.quitting {
+                validate_command_target(&state.borrow(), &request)?;
+            }
+            Ok(response)
         }
-    };
-    match super::command_registry::execute(application, root, request).await? {
-        super::command_registry::Execution::Builtin(response) => Ok(response),
         super::command_registry::Execution::Notice(message) => {
             let mut state = state.borrow_mut();
+            validate_notice_target(&state, &request)?;
             state.message = message;
             Ok(reply(&state, None))
         }
     }
+}
+
+/// 提示属于全局状态栏；扩展装配可主动聚焦自己的窗口。
+/// 仍核对原窗口绑定及注册代次，但不把合法切焦点误判成业务结果重定向。
+fn validate_notice_target(
+    state: &Ui,
+    request: &super::command_registry::Invocation,
+) -> next_agent::Result<()> {
+    let name = request.text.split_whitespace().next().unwrap_or("");
+    let same_command = state
+        .commands
+        .iter()
+        .any(|spec| spec.name == name && spec.generation == request.generation);
+    let buffer = request
+        .window
+        .and_then(|id| state.desktop.window(crate::framework::WindowId(id)))
+        .map(|window| window.buffer.0);
+    if !same_command || buffer != request.buffer {
+        return Err(Error::InvalidTransition(
+            "命令目标已变化，结果未提交".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 捕获命令和视图身份，不在异步目录调用之后重新选择命令或agent。
+fn capture_command(
+    state: &Ui,
+    text: String,
+) -> next_agent::Result<super::command_registry::Invocation> {
+    let name = text.split_whitespace().next().unwrap_or("");
+    let command = state
+        .commands
+        .iter()
+        .find(|spec| spec.name == name)
+        .ok_or_else(|| Error::InvalidArguments(format!("命令不存在或已卸载：{name}")))?;
+    let window = state.desktop.focused();
+    Ok(super::command_registry::Invocation {
+        text,
+        generation: command.generation,
+        window: window.map(|id| id.0),
+        buffer: window
+            .and_then(|id| state.desktop.window(id))
+            .map(|window| window.buffer.0),
+        agent: state.agent().map(|agent| agent.id),
+    })
+}
+
+fn validate_command_target(
+    state: &Ui,
+    request: &super::command_registry::Invocation,
+) -> next_agent::Result<()> {
+    let window = state.desktop.focused();
+    let buffer = window.and_then(|id| state.desktop.window(id).map(|view| view.buffer.0));
+    let name = request.text.split_whitespace().next().unwrap_or("");
+    let same_command = state
+        .commands
+        .iter()
+        .any(|spec| spec.name == name && spec.generation == request.generation);
+    if !same_command
+        || window.map(|id| id.0) != request.window
+        || buffer != request.buffer
+        || state.agent().map(|agent| agent.id) != request.agent
+    {
+        return Err(Error::InvalidTransition(
+            "命令目标已变化，结果未提交".into(),
+        ));
+    }
+    Ok(())
 }
 pub(super) fn reply(state: &Ui, command: Option<next_agent::Command>) -> InputReply {
     let auto_assign =

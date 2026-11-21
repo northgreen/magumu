@@ -1,8 +1,18 @@
 # 动作、模式与按键
 
-键盘、斜杠命令和命令面板使用同一条动作派发链。ActionRegistry（`ui.actions/v1`）管理动作描述与外部处理器；KeymapService（`ui.keymaps/v1`）保存规则目录并发布编译快照。两者是独立core组件，使用同一个Application
+键盘、斜杠命令和命令面板使用同一条动作派发链。ActionRegistry（`ui.actions/v2`）管理动作描述与外部处理器；KeymapService（`ui.keymaps/v2`）保存规则目录并发布Config。两者是独立core组件，使用同一个Application；用户配置文件仍是严格version1 JSON
 
 Desktop保存焦点、每个Window的活动Mode、未完成序列和Hydra状态。Buffer共享绑定定义，显示同一个Buffer的两个Window可以分别处于edit和browse；文本共享，模式和视口独立
+
+## 命令声明与执行分工
+
+`src/commands.rs` 的内置声明只包含名称、参数用法和说明，由内置命令提供者注册到 `ui.commands/v2`；动态命令也进入同一目录。目录生成的 generation 标识一次注册，和公开接口版本、Action version 分开
+
+斜杠候选、F9命令面板、命令shortcut共享这些描述。候选和面板只填入命令词，Enter提交后转为 `command:/名称`；shortcut直接触发该动作。Keymap负责输入到动作的映射，Action派发负责固定Window/Buffer和异步调度，命令目录负责按原generation调用处理器，Coordinator确认业务提交
+
+描述、快捷键和普通回调返回的文本都不授予业务权限。公共命令只能返回Notice，受限 `ui.command_control/v2` 注册的内置处理器才可返回Builtin业务操作。回调返回后再次检查注册代次；业务结果入队前复核原Window/Buffer/agent。内置窗口命令允许主动切焦点，没有业务结果时不会误判为迟到提交
+
+外部Action在排队、取得调用租约后、返回提示前分别核对原目标和handler身份；节点的场景owner、树身份和revision在真正调用前复核。处理器可合法更新自己的场景，返回提示不会要求旧节点仍存在，但不能把提示转移到另一个焦点视图。取消等待保留core调用的busy互斥，旧失败只取消原输入generation
 
 Mode的input可选text、ignore或palette，未指定时沿extends继承，因此自定义Mode继承edit后仍能正常打字；文本行为不会让只读Buffer变成可编辑
 
@@ -101,18 +111,25 @@ unknown可选exit_consume（默认退出并消费当前键）或exit_and_reproce
 
 ## 跨语言扩展
 
-扩展获授ui.actions/v1后注册自己的命名空间Action：
+扩展获授ui.actions/v2后注册自己的命名空间Action，直接提交Descriptor。Lua调用示例：
 
 ```lua
-local registry = ctx:require('ui.actions/v1')
-local handler = ctx:object(ctx:describe('ui.action_handler/v1'), {
+local registry = ctx:require('ui.actions/v2')
+local handler = ctx:object(ctx:describe('ui.action_handler/v2'), {
     invoke = function(args)
-        local request = ctx:json_decode(args[1])
+        local request = args[1]
         -- request包含action、version、arguments及触发时的window/buffer/agent
         return '操作完成'
     end,
 })
-registry:register('{"id":"example.inspect","description":"查看当前内容","version":1,"parameters":{"kind":"Dynamic"}}', handler)
+local descriptor = ctx:record('ui.action.descriptor/v2', {
+    id = 'example.inspect',
+    description = '查看当前内容',
+    version = ctx:integer('1', false),
+    parameters = ctx:variant('ui.schema.shape/v2', 'Dynamic', {}),
+    types = {},
+})
+registry:register(descriptor, handler)
 ```
 
 处理器返回有界提示文本，不能靠伪造结果直接发起业务管理命令。外部Action按原提供者代次持有租约，参数错误不执行；按键触发后异步运行，同一视图同一动作运行中再次触发返回busy。退出回收任务和作用域，不自动重试非幂等动作
@@ -121,10 +138,20 @@ registry:register('{"id":"example.inspect","description":"查看当前内容","v
 
 Ctrl+c取消当前视图对外部动作的等待，不强行中断已经进入core的外部处理器；已开始的操作继续受调用租约监管并收尾，副作用不会自动撤销。界面明确显示已取消等待，根关闭仍等待受管操作清理，不把停止等待报告成外部操作已回滚
 
-通过获授的Buffer句柄注册局部规则：
+通过获授的Buffer句柄注册局部Config，不能传配置JSON字符串。Rust客户端示例：
 
-```lua
-buffer:keymap('{"version":1,"buffers":[{"buffer":"example.panel","bindings":[{"keys":["F2"],"action":"example.inspect"}]}]}')
+```rust
+use next_tui::keymap::{Binding, BufferRule, Config};
+let config = Config {
+    buffers: vec![BufferRule {
+        buffer: "example.panel".into(),
+        mode: None,
+        minor_modes: vec![],
+        bindings: vec![Binding::action(&["F2"], "example.inspect")],
+    }],
+    ..Config::default()
+};
+buffer.keymap(config).await?;
 ```
 
 Buffer键必须是该句柄的稳定键。扩展Mode/Hydra需以`buffer.<稳定键>.`命名，Hydra只能是buffer_view；局部绑定可调用自己注册的Action，以及明确允许的本地滚动/选择/基础编辑动作，不能给自己增加全局或宿主管理能力
@@ -133,6 +160,6 @@ Buffer键必须是该句柄的稳定键。扩展Mode/Hydra需以`buffer.<稳定�
 
 ## 性能与验证
 
-普通键位匹配、文字插入使用本地编译快照，不查询目录、不新建Scope、不往返完整Editor。旧ui.editor/v1仅作为兼容边界，替换旧策略时会收到由语义动作转换的规范事件
+普通键位匹配、文字插入使用本地编译快照，不查询目录、不新建Scope、不往返完整Editor。替换ui.editor/v2策略时接收类型化EditorRequest，其中按键是由语义动作转换的规范事件；没有v1 JSON兼容轨。协议类型与错误分层见[PROTOCOLS.md](PROTOCOLS.md)
 
 运行`cargo test -p next_tui`以及`python3 app/tests/pty_keymap.py`。`pty_components.py`还在固定app已运行后才构建原生模块，验证原生Action与Buffer局部F2实际改变面板，宿主哈希不变。性能基准为`cargo test -p next_tui --test input_latency -- --ignored --nocapture`

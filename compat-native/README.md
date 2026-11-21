@@ -91,13 +91,21 @@ composition_native::export_module!(module);
 
 ## ABI 与生命周期
 
-入口符号为 `composition_module_v1`，返回 `#[repr(C)] NativeApi`。版本 1 的函数表包含：
+入口符号为 `composition_module_v2`，返回 `#[repr(C)] NativeApi`，`ABI_VERSION = 2`。版本 2 的函数表包含：
 
 - `create`：创建不透明模块实例；必须无外部副作用
 - `step`：借用输入字节，调用宿主 writer 交出响应，再返回状态码
 - `destroy`：由模块释放自己的实例、容器与内存
 
-边界只传 C 函数指针、长度、临时字节指针和不透明实例指针。不跨边界传 Rust String、Vec、trait object、Future、TypeId 或分配器所有权。writer 立即复制内容，模块在返回后可释放原缓冲；JSON 是这个 ABI 的稳定消息编码，整数使用明确标签保留位宽语义。消息大小上限为 16 MiB
+边界只传 C 函数指针、长度、临时字节指针和不透明实例指针。不跨边界传 Rust String、Vec、trait object、Future、TypeId 或分配器所有权。writer 必须恰好调用一次，立即复制完整响应，模块在回调返回后可释放原缓冲。重复、空指针或超长输出作为协议故障保留会话和代码
+
+ABI v2 只接受 MessagePack，不探测或回退 JSON。旧 `composition_module_v1` 模块在加载时返回 `UnsupportedAbi(1)`，不调用旧函数表；新入口中的错误版本同样在 `create` 前拒绝。所有旧开发模块须重新编译，业务组件契约版本与 ABI 版本分别管理
+
+### 二进制消息规范
+
+帧为 MessagePack 二元数组 `[2, payload]`，固定前缀字节 `92 02`，不接受另一种整数宽度的版本编码。payload 使用命名字段 Map，字段键都是 UTF-8 字符串；枚举使用显式字符串标签，不使用 Rust 枚举序号。完整规范见 [WIRE.md](WIRE.md)
+
+解码先进行不构建值树的完整帧校验，再进入 Serde。限制：帧 16 MiB、嵌套深度 64、单容器 65,536 项、值节点 262,144、单字符串 1 MiB、单二进制值 8 MiB。长度声明在复制/分配前检查。拒绝尾随字节、重复 Map 键、未知标签/字段、整数枚举序号、坏版本、截断、非法 UTF-8、扩展/保留标记与 NaN/Infinity；Bytes 必须使用 MessagePack bin。编码 writer 在进入子容器/复制 blob 前检查深度和长度，限制帧增长，再执行相同完整帧校验
 
 `export_module!` 捕获 Rust unwind panic，返回 ABI 状态，不让 panic 越过 C 边界。`panic=abort`、段错误、伪造指针、恶意动态库和违反内存契约的代码不受保护，所以 `NativeLibrary::open` 是明确的 unsafe 可信代码边界
 
@@ -109,10 +117,13 @@ composition_native::export_module!(module);
 
 ```sh
 cargo test -p composition_native
+cargo test -p composition_native --lib json_messagepack_callback_baseline -- --ignored --nocapture
 ```
 
 `tests/dynamic.rs` 在测试宿主已经编译完成后，才生成并单独编译两个未知原生模块，比较宿主二进制 SHA-256 确认未变；覆盖自动导出、Lua双向重入、精确整数、异步挂起、结果校验失败的逆操作、模块替换、旧代次拒绝、清理归零、正常卸载和清理失败禁止卸载
 
 自动导出模块还覆盖Host注入、接收Lua回调、向Lua返回原生回调、新建原生对象和EffectValue回执，业务代码没有手写方法名分派
 
-`tests/abi.rs` 检查无效消息、panic不越过ABI，以及响应内存在模块销毁后仍由宿主合法持有。整个测试使用本地编译器及回环调用，不连接模型服务
+`tests/abi.rs` 检查无效消息、panic不越过ABI，以及响应内存在模块销毁后仍由宿主合法持有。`tests/version.rs` 在 Linux 上独立编译 C 函数表，检查旧入口和坏版本均在实例化前拒绝。codec 单测使用独立 golden 字节、畸形帧、精确整数和 Bytes；SDK 单测通过实际二进制往返检查恢复顺序和回执一次性。整个测试使用本地编译器及回环调用，不连接模型服务
+
+可选 benchmark 对同一带回调能力的工具结果请求对照原 JSON 与完整 ABI v2 编码/解码，输出迭代次数、字节数和实际耗时；不测量或推测分配量、峰值内存。该微基准不代表端到端 UI 或模型延迟

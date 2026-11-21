@@ -1,0 +1,110 @@
+//! 原生语言发现接口：数据DTO直接沿NativeValue转换，能力只在工厂边界委托
+use super::{description, error};
+use composition_compat::{ComponentValue, Shape, language};
+use composition_native::{
+    Capability, Wire, native_interface,
+    sdk::{Host, Module},
+    typed::{NativeResult, NativeValue},
+};
+use std::{collections::BTreeMap, rc::Rc};
+
+pub(super) struct LanguageBackend;
+#[native_interface(namespace = "composition", name = "backend_6c7561", version = 2)]
+impl LanguageBackend {
+    pub fn describe(&self) -> NativeResult<language::Description> {
+        Ok(description())
+    }
+    pub fn prepare(&self, host: Host, request: language::Prepare) -> NativeResult<Factory> {
+        request.validate().map_err(error)?;
+        description().check(&request).map_err(error)?;
+        // 只做语法编译，限制编译器内存；绝不求值顶层代码
+        let lua = mlua::Lua::new();
+        if let Some(memory) = request.limits.memory_bytes {
+            lua.set_memory_limit(memory).map_err(error)?;
+        }
+        lua.load(&request.source)
+            .set_name(&request.name)
+            .into_function()
+            .map_err(error)?;
+        let wire = host.object(language::factory_contract(), move |host, _, mut args| {
+            let request = request.clone();
+            Box::pin(async move {
+                let input = args.pop().ok_or("语言工厂缺少实例化参数")?;
+                let kernel = decode_kernel(input)?;
+                super::instantiate(host, kernel, request).await
+            })
+        })?;
+        Ok(Factory(wire))
+    }
+}
+/// 原生导出对象仍公布固定工厂身份，不能以Dynamic返回值隐藏契约
+pub(super) struct Factory(Wire);
+impl NativeValue for Factory {
+    fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
+        Shape::Object(language::factory_contract().interface)
+    }
+    fn from_wire(_: Wire) -> NativeResult<Self> {
+        Err("语言工厂只能由后端签发".into())
+    }
+    fn into_wire(self) -> NativeResult<Wire> {
+        Ok(self.0)
+    }
+}
+/// 能力不经过portable数据解码器；先核对稳定DTO身份，再读取已委托Host能力
+fn decode_kernel(input: Wire) -> NativeResult<Capability> {
+    let Wire::Record {
+        type_name,
+        mut fields,
+    } = input
+    else {
+        return Err("语言实例参数需结构化Instantiate".into());
+    };
+    let expected = language::Instantiate {
+        kernel: composition_compat::Value::Null,
+    }
+    .into_value()
+    .map_err(error)?;
+    let composition_compat::Value::Record {
+        type_name: expected,
+        ..
+    } = expected
+    else {
+        unreachable!("Instantiate是具名记录")
+    };
+    if type_name != expected || fields.len() != 1 {
+        return Err("语言实例参数身份或字段不匹配".into());
+    }
+    match fields.remove("kernel") {
+        Some(Wire::Host(kernel)) if kernel.contract.is_some() => Ok(kernel),
+        _ => Err("语言实例缺少宿主Kernel能力".into()),
+    }
+}
+pub(super) fn module() -> Module {
+    Module::from_native(Rc::new(LanguageBackend))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_native::typed::NativeExport;
+
+    #[test]
+    fn native_export_matches_host_contract_without_json_shapes() {
+        let native = LanguageBackend::native_contract();
+        assert_eq!(
+            native.fingerprint().unwrap(),
+            language::contract("lua", 2).fingerprint().unwrap()
+        );
+        let request = language::Prepare {
+            name: "typed.lua".into(),
+            source: "return function()end".into(),
+            options: composition_compat::Data::Map(BTreeMap::new()),
+            limits: language::Limits::tool(),
+        };
+        let wire = NativeValue::into_wire(request).unwrap();
+        assert!(matches!(wire, Wire::Record { .. }));
+        let request = <language::Prepare as NativeValue>::from_wire(wire).unwrap();
+        description().check(&request).unwrap();
+        assert!(<language::Prepare as NativeValue>::from_wire(Wire::String("{}".into())).is_err());
+    }
+}

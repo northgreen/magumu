@@ -12,11 +12,12 @@ fn contract() -> Contract {
 fn error(error: impl std::fmt::Display) -> Error {
     Error::InvalidOperation(error.to_string())
 }
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, composition_compat::ComponentValue)]
+#[component_value(name = "ui.window.split", version = 2)]
 #[serde(deny_unknown_fields)]
-struct Split {
-    axis: Axis,
-    size: SplitSize,
+pub struct Split {
+    pub axis: Axis,
+    pub size: SplitSize,
 }
 pub struct WindowService {
     authority: Authority,
@@ -41,12 +42,12 @@ impl WindowService {
         Ok(lease)
     }
 }
-#[component_interface(namespace = "ui", name = "window", version = 1)]
+#[component_interface(namespace = "ui", name = "window", version = 2)]
 impl WindowService {
-    pub async fn viewport(&self, caller: GuestContext) -> Result<String> {
+    pub async fn viewport(&self, caller: GuestContext) -> Result<Viewport> {
         let _lease = self.pin(&caller).await?;
         let state = self.authority.state.borrow();
-        serde_json::to_string(&state.desktop.window(self.window).unwrap().viewport).map_err(error)
+        Ok(state.desktop.window(self.window).unwrap().viewport.clone())
     }
     pub async fn close(&self, caller: GuestContext) -> Result<()> {
         let _lease = self.pin(&caller).await?;
@@ -82,12 +83,11 @@ impl WindowService {
         self.authority.touch();
         Ok(())
     }
-    pub async fn float(&self, caller: GuestContext, input: String) -> Result<()> {
+    pub async fn float(&self, caller: GuestContext, placement: FloatPlacement) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         if caller.is_cleanup() {
             return Err(error("清理期间不能创建浮层"));
         }
-        let placement: FloatPlacement = serde_json::from_str(&input).map_err(error)?;
         self.authority
             .state
             .borrow_mut()
@@ -97,9 +97,8 @@ impl WindowService {
         self.authority.touch();
         Ok(())
     }
-    pub async fn set_viewport(&self, caller: GuestContext, input: String) -> Result<()> {
+    pub async fn set_viewport(&self, caller: GuestContext, view: Viewport) -> Result<()> {
         let _lease = self.pin(&caller).await?;
-        let view: Viewport = serde_json::from_str(&input).map_err(error)?;
         let mut state = self.authority.state.borrow_mut();
         let buffer = state.desktop.buffer(self.expected).unwrap();
         if let Some(pane) = &buffer.content.pane
@@ -119,13 +118,12 @@ impl WindowService {
     pub async fn split(
         &self,
         caller: GuestContext,
-        input: String,
+        split: Split,
     ) -> Result<ObjectRef<WindowService>> {
         let _lease = self.pin(&caller).await?;
         if caller.is_cleanup() {
             return Err(error("清理期间不能创建窗口"));
         }
-        let split: Split = serde_json::from_str(&input).map_err(error)?;
         let new = self
             .authority
             .state
@@ -205,11 +203,22 @@ mod tests {
                 output: Shape::Object(id.clone()),
             },
         );
-        let previous = Contract {
+        let mut previous = Contract {
             interface: id,
             types: BTreeMap::new(),
             methods,
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        previous.methods.get_mut("float").unwrap().arguments =
+            vec![FloatPlacement::shape(&mut previous.types)];
+        previous.methods.get_mut("set_viewport").unwrap().arguments =
+            vec![Viewport::shape(&mut previous.types)];
+        previous.methods.get_mut("viewport").unwrap().output = Viewport::shape(&mut previous.types);
+        previous.methods.get_mut("split").unwrap().arguments =
+            vec![Split::shape(&mut previous.types)];
+        previous.methods.get_mut("split").unwrap().output =
+            Shape::Object(previous.interface.clone());
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()

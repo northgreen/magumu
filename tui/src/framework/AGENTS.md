@@ -2,6 +2,8 @@
 
 此目录不依赖 next_agent、业务 Snapshot 或角色概念。Desktop<B> 中 B 是宿主自定义内容类型；Ratatui 只提供 Rect，绘制和内容交互由宿主实现
 
+跨语言ID、Viewport、Axis、SplitSize、Anchor、Align、Dimension和FloatPlacement直接派生稳定名义ComponentValue，身份以ui.*为前缀、版本2；usize按受检u64映射，不暴露第三方Rect或Rust内存布局
+
 - `mod.rs`：强类型身份、Buffer、Window、Tab、Viewport、浮窗位置与错误
 - `desktop.rs`：内容注册、更新通知、Tab/窗口创建、绑定、分割及平铺浮动转换
 - `layout.rs`：横纵二叉分割树、比例或固定尺寸、最小尺寸及 resize

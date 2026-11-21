@@ -46,14 +46,9 @@ pub(super) async fn compile_presenter(directory: &Path, spec: &ToolSpec, version
         .unwrap()
         .to_owned();
     let directory = directory.to_owned();
-    let registration =
-        serde_json::to_string(&next_tui::components::tool_presenters::Registration {
-            tool: spec.name.clone(),
-            generation: spec.generation,
-        })
-        .unwrap();
     let source = include_str!("../fixtures/tool_presenter.rs")
-        .replace("REGISTRATION_JSON", &registration)
+        .replace("TOOL_NAME", &format!("{:?}", spec.name))
+        .replace("TOOL_GENERATION", &spec.generation.to_string())
         .replace("NATIVE_DISPLAY_VERSION", version);
     tokio::task::spawn_blocking(move || compile_module(&root, &directory, &source))
         .await
@@ -71,13 +66,14 @@ path="module.rs"
 [dependencies]
 composition_native={{path={:?}}}
 composition_compat={{path={:?}}}
-serde_json="1"
+next_tui={{path={:?}}}
 [profile.dev]
 debug=0
 incremental=false
 "#,
         root.join("compat-native"),
-        root.join("compat")
+        root.join("compat"),
+        root.join("tui")
     );
     std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
     std::fs::write(directory.join("module.rs"), source).unwrap();

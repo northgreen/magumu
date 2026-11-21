@@ -9,6 +9,8 @@ pub type NodeId = u64;
 /// 尺寸以终端单元格计；Auto由内容测量，Flex参与父容器剩余空间分配
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.size", version = 2)]
 pub enum Size {
     #[default]
     Auto,
@@ -21,6 +23,8 @@ pub enum Size {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.align", version = 2)]
 pub enum Align {
     #[default]
     Start,
@@ -30,6 +34,8 @@ pub enum Align {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.geometry", version = 2)]
 pub struct Geometry {
     #[serde(default)]
     pub width: Size,
@@ -48,6 +54,8 @@ pub struct Geometry {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.run", version = 2)]
 pub struct Run {
     pub text: String,
     #[serde(default)]
@@ -57,6 +65,8 @@ pub struct Run {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.overflow", version = 2)]
 pub enum Overflow {
     #[default]
     Wrap,
@@ -66,6 +76,8 @@ pub enum Overflow {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.content", version = 2)]
 pub enum Content {
     Text {
         runs: Vec<Run>,
@@ -103,6 +115,8 @@ impl Content {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.node", version = 2)]
 pub struct Node {
     pub id: NodeId,
     #[serde(default)]
@@ -121,8 +135,38 @@ pub struct Action {
     pub version: u32,
     pub arguments: serde_json::Value,
 }
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.action", version = 2)]
+struct ActionData {
+    id: String,
+    version: u32,
+    arguments: crate::components::data_tree::DataTree,
+}
+impl composition_compat::ComponentValue for Action {
+    fn shape(types: &mut BTreeMap<String, composition_compat::Shape>) -> composition_compat::Shape {
+        ActionData::shape(types)
+    }
+    fn into_value(self) -> composition_compat::Result<composition_compat::Value> {
+        ActionData {
+            id: self.id,
+            version: self.version,
+            arguments: crate::components::data_tree::DataTree(self.arguments),
+        }
+        .into_value()
+    }
+    fn from_value(value: composition_compat::Value) -> composition_compat::Result<Self> {
+        let data = ActionData::from_value(value)?;
+        Ok(Self {
+            id: data.id,
+            version: data.version,
+            arguments: data.arguments.0,
+        })
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.edit", version = 2)]
 pub enum Edit {
     Put { node: Node },
     Remove { id: NodeId },
@@ -131,9 +175,54 @@ pub enum Edit {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.scene.batch", version = 2)]
 pub struct Batch {
     pub revision: u64,
     pub edits: Vec<Edit>,
+}
+impl Batch {
+    /// 类型化批次保留载荷预算，不为检查长度编码成文本
+    pub(crate) fn payload_size(&self) -> usize {
+        self.edits.iter().fold(32usize, |size, edit| {
+            let bytes = match edit {
+                Edit::Put { node } => node.payload_size(),
+                _ => 32,
+            };
+            size.saturating_add(bytes)
+        })
+    }
+}
+impl Node {
+    fn payload_size(&self) -> usize {
+        let content = match &self.content {
+            Content::Text { runs, .. } => runs.iter().fold(0usize, |n, run| {
+                n.saturating_add(crate::components::data_tree::string_size(&run.text))
+                    .saturating_add(run.highlight.as_ref().map_or(0, String::len))
+                    .saturating_add(
+                        run.groups
+                            .iter()
+                            .map(|group| crate::components::data_tree::string_size(group))
+                            .sum::<usize>(),
+                    )
+                    .saturating_add(64)
+            }),
+            Content::Row { children, .. } | Content::Column { children, .. } => {
+                children.len().saturating_mul(24)
+            }
+            _ => 64,
+        };
+        let action = self.click.as_ref().map_or(0, |action| {
+            action
+                .id
+                .len()
+                .saturating_add(crate::components::data_tree::size(&action.arguments))
+        });
+        512usize
+            .saturating_add(content)
+            .saturating_add(action)
+            .saturating_add(self.highlight.as_ref().map_or(0, String::len))
+    }
 }
 /// 不可变节点共享内容；克隆树快照不复制文本。父索引是布局失效与命中回溯的共同依据
 #[derive(Clone, Debug, Default)]
@@ -379,9 +468,7 @@ impl Tree {
                     if !valid_name(&action.id) || action.version == 0 {
                         return Err(invalid("节点动作引用无效"));
                     }
-                    let size = serde_json::to_vec(&action.arguments)
-                        .map_err(|error| invalid(error.to_string()))?
-                        .len();
+                    let size = crate::components::data_tree::size(&action.arguments);
                     if size > 65536 {
                         return Err(invalid("节点动作参数超过64KiB"));
                     }

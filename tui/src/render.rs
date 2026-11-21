@@ -369,7 +369,13 @@ pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content
             pages: vec![],
         }
     } else {
-        let mut projection = content::build(ui, buffer.kind, buffer.agent, &buffer.query);
+        let mut projection = content::build(
+            ui,
+            buffer.kind,
+            buffer.agent,
+            &buffer.query,
+            buffer.tool_reference.as_ref(),
+        );
         let chrome = match buffer.kind {
             BufferKind::Header => Some("ui.accent"),
             BufferKind::Status => Some("ui.muted"),

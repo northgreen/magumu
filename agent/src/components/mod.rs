@@ -2,7 +2,7 @@
 pub mod adapter;
 pub mod catalog;
 pub mod context;
-mod control;
+pub mod control;
 pub mod coordinator;
 pub mod journal;
 pub mod model;

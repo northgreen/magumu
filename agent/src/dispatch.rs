@@ -473,6 +473,14 @@ impl Engine {
         {
             return Err(Error::InvalidArguments("answer allow or deny".into()));
         }
+        let typed = match &i.kind {
+            InteractionKind::Approval { .. } => crate::components::policy::Answer::Approval {
+                allowed: answer == "allow",
+            },
+            InteractionKind::Question { .. } => crate::components::policy::Answer::User {
+                text: answer.clone(),
+            },
+        };
         let sender = self
             .answers
             .remove(&id)
@@ -480,7 +488,7 @@ impl Engine {
         if sender.is_closed() {
             return Err(Error::InvalidTransition("interaction cancelled".into()));
         }
-        self.confirm_answer(sender, answer.clone());
+        self.confirm_answer(sender, typed);
         if let Some((_, call)) = self.waiting_approvals.remove(&id) {
             self.auto_grants
                 .remove(&(self.snapshot.interactions[&id].run, call.id));

@@ -1,5 +1,7 @@
 //! 外部模型客户端共用宿主配额；排队取消不能影响正在生成的请求
-use composition_compat::{Effect, GuestContext, LocalExecutor, Object, Value as Wire};
+use composition_compat::{
+    ComponentValue, Effect, GuestContext, LocalExecutor, Object, Value as Wire,
+};
 use next_agent::*;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -35,12 +37,11 @@ impl QuotaProbe {
         method: String,
         mut args: Vec<Wire>,
     ) -> composition_compat::Result<Effect> {
-        let Wire::String(input) = args.remove(0) else {
-            unreachable!()
-        };
         if method == "tokens" {
-            return Ok(Effect::read(Wire::Unsigned(input.len() as u64)));
+            TokenInput::from_value(args.remove(0))?;
+            return Ok(Effect::read(Wire::Unsigned(1)));
         }
+        ModelRequest::from_value(args.remove(0))?;
         let Wire::Object(observer) = args.remove(0) else {
             unreachable!()
         };
@@ -54,15 +55,11 @@ impl QuotaProbe {
             _ = observer.invoke(&context, "cancelled", vec![]) => Err(Error::Cancelled),
         };
         if result.is_ok() {
-            let event = serde_json::to_string(&ModelEvent::Finished).unwrap();
-            observer
-                .invoke(&context, "push", vec![Wire::String(event)])
-                .await?;
+            let event = ModelEvent::Finished.into_value()?;
+            observer.invoke(&context, "push", vec![event]).await?;
         }
         self.active.set(self.active.get() - 1);
-        Ok(Effect::read(Wire::String(
-            serde_json::to_string(&result).unwrap(),
-        )))
+        Ok(Effect::read(result.into_value()?))
     }
 }
 

@@ -33,6 +33,41 @@
 
 ## 自描述对象与自动导出
 
+### 稳定 DTO 与受限动态数据
+
+固定请求、响应及业务错误使用 `#[derive(ComponentValue)]`，可在类型上声明
+`#[component_value(name = "demo.request", version = 1)]`，其 Record/Variant 名义身份为
+`demo.request/v1`。移动 Rust 模块或重命名 Rust 类型不会改变此身份。名称只接受非空 ASCII
+字母、数字及 `._-`，版本为无后缀的非零 u32；两个选项都必填，重复属性、重复/未知选项、
+字段或枚举分支上的属性均编译失败。显式稳定身份仅用于无泛型参数的具体 DTO，避免不同
+泛型实例共享一个身份；未声明该属性的类型继续使用完整 Rust 类型名，保留原有泛型支持。
+递归类型先登记占位，再展开字段，因此类型描述有限且共享同一引用
+
+开放的工具参数等使用公开的 `composition_compat::Data`：Null、Bool、Integer(i64)、
+Unsigned(u64)、有限 Float(f64)、String、Bytes、List、字符串键 Map。`into_value` /
+`from_value` 直接转换同名 Value 分支，保留 Null、空列表、空 Map、字节和精确整数。
+转换拒绝任何深度的 Object、Handle、Record、Variant、非有限浮点和超过 64 层的嵌套；
+Map 内的 `kind` / `type_name` 只是数据，不解释为能力或协议标签
+
+`Data::shape` 使用现有 `Shape::Dynamic`，受限数据校验由 Data 的双向转换执行；
+裸 Value 的 Dynamic 边界仍可携带能力，不应拿裸 Value 绕过 Data 的受检分派。
+固定 DTO 字段不会因此降为 Dynamic。固定二进制字段使用公开的 `Bytes(Vec<u8>)`，
+其 Shape 为 Bytes；`Vec<u8>` 继续表示无符号整数 List
+
+外部 HTTP/配置 JSON 使用显式 `Data::from_json(serde_json::Value)` 与
+`data.into_json()`；它们逐分支直接转换，不通过文本或 serde 的 DTO 转换。
+JSON 没有字节类型，Bytes 导出 JSON 明确报错。JSON 非负整数读为 Unsigned，负整数读为
+Integer；该外部格式不保留正整数原有的有符号种类，组件内部的 Value 路径则完整保留
+
+标准容器支持 Vec、字符串键 BTreeMap/HashMap、BTreeSet、定长数组、Box、Option、Result、
+二元组和带 Clone 元素的 Rc/Arc。集合重复元素、数组长度不符、Option 名义身份错误均拒绝。
+Rc/Arc 只复用数据契约；转换会消费唯一内容或克隆共享内容，不跨语言携带指针身份。
+usize/isize 固定按 u64/i64 描述，解码时检查本机范围
+
+桥接 `Result` 与业务 `std::result::Result` 仍为两层；`TypedEffect` 输出转换失败时
+保留 undo。运行 `cargo test -p composition_compat -p composition_compat_macros` 可验证
+递归身份、非法派生属性、数值极值、能力拒绝及实际 Runtime 清理
+
 组件从声明、创建、装配到实际调用的完整说明见[组件接口指南](COMPONENTS.md)，可运行 `cargo run -p example --bin components`
 
 业务装配使用composition_host重导出的derive(Component)：inject字段经ClientBinding生成唯一Dependency描述，install时自动声明并解析；input字段只接收宿主参数。接口宏仍只描述方法，不把依赖/安装/生命周期隐式混进对象调用协议

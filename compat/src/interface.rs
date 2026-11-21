@@ -115,27 +115,7 @@ impl Interfaces {
         let resolve = Arc::new(
             move |ctx: GuestContext| -> crate::LocalFuture<Result<crate::Object>> {
                 let dispatcher = dispatcher.clone();
-                Box::pin(async move {
-                    let owner = ctx.core.service_owner(key.service()).await?;
-                    let expected_owner = owner.identity();
-                    let bridge = ctx.clone();
-                    let effect=dispatcher.clone().execute(ctx,move|executor|Box::pin(async move{
-                    let object=crate::Object::export_owner(&executor,owner,S::contract(),move|caller,method,args|{
-                        let dispatcher=dispatcher.clone();Box::pin(async move{
-                            if caller.core.service_owner(key.service()).await?.identity()!=expected_owner{return Err(Error::Core(composition_core::Error::StaleActivation));}
-                            let scope=caller.clone();let effect=caller.core.call_owned::<S,M,_,_>(key,move|service,metadata|Box::pin(async move{
-                                dispatcher.execute(scope.clone(),move|_|Box::pin(async move{let mut scope=scope;scope.metadata=Some(metadata.into_value()?);crate::ExportObject::dispatch(service.as_ref(),scope,method,args).await})).await.map_err(core_error)
-                            })).await?;
-                            // 内层call_owned已登记逆操作；只将结果传回外层对象调用
-                            Ok(Effect{value:effect,undo:None})
-                        })
-                    })?;let _=bridge;Ok(Effect::read(Value::Object(object)))
-                })).await?;
-                    let Value::Object(object) = effect.value? else {
-                        return Err(Error::ValueType("native object"));
-                    };
-                    Ok(object)
-                })
+                Box::pin(resolve_native::<S, M>(ctx, key, dispatcher))
             },
         );
         let mut registry = self.0.write().expect("interface lock");
@@ -227,6 +207,87 @@ impl Interfaces {
             .cloned()
             .ok_or_else(|| Error::UnknownInterface(name.into()))
     }
+}
+
+/// 原生服务槽与导出对象共享同一个owner；动态目录不重新签发服务身份。
+async fn resolve_native<S, M>(
+    ctx: GuestContext,
+    key: Key<S>,
+    dispatcher: crate::LocalDispatcher,
+) -> Result<crate::Object>
+where
+    S: crate::ExportObject + Send + Sync,
+    M: crate::ComponentValue + composition_core::Metadata,
+{
+    let owner = ctx.core.service_owner(key.service()).await?;
+    let expected_owner = owner.identity();
+    let bridge = ctx.clone();
+    let effect = dispatcher
+        .clone()
+        .execute(ctx, move |executor| {
+            Box::pin(async move {
+                let object = crate::Object::export_owner(
+                    &executor,
+                    owner,
+                    S::contract(),
+                    move |caller, method, args| {
+                        Box::pin(invoke_native::<S, M>(
+                            caller,
+                            key,
+                            expected_owner,
+                            dispatcher.clone(),
+                            method,
+                            args,
+                        ))
+                    },
+                )?;
+                let _ = bridge;
+                Ok(Effect::read(Value::Object(object)))
+            })
+        })
+        .await?;
+    let Value::Object(object) = effect.value? else {
+        return Err(Error::ValueType("native object"));
+    };
+    Ok(object)
+}
+
+/// call_owned负责逆操作登记；外层只转回结果，不重复拥有清理回执。
+async fn invoke_native<S, M>(
+    caller: GuestContext,
+    key: Key<S>,
+    expected_owner: composition_core::BindingId,
+    dispatcher: crate::LocalDispatcher,
+    method: String,
+    args: Vec<Value>,
+) -> Result<Effect>
+where
+    S: crate::ExportObject + Send + Sync,
+    M: crate::ComponentValue + composition_core::Metadata,
+{
+    if caller.core.service_owner(key.service()).await?.identity() != expected_owner {
+        return Err(Error::Core(composition_core::Error::StaleActivation));
+    }
+    let scope = caller.clone();
+    let value = caller
+        .core
+        .call_owned::<S, M, _, _>(key, move |service, metadata| {
+            Box::pin(async move {
+                dispatcher
+                    .execute(scope.clone(), move |_| {
+                        Box::pin(async move {
+                            let mut scope = scope;
+                            scope.metadata = Some(metadata.into_value()?);
+                            crate::ExportObject::dispatch(service.as_ref(), scope, method, args)
+                                .await
+                        })
+                    })
+                    .await
+                    .map_err(core_error)
+            })
+        })
+        .await?;
+    Ok(Effect { value, undo: None })
 }
 
 /// Owned language-neutral contract. Source and backend are implementation

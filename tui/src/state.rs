@@ -173,15 +173,17 @@ impl Ui {
                 Some(entry) if entry.descriptor.version != binding.version => {
                     Some("动作公开版本不匹配".to_string())
                 }
-                Some(entry) => composition_compat::json_decode(&binding.args.to_string())
-                    .and_then(|args| {
-                        entry
-                            .descriptor
-                            .argument_contract()
-                            .check_arguments("args", &[args])
-                    })
-                    .err()
-                    .map(|error| error.to_string()),
+                Some(entry) => composition_compat::ComponentValue::into_value(
+                    crate::components::data_tree::DataTree(binding.args.clone()),
+                )
+                .and_then(|args| {
+                    entry
+                        .descriptor
+                        .argument_contract()
+                        .check_arguments("args", &[args])
+                })
+                .err()
+                .map(|error| error.to_string()),
             };
             if let Some(reason) = reason {
                 let reference = if binding.version > 1 {
@@ -295,8 +297,10 @@ impl Ui {
                         .argument_contract()
                         .check_arguments(
                             "args",
-                            &[composition_compat::json_decode(&binding.args.to_string())
-                                .map_err(|error| Error::Configuration(error.to_string()))?],
+                            &[composition_compat::ComponentValue::into_value(
+                                crate::components::data_tree::DataTree(binding.args.clone()),
+                            )
+                            .map_err(|error| Error::Configuration(error.to_string()))?],
                         )
                         .map_err(|error| Error::Configuration(error.to_string()))?;
                 }

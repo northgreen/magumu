@@ -6,14 +6,14 @@ mod preparation;
 mod registration;
 use super::document::{Document, NativeBlock};
 use composition_compat::{
-    Contract, ExportObject, GuestContext, InterfaceId, Object, ObjectRef, TypedEffect, Value,
-    component_interface,
+    ComponentValue, Contract, ExportObject, GuestContext, InterfaceId, Object, ObjectRef,
+    TypedEffect, Value, component_interface,
 };
 use composition_host::Application;
 use next_agent::{Error, Result, ToolExecution};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::sync::watch;
-pub const INTERFACE: &str = "ui.tool_presenters/v1";
+pub const INTERFACE: &str = "ui.tool_presenters/v2";
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -21,7 +21,7 @@ mod contract_tests {
     #[test]
     fn generated_presenter_and_registry_keep_previous_wire_contracts() {
         let presenter_id = id("tool_presenter");
-        let presenter = Contract {
+        let mut presenter = Contract {
             interface: presenter_id.clone(),
             types: BTreeMap::new(),
             methods: BTreeMap::from([(
@@ -32,7 +32,7 @@ mod contract_tests {
                 },
             )]),
         };
-        let registry = Contract {
+        let mut registry = Contract {
             interface: id("tool_presenters"),
             types: BTreeMap::new(),
             methods: BTreeMap::from([(
@@ -43,6 +43,12 @@ mod contract_tests {
                 },
             )]),
         };
+        presenter.methods.get_mut("project").unwrap().arguments =
+            vec![Request::shape(&mut presenter.types)];
+        presenter.methods.get_mut("project").unwrap().output =
+            Document::shape(&mut presenter.types);
+        registry.methods.get_mut("register").unwrap().arguments[0] =
+            Registration::shape(&mut registry.types);
         assert_eq!(
             presenter_contract().fingerprint().unwrap(),
             presenter.fingerprint().unwrap()
@@ -71,7 +77,7 @@ mod contract_tests {
             finished_ms: Some(2),
         };
         let request = Request {
-            version: 1,
+            version: 2,
             mode: Mode::Detail,
             content_version: "same-result".into(),
             execution,
@@ -82,31 +88,22 @@ mod contract_tests {
             items: vec![],
             pages: vec![],
         });
-        let output = ToolPresenter
-            .project(serde_json::to_string(&request).unwrap())
-            .await
-            .unwrap();
+        let output = ToolPresenter.project(request).await.unwrap();
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&output).unwrap(),
+            serde_json::to_value(&output).unwrap(),
             serde_json::to_value(&expected).unwrap()
         );
-        assert!(
-            !serde_json::from_str::<Document>(&output)
-                .unwrap()
-                .tool_blocks()
-                .unwrap()
-                .is_empty()
-        );
+        assert!(!output.tool_blocks().unwrap().is_empty());
     }
 }
 pub use registration::PresenterRegistryClient as ToolPresenterRegistryClient;
 /// 默认展示实现与外部展示器共用同一协议；本地投影仍直接调用blocks，不引入额外RPC
 pub struct ToolPresenter;
-#[component_interface(namespace = "ui", name = "tool_presenter", version = 1)]
+#[component_interface(namespace = "ui", name = "tool_presenter", version = 2)]
 impl ToolPresenter {
-    pub async fn project(&self, input: String) -> composition_compat::Result<String> {
+    pub async fn project(&self, request: Request) -> composition_compat::Result<Document> {
         tokio::task::spawn_blocking(move || {
-            let request = Request::parse(&input).map_err(foreign)?;
+            request.validate().map_err(foreign)?;
             let document = Document::capture(crate::render::content::Projection {
                 blocks: Self::blocks(&request.execution, request.mode),
                 lines: vec![],
@@ -114,7 +111,7 @@ impl ToolPresenter {
                 pages: vec![],
             });
             document.check_payload().map_err(foreign)?;
-            serde_json::to_string(&document).map_err(foreign)
+            Ok(document)
         })
         .await
         .map_err(foreign)?
@@ -149,12 +146,16 @@ struct Entry {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.tool_presenter.registration", version = 2)]
 pub struct Registration {
     pub tool: String,
     pub generation: u64,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.tool_presenter.request", version = 2)]
 pub struct Request {
     pub version: u32,
     pub mode: Mode,
@@ -164,20 +165,21 @@ pub struct Request {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.tool_presenter.mode", version = 2)]
 pub enum Mode {
     Compact,
     Detail,
 }
 impl Request {
-    pub fn parse(input: &str) -> Result<Self> {
-        let request: Self = serde_json::from_str(input)?;
-        if request.version != 1 {
+    pub fn validate(&self) -> Result<()> {
+        if self.version != 2 {
             return Err(bridge("未知展示请求版本"));
         }
-        if request.content_version.is_empty() || request.content_version.len() > 128 {
+        if self.content_version.is_empty() || self.content_version.len() > 128 {
             return Err(bridge("展示内容版本无效"));
         }
-        Ok(request)
+        Ok(())
     }
 }
 #[derive(Clone)]
@@ -192,7 +194,7 @@ fn id(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "ui".into(),
         name: name.into(),
-        major: 1,
+        major: 2,
     }
 }
 pub fn presenter_contract() -> Contract {
@@ -218,8 +220,7 @@ async fn catalog(app: &Application) -> Result<Vec<next_agent::ToolSpec>> {
         let client =
             next_agent::components::catalog::CatalogServiceClient::new(object, scope.context())
                 .map_err(bridge)?;
-        let output = client.snapshot().await.map_err(bridge)?;
-        Ok(serde_json::from_str(&output)?)
+        client.snapshot().await.map_err(bridge)
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);
@@ -262,37 +263,50 @@ async fn project(
     let input = tokio::task::spawn_blocking(move || {
         use std::hash::{Hash, Hasher};
         let mut hash = std::collections::hash_map::DefaultHasher::new();
-        serde_json::to_vec(&execution)?.hash(&mut hash);
-        serde_json::to_string(&Request {
-            version: 1,
+        execution.id.hash(&mut hash);
+        execution.run.hash(&mut hash);
+        execution.agent.hash(&mut hash);
+        execution.name.hash(&mut hash);
+        execution.tool_session.hash(&mut hash);
+        execution.tool_generation.hash(&mut hash);
+        execution.state.hash(&mut hash);
+        execution.progress.hash(&mut hash);
+        execution.error.is_some().hash(&mut hash);
+        execution.approval.is_some().hash(&mut hash);
+        execution.output.is_some().hash(&mut hash);
+        if let Some(approval) = &execution.approval {
+            super::data_tree::hash_protocol(&approval.clone().into_value()?, &mut hash)?;
+        }
+        if let Some(error) = &execution.error {
+            super::data_tree::hash_protocol(&error.clone().into_value()?, &mut hash)?;
+        }
+        execution.started_ms.hash(&mut hash);
+        execution.finished_ms.hash(&mut hash);
+        super::data_tree::hash(&execution.arguments, &mut hash);
+        if let Some(output) = &execution.output {
+            super::data_tree::hash(output, &mut hash);
+        }
+        Ok::<_, composition_compat::Error>(Request {
+            version: 2,
             mode,
             content_version: format!("{:016x}", hash.finish()),
             execution,
         })
     })
     .await
-    .map_err(bridge)??;
+    .map_err(bridge)?
+    .map_err(bridge)?;
     let handler =
         ToolPresenterClient::new(entry.handler.clone(), scope.context()).map_err(bridge)?;
     let result = tokio::time::timeout(Duration::from_millis(100), handler.project(input))
         .await
         .map_err(|_| bridge("展示器超过100ms预算"));
     // 超时仅停止等待，Scope Drop请求回收；不能在此无限等待一个坏展示器阻塞所有内容
-    let result = result
-        .and_then(|result| result.map_err(bridge))
-        .and_then(|json| {
-            if json.len() > 8_388_608 {
-                return Err(bridge("展示结果超过8MiB"));
-            }
-            Ok(json)
-        });
+    let result = result.and_then(|result| result.map_err(bridge));
     let result = match result {
-        Ok(json) => tokio::task::spawn_blocking(move || {
-            let document: Document = serde_json::from_str(&json)?;
-            document.tool_blocks()
-        })
-        .await
-        .map_err(bridge)?,
+        Ok(document) => tokio::task::spawn_blocking(move || document.tool_blocks())
+            .await
+            .map_err(bridge)?,
         Err(error) => Err(error),
     };
     drop(scope);

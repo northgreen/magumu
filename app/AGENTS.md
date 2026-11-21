@@ -2,9 +2,11 @@
 
 包名和二进制名 `next-agents`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
 
-`components/`提供同一Application中的可信模块清单与管理入口。模型/工具等非UI组件在任务前装配，UI组件在Desktop挂载后装配；headless跳过UI项。模块配置在agent/src/config/components.rs严格校验，路径相对声明文件；app.diagnostics/v1提供现有日志资源的健康门面，subscriber守卫仍覆盖整个应用关闭
+`components/`提供同一Application中的可信模块清单与管理入口。模型/工具等非UI组件在任务前装配，UI组件在Desktop挂载后装配；headless跳过UI项。模块配置在agent/src/config/components.rs严格校验，路径相对声明文件；app.diagnostics/v2直接返回enabled/dropped/write_errors结构化计数，subscriber守卫仍覆盖整个应用关闭
 
-`python3 app/tests/pty_components.py`先固定并启动app，再单独编译未知原生模型及面板，验证主请求链、命令、同路径重编译替换、卸载、宿主SHA256与终端恢复。模块fixture不依赖agent/TUI类型；临时构建清单/目录会清理，复用根target且不开debug/incremental
+`python3 app/tests/pty_components.py`先固定并启动app，再单独编译未知原生模型及面板，验证主请求链、命令、同路径重编译替换、卸载、宿主SHA256与终端恢复。模块fixture复用公开agent/TUI DTO和MessagePack ABI v2，不把模块实现链接到宿主；临时构建清单/目录会清理，复用根target且不开debug/incremental
+
+PTY组件测试在宿主进程退出后回收app_late_*包的库、depfile、deps和fingerprint，不清理共享依赖；固定宿主hash验收期间不得并行运行会重新链接app的cargo test/build
 
 `logging.rs` 使用 tracing 的 JSON 层和 tracing-appender 有界后台队列，诊断日志与业务 Journal 分开。默认用户状态目录 next-agents/logs/diagnostic.jsonl，每份5MiB，保留3个备份；跨进程锁保证完整行写入和轮转。CLI支持 --log-dir、--log-level、--no-log，NEXT_AGENTS_LOG 为级别默认值。--memory 不关闭诊断日志
 
@@ -36,4 +38,4 @@ PTY屏幕断言依赖app/tests/requirements.txt中的pyte，通过VT屏幕模型
 
 `python3 app/tests/pty_windows.py` 在真实 PTY 中检查共享草稿分割、浮动/关闭、Tab引用、SGR鼠标焦点、模态拦截和resize；窗口操作不能产生模型任务或把草稿写入诊断日志。CLI和授权测试使用临时生成配置，不依赖用户已移动的示例文件或dist中的真实配置
 
-`python3 app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v1和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见tui/KEYMAP.md
+`python3 app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v2和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见tui/KEYMAP.md

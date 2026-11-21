@@ -7,7 +7,7 @@ mod tests {
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
-    fn generated_context_matches_previous_wire_contract() {
+    fn generated_context_rejects_previous_wire_contract() {
         let previous = Contract {
             interface: InterfaceId {
                 namespace: "agent".into(),
@@ -39,17 +39,17 @@ mod tests {
                 ),
             ]),
         };
-        assert_eq!(
+        assert_ne!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
         );
     }
 }
 
-pub const INTERFACE: &str = "agent.context/v1";
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Projection {
+pub const INTERFACE: &str = "agent.context/v2";
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_projection", version = 1)]
+pub struct Projection {
     pub session: Session,
     pub builder: ContextBuilder,
     pub system: String,
@@ -57,10 +57,9 @@ pub(crate) struct Projection {
     pub tools: Vec<ToolSpec>,
     pub model: String,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Compression {
-    #[serde(default)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_compression", version = 1)]
+pub struct Compression {
     pub output_limit: Option<usize>,
     pub session: Session,
     pub builder: ContextBuilder,
@@ -72,27 +71,25 @@ pub fn contract() -> Contract {
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("上下文组件调用失败：{error}"))
 }
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::Script(error.to_string())
-}
 #[derive(composition_host::Component)]
 struct ContextService {
     #[input]
     application: Application,
 }
-#[component_interface(namespace = "agent", name = "context", version = 1)]
+#[component_interface(namespace = "agent", name = "context", version = 2)]
 impl ContextService {
-    pub async fn project(&self, input: String) -> composition_compat::Result<String> {
-        let input = serde_json::from_str(&input).map_err(foreign)?;
-        serde_json::to_string(&project_native(&self.application, input).await).map_err(foreign)
+    pub async fn project(
+        &self,
+        input: Projection,
+    ) -> composition_compat::Result<Result<(Vec<Message>, usize)>> {
+        Ok(project_native(&self.application, input).await)
     }
     pub async fn compress(
         &self,
         context: GuestContext,
-        input: String,
+        input: Compression,
         control: ObjectRef<super::control::CancellationService>,
-    ) -> composition_compat::Result<String> {
-        let input: Compression = serde_json::from_str(&input).map_err(foreign)?;
+    ) -> composition_compat::Result<Result<Option<Summary>>> {
         let control = super::control::CancellationServiceClient::new(control.object, context)?;
         let cancel = tokio_util::sync::CancellationToken::new();
         let model = super::model::client(self.application.clone(), &input.model);
@@ -110,7 +107,7 @@ impl ContextService {
                 pending.await
             }
         };
-        serde_json::to_string(&result).map_err(foreign)
+        Ok(result)
     }
 }
 pub(crate) async fn install(application: &Application) -> Result<()> {
@@ -143,11 +140,7 @@ pub(crate) async fn compress(
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
         let control = ObjectRef::new(control).map_err(bridge)?;
-        let output = client
-            .compress(serde_json::to_string(&input)?, control)
-            .await
-            .map_err(bridge)?;
-        serde_json::from_str::<Result<Option<Summary>>>(&output).map_err(Error::from)?
+        client.compress(input, control).await.map_err(bridge)?
     }
     .await;
     guard.0.cancel();
@@ -166,17 +159,15 @@ async fn project_native(
         &input.tools,
         &DemoModel,
     )?;
-    let measured =
-        super::model::count(application, &input.model, serde_json::to_string(&messages)?)
-            .await?
-            .saturating_add(
-                super::model::count(
-                    application,
-                    &input.model,
-                    serde_json::to_string(&input.tools)?,
-                )
-                .await?,
-            );
+    let measured = super::model::count(
+        application,
+        &input.model,
+        TokenInput::Messages(messages.clone()),
+    )
+    .await?
+    .saturating_add(
+        super::model::count(application, &input.model, TokenInput::Tools(input.tools)).await?,
+    );
     let tokens = estimate.max(measured);
     if tokens > input.builder.budget()? {
         return Err(Error::ContextBudgetExceeded);
@@ -194,11 +185,7 @@ pub(crate) async fn project(
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
-        let output = client
-            .project(serde_json::to_string(&input)?)
-            .await
-            .map_err(bridge)?;
-        serde_json::from_str::<Result<(Vec<Message>, usize)>>(&output).map_err(Error::from)?
+        client.project(input).await.map_err(bridge)?
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);

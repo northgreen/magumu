@@ -1,19 +1,41 @@
-use composition_compat::Value;
+use composition_compat::{ComponentValue, Value};
 use next_agent::*;
+use next_tui::components::{Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle};
+use next_tui::framework::Viewport;
 use next_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
-use serde_json::json;
 use std::{collections::BTreeMap, rc::Rc};
-fn document(expanded: bool) -> String {
+fn document(expanded: bool) -> Document {
+    let line = |text| DocumentLine {
+        spans: vec![DocumentSpan {
+            text,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
     let header = (0..if expanded { 40 } else { 3 })
-        .map(|index| json!({"spans":[{"text":format!("card row {index}")}]}))
+        .map(|index| line(format!("card row {index}")))
         .collect::<Vec<_>>();
     let body = (0..100)
-        .map(|index| json!({"spans":[{"text":format!("ANCHOR_{index:03}")}]}))
+        .map(|index| line(format!("ANCHOR_{index:03}")))
         .collect::<Vec<_>>();
-    json!({"blocks":[{"kind":"card","lines":header,"style":{"background":"blue"}},{"kind":"text","lines":body}]}).to_string()
+    Document {
+        blocks: vec![
+            DocumentBlock::Card {
+                lines: header,
+                blocks: vec![],
+                style: DocumentStyle {
+                    background: Some("blue".into()),
+                    ..Default::default()
+                },
+                padding: 1,
+            },
+            DocumentBlock::Text { lines: body },
+        ],
+        ..Default::default()
+    }
 }
 async fn set_document(
     scope: &composition_host::Scope,
@@ -25,7 +47,7 @@ async fn set_document(
         .call(
             buffer,
             "document",
-            vec![revision, Value::String(document(expanded))],
+            vec![revision, document(expanded).into_value().unwrap()],
         )
         .await
         .unwrap();
@@ -69,10 +91,10 @@ async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_bl
                 .await
                 .unwrap();
             let scope = app
-                .scope_root("anchor.test", vec!["ui.desktop/v1".into()])
+                .scope_root("anchor.test", vec!["ui.desktop/v2".into()])
                 .await
                 .unwrap();
-            let service = scope.require("ui.desktop/v1").await.unwrap();
+            let service = scope.require("ui.desktop/v2").await.unwrap();
             let Value::Object(buffer) = scope
                 .call(
                     &service,
@@ -97,18 +119,15 @@ async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_bl
             };
             scope.call(&window, "focus", vec![]).await.unwrap();
             first_visible(&desktop, 120).await;
-            let Value::String(viewport) = scope.call(&window, "viewport", vec![]).await.unwrap()
-            else {
-                panic!("viewport JSON required")
-            };
-            let mut viewport: serde_json::Value = serde_json::from_str(&viewport).unwrap();
-            viewport["scroll"] = json!(30);
-            viewport["follow"] = json!(false);
+            let viewport = scope.call(&window, "viewport", vec![]).await.unwrap();
+            let mut viewport = Viewport::from_value(viewport).unwrap();
+            viewport.scroll = 30;
+            viewport.follow = false;
             scope
                 .call(
                     &window,
                     "set_viewport",
-                    vec![Value::String(viewport.to_string())],
+                    vec![viewport.into_value().unwrap()],
                 )
                 .await
                 .unwrap();
@@ -124,14 +143,8 @@ async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_bl
                 before,
                 "width-specific layout must restore the same block anchor"
             );
-            let Value::String(viewport) = scope.call(&window, "viewport", vec![]).await.unwrap()
-            else {
-                panic!("viewport JSON required")
-            };
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&viewport).unwrap()["follow"],
-                false
-            );
+            let viewport = scope.call(&window, "viewport", vec![]).await.unwrap();
+            assert!(!Viewport::from_value(viewport).unwrap().follow);
             scope.close().await.unwrap();
             desktop.close().await.unwrap();
             client.shutdown().await.unwrap();

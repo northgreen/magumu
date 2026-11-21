@@ -28,7 +28,7 @@ pub enum ComponentTarget {
     },
     Adapter {
         api_type: String,
-        #[serde(default = "adapter_version")]
+        #[serde(default = "default_adapter_major")]
         version: u32,
     },
     Model {
@@ -48,6 +48,9 @@ pub enum ComponentTarget {
 }
 fn adapter_version() -> u32 {
     1
+}
+fn default_adapter_major() -> u32 {
+    crate::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -297,20 +300,21 @@ fn privileged(name: &str) -> bool {
         || name.starts_with("app.")
         || name.starts_with("application.")
         || [
-            "agent.coordinator/v1",
-            "agent.policy/v1",
-            "agent.journal/v1",
-            "agent.workspace/v1",
-            "agent.tool_catalog/v1",
-            "agent.model_budget/v1",
-            "ui.desktop_control/v1",
-            "ui.command_control/v1",
-            "ui.theme_control/v1",
-            "ui.terminal/v1",
-            "ui.input/v1",
-            "ui.agent_bridge/v1",
+            "agent.coordinator",
+            "agent.policy",
+            "agent.journal",
+            "agent.workspace",
+            "agent.tools",
+            "agent.tool_catalog",
+            "agent.model_budget",
+            "ui.desktop_control",
+            "ui.command_control",
+            "ui.theme_control",
+            "ui.terminal",
+            "ui.input",
+            "ui.agent_bridge",
         ]
-        .contains(&name)
+        .contains(&name.rsplit_once("/v").map_or(name, |(name, _)| name))
 }
 
 fn validate_interface(name: &str) -> Result<()> {

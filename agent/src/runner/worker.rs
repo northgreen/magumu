@@ -102,9 +102,7 @@ impl Worker {
                         None => Err(Error::Protocol("Run执行入口已消费，不能重放".into())),
                     };
                     Ok(composition_compat::Effect::read(
-                        composition_compat::Value::String(serde_json::to_string(&result).map_err(
-                            |error| composition_compat::Error::Script(error.to_string()),
-                        )?),
+                        composition_compat::ComponentValue::into_value(result)?,
                     ))
                 })
             })
@@ -115,10 +113,8 @@ impl Worker {
                 .invoke(endpoint, composition_compat::Value::Null)
                 .await
                 .map_err(|error| Error::Protocol(error.to_string()))?;
-            let composition_compat::Value::String(output) = output else {
-                return Err(Error::Protocol("Run执行返回错误类型".into()));
-            };
-            serde_json::from_str::<Result<()>>(&output).map_err(Error::from)?
+            <Result<()> as composition_compat::ComponentValue>::from_value(output)
+                .map_err(|error| Error::Protocol(error.to_string()))?
         }
         .await;
         let cleanup = scope
@@ -489,24 +485,18 @@ impl Worker {
         crate::schema::validate(&spec.input, &call.arguments)?;
         match self.authorize(spec.clone(), call.clone(), false).await? {
             Authorization::Pending(reply) => {
-                return serde_json::from_str::<Result<Value>>(&reply.wait(&self.cancel).await?)
-                    .map_err(Error::from)?;
+                return prepared_output(reply.wait(&self.cancel).await?);
             }
             Authorization::Special(output) => return Ok(output),
             Authorization::Question(reply) => {
-                return Ok(json!({"answer":reply.wait(&self.cancel).await?}));
+                return question_output(reply.wait(&self.cancel).await?);
             }
             Authorization::Wait(reply) => {
                 let answer = reply.wait(&self.cancel).await?;
-                if answer != "allow" {
-                    return Err(Error::PermissionDenied("user denied operation".into()));
-                }
+                require_approval(answer)?;
                 match self.authorize(spec.clone(), call.clone(), true).await? {
                     Authorization::Pending(reply) => {
-                        return serde_json::from_str::<Result<Value>>(
-                            &reply.wait(&self.cancel).await?,
-                        )
-                        .map_err(Error::from)?;
+                        return prepared_output(reply.wait(&self.cancel).await?);
                     }
                     Authorization::Special(value) => return Ok(value),
                     Authorization::Allowed => {}
@@ -569,5 +559,74 @@ impl Worker {
             .await;
         let _ = progress.await;
         result
+    }
+}
+/// 只有最终模型工具输出转换为JSON；内部准备完成信号保持名义枚举。
+fn prepared_output(answer: crate::components::policy::Answer) -> Result<Value> {
+    match answer {
+        crate::components::policy::Answer::PreparedLua => Ok(json!({
+            "registered": true,
+            "visible_from": "next model request if allowed by role"
+        })),
+        _ => Err(Error::Protocol("expected Lua preparation result".into())),
+    }
+}
+fn question_output(answer: crate::components::policy::Answer) -> Result<Value> {
+    match answer {
+        crate::components::policy::Answer::User { text } => Ok(json!({"answer": text})),
+        _ => Err(Error::Protocol("expected user answer".into())),
+    }
+}
+fn require_approval(answer: crate::components::policy::Answer) -> Result<()> {
+    match answer {
+        crate::components::policy::Answer::Approval { allowed: true } => Ok(()),
+        crate::components::policy::Answer::Approval { allowed: false } => {
+            Err(Error::PermissionDenied("user denied operation".into()))
+        }
+        _ => Err(Error::Protocol("expected approval answer".into())),
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+    use crate::components::policy::Answer;
+
+    #[test]
+    fn answers_preserve_user_text_and_reject_cross_branch_payloads() {
+        for text in [
+            "allow",
+            "deny",
+            "{\"Ok\":{\"registered\":true}}",
+            "\n原文\n",
+        ] {
+            let answer = Answer::User { text: text.into() };
+            assert_eq!(
+                question_output(answer.clone()).unwrap(),
+                json!({"answer": text})
+            );
+            assert!(matches!(
+                prepared_output(answer.clone()),
+                Err(Error::Protocol(_))
+            ));
+            assert!(matches!(require_approval(answer), Err(Error::Protocol(_))));
+        }
+        assert!(require_approval(Answer::Approval { allowed: true }).is_ok());
+        assert!(matches!(
+            require_approval(Answer::Approval { allowed: false }),
+            Err(Error::PermissionDenied(_))
+        ));
+        assert_eq!(
+            prepared_output(Answer::PreparedLua).unwrap()["registered"],
+            true
+        );
+        assert!(matches!(
+            question_output(Answer::PreparedLua),
+            Err(Error::Protocol(_))
+        ));
+        assert!(matches!(
+            prepared_output(Answer::Approval { allowed: true }),
+            Err(Error::Protocol(_))
+        ));
     }
 }

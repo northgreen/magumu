@@ -1,6 +1,8 @@
 //! 可跨语言读取的布局与内容元数据，不包含Ratatui对象或可变状态引用
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.desktop.snapshot", version = 2)]
 pub struct DesktopSnapshot {
     pub commands: Vec<crate::SlashCommand>,
     pub message: String,
@@ -11,6 +13,8 @@ pub struct DesktopSnapshot {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.buffer.snapshot", version = 2)]
 pub struct BufferSnapshot {
     pub offline: bool,
     pub id: u64,
@@ -21,6 +25,8 @@ pub struct BufferSnapshot {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.window.snapshot", version = 2)]
 pub struct WindowSnapshot {
     #[serde(default)]
     pub document: Option<DocumentLayoutSnapshot>,
@@ -36,6 +42,8 @@ pub struct WindowSnapshot {
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.document.layout_snapshot", version = 2)]
 pub struct DocumentLayoutSnapshot {
     pub tree_revision: u64,
     pub nodes: usize,
@@ -45,6 +53,8 @@ pub struct DocumentLayoutSnapshot {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.tab.snapshot", version = 2)]
 pub struct TabSnapshot {
     pub id: u64,
     pub name: String,

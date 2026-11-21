@@ -5,7 +5,7 @@ use composition_compat::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Application, Error, Result};
-pub const INTERFACE: &str = "ui.editor/v1";
+pub const INTERFACE: &str = "ui.editor/v2";
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -13,7 +13,7 @@ mod contract_tests {
     use std::collections::BTreeMap;
     #[test]
     fn generated_editor_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "editor".into(),
@@ -28,6 +28,12 @@ mod contract_tests {
                 },
             )]),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        let mut types = BTreeMap::new();
+        previous.methods.get_mut("key").unwrap().arguments = vec![EditorRequest::shape(&mut types)];
+        previous.methods.get_mut("key").unwrap().output = Result::<EditorReply>::shape(&mut types);
+        previous.types = types;
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -63,15 +69,14 @@ async fn initialize_editor(
     owner.invoke(cleanup, Wire::Null).await?;
     Ok(instance)
 }
-#[component_interface(namespace = "ui", name = "editor", version = 1)]
+#[component_interface(namespace = "ui", name = "editor", version = 2)]
 impl EditorPolicy {
     pub async fn key(
         &self,
         context: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<String> {
-        let request: EditorRequest = serde_json::from_str(&input).map_err(foreign)?;
-        serde_json::to_string(&self.apply_key(context, request).await).map_err(foreign)
+        request: EditorRequest,
+    ) -> composition_compat::Result<Result<EditorReply>> {
+        Ok(self.apply_key(context, request).await)
     }
 }
 impl EditorPolicy {
@@ -123,10 +128,10 @@ impl EditorPolicy {
                     let output = self
                         .workspace
                         .in_context(context)
-                        .complete(root.clone(), prefix.into())
+                        .complete(root.clone().into(), prefix.into())
                         .await
                         .map_err(bridge)?;
-                    if let Some(value) = serde_json::from_str::<Result<Option<String>>>(&output)?? {
+                    if let Some(value) = output? {
                         let cut = request.editor.text.len() - prefix.len();
                         request.editor.text = format!("{}{}", &request.editor.text[..cut], value);
                         request.editor.cursor = request.editor.text.len();
@@ -142,8 +147,8 @@ impl EditorPolicy {
         })
     }
 }
-/// v1适配器只接收规范化的语义编辑事件，不再让用户键位影响旧策略行为
-pub(super) fn legacy_event(
+/// 外部编辑策略接收规范化的语义事件，用户物理键位不改变策略的动作含义
+pub(super) fn semantic_event(
     action: &str,
     args: &serde_json::Value,
     fallback: KeyEvent,
@@ -169,7 +174,7 @@ pub(super) fn legacy_event(
                 .ok_or_else(|| Error::InvalidArguments("insert.text".into()))?;
             if text.chars().count() != 1 {
                 return Err(Error::InvalidArguments(
-                    "旧编辑策略只支持单字符动作，批量文本请使用Paste".into(),
+                    "键事件编辑策略只支持单字符动作，批量文本请使用Paste".into(),
                 ));
             }
             KeyCode::Char(text.chars().next().unwrap())
@@ -181,23 +186,22 @@ pub(super) fn legacy_event(
 pub fn contract() -> Contract {
     EditorPolicy::contract()
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EditorRequest {
     pub editor: Editor,
     pub key: KeyEvent,
-    pub workspace: Option<String>,
+    pub workspace: Option<std::path::PathBuf>,
     pub submit_on_enter: bool,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.editor.reply", version = 2)]
 pub struct EditorReply {
     pub editor: Editor,
     pub submit: Option<String>,
     pub scroll: i16,
-}
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::InvalidOperation(error.to_string())
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("编辑组件调用失败：{error}"))
@@ -224,7 +228,7 @@ pub fn validate(editor: &Editor) -> Result<()> {
     }
     Ok(())
 }
-pub(super) async fn legacy_key(
+pub(super) async fn external_key(
     application: &Application,
     root: &GuestContext,
     state: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
@@ -242,9 +246,7 @@ pub(super) async fn legacy_key(
         let submit_on_enter = target.content.kind == BufferKind::Editor;
         let editor = state.pane().editor.clone();
         let cursor = editor.cursor;
-        let workspace = state
-            .agent()
-            .map(|agent| agent.workspace.to_string_lossy().into_owned());
+        let workspace = state.agent().map(|agent| agent.workspace.clone());
         (
             window,
             buffer,
@@ -265,11 +267,7 @@ pub(super) async fn legacy_key(
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = EditorPolicyClient::new(object, scope.context()).map_err(bridge)?;
-        let output = client
-            .key(serde_json::to_string(&request)?)
-            .await
-            .map_err(bridge)?;
-        let reply = serde_json::from_str::<Result<EditorReply>>(&output)??;
+        let reply = client.key(request.clone()).await.map_err(bridge)??;
         validate(&reply.editor)?;
         validate_reply(&request, &reply)?;
         let mut state = state.borrow_mut();

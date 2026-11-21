@@ -1,0 +1,298 @@
+//! v2 公开客户端的实际调用；固定字段、业务错误与桥接拒绝分别验收
+use composition_compat::{ComponentValue, ExportObject, Shape, Value};
+use next_agent::*;
+use std::{collections::BTreeMap, rc::Rc};
+
+#[test]
+fn changed_contracts_publish_v2_and_named_fields() {
+    let contracts = [
+        components::model::contract("protocol"),
+        components::model::ModelObserver::contract(),
+        components::tool::contract(&ToolSpec {
+            name: "test.protocol".into(),
+            description: "协议验证".into(),
+            input: serde_json::json!({"type": "object"}),
+            output: serde_json::json!({"type": "object"}),
+            generation: 17,
+            permission: Permission::Read,
+            parallel: true,
+        }),
+        components::tool::observer_contract(),
+        components::adapter::contract("openai-chat-completions", 2),
+        components::adapter::client_contract(),
+        components::catalog::contract(),
+        components::context::contract(),
+        components::coordinator::contract(),
+        components::journal::contract(),
+        components::policy::contract(),
+        components::workspace::contract(),
+    ];
+    for contract in contracts {
+        assert_eq!(contract.interface.major, 2, "{}", contract.interface.key());
+        contract.validate().unwrap();
+    }
+    let model = components::model::contract("protocol");
+    assert_eq!(
+        model.methods["generate"].arguments[0],
+        Shape::Ref("agent.model_request/v1".into())
+    );
+    assert_eq!(
+        model.methods["tokens"].arguments[0],
+        Shape::Ref("agent.token_input/v1".into())
+    );
+    let Shape::Record(fields) = &model.types["agent.tool_call/v1"] else {
+        panic!("固定字段")
+    };
+    assert_eq!(fields["arguments"], Shape::Dynamic);
+    let observer = components::model::ModelObserver::contract();
+    let Shape::Variant(events) = &observer.types["agent.model_event/v1"] else {
+        panic!("固定事件")
+    };
+    let Shape::Record(text) = &events["Text"] else {
+        panic!("命名文本载荷")
+    };
+    assert_eq!(text, &BTreeMap::from([("text".into(), Shape::String)]));
+}
+
+#[test]
+fn fixed_dtos_reject_old_json_unknown_fields_and_wrong_identity() {
+    let request = ModelRequest {
+        messages: vec![],
+        tools: vec![],
+        output_limit: None,
+    };
+    assert!(ModelRequest::from_value(Value::String("{}".into())).is_err());
+    let mut value = request.into_value().unwrap();
+    let Value::Record { ref mut fields, .. } = value else {
+        panic!("record")
+    };
+    fields.insert("unexpected".into(), Value::Null);
+    assert!(ModelRequest::from_value(value).is_err());
+    let mut value = Error::Cancelled.into_value().unwrap();
+    let Value::Variant {
+        ref mut type_name, ..
+    } = value
+    else {
+        panic!("variant")
+    };
+    *type_name = "untrusted.error/v1".into();
+    assert!(Error::from_value(value).is_err());
+}
+
+#[tokio::test]
+async fn native_tool_rejects_non_json_data_before_any_business_effect() {
+    use composition_compat::{Data, Effect, Object};
+    use std::cell::Cell;
+    struct Counter(Rc<Cell<u64>>);
+    impl Tool for Counter {
+        fn execute(
+            &self,
+            _: ToolContext,
+            _: serde_json::Value,
+        ) -> LocalFuture<Result<serde_json::Value>> {
+            self.0.set(self.0.get() + 1);
+            Box::pin(async { Ok(serde_json::json!({})) })
+        }
+    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            application.start().await.unwrap();
+            let tools = Tools::in_application(application.clone());
+            let count = Rc::new(Cell::new(0));
+            let _registration = tools
+                .register(
+                    ToolSpec {
+                        name: "test.data".into(),
+                        description: "data boundary".into(),
+                        input: serde_json::json!({"type": "object"}),
+                        output: serde_json::json!({"type": "object"}),
+                        generation: 0,
+                        permission: Permission::Read,
+                        parallel: true,
+                    },
+                    Counter(count.clone()),
+                )
+                .unwrap();
+            tools.ready().await.unwrap();
+            let name = components::tool::contract(&tools.snapshot()[0])
+                .interface
+                .key();
+            let scope = application
+                .scope("test.data", vec![name.clone()])
+                .await
+                .unwrap();
+            let object = scope.require(&name).await.unwrap();
+            let checked = Rc::new(Cell::new(false));
+            let proof = checked.clone();
+            let observer = Object::export(
+                &application.executor(),
+                scope.context(),
+                components::tool::observer_contract(),
+                move |_, method, _| {
+                    let proof = proof.clone();
+                    Box::pin(async move {
+                        assert_eq!(method, "authorize");
+                        proof.set(true);
+                        Ok(Effect::read(Ok::<(), Error>(()).into_value()?))
+                    })
+                },
+            )
+            .unwrap();
+            let input = components::tool::Invocation {
+                agent: 1,
+                task: 2,
+                run: 3,
+                workspace: std::env::current_dir().unwrap().into(),
+                arguments: Data::Bytes(vec![0, 255]),
+            }
+            .into_value()
+            .unwrap();
+            let output = scope
+                .call(&object, "execute", vec![input, Value::Object(observer)])
+                .await
+                .unwrap();
+            let result = <Result<Data> as ComponentValue>::from_value(output).unwrap();
+            assert!(matches!(result, Err(Error::InvalidArguments(_))));
+            assert!(checked.get());
+            assert_eq!(count.get(), 0);
+            scope.close().await.unwrap();
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn generated_coordinator_and_event_clients_keep_typed_errors_and_receipts() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            // 准备：普通协调器与公开 v2 客户端共享同一权威。
+            let application = Application::new();
+            let models = BTreeMap::from([("test".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+            let client = start_in_application(
+                application.clone(),
+                Config::demo(),
+                models,
+                Tools::in_application(application.clone()),
+                Journal::memory(),
+                Snapshot::default(),
+            )
+            .unwrap();
+            client.snapshot().await.unwrap();
+            let scope = application
+                .scope(
+                    "test.protocol",
+                    vec![components::coordinator::INTERFACE.into()],
+                )
+                .await
+                .unwrap();
+            let object = scope
+                .require(components::coordinator::INTERFACE)
+                .await
+                .unwrap();
+            let service = components::coordinator::CoordinatorServiceClient::new(
+                object.clone(),
+                scope.context(),
+            )
+            .unwrap();
+            let subscription = service.subscribe().await.unwrap();
+            let events = components::coordinator::EventStreamClient::new(
+                subscription.object.clone(),
+                scope.context(),
+            )
+            .unwrap();
+
+            // 触发与断言：结构化命令、快照和事件；业务修订错误不能变成桥接字符串。
+            let task = service
+                .command(Command::CreateTask {
+                    title: "typed".into(),
+                    acceptance: "observable fields".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let event = events.next().await.unwrap().unwrap();
+            assert!(matches!(event.kind, EventKind::Changed));
+            assert_eq!(
+                service.snapshot().await.unwrap().unwrap().tasks[&task].title,
+                "typed"
+            );
+            let failure = service
+                .command(Command::Cancel {
+                    task,
+                    revision: 41,
+                    cascade: false,
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                failure,
+                Err(Error::Conflict {
+                    expected: 41,
+                    actual: 0
+                })
+            ));
+            assert!(
+                scope
+                    .call(&object, "command", vec![Value::String("{}".into())])
+                    .await
+                    .is_err()
+            );
+            events.close().await.unwrap();
+            assert_eq!(events.next().await.unwrap().unwrap_err(), Error::Cancelled);
+
+            // 回收：订阅回执随调用 Scope 释放，不依赖脚本 GC。
+            drop(events);
+            drop(subscription);
+            scope.close().await.unwrap();
+            client.shutdown().await.unwrap();
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn adapter_returns_configuration_error_inside_the_business_result() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            application.start().await.unwrap();
+            components::adapter::install_builtin(&application)
+                .await
+                .unwrap();
+            let name = components::adapter::interface(components::adapter::OPENAI, 2);
+            let scope = application
+                .scope("test.adapter-error", vec![name.clone()])
+                .await
+                .unwrap();
+            let object = scope.require(&name).await.unwrap();
+            let factory = components::adapter::AdapterFactoryClient::new_at(
+                object,
+                scope.context(),
+                components::adapter::contract(components::adapter::OPENAI, 2).interface,
+            )
+            .unwrap();
+            let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
+                "name": "invalid", "adapter": "openai-chat-completions",
+                "endpoint": "not a URL", "models": [{
+                    "name": "test", "model": "remote", "context_length": 8192,
+                    "max_output_tokens": 1024
+                }]
+            }))
+            .unwrap();
+            let request = components::adapter::OpenRequest {
+                model: provider.models[0].clone(),
+                provider,
+            };
+            let result = factory.open(request).await.unwrap();
+            assert!(matches!(result, Err(Error::Configuration(_))));
+            scope.close().await.unwrap();
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}

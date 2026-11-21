@@ -1,3 +1,4 @@
+use composition_compat::{ComponentValue, ExportObject};
 use next_agent::*;
 use std::{cell::Cell, rc::Rc, time::Duration};
 use tokio::{
@@ -6,7 +7,35 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 fn provider(endpoint: String) -> ProviderConfig {
-    serde_json::from_value(serde_json::json!({"name":"primary","adapter":"openai-chat-completions","endpoint":endpoint,"max_concurrent":1,"retry":{"max_attempts":3,"initial_delay_ms":10,"max_delay_ms":20},"models":[{"name":"fast","model":"remote-fast","context_length":16000,"max_output_tokens":2048,"output_limit":1024,"parameters":{"temperature":0.3}},{"name":"large","model":"remote-large","context_length":64000,"max_output_tokens":4096,"output_limit":2048}]})).unwrap()
+    serde_json::from_value(serde_json::json!({
+        "name": "primary",
+        "adapter": "openai-chat-completions",
+        "endpoint": endpoint,
+        "max_concurrent": 1,
+        "retry": {
+            "max_attempts": 3,
+            "initial_delay_ms": 10,
+            "max_delay_ms": 20,
+        },
+        "models": [
+            {
+                "name": "fast",
+                "model": "remote-fast",
+                "context_length": 16000,
+                "max_output_tokens": 2048,
+                "output_limit": 1024,
+                "parameters": { "temperature": 0.3 },
+            },
+            {
+                "name": "large",
+                "model": "remote-large",
+                "context_length": 64000,
+                "max_output_tokens": 4096,
+                "output_limit": 2048,
+            },
+        ],
+    }))
+    .unwrap()
 }
 #[test]
 fn generated_interface_identities_respect_shared_directory_limits() {
@@ -17,13 +46,86 @@ fn generated_interface_identities_respect_shared_directory_limits() {
     config.adapter = "a".repeat(128);
     assert!(config.validate().is_err());
 }
+
+#[test]
+fn default_adapter_major_matches_the_installed_factory_contract() {
+    use components::adapter::{ADAPTER_PROTOCOL_MAJOR, AdapterFactory, OPENAI};
+    // provider() 的 JSON 省略 adapter_version，实际解析默认值。
+    let config = provider("http://localhost/test".into());
+    assert_eq!(config.adapter_version, ADAPTER_PROTOCOL_MAJOR);
+    let contract = components::adapter::contract(OPENAI, config.adapter_version);
+    assert_eq!(
+        contract.interface.major,
+        AdapterFactory::contract().interface.major
+    );
+    assert_eq!(
+        contract.methods,
+        AdapterFactory::contract().methods,
+        "默认 major 必须指向同一 describe/open 协议"
+    );
+    let target: ComponentTarget = serde_json::from_value(serde_json::json!({
+        "kind": "adapter",
+        "api_type": OPENAI,
+    }))
+    .unwrap();
+    assert!(matches!(
+        target,
+        ComponentTarget::Adapter {
+            version: ADAPTER_PROTOCOL_MAJOR,
+            ..
+        }
+    ));
+}
+async fn provide_context_probe(
+    app: &Application,
+    records: Rc<std::cell::RefCell<Vec<(usize, usize)>>>,
+) {
+    app.provide(components::context::contract(), move |owner, executor| {
+        let records = records.clone();
+        Box::pin(async move {
+            composition_compat::Object::export(
+                &executor,
+                owner,
+                components::context::contract(),
+                move |_, method, mut args| {
+                    let records = records.clone();
+                    Box::pin(async move {
+                        let output = if method == "project" {
+                            let input =
+                                components::context::Projection::from_value(args.remove(0))?;
+                            records
+                                .borrow_mut()
+                                .push((input.builder.limit, input.builder.output_reserve));
+                            input
+                                .builder
+                                .build(
+                                    &input.session,
+                                    &input.system,
+                                    &input.live,
+                                    &input.tools,
+                                    &DemoModel,
+                                )
+                                .into_value()?
+                        } else {
+                            components::context::Compression::from_value(args.remove(0))?;
+                            Ok::<Option<Summary>, Error>(None).into_value()?
+                        };
+                        Ok(composition_compat::Effect::read(output))
+                    })
+                },
+            )
+        })
+    })
+    .await
+    .unwrap();
+}
 #[tokio::test]
 async fn changing_models_updates_actual_context_projection_and_request_output_limit() {
     tokio::task::LocalSet::new().run_until(async{
  let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let server=tokio::task::spawn_local(async move{for(remote,limit)in[("remote-fast",1024),("remote-large",2048)]{let(mut socket,_)=listener.accept().await.unwrap();let body=request(&mut socket).await;assert_eq!(body["model"],remote);assert_eq!(body["max_tokens"],limit);socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",SSE.len()).as_bytes()).await.unwrap();}});
  let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();let definition=provider(format!("http://{address}/test"));let models=components::providers::install(&app,std::slice::from_ref(&definition)).await.unwrap();
  let observed=Rc::new(std::cell::RefCell::new(vec![]));let records=observed.clone();
- app.provide(components::context::contract(),move|owner,executor|{let records=records.clone();Box::pin(async move{composition_compat::Object::export(&executor,owner,components::context::contract(),move|_,method,mut args|{let records=records.clone();Box::pin(async move{let composition_compat::Value::String(input)=args.remove(0)else{unreachable!()};let input:serde_json::Value=serde_json::from_str(&input).unwrap();let output=if method=="project"{let builder:ContextBuilder=serde_json::from_value(input["builder"].clone()).unwrap();records.borrow_mut().push((builder.limit,builder.output_reserve));let session:Session=serde_json::from_value(input["session"].clone()).unwrap();let tools:Vec<ToolSpec>=serde_json::from_value(input["tools"].clone()).unwrap();serde_json::to_string(&builder.build(&session,input["system"].as_str().unwrap(),input["live"].as_str().unwrap(),&tools,&DemoModel)).unwrap()}else{serde_json::to_string(&Ok::<Option<Summary>,Error>(None)).unwrap()};Ok(composition_compat::Effect::read(composition_compat::Value::String(output)))})})})}).await.unwrap();
+ provide_context_probe(&app, records).await;
  let mut config=Config::demo();config.providers=vec![definition];for role in &mut config.roles{role.tools.clear();}let client=start_in_application(app.clone(),config,models,Tools::in_application(app.clone()),Journal::memory(),Snapshot::default()).unwrap();client.snapshot().await.unwrap();let directory=tempfile::tempdir().unwrap();let agent=client.command(Command::CreateAgent{name:"budgets".into(),role:"reviewer".into(),model:"primary/fast".into(),workspace:directory.path().into()}).await.unwrap();
  for model in ["primary/fast","primary/large"]{client.command(Command::ChangeModel{agent,model:model.into()}).await.unwrap();let task=client.command(Command::CreateTask{title:"verify per-model budget".into(),acceptance:"actual HTTP request".into(),parent:None,dependencies:vec![]}).await.unwrap();client.command(Command::Assign{task,agent,revision:0}).await.unwrap();tokio::time::timeout(Duration::from_secs(5),async{loop{let snapshot=client.snapshot().await.unwrap();if snapshot.tasks[&task].state==TaskState::AwaitingReview{break;}assert_ne!(snapshot.tasks[&task].state,TaskState::Failed,"{:?}",snapshot.runs);tokio::task::yield_now().await;}}).await.unwrap();}
   server.await.unwrap();assert_eq!(&*observed.borrow(),&[(16000,2048),(64000,4096)]);client.shutdown().await.unwrap();app.shutdown().await.unwrap();
@@ -72,6 +174,93 @@ async fn generate(model: Rc<dyn Model>) -> Result<Vec<ModelEvent>> {
     Ok(events)
 }
 const SSE: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+/// 计数以服务端实际收到请求为准；最后一次失败后仍监听以发现越界重试。
+async fn failing_server(listener: TcpListener, expected: u32, response: &'static [u8]) -> u32 {
+    let mut received = 0;
+    for _ in 0..expected {
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        request(&mut socket).await;
+        received += 1;
+        socket.write_all(response).await.unwrap();
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err(),
+        "重试次数越界"
+    );
+    received
+}
+
+#[tokio::test]
+async fn max_attempts_counts_the_first_request_and_returns_the_last_http_error() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for attempts in [1, 3] {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let server = tokio::task::spawn_local(failing_server(
+                    listener,
+                    attempts,
+                    b"HTTP/1.1 503 Busy\r\nRetry-After: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                ));
+                let app = Application::new();
+                app.start().await.unwrap();
+                components::adapter::install_builtin(&app).await.unwrap();
+                components::model_budget::install(&app, 4).await.unwrap();
+                let mut config = provider(format!("http://{address}/test"));
+                config.retry.max_attempts = attempts;
+                let models = components::providers::install(&app, &[config]).await.unwrap();
+
+                let result = generate(models["primary/fast"].clone()).await;
+                assert!(matches!(result, Err(Error::ModelHttp { status: 503, .. })));
+                assert_eq!(server.await.unwrap(), attempts);
+
+                app.shutdown().await.unwrap();
+                assert_eq!(app.executor().live_endpoints(), 0);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn transport_errors_retry_only_when_enabled_and_before_any_event() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for enabled in [false, true] {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let attempts = if enabled { 3 } else { 1 };
+                // 声明未完成的响应体后断开，且不发送任何 SSE 事件。
+                let server = tokio::task::spawn_local(failing_server(
+                    listener,
+                    attempts,
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 99\r\nConnection: close\r\n\r\n",
+                ));
+                let app = Application::new();
+                app.start().await.unwrap();
+                components::adapter::install_builtin(&app).await.unwrap();
+                components::model_budget::install(&app, 4).await.unwrap();
+                let mut config = provider(format!("http://{address}/test"));
+                config.retry.transport_errors = enabled;
+                let models = components::providers::install(&app, &[config]).await.unwrap();
+
+                assert!(matches!(
+                    generate(models["primary/fast"].clone()).await,
+                    Err(Error::ModelTransport { .. })
+                ));
+                assert_eq!(server.await.unwrap(), attempts);
+
+                app.shutdown().await.unwrap();
+                assert_eq!(app.executor().live_endpoints(), 0);
+            }
+        })
+        .await;
+}
 #[tokio::test]
 async fn different_models_share_one_provider_concurrency_slot() {
     tokio::task::LocalSet::new().run_until(async{let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let active=Rc::new(Cell::new(0));let peak=Rc::new(Cell::new(0));let maximum=peak.clone();let server=tokio::task::spawn_local(async move{let mut workers=vec![];for _ in 0..2{let(mut socket,_)=listener.accept().await.unwrap();let active=active.clone();let peak=maximum.clone();workers.push(tokio::task::spawn_local(async move{let body=request(&mut socket).await;assert!(["remote-fast","remote-large"].contains(&body["model"].as_str().unwrap()));active.set(active.get()+1);peak.set(peak.get().max(active.get()));tokio::time::sleep(Duration::from_millis(60)).await;socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",SSE.len()).as_bytes()).await.unwrap();active.set(active.get()-1);}));}for worker in workers{worker.await.unwrap();}});let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let models=components::providers::install(&app,&[provider(format!("http://{address}/test"))]).await.unwrap();let(first,second)=tokio::join!(generate(models["primary/fast"].clone()),generate(models["primary/large"].clone()));first.unwrap();second.unwrap();server.await.unwrap();assert_eq!(peak.get(),1);app.shutdown().await.unwrap();}).await;
@@ -138,7 +327,7 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
                 Err(Error::Configuration(_))
             ));
             components::adapter::install_builtin(&app).await.unwrap();
-            config.adapter_version = 2;
+            config.adapter_version = 1;
             assert!(
                 matches!(
                     components::providers::install(&app, std::slice::from_ref(&config)).await,
@@ -146,7 +335,7 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
                 ),
                 "主版本不匹配不能回退"
             );
-            config.adapter_version = 1;
+            config.adapter_version = 2;
             config.models[0].parameters = serde_json::json!({"messages":[]});
             assert!(
                 components::providers::install(&app, std::slice::from_ref(&config))

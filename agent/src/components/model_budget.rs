@@ -2,7 +2,7 @@
 use crate::*;
 use composition_compat::{GuestContext, ObjectRef, TypedEffect, component_interface};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
-pub const INTERFACE: &str = "agent.model_budget/v1";
+pub const INTERFACE: &str = "agent.model_budget/v2";
 #[cfg(test)]
 use composition_compat::{Contract, ExportObject};
 #[cfg(test)]
@@ -19,14 +19,14 @@ struct ModelBudget {
     #[input]
     limit: usize,
 }
-#[component_interface(namespace = "agent", name = "model_budget", version = 1)]
+#[component_interface(namespace = "agent", name = "model_budget", version = 2)]
 impl ModelBudget {
     pub async fn acquire(
         &self,
         context: GuestContext,
         alias: String,
         observer: ObjectRef<super::model::ModelObserver>,
-    ) -> composition_compat::Result<TypedEffect<String>> {
+    ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         if alias.is_empty() || alias.len() > 256 {
             return Err(foreign("无效模型配额身份"));
         }
@@ -43,22 +43,16 @@ impl ModelBudget {
             permit = semaphore.acquire_owned() => permit.map_err(|_| Error::Interrupted),
         };
         match permit {
-            Ok(permit) => {
-                let output = serde_json::to_string(&Ok::<_, Error>(())).map_err(foreign)?;
-                Ok(TypedEffect::new(
-                    output,
-                    Box::new(move |_| {
-                        Box::pin(async move {
-                            drop(permit);
-                            Ok(())
-                        })
-                    }),
-                ))
-            }
-            Err(error) => {
-                let output = serde_json::to_string(&Err::<(), _>(error)).map_err(foreign)?;
-                Ok(TypedEffect::read(output))
-            }
+            Ok(permit) => Ok(TypedEffect::new(
+                Ok(()),
+                Box::new(move |_| {
+                    Box::pin(async move {
+                        drop(permit);
+                        Ok(())
+                    })
+                }),
+            )),
+            Err(error) => Ok(TypedEffect::read(Err(error))),
         }
     }
 }
@@ -75,7 +69,7 @@ mod tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
     #[test]
-    fn budget_keeps_previous_wire_contract() {
+    fn budget_rejects_previous_wire_contract() {
         let previous = Contract {
             interface: InterfaceId {
                 namespace: "agent".into(),
@@ -98,7 +92,7 @@ mod tests {
                 },
             )]),
         };
-        assert_eq!(
+        assert_ne!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
         );

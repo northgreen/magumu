@@ -2,25 +2,21 @@
 use crate::*;
 use composition_compat::{Contract, ExportObject, component_interface};
 use std::sync::{Arc, Mutex};
-pub const INTERFACE: &str = "agent.journal/v1";
+pub const INTERFACE: &str = "agent.journal/v2";
 pub fn contract() -> Contract {
     JournalService::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("Journal组件调用失败：{error}"))
 }
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::Script(error.to_string())
-}
 #[derive(composition_host::Component)]
 struct JournalService {
     #[input]
     journal: Arc<Mutex<Journal>>,
 }
-#[component_interface(namespace = "agent", name = "journal", version = 1)]
+#[component_interface(namespace = "agent", name = "journal", version = 2)]
 impl JournalService {
-    pub async fn append(&self, input: String) -> composition_compat::Result<String> {
-        let snapshot: Snapshot = serde_json::from_str(&input).map_err(foreign)?;
+    pub async fn append(&self, snapshot: Snapshot) -> composition_compat::Result<Result<()>> {
         let journal = self.journal.clone();
         let result = tokio::task::spawn_blocking(move || {
             journal
@@ -31,7 +27,7 @@ impl JournalService {
         .await
         .map_err(|error| Error::Io(error.to_string()))
         .and_then(|result| result);
-        serde_json::to_string(&result).map_err(foreign)
+        Ok(result)
     }
 }
 pub(crate) async fn install(application: &Application, journal: Journal) -> Result<JournalClient> {
@@ -91,11 +87,7 @@ impl JournalClient {
 async fn append_in(context: &composition_compat::GuestContext, snapshot: &Snapshot) -> Result<()> {
     let object = context.require_object(INTERFACE).await.map_err(bridge)?;
     let client = JournalServiceClient::new(object, context.clone()).map_err(bridge)?;
-    let output = client
-        .append(serde_json::to_string(snapshot)?)
-        .await
-        .map_err(bridge)?;
-    serde_json::from_str::<Result<()>>(&output).map_err(Error::from)?
+    client.append(snapshot.clone()).await.map_err(bridge)?
 }
 
 #[cfg(test)]
@@ -104,7 +96,7 @@ mod tests {
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
-    fn generated_journal_matches_previous_wire_contract() {
+    fn generated_journal_rejects_previous_wire_contract() {
         let previous = Contract {
             interface: InterfaceId {
                 namespace: "agent".into(),
@@ -120,7 +112,7 @@ mod tests {
                 },
             )]),
         };
-        assert_eq!(
+        assert_ne!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
         );

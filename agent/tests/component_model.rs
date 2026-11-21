@@ -28,11 +28,14 @@ async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinato
             local service=ctx:object(ctx:describe('{interface}'),{{
                 generate=function(args)
                     local observer=args[2]
-                    observer:push('{{"kind":"Text","value":"来自Lua模型组件的真实回复"}}')
-                    observer:push('{{"kind":"Finished"}}')
-                    return '{{"Ok":null}}'
+                    observer:push(ctx:variant('agent.model_event/v1','Text',{{text='来自Lua模型组件的真实回复'}}))
+                    observer:push(ctx:variant('agent.model_event/v1','Finished',{{}}))
+                    return ctx:variant('Result','ok',nil)
                 end,
-                tokens=function(args) return ctx:integer(tostring(#args[1]),false) end
+                tokens=function(args)
+                    assert(args[1].case=='Messages' or args[1].case=='Tools')
+                    return ctx:integer('1',false)
+                end
             }})
             ctx:provide('{interface}',function() return service end)
         end"#

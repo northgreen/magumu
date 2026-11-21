@@ -43,17 +43,16 @@ pub(in crate::components) async fn install(
     .map_err(bridge)?;
     Ok(())
 }
-#[component_interface(namespace = "ui", name = "tool_presenters", version = 1)]
+#[component_interface(namespace = "ui", name = "tool_presenters", version = 2)]
 impl PresenterRegistry {
     pub async fn register(
         &self,
         caller: GuestContext,
-        input: String,
-        // v1把运行时工具身份放在Dynamic参数里；validate仍核对完整指纹及宿主签发源
+        registration: Registration,
+        // 工具绑定具有运行时身份；独立能力参数仍核对完整指纹及宿主签发源
         tool: Value,
         handler: ObjectRef<ToolPresenter>,
     ) -> composition_compat::Result<TypedEffect<()>> {
-        let registration: Registration = serde_json::from_str(&input).map_err(foreign)?;
         let Value::Object(tool) = tool else {
             return Err(foreign("注册展示器需要只读工具绑定能力"));
         };

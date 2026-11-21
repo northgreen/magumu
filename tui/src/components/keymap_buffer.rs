@@ -3,10 +3,9 @@ use next_agent::{Error, Result};
 pub(super) fn bind(
     state: &mut crate::Ui,
     key: &str,
-    input: &str,
+    mut config: crate::keymap::Config,
     owner: composition_core::BindingId,
 ) -> Result<()> {
-    let mut config: crate::keymap::Config = serde_json::from_str(input)?;
     config.tag(&format!("component:{:?}", owner));
     if !config.global.is_empty()
         || config.buffers.len() != 1

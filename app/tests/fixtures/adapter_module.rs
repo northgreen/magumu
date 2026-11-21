@@ -1,26 +1,80 @@
-//! 未知API type，独立编译后由已运行宿主发现，不依赖agent的Rust类型
-use composition_compat::{Contract,InterfaceId,Method,Shape};
-use composition_native::{Wire,sdk::{Module,NativeEffect}};
-use std::collections::BTreeMap;
-fn id(name:&str)->InterfaceId{InterfaceId{namespace:"api".into(),name:name.into(),major:1}}
-fn method(arguments:Vec<Shape>,output:Shape)->Method{Method{arguments,output}}
-fn module()->Module{
- let name=format!("adapter_{}","late-native".as_bytes().iter().map(|byte|format!("{byte:02x}")).collect::<String>());
- let contract=Contract{interface:id(&name),types:BTreeMap::new(),methods:BTreeMap::from([("describe".into(),method(vec![],Shape::String)),("open".into(),method(vec![Shape::String],Shape::Object(id("model_client"))))])};
- Module::new(contract,|host,name,mut args|Box::pin(async move{
- if name=="describe"{return Ok(NativeEffect::read(Wire::String(r#"{"capabilities":{"input":["text"],"tools":true,"token_count":"conservative","authentication":[]},"options":{"type":"object","additionalProperties":false},"parameters":{"type":"object","properties":{"temperature":{"type":"number"}},"additionalProperties":false}}"#.into())));}
- let Wire::String(input)=args.remove(0)else{return Err("open request".into())};let settings:serde_json::Value=serde_json::from_str(&input).map_err(|error|error.to_string())?;
- let remote=settings["model"]["model"].as_str().ok_or("remote model")?.to_owned();
- let descriptor=Contract{interface:id("model_client"),types:BTreeMap::new(),methods:BTreeMap::from([("tokens".into(),method(vec![Shape::String],Shape::Integer{signed:false,bits:64})),("generate".into(),method(vec![Shape::String,Shape::Object(InterfaceId{namespace:"agent".into(),name:"model_observer".into(),major:1})],Shape::String))])};
- let object=host.object(descriptor,move|host,name,mut args|{let remote=remote.clone();Box::pin(async move{
- if name=="tokens"{let Wire::String(text)=args.remove(0)else{return Err("text".into())};return Ok(NativeEffect::read(Wire::Unsigned(text.len()as u64)));}
- let Wire::String(request)=args.remove(0)else{return Err("generate request".into())};let request:serde_json::Value=serde_json::from_str(&request).map_err(|error|error.to_string())?;if request["output_limit"]!=1024{return Err("model output limit not applied".into());}
- let Wire::Host(observer)=args.remove(0)else{return Err("observer".into())};
- let text=format!("NATIVE_MODEL_VERSION:{remote}");
- host.call(observer.id,"push",vec![Wire::String(serde_json::json!({"kind":"Text","value":text}).to_string())]).await?;
- host.call(observer.id,"push",vec![Wire::String("{\"kind\":\"Finished\"}".into())]).await?;
- Ok(NativeEffect::read(Wire::String("{\"Ok\":null}".into())))
- })})?;Ok(NativeEffect::read(object))
- }))
+//! 未知API type实现由已运行宿主发现；固定请求与结果直接使用公开DTO
+use composition_native::{
+    Wire,
+    sdk::{Module, NativeEffect},
+    typed::NativeValue,
+};
+use next_agent::{ModelEvent, ModelRequest, TokenInput, components::adapter};
+
+fn success(value: Wire) -> Wire {
+    Wire::Variant {
+        type_name: "Result".into(),
+        case: "ok".into(),
+        value: Box::new(value),
+    }
+}
+fn descriptor() -> adapter::Descriptor {
+    adapter::Descriptor {
+        capabilities: adapter::Capabilities {
+            input: vec!["text".into()],
+            tools: true,
+            token_count: adapter::TokenCounting::Conservative,
+            authentication: vec![],
+        },
+        options: serde_json::json!({"type":"object","additionalProperties":false}),
+        parameters: serde_json::json!({
+            "type":"object", "properties":{"temperature":{"type":"number"}},
+            "additionalProperties":false,
+        }),
+    }
+}
+fn module() -> Module {
+    Module::new(
+        adapter::contract("late-native", 2),
+        |host, name, mut args| {
+            Box::pin(async move {
+                if name == "describe" {
+                    return Ok(NativeEffect::read(descriptor().into_wire()?));
+                }
+                let request = adapter::OpenRequest::from_wire(args.remove(0))?;
+                let remote = request.model.model;
+                let object =
+                    host.object(adapter::client_contract(), move |host, name, mut args| {
+                        let remote = remote.clone();
+                        Box::pin(async move {
+                            if name == "tokens" {
+                                let input = TokenInput::from_wire(args.remove(0))?;
+                                let size = match input {
+                                    TokenInput::Text(text) => text.len(),
+                                    _ => 1024,
+                                };
+                                return Ok(NativeEffect::read(Wire::Unsigned(size as u64)));
+                            }
+                            let request = ModelRequest::from_wire(args.remove(0))?;
+                            if request.output_limit != Some(1024) {
+                                return Err("model output limit not applied".into());
+                            }
+                            let Wire::Host(observer) = args.remove(0) else {
+                                return Err("observer capability required".into());
+                            };
+                            for event in [
+                                ModelEvent::Text(format!("NATIVE_MODEL_VERSION:{remote}")),
+                                ModelEvent::Finished,
+                            ] {
+                                let reply = host
+                                    .call(observer.id, "push", vec![event.into_wire()?])
+                                    .await?;
+                                Result::<(), next_agent::Error>::from_wire(reply)?
+                                    .map_err(|error| error.to_string())?;
+                            }
+                            Ok(NativeEffect::read(
+                                Ok::<(), next_agent::Error>(()).into_wire()?,
+                            ))
+                        })
+                    })?;
+                Ok(NativeEffect::read(success(object)))
+            })
+        },
+    )
 }
 composition_native::export_module!(module);

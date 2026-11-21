@@ -3,6 +3,7 @@
 mod fixture;
 #[path = "tool_presenters/native.rs"]
 mod native;
+mod support;
 
 use composition_compat::{ExportObject, ObjectRef, component_interface};
 use fixture::Fixture;
@@ -76,12 +77,15 @@ async fn verify_broken_presenter() {
 struct SlowPresenter {
     calls: Rc<Cell<usize>>,
 }
-#[component_interface(namespace = "ui", name = "tool_presenter", version = 1)]
+#[component_interface(namespace = "ui", name = "tool_presenter", version = 2)]
 impl SlowPresenter {
-    pub async fn project(&self, _input: String) -> composition_compat::Result<String> {
+    pub async fn project(
+        &self,
+        _input: tool_presenters::Request,
+    ) -> composition_compat::Result<next_tui::components::Document> {
         self.calls.set(self.calls.get() + 1);
         tokio::time::sleep(Duration::from_millis(150)).await;
-        Ok(serde_json::json!({"lines":[{"spans":[{"text":"LATE_RESULT"}]}]}).to_string())
+        Ok(next_tui::components::Document::text("LATE_RESULT"))
     }
 }
 #[tokio::test]
@@ -105,7 +109,10 @@ async fn verify_slow_presenter() {
     let tool = scope.require(&fixture.binding_interface()).await.unwrap();
     registry
         .register(
-            fixture.registration_json(),
+            next_tui::components::tool_presenters::Registration {
+                tool: fixture.spec.name.clone(),
+                generation: fixture.spec.generation,
+            },
             composition_compat::Value::Object(tool),
             ObjectRef::new(handler).unwrap(),
         )

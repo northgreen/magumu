@@ -6,7 +6,7 @@ use next_agent::{Client, Command, Error, Result, Snapshot};
 use ratatui::{Frame, layout::Rect};
 use std::{cell::RefCell, rc::Rc};
 
-const INPUT: &str = "ui.input/v1";
+const INPUT: &str = "ui.input/v2";
 
 pub fn desktop_contract() -> Contract {
     super::desktop_service::contract()
@@ -37,6 +37,8 @@ pub enum InputAction {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.input.reply", version = 2)]
 pub struct InputReply {
     pub command: Option<Command>,
     pub auto_assign: Option<next_agent::Id>,
@@ -154,22 +156,13 @@ impl DesktopSession {
         })
     }
     pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
-        let input = if matches!(action, InputAction::Snapshot(_)) {
-            tokio::task::spawn_blocking(move || serde_json::to_string(&action))
-                .await
-                .map_err(|error| Error::Protocol(format!("快照编码任务失败：{error}")))??
-        } else {
-            serde_json::to_string(&action)?
-        };
-        let output = self.input.dispatch(input).await.map_err(bridge)?;
-        serde_json::from_str::<Result<InputReply>>(&output).map_err(Error::from)?
+        self.input.dispatch(action).await.map_err(bridge)?
     }
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.clone()
     }
     pub async fn inspect(&self) -> Result<super::DesktopSnapshot> {
-        let output = self.control.snapshot().await.map_err(bridge)?;
-        serde_json::from_str(&output).map_err(Error::from)
+        self.control.snapshot().await.map_err(bridge)
     }
     pub fn draw(&self, frame: &mut Frame) {
         crate::render::render(frame, &self.state.borrow());

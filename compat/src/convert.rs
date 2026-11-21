@@ -4,6 +4,36 @@ use crate::{
 };
 use std::{collections::BTreeMap, rc::Rc};
 
+/// 组件协议值的有所有权转换，不通过 JSON 中转
+///
+/// 对外 DTO 可显式声明稳定名义身份，wire 名为 `demo.request/v1`：
+/// ```
+/// use composition_compat::ComponentValue;
+/// #[derive(ComponentValue)]
+/// #[component_value(name = "demo.request", version = 1)]
+/// struct Request { sequence: u64 }
+/// ```
+/// 重复和非法选项在派生时拒绝：
+/// ```compile_fail
+/// use composition_compat::ComponentValue;
+/// #[derive(ComponentValue)]
+/// #[component_value(name = "demo.request", version = 1, version = 2)]
+/// struct Request;
+/// ```
+/// ```compile_fail
+/// use composition_compat::ComponentValue;
+/// #[derive(ComponentValue)]
+/// #[component_value(name = "demo.request", version = 0)]
+/// struct Request;
+/// ```
+/// ```compile_fail
+/// use composition_compat::ComponentValue;
+/// #[derive(ComponentValue)]
+/// struct Request {
+///     #[component_value(name = "field", version = 1)]
+///     value: u64,
+/// }
+/// ```
 pub trait ComponentValue: Sized {
     fn shape(types: &mut BTreeMap<String, Shape>) -> Shape;
     fn into_value(self) -> Result<Value>;
@@ -335,17 +365,23 @@ impl<T: ComponentValue> ComponentValue for Vec<T> {
         Shape::List(Box::new(T::shape(types)))
     }
     fn into_value(self) -> Result<Value> {
-        Ok(Value::List(
-            self.into_iter()
-                .map(ComponentValue::into_value)
-                .collect::<Result<_>>()?,
-        ))
+        // 输入长度已知；fallible collect 的下界为零，会为单元素列表
+        // 预留四个大型 Value 槽位，并让批次转换反复扩容。
+        let mut values = Vec::with_capacity(self.len());
+        for value in self {
+            values.push(value.into_value()?);
+        }
+        Ok(Value::List(values))
     }
     fn from_value(value: Value) -> Result<Self> {
         let Value::List(values) = value else {
             return Err(Error::ValueType("list"));
         };
-        values.into_iter().map(T::from_value).collect()
+        let mut decoded = Vec::with_capacity(values.len());
+        for value in values {
+            decoded.push(T::from_value(value)?);
+        }
+        Ok(decoded)
     }
 }
 impl<T: ComponentValue> ComponentValue for BTreeMap<String, T> {
@@ -392,12 +428,16 @@ impl<T: ComponentValue> ComponentValue for Option<T> {
     }
     fn from_value(value: Value) -> Result<Self> {
         match value {
-            Value::Variant { case, value, .. } if case == "some" => {
-                Ok(Some(T::from_value(*value)?))
-            }
-            Value::Variant { case, value, .. }
-                if case == "none" && matches!(*value, Value::Null) =>
-            {
+            Value::Variant {
+                type_name,
+                case,
+                value,
+            } if type_name == "Option" && case == "some" => Ok(Some(T::from_value(*value)?)),
+            Value::Variant {
+                type_name,
+                case,
+                value,
+            } if type_name == "Option" && case == "none" && matches!(*value, Value::Null) => {
                 Ok(None)
             }
             _ => Err(Error::ValueType("Option")),

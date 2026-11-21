@@ -1,6 +1,7 @@
 //! 真正内置会话与工具经Document适配进入scene；主题替换只能增加paint计数
-use composition_compat::Value;
+use composition_compat::{ComponentValue, Value};
 use next_agent::*;
+use next_tui::scene::highlight::{Assignment, Theme};
 use next_tui::{
     Bindings,
     components::{DesktopSession, InputAction, appearance},
@@ -72,14 +73,22 @@ async fn theme_recolors_real_conversation_code_cards_and_tools_without_reproject
         let mut revision = desktop.appearance().unwrap().theme().revision;
         for (foreground, background, expected_fg, expected_bg) in [("red", "magenta", Color::Red, Color::Magenta), ("blue", "green", Color::Blue, Color::Green)] {
             let before = statistics::snapshot();
-            painter.call(&control, "replace", vec![Value::Unsigned(revision), Value::String(json!({"groups":{
-                "ui.surface":{"kind":"style","foreground":"white","background":"black"},
-                "user.surface":{"kind":"style","background":background},
-                "tool.surface":{"kind":"style","background":background},
-                "markdown.heading":{"kind":"style","foreground":foreground},
-                "syntax.keyword":{"kind":"style","foreground":foreground},
-                "syntax.function":{"kind":"style","foreground":foreground}
-            }}).to_string())]).await.unwrap();
+            let groups = [
+                ("ui.surface", Some("white"), Some("black")),
+                ("user.surface", None, Some(background)),
+                ("tool.surface", None, Some(background)),
+                ("markdown.heading", Some(foreground), None),
+                ("syntax.keyword", Some(foreground), None),
+                ("syntax.function", Some(foreground), None),
+            ].into_iter().map(|(name, foreground, background)| {
+                (name.into(), Assignment::Style {
+                    foreground: foreground.map(str::to_owned),
+                    background: background.map(str::to_owned),
+                    add: vec![], remove: vec![],
+                })
+            }).collect();
+            let theme = Theme { palette: BTreeMap::new(), groups };
+            painter.call(&control, "replace", vec![Value::Unsigned(revision), theme.into_value().unwrap()]).await.unwrap();
             revision += 1;
             let cells = frame(&desktop).await;
             assert_eq!(cell(&cells, "USER_MARKER").bg, expected_bg);

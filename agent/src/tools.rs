@@ -137,7 +137,7 @@ impl Tools {
             let available = crate::components::catalog::snapshot(&application)
                 .await?
                 .into_iter()
-                .any(|entry| serde_json::to_value(&entry).ok() == serde_json::to_value(spec).ok());
+                .any(|entry| &entry == spec);
             if !available {
                 return Err(Error::ToolUnavailable(spec.name.clone()));
             }

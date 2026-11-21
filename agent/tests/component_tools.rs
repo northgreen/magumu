@@ -1,4 +1,4 @@
-use composition_compat::{Effect, Object, Value as Wire};
+use composition_compat::{ComponentValue, Effect, Object, Value as Wire};
 use next_agent::*;
 use std::{cell::Cell, rc::Rc};
 use tokio::sync::mpsc;
@@ -22,9 +22,9 @@ async fn existing_lua_service_is_a_tool_without_a_language_specific_tool_binding
                 r#"return function(ctx)
             local service=ctx:object(ctx:describe('{name}'),{{execute=function(args)
                 local observer=args[2]
-                assert(observer:authorize()=='{{"Ok":null}}')
+                assert(observer:authorize().case=='ok')
                 observer:progress('external-lua-progress')
-                return '{{"Ok":{{"source":"Lua-service"}}}}'
+                return ctx:variant('Result','ok',{{source='Lua-service'}})
             end}})
             ctx:provide('{name}',function() return service end)
         end"#
@@ -94,11 +94,104 @@ fn spec() -> ToolSpec {
 }
 #[tokio::test]
 async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes() {
-    tokio::task::LocalSet::new().run_until(async{
-        let application=Application::new();application.start().await.unwrap();let tools=Tools::in_application(application.clone());let count=Rc::new(Cell::new(0));let registration=tools.register(spec(),Counter(count.clone())).unwrap();let current=tools.snapshot().remove(0);let(tx,_rx)=mpsc::channel(8);let context=ToolContext{agent:1,task:2,run:3,workspace:std::env::current_dir().unwrap(),cancel:CancellationToken::new(),progress:tx};
-        assert_eq!(tools.execute(&current,context.clone(),serde_json::json!({})).await.unwrap()["count"],1);let interface=components::tool::contract(&current).interface.key();let scope=application.scope("old-tool-observer",vec![interface.clone()]).await.unwrap();let object=scope.require(&interface).await.unwrap();let observer=Object::export(&application.executor(),scope.context(),components::tool::observer_contract(),|_,method,_|Box::pin(async move{Ok(Effect::read(if method=="authorize"{Wire::String("{\"Ok\":null}".into())}else{Wire::Null}))})).unwrap();
-        drop(registration);for _ in 0..100{if application.status().await.unwrap().fibers.iter().any(|status|status.name.contains(&interface)&&status.retired){break;}tokio::task::yield_now().await;}
-        let args=serde_json::json!({"agent":1,"task":2,"run":3,"workspace":context.workspace,"arguments":{}}).to_string();assert!(object.invoke(&scope.context(),"execute",vec![Wire::String(args),Wire::Object(observer)]).await.is_err());assert_eq!(count.get(),1);scope.close().await.unwrap();
-        let _replacement=tools.register(spec(),Counter(count.clone())).unwrap();let next=tools.snapshot().remove(0);assert_ne!(current.generation,next.generation);assert!(matches!(tools.execute(&current,context.clone(),serde_json::json!({})).await,Err(Error::ToolUnavailable(_))));assert_eq!(tools.execute(&next,context,serde_json::json!({})).await.unwrap()["count"],2);application.shutdown().await.unwrap();assert_eq!(application.executor().live_endpoints(),0);
-    }).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let application = Application::new();
+            application.start().await.unwrap();
+            let tools = Tools::in_application(application.clone());
+            let count = Rc::new(Cell::new(0));
+            let registration = tools.register(spec(), Counter(count.clone())).unwrap();
+            let current = tools.snapshot().remove(0);
+            let (tx, _rx) = mpsc::channel(8);
+            let context = ToolContext {
+                agent: 1,
+                task: 2,
+                run: 3,
+                workspace: std::env::current_dir().unwrap(),
+                cancel: CancellationToken::new(),
+                progress: tx,
+            };
+            assert_eq!(
+                tools
+                    .execute(&current, context.clone(), serde_json::json!({}))
+                    .await
+                    .unwrap()["count"],
+                1
+            );
+            let interface = components::tool::contract(&current).interface.key();
+            let scope = application
+                .scope("old-tool-observer", vec![interface.clone()])
+                .await
+                .unwrap();
+            let object = scope.require(&interface).await.unwrap();
+            let observer = Object::export(
+                &application.executor(),
+                scope.context(),
+                components::tool::observer_contract(),
+                |_, method, _| {
+                    Box::pin(async move {
+                        Ok(Effect::read(if method == "authorize" {
+                            Ok::<(), Error>(()).into_value()?
+                        } else {
+                            Wire::Null
+                        }))
+                    })
+                },
+            )
+            .unwrap();
+            drop(registration);
+            for _ in 0..100 {
+                if application
+                    .status()
+                    .await
+                    .unwrap()
+                    .fibers
+                    .iter()
+                    .any(|status| status.name.contains(&interface) && status.retired)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            let args = components::tool::Invocation {
+                agent: 1,
+                task: 2,
+                run: 3,
+                workspace: context.workspace.clone().into(),
+                arguments: protocol::data(serde_json::json!({})).unwrap(),
+            }
+            .into_value()
+            .unwrap();
+            assert!(
+                object
+                    .invoke(
+                        &scope.context(),
+                        "execute",
+                        vec![args, Wire::Object(observer)]
+                    )
+                    .await
+                    .is_err()
+            );
+            assert_eq!(count.get(), 1);
+            scope.close().await.unwrap();
+            let _replacement = tools.register(spec(), Counter(count.clone())).unwrap();
+            let next = tools.snapshot().remove(0);
+            assert_ne!(current.generation, next.generation);
+            assert!(matches!(
+                tools
+                    .execute(&current, context.clone(), serde_json::json!({}))
+                    .await,
+                Err(Error::ToolUnavailable(_))
+            ));
+            assert_eq!(
+                tools
+                    .execute(&next, context, serde_json::json!({}))
+                    .await
+                    .unwrap()["count"],
+                2
+            );
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
 }

@@ -13,24 +13,38 @@ use std::{
 };
 use tokio::sync::watch;
 mod source;
-pub const HIGHLIGHTS: &str = "ui.highlights/v1";
-pub const THEME: &str = "ui.theme/v1";
-pub const CONTROL: &str = "ui.theme_control/v1";
+pub const HIGHLIGHTS: &str = "ui.highlights/v2";
+pub const THEME: &str = "ui.theme/v2";
+pub const CONTROL: &str = "ui.theme_control/v2";
+
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.highlights.snapshot", version = 2)]
+pub struct HighlightsSnapshot {
+    pub groups: Vec<Declaration>,
+    pub unassigned: Vec<String>,
+}
+
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.theme.snapshot", version = 2)]
+pub struct ThemeSnapshot {
+    pub revision: u64,
+    pub theme: Theme,
+}
 #[cfg(test)]
 mod contract_tests {
     use super::*;
     use composition_compat::Shape;
     #[test]
     fn generated_appearance_services_keep_previous_contracts() {
-        let declarations = contract(
+        let mut declarations = contract(
             "highlights",
             vec![
                 ("declare", vec![Shape::String], Shape::Null),
                 ("snapshot", vec![], Shape::String),
             ],
         );
-        let theme = contract("theme", vec![("snapshot", vec![], Shape::String)]);
-        let colors = contract(
+        let mut theme = contract("theme", vec![("snapshot", vec![], Shape::String)]);
+        let mut colors = contract(
             "theme_control",
             vec![(
                 "replace",
@@ -47,6 +61,16 @@ mod contract_tests {
                 },
             )],
         );
+        use composition_compat::ComponentValue;
+        declarations.interface.major = 2;
+        theme.interface.major = 2;
+        colors.interface.major = 2;
+        declarations.methods.get_mut("declare").unwrap().arguments =
+            vec![Vec::<Declaration>::shape(&mut declarations.types)];
+        declarations.methods.get_mut("snapshot").unwrap().output =
+            HighlightsSnapshot::shape(&mut declarations.types);
+        theme.methods.get_mut("snapshot").unwrap().output = ThemeSnapshot::shape(&mut theme.types);
+        colors.methods.get_mut("replace").unwrap().arguments[1] = Theme::shape(&mut colors.types);
         assert_eq!(
             highlights_contract().fingerprint().unwrap(),
             declarations.fingerprint().unwrap()
@@ -66,35 +90,47 @@ pub struct HighlightsService {
     #[input]
     appearance: Appearance,
 }
-#[component_interface(namespace = "ui", name = "highlights", version = 1)]
+#[component_interface(namespace = "ui", name = "highlights", version = 2)]
 impl HighlightsService {
-    pub async fn declare(&self, caller: GuestContext, input: String) -> Result<TypedEffect<()>> {
+    pub async fn declare(
+        &self,
+        caller: GuestContext,
+        groups: Vec<Declaration>,
+    ) -> Result<TypedEffect<()>> {
         let _lease = caller.core_owner().pin_live().await?;
-        self.appearance.declare(caller.identity(), &input)
+        self.appearance.declare(caller.identity(), groups)
     }
-    pub fn snapshot(&self) -> Result<String> {
+    pub fn snapshot(&self) -> Result<HighlightsSnapshot> {
         let state = self.appearance.state.borrow();
-        let groups = state.declarations.values().flatten().collect::<Vec<_>>();
-        let missing = state.resolved.unassigned(groups.iter().copied());
-        Ok(serde_json::json!({"groups":groups,"unassigned":missing}).to_string())
+        let groups = state
+            .declarations
+            .values()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        let unassigned = state.resolved.unassigned(groups.iter());
+        Ok(HighlightsSnapshot { groups, unassigned })
     }
 }
 pub struct ThemeViewService {
     appearance: Appearance,
 }
-#[component_interface(namespace = "ui", name = "theme", version = 1)]
+#[component_interface(namespace = "ui", name = "theme", version = 2)]
 impl ThemeViewService {
-    pub fn snapshot(&self) -> Result<String> {
+    pub fn snapshot(&self) -> Result<ThemeSnapshot> {
         let state = self.appearance.state.borrow();
-        Ok(serde_json::json!({"revision":state.resolved.revision,"theme":state.theme}).to_string())
+        Ok(ThemeSnapshot {
+            revision: state.resolved.revision,
+            theme: state.theme.clone(),
+        })
     }
 }
 pub struct ThemeControlService {
     appearance: Appearance,
 }
-#[component_interface(namespace = "ui", name = "theme_control", version = 1)]
+#[component_interface(namespace = "ui", name = "theme_control", version = 2)]
 impl ThemeControlService {
-    pub async fn replace(&self, expected: u64, input: String) -> Result<u64> {
+    pub async fn replace(&self, expected: u64, input: Theme) -> Result<u64> {
         self.appearance.replace(expected, input).await
     }
 }
@@ -130,11 +166,15 @@ impl Appearance {
         self.changes
             .send_modify(|version| *version = version.wrapping_add(1));
     }
-    fn declare(&self, owner: BindingId, input: &str) -> Result<TypedEffect<()>> {
-        if input.len() > 1_048_576 {
+    fn declare(&self, owner: BindingId, groups: Vec<Declaration>) -> Result<TypedEffect<()>> {
+        if groups
+            .iter()
+            .map(|group| group.name.len() + group.purpose.len())
+            .sum::<usize>()
+            > 1_048_576
+        {
             return Err(foreign("高亮声明超过1MiB"));
         }
-        let groups: Vec<Declaration> = serde_json::from_str(input).map_err(foreign)?;
         if groups.len() > 256 {
             return Err(foreign("一次最多声明256个高亮组"));
         }
@@ -168,17 +208,16 @@ impl Appearance {
             }),
         ))
     }
-    async fn replace(&self, expected: u64, input: String) -> Result<u64> {
+    async fn replace(&self, expected: u64, input: Theme) -> Result<u64> {
         let (theme, resolved) = Self::compile_theme(expected, input).await?;
         self.commit_theme(expected, theme, resolved)
     }
-    async fn compile_theme(expected: u64, input: String) -> Result<(Theme, Arc<ResolvedTheme>)> {
-        if input.len() > 8_388_608 {
+    async fn compile_theme(expected: u64, theme: Theme) -> Result<(Theme, Arc<ResolvedTheme>)> {
+        if theme.payload_size() > 8_388_608 {
             return Err(foreign("主题超过8MiB"));
         }
         let revision = expected.checked_add(1).ok_or(Error::Closed)?;
         tokio::task::spawn_blocking(move || {
-            let theme: Theme = serde_json::from_str(&input).map_err(foreign)?;
             let resolved = theme.compile(revision).map_err(foreign)?;
             Ok::<_, Error>((theme, Arc::new(resolved)))
         })

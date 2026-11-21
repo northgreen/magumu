@@ -45,7 +45,7 @@ pub struct DesktopApi {
     executor: LocalExecutor,
     code: ActivationOwner,
 }
-#[component_interface(namespace = "ui", name = "desktop", version = 1)]
+#[component_interface(namespace = "ui", name = "desktop", version = 2)]
 impl DesktopApi {
     pub fn detach(&self, caller: GuestContext) -> Result<()> {
         self.service.detach(caller.identity());
@@ -73,7 +73,7 @@ mod tests {
     use composition_compat::{InterfaceId, Method, Shape};
     #[test]
     fn generated_desktop_keeps_previous_wire_contract() {
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "desktop".into(),
@@ -101,6 +101,11 @@ mod tests {
                 ),
             ]),
         };
+        previous.interface.major = 2;
+        let Shape::Object(buffer) = &mut previous.methods.get_mut("attach").unwrap().output else {
+            unreachable!()
+        };
+        buffer.major = 2;
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()

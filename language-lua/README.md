@@ -19,12 +19,12 @@ Linux产物为`target/debug/libcomposition_language_lua.so`，macOS为`.dylib`�
     "name": "lua-runtime",
     "backend": "native",
     "path": "../target/debug/libcomposition_language_lua.so",
-    "target": {"kind": "backend", "language": "lua", "version": 1}
+    "target": {"kind": "backend", "language": "lua", "version": 2}
   },
   {
     "name": "example-model",
     "backend": "lua",
-    "backend_version": 1,
+    "backend_version": 2,
     "backend_options": {},
     "path": "components/model.lua",
     "target": {"kind": "model", "alias": "demo"}
@@ -38,15 +38,19 @@ Linux产物为`target/debug/libcomposition_language_lua.so`，macOS为`.dylib`�
 
 ## 生命周期
 
-- 发现入口发布`composition.backend_6c7561/v1`，包含describe与prepare
-- prepare只编译检查，不执行脚本顶层代码；返回`composition.language_factory/v1`
-- 工厂instantiate接收宿主授予的Kernel对象，为一次激活创建独立Lua状态
+- 发现入口发布`composition.backend_6c7561/v2`，describe直接返回Description，prepare直接接收Prepare
+- prepare只编译检查，不执行脚本顶层代码；返回`composition.language_factory/v2`
+- 工厂instantiate接收结构化Instantiate，其kernel字段是宿主授予的Kernel对象，为一次激活创建独立Lua状态
 - 已编译工厂和实例固定原代码代次；替换或卸载发现入口只影响后续prepare
 - 现有VM、回调、在途调用不被重新激活，不重跑业务Run。只有显式重载业务脚本才创建新VM
 - 业务实例先登记语言代码租约，再登记解释器释放责任，最后执行脚本；逆操作LIFO保证先结束用户清理，再释放VM和代码租约
 - 脚本清理失败保留Faulted与原生代码，不能宣称卸载完成或强制清空解释器
 
-运行时和脚本使用稳定C ABI交换值与能力，不跨库传Rust容器、trait object、解释器指针或Future。旧业务句柄按业务激活代次拒绝；不能因语言运行时还存活而调用已结束脚本
+运行时和脚本使用composition_module_v2的MessagePack ABI v2交换值与能力，不跨库传Rust容器、trait object、解释器指针或Future。旧原生模块及语言Backend须重编译，Backend与工厂契约均为v2，无JSON封包兼容回退。旧业务句柄按业务激活代次拒绝；不能因语言运行时还存活而调用已结束脚本
+
+语言协议（2026）固定DTO采用composition.language.oo/v2名义身份。Description.limits使用Capability枚举集合，options使用只描述数据的OptionsSchema；Prepare.options使用Data，只允许Map根节点，不携带对象、回调或名义标签。Limits保留配置JSON的严格字段解析，组件间直接传值。NativeValue直接转换DTO与二进制Wire，不把DTO编码成JSON文本
+
+通用Kernel的context.describe/describe_metadata直接返回结构化Contract，view.spawn接收结构化Definition；Lua的object/describe_object直接消费和返回契约值，保留InterfaceId无符号major及Shape名义分支，不接受JSON文本回退。显式json_encode/json_decode仅保留为外部JSON数据辅助接口
 
 ## Lua接口与执行限制
 

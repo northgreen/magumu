@@ -1,9 +1,8 @@
 //! 详情绑定固定(run,call)且校验agent，不随新调用或焦点变化静默重定向
 use super::*;
 use crate::components::document::{NativeBlock, ToolRef};
-pub(super) fn build(ui: &Ui, agent: Option<Id>, query: &str) -> Projection {
-    let reference = serde_json::from_str::<ToolRef>(query).ok();
-    let source = reference.as_ref().and_then(|reference| {
+pub(super) fn build(ui: &Ui, agent: Option<Id>, reference: Option<&ToolRef>) -> Projection {
+    let source = reference.and_then(|reference| {
         ui.snapshot.tools.iter().find(|source| {
             Some(source.agent) == agent
                 && source.run == reference.run

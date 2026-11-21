@@ -1,0 +1,129 @@
+//! 固定业务记录的 wire 字段清单；序列化存储结构保持独立
+// 每条 wire_struct 声明固定 agent.*/v1 身份及全部必需字段，字段顺序不作身份。
+// 左侧模块名隔离生成的 Dto，第二项是已有业务类型，字符串是稳定协议名。
+// 类型经 ProtocolField 映射：JSON→Data、PathBuf→PathValue、map→有类型 entry。
+// Option 显式编码可选值，不代表解码时可以省略字段；新增字段需审查协议版本。
+use super::*;
+use crate::components::adapter::{Capabilities, Descriptor, OpenRequest};
+wire_struct!(agent, Agent, "agent.agent", {
+    id: Id, name: String, role: String, model: String, workspace: PathBuf,
+    session: Id, current: Option<Id>, queue: Vec<Id>, revision: u64, enabled: bool,
+});
+wire_struct!(task, Task, "agent.task", {
+    id: Id, title: String, acceptance: String, assigned: Option<Id>,
+    parent: Option<Id>, dependencies: Vec<Id>, state: TaskState, revision: u64,
+    lease: u64, attempts: Vec<Id>, result: Option<String>, error: Option<Error>,
+    authority: Option<Vec<String>>, ceiling: Option<Role>,
+});
+wire_struct!(tool_call, ToolCall, "agent.tool_call", {
+    id: String, name: String, arguments: serde_json::Value,
+});
+wire_struct!(message, Message, "agent.message", {
+    run: Option<Id>, finish: Option<ModelFinish>, role: String, content: String,
+    calls: Vec<ToolCall>, call_id: Option<String>,
+});
+wire_struct!(summary, Summary, "agent.summary", {
+    start: usize, end: usize, source_digest: u64, text: String,
+    generator: String, active: bool,
+});
+wire_struct!(session, Session, "agent.session", {
+    id: Id, messages: Vec<Message>, summaries: Vec<Summary>,
+    context_tokens: usize, context_revision: u64,
+});
+wire_struct!(run, Run, "agent.run", {
+    id: Id, agent: Id, task: Id, lease: u64, state: RunState, prompt: String,
+    tools: Vec<ToolSpec>, text: String, error: Option<Error>, steps: usize,
+    input_tokens: u64, output_tokens: u64, requests: Vec<RequestRecord>,
+});
+wire_struct!(request_record, RequestRecord, "agent.request_record", {
+    finish: Option<ModelFinish>, model: String, system_prompt: String,
+    tools: Vec<ToolSpec>, context_revision: u64, runtime_context: String,
+});
+wire_struct!(tool_spec, ToolSpec, "agent.tool_spec", {
+    name: String, description: String, input: serde_json::Value,
+    output: serde_json::Value, generation: u64, permission: Permission, parallel: bool,
+});
+wire_struct!(interaction, Interaction, "agent.interaction", {
+    id: Id, agent: Id, task: Id, run: Id, lease: u64, kind: InteractionKind,
+    answer: Option<String>, expired: bool,
+});
+wire_struct!(mail, Mail, "agent.mail", {
+    id: Id, from: Id, to: Id, task: Option<Id>, reply_to: Option<Id>, text: String,
+});
+wire_struct!(tool_execution, ToolExecution, "agent.tool_execution", {
+    tool_session: Option<String>, tool_generation: u64,
+    approval: Option<ApprovalSource>, id: String, run: Id, agent: Id, name: String,
+    arguments: serde_json::Value, state: String, output: Option<serde_json::Value>,
+    error: Option<Error>, progress: String, started_ms: u64, finished_ms: Option<u64>,
+});
+wire_struct!(snapshot, Snapshot, "agent.snapshot", {
+    approval: ApprovalPolicy, sequence: u64, next_id: Id,
+    agents: BTreeMap<Id, Agent>, tasks: BTreeMap<Id, Task>,
+    sessions: BTreeMap<Id, Session>, runs: BTreeMap<Id, Run>,
+    interactions: BTreeMap<Id, Interaction>, mail: Vec<Mail>,
+    tools: Vec<ToolExecution>, roles: BTreeMap<String, Role>, notices: Vec<String>,
+    catalog: Vec<ToolSpec>, lua_tools: Vec<LuaToolDefinition>,
+    components: Vec<ComponentStatus>,
+});
+wire_struct!(component_status, ComponentStatus, "agent.component_status", {
+    requires: Vec<String>, provides: Vec<String>, id: String, parent: Option<String>,
+    retired: bool, dependencies: Vec<ComponentDependency>, pending_effects: usize,
+    failed_effect: Option<String>, error: Option<String>, name: String,
+    state: String, epoch: u64, blockers: Vec<String>,
+});
+wire_struct!(component_dependency, ComponentDependency, "agent.component_dependency", {
+    slot: String, provider: String, provider_id: String, epoch: u64,
+});
+wire_struct!(event, Event, "agent.event", { sequence: u64, kind: EventKind });
+wire_struct!(role, Role, "agent.role", {
+    name: String, system_prompt: String, system_prompt_file: Option<PathBuf>,
+    tools: Vec<String>, write: bool, execute: bool, manage: bool, confirm_write: bool,
+});
+wire_struct!(lua_tool, LuaToolDefinition, "agent.lua_tool_definition", {
+    name: String, description: String, input: serde_json::Value,
+    output: serde_json::Value, source: String,
+});
+wire_struct!(provider, ProviderConfig, "agent.provider_config", {
+    name: String, adapter: String, adapter_version: u32, endpoint: String,
+    api_key_env: Option<String>, timeouts: ModelTimeouts, retry: RetryPolicy,
+    max_concurrent: usize, options: serde_json::Value, models: Vec<ModelConfig>,
+});
+wire_struct!(model_config, ModelConfig, "agent.model_config", {
+    name: String, model: String, context_length: usize, max_output_tokens: Option<usize>,
+    output_limit: Option<usize>, output_reserve: Option<usize>, parameters: serde_json::Value,
+});
+wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", {
+    max_attempts: u32, initial_delay_ms: u64, max_delay_ms: u64,
+    statuses: Vec<u16>, transport_errors: bool,
+});
+wire_struct!(model_timeouts, ModelTimeouts, "agent.model_timeouts", {
+    connect_ms: Option<u64>, response_headers_ms: Option<u64>, read_idle_ms: Option<u64>,
+});
+wire_struct!(approval_settings, ApprovalSettings, "agent.approval_settings", {
+    yolo: Option<bool>, rules: Vec<ApprovalRule>,
+});
+wire_struct!(approval_rule, ApprovalRule, "agent.approval_rule", {
+    id: Id, tool: String, pattern: String,
+});
+wire_struct!(approval_policy, ApprovalPolicy, "agent.approval_policy", {
+    workspace: ApprovalSettings, agents: BTreeMap<Id, ApprovalSettings>,
+});
+wire_struct!(model_request, ModelRequest, "agent.model_request", {
+    messages: Vec<Message>, tools: Vec<ToolSpec>, output_limit: Option<usize>,
+});
+wire_struct!(model_finish, ModelFinish, "agent.model_finish", {
+    reason: StopReason, raw_reason: Option<String>,
+});
+wire_struct!(context_builder, ContextBuilder, "agent.context_builder", {
+    limit: usize, output_reserve: usize, margin: usize,
+});
+wire_struct!(open_request, OpenRequest, "agent.adapter_open", {
+    provider: ProviderConfig, model: ModelConfig,
+});
+wire_struct!(descriptor, Descriptor, "agent.adapter_descriptor", {
+    capabilities: Capabilities, options: serde_json::Value, parameters: serde_json::Value,
+});
+wire_struct!(capabilities, Capabilities, "agent.adapter_capabilities", {
+    input: Vec<String>, tools: bool,
+    token_count: crate::components::adapter::TokenCounting, authentication: Vec<String>,
+});

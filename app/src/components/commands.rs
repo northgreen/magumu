@@ -51,6 +51,8 @@ struct ComponentCommands {
     manager: super::service::ManagerServiceClient,
     #[inject]
     registry: command_registry::CommandDirectoryClient,
+    #[inject]
+    desktop: next_tui::components::DesktopClient,
 }
 #[component_interface(namespace = "app", name = "component_commands", version = 1)]
 impl ComponentCommands {
@@ -60,17 +62,19 @@ impl ComponentCommands {
 }
 struct ManagementCommand {
     manager: super::service::ManagerServiceClient,
+    inventory: next_tui::components::BufferClient,
 }
-#[component_interface(namespace = "ui", name = "command_handler", version = 1)]
+#[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl ManagementCommand {
     pub async fn invoke(
         &self,
         context: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<String> {
-        let request: command_registry::Invocation =
-            serde_json::from_str(&input).map_err(foreign)?;
-        let command = ParsedCommand::parse(&request.text)?;
+        request: command_registry::Invocation,
+    ) -> composition_compat::Result<Result<command_registry::Execution>> {
+        let command = match ParsedCommand::parse(&request.text) {
+            Ok(command) => command,
+            Err(error) => return Ok(Err(error)),
+        };
         let manager = self.manager.in_context(context);
         let argument = command.argument.to_owned();
         let output = match command.method {
@@ -78,11 +82,42 @@ impl ManagementCommand {
             "provider-load" => manager.provider_load(argument).await?,
             "reload" => manager.reload(argument).await?,
             "unload" => manager.unload(argument).await?,
-            "list" => manager.list(argument).await?,
+            "list" => match manager.list().await? {
+                Ok(inventory) => {
+                    let text = format_inventory(inventory);
+                    let revision = self.inventory.revision().await?;
+                    self.inventory.update(revision, text).await?;
+                    self.inventory.open(true).await?;
+                    Ok("受管组件清单已更新".into())
+                }
+                Err(error) => Err(error),
+            },
             _ => unreachable!("命令定义只映射已知管理方法"),
         };
-        command_result(Wire::String(output))
+        Ok(output.map(command_registry::Execution::Notice))
     }
+}
+
+/// 仅终端展示层将管理 DTO 投影成人类可读文本
+fn format_inventory(inventory: inventory::Inventory) -> String {
+    let mut lines = vec!["受管组件".to_owned()];
+    for module in inventory.modules {
+        let epoch = module
+            .epoch
+            .map_or_else(|| "无".into(), |value| value.to_string());
+        lines.push(format!(
+            "{} | {} | {} | {:?} | epoch={} | native_instances={}",
+            module.name, module.interface, module.id, module.state, epoch, module.native_instances,
+        ));
+    }
+    lines.push("保留代码租约".into());
+    for retained in inventory.retained_code {
+        lines.push(format!(
+            "{} | native_instances={}",
+            retained.name, retained.native_instances,
+        ));
+    }
+    lines.join("\n")
 }
 #[cfg(test)]
 pub(super) fn contract() -> Contract {
@@ -104,7 +139,16 @@ async fn activate(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<ComponentCommands> {
-    let handler = export_handler(&executor, &owner, instance.manager.clone())?;
+    // Buffer归命令组件所有，不随每次命令的短Scope结束而离线。
+    let buffer = instance
+        .desktop
+        .attach(
+            "app.component_inventory".into(),
+            "受管组件与代码租约".into(),
+        )
+        .await?;
+    let inventory = next_tui::components::BufferClient::new(buffer.object, owner.clone())?;
+    let handler = export_handler(&executor, &owner, instance.manager.clone(), inventory)?;
     register_commands(&instance.registry, &handler).await?;
     Ok(instance)
 }
@@ -113,8 +157,9 @@ fn export_handler(
     executor: &LocalExecutor,
     owner: &GuestContext,
     manager: super::service::ManagerServiceClient,
+    inventory: next_tui::components::BufferClient,
 ) -> composition_compat::Result<Object> {
-    Rc::new(ManagementCommand { manager }).export(executor, owner.clone())
+    Rc::new(ManagementCommand { manager, inventory }).export(executor, owner.clone())
 }
 
 async fn register_commands(
@@ -129,10 +174,9 @@ async fn register_commands(
             shortcut: None,
             generation: 0,
         };
-        let input = serde_json::to_string(&spec).map_err(foreign)?;
         // 注册效果归本次激活所有，退役时由命令目录撤销原代次注册
         registry
-            .register(input, ObjectRef::new(handler.clone())?)
+            .register(spec, ObjectRef::new(handler.clone())?)
             .await?;
     }
     Ok(())
@@ -144,16 +188,16 @@ struct ParsedCommand<'a> {
 }
 
 impl<'a> ParsedCommand<'a> {
-    fn parse(text: &'a str) -> composition_compat::Result<Self> {
+    fn parse(text: &'a str) -> Result<Self> {
         let mut words = text.splitn(2, char::is_whitespace);
         let name = words.next().unwrap_or("");
         let command = COMMANDS
             .iter()
             .find(|command| command.name == name)
-            .ok_or_else(|| foreign("未知组件管理命令"))?;
+            .ok_or_else(|| Error::InvalidArguments("未知组件管理命令".into()))?;
         let argument = words.next().unwrap_or("").trim();
         if !command.usage.is_empty() && argument.is_empty() {
-            return Err(foreign("组件管理命令缺少参数"));
+            return Err(Error::InvalidArguments("组件管理命令缺少参数".into()));
         }
         Ok(Self {
             method: command.method,
@@ -162,23 +206,32 @@ impl<'a> ParsedCommand<'a> {
     }
 }
 
-fn command_result(output: Wire) -> composition_compat::Result<String> {
-    let Wire::String(output) = output else {
-        return Err(foreign("组件管理器返回错误类型"));
-    };
-    // 管理器业务失败仍是命令提示文本；桥接/协议失败继续作为调用错误传播
-    let result: Result<String> = serde_json::from_str(&output).map_err(foreign)?;
-    let message = match result {
-        Ok(message) => message,
-        Err(error) => error.to_string(),
-    };
-    Ok(message)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
+    #[test]
+    fn inventory_text_keeps_state_epoch_and_retained_instances() {
+        let inventory = inventory::Inventory {
+            modules: vec![inventory::Module {
+                name: "module".into(),
+                interface: "test.module/v1".into(),
+                id: "opaque-id".into(),
+                state: inventory::ModuleState::Faulted,
+                epoch: Some(u64::MAX),
+                native_instances: 2,
+            }],
+            retained_code: vec![inventory::RetainedCode {
+                name: "old-module".into(),
+                native_instances: 3,
+            }],
+        };
+        let text = format_inventory(inventory);
+        assert!(text.contains("module | test.module/v1 | opaque-id | Faulted"));
+        assert!(text.contains(&format!("epoch={} | native_instances=2", u64::MAX)));
+        assert!(text.contains("保留代码租约\nold-module | native_instances=3"));
+        assert!(!text.contains("{\""));
+    }
     #[test]
     fn generated_command_interfaces_preserve_existing_wire_contracts() {
         let previous = Contract {
@@ -228,19 +281,5 @@ mod tests {
             assert!(ParsedCommand::parse(command.name).is_err());
             assert!(ParsedCommand::parse(&format!("{} \t ", command.name)).is_err());
         }
-    }
-
-    #[test]
-    fn manager_business_errors_remain_messages_but_invalid_wire_results_fail() {
-        let success: Result<String> = Ok("已加载".into());
-        let effect =
-            command_result(Wire::String(serde_json::to_string(&success).unwrap())).unwrap();
-        assert_eq!(effect, "已加载");
-        let failure: Result<String> = Err(Error::Unknown("component".into()));
-        let effect =
-            command_result(Wire::String(serde_json::to_string(&failure).unwrap())).unwrap();
-        assert_eq!(effect, Error::Unknown("component".into()).to_string());
-        assert!(command_result(Wire::Null).is_err());
-        assert!(command_result(Wire::String("not JSON".into())).is_err());
     }
 }

@@ -1,6 +1,6 @@
 //! 语言无关的模型服务与客户端，不把原生Model引用暴露给消费者
 //!
-//! generate用受管观察者传输事件/取消，JSON保留业务错误类型。
+//! generate用受管观察者传输类型化事件/取消，保留业务错误类型。
 //! 调用完成后显式撤销发送权，不能等待脚本GC关闭通道，否则Worker会一直等待流结束
 use crate::*;
 use composition_compat::{
@@ -18,7 +18,7 @@ mod tests {
     use composition_compat::{Method, Shape};
     use std::collections::BTreeMap;
     #[test]
-    fn generated_models_and_observer_keep_previous_wire_contracts() {
+    fn generated_models_and_observer_reject_previous_wire_contracts() {
         let observer_id = InterfaceId {
             namespace: "agent".into(),
             name: "model_observer".into(),
@@ -44,7 +44,7 @@ mod tests {
                 ),
             ]),
         };
-        assert_eq!(
+        assert_ne!(
             observer_contract().fingerprint().unwrap(),
             observer.fingerprint().unwrap()
         );
@@ -76,7 +76,7 @@ mod tests {
                     ),
                 ]),
             };
-            assert_eq!(
+            assert_ne!(
                 contract(alias).fingerprint().unwrap(),
                 previous.fingerprint().unwrap()
             );
@@ -91,7 +91,7 @@ pub fn interface(alias: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    format!("agent.model_{encoded}/v1")
+    format!("agent.model_{encoded}/v2")
 }
 pub fn contract(alias: &str) -> Contract {
     ModelService::contract_at(identity_for_key(&interface(alias)))
@@ -102,10 +102,10 @@ fn identity_for_key(key: &str) -> InterfaceId {
         name: key
             .strip_prefix("agent.")
             .unwrap()
-            .strip_suffix("/v1")
+            .strip_suffix("/v2")
             .unwrap()
             .into(),
-        major: 1,
+        major: 2,
     }
 }
 pub(crate) struct ModelService {
@@ -116,19 +116,18 @@ impl ModelService {
         Self { implementation }
     }
 }
-#[component_interface(namespace = "agent", name = "model_template", version = 1)]
+#[component_interface(namespace = "agent", name = "model_template", version = 2)]
 impl ModelService {
-    pub fn tokens(&self, input: String) -> composition_compat::Result<u64> {
-        Ok(self.implementation.tokens(&input) as u64)
+    pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
+        let text = input.tokenizer_text().map_err(foreign)?;
+        Ok(self.implementation.tokens(&text) as u64)
     }
     pub async fn generate(
         &self,
         context: GuestContext,
-        input: String,
+        request: ModelRequest,
         observer: ObjectRef<ModelObserver>,
-    ) -> composition_compat::Result<TypedEffect<String>> {
-        let request = serde_json::from_str(&input)
-            .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+    ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         let observer = ModelObserverClient::new(observer.object, context.clone())?;
         generate_observed(self.implementation.clone(), context, observer, request).await
     }
@@ -138,7 +137,7 @@ pub struct ModelObserver {
     cancel: CancellationToken,
     events: Rc<RefCell<Option<mpsc::Sender<ModelEvent>>>>,
 }
-#[component_interface(namespace = "agent", name = "model_observer", version = 1)]
+#[component_interface(namespace = "agent", name = "model_observer", version = 2)]
 impl ModelObserver {
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         tokio::select! {
@@ -147,22 +146,20 @@ impl ModelObserver {
         }
         Ok(())
     }
-    pub async fn push(&self, input: String) -> composition_compat::Result<()> {
-        let event = serde_json::from_str(&input)
-            .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+    pub async fn push(&self, event: ModelEvent) -> composition_compat::Result<Result<()>> {
         let events = self
             .events
             .borrow()
             .as_ref()
             .cloned()
             .ok_or(composition_compat::Error::Closed)?;
-        tokio::select! {
+        let result = tokio::select! {
             biased;
-            _ = self.root_cancel.cancelled() => return Err(foreign(Error::Cancelled)),
-            _ = self.cancel.cancelled() => return Err(foreign(Error::Cancelled)),
-            result = events.send(event) => result.map_err(|_| foreign(Error::Cancelled))?,
-        }
-        Ok(())
+            _ = self.root_cancel.cancelled() => Err(Error::Cancelled),
+            _ = self.cancel.cancelled() => Err(Error::Cancelled),
+            result = events.send(event) => result.map_err(|_| Error::Cancelled),
+        };
+        Ok(result)
     }
 }
 pub(crate) fn observer_contract() -> Contract {
@@ -246,7 +243,7 @@ async fn generate_observed(
     context: composition_compat::GuestContext,
     observer: ModelObserverClient,
     request: ModelRequest,
-) -> composition_compat::Result<TypedEffect<String>> {
+) -> composition_compat::Result<TypedEffect<Result<()>>> {
     let cancel = CancellationToken::new();
     let (sender, mut events) = mpsc::channel(32);
     let task = tokio::task::spawn_local(
@@ -265,11 +262,9 @@ async fn generate_observed(
         tokio::select! {
             event = events.recv() => {
                 let Some(event) = event else { break; };
-                let encoded = serde_json::to_string(&event)
-                    .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
-                let result = observer.push(encoded).await;
-                if let Err(error) = result {
-                    forwarding_error = Some(error);
+                let result = observer.push(event).await;
+                if !matches!(result, Ok(Ok(()))) {
+                    forwarding_error = Some(result);
                     cancel.cancel();
                     break;
                 }
@@ -289,13 +284,11 @@ async fn generate_observed(
         .and_then(|result| result);
     if let Some(error) = forwarding_error {
         return Ok(TypedEffect {
-            value: Err(error),
+            value: error,
             undo: None,
         });
     }
-    let encoded = serde_json::to_string(&result)
-        .map_err(|error| composition_compat::Error::Script(error.to_string()))?;
-    Ok(TypedEffect::read(encoded))
+    Ok(TypedEffect::read(result))
 }
 /// 同一契约可由Lua或原生动态模块提供，此客户端不依赖实现语言
 pub fn client(application: Application, alias: &str) -> Rc<dyn Model> {
@@ -308,7 +301,11 @@ struct ServiceModel {
     application: Application,
     interface: String,
 }
-pub(crate) async fn count(application: &Application, alias: &str, text: String) -> Result<usize> {
+pub(crate) async fn count(
+    application: &Application,
+    alias: &str,
+    input: TokenInput,
+) -> Result<usize> {
     let name = interface(alias);
     let scope = application
         .scope("model.count", vec![name.clone()])
@@ -318,7 +315,7 @@ pub(crate) async fn count(application: &Application, alias: &str, text: String) 
         let object = scope.require(&name).await.map_err(bridge)?;
         let client = ModelServiceClient::new_at(object, scope.context(), identity_for_key(&name))
             .map_err(bridge)?;
-        let value = client.tokens(text).await.map_err(bridge)?;
+        let value = client.tokens(input).await.map_err(bridge)?;
         usize::try_from(value).map_err(|_| Error::ContextBudgetExceeded)
     }
     .await;
@@ -379,7 +376,7 @@ impl Model for ServiceModel {
                     )
                     .await
                     .map_err(bridge)?;
-                serde_json::from_str::<Result<()>>(&result)??;
+                result?;
                 let model = scope.require(&interface).await.map_err(bridge)?;
                 let client = ModelServiceClient::new_at(
                     model,
@@ -388,11 +385,7 @@ impl Model for ServiceModel {
                 )
                 .map_err(bridge)?;
                 let observer = ObjectRef::new(observer).map_err(bridge)?;
-                let output = client
-                    .generate(serde_json::to_string(&request)?, observer)
-                    .await
-                    .map_err(bridge)?;
-                serde_json::from_str::<Result<()>>(&output).map_err(Error::from)?
+                client.generate(request, observer).await.map_err(bridge)?
             }
             .await;
             _cancel.0.cancel();

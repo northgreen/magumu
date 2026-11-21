@@ -118,8 +118,8 @@ fn requests(state: &Rc<RefCell<crate::Ui>>, app: &Application) -> Vec<(ToolExecu
                 }
             }
             BufferKind::Tools | BufferKind::Diff => {
-                if let Ok(reference) = serde_json::from_str::<ToolRef>(&buffer.content.query) {
-                    details.insert(reference);
+                if let Some(reference) = &buffer.content.tool_reference {
+                    details.insert(reference.clone());
                 }
             }
             _ => {}

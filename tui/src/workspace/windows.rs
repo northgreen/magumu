@@ -62,20 +62,18 @@ impl Ui {
         } else {
             None
         };
-        let query = reference
-            .map(|reference| serde_json::to_string(&reference))
-            .transpose()?
-            .unwrap_or_default();
         let existing = self
             .desktop
             .buffers()
             .find(|b| {
-                b.content.kind == kind && b.content.agent == agent && b.content.query == query
+                b.content.kind == kind
+                    && b.content.agent == agent
+                    && b.content.tool_reference == reference
             })
             .map(|b| b.id);
         let buffer = existing.unwrap_or_else(|| {
             let mut content = AppBuffer::view(kind, agent);
-            content.query = query;
+            content.tool_reference = reference;
             self.desktop.create_buffer(format!("{kind:?}"), content)
         });
         self.save_cursor();

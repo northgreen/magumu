@@ -1,0 +1,65 @@
+# TUI结构化协议
+
+固定业务接口使用`ComponentValue`直接传递Record/Variant/List/Map，契约主版本为2。同进程调用不构造JSON封包；原生动态库由compat-native统一编码二进制ABI，不传Rust内存布局
+
+## 接口与返回值
+
+| 接口 | 结构化方法 |
+|---|---|
+| `ui.input/v2` | `dispatch(InputAction) -> Result<InputReply, AgentError>` |
+| `ui.desktop_control/v2` | dispatch、布局快照、定向命令；commands_changed直接接名称和代次 |
+| `ui.agent_bridge/v2` | Command、Snapshot、Event直接沿agent类型化接口传递 |
+| `ui.desktop/v2` | attach返回`ui.buffer/v2`能力，detach保留原清理责任 |
+| `ui.buffer/v2` | document接Document、keymap接Config；update/edit仍是实际文本 |
+| `ui.window/v2` | viewport返回Viewport；float、set_viewport、split分别接FloatPlacement、Viewport、WindowSplit |
+| `ui.surface/v2` | commit接Batch，返回新树revision |
+| `ui.actions/v2` | register接Descriptor；snapshot返回描述列表 |
+| `ui.action_handler/v2` | invoke接Invocation，返回有界提示文本 |
+| `ui.commands/v2` | register接SlashCommand；snapshot返回命令列表 |
+| `ui.command_control/v2` | 注册可信命令，execute接Invocation并返回Result<Execution, AgentError> |
+| `ui.command_handler/v2` | invoke接Invocation并返回Result<Execution, AgentError> |
+| `ui.keymaps/v2` | snapshot返回Config，用户文件仍为严格version1 JSON |
+| `ui.editor/v2` | key接EditorRequest，返回Result<EditorReply, AgentError> |
+| `ui.completion/v2` | filter接Request，返回Result<Vec<Choice>, AgentError> |
+| `ui.content_类别/v2` | project接ContentRequest和只读ContentSource，返回Option<Document> |
+| `ui.content_source/v2` | read接Read，返回Result<ReadReply, AgentError> |
+| `ui.highlights/v2` | declare接Vec<Declaration>；snapshot返回声明及未赋值组 |
+| `ui.theme/v2` | snapshot返回ThemeSnapshot |
+| `ui.theme_control/v2` | replace接expected revision和Theme |
+| `ui.theme_provider/v2` | snapshot直接返回Theme |
+| `ui.tool_presenters/v2` | register接Registration、只读工具绑定和展示器能力 |
+| `ui.tool_presenter/v2` | project接Request，直接返回Document |
+| `ui.tool_binding_名称十六进制_代次/v2` | describe直接返回ToolSpec，无execute能力 |
+
+表中Result是业务结果；生成客户端仍在外层返回`composition_compat::Result`表示契约、解码、失活和调用关闭等桥接错误。注册方法继续返回TypedEffect，输出失败不能丢失撤销回执
+
+`ui.terminal/v1`、`ui.workspace/v1`、`ui.providers/v1`和`ui.builtin_commands/v1`的方法形状未变化，保持主版本1。接口版本与配置文件version、动作公开version、ABI_VERSION互相独立，不按同一个数值解释
+
+## DTO与开放数据
+
+DTO均声明显式稳定名义身份，例如`ui.document/v2`、`ui.scene.batch/v2`、`ui.input.action/v2`，不依赖Rust模块路径。缺字段、多字段、错误名义身份与未知枚举分支明确拒绝，Serde默认值不会成为组件协议的隐式补字段机制
+
+Crossterm键码、媒体键、修饰键、Press/Repeat/Release和鼠标事件有独立协议枚举。Unicode键以有效码点传递；修饰键与锁定状态使用具名布尔字段，不传第三方位标记布局。框架ID和几何类型有稳定的名义协议；usize在边界按受范围检查的u64转换。编辑器工作区使用agent的无损PathValue
+
+动作参数、键位args与节点arguments使用不携带能力的严格JSON数据树子集，直接递归映射到Data/Value。精确整数与有限浮点、64层深度限制保留，Object/Handle/Record/Variant不能冒充开放参数，Bytes不隐式转数组。固定字段不会降为开放Map，参数Schema仍逐调用验证
+
+Read.section为Agents/Tasks/Inbox/Messages/Run枚举；ReadReply具有对应结构化分支。先分页再转换，单次结果保持8MiB预算。ContentRequest带BufferKind和可选ToolRef，详情绑定固定run/call，不把它们藏在query字符串
+
+## 生命周期与快路径
+
+Authority、代码owner、原签发者、Buffer/Window/Scene身份与revision检查不变。节点动作还固定原handler和公开版本，后台准备后再次复核，不能把迟到调用重定向给同名新提供者
+
+公共命令处理器只允许Execution::Notice；伪造Execution::Builtin会被拒绝，提示文本即使长得像命令JSON也只是文本
+
+内置内容仍通过原core租约与一次性NativeSlot交付拥有型文档，不把每次滚动改为整份Document转换。只有真实槽中取得原owner的原生结果时，project的None才有效；外部提供者必须返回Some(Document)，不能伪造空交付。换主题只paint，保留解析和布局缓存
+
+## 保留JSON的用途
+
+- 用户配置文件、角色与工具定义文件
+
+通用契约自省也直接返回结构化 Contract；Lua 的 describe/object 交换带类型标记的表，不再把契约编码成 JSON 字符串。显式 json_encode/json_decode 仅用于组件主动处理外部 JSON 数据
+- 用户可见的`/keymap`定义、授权与提示词检查页
+- 工具详情附加的完整RAW记录、未知工具的最终预览
+- 外部格式与载荷计数一致性测试
+
+这些展示和文件边界不作为组件请求/响应的载体。验证运行`cargo test -p next_tui`；真实终端与app组件示例由应用宿主在相同v2契约上验收

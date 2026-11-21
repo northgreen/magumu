@@ -58,9 +58,9 @@ end
 - `ctx:provide(interface, function)`：发布 provide 中声明的端点
 - `ctx:invoke(handle, value)`：调用显式传入的可调用能力
 - `ctx:epoch()`：返回激活代次
-- `ctx:describe(interface)`：发现已注册对象接口的完整契约 JSON
+- `ctx:describe(interface)`：发现已注册对象接口的完整结构化契约，保留版本及 Shape 名义分支
 - `ctx:require(interface)`：取得已声明依赖中的对象服务，返回通用对象代理
-- `ctx:object(contract_json, methods)`：运行时创建自描述对象，方法接收参数列表和调用者 Context
+- `ctx:object(contract, methods)`：用结构化契约创建自描述对象，方法接收参数列表和调用者 Context；契约可由 `ctx:describe` 获取，不接受 JSON 字符串
 - `ctx:provide_object(object)`：在该对象的接口身份上发布服务，仍要求声明 provide
 - `ctx:describe_object(object)`：查看任意对象能力的契约
 - `ctx:record(type_name, fields)`、`ctx:variant(type_name, case, payload)`：构造有名义类型的值

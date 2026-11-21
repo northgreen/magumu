@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.keymap.config", version = 2)]
 pub struct Config {
     pub version: u32,
     #[serde(default)]
@@ -31,6 +33,8 @@ impl Default for Config {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.keymap.mode", version = 2)]
 pub struct Mode {
     pub input: Option<InputBehavior>,
     pub extends: Vec<String>,
@@ -38,6 +42,8 @@ pub struct Mode {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.keymap.input_behavior", version = 2)]
 pub enum InputBehavior {
     Text,
     Ignore,
@@ -45,6 +51,8 @@ pub enum InputBehavior {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.keymap.buffer_rule", version = 2)]
 pub struct BufferRule {
     #[serde(default)]
     pub minor_modes: Vec<String>,
@@ -56,6 +64,8 @@ pub struct BufferRule {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.keymap.hydra", version = 2)]
 pub struct Hydra {
     pub title: String,
     pub scope: String,
@@ -110,6 +120,8 @@ impl Default for Binding {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.keymap.when", version = 2)]
 pub struct When {
     pub editable: Option<bool>,
     pub modal: Option<bool>,
@@ -173,7 +185,7 @@ impl Binding {
     pub fn normalize(&mut self) -> Result<()> {
         if self.keys.iter().any(|key| key.len() > 128)
             || self.hint.len() > 256
-            || self.args.to_string().len() > 65_536
+            || crate::components::data_tree::size(&self.args) > 65_536
         {
             return Err(Error::Configuration("绑定键名/提示/参数超过限制".into()));
         }
@@ -244,7 +256,7 @@ impl Config {
         }) {
             return Err(Error::Configuration("安全入口不能附加上下文条件".into()));
         }
-        if serde_json::to_vec(self)?.len() > 2_097_152 {
+        if super::sizing::config(self) > 2_097_152 {
             return Err(Error::Configuration("Keymap定义超过2MiB".into()));
         }
         if self.prefix_timeout_ms == Some(0)

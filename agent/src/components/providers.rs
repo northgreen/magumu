@@ -8,6 +8,9 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
+#[cfg(test)]
+#[path = "provider_retry_tests.rs"]
+mod retry_tests;
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("Provider组件调用：{error}"))
 }
@@ -27,12 +30,12 @@ struct ProviderModelService {
     provider: String,
     allows_tools: bool,
 }
-#[component_interface(namespace = "agent", name = "provider_model_template", version = 1)]
+#[component_interface(namespace = "agent", name = "provider_model_template", version = 2)]
 impl ProviderModelService {
     pub async fn tokens(
         &self,
         context: GuestContext,
-        input: String,
+        input: TokenInput,
     ) -> composition_compat::Result<u64> {
         let client = super::adapter::ApiModelServiceClient::new(self.client.clone(), context)?;
         let span = tracing::info_span!("provider_request", provider = %self.provider, model = %self.model.name);
@@ -41,14 +44,14 @@ impl ProviderModelService {
     pub async fn generate(
         &self,
         context: GuestContext,
-        input: String,
+        input: ModelRequest,
         observer: ObjectRef<super::model::ModelObserver>,
-    ) -> composition_compat::Result<String> {
+    ) -> composition_compat::Result<Result<()>> {
         let span = tracing::info_span!("provider_request", provider = %self.provider, model = %self.model.name);
         let result = generate(self, &context, input, observer.object)
             .instrument(span)
             .await;
-        serde_json::to_string(&result).map_err(foreign)
+        Ok(result)
     }
 }
 struct AttemptObserver {
@@ -56,7 +59,7 @@ struct AttemptObserver {
     published: Rc<Cell<bool>>,
     stop: CancellationToken,
 }
-#[component_interface(namespace = "agent", name = "model_observer", version = 1)]
+#[component_interface(namespace = "agent", name = "model_observer", version = 2)]
 impl AttemptObserver {
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         self.stop.cancelled().await;
@@ -65,8 +68,10 @@ impl AttemptObserver {
     pub async fn push(
         &self,
         caller: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<()> {
+        input: ModelEvent,
+    ) -> composition_compat::Result<Result<()>> {
+        // 在转发前锁存，包括 Usage/End 等非正文事件；下游拒绝或背压
+        // 也不允许重放，因为发布动作已经越过可重试边界。
         self.published.set(true);
         super::model::ModelObserverClient::new(self.observer.clone(), caller)?
             .push(input)
@@ -203,9 +208,7 @@ async fn bind(
     policy: Policy,
     factory: super::adapter::AdapterFactoryClient,
 ) -> composition_compat::Result<Object> {
-    let description = factory.describe().await?;
-    let descriptor: super::adapter::Descriptor =
-        serde_json::from_str(&description).map_err(foreign)?;
+    let descriptor = factory.describe().await?;
     super::adapter::validate(&descriptor, &provider).map_err(foreign)?;
     let allows_tools = descriptor.capabilities.tools;
     let request = super::adapter::OpenRequest {
@@ -213,7 +216,7 @@ async fn bind(
         model: model.clone(),
     };
     let client = factory
-        .open(serde_json::to_string(&request).map_err(foreign)?)
+        .open(request)
         .await
         .map_err(|error| {
             if matches!(error, composition_compat::Error::ContractMismatch(_)) {
@@ -222,6 +225,7 @@ async fn bind(
                 error
             }
         })?
+        .map_err(foreign)?
         .object;
     if client.contract().fingerprint()? != super::adapter::client_contract().fingerprint()? {
         return Err(foreign("Adapter客户端契约不匹配"));
@@ -237,88 +241,44 @@ async fn bind(
     })
     .export_owned(executor, owner.core_owner(), contract.interface)
 }
+/// 仅重试配置 statuses 命中的 ModelHttp 或启用的 ModelTransport。
+/// max_attempts 包含首次请求；超时、协议、业务及清理错误均不隐式重试。
+/// 任意 push 之后禁止重放，重试前已关闭 attempt Scope 并释放并发许可。
+/// 排队、执行和退避都观察父调用取消；执行中先停止观察等待再排空 Scope。
 async fn generate(
     service: &ProviderModelService,
     context: &GuestContext,
-    input: String,
+    request: ModelRequest,
     observer: Object,
 ) -> Result<()> {
-    let application = &service.application;
-    let client = &service.client;
-    let model = &service.model;
+    let input = prepare_request(service, request)?;
     let policy = service.policy.clone();
-    let allows_tools = service.allows_tools;
-    let mut request: ModelRequest = serde_json::from_str(&input)?;
-    if !allows_tools && !request.tools.is_empty() {
-        return Err(Error::InvalidArguments(
-            "Adapter不支持工具调用，请选择无工具角色或支持工具的API type".into(),
-        ));
-    }
-    if request.output_limit.is_some_and(|limit| {
-        limit == 0
-            || model.max_output_tokens.is_some_and(|max| limit > max)
-            || model.output_limit.is_some_and(|cap| limit > cap)
-    }) {
-        return Err(Error::InvalidArguments("生成输出超过模型限制".into()));
-    }
-    // Provider限制是所有消费者的上限；null保留不发送限制的语义
-    request.output_limit = request.output_limit.or(model.output_limit());
-    let input = serde_json::to_string(&request)?;
     let published = Rc::new(Cell::new(false));
     let observer_client = super::model::ModelObserverClient::new(observer.clone(), context.clone())
         .map_err(bridge)?;
     let cancelled = observer_client.cancelled();
     tokio::pin!(cancelled);
     for attempt in 1..=policy.retry.max_attempts {
-        let permit = tokio::select! {biased;_=&mut cancelled=>return Err(Error::Cancelled),permit=policy.budget.acquire()=>permit.map_err(|_|Error::Cancelled)?};
+        let permit = tokio::select! {
+            biased;
+            _ = &mut cancelled => return Err(Error::Cancelled),
+            permit = policy.budget.acquire() => permit.map_err(|_| Error::Cancelled)?,
+        };
         tracing::debug!(
             event = "provider_attempt_started",
             attempt,
             "开始Provider请求尝试"
         );
-        let scope = application
-            .scope_in(context, "provider.attempt", vec![])
-            .await
-            .map_err(bridge)?;
-        // cancelled等待属于本次尝试；完成时显式唤醒，不能让它反过来阻止Scope清理
-        let stop = CancellationToken::new();
-        let proxy = attempt_observer(
-            application,
-            scope.context(),
+        let result = run_attempt(
+            service,
+            context,
+            input.clone(),
             observer.clone(),
             published.clone(),
-            stop.clone(),
+            cancelled.as_mut(),
         )
-        .map_err(bridge)?;
-        let mut cancelled_request = false;
-        let result = {
-            let started = Cell::new(false);
-            let operation = async {
-                started.set(true);
-                let client =
-                    super::adapter::ApiModelServiceClient::new(client.clone(), scope.context())?;
-                client.generate(input.clone(), ObjectRef::new(proxy)?).await
-            };
-            tokio::pin!(operation);
-            tokio::select!{biased;_=&mut cancelled=>{cancelled_request=true;stop.cancel();if started.get(){operation.await}else{Err(composition_compat::Error::Closed)}},result=&mut operation=>result}.map_err(bridge)
-        };
-        stop.cancel();
-        let cleanup = scope.close().await.map_err(bridge);
+        .await;
         drop(permit);
-        if cancelled_request {
-            cleanup?;
-            return Err(Error::Cancelled);
-        }
-        let value = match (result, cleanup) {
-            (Ok(value), Ok(())) => value,
-            (Err(error), Ok(())) => return Err(error),
-            (_, Err(error)) => {
-                return Err(Error::PartialEffects(format!(
-                    "Provider尝试资源清理失败：{error}"
-                )));
-            }
-        };
-        let result: Result<()> = serde_json::from_str(&value)?;
         if !retryable(&result, &policy.retry)
             || published.get()
             || attempt == policy.retry.max_attempts
@@ -332,9 +292,114 @@ async fn generate(
             delay_ms = delay,
             "尚未发布事件，按Provider策略退避"
         );
-        tokio::select! {biased;_=&mut cancelled=>return Err(Error::Cancelled),_=tokio::time::sleep(std::time::Duration::from_millis(delay))=>{}}
+        tokio::select! {
+            biased;
+            _ = &mut cancelled => return Err(Error::Cancelled),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {},
+        }
     }
     unreachable!("尝试次数已在配置边界验证")
+}
+
+fn prepare_request(
+    service: &ProviderModelService,
+    mut request: ModelRequest,
+) -> Result<ModelRequest> {
+    let model = &service.model;
+    if !service.allows_tools && !request.tools.is_empty() {
+        return Err(Error::InvalidArguments(
+            "Adapter不支持工具调用，请选择无工具角色或支持工具的API type".into(),
+        ));
+    }
+    if request.output_limit.is_some_and(|limit| {
+        limit == 0
+            || model.max_output_tokens.is_some_and(|max| limit > max)
+            || model.output_limit.is_some_and(|cap| limit > cap)
+    }) {
+        return Err(Error::InvalidArguments("生成输出超过模型限制".into()));
+    }
+    // Provider限制是所有消费者的上限；null保留不发送限制的语义
+    request.output_limit = request.output_limit.or(model.output_limit());
+    Ok(request)
+}
+
+/// 一次尝试清理完毕后才交还结果；调用级取消始终先唤醒 stop。
+async fn run_attempt<F>(
+    service: &ProviderModelService,
+    context: &GuestContext,
+    input: ModelRequest,
+    observer: Object,
+    published: Rc<Cell<bool>>,
+    cancelled: std::pin::Pin<&mut F>,
+) -> Result<()>
+where
+    F: std::future::Future<Output = composition_compat::Result<()>>,
+{
+    let application = &service.application;
+    let scope = application
+        .scope_in(context, "provider.attempt", vec![])
+        .await
+        .map_err(bridge)?;
+    // cancelled等待属于本次尝试；完成时显式唤醒，不能让它反过来阻止Scope清理
+    let stop = CancellationToken::new();
+    let proxy = attempt_observer(
+        application,
+        scope.context(),
+        observer,
+        published,
+        stop.clone(),
+    )
+    .map_err(bridge)?;
+    let (result, cancelled_request) =
+        invoke_attempt(&service.client, &scope, input, proxy, &stop, cancelled).await;
+    stop.cancel();
+    let cleanup = scope.close().await.map_err(bridge);
+    if cancelled_request {
+        cleanup?;
+        return Err(Error::Cancelled);
+    }
+    match (result, cleanup) {
+        (Ok(value), Ok(())) => value,
+        (Err(error), Ok(())) => Err(error),
+        (_, Err(error)) => Err(Error::PartialEffects(format!(
+            "Provider尝试资源清理失败：{error}"
+        ))),
+    }
+}
+
+async fn invoke_attempt<F>(
+    client: &Object,
+    scope: &composition_host::Scope,
+    input: ModelRequest,
+    proxy: Object,
+    stop: &CancellationToken,
+    cancelled: std::pin::Pin<&mut F>,
+) -> (Result<Result<()>>, bool)
+where
+    F: std::future::Future<Output = composition_compat::Result<()>>,
+{
+    let started = Cell::new(false);
+    let operation = async {
+        started.set(true);
+        let client = super::adapter::ApiModelServiceClient::new(client.clone(), scope.context())?;
+        client.generate(input, ObjectRef::new(proxy)?).await
+    };
+    tokio::pin!(operation);
+    let mut cancelled_request = false;
+    let result = tokio::select! {
+        biased;
+        _ = cancelled => {
+            cancelled_request = true;
+            stop.cancel();
+            if started.get() {
+                operation.await
+            } else {
+                Err(composition_compat::Error::Closed)
+            }
+        },
+        result = &mut operation => result,
+    };
+    (result.map_err(bridge), cancelled_request)
 }
 fn attempt_observer(
     application: &Application,
@@ -357,6 +422,9 @@ fn retryable(result: &Result<()>, policy: &RetryPolicy) -> bool {
         _ => false,
     }
 }
+/// 已解析的 Retry-After 优先（含 0），仅截到 max_delay_ms，不加抖动。
+/// 否则 initial * 2^(attempt-1)，指数最多 16，再加 0..=base/4
+/// 毫秒时钟抖动；基数和最终结果都截到 max_delay_ms。
 fn retry_delay(result: &Result<()>, policy: &RetryPolicy, attempt: u32) -> u64 {
     if let Err(Error::ModelHttp {
         retry_after_ms: Some(delay),

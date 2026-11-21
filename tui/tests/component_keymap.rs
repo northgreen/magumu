@@ -1,3 +1,4 @@
+mod support;
 use composition_compat::{Definition, Loader};
 use next_agent::*;
 use next_tui::{
@@ -110,25 +111,26 @@ async fn completed(desktop: &DesktopSession) {
 async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_revoke_on_unload() {
     tokio::task::LocalSet::new().run_until(async{
         let(app,desktop,_dir)=setup().await;
-        let actions=app.provider("ui.actions/v1").await.unwrap().unwrap();
-        let keymaps=app.provider("ui.keymaps/v1").await.unwrap().unwrap();
+        let actions=app.provider("ui.actions/v2").await.unwrap().unwrap();
+        let keymaps=app.provider("ui.keymaps/v2").await.unwrap().unwrap();
         assert_ne!(actions.fiber,keymaps.fiber);
         let mut loader=Loader::new(app.executor(),app.interfaces());
         loader.backend("lua",composition_lua::LuaJit).unwrap();
         let source=r#"return function(ctx)
-            local buffer=ctx:require('ui.desktop/v1'):attach('test.keys','LocalKeys')
-            local actions=ctx:require('ui.actions/v1')
-            local handler=ctx:object(ctx:describe('ui.action_handler/v1'),{invoke=function(args)
-                local invocation=ctx:json_decode(args[1])
+            local p=protocol(ctx)
+            local buffer=ctx:require('ui.desktop/v2'):attach('test.keys','LocalKeys')
+            local actions=ctx:require('ui.actions/v2')
+            local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{invoke=function(args)
+                local invocation=args[1]
                 assert(invocation.action=='example.probe' and invocation.buffer~=nil)
                 buffer:update(buffer:revision(),'LOCAL_ACTION_EXECUTED')
                 return '动作完成'
             end})
-            actions:register('{"id":"example.probe","description":"测试动作","version":1,"parameters":{"kind":"Dynamic"}}',handler)
-            buffer:keymap('{"version":1,"buffers":[{"buffer":"test.keys","bindings":[{"keys":["F2"],"action":"example.probe"},{"keys":["F3"],"hydra":"buffer.test.keys.h"}]}],"hydras":{"buffer.test.keys.h":{"title":"局部","scope":"buffer_view","heads":[{"keys":["a"],"action":"example.probe","hint":"调用","after":"stay"}]}}}')
+            p.call(actions,'ui.actions/v2','register',{{id='example.probe',description='测试动作',version=1,parameters={kind='Dynamic'}},handler})
+            p.call(buffer,'ui.buffer/v2','keymap',{{version=1,buffers={{buffer='test.keys',bindings={{keys={'F2'},action='example.probe'},{keys={'F3'},hydra='buffer.test.keys.h'}}}},hydras={['buffer.test.keys.h']={title='局部',scope='buffer_view',heads={{keys={'a'},action='example.probe',hint='调用',after='stay'}}}}}})
             buffer:window(false):focus()
         end"#;
-        let component=loader.load(Definition{name:"buffer-keymap".into(),backend:"lua".into(),source:source.into(),inject:vec!["ui.desktop/v1".into(),"ui.actions/v1".into()],provide:vec![]}).unwrap();
+        let component=loader.load(Definition{name:"buffer-keymap".into(),backend:"lua".into(),source:support::lua(source),inject:vec!["ui.desktop/v2".into(),"ui.actions/v2".into()],provide:vec![]}).unwrap();
         let provider=app.mount_in(&desktop.owner_context(),component).await.unwrap();
         press(&desktop,&["F2"]).await;
         completed(&desktop).await;

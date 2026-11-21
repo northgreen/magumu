@@ -1,7 +1,23 @@
+//! 命令的展示描述与窗口局部候选，不负责执行或授予能力
+//!
+//! 三种入口共享命令目录：输入 `/` 的候选、F9 命令面板、命令注册的
+//! shortcut。前两者只把命令词填入编辑器，随后 Enter 才提交；shortcut
+//! 直接解析为 `command:/名称` 动作。Keymap 只决定哪个输入触发哪个动作，
+//! Action 派发负责固定目标、排队与调用，命令目录负责找到当前代次的处理器
+//!
+//! 名称、usage、description 来自命令提供者，shortcut 是可选的显示/绑定
+//! 元数据；generation 由目录注册时分配，防止旧候选或排队调用命中同名新命令。
+//! 下方 COMMANDS 只是内置提供者的声明源，生产目录还包含动态注册的扩展命令
+//!
+//! 描述不包含处理器或业务权限。公共 ui.commands 只能注册提示型回调；
+//! 返回 Builtin 业务操作需要受限 ui.command_control，不能靠描述、按键绑定
+//! 或返回一段看起来像命令的文本获得宿主权限
 use crate::editor::Editor;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.command.description", version = 2)]
 pub struct SlashCommand {
     pub name: String,
     pub usage: String,
@@ -9,8 +25,10 @@ pub struct SlashCommand {
     #[serde(default)]
     pub shortcut: Option<String>,
     #[serde(default)]
+    /// 注册输入必须为0；目录快照中的正数标识本次注册，不是公开协议版本
     pub generation: u64,
 }
+/// 仅供内置提供者注册的静态元数据，不是执行函数表
 pub(crate) struct CommandTemplate {
     pub name: &'static str,
     pub usage: &'static str,
@@ -18,7 +36,13 @@ pub(crate) struct CommandTemplate {
 }
 macro_rules! commands {
     ($(($name:literal, $usage:literal, $description:literal)),* $(,)?) => {
-        pub(crate) const COMMANDS: &[CommandTemplate] = &[$(CommandTemplate {name:$name,usage:$usage,description:$description}),*];
+        pub(crate) const COMMANDS: &[CommandTemplate] = &[
+            $(CommandTemplate {
+                name: $name,
+                usage: $usage,
+                description: $description,
+            }),*
+        ];
     };
 }
 commands![
@@ -68,6 +92,7 @@ commands![
     ("/help", "", "显示命令帮助"),
     ("/quit", "", "关闭运行时并退出"),
 ];
+/// 构造尚未注册的描述；真正的generation由命令目录分配
 pub(crate) fn builtins() -> Vec<SlashCommand> {
     COMMANDS
         .iter()

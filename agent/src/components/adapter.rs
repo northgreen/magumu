@@ -6,6 +6,9 @@ use composition_compat::{
 };
 use std::{collections::BTreeMap, rc::Rc};
 pub const OPENAI: &str = "openai-chat-completions";
+/// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
+/// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
+pub const ADAPTER_PROTOCOL_MAJOR: u32 = 2;
 pub fn interface(name: &str, version: u32) -> String {
     contract(name, version).interface.key()
 }
@@ -30,36 +33,57 @@ pub fn client_contract() -> Contract {
 pub struct ApiModelService {
     model: super::model::ModelService,
 }
-#[component_interface(namespace = "api", name = "model_client", version = 1)]
+#[component_interface(namespace = "api", name = "model_client", version = 2)]
 impl ApiModelService {
-    pub fn tokens(&self, input: String) -> composition_compat::Result<u64> {
+    pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
         self.model.tokens(input)
     }
     pub async fn generate(
         &self,
         context: GuestContext,
-        input: String,
+        input: ModelRequest,
         observer: ObjectRef<super::model::ModelObserver>,
-    ) -> composition_compat::Result<TypedEffect<String>> {
+    ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         self.model.generate(context, input, observer).await
     }
 }
 pub struct AdapterFactory {
-    pools: Rc<std::cell::RefCell<BTreeMap<String, HttpModel>>>,
+    pools: Rc<std::cell::RefCell<BTreeMap<ConnectionKey, HttpModel>>>,
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "api", name = "adapter_template", version = 1)]
+/// 连接池键保留配置字段，不用序列化配置文本充当内部身份。
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ConnectionKey {
+    name: String,
+    endpoint: String,
+    api_key_env: Option<String>,
+    connect_ms: Option<u64>,
+    response_headers_ms: Option<u64>,
+    read_idle_ms: Option<u64>,
+}
+#[component_interface(namespace = "api", name = "adapter_template", version = 2)]
 impl AdapterFactory {
-    pub fn describe(&self) -> composition_compat::Result<String> {
-        serde_json::to_string(&openai_descriptor()).map_err(foreign)
+    pub fn describe(&self) -> composition_compat::Result<Descriptor> {
+        Ok(openai_descriptor())
     }
     pub fn open(
         &self,
         caller: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<ObjectRef<ApiModelService>> {
-        let request: OpenRequest = serde_json::from_str(&input).map_err(foreign)?;
-        validate(&openai_descriptor(), &request.provider).map_err(foreign)?;
+        request: OpenRequest,
+    ) -> composition_compat::Result<Result<ObjectRef<ApiModelService>>> {
+        let model = match self.open_model(request) {
+            Ok(model) => model,
+            Err(error) => return Ok(Err(error)),
+        };
+        let service = Rc::new(ApiModelService {
+            model: super::model::ModelService::new(Rc::new(model)),
+        });
+        Ok(Ok(ObjectRef::new(service.export(&self.executor, caller)?)?))
+    }
+}
+impl AdapterFactory {
+    fn open_model(&self, request: OpenRequest) -> Result<HttpModel> {
+        validate(&openai_descriptor(), &request.provider)?;
         let settings = HttpModelSettings {
             name: request.provider.name,
             endpoint: request.provider.endpoint,
@@ -67,18 +91,22 @@ impl AdapterFactory {
             timeouts: request.provider.timeouts,
             model: String::new(),
         };
-        let key = serde_json::to_string(&settings).map_err(foreign)?;
-        if !self.pools.borrow().contains_key(&key) {
-            let model = HttpModel::new(&settings).map_err(foreign)?;
-            self.pools.borrow_mut().insert(key.clone(), model);
-        }
-        let model = self.pools.borrow()[&key]
-            .clone()
-            .for_model(request.model.model, request.model.parameters);
-        let service = Rc::new(ApiModelService {
-            model: super::model::ModelService::new(Rc::new(model)),
-        });
-        ObjectRef::new(service.export(&self.executor, caller)?)
+        let key = ConnectionKey {
+            name: settings.name.clone(),
+            endpoint: settings.endpoint.clone(),
+            api_key_env: settings.api_key_env.clone(),
+            connect_ms: settings.timeouts.connect_ms,
+            response_headers_ms: settings.timeouts.response_headers_ms,
+            read_idle_ms: settings.timeouts.read_idle_ms,
+        };
+        let mut pools = self.pools.borrow_mut();
+        let model = match pools.entry(key) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(HttpModel::new(&settings)?).clone()
+            }
+        };
+        Ok(model.for_model(request.model.model, request.model.parameters))
     }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -108,9 +136,6 @@ pub enum TokenCounting {
     Conservative,
     Exact,
 }
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::InvalidOperation(error.to_string())
-}
 pub fn openai_descriptor() -> Descriptor {
     Descriptor {
         capabilities: Capabilities {
@@ -119,9 +144,35 @@ pub fn openai_descriptor() -> Descriptor {
             token_count: TokenCounting::Conservative,
             authentication: vec!["bearer".into()],
         },
-        options: serde_json::json!({"type":"object","properties":{},"additionalProperties":false}),
-        parameters: serde_json::json!({"type":"object","properties":{"temperature":{"type":"number"},"top_p":{"type":"number"},"frequency_penalty":{"type":"number"},"presence_penalty":{"type":"number"},"seed":{"type":"integer"},"stop":{"type":"array","items":{"type":"string"}}},"additionalProperties":false}),
+        options: empty_options_schema(),
+        parameters: openai_parameters_schema(),
     }
+}
+/// 连接与认证由 Provider 字段承载，内置 Adapter 不接受额外连接选项。
+fn empty_options_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+    })
+}
+/// 仅声明可以透传的生成参数，模型名、消息和输出限制由宿主管理。
+fn openai_parameters_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "temperature": { "type": "number" },
+            "top_p": { "type": "number" },
+            "frequency_penalty": { "type": "number" },
+            "presence_penalty": { "type": "number" },
+            "seed": { "type": "integer" },
+            "stop": {
+                "type": "array",
+                "items": { "type": "string" },
+            },
+        },
+        "additionalProperties": false,
+    })
 }
 pub fn validate(descriptor: &Descriptor, provider: &ProviderConfig) -> Result<()> {
     descriptor.validate()?;
@@ -174,7 +225,10 @@ pub async fn install_builtin(application: &Application) -> Result<()> {
     Ok(())
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![contract(OPENAI,1)],exports=export_builtin_adapter)]
+#[component(
+    contracts = vec![contract(OPENAI, ADAPTER_PROTOCOL_MAJOR)],
+    exports = export_builtin_adapter
+)]
 struct BuiltinAdapterAssembly {}
 fn export_builtin_adapter(
     _instance: Rc<BuiltinAdapterAssembly>,
@@ -188,7 +242,7 @@ fn export_builtin_adapter(
     Ok(vec![adapter.export_owned(
         &executor,
         owner.core_owner(),
-        contract(OPENAI, 1).interface,
+        contract(OPENAI, ADAPTER_PROTOCOL_MAJOR).interface,
     )?])
 }
 pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {
@@ -202,14 +256,14 @@ pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<
         .describe()
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
-    Ok(serde_json::from_str(&value)?)
+    Ok(value)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use composition_compat::{Method, Shape};
     #[test]
-    fn generated_factory_and_api_client_keep_previous_wire_contracts() {
+    fn generated_factory_and_api_client_reject_previous_wire_contracts() {
         let client_id = InterfaceId {
             namespace: "api".into(),
             name: "model_client".into(),
@@ -239,7 +293,7 @@ mod tests {
                 ),
             ]),
         };
-        assert_eq!(
+        assert_ne!(
             contract("echo", 2).fingerprint().unwrap(),
             previous.fingerprint().unwrap()
         );
@@ -273,7 +327,7 @@ mod tests {
                 ),
             ]),
         };
-        assert_eq!(
+        assert_ne!(
             client_contract().fingerprint().unwrap(),
             client.fingerprint().unwrap()
         );

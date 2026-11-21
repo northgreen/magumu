@@ -2,6 +2,7 @@
 use crate::*;
 use composition_core::View;
 use std::{collections::BTreeMap, rc::Rc};
+mod reflection;
 
 #[derive(Clone)]
 pub struct Kernel {
@@ -12,13 +13,16 @@ fn id(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "composition".into(),
         name: name.into(),
-        major: 1,
+        major: 2,
     }
 }
 fn contract(name: &str, methods: Vec<(&str, Vec<Shape>, Shape)>) -> Contract {
+    let mut types = BTreeMap::new();
+    Contract::shape(&mut types);
+    Definition::shape(&mut types);
     Contract {
         interface: id(name),
-        types: BTreeMap::new(),
+        types,
         methods: methods
             .into_iter()
             .map(|(n, arguments, output)| (n.into(), Method { arguments, output }))
@@ -60,8 +64,16 @@ impl Kernel {
                     },
                 ),
                 ("view", vec![], Shape::Object(id("view"))),
-                ("describe", vec![Shape::String], Shape::String),
-                ("describe_metadata", vec![Shape::String], Shape::String),
+                (
+                    "describe",
+                    vec![Shape::String],
+                    Shape::Ref("composition.contract/v2".into()),
+                ),
+                (
+                    "describe_metadata",
+                    vec![Shape::String],
+                    Shape::Ref("composition.contract/v2".into()),
+                ),
                 ("require", vec![Shape::String], Shape::Dynamic),
                 ("call", vec![Shape::String, Shape::Dynamic], Shape::Dynamic),
                 (
@@ -109,125 +121,135 @@ impl Kernel {
                     .collect::<Result<Vec<_>>>();
                 let binding = binding.clone();
                 let kernel = kernel.clone();
-                Box::pin(async move {
-                    let mut args = args_bound?;
-                    let result = match method.as_str() {
-                        "epoch" => Ok(Effect::read(Value::Unsigned(ctx.identity().epoch))),
-                        "identity" => {
-                            Ok(Effect::read(Value::String(format!("{:?}", ctx.identity()))))
-                        }
-                        "view" => Ok(Effect::read(Value::Object(
-                            kernel.view(ctx.clone(), ctx.view())?,
-                        ))),
-                        "describe" => Ok(Effect::read(Value::String(
-                            serde_json::to_string(&ctx.describe(&string(args.remove(0))?)?)
-                                .map_err(|e| Error::Script(e.to_string()))?,
-                        ))),
-                        "describe_metadata" => Ok(Effect::read(Value::String(
-                            serde_json::to_string(
-                                &ctx.interfaces()
-                                    .describe_metadata(&string(args.remove(0))?)?,
-                            )
-                            .map_err(|e| Error::Script(e.to_string()))?,
-                        ))),
-                        "require" => Ok(Effect::read(Value::Object(
-                            ctx.require_object(&string(args.remove(0))?).await?,
-                        ))),
-                        "call" => {
-                            let name = string(args.remove(0))?;
-                            let output = ctx.call(&name, args.remove(0)).await?;
-                            Ok(Effect::read(output))
-                        }
-                        "invoke_object" => {
-                            let Value::Object(object) = args.remove(0) else {
-                                return Err(Error::ValueType("object"));
-                            };
-                            let method = string(args.remove(0))?;
-                            let Value::List(arguments) = args.remove(0) else {
-                                unreachable!()
-                            };
-                            Ok(Effect::read(object.invoke(&ctx, &method, arguments).await?))
-                        }
-                        "invoke" => {
-                            let endpoint = callback(args.remove(0))?;
-                            Ok(Effect::read(ctx.invoke(endpoint, args.remove(0)).await?))
-                        }
-                        "provide" => {
-                            let name = string(args.remove(0))?;
-                            ctx.provide(&name, callback(args.remove(0))?).await?;
-                            Ok(Effect::read(Value::Null))
-                        }
-                        "defer" => {
-                            let endpoint = callback(args.remove(0))?;
-                            Ok(Effect::new(
-                                Value::Null,
-                                Box::new(move |cleanup| {
-                                    Box::pin(async move {
-                                        cleanup.invoke(endpoint, Value::Null).await?;
-                                        Ok(())
-                                    })
-                                }),
-                            ))
-                        }
-                        "task" => {
-                            let endpoint = callback(args.remove(0))?;
-                            let input = args.remove(0);
-                            let caller = ctx.clone();
-                            let task = TaskHandle::spawn(move |cancel| {
-                                Box::pin(async move {
-                                    if cancel.is_cancelled() {
-                                        return Err(Error::Closed);
-                                    }
-                                    tokio::select! {biased;_=cancel.cancelled()=>Err(Error::Closed),result=caller.invoke(endpoint,input)=>result}
-                                })
-                            });
-                            let object = kernel.task(ctx, task.clone())?;
-                            Ok(Effect::new(
-                                Value::Object(object),
-                                Box::new(move |_| {
-                                    Box::pin(async move {
-                                        task.cancel();
-                                        let _ = task.result().await;
-                                        Ok(())
-                                    })
-                                }),
-                            ))
-                        }
-                        "stream" => {
-                            let Value::Unsigned(capacity) = args.remove(0) else {
-                                unreachable!()
-                            };
-                            if capacity > 65_536 {
-                                return Err(Error::InvalidDefinition("流容量不得超过65536".into()));
-                            }
-                            let (tx, stream) = StreamHandle::bounded(
-                                capacity
-                                    .try_into()
-                                    .map_err(|_| Error::ValueType("capacity"))?,
-                            )?;
-                            let object = kernel.stream(ctx, tx, stream.clone())?;
-                            Ok(Effect::new(
-                                Value::Object(object),
-                                Box::new(move |_| {
-                                    Box::pin(async move {
-                                        stream.close();
-                                        Ok(())
-                                    })
-                                }),
-                            ))
-                        }
-                        _ => Err(Error::UnknownMethod(method)),
-                    }?;
-                    let value = result.value.and_then(|value| {
-                        crate::language::bind_value(&kernel.executor, binding, value)
-                    });
-                    Ok(Effect {
-                        value,
-                        undo: result.undo,
-                    })
-                })
+                Box::pin(Self::dispatch_context(
+                    kernel, ctx, binding, args_bound, method,
+                ))
             },
         )
+    }
+
+    /// 目录来自代码owner，ctx保留实际caller；绑定入参与结果时不转移能力签发者。
+    async fn dispatch_context(
+        kernel: Self,
+        ctx: GuestContext,
+        binding: GuestContext,
+        args_bound: Result<Vec<Value>>,
+        method: String,
+    ) -> Result<Effect> {
+        let mut args = args_bound?;
+        let result = match method.as_str() {
+            "epoch" => Ok(Effect::read(Value::Unsigned(ctx.identity().epoch))),
+            "identity" => Ok(Effect::read(Value::String(format!("{:?}", ctx.identity())))),
+            "view" => Ok(Effect::read(Value::Object(
+                kernel.view(ctx.clone(), ctx.view())?,
+            ))),
+            "describe" => Ok(Effect::read(
+                ctx.describe(&string(args.remove(0))?)?.into_value()?,
+            )),
+            "describe_metadata" => Ok(Effect::read(
+                ctx.interfaces()
+                    .describe_metadata(&string(args.remove(0))?)?
+                    .into_value()?,
+            )),
+            "require" => Ok(Effect::read(Value::Object(
+                ctx.require_object(&string(args.remove(0))?).await?,
+            ))),
+            "call" => {
+                let name = string(args.remove(0))?;
+                let output = ctx.call(&name, args.remove(0)).await?;
+                Ok(Effect::read(output))
+            }
+            "invoke_object" => {
+                let Value::Object(object) = args.remove(0) else {
+                    return Err(Error::ValueType("object"));
+                };
+                let method = string(args.remove(0))?;
+                let Value::List(arguments) = args.remove(0) else {
+                    unreachable!()
+                };
+                Ok(Effect::read(object.invoke(&ctx, &method, arguments).await?))
+            }
+            "invoke" => {
+                let endpoint = callback(args.remove(0))?;
+                Ok(Effect::read(ctx.invoke(endpoint, args.remove(0)).await?))
+            }
+            "provide" => {
+                let name = string(args.remove(0))?;
+                ctx.provide(&name, callback(args.remove(0))?).await?;
+                Ok(Effect::read(Value::Null))
+            }
+            "defer" => {
+                let endpoint = callback(args.remove(0))?;
+                Ok(Effect::new(
+                    Value::Null,
+                    Box::new(move |cleanup| {
+                        Box::pin(async move {
+                            cleanup.invoke(endpoint, Value::Null).await?;
+                            Ok(())
+                        })
+                    }),
+                ))
+            }
+            "task" => {
+                let endpoint = callback(args.remove(0))?;
+                let input = args.remove(0);
+                let caller = ctx.clone();
+                let task = TaskHandle::spawn(move |cancel| {
+                    Box::pin(async move {
+                        if cancel.is_cancelled() {
+                            return Err(Error::Closed);
+                        }
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => Err(Error::Closed),
+                            result = caller.invoke(endpoint, input) => result,
+                        }
+                    })
+                });
+                let object = kernel.task(ctx, task.clone())?;
+                Ok(Effect::new(
+                    Value::Object(object),
+                    Box::new(move |_| {
+                        Box::pin(async move {
+                            task.cancel();
+                            let _ = task.result().await;
+                            Ok(())
+                        })
+                    }),
+                ))
+            }
+            "stream" => {
+                let Value::Unsigned(capacity) = args.remove(0) else {
+                    unreachable!()
+                };
+                if capacity > 65_536 {
+                    return Err(Error::InvalidDefinition("流容量不得超过65536".into()));
+                }
+                let (tx, stream) = StreamHandle::bounded(
+                    capacity
+                        .try_into()
+                        .map_err(|_| Error::ValueType("capacity"))?,
+                )?;
+                let object = kernel.stream(ctx, tx, stream.clone())?;
+                Ok(Effect::new(
+                    Value::Object(object),
+                    Box::new(move |_| {
+                        Box::pin(async move {
+                            stream.close();
+                            Ok(())
+                        })
+                    }),
+                ))
+            }
+            _ => Err(Error::UnknownMethod(method)),
+        }?;
+        let value = result
+            .value
+            .and_then(|value| crate::language::bind_value(&kernel.executor, binding, value));
+        Ok(Effect {
+            value,
+            undo: result.undo,
+        })
     }
     fn view(&self, owner: GuestContext, view: View) -> Result<Object> {
         let kernel = self.clone();
@@ -240,7 +262,11 @@ impl Kernel {
                     vec![Shape::String, Shape::Dynamic],
                     Shape::Object(id("view")),
                 ),
-                ("spawn", vec![Shape::String], Shape::Object(id("fiber"))),
+                (
+                    "spawn",
+                    vec![Shape::Ref("composition.definition/v2".into())],
+                    Shape::Object(id("fiber")),
+                ),
                 ("update", vec![Shape::String, Shape::Dynamic], Shape::Null),
             ],
         );
@@ -248,53 +274,60 @@ impl Kernel {
             &self.executor,
             owner,
             definition,
-            move |ctx, method, mut args| {
+            move |ctx, method, args| {
                 let kernel = kernel.clone();
                 let view = view.clone();
-                Box::pin(async move {
-                    match method.as_str() {
-                        "update" => {
-                            let name = string(args.remove(0))?;
-                            ctx.update_intercept(&view, &name, args.remove(0))?;
-                            Ok(Effect::read(Value::Null))
-                        }
-                        "intercept" => {
-                            let name = string(args.remove(0))?;
-                            let view = ctx.intercept(&view, &name, args.remove(0))?;
-                            Ok(Effect::read(Value::Object(kernel.view(ctx, view)?)))
-                        }
-                        "isolate" => {
-                            let view = ctx.isolate(
-                                &view,
-                                &string(args.remove(0))?,
-                                composition_core::RealmId::new(),
-                            )?;
-                            Ok(Effect::read(Value::Object(kernel.view(ctx, view)?)))
-                        }
-                        "spawn" => {
-                            let definition: Definition =
-                                serde_json::from_str(&string(args.remove(0))?)
-                                    .map_err(|e| Error::InvalidDefinition(e.to_string()))?;
-                            let component = kernel.loader.load(definition)?;
-                            let child = ctx.spawn(component, view).await?;
-                            let object = Object::export(
-                                &kernel.executor,
-                                ctx,
-                                contract("fiber", vec![("retire", vec![], Shape::Null)]),
-                                move |caller, _, _| {
-                                    Box::pin(async move {
-                                        caller.retire_child(child).await?;
-                                        Ok(Effect::read(Value::Null))
-                                    })
-                                },
-                            )?;
-                            Ok(Effect::read(Value::Object(object)))
-                        }
-                        _ => Err(Error::UnknownMethod(method)),
-                    }
-                })
+                Box::pin(Self::dispatch_view(kernel, view, ctx, method, args))
             },
         )
+    }
+
+    /// View只派生调用者已获授的目录，子组件的退役仍由父代次约束。
+    async fn dispatch_view(
+        kernel: Self,
+        view: View,
+        ctx: GuestContext,
+        method: String,
+        mut args: Vec<Value>,
+    ) -> Result<Effect> {
+        match method.as_str() {
+            "update" => {
+                let name = string(args.remove(0))?;
+                ctx.update_intercept(&view, &name, args.remove(0))?;
+                Ok(Effect::read(Value::Null))
+            }
+            "intercept" => {
+                let name = string(args.remove(0))?;
+                let view = ctx.intercept(&view, &name, args.remove(0))?;
+                Ok(Effect::read(Value::Object(kernel.view(ctx, view)?)))
+            }
+            "isolate" => {
+                let view = ctx.isolate(
+                    &view,
+                    &string(args.remove(0))?,
+                    composition_core::RealmId::new(),
+                )?;
+                Ok(Effect::read(Value::Object(kernel.view(ctx, view)?)))
+            }
+            "spawn" => {
+                let definition = Definition::from_value(args.remove(0))?;
+                let component = kernel.loader.load(definition)?;
+                let child = ctx.spawn(component, view).await?;
+                let object = Object::export(
+                    &kernel.executor,
+                    ctx,
+                    contract("fiber", vec![("retire", vec![], Shape::Null)]),
+                    move |caller, _, _| {
+                        Box::pin(async move {
+                            caller.retire_child(child).await?;
+                            Ok(Effect::read(Value::Null))
+                        })
+                    },
+                )?;
+                Ok(Effect::read(Value::Object(object)))
+            }
+            _ => Err(Error::UnknownMethod(method)),
+        }
     }
     fn task(&self, owner: GuestContext, task: TaskHandle) -> Result<Object> {
         Object::export(

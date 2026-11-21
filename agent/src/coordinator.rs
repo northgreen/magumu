@@ -173,7 +173,7 @@ pub(crate) struct Engine {
     pub client: Client,
     pub events: broadcast::Sender<Event>,
     pub controls: BTreeMap<Id, Control>,
-    pub answers: BTreeMap<Id, oneshot::Sender<String>>,
+    pub answers: BTreeMap<Id, oneshot::Sender<Result<crate::components::policy::Answer>>>,
     pub stopping: bool,
     pub stop_waiters: Vec<oneshot::Sender<Result<()>>>,
     pub lua: LuaTools,

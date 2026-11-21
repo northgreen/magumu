@@ -135,12 +135,7 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
 }
 pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
     let valid = match id {
-        "ui.tool.details" => serde_json::from_value::<crate::components::document::ToolRef>(
-            args.clone(),
-        )
-        .is_ok_and(|reference| {
-            reference.run > 0 && !reference.call.is_empty() && reference.call.len() <= 512
-        }),
+        "ui.tool.details" => tool_reference(args).is_ok(),
         "edit.insert" | "palette.insert" => args.as_object().is_some_and(|args| {
             args.len() == 1 && args.get("text").is_some_and(|text| text.is_string())
         }),
@@ -166,6 +161,25 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
             "Action参数不符合契约：{id}"
         )))
     }
+}
+fn tool_reference(args: &serde_json::Value) -> Result<crate::components::document::ToolRef> {
+    let invalid = || Error::InvalidArguments("工具详情需要run/call".into());
+    let fields = args.as_object().ok_or_else(invalid)?;
+    let run = fields
+        .get("run")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(invalid)?;
+    let call = fields
+        .get("call")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(invalid)?;
+    if fields.len() != 2 || run == 0 || call.is_empty() || call.len() > 512 {
+        return Err(invalid());
+    }
+    Ok(crate::components::document::ToolRef {
+        run,
+        call: call.into(),
+    })
 }
 fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
     let mut command = None;
@@ -220,8 +234,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             ui.navigate_agent(if id.ends_with("previous") { -1 } else { 1 });
         }
         "ui.tool.details" => {
-            let reference: crate::components::document::ToolRef =
-                serde_json::from_value(args.clone())?;
+            let reference = tool_reference(args)?;
             if !ui.snapshot.tools.iter().any(|source| {
                 source.run == reference.run
                     && source.id == reference.call

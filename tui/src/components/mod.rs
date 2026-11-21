@@ -1,13 +1,17 @@
 //! TUI组件服务；绘制只读Desktop，交互和扩展通过受管能力更新
+mod action_data;
 mod action_dispatch;
 pub mod action_registry;
 mod buffer;
 pub mod content;
+mod content_data;
+pub(crate) mod data_tree;
 pub(crate) mod desktop;
 mod desktop_service;
 pub mod document;
 pub mod keymap;
 mod keymap_buffer;
+mod shape_data;
 mod snapshot;
 pub use document::{
     Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
@@ -20,7 +24,9 @@ pub mod command_registry;
 pub mod completion;
 mod control;
 pub mod editor;
+mod events;
 mod input;
+mod input_data;
 mod providers;
 mod scene_actions;
 pub mod surface;
@@ -39,4 +45,5 @@ pub use snapshot::{
 };
 pub use surface::{Surface as SurfaceInterface, SurfaceClient};
 pub use terminal::TerminalClient;
+pub use window::Split as WindowSplit;
 pub use window::{WindowService as WindowInterface, WindowServiceClient as WindowClient};

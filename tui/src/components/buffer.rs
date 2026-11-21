@@ -56,7 +56,7 @@ mod tests {
             ("revision", vec![], revision_shape()),
             ("open", vec![Shape::Bool], revision_shape()),
         ];
-        let previous = Contract {
+        let mut previous = Contract {
             interface: id("buffer"),
             types: BTreeMap::new(),
             methods: methods
@@ -64,6 +64,18 @@ mod tests {
                 .map(|(name, arguments, output)| (name.into(), Method { arguments, output }))
                 .collect(),
         };
+        use composition_compat::ComponentValue;
+        previous.interface.major = 2;
+        previous.methods.get_mut("keymap").unwrap().arguments =
+            vec![crate::keymap::Config::shape(&mut previous.types)];
+        previous.methods.get_mut("document").unwrap().arguments =
+            vec![revision_shape(), Document::shape(&mut previous.types)];
+        for method in ["surface", "window"] {
+            let Shape::Object(id) = &mut previous.methods.get_mut(method).unwrap().output else {
+                unreachable!()
+            };
+            id.major = 2;
+        }
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -74,7 +86,7 @@ pub struct BufferService {
     binding: BoundBuffer,
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "ui", name = "buffer", version = 1)]
+#[component_interface(namespace = "ui", name = "buffer", version = 2)]
 impl BufferService {
     pub async fn text(&self, caller: GuestContext) -> Result<String> {
         let _lease = self.binding.authority.pin(&caller).await?;
@@ -84,7 +96,7 @@ impl BufferService {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.revision()
     }
-    pub async fn keymap(&self, caller: GuestContext, input: String) -> Result<()> {
+    pub async fn keymap(&self, caller: GuestContext, input: crate::keymap::Config) -> Result<()> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.bind_keymap(input)
     }
@@ -94,11 +106,22 @@ impl BufferService {
     }
     pub async fn update(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
-        self.binding.update(expected, text, false)
+        self.binding.update(expected, parse_text(&text)?)
     }
-    pub async fn document(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
+    pub async fn document(
+        &self,
+        caller: GuestContext,
+        expected: u64,
+        document: Document,
+    ) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
-        self.binding.update(expected, text, true)
+        let document = tokio::task::spawn_blocking(move || document.native())
+            .await
+            .map_err(foreign)?
+            .map_err(foreign)?;
+        // 转换期间允许继续收键；提交前复核原内容所有者和绑定
+        let _commit_lease = self.binding.authority.pin(&caller).await?;
+        self.binding.update(expected, document)
     }
     pub async fn window(
         &self,
@@ -160,9 +183,9 @@ impl BoundBuffer {
             .ok_or_else(|| foreign("Buffer已删除"))?
             .revision)
     }
-    fn bind_keymap(&self, input: String) -> Result<()> {
+    fn bind_keymap(&self, input: crate::keymap::Config) -> Result<()> {
         let mut ui = self.authority.state.borrow_mut();
-        super::keymap::bind_buffer(&mut ui, &self.key, &input, self.authority.owner.identity())
+        super::keymap::bind_buffer(&mut ui, &self.key, input, self.authority.owner.identity())
             .map_err(foreign)?;
         self.authority.touch();
         Ok(())
@@ -184,18 +207,17 @@ impl BoundBuffer {
         self.authority.touch();
         Ok(revision)
     }
-    fn update(&self, expected: u64, text: String, structured: bool) -> Result<u64> {
-        let document = parse_document(&text, structured)?;
+    fn update(&self, expected: u64, document: super::document::NativeDocument) -> Result<u64> {
         let mut ui = self.authority.state.borrow_mut();
         let target = ui
             .desktop
             .buffer_mut(self.id)
             .ok_or_else(|| foreign("Buffer已删除"))?;
         if target.revision != expected {
-            return Err(foreign(format!(
-                "Buffer revision冲突：expected {expected}, actual {}",
-                target.revision
-            )));
+            return Err(Error::RevisionConflict {
+                expected,
+                actual: target.revision,
+            });
         }
         target.content.blocks = document.blocks;
         target.content.scene = None;
@@ -266,17 +288,9 @@ impl BoundBuffer {
         super::desktop_service::temporary_windows(&self.registry, &self.key)
     }
 }
-fn parse_document(text: &str, structured: bool) -> Result<super::document::NativeDocument> {
-    if text.len() > 8_388_608 {
-        return Err(foreign("Buffer内容超过8MiB"));
+fn parse_text(text: &str) -> Result<super::document::NativeDocument> {
+    if text.len() > 2_097_152 || text.lines().take(65_537).count() > 65_536 {
+        return Err(foreign("文本超过2MiB或65536行，请分页"));
     }
-    let document = if structured {
-        serde_json::from_str::<Document>(text).map_err(foreign)?
-    } else {
-        if text.len() > 2_097_152 || text.lines().take(65_537).count() > 65_536 {
-            return Err(foreign("文本超过2MiB或65536行，请分页"));
-        }
-        Document::text(text)
-    };
-    document.native().map_err(foreign)
+    Document::text(text).native().map_err(foreign)
 }

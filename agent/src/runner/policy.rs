@@ -119,7 +119,7 @@ impl Engine {
                 let client = self.client.clone();
                 let (reply, wait) = oneshot::channel();
                 tokio::task::spawn_local(async move {
-                    let result: Result<serde_json::Value> = async {
+                    let result: Result<crate::components::policy::Answer> = async {
                         let compiled = LuaTools::prepare(
                             &client.application(),
                             &definition.name,
@@ -139,14 +139,10 @@ impl Engine {
                             .await
                             .map_err(|_| Error::Interrupted)?;
                         response.await.map_err(|_| Error::Interrupted)??;
-                        Ok(json!({
-                            "registered": true,
-                            "visible_from": "next model request if allowed by role"
-                        }))
+                        Ok(crate::components::policy::Answer::PreparedLua)
                     }
                     .await;
-                    let _ =
-                        reply.send(serde_json::to_string(&result).expect("工具准备结果可序列化"));
+                    let _ = reply.send(result);
                 });
                 return Ok(Authorization::Pending(wait));
             }

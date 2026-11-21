@@ -2,5 +2,5 @@
   "name": "lua-runtime",
   "backend": "native",
   "path": "../../target/debug/libcomposition_language_lua.so",
-  "target": {"kind": "backend", "language": "lua", "version": 1}
+  "target": {"kind": "backend", "language": "lua", "version": 2}
 }

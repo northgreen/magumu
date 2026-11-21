@@ -83,10 +83,10 @@ pub(crate) struct Prepared {
     pub(super) model_name: String,
 }
 pub(crate) enum Authorization {
-    Pending(oneshot::Receiver<String>),
+    Pending(oneshot::Receiver<Result<crate::components::policy::Answer>>),
     Allowed,
-    Wait(oneshot::Receiver<String>),
-    Question(oneshot::Receiver<String>),
+    Wait(oneshot::Receiver<Result<crate::components::policy::Answer>>),
+    Question(oneshot::Receiver<Result<crate::components::policy::Answer>>),
     Special(Value),
 }
 pub(crate) struct Worker {

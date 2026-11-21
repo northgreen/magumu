@@ -47,9 +47,7 @@ pub(super) async fn preflight(
             next_agent::components::adapter::contract(api_type, *version).interface,
         )
         .map_err(bridge)?;
-        let description = factory.describe().await.map_err(bridge)?;
-        let descriptor: next_agent::components::adapter::Descriptor =
-            serde_json::from_str(&description)?;
+        let descriptor = factory.describe().await.map_err(bridge)?;
         descriptor.validate()?;
         for provider in providers.iter().filter(|provider| {
             provider.adapter == *api_type && provider.adapter_version == *version
@@ -61,7 +59,7 @@ pub(super) async fn preflight(
                     model: model.clone(),
                 };
                 let client = factory
-                    .open(serde_json::to_string(&request)?)
+                    .open(request)
                     .await
                     .map_err(|error| {
                         if matches!(error, composition_compat::Error::ContractMismatch(_)) {
@@ -69,7 +67,7 @@ pub(super) async fn preflight(
                         } else {
                             bridge(error)
                         }
-                    })?
+                    })??
                     .object;
                 if client.contract().fingerprint().map_err(bridge)?
                     != next_agent::components::adapter::client_contract()

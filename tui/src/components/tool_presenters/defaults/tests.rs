@@ -90,14 +90,39 @@ fn long_stdout_does_not_hide_stderr_and_compact_marks_folded_sections() {
 #[test]
 fn presenter_request_rejects_unknown_mode_version_and_fields() {
     let source = source("sample");
-    let mut value = serde_json::json!({"version":1,"mode":"compact","content_version":"test-1","execution":source});
-    assert!(Request::parse(&value.to_string()).is_ok());
-    value["mode"] = serde_json::json!("unknown");
-    assert!(Request::parse(&value.to_string()).is_err());
-    value["mode"] = serde_json::json!("detail");
-    value["version"] = serde_json::json!(2);
-    assert!(Request::parse(&value.to_string()).is_err());
-    value["version"] = serde_json::json!(1);
-    value["extra"] = serde_json::json!(true);
-    assert!(Request::parse(&value.to_string()).is_err());
+    use composition_compat::{ComponentValue, Value};
+    let request = Request {
+        version: 2,
+        mode: Mode::Compact,
+        content_version: "test-1".into(),
+        execution: source,
+    };
+    assert!(request.validate().is_ok());
+    let mut value = request.into_value().unwrap();
+    let Value::Record { fields, .. } = &mut value else {
+        panic!("request record")
+    };
+    let valid_mode = fields["mode"].clone();
+    let Value::Variant { case, .. } = fields.get_mut("mode").unwrap() else {
+        panic!("mode variant")
+    };
+    *case = "unknown".into();
+    assert!(Request::from_value(value.clone()).is_err());
+    let Value::Record { fields, .. } = &mut value else {
+        unreachable!()
+    };
+    fields.insert("mode".into(), valid_mode);
+    fields.insert("version".into(), Value::Unsigned(3));
+    assert!(
+        Request::from_value(value.clone())
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+    let Value::Record { fields, .. } = &mut value else {
+        unreachable!()
+    };
+    fields.insert("version".into(), Value::Unsigned(2));
+    fields.insert("extra".into(), Value::Bool(true));
+    assert!(Request::from_value(value).is_err());
 }

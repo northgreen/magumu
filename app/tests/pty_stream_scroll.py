@@ -26,7 +26,7 @@ def main():
     finish = threading.Event()
 
     class Model(BaseHTTPRequestHandler):
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
         def do_POST(self):

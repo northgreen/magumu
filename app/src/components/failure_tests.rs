@@ -34,13 +34,14 @@ async fn failed_reload_restores_previous_service_without_replaying_any_task() {
             let config = serde_json::json!({
                 "name": "model",
                 "backend": "lua",
+                "backend_version": 2,
                 "path": "model.lua",
                 "target": {"kind": "model", "alias": "demo"}
             });
             std::fs::write(&manifest, config.to_string()).unwrap();
             manager.load_file(&manifest).await.unwrap();
             let previous = application
-                .provider("agent.model_64656d6f/v1")
+                .provider("agent.model_64656d6f/v2")
                 .await
                 .unwrap()
                 .unwrap();
@@ -54,7 +55,7 @@ async fn failed_reload_restores_previous_service_without_replaying_any_task() {
 
             // 回滚会重新激活旧工厂：组件身份变化，但必须仍能调用原实现
             let restored = application
-                .provider("agent.model_64656d6f/v1")
+                .provider("agent.model_64656d6f/v2")
                 .await
                 .unwrap()
                 .unwrap();
@@ -76,7 +77,17 @@ async fn failed_reload_restores_previous_service_without_replaying_any_task() {
             ));
 
             assert!(client.snapshot().await.unwrap().runs.is_empty());
-            assert!(manager.list().await.unwrap().contains("model"));
+            let inventory = manager.list().await.unwrap();
+            let module = inventory
+                .modules
+                .iter()
+                .find(|module| module.name == "model")
+                .unwrap();
+            assert_eq!(module.id, format!("{:?}", restored.fiber));
+            assert_eq!(module.epoch, Some(restored.epoch));
+            assert_eq!(module.state, inventory::ModuleState::Active);
+            assert_eq!(module.interface, "agent.model_64656d6f/v2");
+            assert_eq!(module.native_instances, 0);
             application.shutdown().await.unwrap();
             assert_eq!(application.executor().live_endpoints(), 0);
         })
@@ -94,12 +105,13 @@ async fn missing_grant_and_unknown_contract_failure_do_not_destroy_other_modules
             // 未声明requires，脚本不能借加载器的权限读取协调器
             std::fs::write(
                 &source,
-                "return function(ctx) ctx:require('agent.coordinator/v1') end",
+                "return function(ctx) ctx:require('agent.coordinator/v2') end",
             )
             .unwrap();
             let manifest = serde_json::json!({
                 "name": "blocked",
                 "backend": "lua",
+                "backend_version": 2,
                 "path": "private.lua",
                 "target": {"kind": "service", "interface": "test.blocked/v1"}
             });
@@ -109,13 +121,19 @@ async fn missing_grant_and_unknown_contract_failure_do_not_destroy_other_modules
             // 拒绝候选不能破坏已有服务，也不能留下成功注册或新任务
             assert!(
                 application
-                    .provider("agent.coordinator/v1")
+                    .provider("agent.coordinator/v2")
                     .await
                     .unwrap()
                     .is_some()
             );
             assert!(client.snapshot().await.unwrap().runs.is_empty());
-            assert!(!manager.list().await.unwrap().contains("blocked"));
+            let inventory = manager.list().await.unwrap();
+            assert!(
+                !inventory
+                    .modules
+                    .iter()
+                    .any(|module| module.name == "blocked")
+            );
 
             application.shutdown().await.unwrap();
             assert_eq!(application.executor().live_endpoints(), 0);

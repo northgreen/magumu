@@ -19,22 +19,17 @@ struct ContentSource {
     token: CancellationToken,
     revision: u64,
 }
-#[component_interface(namespace = "ui", name = "content_source", version = 1)]
+#[component_interface(namespace = "ui", name = "content_source", version = 2)]
 impl ContentSource {
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         self.token.cancelled().await;
         Ok(())
     }
-    pub fn read(&self, input: String) -> composition_compat::Result<String> {
+    pub fn read(&self, query: Read) -> composition_compat::Result<Result<ReadReply>> {
         if self.token.is_cancelled() || *self.changes.borrow() != self.revision {
             return Err(foreign("内容快照已过期"));
         }
-        let query = serde_json::from_str(&input).map_err(foreign)?;
-        let output = serde_json::to_string(&read(&self.state.borrow(), query)).map_err(foreign)?;
-        if output.len() > 8_388_608 {
-            return Err(foreign("读取结果超过8MiB，请分页"));
-        }
-        Ok(output)
+        Ok(read(&self.state.borrow(), query))
     }
 }
 struct ContentProvider {
@@ -42,14 +37,13 @@ struct ContentProvider {
     kind: BufferKind,
     identity: composition_core::BindingId,
 }
-#[component_interface(namespace = "ui", name = "content_template", version = 1)]
+#[component_interface(namespace = "ui", name = "content_template", version = 2)]
 impl ContentProvider {
     pub async fn project(
         &self,
-        input: String,
+        request: ContentRequest,
         source: ObjectRef<ContentSource>,
-    ) -> composition_compat::Result<String> {
-        let request: ContentRequest = serde_json::from_str(&input).map_err(foreign)?;
+    ) -> composition_compat::Result<Option<Document>> {
         let (projection, slot) = {
             let state = self.state.borrow();
             let buffer = state
@@ -75,21 +69,20 @@ impl ContentProvider {
             .map_err(foreign)?
             .map_err(foreign)?;
             *slot.borrow_mut() = Some(document);
-            return Ok(String::new());
+            return Ok(None);
         }
         let output = tokio::task::spawn_blocking(move || {
-            serde_json::to_string(&Document::capture(projection))
+            let document = Document::capture(projection);
+            document.check_payload()?;
+            Ok::<_, Error>(document)
         })
         .await
         .map_err(foreign)?
         .map_err(foreign)?;
-        if output.len() > 8_388_608 {
-            return Err(foreign("内容投影超过8MiB，请分页读取"));
-        }
-        Ok(output)
+        Ok(Some(output))
     }
 }
-// 同进程内置提供者仍经core调用，只将拥有型结果放入一次性请求槽；插件继续使用严格JSON
+// 同进程内置提供者仍经core调用，以一次性请求槽交付；插件直接返回严格Document DTO
 struct NativeDelivery {
     state: Rc<RefCell<Ui>>,
     id: u64,
@@ -135,7 +128,7 @@ mod contract_tests {
             name: "content_source".into(),
             major: 1,
         };
-        let source = Contract {
+        let mut source = Contract {
             interface: source_id.clone(),
             types: BTreeMap::new(),
             methods: BTreeMap::from([
@@ -155,6 +148,11 @@ mod contract_tests {
                 ),
             ]),
         };
+        use composition_compat::ComponentValue;
+        source.interface.major = 2;
+        source.methods.get_mut("read").unwrap().arguments = vec![Read::shape(&mut source.types)];
+        source.methods.get_mut("read").unwrap().output =
+            Result::<ReadReply>::shape(&mut source.types);
         assert_eq!(
             ContentSource::contract().fingerprint().unwrap(),
             source.fingerprint().unwrap()
@@ -163,7 +161,7 @@ mod contract_tests {
             (BufferKind::Conversation, "content_conversation"),
             (BufferKind::Palette, "content_palette"),
         ] {
-            let previous = Contract {
+            let mut previous = Contract {
                 interface: InterfaceId {
                     namespace: "ui".into(),
                     name: name.into(),
@@ -178,6 +176,13 @@ mod contract_tests {
                     },
                 )]),
             };
+            previous.interface.major = 2;
+            previous.methods.get_mut("project").unwrap().arguments = vec![
+                ContentRequest::shape(&mut previous.types),
+                Shape::Object(source.interface.clone()),
+            ];
+            previous.methods.get_mut("project").unwrap().output =
+                Option::<Document>::shape(&mut previous.types);
             assert_eq!(
                 contract(kind).fingerprint().unwrap(),
                 previous.fingerprint().unwrap()
@@ -186,7 +191,7 @@ mod contract_tests {
     }
 }
 pub fn interface(kind: BufferKind) -> String {
-    format!("ui.content_{}/v1", format!("{kind:?}").to_ascii_lowercase())
+    format!("ui.content_{}/v2", format!("{kind:?}").to_ascii_lowercase())
 }
 pub fn buffer_key(kind: BufferKind, agent: Option<next_agent::Id>) -> String {
     format!(
@@ -199,7 +204,7 @@ fn id(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "ui".into(),
         name: name.into(),
-        major: 1,
+        major: 2,
     }
 }
 pub fn contract(kind: BufferKind) -> Contract {
@@ -210,25 +215,45 @@ pub fn contract(kind: BufferKind) -> Contract {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.content.request", version = 2)]
 pub struct ContentRequest {
     pub buffer: u64,
     pub agent: Option<next_agent::Id>,
     pub revision: u64,
-    pub kind: String,
+    pub kind: BufferKind,
     pub query: String,
+    pub tool_reference: Option<super::document::ToolRef>,
 }
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, composition_compat::ComponentValue)]
+#[component_value(name = "ui.content.read", version = 2)]
 #[serde(default, deny_unknown_fields)]
-struct Read {
-    section: String,
-    id: Option<next_agent::Id>,
-    offset: usize,
-    limit: usize,
+pub struct Read {
+    pub section: Section,
+    pub id: Option<next_agent::Id>,
+    pub offset: usize,
+    pub limit: usize,
+}
+#[derive(Clone, Copy, serde::Deserialize, composition_compat::ComponentValue)]
+#[component_value(name = "ui.content.section", version = 2)]
+pub enum Section {
+    Agents,
+    Tasks,
+    Inbox,
+    Messages,
+    Run,
+}
+pub enum ReadReply {
+    Agents(Vec<next_agent::Agent>),
+    Tasks(Vec<next_agent::Task>),
+    Inbox(Vec<next_agent::Interaction>),
+    Messages(Vec<next_agent::Message>),
+    Run(next_agent::Run),
 }
 impl Default for Read {
     fn default() -> Self {
         Self {
-            section: "agents".into(),
+            section: Section::Agents,
             id: None,
             offset: 0,
             limit: 20,
@@ -363,50 +388,46 @@ async fn declare_content_groups(
             purpose: format!("内置内容语义：{name}"),
         })
         .collect::<Vec<_>>();
-    let input = serde_json::to_string(&declarations).map_err(foreign)?;
-    directory.declare(input).await?;
+    directory.declare(declarations).await?;
     Ok(())
 }
-fn read(state: &Ui, request: Read) -> Result<serde_json::Value> {
+fn read(state: &Ui, request: Read) -> Result<ReadReply> {
     if request.limit == 0 || request.limit > 100 {
         return Err(Error::InvalidArguments("内容读取limit必须为1..100".into()));
     }
-    let page = |values: Vec<serde_json::Value>| {
-        serde_json::Value::Array(
-            values
-                .into_iter()
-                .skip(request.offset)
-                .take(request.limit)
-                .collect(),
-        )
-    };
-    match request.section.as_str() {
-        "agents" => Ok(page(
+    match request.section {
+        Section::Agents => Ok(ReadReply::Agents(
             state
                 .snapshot
                 .agents
                 .values()
-                .map(serde_json::to_value)
-                .collect::<std::result::Result<Vec<_>, _>>()?,
+                .skip(request.offset)
+                .take(request.limit)
+                .cloned()
+                .collect(),
         )),
-        "tasks" => Ok(page(
+        Section::Tasks => Ok(ReadReply::Tasks(
             state
                 .snapshot
                 .tasks
                 .values()
-                .map(serde_json::to_value)
-                .collect::<std::result::Result<Vec<_>, _>>()?,
+                .skip(request.offset)
+                .take(request.limit)
+                .cloned()
+                .collect(),
         )),
-        "inbox" => Ok(page(
+        Section::Inbox => Ok(ReadReply::Inbox(
             state
                 .snapshot
                 .interactions
                 .values()
                 .filter(|interaction| !interaction.expired && interaction.answer.is_none())
-                .map(serde_json::to_value)
-                .collect::<std::result::Result<Vec<_>, _>>()?,
+                .skip(request.offset)
+                .take(request.limit)
+                .cloned()
+                .collect(),
         )),
-        "messages" => {
+        Section::Messages => {
             let agent = request
                 .id
                 .or_else(|| state.agent().map(|agent| agent.id))
@@ -417,17 +438,17 @@ fn read(state: &Ui, request: Read) -> Result<serde_json::Value> {
                 .get(&agent)
                 .ok_or_else(|| Error::Unknown("agent".into()))?;
             let session = &state.snapshot.sessions[&agent.session];
-            Ok(serde_json::Value::Array(
+            Ok(ReadReply::Messages(
                 session
                     .messages
                     .iter()
                     .skip(request.offset)
                     .take(request.limit)
-                    .map(serde_json::to_value)
-                    .collect::<std::result::Result<_, _>>()?,
+                    .cloned()
+                    .collect(),
             ))
         }
-        "run" => {
+        Section::Run => {
             let run = state
                 .snapshot
                 .runs
@@ -437,9 +458,8 @@ fn read(state: &Ui, request: Read) -> Result<serde_json::Value> {
                         .ok_or_else(|| Error::InvalidArguments("run需要id".into()))?,
                 )
                 .ok_or_else(|| Error::Unknown("run".into()))?;
-            Ok(serde_json::to_value(run)?)
+            Ok(ReadReply::Run(run.clone()))
         }
-        _ => Err(Error::InvalidArguments("未知内容读取section".into())),
     }
 }
 pub(super) async fn prepare(
@@ -545,8 +565,13 @@ pub(super) async fn prepare(
             buffer: buffer.0,
             agent,
             revision,
-            kind: format!("{kind:?}"),
+            kind,
             query,
+            tool_reference: state
+                .borrow()
+                .desktop
+                .buffer(buffer)
+                .and_then(|buffer| buffer.content.tool_reference.clone()),
         };
         let result = tokio::time::timeout(
             Duration::from_millis(250),
@@ -662,21 +687,17 @@ async fn project(
         let client =
             ContentProviderClient::new_at(object, scope.context(), expected).map_err(bridge)?;
         let output = client
-            .project(
-                serde_json::to_string(&request)?,
-                ObjectRef::new(source).map_err(bridge)?,
-            )
+            .project(request, ObjectRef::new(source).map_err(bridge)?)
             .await
             .map_err(bridge)?;
-        if output.len() > 8_388_608 {
-            return Err(Error::InvalidOutput("内容投影超过8MiB".into()));
-        }
         let local = slot.borrow_mut().take();
         drop(delivery);
         let document = if let Some(document) = local {
             document
         } else {
-            serde_json::from_str::<Document>(&output)?.native()?
+            output
+                .ok_or_else(|| Error::InvalidOutput("外部内容提供者没有返回Document".into()))?
+                .native()?
         };
         Ok((document, owner))
     }

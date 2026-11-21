@@ -7,7 +7,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     str::FromStr,
 };
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.highlight.declaration", version = 2)]
 #[serde(deny_unknown_fields)]
 pub struct Declaration {
     pub name: String,
@@ -24,7 +27,10 @@ impl Declaration {
         Ok(())
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.theme.effect", version = 2)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
     Bold,
@@ -46,7 +52,10 @@ impl Effect {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.theme.assignment", version = 2)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Assignment {
     Link {
@@ -63,7 +72,10 @@ pub enum Assignment {
         remove: Vec<Effect>,
     },
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.theme.definition", version = 2)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
     #[serde(default)]
@@ -96,6 +108,35 @@ impl ResolvedTheme {
     }
 }
 impl Theme {
+    /// 原始字符串预算与编译后的颜色数据分开，类型化调用仍保留载荷限制
+    pub(crate) fn payload_size(&self) -> usize {
+        let palette = self
+            .palette
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>();
+        palette
+            + self
+                .groups
+                .iter()
+                .map(|(key, assignment)| {
+                    key.len()
+                        + match assignment {
+                            Assignment::Link { group } => group.len(),
+                            Assignment::Style {
+                                foreground,
+                                background,
+                                add,
+                                remove,
+                            } => {
+                                foreground.as_ref().map_or(0, String::len)
+                                    + background.as_ref().map_or(0, String::len)
+                                    + (add.len() + remove.len()) * 8
+                            }
+                        }
+                })
+                .sum::<usize>()
+    }
     /// 先解析所有颜色和链接，任何错误都不能替换现有主题
     pub fn compile(&self, revision: u64) -> Result<ResolvedTheme> {
         if self.palette.len() > 256 || self.groups.len() > 4096 {

@@ -8,4 +8,4 @@
 
 Buffer共享定义，Window保存每个Buffer视图的活动模式；切焦点、模态、目录换代时重校验前缀与Hydra。每键只查本地快照；不得为匹配或普通文本编辑新增目录RPC、Scope或完整Editor序列化
 
-用户指南见tui/KEYMAP.md；纯匹配测试keymap.rs，实际组件测试component_keymap.rs/action_lifecycle.rs，PTY见app/tests/pty_keymap.py。默认保留Alt+↑↓切agent，Ctrl+p/n为编辑历史；旧ui.editor/v1只在边界适配规范语义事件
+用户指南见tui/KEYMAP.md；纯匹配测试keymap.rs，实际组件测试component_keymap.rs/action_lifecycle.rs，PTY见app/tests/pty_keymap.py。默认保留Alt+↑↓切agent，Ctrl+p/n为编辑历史；ui.editor/v2只在外部策略边界传规范语义事件。Config/Mode/Hydra/Binding等直接映射稳定名义协议，wire.rs处理受限动态args，sizing.rs直接计数保留外部配置预算；用户文件仍为version1 JSON

@@ -1,12 +1,32 @@
 use super::WindowId;
 use ratatui::layout::Rect;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.window.axis", version = 2)]
 pub enum Axis {
     Horizontal,
     Vertical,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.window.split_size", version = 2)]
 pub enum SplitSize {
     Percent(u16),
     First(u16),

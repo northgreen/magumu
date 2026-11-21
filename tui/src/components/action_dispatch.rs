@@ -6,9 +6,52 @@ use super::{
     control::{execute_text, reply},
     desktop::InputReply,
 };
-use composition_compat::GuestContext;
+use composition_compat::{ComponentValue, GuestContext};
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
+mod file_completion;
+
+/// 排队时固定身份，不能在await后重新从当前焦点推导原目标。
+/// handler身份补足owner身份：同一提供者也可能撤销后重新注册同名动作。
+struct DispatchTarget {
+    window: Option<crate::framework::WindowId>,
+    buffer: Option<crate::framework::BufferId>,
+    action_owner: Option<composition_core::BindingId>,
+    handler: Option<u64>,
+    command_generation: Option<u64>,
+}
+impl DispatchTarget {
+    fn capture(ui: &crate::Ui, action: &str) -> Self {
+        let window = ui.desktop.focused();
+        let entries = ui.action_directory.entries.borrow();
+        let entry = entries.get(super::action_registry::reference(action).0);
+        Self {
+            window,
+            buffer: window.and_then(|id| ui.desktop.window(id).map(|view| view.buffer)),
+            action_owner: entry.map(|entry| entry.owner.identity()),
+            handler: entry.map(|entry| entry.handler.identity()),
+            command_generation: command_generation(ui, action),
+        }
+    }
+
+    fn valid(&self, ui: &crate::Ui, action: &str) -> bool {
+        let current = Self::capture(ui, action);
+        current.window == self.window
+            && current.buffer == self.buffer
+            && current.action_owner == self.action_owner
+            && current.handler == self.handler
+            && current.command_generation == self.command_generation
+    }
+}
+
+fn command_generation(ui: &crate::Ui, action: &str) -> Option<u64> {
+    let name = action.strip_prefix("command:")?;
+    ui.commands
+        .iter()
+        .find(|spec| spec.name == name)
+        .map(|spec| spec.generation)
+}
+
 pub(super) fn schedule(
     app: &Application,
     root: &GuestContext,
@@ -46,34 +89,22 @@ fn enqueue(
     args: serde_json::Value,
     target: Option<super::scene_actions::Target>,
 ) -> Result<InputReply> {
-    let directory = state.borrow().action_directory.clone();
-    let expected_command = action.strip_prefix("command:").and_then(|name| {
-        state
-            .borrow()
-            .commands
-            .iter()
-            .find(|spec| spec.name == name)
-            .map(|spec| spec.generation)
-    });
-    let input_generation = state.borrow().input_state.generation();
-    let expected = directory
-        .entries
-        .borrow()
-        .get(super::action_registry::reference(&action).0)
-        .map(|entry| entry.owner.identity());
-    let window = state.borrow().desktop.focused();
-    let buffer = window.and_then(|id| {
-        state
-            .borrow()
-            .desktop
-            .window(id)
-            .map(|window| window.buffer)
-    });
+    // 捕获只发生一次；UI借用在建立后台任务之前结束。
+    let (directory, expected, input_generation) = {
+        let ui = state.borrow();
+        (
+            ui.action_directory.clone(),
+            DispatchTarget::capture(&ui, &action),
+            ui.input_state.generation(),
+        )
+    };
+    let window = expected.window;
     let key = format!("{action}:{window:?}");
     let operation_key = format!(
         "{}:{window:?}",
         super::action_registry::reference(&action).0
     );
+    // queued管理等待任务，busy由实际core回调管理；取消等待不能清掉busy。
     if directory.busy.borrow().contains(&operation_key) {
         return Err(Error::InvalidTransition("动作仍在收尾".into()));
     }
@@ -84,64 +115,108 @@ fn enqueue(
         entries: directory.queued.clone(),
         key: key.clone(),
     };
-    let (app, root, state, changes) = (app.clone(), root.clone(), state.clone(), changes.clone());
     state.borrow_mut().message = format!("动作运行中：{action}");
     let reply = reply(&state.borrow(), None);
+    let pending = QueuedAction {
+        action,
+        args,
+        target,
+        expected,
+        input_generation,
+        queued,
+    };
     directory
         .tasks
         .borrow_mut()
         .retain(|_, task| !task.is_finished());
     directory.tasks.borrow_mut().insert(
         key,
-        tokio::task::spawn_local(async move {
-            let _queued = queued;
-            let valid = {
-                let ui = state.borrow();
-                let command = action.strip_prefix("command:").and_then(|name| {
-                    ui.commands
-                        .iter()
-                        .find(|spec| spec.name == name)
-                        .map(|spec| spec.generation)
-                });
-                target.as_ref().is_none_or(|target| target.valid(&ui))
-                    && command == expected_command
-                    && ui
-                        .action_directory
-                        .entries
-                        .borrow()
-                        .get(super::action_registry::reference(&action).0)
-                        .map(|entry| entry.owner.identity())
-                        == expected
-                    && ui.desktop.focused() == window
-                    && window.and_then(|id| ui.desktop.window(id).map(|window| window.buffer))
-                        == buffer
-            };
-            let result = if valid {
-                invoke_with_target(&app, &root, &state, &action, args, target).await
-            } else {
-                Err(Error::InvalidTransition("动作目标已改变，未执行".into()))
-            };
-            if let Ok(response) = &result
-                && (response.command.is_some() || response.quitting)
-            {
-                let mut ui = state.borrow_mut();
-                if ui.pending_actions.len() < 64 {
-                    ui.pending_actions.push_back(response.clone());
-                } else {
-                    ui.message = "待提交动作已达64项，结果未提交".into();
-                }
-            }
-            if let Err(error) = result {
-                let mut ui = state.borrow_mut();
-                if ui.input_state.generation() == input_generation {
-                    ui.input_state.cancel();
-                }
-                ui.message = error.to_string();
-            }
-            super::desktop::touch(&changes);
-        }),
+        tokio::task::spawn_local(pending.run(
+            app.clone(),
+            root.clone(),
+            state.clone(),
+            changes.clone(),
+        )),
     );
     Ok(reply)
+}
+
+/// 等待任务持有queued租约，真正进入core后的busy租约由注册处理器持有。
+struct QueuedAction {
+    action: String,
+    args: serde_json::Value,
+    target: Option<super::scene_actions::Target>,
+    expected: DispatchTarget,
+    input_generation: u64,
+    queued: Busy,
+}
+impl QueuedAction {
+    async fn run(
+        self,
+        app: Application,
+        root: GuestContext,
+        state: Rc<RefCell<crate::Ui>>,
+        changes: tokio::sync::watch::Sender<u64>,
+    ) {
+        let Self {
+            action,
+            args,
+            target,
+            expected,
+            input_generation,
+            queued,
+        } = self;
+        let _queued = queued;
+        let valid = {
+            let ui = state.borrow();
+            target.as_ref().is_none_or(|target| target.valid(&ui)) && expected.valid(&ui, &action)
+        };
+        let result = if valid {
+            invoke_with_target(&app, &root, &state, &action, args, target).await
+        } else {
+            Err(Error::InvalidTransition("动作目标已改变，未执行".into()))
+        };
+        let result = result.and_then(|response| {
+            validate_queued_reply(&state.borrow(), &action, &expected, response)
+        });
+        commit_result(&mut state.borrow_mut(), result, input_generation);
+        super::desktop::touch(&changes);
+    }
+}
+
+fn validate_queued_reply(
+    ui: &crate::Ui,
+    action: &str,
+    expected: &DispatchTarget,
+    response: InputReply,
+) -> Result<InputReply> {
+    // 本地窗口命令可主动切焦点；有业务结果时仍须在入队前复核。
+    if (response.command.is_some() || response.quitting) && !expected.valid(ui, action) {
+        return Err(Error::InvalidTransition(
+            "动作目标已改变，结果未提交".into(),
+        ));
+    }
+    Ok(response)
+}
+
+fn commit_result(ui: &mut crate::Ui, result: Result<InputReply>, input_generation: u64) {
+    match result {
+        Ok(response) if response.command.is_some() || response.quitting => {
+            if ui.pending_actions.len() < 64 {
+                ui.pending_actions.push_back(response);
+            } else {
+                ui.message = "待提交动作已达64项，结果未提交".into();
+            }
+        }
+        Ok(_) => {}
+        Err(error) => {
+            // 旧动作失败只结束自己的输入会话，不关闭后来进入的新Hydra。
+            if ui.input_state.generation() == input_generation {
+                ui.input_state.cancel();
+            }
+            ui.message = error.to_string();
+        }
+    }
 }
 pub(super) async fn invoke(
     app: &Application,
@@ -189,91 +264,144 @@ async fn invoke_with_target(
         .get(action)
         .cloned();
     if let Some(entry) = entry {
-        {
-            let ui = state.borrow();
-            let focused = ui
-                .desktop
-                .focused()
-                .and_then(|id| ui.desktop.window(id))
-                .and_then(|window| ui.desktop.buffer(window.buffer));
-            if ui.desktop.modal().is_some()
-                && focused
-                    .is_none_or(|buffer| buffer.content.provider != Some(entry.owner.identity()))
-            {
-                return Err(Error::InvalidTransition("模态范围不允许此扩展动作".into()));
-            }
-        }
-        if entry.descriptor.version != version {
-            return Err(Error::InvalidTransition("Action公开版本不匹配".into()));
-        }
-        let descriptor = entry.descriptor.argument_contract();
-        descriptor
-            .check_arguments(
-                "args",
-                &[composition_compat::json_decode(&args.to_string())
-                    .map_err(|error| Error::InvalidArguments(error.to_string()))?],
-            )
-            .map_err(|error| Error::InvalidArguments(error.to_string()))?;
-        let request = {
-            let state = state.borrow();
-            let window = state.desktop.focused();
-            super::action_registry::Invocation {
-                node: target.as_ref().map(|target| target.event.clone()),
-                action: action.into(),
-                version: entry.descriptor.version,
-                arguments: args,
-                window: window.map(|id| id.0),
-                buffer: window
-                    .and_then(|id| state.desktop.window(id))
-                    .map(|window| window.buffer.0),
-                agent: state.agent().map(|agent| agent.id),
-            }
-        };
-        let _pin = entry
-            .owner
-            .pin_live()
-            .await
-            .map_err(|error| Error::Protocol(error.to_string()))?;
-        let input = serde_json::to_string(&request)?;
-        let scope = app
-            .scope_in(root, "ui.action.request", vec![])
-            .await
-            .map_err(|error| Error::Protocol(error.to_string()))?;
-        let valid = {
-            let ui = state.borrow();
-            target.as_ref().is_none_or(|target| target.valid(&ui))
-                && ui.desktop.focused().map(|id| id.0) == request.window
-                && ui
-                    .desktop
-                    .focused()
-                    .and_then(|id| ui.desktop.window(id))
-                    .map(|window| window.buffer.0)
-                    == request.buffer
-        };
-        if !valid {
-            scope
-                .close()
-                .await
-                .map_err(|error| Error::Protocol(error.to_string()))?;
-            return Err(Error::InvalidTransition("动作目标在执行前已改变".into()));
-        }
-        let result = async {
-            let handler = super::action_registry::RegisteredActionClient::new(
-                entry.handler,
-                scope.context(),
-            )?;
-            handler.invoke(input).await
-        }
-        .await;
-        let cleanup = scope.close().await;
-        let message = result.map_err(|error| Error::Protocol(error.to_string()))?;
-        cleanup.map_err(|error| Error::Protocol(error.to_string()))?;
-        if message.len() > 16_384 {
-            return Err(Error::InvalidOutput("动作提示超过16KiB".into()));
-        }
-        state.borrow_mut().message = message;
-        return Ok(reply(&state.borrow(), None));
+        return invoke_registered(app, root, state, (action, version), args, target, entry).await;
     }
+    invoke_builtin(app, root, state, action, version, args).await
+}
+
+async fn invoke_registered(
+    app: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<crate::Ui>>,
+    reference: (&str, u32),
+    args: serde_json::Value,
+    target: Option<super::scene_actions::Target>,
+    entry: super::action_registry::Entry,
+) -> Result<InputReply> {
+    let (action, version) = reference;
+    let (expected, request) = prepare_registered(
+        &state.borrow(),
+        action,
+        version,
+        args,
+        target.as_ref(),
+        &entry,
+    )?;
+    let _pin = entry
+        .owner
+        .pin_live()
+        .await
+        .map_err(|error| Error::Protocol(error.to_string()))?;
+    let scope = app
+        .scope_in(root, "ui.action.request", vec![])
+        .await
+        .map_err(|error| Error::Protocol(error.to_string()))?;
+    // pin_live和建Scope均可能让出调度权，真正调用前复核节点与注册身份。
+    let valid = {
+        let ui = state.borrow();
+        target.as_ref().is_none_or(|target| target.valid(&ui)) && expected.valid(&ui, action)
+    };
+    if !valid {
+        scope
+            .close()
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        return Err(Error::InvalidTransition("动作目标在执行前已改变".into()));
+    }
+    let result = async {
+        let handler =
+            super::action_registry::RegisteredActionClient::new(entry.handler, scope.context())?;
+        handler.invoke(request).await
+    }
+    .await;
+    // 无论处理器成功或失败都先清理Scope，不因?跳过回收。
+    let cleanup = scope.close().await;
+    let message = result.map_err(|error| Error::Protocol(error.to_string()))?;
+    cleanup.map_err(|error| Error::Protocol(error.to_string()))?;
+    let mut ui = state.borrow_mut();
+    validate_action_output(&ui, action, &expected, &message)?;
+    ui.message = message;
+    Ok(reply(&ui, None))
+}
+
+fn prepare_registered(
+    ui: &crate::Ui,
+    action: &str,
+    version: u32,
+    args: serde_json::Value,
+    target: Option<&super::scene_actions::Target>,
+    entry: &super::action_registry::Entry,
+) -> Result<(DispatchTarget, super::action_registry::Invocation)> {
+    // 前置权限与参数检查不await，错误参数不能进入外部处理器。
+    {
+        let focused = ui
+            .desktop
+            .focused()
+            .and_then(|id| ui.desktop.window(id))
+            .and_then(|window| ui.desktop.buffer(window.buffer));
+        if ui.desktop.modal().is_some()
+            && focused.is_none_or(|buffer| buffer.content.provider != Some(entry.owner.identity()))
+        {
+            return Err(Error::InvalidTransition("模态范围不允许此扩展动作".into()));
+        }
+    }
+    if entry.descriptor.version != version {
+        return Err(Error::InvalidTransition("Action公开版本不匹配".into()));
+    }
+    let descriptor = entry.descriptor.argument_contract();
+    descriptor
+        .check_arguments(
+            "args",
+            &[super::data_tree::DataTree(args.clone())
+                .into_value()
+                .map_err(|error| Error::InvalidArguments(error.to_string()))?],
+        )
+        .map_err(|error| Error::InvalidArguments(error.to_string()))?;
+    let expected = DispatchTarget::capture(ui, action);
+    let request = {
+        let window = ui.desktop.focused();
+        super::action_registry::Invocation {
+            node: target.as_ref().map(|target| target.event.clone()),
+            action: action.into(),
+            version: entry.descriptor.version,
+            arguments: args,
+            window: window.map(|id| id.0),
+            buffer: window
+                .and_then(|id| ui.desktop.window(id))
+                .map(|window| window.buffer.0),
+            agent: ui.agent().map(|agent| agent.id),
+        }
+    };
+    Ok((expected, request))
+}
+
+fn validate_action_output(
+    ui: &crate::Ui,
+    action: &str,
+    expected: &DispatchTarget,
+    message: &str,
+) -> Result<()> {
+    if message.len() > 16_384 {
+        return Err(Error::InvalidOutput("动作提示超过16KiB".into()));
+    }
+    // 处理器可合法更新自己的场景，因此节点revision只在执行前校验。
+    // 返回提示仍绑定原Window/Buffer及handler；不能覆盖切焦点后的提示。
+    if !expected.valid(ui, action) {
+        return Err(Error::InvalidTransition(
+            "动作目标已改变，结果未提交".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn invoke_builtin(
+    app: &Application,
+    root: &GuestContext,
+    state: &Rc<RefCell<crate::Ui>>,
+    action: &str,
+    version: u32,
+    args: serde_json::Value,
+) -> Result<InputReply> {
     if version != 1 {
         return Err(Error::InvalidTransition("内置Action仅支持版本1".into()));
     }
@@ -282,7 +410,7 @@ async fn invoke_with_target(
         Ok(crate::actions::Outcome::Done(command)) => Ok(reply(&state.borrow(), command)),
         Ok(crate::actions::Outcome::Submit(text)) => execute_text(app, root, state, text).await,
         Ok(crate::actions::Outcome::Complete) => {
-            complete(app, root, state).await?;
+            file_completion::complete(app, root, state).await?;
             Ok(reply(&state.borrow(), None))
         }
         Err(error) => {
@@ -299,64 +427,4 @@ impl Drop for Busy {
     fn drop(&mut self) {
         self.entries.borrow_mut().remove(&self.key);
     }
-}
-async fn complete(
-    app: &Application,
-    root: &GuestContext,
-    state: &Rc<RefCell<crate::Ui>>,
-) -> Result<()> {
-    let plan = {
-        let mut state = state.borrow_mut();
-        let text = state.pane().editor.text.clone();
-        let Some(prefix) = text
-            .split_whitespace()
-            .last()
-            .and_then(|word| word.strip_prefix('@'))
-        else {
-            return Ok(());
-        };
-        let Some(agent) = state.agent() else {
-            return Ok(());
-        };
-        (
-            text.clone(),
-            prefix.to_owned(),
-            agent.workspace.to_string_lossy().into_owned(),
-            state.desktop.focused(),
-        )
-    };
-    let scope = app
-        .scope_in(
-            root,
-            "ui.file_completion",
-            vec![next_agent::components::workspace::INTERFACE.into()],
-        )
-        .await
-        .map_err(|error| Error::Protocol(error.to_string()))?;
-    let result = async {
-        let workspace = scope
-            .require(next_agent::components::workspace::INTERFACE)
-            .await?;
-        let client = next_agent::components::workspace::WorkspaceServiceClient::new(
-            workspace,
-            scope.context(),
-        )?;
-        client.complete(plan.2.clone(), plan.1.clone()).await
-    }
-    .await;
-    let cleanup = scope.close().await;
-    let output = result.map_err(|error| Error::Protocol(error.to_string()))?;
-    cleanup.map_err(|error| Error::Protocol(error.to_string()))?;
-    if let Some(value) = serde_json::from_str::<Result<Option<String>>>(&output)?? {
-        let mut state = state.borrow_mut();
-        if state.desktop.focused() != plan.3 || state.pane().editor.text != plan.0 {
-            return Err(Error::InvalidTransition("补全目标已改变".into()));
-        }
-        let before = state.edit_before();
-        let cut = plan.0.len() - plan.1.len();
-        state.pane().editor.text = format!("{}{}", &plan.0[..cut], value);
-        state.pane().editor.cursor = state.pane().editor.text.len();
-        state.edit_after(before);
-    }
-    Ok(())
 }

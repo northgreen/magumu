@@ -15,6 +15,7 @@ import tempfile
 import termios
 import threading
 import time
+from typing import Any
 import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,7 +49,7 @@ TABLE_END
 class Model(BaseHTTPRequestHandler):
     requests = []
 
-    def log_message(self, *_):
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
     def do_POST(self):
@@ -92,7 +93,7 @@ class Model(BaseHTTPRequestHandler):
                         "function": {"name": name, "arguments": json.dumps(args)},
                     }
                 )
-            events = [
+            events: list[dict[str, Any]] = [
                 {
                     "choices": [
                         {"delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}
@@ -302,7 +303,12 @@ def main():
             assert snapshot()["tools"][0]["tool_generation"]==1,"example binds the original built-in generation"
             runtime=root/"lua-runtime.json"
             suffix=".dylib" if os.uname().sysname=="Darwin" else ".so"
-            runtime.write_text(json.dumps({"name":"lua-runtime","backend":"native","path":str(ROOT/"target/debug"/("libcomposition_language_lua"+suffix)),"target":{"kind":"backend","language":"lua"}}))
+            runtime.write_text(json.dumps({
+                "name": "lua-runtime",
+                "backend": "native",
+                "path": str(ROOT/"target/debug"/("libcomposition_language_lua"+suffix)),
+                "target": {"kind": "backend", "language": "lua", "version": 2},
+            }))
             send("/component-load "+str(runtime)+"\r")
             until(lambda:"组件 lua-runtime 已加载" in visible(),"load Lua runtime")
             send("/component-load "+str(ROOT/"app/components/tool-presenter.json")+"\r")

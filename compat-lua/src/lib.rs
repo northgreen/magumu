@@ -4,7 +4,8 @@ mod object;
 pub mod portable;
 mod value;
 use composition_compat::{
-    Backend, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor, Result, Value,
+    Backend, ComponentValue, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor,
+    Result, Value,
 };
 use mlua::{Function, Lua, UserData, UserDataMethods};
 use std::rc::Rc;
@@ -50,103 +51,119 @@ fn load(
         let source = source.clone();
         let name = name.clone();
         let executor = executor_clone.clone();
-        Box::pin(async move {
-            let lua = Lua::new();
-            lua.set_app_data(ExecutionBudget(budget));
-            if let Some((instructions, timeout)) = budget {
-                lua.load("jit.off(); jit.flush()").exec().map_err(script)?;
-                lua.set_memory_limit(16 * 1024 * 1024).map_err(script)?;
-                for name in [
-                    "io", "os", "package", "require", "debug", "jit", "ffi", "dofile", "loadfile",
-                    "getfenv", "setfenv",
-                ] {
-                    lua.globals().set(name, mlua::Value::Nil).map_err(script)?;
-                }
-                let count = std::rc::Rc::new(std::cell::Cell::new(0_u64));
-                let deadline = std::time::Instant::now() + timeout;
-                lua.set_global_hook(
-                    mlua::HookTriggers::new().every_nth_instruction(1000),
-                    move |_, _| {
-                        count.set(count.get() + 1000);
-                        if count.get() > instructions || std::time::Instant::now() > deadline {
-                            return Err(mlua::Error::RuntimeError(
-                                "Lua execution budget exceeded".into(),
-                            ));
-                        }
-                        Ok(mlua::VmState::Continue)
-                    },
-                )
-                .map_err(script)?;
-            }
-            let activate: Function = lua
-                .load(source.as_str())
-                .set_name(&name)
-                .eval_async()
-                .await
-                .map_err(script)?;
-            let guest = LuaContext {
-                owner: context.clone(),
-                context,
-                executor: executor.clone(),
-            };
-            let guest_owner = guest.owner.clone();
-            let (first, continuation): (mlua::Value, Option<Function>) =
-                value::in_call(guest.clone(), activate.call_async(guest))
-                    .await
-                    .map_err(script)?;
-            let inverse = match first {
-                mlua::Value::UserData(_) => {
-                    if continuation.is_some() {
-                        return Err(Error::Script("对象返回不能同时指定continuation".into()));
-                    }
-                    let output =
-                        value::from_lua(&lua, &executor, &guest_owner, first, 0).map_err(script)?;
-                    if !matches!(output, Value::Object(_)) {
-                        return Err(Error::Script("激活返回的userdata必须是自描述Object".into()));
-                    }
-                    return Ok(Effect::read(output));
-                }
-                mlua::Value::Nil => None,
-                mlua::Value::Function(function) => Some(function),
-                _ => return Err(Error::Script("激活需返回逆操作函数或自描述Object".into())),
-            };
-            let output = match continuation {
-                Some(function) => Value::Variant {
-                    type_name: "composition.activation".into(),
-                    case: "continue".into(),
-                    value: Box::new(Value::Handle(value::function_endpoint(
-                        &lua,
-                        &executor,
-                        guest_owner.clone(),
-                        function,
-                    )?)),
-                },
-                None => Value::Null,
-            };
-            match inverse {
-                None => Ok(Effect::read(output)),
-                Some(inverse) => Ok(Effect::new(
-                    output,
-                    Box::new(move |context| {
-                        Box::pin(async move {
-                            let bridge = LuaContext {
-                                owner: context.clone(),
-                                context,
-                                executor,
-                            };
-                            value::in_call(bridge.clone(), inverse.call_async::<()>(bridge))
-                                .await
-                                .map_err(script)
-                        })
-                    }),
-                )),
-            }
-        })
+        Box::pin(activate_guest(source, name, executor, context, budget))
     })
+}
+
+/// VM与导出函数由同一激活持有；清理context只负责逆操作记账，不改变代码owner。
+async fn activate_guest(
+    source: Rc<String>,
+    name: String,
+    executor: LocalExecutor,
+    context: GuestContext,
+    budget: Option<(u64, std::time::Duration)>,
+) -> Result<Effect> {
+    let lua = Lua::new();
+    configure_budget(&lua, budget)?;
+    let activate: Function = lua
+        .load(source.as_str())
+        .set_name(&name)
+        .eval_async()
+        .await
+        .map_err(script)?;
+    let guest = LuaContext {
+        owner: context.clone(),
+        context,
+        executor: executor.clone(),
+    };
+    let guest_owner = guest.owner.clone();
+    let (first, continuation): (mlua::Value, Option<Function>) =
+        value::in_call(guest.clone(), activate.call_async(guest))
+            .await
+            .map_err(script)?;
+    let inverse = match first {
+        mlua::Value::UserData(_) => {
+            if continuation.is_some() {
+                return Err(Error::Script("对象返回不能同时指定continuation".into()));
+            }
+            let output =
+                value::from_lua(&lua, &executor, &guest_owner, first, 0).map_err(script)?;
+            if !matches!(output, Value::Object(_)) {
+                return Err(Error::Script("激活返回的userdata必须是自描述Object".into()));
+            }
+            return Ok(Effect::read(output));
+        }
+        mlua::Value::Nil => None,
+        mlua::Value::Function(function) => Some(function),
+        _ => return Err(Error::Script("激活需返回逆操作函数或自描述Object".into())),
+    };
+    let output = match continuation {
+        Some(function) => Value::Variant {
+            type_name: "composition.activation".into(),
+            case: "continue".into(),
+            value: Box::new(Value::Handle(value::function_endpoint(
+                &lua,
+                &executor,
+                guest_owner.clone(),
+                function,
+            )?)),
+        },
+        None => Value::Null,
+    };
+    match inverse {
+        None => Ok(Effect::read(output)),
+        Some(inverse) => Ok(Effect::new(
+            output,
+            Box::new(move |context| {
+                Box::pin(async move {
+                    let bridge = LuaContext {
+                        owner: context.clone(),
+                        context,
+                        executor,
+                    };
+                    value::in_call(bridge.clone(), inverse.call_async::<()>(bridge))
+                        .await
+                        .map_err(script)
+                })
+            }),
+        )),
+    }
+}
+
+/// 每个VM独立计数；子组件继承限制配置，不共享父VM的可变计数器。
+fn configure_budget(lua: &Lua, budget: Option<(u64, std::time::Duration)>) -> Result<()> {
+    lua.set_app_data(ExecutionBudget(budget));
+    let Some((instructions, timeout)) = budget else {
+        return Ok(());
+    };
+    lua.load("jit.off(); jit.flush()").exec().map_err(script)?;
+    lua.set_memory_limit(16 * 1024 * 1024).map_err(script)?;
+    for name in [
+        "io", "os", "package", "require", "debug", "jit", "ffi", "dofile", "loadfile", "getfenv",
+        "setfenv",
+    ] {
+        lua.globals().set(name, mlua::Value::Nil).map_err(script)?;
+    }
+    let count = std::cell::Cell::new(0_u64);
+    let deadline = std::time::Instant::now() + timeout;
+    lua.set_global_hook(
+        mlua::HookTriggers::new().every_nth_instruction(1000),
+        move |_, _| {
+            count.set(count.get() + 1000);
+            if count.get() > instructions || std::time::Instant::now() > deadline {
+                return Err(mlua::Error::RuntimeError(
+                    "Lua execution budget exceeded".into(),
+                ));
+            }
+            Ok(mlua::VmState::Continue)
+        },
+    )
+    .map_err(script)
 }
 
 #[derive(Clone)]
 pub(crate) struct LuaContext {
+    /// 本次调用者负责副作用记账，owner负责代码代次与可见目录。
     pub context: GuestContext,
     pub owner: GuestContext,
     pub executor: LocalExecutor,
@@ -285,18 +302,23 @@ impl UserData for LuaContext {
             };
             value::to_lua(lua, value, this, 0)
         });
-        methods.add_method("describe_object", |_, _, object: mlua::AnyUserData| {
-            serde_json::to_string(object.borrow::<object::Proxy>()?.object.contract())
-                .map_err(mlua::Error::external)
+        methods.add_method("describe_object", |lua, this, object: mlua::AnyUserData| {
+            let description = object
+                .borrow::<object::Proxy>()?
+                .object
+                .contract()
+                .clone()
+                .into_value()
+                .map_err(mlua::Error::external)?;
+            value::to_lua(lua, description, this, 0)
         });
-        methods.add_method("describe", |_, this, name: String| {
-            serde_json::to_string(
-                &this
-                    .context
-                    .describe(&name)
-                    .map_err(mlua::Error::external)?,
-            )
-            .map_err(mlua::Error::external)
+        methods.add_method("describe", |lua, this, name: String| {
+            let description = this
+                .context
+                .describe(&name)
+                .and_then(ComponentValue::into_value)
+                .map_err(mlua::Error::external)?;
+            value::to_lua(lua, description, this, 0)
         });
         methods.add_async_method("require", |lua, this, name: String| async move {
             let object = this
@@ -318,9 +340,11 @@ impl UserData for LuaContext {
         );
         methods.add_method(
             "object",
-            |lua, this, (description, handlers): (String, mlua::Table)| {
+            |lua, this, (description, handlers): (mlua::Value, mlua::Table)| {
+                let description =
+                    value::from_lua(lua, &this.executor, &this.owner, description, 0)?;
                 let contract: composition_compat::Contract =
-                    serde_json::from_str(&description).map_err(mlua::Error::external)?;
+                    ComponentValue::from_value(description).map_err(mlua::Error::external)?;
                 contract.validate().map_err(mlua::Error::external)?;
                 let mut endpoints = std::collections::BTreeMap::new();
                 for name in contract.methods.keys() {

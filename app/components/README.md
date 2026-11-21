@@ -20,16 +20,19 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 `model.json`替换demo别名的实际模型，产生固定中文回复；`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
 
-`tool-presenter.json`提供初始fs.read代次的只读屏幕展示，支持compact/detail，不重新读取文件；卸载后回退到内置行号/高亮。它通过 `ui.tool_binding_66732e72656164_1/v1` 获得签发的只读绑定，不获得工具execute。已替换该工具时，需按真实ToolSpec同步修改清单和脚本中的generation。完整契约见[工具展示接口](../../tui/TOOL_PRESENTERS.md)
+`/components`显示受管组件的接口、不透明ID、状态、epoch和原生实例数，并单列保留代码租约。底层`app.components/v2.list()`返回类型化Inventory，不返回JSON文本；命令层负责最终文本展示
 
-`scene.json`使用保留式节点创建自定义布局，只声明高亮组；`theme.json`独立提供配色数据，两者可以分别加载/卸载。主题接口为 `ui.theme_provider/v1.snapshot() -> 主题JSON`，无requires，不持有主题控制入口。主机在配色提供者变更时编译并提交主题，错误保留上一份有效配色；完整协议见[Surface显示树](../../tui/SCENE.md)
+`tool-presenter.json`提供初始fs.read代次的只读屏幕展示，支持Compact/Detail，不重新读取文件；卸载后回退到内置行号/高亮。它通过 `ui.tool_binding_66732e72656164_1/v2` 获得签发的只读绑定，不获得工具execute。已替换该工具时，需按真实ToolSpec同步修改清单和脚本中的generation。完整契约见[工具展示接口](../../tui/TOOL_PRESENTERS.md)
 
-也可以把清单对象放进版本2配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":1}`，由Provider选择，完整示例见[Provider指南](../PROVIDERS.md)
+`scene.json`使用保留式节点创建自定义布局，只声明高亮组；`theme.json`独立提供配色数据，两者可以分别加载/卸载。主题接口为 `ui.theme_provider/v2.snapshot() -> Theme`，直接返回名义Record，无requires，不持有主题控制入口。主机在配色提供者变更时编译并提交主题，错误保留上一份有效配色；完整协议见[Surface显示树](../../tui/SCENE.md)
+
+也可以把清单对象放进版本2配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":2}`，由Provider选择，完整示例见[Provider指南](../PROVIDERS.md)
 
 ```json
 {
   "name": "demo-model",
   "backend": "lua",
+  "backend_version": 2,
   "path": "model.lua",
   "target": {"kind": "model", "alias": "demo"},
   "requires": []
@@ -40,8 +43,8 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 - `name`：稳定模块名，同名加载表示替换
 - `backend`：开放语言名称；`native`为稳定C ABI引导加载器，其余名称解析已装配的Backend组件
-- `backend_version`：语言后端主版本，默认1
-- `backend_options`：由Backend描述的Shape严格校验，默认空对象
+- `backend_version`：语言协议主版本；Lua使用2，原生引导加载器使用1
+- `backend_options`：由Backend v2 Description中的OptionsSchema严格校验，默认空对象；进入运行时后为不携带能力的Data
 - `limits`：instructions、wall_time_ms、memory_bytes、restricted_globals、no_stdout；宿主对所有脚本强制no_stdout，native不接受解释器限制
 - `path`：脚本或原生动态库路径
 - `target.kind`：`backend`（language/version）、`adapter`（api_type/version）、`model`（alias）、`context`、`tool`（完整ToolSpec，generation必须为0）或`service`（interface、可选contract、ui）
@@ -50,7 +53,9 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 未知字段、重复接口、循环依赖、无效版本及宿主控制能力授予属于配置错误。已有模型/上下文/工具协议由宿主提供；新服务可从模块自行发现契约，不必在清单重复字段和方法绑定。Lua激活函数返回`ctx:object(...)`即可由宿主发布
 
-原生模块导出稳定C ABI，契约必须匹配目标。原生UI模块通过entry注册面板与命令。代码映像复制为不超过64MiB的不可变临时文件，随最后代码租约释放，可在原路径重新编译；模块须为自包含库，不能依赖相对原目录的动态库搜索
+原生模块导出composition_module_v2，使用MessagePack ABI v2，契约必须匹配目标，旧模块须重编译。原生UI模块通过entry注册面板与命令。代码映像复制为不超过64MiB的不可变临时文件，随最后代码租约释放，可在原路径重新编译；模块须为自包含库，不能依赖相对原目录的动态库搜索
+
+示例模型、命令、Surface、主题和展示器均使用v2结构化接口，固定DTO通过ctx:record/variant构造，Option与空List显式保留，无符号整数使用ctx:integer。JSON只用于用户清单与通用契约自省，不作为业务请求/响应载体。完整表示见[TUI协议](../../tui/PROTOCOLS.md)
 
 ## 生命周期与权限
 
@@ -65,6 +70,8 @@ requires复用原服务槽，不复制状态。跨语言回调保留消费者资
 所有扩展均为可信代码，目录隔离不是恶意脚本或原生代码的操作系统沙箱。清理失败保留Faulted和代码租约，不强制卸载
 
 Backend发现入口和编译工厂分离：入口替换或卸载只影响新的源码准备，不会停止或重激活已有VM。显式重载业务脚本才创建新实例；旧代次仍被工厂/对象/逆操作持有时保留代码。加载依赖参与启动排序和循环检查，但不变成脚本的重激活依赖。Lua运行时示例清单的库后缀为Linux.so，其他平台需修改路径，详见[语言组件](../../language-lua/README.md)
+
+语言Backend与Factory使用v2结构化协议：describe直接返回Description，prepare接收Prepare（name/source/options/limits），不传递JSON文本。原生语言组件清单使用`target: {"kind":"backend","language":"lua","version":2}`；这与native引导加载器自身的backend_version=1分开
 
 ## 验证
 

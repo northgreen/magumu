@@ -1,0 +1,83 @@
+//! 枚举协议保留业务错误字段及所有可检查终态
+// units 是无载荷分支，tuples 将 Rust 单值分支映射为有名字的 wire 字段，
+// records 保留具名多字段分支；三组最终由同一个 wire_enum 生成具名 Dto。
+// 例如 ModelEvent::Text(String) 编码为 agent.model_event/v1 的 Text{text}，
+// 而非由 serde 的外部标签或 JSON 文本推断。未知分支/缺失字段直接拒绝。
+// Error 是普通业务载荷：ModelHttp.status/retry_after_ms 必须无损保留，
+// 才能由 Provider 决定重试；编码失败才是外层 composition_compat::Error。
+use super::*;
+use crate::components::adapter::TokenCounting;
+wire_enum!(task_state, TaskState, "agent.task_state",
+    units [Unassigned, Queued, Running, AwaitingInput, Pausing, Paused,
+        Cancelling, Cancelled, Blocked, AwaitingReview, Completed, Failed, Interrupted],
+    tuples [], records []);
+wire_enum!(run_state, RunState, "agent.run_state",
+    units [Compressing, Queued, Generating, ExecutingTools, AwaitingInput,
+        Cancelling, Completed, Cancelled, Failed, Interrupted],
+    tuples [], records []);
+wire_enum!(permission, Permission, "agent.permission",
+    units [Read, Write, Execute, Manage], tuples [], records []);
+wire_enum!(interaction_kind, InteractionKind, "agent.interaction_kind",
+units [], tuples [], records [
+    Approval { tool: String, arguments: serde_json::Value },
+    Question { question: String, options: Vec<String> },
+]);
+wire_enum!(event_kind, EventKind, "agent.event_kind",
+units [Changed, Closed], tuples [], records [
+    TextDelta { run: Id, text: String }, ToolProgress { call: String, text: String },
+]);
+wire_enum!(approval_scope, ApprovalScope, "agent.approval_scope",
+    units [Workspace], tuples [Agent(agent: Id)], records []);
+wire_enum!(approval_source, ApprovalSource, "agent.approval_source",
+units [], tuples [], records [
+    Yolo { scope: ApprovalScope }, Rule { scope: ApprovalScope, id: Id },
+]);
+wire_enum!(stop_reason, StopReason, "agent.stop_reason",
+    units [Stop, Length, ToolUse, ContentFilter, Error, Aborted], tuples [], records []);
+wire_enum!(model_event, ModelEvent, "agent.model_event",
+    units [Finished], tuples [Text(text: String), Call(call: ToolCall), End(finish: ModelFinish)],
+    records [Usage { input: u64, output: u64 }]);
+wire_enum!(timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
+    units [Connect, ResponseHeaders, ResponseBody], tuples [], records []);
+wire_enum!(token_counting, TokenCounting, "agent.token_counting",
+    units [Conservative, Exact], tuples [], records []);
+wire_enum!(error, Error, "agent.error",
+units [ContextBudgetExceeded, Cancelled, Interrupted],
+tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
+    PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
+    InvalidOutput(message: String), Model(message: String), Io(message: String), PartialEffects(message: String),
+    Protocol(message: String)],
+records [
+    Conflict { expected: u64, actual: u64 },
+    ModelIncomplete { reason: String }, ModelTransport { phase: ModelTimeoutPhase },
+    ModelTimeout { phase: ModelTimeoutPhase, timeout_ms: u64 },
+    ModelHttp { status: u16, message: String, retry_after_ms: Option<u64> },
+    CommandFailed { code: Option<i32>, stdout: String, stderr: String, truncated: bool },
+    Language { backend: String, message: String },
+]);
+wire_enum!(command, Command, "agent.command",
+units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
+    LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role)],
+records [
+    SetYolo { scope: ApprovalScope, enabled: bool },
+    AddApprovalRule { scope: ApprovalScope, tool: String, pattern: String },
+    RemoveApprovalRule { scope: ApprovalScope, id: Id },
+    ClearApprovalRules { scope: ApprovalScope },
+    RebuildContext { agent: Id }, CancelCurrent { agent: Id },
+    CreateWorkspace { root: PathBuf, destination: PathBuf },
+    SetAgentEnabled { agent: Id, enabled: bool }, UnloadTool { name: String },
+    CreateAgent { name: String, role: String, model: String, workspace: PathBuf },
+    CreateTask { title: String, acceptance: String, parent: Option<Id>, dependencies: Vec<Id> },
+    Assign { task: Id, agent: Id, revision: u64 },
+    Pause { task: Id, revision: u64 }, Resume { task: Id, revision: u64 },
+    Cancel { task: Id, revision: u64, cascade: bool },
+    Handoff { task: Id, agent: Id, revision: u64 },
+    Accept { task: Id, revision: u64 },
+    Rework { task: Id, revision: u64, instruction: String },
+    Answer { interaction: Id, answer: String },
+    Send { from: Id, to: Id, task: Option<Id>, reply_to: Option<Id>, text: String },
+    ChangeModel { agent: Id, model: String }, Compress { agent: Id },
+]);
+wire_enum!(token_input, TokenInput, "agent.token_input",
+    units [], tuples [Text(text: String), Messages(messages: Vec<Message>), Tools(tools: Vec<ToolSpec>)],
+    records []);

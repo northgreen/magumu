@@ -2,6 +2,8 @@
 
 本目录管理纯拥有型显示数据，不依赖Desktop、脚本VM、core调用者上下文或终端句柄。颜色不得进入Node、Run或Declaration；实际颜色只来自highlight::Theme
 
+Batch/Edit/Node/Content/Geometry及高亮/主题类型使用显式稳定身份的ComponentValue，业务接口主版本2。Action.arguments是无能力的严格JSON数据子集，直接映射Data/Value，不经过文本或Serde DTO中转；类型化批次仍保留数量/载荷预算
+
 - tree.rs：稳定NodeId、批次revision、候选图验证、祖先失效版本。Tree.identity是共享的独立场景标记；不同Surface相同ID/revision不能共享缓存，清空不重置高水位
 - NodeCheck仅复用Arc身份相同节点的局部载荷/组引用校验；每次仍检查当前声明能力、完整图结构、总载荷与节点边界。缓存可跨候选快照共享但不能改变业务状态；错载荷、撤销声明与失败分支必须回归，不能以命中缓存跳过能力复核
 - highlight.rs：组件声明只有name/purpose；独立Theme编译调色板与组链接。ResolvedTheme与Tree版本分离，缺失赋值保留基础样式并可查询。不能让声明接口设置颜色或默认链接

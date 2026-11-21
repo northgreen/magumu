@@ -2,15 +2,12 @@
 use crate::*;
 use composition_compat::{Contract, ExportObject, GuestContext, TypedEffect, component_interface};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-pub const INTERFACE: &str = "agent.tools/v1";
+pub const INTERFACE: &str = "agent.tools/v2";
 pub fn contract() -> Contract {
     CatalogService::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("工具目录组件调用失败：{error}"))
-}
-fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
-    composition_compat::Error::Script(error.to_string())
 }
 #[derive(Clone)]
 struct Entry {
@@ -24,9 +21,9 @@ struct CatalogService {
     #[input]
     runtime: composition_core::Runtime,
 }
-#[component_interface(namespace = "agent", name = "tools", version = 1)]
+#[component_interface(namespace = "agent", name = "tools", version = 2)]
 impl CatalogService {
-    pub async fn snapshot(&self) -> composition_compat::Result<String> {
+    pub async fn snapshot(&self) -> composition_compat::Result<Vec<ToolSpec>> {
         let status = self.runtime.status().await?;
         let specs = self
             .entries
@@ -41,25 +38,30 @@ impl CatalogService {
             })
             .map(|entry| entry.spec.clone())
             .collect::<Vec<_>>();
-        serde_json::to_string(&specs).map_err(foreign)
+        Ok(specs)
     }
     pub async fn register(
         &self,
         caller: GuestContext,
-        input: String,
-    ) -> composition_compat::Result<TypedEffect<()>> {
+        spec: ToolSpec,
+    ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         let status = self.runtime.status().await?;
-        let spec: ToolSpec = serde_json::from_str(&input).map_err(foreign)?;
-        crate::tools::validate_spec(&spec).map_err(foreign)?;
+        if let Err(error) = crate::tools::validate_spec(&spec) {
+            return Ok(TypedEffect::read(Err(error)));
+        }
         if spec.generation == 0 {
-            return Err(foreign("工具generation必须由宿主分配"));
+            return Ok(TypedEffect::read(Err(Error::InvalidArguments(
+                "工具generation必须由宿主分配".into(),
+            ))));
         }
         if let Some(previous) = self.entries.borrow().get(&spec.name)
             && status
                 .get(previous.owner.fiber)
                 .is_some_and(|fiber| fiber.epoch == previous.owner.epoch && !fiber.retired)
         {
-            return Err(foreign("工具名已有活跃提供者"));
+            return Ok(TypedEffect::read(Err(Error::ToolUnavailable(
+                "工具名已有活跃提供者".into(),
+            ))));
         }
         let identity = caller.identity();
         let name = spec.name.clone();
@@ -73,7 +75,7 @@ impl CatalogService {
         let entries = self.entries.clone();
         // 原注册者退役只撤销自己的记录，不能删除后来同名的新代次
         Ok(TypedEffect::new(
-            (),
+            Ok(()),
             Box::new(move |_| {
                 Box::pin(async move {
                     let mut entries = entries.borrow_mut();
@@ -112,8 +114,7 @@ pub(crate) async fn snapshot(application: &Application) -> Result<Vec<ToolSpec>>
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = CatalogServiceClient::new(object, scope.context()).map_err(bridge)?;
-        let output = client.snapshot().await.map_err(bridge)?;
-        let specs: Vec<ToolSpec> = serde_json::from_str(&output)?;
+        let specs = client.snapshot().await.map_err(bridge)?;
         for spec in &specs {
             crate::tools::validate_spec(spec)?;
         }
@@ -128,7 +129,7 @@ mod tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
     #[test]
-    fn generated_catalog_matches_previous_wire_contract() {
+    fn generated_catalog_rejects_previous_wire_contract() {
         let previous = Contract {
             interface: InterfaceId {
                 namespace: "agent".into(),
@@ -153,7 +154,7 @@ mod tests {
                 ),
             ]),
         };
-        assert_eq!(
+        assert_ne!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
         );

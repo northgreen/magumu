@@ -130,7 +130,13 @@ impl Projection {
         }
     }
 }
-pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>, query: &str) -> Projection {
+pub(crate) fn build(
+    ui: &Ui,
+    kind: BufferKind,
+    agent: Option<Id>,
+    _query: &str,
+    tool: Option<&crate::components::document::ToolRef>,
+) -> Projection {
     match kind {
         BufferKind::Conversation => Projection {
             blocks: conversation::build(ui, agent.unwrap_or(0)),
@@ -308,7 +314,7 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>, query: &str) -
             }
             Projection::text(text)
         }
-        BufferKind::Tools | BufferKind::Diff => tool_details::build(ui, agent, query),
+        BufferKind::Tools | BufferKind::Diff => tool_details::build(ui, agent, tool),
         BufferKind::Summary => Projection::text(
             agent
                 .and_then(|id| ui.snapshot.agents.get(&id))

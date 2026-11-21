@@ -1,4 +1,7 @@
 //! 模块端执行器：每次 step 只轮询一次 future，不阻塞宿主；回调通过消息挂起
+#[cfg(test)]
+#[path = "sdk_tests.rs"]
+mod tests;
 use crate::{
     Wire,
     abi::*,
@@ -197,14 +200,14 @@ impl Module {
                         method,
                         arguments,
                     },
-                    None => Response::Pending,
+                    None => Response::Pending {},
                 }
             }
         }
     }
     fn step(&mut self, request: Request) -> Response {
         match request {
-            Request::Describe => Response::Description {
+            Request::Describe {} => Response::Description {
                 contract: self.contract.clone(),
             },
             Request::Start {
@@ -229,10 +232,18 @@ impl Module {
                 let Some(call) = self.calls.get_mut(&request) else {
                     return failure("未知恢复请求");
                 };
-                call.host.0.borrow_mut().reply = Some(result);
+                let mut channel = call.host.0.borrow_mut();
+                if !channel.busy || channel.pending.is_some() || channel.reply.is_some() {
+                    return failure("请求没有等待宿主回复");
+                }
+                channel.reply = Some(result);
+                drop(channel);
                 self.poll(request)
             }
             Request::Undo { request, receipt } => {
+                if self.calls.contains_key(&request) {
+                    return failure("重复请求ID");
+                }
                 let Some(undo) = self.undos.remove(&receipt) else {
                     return failure("未知或已消费回执");
                 };
@@ -248,8 +259,10 @@ impl Module {
                 self.poll(request)
             }
             Request::Release { target } => {
-                self.objects.borrow_mut().remove(&target);
-                Response::Released
+                if target != 0 {
+                    self.objects.borrow_mut().remove(&target);
+                }
+                Response::Released {}
             }
         }
     }
@@ -270,17 +283,17 @@ pub unsafe fn step(
     user: *mut c_void,
 ) -> i32 {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if state.is_null() || input.is_null() || length > 16 * 1024 * 1024 {
+        if state.is_null() || input.is_null() || length > crate::codec::MAX_FRAME_BYTES {
             return -1;
         }
         // ABI由可信模块与宿主共同遵守，裸切片只在本次step内借用
         let bytes = unsafe { std::slice::from_raw_parts(input, length) };
-        let request = match serde_json::from_slice(bytes) {
+        let request = match crate::codec::decode(bytes) {
             Ok(v) => v,
             Err(_) => return -2,
         };
         let response = unsafe { &mut *state.cast::<Module>() }.step(request);
-        let bytes = match serde_json::to_vec(&response) {
+        let bytes = match crate::codec::encode(&response) {
             Ok(v) => v,
             Err(_) => return -3,
         };
@@ -313,7 +326,7 @@ macro_rules! export_module {
             }));
         }
         #[unsafe(no_mangle)]
-        pub extern "C" fn composition_module_v1() -> *const $crate::abi::NativeApi {
+        pub extern "C" fn composition_module_v2() -> *const $crate::abi::NativeApi {
             static API: $crate::abi::NativeApi = $crate::abi::NativeApi {
                 version: $crate::abi::ABI_VERSION,
                 create: composition_create,

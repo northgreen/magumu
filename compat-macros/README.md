@@ -26,4 +26,10 @@ GuestContext参数由运行时注入，不成为公开参数。宏另生成porta
 
 支持结构体、枚举、递归值类型及具体泛型实例。对象接口支持公开的同步或异步 `&self` 方法；有副作用的方法返回 `Result<TypedEffect<T>>` 携带逆操作
 
+具体 DTO 可通过 `#[component_value(name = "demo.request", version = 1)]` 固定
+`demo.request/v1` 名义身份；省略时保留完整 Rust 类型名。属性必须完整且唯一，名称接受
+ASCII 字母/数字/`._-`，版本是无后缀非零 u32；未知选项、字段/分支属性及稳定身份的泛型声明
+均编译失败。受限开放数据使用 `composition_compat::Data`，二进制字段使用 `Bytes`，
+无需给固定 DTO 加 JSON 序列化旁路
+
 接口说明与限制见 [兼容层文档](../compat/README.md#自描述对象与自动导出)

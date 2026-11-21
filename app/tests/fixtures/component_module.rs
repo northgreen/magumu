@@ -1,73 +1,275 @@
-//! 固定app运行后独立编译；不依赖agent/TUI的Rust类型
-use composition_compat::{Contract,InterfaceId,Method,Shape};
-use composition_native::{Wire,sdk::{Module,NativeEffect}};
+//! 固定app运行后独立编译；公开DTO只定义协议，不把实现编入宿主
+use composition_compat::{Contract, InterfaceId, Method, Shape};
+use composition_native::{
+    Wire,
+    sdk::{Host, Module, NativeEffect},
+    typed::NativeValue,
+};
+use next_agent::{ModelEvent, TokenInput};
+use next_tui::{
+    SlashCommand,
+    components::{action_registry, command_registry},
+    scene,
+};
 use std::collections::BTreeMap;
-fn id(namespace:&str,name:&str)->InterfaceId{InterfaceId{namespace:namespace.into(),name:name.into(),major:1}}
-fn method(arguments:Vec<Shape>,output:Shape)->Method{Method{arguments,output}}
-fn module()->Module{
-    let model=std::env::var("FIXTURE_KIND").unwrap_or_default()=="model";
-    let methods=if model{BTreeMap::from([
-        ("tokens".into(),method(vec![Shape::String],Shape::Integer{signed:false,bits:64})),
-        ("generate".into(),method(vec![Shape::String,Shape::Object(id("agent","model_observer"))],Shape::String))
-    ])}else{BTreeMap::from([
-        ("activate".into(),method(vec![Shape::Object(id("ui","desktop")),Shape::Object(id("ui","commands"))],Shape::Null)),
-        ("activate_keys".into(),method(vec![Shape::Object(id("ui","desktop")),Shape::Object(id("ui","actions"))],Shape::Null)),
-        ("activate_scene".into(),method(vec![Shape::Object(id("ui","desktop")),Shape::Object(id("ui","actions")),Shape::Object(id("ui","highlights"))],Shape::Null))
-    ])};
-    let descriptor=Contract{interface:if model{id("agent","model_64656d6f")}else{id("late","panel")},types:BTreeMap::new(),methods};
-    Module::new(descriptor,move|host,name,mut args|Box::pin(async move{
-        match name.as_str(){
-            "activate_scene" => {
-                let Wire::Host(desktop) = args.remove(0) else { return Err("desktop".into()) };
-                let Wire::Host(actions) = args.remove(0) else { return Err("actions".into()) };
-                let Wire::Host(highlights) = args.remove(0) else { return Err("highlights".into()) };
-                host.call(highlights.id,"declare",vec![Wire::String(r#"[{"name":"ui.title","purpose":"原生节点标题"}]"#.into())]).await?;
-                let Wire::Host(buffer) = host.call(desktop.id,"attach",vec![Wire::String("late.native.scene".into()),Wire::String("NativeSceneWindow".into())]).await? else { return Err("buffer".into()) };
-                let handler = host.object(Contract {
-                    interface:id("ui","action_handler"),types:BTreeMap::new(),
-                    methods:BTreeMap::from([("invoke".into(),method(vec![Shape::String],Shape::String))]),
-                }, move|_,_,_|Box::pin(async{Ok(NativeEffect::read(Wire::String("NativeNodeClicked".into())))}))?;
-                host.call(actions.id,"register",vec![Wire::String(r#"{"id":"late.scene.click","description":"原生节点点击","version":1,"parameters":{"kind":"String"}}"#.into()),handler]).await?;
-                let Wire::Host(surface) = host.call(buffer.id,"surface",vec![]).await? else { return Err("surface".into()) };
-                host.call(surface.id,"commit",vec![Wire::String(r#"{"revision":0,"edits":[{"op":"put","node":{"id":1,"highlight":"ui.title","click":{"id":"late.scene.click","version":1,"arguments":"inspect"},"content":{"kind":"text","runs":[{"text":"NATIVE_SCENE_VERSION"}]}}},{"op":"root","id":1}]}"#.into())]).await?;
-                host.call(buffer.id,"open",vec![Wire::Bool(false)]).await?;
-                Ok(NativeEffect::read(Wire::Null))
+
+fn id(namespace: &str, name: &str, major: u32) -> InterfaceId {
+    InterfaceId {
+        namespace: namespace.into(),
+        name: name.into(),
+        major,
+    }
+}
+fn method(arguments: Vec<Shape>, output: Shape) -> Method {
+    Method { arguments, output }
+}
+fn capability(value: Wire) -> Result<u64, String> {
+    match value {
+        Wire::Host(capability) => Ok(capability.id),
+        _ => Err("host capability required".into()),
+    }
+}
+async fn update(host: &Host, buffer: u64, text: &str) -> Result<(), String> {
+    let revision = host.call(buffer, "revision", vec![]).await?;
+    host.call(buffer, "update", vec![revision, Wire::String(text.into())])
+        .await?;
+    Ok(())
+}
+fn action(id: &str, parameters: Shape) -> action_registry::Descriptor {
+    action_registry::Descriptor {
+        id: id.into(),
+        description: "原生局部动作".into(),
+        version: 1,
+        parameters,
+        types: BTreeMap::new(),
+    }
+}
+async fn activate_scene(host: Host, mut args: Vec<Wire>) -> Result<NativeEffect, String> {
+    let desktop = capability(args.remove(0))?;
+    let actions = capability(args.remove(0))?;
+    let highlights = capability(args.remove(0))?;
+    let declaration = scene::highlight::Declaration {
+        name: "ui.title".into(),
+        purpose: "原生节点标题".into(),
+    };
+    host.call(highlights, "declare", vec![vec![declaration].into_wire()?])
+        .await?;
+    let buffer = capability(
+        host.call(
+            desktop,
+            "attach",
+            vec![
+                Wire::String("late.native.scene".into()),
+                Wire::String("NativeSceneWindow".into()),
+            ],
+        )
+        .await?,
+    )?;
+    let handler = host.object(action_registry::handler_contract(), |_, _, mut args| {
+        Box::pin(async move {
+            let _invocation = action_registry::Invocation::from_wire(args.remove(0))?;
+            Ok(NativeEffect::read(Wire::String("NativeNodeClicked".into())))
+        })
+    })?;
+    host.call(
+        actions,
+        "register",
+        vec![
+            action("late.scene.click", Shape::String).into_wire()?,
+            handler,
+        ],
+    )
+    .await?;
+    let surface = capability(host.call(buffer, "surface", vec![]).await?)?;
+    let batch = scene::Batch {
+        revision: 0,
+        edits: vec![
+            scene::Edit::Put {
+                node: scene::Node {
+                    id: 1,
+                    highlight: Some("ui.title".into()),
+                    click: Some(scene::Action {
+                        id: "late.scene.click".into(),
+                        version: 1,
+                        arguments: serde_json::Value::String("inspect".into()),
+                    }),
+                    geometry: scene::Geometry::default(),
+                    content: scene::Content::Text {
+                        runs: vec![scene::Run {
+                            text: "NATIVE_SCENE_VERSION".into(),
+                            highlight: None,
+                            groups: vec![],
+                        }],
+                        overflow: scene::Overflow::Wrap,
+                    },
+                },
             },
-            "tokens"=>{
-                let Wire::String(text)=args.remove(0)else{return Err("text".into())};
-                Ok(NativeEffect::read(Wire::Unsigned(text.len()as u64)))
-            },
-            "generate"=>{
-                let Wire::Host(observer)=args.remove(1)else{return Err("observer".into())};
-                host.call(observer.id,"push",vec![Wire::String("{\"kind\":\"Text\",\"value\":\"NATIVE_MODEL_VERSION\"}".into())]).await?;
-                host.call(observer.id,"push",vec![Wire::String("{\"kind\":\"Finished\"}".into())]).await?;
-                Ok(NativeEffect::read(Wire::String("{\"Ok\":null}".into())))
-            },
-            "activate"|"activate_keys"=>{
-                let keys=name=="activate_keys";
-                let Wire::Host(desktop)=args.remove(0)else{return Err("desktop".into())};
-                let Wire::Host(registry)=args.remove(0)else{return Err("registry".into())};
-                let Wire::Host(buffer)=host.call(desktop.id,"attach",vec![Wire::String("late.native.panel".into()),Wire::String("LateNativePanel".into())]).await?else{return Err("buffer".into())};
-                let revision=host.call(buffer.id,"revision",vec![]).await?;
-                host.call(buffer.id,"update",vec![revision,Wire::String("NATIVE_PANEL_VERSION".into())]).await?;
-                let handler=host.object(Contract{interface:id("ui",if keys{"action_handler"}else{"command_handler"}),types:BTreeMap::new(),methods:BTreeMap::from([("invoke".into(),method(vec![Shape::String],Shape::String))])},move|host,_,_|Box::pin(async move{
-                    let revision=host.call(buffer.id,"revision",vec![]).await?;
-                    host.call(buffer.id,"update",vec![revision,Wire::String("NATIVE_COMMAND_VERSION".into())]).await?;
-                    Ok(NativeEffect::read(Wire::String("NativeCommandComplete".into())))
-                }))?;
-                if keys{
-                    host.call(registry.id,"register",vec![Wire::String("{\"id\":\"late.native.probe\",\"description\":\"原生局部动作\",\"version\":1,\"parameters\":{\"kind\":\"Dynamic\"}}".into()),handler]).await?;
-                    host.call(buffer.id,"keymap",vec![Wire::String("{\"version\":1,\"buffers\":[{\"buffer\":\"late.native.panel\",\"bindings\":[{\"keys\":[\"F2\"],\"action\":\"late.native.probe\"}]}]}".into())]).await?;
-                    let Wire::Host(window)=host.call(buffer.id,"window",vec![Wire::Bool(false)]).await?else{return Err("window".into())};
-                    host.call(window.id,"focus",vec![]).await?;
-                }else{
-                    host.call(registry.id,"register",vec![Wire::String("{\"name\":\"/native-probe\",\"usage\":\"\",\"description\":\"动态原生命令\"}".into()),handler]).await?;
-                    host.call(buffer.id,"open",vec![Wire::Bool(false)]).await?;
-                }
-                Ok(NativeEffect::read(Wire::Null))
-            },
-            _=>Err("unknown".into())
+            scene::Edit::Root { id: 1 },
+        ],
+    };
+    host.call(surface, "commit", vec![batch.into_wire()?])
+        .await?;
+    host.call(buffer, "open", vec![Wire::Bool(false)]).await?;
+    Ok(NativeEffect::read(Wire::Null))
+}
+async fn activate_panel(
+    host: Host,
+    name: String,
+    mut args: Vec<Wire>,
+) -> Result<NativeEffect, String> {
+    let keys = name == "activate_keys";
+    let desktop = capability(args.remove(0))?;
+    let registry = capability(args.remove(0))?;
+    let buffer = capability(
+        host.call(
+            desktop,
+            "attach",
+            vec![
+                Wire::String("late.native.panel".into()),
+                Wire::String("LateNativePanel".into()),
+            ],
+        )
+        .await?,
+    )?;
+    update(&host, buffer, "NATIVE_PANEL_VERSION").await?;
+    let contract = if keys {
+        action_registry::handler_contract()
+    } else {
+        command_registry::handler_contract()
+    };
+    let handler = host.object(contract, move |host, _, mut args| {
+        Box::pin(async move {
+            if keys {
+                let _invocation = action_registry::Invocation::from_wire(args.remove(0))?;
+            } else {
+                let _invocation = command_registry::Invocation::from_wire(args.remove(0))?;
+            }
+            update(&host, buffer, "NATIVE_COMMAND_VERSION").await?;
+            let reply = if keys {
+                Wire::String("NativeCommandComplete".into())
+            } else {
+                Ok::<_, next_agent::Error>(command_registry::Execution::Notice(
+                    "NativeCommandComplete".into(),
+                ))
+                .into_wire()?
+            };
+            Ok(NativeEffect::read(reply))
+        })
+    })?;
+    if keys {
+        host.call(
+            registry,
+            "register",
+            vec![
+                action("late.native.probe", Shape::Null).into_wire()?,
+                handler,
+            ],
+        )
+        .await?;
+        let mut config = next_tui::keymap::Config::default();
+        config.buffers.push(next_tui::keymap::BufferRule {
+            minor_modes: vec![],
+            buffer: "late.native.panel".into(),
+            mode: None,
+            bindings: vec![next_tui::keymap::Binding::action(
+                &["F2"],
+                "late.native.probe",
+            )],
+        });
+        host.call(buffer, "keymap", vec![config.into_wire()?])
+            .await?;
+        let window = capability(host.call(buffer, "window", vec![Wire::Bool(false)]).await?)?;
+        host.call(window, "focus", vec![]).await?;
+    } else {
+        let spec = SlashCommand {
+            name: "/native-probe".into(),
+            usage: "".into(),
+            description: "动态原生命令".into(),
+            shortcut: None,
+            generation: 0,
+        };
+        host.call(registry, "register", vec![spec.into_wire()?, handler])
+            .await?;
+        host.call(buffer, "open", vec![Wire::Bool(false)]).await?;
+    }
+    Ok(NativeEffect::read(Wire::Null))
+}
+fn module() -> Module {
+    let model = std::env::var("FIXTURE_KIND").unwrap_or_default() == "model";
+    let descriptor = if model {
+        next_agent::components::model::contract("demo")
+    } else {
+        Contract {
+            interface: id("late", "panel", 1),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "activate".into(),
+                    method(
+                        vec![
+                            Shape::Object(id("ui", "desktop", 2)),
+                            Shape::Object(id("ui", "commands", 2)),
+                        ],
+                        Shape::Null,
+                    ),
+                ),
+                (
+                    "activate_keys".into(),
+                    method(
+                        vec![
+                            Shape::Object(id("ui", "desktop", 2)),
+                            Shape::Object(id("ui", "actions", 2)),
+                        ],
+                        Shape::Null,
+                    ),
+                ),
+                (
+                    "activate_scene".into(),
+                    method(
+                        vec![
+                            Shape::Object(id("ui", "desktop", 2)),
+                            Shape::Object(id("ui", "actions", 2)),
+                            Shape::Object(id("ui", "highlights", 2)),
+                        ],
+                        Shape::Null,
+                    ),
+                ),
+            ]),
         }
-    }))
+    };
+    Module::new(descriptor, |host, name, mut args| {
+        Box::pin(async move {
+            match name.as_str() {
+                "activate_scene" => activate_scene(host, args).await,
+                "activate" | "activate_keys" => activate_panel(host, name, args).await,
+                "tokens" => {
+                    let input = TokenInput::from_wire(args.remove(0))?;
+                    let size = match input {
+                        TokenInput::Text(text) => text.len(),
+                        _ => 1024,
+                    };
+                    Ok(NativeEffect::read(Wire::Unsigned(size as u64)))
+                }
+                "generate" => {
+                    let _request = next_agent::ModelRequest::from_wire(args.remove(0))?;
+                    let observer = capability(args.remove(0))?;
+                    for event in [
+                        ModelEvent::Text("NATIVE_MODEL_VERSION".into()),
+                        ModelEvent::Finished,
+                    ] {
+                        let reply = host
+                            .call(observer, "push", vec![event.into_wire()?])
+                            .await?;
+                        Result::<(), next_agent::Error>::from_wire(reply)?
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Ok(NativeEffect::read(
+                        Ok::<(), next_agent::Error>(()).into_wire()?,
+                    ))
+                }
+                _ => Err("unknown method".into()),
+            }
+        })
+    })
 }
 composition_native::export_module!(module);

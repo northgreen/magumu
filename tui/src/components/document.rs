@@ -3,13 +3,17 @@ mod blocks;
 mod sizing;
 use crate::scene::text::{Line, Span, Style};
 pub use blocks::DocumentBlock;
-pub(crate) use blocks::{NativeBlock, NativeTable, ToolRef};
+pub use blocks::ToolRef;
+pub(crate) use blocks::{NativeBlock, NativeTable};
 use next_agent::{Error, Result};
 use ratatui::{
     layout::Alignment,
     style::{Color, Modifier},
 };
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.document", version = 2)]
 #[serde(default, deny_unknown_fields)]
 pub struct Document {
     pub blocks: Vec<DocumentBlock>,
@@ -17,7 +21,10 @@ pub struct Document {
     pub items: Vec<DocumentItem>,
     pub pages: Vec<Vec<DocumentLine>>,
 }
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.document.style", version = 2)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocumentStyle {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -27,20 +34,29 @@ pub struct DocumentStyle {
     pub add: u16,
     pub remove: u16,
 }
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.document.span", version = 2)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocumentSpan {
     pub text: String,
     pub style: DocumentStyle,
 }
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.document.line", version = 2)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocumentLine {
     pub spans: Vec<DocumentSpan>,
     pub style: DocumentStyle,
     pub alignment: Option<String>,
 }
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.document.item", version = 2)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocumentItem {
     pub text: String,
@@ -247,8 +263,7 @@ impl DocumentLine {
 impl Document {
     /// 工具卡片中的列表/分页是只读展示；在计算池转成块，绘制时不再解析颜色或JSON
     pub(crate) fn tool_blocks(self) -> Result<Vec<NativeBlock>> {
-        self.check_payload()?;
-        let native = self.clone().native()?;
+        let native = self.native()?;
         if native.blocks.iter().any(|block| block.depth() >= 8) {
             return Err(Error::InvalidOutput(
                 "工具展示最多7层块，宿主卡片另占1层".into(),
@@ -258,11 +273,8 @@ impl Document {
             return Ok(native.blocks);
         }
         let mut lines = native.lines;
-        for item in self.items {
-            lines.push(Line::styled(
-                crate::render::safe(&item.text),
-                item.style.native()?,
-            ));
+        for item in native.items {
+            lines.push(Line::styled(item.text, item.style));
         }
         for (index, page) in native.pages.into_iter().enumerate() {
             lines.push(Line::styled(format!("页 {}", index + 1), Style::default()));
@@ -278,7 +290,7 @@ impl Document {
     pub(crate) fn check_payload(&self) -> Result<()> {
         blocks::validate(self)?;
         if !self.blocks.is_empty() {
-            if serde_json::to_vec(self)?.len() > 8_388_608 {
+            if sizing::document_size(self) > 8_388_608 {
                 return Err(Error::InvalidOutput("内容超过8MiB".into()));
             }
             return Ok(());
@@ -315,7 +327,7 @@ impl Document {
                 .iter()
                 .map(|i| 64 + style(&i.style) + i.text.len().saturating_mul(6))
                 .sum::<usize>();
-        if bound > 8_388_608 && serde_json::to_vec(self)?.len() > 8_388_608 {
+        if bound > 8_388_608 && sizing::document_size(self) > 8_388_608 {
             return Err(Error::InvalidOutput("内容投影超过8MiB".into()));
         }
         Ok(())
@@ -336,7 +348,7 @@ impl Document {
         }
     }
     pub(crate) fn native(self) -> Result<NativeDocument> {
-        blocks::validate(&self)?;
+        self.check_payload()?;
         if self.lines.len() > 65_536
             || self.items.len() > 4096
             || self.pages.len() > 256
@@ -480,10 +492,9 @@ mod native_tests {
                     input.pages.clear();
                 }
                 let size = sizing::projection_size(&input);
-                assert_eq!(
-                    size,
-                    serde_json::to_vec(&Document::capture(input)).unwrap().len()
-                );
+                let document = Document::capture(input);
+                assert_eq!(sizing::document_size(&document), size);
+                assert_eq!(size, serde_json::to_vec(&document).unwrap().len());
             }
         }
     }
@@ -506,11 +517,11 @@ mod native_tests {
         }
     }
     #[test]
-    fn native_transfer_matches_json_document_sanitization_and_styles() {
-        let via_json: Document =
-            serde_json::from_str(&serde_json::to_string(&Document::capture(projection())).unwrap())
-                .unwrap();
-        let expected = via_json.native().unwrap();
+    fn native_transfer_matches_typed_document_sanitization_and_styles() {
+        use composition_compat::ComponentValue;
+        let via_value =
+            Document::from_value(Document::capture(projection()).into_value().unwrap()).unwrap();
+        let expected = via_value.native().unwrap();
         let actual = NativeDocument::capture(projection()).unwrap();
         assert_eq!(actual.lines, expected.lines);
         assert_eq!(actual.pages, expected.pages);

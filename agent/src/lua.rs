@@ -1,5 +1,7 @@
 use crate::*;
-use composition_compat::{Definition, Interfaces, Loader, LocalExecutor, Value as Foreign};
+use composition_compat::{
+    ComponentValue, Data, Definition, Interfaces, Loader, LocalExecutor, Value as Foreign,
+};
 use composition_core::{Runtime, View};
 use serde_json::Value;
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -50,18 +52,25 @@ impl LuaTools {
         // The tool chunk returns function(arguments, context). It must not write
         // stdout; log output is rejected rather than corrupting terminal frames.
         let source = format!(
-            "local tool=(function()\n{source}\nend)(); return function(ctx) local result=tool(ctx:call('tool.input/v1',nil),ctx);ctx:call('tool.output/v1',result) end"
+            r#"local tool = (function()
+{source}
+end)()
+return function(ctx)
+    local input = ctx:call('tool.input/v2', nil)
+    local result = tool(input, ctx)
+    ctx:call('tool.output/v2', result)
+end"#
         );
         // Validate syntax via backend without running arbitrary top-level code.
         application.start().await.map_err(foreign_error)?;
         application
             .prepare_language(
                 "lua",
-                1,
+                2,
                 composition_compat::language::Prepare {
                     name: name.into(),
                     source,
-                    options: serde_json::json!({}),
+                    options: Data::Map(Default::default()),
                     limits: composition_compat::language::Limits::tool(),
                 },
             )
@@ -177,9 +186,9 @@ impl Tool for LuaTool {
             // A per-call compatibility island gives input/result services fresh
             // identities and prevents state sharing between concurrent calls.
             let interfaces = Interfaces::default();
-            interfaces.declare("tool.input/v1").map_err(foreign_error)?;
+            interfaces.declare("tool.input/v2").map_err(foreign_error)?;
             interfaces
-                .declare("tool.output/v1")
+                .declare("tool.output/v2")
                 .map_err(foreign_error)?;
             let island = Loader::new(local.clone(), interfaces.clone());
             let local2 = local.clone();
@@ -190,13 +199,13 @@ impl Tool for LuaTool {
                         backend: "native".into(),
                         source: String::new(),
                         inject: vec![],
-                        provide: vec!["tool.input/v1".into(), "tool.output/v1".into()],
+                        provide: vec!["tool.input/v2".into(), "tool.output/v2".into()],
                     },
                     move |ctx, _| {
                         let (arg, slot, local) = (arg.clone(), slot.clone(), local2.clone());
                         Box::pin(async move {
                             ctx.provide(
-                                "tool.input/v1",
+                                "tool.input/v2",
                                 local.endpoint(move |_, _| {
                                     let arg = arg.clone();
                                     Box::pin(
@@ -206,7 +215,7 @@ impl Tool for LuaTool {
                             )
                             .await?;
                             ctx.provide(
-                                "tool.output/v1",
+                                "tool.output/v2",
                                 local.endpoint(move |_, value| {
                                     let slot = slot.clone();
                                     Box::pin(async move {
@@ -238,7 +247,7 @@ impl Tool for LuaTool {
                         name: "lua-tool-call".into(),
                         backend: "lua".into(),
                         source: String::new(),
-                        inject: vec!["tool.input/v1".into(), "tool.output/v1".into()],
+                        inject: vec!["tool.input/v2".into(), "tool.output/v2".into()],
                         provide: vec![],
                     },
                     interfaces,
@@ -308,47 +317,12 @@ fn foreign_error(error: composition_compat::Error) -> Error {
     }
 }
 fn to_foreign(value: Value) -> Result<Foreign> {
-    Ok(match value {
-        Value::Null => Foreign::Null,
-        Value::Bool(v) => Foreign::Bool(v),
-        Value::Number(v) => {
-            if let Some(i) = v.as_i64() {
-                Foreign::Integer(i)
-            } else {
-                Foreign::Float(
-                    v.as_f64()
-                        .ok_or_else(|| Error::InvalidArguments("number range".into()))?,
-                )
-            }
-        }
-        Value::String(v) => Foreign::String(v),
-        Value::Array(v) => Foreign::List(v.into_iter().map(to_foreign).collect::<Result<_>>()?),
-        Value::Object(v) => Foreign::Map(
-            v.into_iter()
-                .map(|(k, v)| Ok((k, to_foreign(v)?)))
-                .collect::<Result<_>>()?,
-        ),
-    })
+    Data::from_json(value)
+        .and_then(ComponentValue::into_value)
+        .map_err(|error| Error::InvalidArguments(error.to_string()))
 }
 fn from_foreign(value: Foreign) -> Result<Value> {
-    Ok(match value {
-        Foreign::Null => Value::Null,
-        Foreign::Bool(v) => Value::Bool(v),
-        Foreign::Integer(v) => serde_json::json!(v),
-        Foreign::Float(v) => serde_json::Number::from_f64(v)
-            .map(Value::Number)
-            .ok_or_else(|| Error::InvalidOutput("nonfinite float".into()))?,
-        Foreign::String(v) => Value::String(v),
-        Foreign::List(v) => Value::Array(v.into_iter().map(from_foreign).collect::<Result<_>>()?),
-        Foreign::Map(v) => Value::Object(
-            v.into_iter()
-                .map(|(k, v)| Ok((k, from_foreign(v)?)))
-                .collect::<Result<_>>()?,
-        ),
-        _ => {
-            return Err(Error::InvalidOutput(
-                "tool JSON cannot contain callable/bytes handles".into(),
-            ));
-        }
-    })
+    Data::from_value(value)
+        .and_then(Data::into_json)
+        .map_err(|error| Error::InvalidOutput(error.to_string()))
 }

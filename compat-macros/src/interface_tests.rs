@@ -1,5 +1,7 @@
 //! 宏诊断直接验证syn输入，不靠生成失败的宿主工程掩盖错误
-use super::*;
+use crate::interface::expand as interface;
+use quote::quote;
+use syn::{ItemImpl, parse_quote};
 fn expand(item: ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
     interface(quote!(namespace = "test", name = "api", version = 1), item)
 }

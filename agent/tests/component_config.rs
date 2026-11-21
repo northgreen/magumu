@@ -36,7 +36,7 @@ fn parse(value: Value) -> Result<ComponentConfig> {
 fn strict_component_fields_and_capabilities_are_validated_before_loading() {
     let parsed = parse(manifest()).unwrap();
     assert_eq!(parsed.path, std::path::Path::new("/config/module.lua"));
-    assert_eq!(parsed.interface(), "agent.model_64656d6f/v1");
+    assert_eq!(parsed.interface(), "agent.model_64656d6f/v2");
     let mut custom = manifest();
     custom["backend"] = json!("python");
     assert!(
@@ -50,11 +50,11 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
         json!({"limits":{"instructions":0}}),
         json!({"path":""}),
         json!({"name":"../invalid"}),
-        json!({"requires":["agent.coordinator/v1"]}),
+        json!({"requires":["agent.coordinator/v2"]}),
         json!({"requires":["ui.desktop/v1"]}),
         json!({"requires":["test.x/v01"]}),
         json!({"requires":["test.x/v1","test.x/v1"]}),
-        json!({"requires":["agent.model_64656d6f/v1"]}),
+        json!({"requires":["agent.model_64656d6f/v2"]}),
         json!({"entry":"generate"}),
         json!({"target":{"kind":"model","alias":"","oops":true}}),
     ] {

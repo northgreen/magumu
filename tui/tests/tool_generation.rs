@@ -161,7 +161,7 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
             let scope = app
                 .scope_root(
                     "new.presenter",
-                    vec!["ui.tool_presenters/v1".into(), interface.clone()],
+                    vec!["ui.tool_presenters/v2".into(), interface.clone()],
                 )
                 .await
                 .unwrap();
@@ -172,11 +172,11 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                 scope.context(),
                 next_tui::components::tool_presenters::presenter_contract(),
                 move |_, _, args| {
-                    let Value::String(input) = &args[0] else {
-                        panic!("request required")
-                    };
+                    use composition_compat::ComponentValue;
                     let request =
-                        next_tui::components::tool_presenters::Request::parse(input).unwrap();
+                        next_tui::components::tool_presenters::Request::from_value(args[0].clone())
+                            .unwrap();
+                    request.validate().unwrap();
                     assert_eq!(request.execution.tool_generation, new.generation);
                     assert_eq!(
                         request.execution.output.as_ref().unwrap()["marker"],
@@ -184,23 +184,30 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                     );
                     called.set(called.get() + 1);
                     Box::pin(async {
-                        Ok(Effect::read(Value::String(
-                            r#"{"lines":[{"spans":[{"text":"NEW_RENDERER_ONLY"}]}]}"#.into(),
-                        )))
+                        Ok(Effect::read(
+                            next_tui::components::Document::text("NEW_RENDERER_ONLY")
+                                .into_value()?,
+                        ))
                     })
                 },
             )
             .unwrap();
-            let registry = scope.require("ui.tool_presenters/v1").await.unwrap();
+            let registry = scope.require("ui.tool_presenters/v2").await.unwrap();
             let binding = scope.require(&interface).await.unwrap();
-            let wrong = json!({"tool":"sample.read","generation":old.generation}).to_string();
+            use composition_compat::ComponentValue;
+            let wrong = next_tui::components::tool_presenters::Registration {
+                tool: "sample.read".into(),
+                generation: old.generation,
+            }
+            .into_value()
+            .unwrap();
             assert!(
                 scope
                     .call(
                         &registry,
                         "register",
                         vec![
-                            Value::String(wrong),
+                            wrong,
                             Value::Object(binding.clone()),
                             Value::Object(handler.clone())
                         ]
@@ -213,9 +220,12 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                     &registry,
                     "register",
                     vec![
-                        Value::String(
-                            json!({"tool":"sample.read","generation":new.generation}).to_string(),
-                        ),
+                        next_tui::components::tool_presenters::Registration {
+                            tool: "sample.read".into(),
+                            generation: new.generation,
+                        }
+                        .into_value()
+                        .unwrap(),
                         Value::Object(binding),
                         Value::Object(handler),
                     ],

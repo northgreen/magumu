@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 pub struct ProviderConfig {
     pub name: String,
     pub adapter: String,
-    #[serde(default = "one")]
+    /// Adapter 工厂接口 major，不是配置文件根 version。
+    #[serde(default = "default_adapter_major")]
     pub adapter_version: u32,
     pub endpoint: String,
     pub api_key_env: Option<String>,
@@ -46,8 +47,8 @@ pub struct RetryPolicy {
     pub statuses: Vec<u16>,
     pub transport_errors: bool,
 }
-fn one() -> u32 {
-    1
+fn default_adapter_major() -> u32 {
+    crate::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
 fn concurrency() -> usize {
     4

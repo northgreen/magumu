@@ -2,6 +2,8 @@
 
 包名 `next_tui`，Ratatui 0.30、Crossterm 0.29。UI、agent 与脚本在同一 LocalSet 合作执行，不把解释器移到绘制线程
 
+固定结构化组件接口统一v2，直接使用具有显式稳定身份的ComponentValue DTO，不包装String(JSON)。接口、受限动态参数和错误分层见PROTOCOLS.md，内部约束见components/AGENTS.md；终端/监视/默认工作区等形状未变接口仍为v1，Keymap配置文件仍为version1
+
 ## 分层
 
 - `framework/`：与业务无关的 Desktop、Buffer、Window、Tab、分割树、锚定浮窗、层级、模态、焦点与命中；契约见该目录 AGENTS.md

@@ -6,6 +6,7 @@
 - `src/value.rs`：有界值转换、可调用句柄和本地逆操作
 - `src/object.rs`：通用动态对象代理，方法按Contract发现，不注册业务对象专属userdata
 - `src/portable.rs`和portable/：独立语言模块的稳定ABI后端；prepare只语法编译，instantiate建VM，Lua方法通过模块Host回调访问显式Kernel。数据转换保留null/空列表/名义标签/整数；禁止搬运GuestContext或解释器指针跨ABI
+- portable/backend.rs以native_interface导出LanguageBackend/v2；Description/Prepare直接使用稳定ComponentValue DTO，Factory保留language_factory/v2对象身份，Instantiate记录显式携带kernel能力。Prepare不执行源码顶层，编译器内存受请求限制。旧Backend须重编译，不接受JSON封包回退；Kernel描述/定义同样直接使用结构化反射值
 
 portable的VM释放callback先以Kernel.defer登记，用户逆操作随后登记，LIFO确保用户清理完成后再拆对象表/宿主能力/解释器。调用完成GC释放临时observer，返回结果携带的Host能力须保留到宿主解码。回调Host通道来自CALL任务局部，Kernel目录来自代码owner；模块内部对象方法也走宿主Kernel.invoke_object以保留undo。故障保留原生Session，不能在失败inverse后强制forget_guest
 - `tests/lifecycle.rs`：语法与定义错误、激活失败回滚、输出转换失败仍保留逆操作、清理 Faulted 钉住依赖、修订使用新解释器、过期上下文、名义接口校验及数值和容器往返
@@ -20,7 +21,7 @@ Lua 代码块返回激活函数。服务函数接收 `(argument, caller_context)
 
 LuaContext分别保存调用者context和代码所属owner。导出的函数/对象绑定owner代次；ACTIVE_CALL任务局部作用域携带本次调用者，在缓存代理调用中决定副作用记账对象，不使用可被并发协程覆盖的全局变量。逆操作也进入清理调用作用域。不得把新回调归属于消费者而不是执行它的Lua激活
 
-精确整数使用userdata传递超出双精度范围的i64及全部u64；支持tostring和回传，不隐式转换算术。Record/Variant标签在值转换时保留，结构和名义身份由Contract校验。ctx:integer/record/variant允许脚本主动构造值；对象契约JSON经严格反序列化和validate后才创建端点
+精确整数使用userdata传递超出双精度范围的i64及全部u64；支持tostring和回传，不隐式转换算术。Record/Variant标签在值转换时保留，结构和名义身份由Contract校验。ctx:integer/record/variant允许脚本主动构造值；对象契约直接以结构化值解码并validate后创建端点，不接受JSON字符串
 
 后端不是沙箱或抢占式调度器。准确说明数值精度及 nil、容器处理。共享依赖和原生 LuaJIT 解析结果放在根 Cargo.toml、Cargo.lock
 

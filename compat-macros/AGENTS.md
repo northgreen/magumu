@@ -2,13 +2,21 @@
 
 过程宏包 composition_compat_macros，只依赖 syn/quote，不依赖语言解释器或运行时；由 composition_compat 重新导出
 
+## 模块导航
+
+- `src/lib.rs`：仅保留四个过程宏的语法入口与统一错误输出
+- `src/value_identity.rs`：稳定 DTO 身份解析与属性拒绝规则
+- `src/value/`：`mod.rs` 装配派生；`fields.rs` 共享字段模型和描述/解码片段；`record.rs` 与 `enumeration.rs` 分别生成记录和分支转换。递归描述先占位再展开，不经 JSON
+- `src/interface/`：`parse.rs` 校验身份、方法名和 receiver；`method.rs` 提取返回值、wire 参数及 caller 注入；`contract.rs` 生成有限根身份与完整描述；`dispatch.rs` 保留 Result 错误和 TypedEffect 回执；`client.rs` 生成指纹校验和调用方法；`mod.rs` 只遍历方法并装配片段
+- `src/signature_tests.rs`：独立手写客户端和泛型 DTO 签名基线；诊断正反例在 `interface_tests.rs`、`value_tests.rs`，真实回执与 caller/owner 验证在 `compat/tests/interface_effect.rs`、`interface_identity.rs`
+
 assembly.rs的derive(Component)由composition_host重导出，生成ComponentAssembly和同名Inputs；字段必须显式inject/input，只允许具体具名结构体。inject(identity=inputs.foo())在prepare求值一次，声明和每次激活resolve共用同一Dependency；生成局部变量使用字段序号避免前导下划线/同名组合冲突。inputs要求Clone+'static不要求Send/Serialize；初始化和同步/异步多接口导出只调用具名函数，不藏业务控制流。未知/重复选项、未分类字段与不完整多接口选项必须报错；assembly_tests.rs保留拒绝案例
 
 quote!内部同样按普通Rust代码分行，重复字段Shape和参数解码生成使用具名片段，不以整行TokenStream隐藏分支和错误路径。调整排版不改变生成的公开契约、字段顺序、方法注入、回执或类型化客户端校验；需通过全工作区宏使用者与动态加载测试
 
 native.rs中的native_interface生成composition_native::typed::NativeExport，使用NativeValue转换普通数据/能力，Host参数注入而非外部反序列化，EffectValue保持回执。该宏同样不包含业务语言绑定
 
-`ComponentValue` 为结构体、元组结构体、枚举和具体泛型实例生成语言无关类型描述与值转换。名义类型名称来自完整Rust类型名，递归描述先占位再递归填充，字段集合和分支转换严格校验。不得通过serde_json转换业务Value，否则会丢失对象、函数句柄或整数精度
+`ComponentValue` 为结构体、元组结构体、枚举和具体泛型实例生成语言无关类型描述与值转换。默认名义类型名称来自完整Rust类型名；具体DTO可声明#[component_value(name="demo.request",version=1)]固定wire身份demo.request/v1，不依赖Rust模块路径。名称为非空ASCII字母/数字/._-，版本为无后缀非零u32；显式身份不接受泛型声明，拒绝重复属性/选项、未知选项和嵌套字段/分支属性，解析在value_identity.rs，诊断在value_tests.rs并有compile_fail文档测试。递归描述先占位再递归填充，字段集合和分支转换严格校验。不得通过serde_json转换业务Value，否则会丢失对象、函数句柄或整数精度
 
 `component_interface(namespace,name,version)` 为具体固有impl中的公开&self方法生成Contract、分派和同名Client。异步方法等待时不持有RefCell借用。方法返回Result<T>或Result<TypedEffect<T>>；后者erase时即使输出转换失败也保留undo。生成代码只使用composition_compat的公开API，不生成目标语言特定绑定
 

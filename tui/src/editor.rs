@@ -4,6 +4,8 @@ use unicode_width::UnicodeWidthStr;
 /// Cursor is a UTF-8 byte boundary. Movement/deletion use grapheme clusters.
 #[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "ui.editor.state", version = 2)]
 pub struct Editor {
     pub text: String,
     pub cursor: usize,

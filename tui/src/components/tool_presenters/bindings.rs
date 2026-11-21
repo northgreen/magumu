@@ -16,7 +16,7 @@ mod contract_tests {
             permission: next_agent::Permission::Read,
             parallel: true,
         };
-        let previous = Contract {
+        let mut previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "tool_binding_66732e72656164_7".into(),
@@ -31,6 +31,8 @@ mod contract_tests {
                 },
             )]),
         };
+        previous.interface.major = 2;
+        previous.methods.get_mut("describe").unwrap().output = ToolSpec::shape(&mut previous.types);
         assert_eq!(
             contract(&spec).fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -38,11 +40,11 @@ mod contract_tests {
     }
 }
 pub struct ReadOnlyToolBinding {
-    description: String,
+    description: ToolSpec,
 }
-#[component_interface(namespace = "ui", name = "tool_binding_template", version = 1)]
+#[component_interface(namespace = "ui", name = "tool_binding_template", version = 2)]
 impl ReadOnlyToolBinding {
-    pub fn describe(&self) -> composition_compat::Result<String> {
+    pub fn describe(&self) -> composition_compat::Result<ToolSpec> {
         Ok(self.description.clone())
     }
 }
@@ -101,7 +103,7 @@ fn export_readonly_binding(
     owner: GuestContext,
     executor: composition_compat::LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    let description = serde_json::to_string(&instance.spec).map_err(foreign)?;
+    let description = instance.spec.clone();
     let object = Rc::new(ReadOnlyToolBinding { description }).export_owned(
         &executor,
         owner.core_owner(),

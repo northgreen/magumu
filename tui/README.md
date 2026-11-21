@@ -161,7 +161,7 @@ cargo run -p next-agents -- --keys /你的路径/keys.json
 
 明确退出时先恢复终端，随后请求应用根停止并排空已接受操作。界面组件关闭不直接调用agent.shutdown；应用宿主负责最终组件退役和Journal提交。panic hook 与RAII守卫在错误或panic路径恢复raw mode、粘贴模式、备用屏幕和光标，终端恢复不表示业务清理已成功
 
-内容、编辑器、候选策略和命令都通过共享core调用。`ui.commands/v1`注册的命令会进入同一候选、F9面板和快捷键路由；Tab/Enter补全仍不执行，后续提交才调用处理器。公共处理器只能返回界面提示，不能用JSON伪装调度命令。卸载后撤销注册与临时浮窗，保留用户内容和视图
+内容、编辑器、候选策略和命令都通过共享core的[结构化协议](PROTOCOLS.md)调用。`ui.commands/v2`注册的命令会进入同一候选、F9面板和快捷键路由；Tab/Enter补全仍不执行，后续提交才调用处理器。公共处理器只能返回Execution::Notice，不能用Builtin分支或JSON文本伪装调度命令。卸载后撤销注册与临时浮窗，保留用户内容和视图
 
 自动测试覆盖通用窗口框架、共享编辑和独立视口、浮窗锚定、模态和焦点恢复、Unicode、命令候选，以及真实 Linux PTY 中的多 agent、粘贴、验收、窗口缩放、取消和 panic 恢复
 

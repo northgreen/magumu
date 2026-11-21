@@ -1,6 +1,6 @@
 //! 输出字节仅在 writer 调用期间有效；分配者始终释放自己的内存
 use std::ffi::c_void;
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub type Writer = unsafe extern "C" fn(*mut c_void, *const u8, usize);
 #[repr(C)]
 pub struct NativeApi {

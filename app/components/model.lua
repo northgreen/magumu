@@ -1,11 +1,17 @@
--- 通用模型契约：普通agent循环使用同一观察对象、取消及并发预算
+-- 直接发送名义事件和Result；tokens接收结构化TokenInput
 return function(ctx)
-    return ctx:object(ctx:describe('agent.model_64656d6f/v1'), {
-        tokens=function(args) return ctx:integer(tostring(#args[1]),false) end,
-        generate=function(args)
-            args[2]:push(ctx:json_encode({kind='Text',value='Lua组件模型已完成请求'}))
-            args[2]:push(ctx:json_encode({kind='Finished'}))
-            return '{"Ok":null}'
+    return ctx:object(ctx:describe('agent.model_64656d6f/v2'), {
+        tokens = function(args)
+            local input = args[1]
+            local size = input.case == 'Text' and #input.value.text or 1024
+            return ctx:integer(tostring(size), false)
+        end,
+        generate = function(args)
+            local reply = args[2]:push(ctx:variant('agent.model_event/v1', 'Text', {
+                text = 'Lua组件模型已完成请求'
+            }))
+            if reply.case ~= 'ok' then return reply end
+            return args[2]:push(ctx:variant('agent.model_event/v1', 'Finished', {}))
         end,
     })
 end
