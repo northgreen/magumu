@@ -7,7 +7,10 @@ use composition_compat::{
     LocalFuture, Object, Result, Value,
 };
 use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
+mod assembly;
 pub mod language;
+pub use assembly::{ComponentAssembly, InstalledComponent, PreparedAssembly};
+pub use composition_compat_macros::Component;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

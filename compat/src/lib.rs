@@ -1,7 +1,9 @@
 //! Thread-bound language execution with core-owned lifecycle and inverses.
 extern crate self as composition_compat;
+mod binding;
 mod contract;
 mod convert;
+pub use binding::{ClientBinding, Dependency};
 mod executor;
 mod interface;
 mod json;

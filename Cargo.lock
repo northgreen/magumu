@@ -223,6 +223,7 @@ name = "composition_host"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_compat_macros",
  "core",
  "serde",
  "serde_json",

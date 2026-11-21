@@ -1,9 +1,9 @@
 //! 用同一条实际调用链说明接口声明、对象创建、组件装配、依赖注入和类型化调用
 use composition_compat::{ExportObject, GuestContext, Result, component_interface};
-use composition_host::Application;
-use std::rc::Rc;
+use composition_host::{Application, Component};
 
-struct Echo;
+#[derive(Component)]
+struct Echo {}
 #[component_interface(namespace = "demo", name = "echo", version = 1)]
 impl Echo {
     pub fn echo(&self, text: String) -> Result<String> {
@@ -11,7 +11,9 @@ impl Echo {
     }
 }
 
+#[derive(Component)]
 struct Greeter {
+    #[inject]
     echo: EchoClient,
 }
 #[component_interface(namespace = "demo", name = "greeter", version = 1)]
@@ -35,25 +37,9 @@ async fn run() -> Result<()> {
     application.start().await?;
 
     // 接口宏没有创建组件；provide才将工厂挂到应用根，由core激活和发布对象
-    application
-        .provide(Echo::contract(), |owner, executor| {
-            Box::pin(async move { Rc::new(Echo).export(&executor, owner) })
-        })
-        .await?;
+    application.install::<Echo>(EchoInputs {}).await?;
 
-    application
-        .provide_with(
-            Greeter::contract(),
-            vec![Echo::interface_id().key()],
-            |owner, executor| {
-                Box::pin(async move {
-                    let echo = owner.require_object(&Echo::interface_id().key()).await?;
-                    let echo = EchoClient::new(echo, owner.clone())?;
-                    Rc::new(Greeter { echo }).export(&executor, owner)
-                })
-            },
-        )
-        .await?;
+    application.install::<Greeter>(GreeterInputs {}).await?;
 
     let name = Greeter::interface_id().key();
     let caller = application

@@ -1,8 +1,17 @@
 //! 目标语言无关的描述和分派代码生成
 use proc_macro::TokenStream;
+mod assembly;
+#[cfg(test)]
+mod assembly_tests;
 #[cfg(test)]
 mod interface_tests;
 mod native;
+#[proc_macro_derive(Component, attributes(inject, input, component))]
+pub fn derive_component(input: TokenStream) -> TokenStream {
+    assembly::expand(parse_macro_input!(input as DeriveInput))
+        .unwrap_or_else(|error| error.into_compile_error())
+        .into()
+}
 #[proc_macro_attribute]
 pub fn native_interface(args: TokenStream, input: TokenStream) -> TokenStream {
     native::expand(args.into(), parse_macro_input!(input as ItemImpl))
@@ -508,6 +517,18 @@ fn interface(
                 Ok(Self { object, context })
             }
             #(#clients)*
+        }
+        impl ::composition_compat::ClientBinding for #client {
+            fn contract_at(interface: ::composition_compat::InterfaceId) -> ::composition_compat::Contract {
+                <#ty as ::composition_compat::ExportObject>::contract_at(interface)
+            }
+            fn interface_id() -> ::composition_compat::InterfaceId {
+                <#ty as ::composition_compat::ExportObject>::interface_id()
+            }
+            fn bind(object: ::composition_compat::Object, context: ::composition_compat::GuestContext,
+                interface: ::composition_compat::InterfaceId) -> ::composition_compat::Result<Self> {
+                Self::new_at(object,context,interface)
+            }
         }},
     )
 }

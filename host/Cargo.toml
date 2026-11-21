@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 composition_core.workspace = true
 composition_compat.workspace = true
+composition_compat_macros = { path = "../compat-macros" }
 tokio.workspace = true
 tokio-util.workspace = true
 serde.workspace = true
