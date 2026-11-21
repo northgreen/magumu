@@ -9,6 +9,7 @@
 - `commands.rs`：宿主显式注册component-load/reload/unload/components命令。公共ui.commands只能注册/列举，不能执行宿主命令；只有受限command_control入口可执行
 - 命令装配只转交activate；注册与解析共用COMMANDS，export_handler只转交invoke_command，command_result区分业务提示与协议失败。路径参数保留完整尾部，不做shell拆词；实际调用保留命令调用者context，不能改用装配owner扩大能力。禁止将注册循环、参数解析和manager.invoke重新内联进工厂闭包
 - `tests.rs`/`failure_tests.rs`：真实模型和未知面板、命令、失败恢复与无任务重放
+- 测试同样要求正常分行、具名中间值和明确的准备/触发/断言/回收阶段；LocalSet闭包不能成为压缩整段测试的容器。保留服务身份、实际调用、无重放和端点归零断言，不为整理格式弱化验证
 
 不得允许清单替换Coordinator、Journal、终端、Desktop或权限权威。跨语言回调保留消费者资源记账，但解析目录限制为代码所有者授予集合；描述发现不等于服务调用能力。合作式目录隔离不是原生恶意代码安全边界
 
