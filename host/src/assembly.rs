@@ -63,6 +63,19 @@ pub struct InstalledComponent {
     application: Application,
 }
 impl InstalledComponent {
+    /// 单接口旧管理门面复用同一组件身份，不重复挂载服务
+    pub fn into_service(self) -> Result<crate::Service> {
+        if self.interfaces.len() != 1 {
+            return Err(Error::InvalidDefinition(
+                "多接口组件不能转换为单服务".into(),
+            ));
+        }
+        Ok(crate::Service {
+            interface: self.interfaces[0].clone(),
+            component: self.component,
+            application: self.application,
+        })
+    }
     pub async fn retire(&self) -> Result<()> {
         self.application.retire(self.component).await
     }

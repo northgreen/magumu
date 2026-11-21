@@ -167,21 +167,29 @@ pub async fn install_builtin(application: &Application) -> Result<()> {
         .interfaces()
         .declare_contract(super::model::observer_contract())
         .map_err(|error| Error::Protocol(error.to_string()))?;
-    let descriptor = contract(OPENAI, 1);
     application
-        .provide(descriptor.clone(), move |owner, executor| {
-            let descriptor = descriptor.clone();
-            let adapter = Rc::new(AdapterFactory {
-                pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
-                executor: executor.clone(),
-            });
-            Box::pin(async move {
-                adapter.export_owned(&executor, owner.core_owner(), descriptor.interface)
-            })
-        })
+        .install::<BuiltinAdapterAssembly>(BuiltinAdapterAssemblyInputs {})
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![contract(OPENAI,1)],exports=export_builtin_adapter)]
+struct BuiltinAdapterAssembly {}
+fn export_builtin_adapter(
+    _instance: Rc<BuiltinAdapterAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    let adapter = Rc::new(AdapterFactory {
+        pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
+        executor: executor.clone(),
+    });
+    Ok(vec![adapter.export_owned(
+        &executor,
+        owner.core_owner(),
+        contract(OPENAI, 1).interface,
+    )?])
 }
 pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {
     let client = AdapterFactoryClient::new_at(

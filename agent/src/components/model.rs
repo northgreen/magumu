@@ -189,18 +189,36 @@ pub async fn install(application: &Application, models: Models) -> Result<Models
             clients.insert(alias.clone(), client(application.clone(), &alias));
             continue;
         }
-        let exported = descriptor.clone();
         application
-            .provide(descriptor, move |owner, executor| {
-                let implementation = implementation.clone();
-                let descriptor = exported.clone();
-                Box::pin(async move { export(&executor, owner, descriptor, implementation) })
+            .install::<ModelAssembly>(ModelAssemblyInputs {
+                descriptor,
+                implementation,
             })
             .await
             .map_err(bridge)?;
         clients.insert(alias.clone(), client(application.clone(), &alias));
     }
     Ok(clients)
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![inputs.descriptor.clone()],exports=export_model_assembly)]
+struct ModelAssembly {
+    #[input]
+    descriptor: Contract,
+    #[input]
+    implementation: Rc<dyn Model>,
+}
+fn export_model_assembly(
+    instance: Rc<ModelAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    Ok(vec![export(
+        &executor,
+        owner,
+        instance.descriptor.clone(),
+        instance.implementation.clone(),
+    )?])
 }
 /// Adapter客户端与普通模型使用相同的观察流/取消桥，不复制一套事件执行器
 pub(crate) fn export(

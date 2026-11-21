@@ -72,7 +72,9 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
+#[derive(composition_host::Component)]
 struct WorkspaceService {
+    #[input]
     locks: Rc<RefCell<BTreeMap<PathBuf, Arc<Mutex<()>>>>>,
 }
 #[component_interface(namespace = "agent", name = "workspace", version = 1)]
@@ -144,12 +146,7 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
     }
     let locks = Rc::new(RefCell::new(BTreeMap::<PathBuf, Arc<Mutex<()>>>::new()));
     application
-        .provide(contract(), move |owner, executor| {
-            let service = Rc::new(WorkspaceService {
-                locks: locks.clone(),
-            });
-            Box::pin(async move { service.export(&executor, owner) })
-        })
+        .install::<WorkspaceService>(WorkspaceServiceInputs { locks })
         .await
         .map_err(bridge)?;
     Ok(())

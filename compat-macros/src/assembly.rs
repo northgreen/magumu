@@ -21,6 +21,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     };
     let mut initialize: Option<Expr> = None;
     let mut exports: Option<Expr> = None;
+    let mut async_exports = false;
     let mut contracts: Option<Expr> = None;
     let mut identity: Option<Expr> = None;
     for attr in input
@@ -31,7 +32,8 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         attr.parse_nested_meta(|meta| {
             let target = if meta.path.is_ident("initialize") {
                 &mut initialize
-            } else if meta.path.is_ident("exports") {
+            } else if meta.path.is_ident("exports") || meta.path.is_ident("exports_async") {
+                async_exports = meta.path.is_ident("exports_async");
                 &mut exports
             } else if meta.path.is_ident("contracts") {
                 &mut contracts
@@ -119,7 +121,11 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let initialize = initialize
         .map(|path| quote! {let instance=(#path)(instance,owner.clone(),executor.clone()).await?;});
     let export = if let Some(path) = exports {
-        quote! {(#path)(::std::rc::Rc::new(instance),owner,executor)}
+        if async_exports {
+            quote! {(#path)(::std::rc::Rc::new(instance),owner,executor).await}
+        } else {
+            quote! {(#path)(::std::rc::Rc::new(instance),owner,executor)}
+        }
     } else {
         quote! {Ok(vec![::composition_compat::ExportObject::export_owned(
             ::std::rc::Rc::new(instance),&executor,owner.core_owner(),provided[0].interface.clone()

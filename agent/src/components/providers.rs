@@ -98,25 +98,14 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
                 let provider = provider.clone();
                 let model = model.clone();
                 let policy = policy.clone();
-                let host = application.clone();
-                let dependency =
-                    super::adapter::interface(&provider.adapter, provider.adapter_version);
                 let service = application
-                    .provide_with(
-                        super::model::contract(&alias),
-                        vec![dependency],
-                        move |owner, executor| {
-                            let (provider, model, policy, host) = (
-                                provider.clone(),
-                                model.clone(),
-                                policy.clone(),
-                                host.clone(),
-                            );
-                            Box::pin(async move {
-                                bind(&host, owner, &executor, provider, model, policy).await
-                            })
-                        },
-                    )
+                    .install::<ProviderModelAssembly>(ProviderModelAssemblyInputs {
+                        application: application.clone(),
+                        provider,
+                        model,
+                        policy,
+                        descriptor: super::model::contract(&alias),
+                    })
                     .await
                     .map_err(bridge)?;
                 installed.push(service.component);
@@ -140,6 +129,44 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
         return Err(error);
     }
     result
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![inputs.descriptor.clone()],exports_async=export_provider_model)]
+struct ProviderModelAssembly {
+    #[inject(identity=super::adapter::contract(&inputs.provider.adapter,inputs.provider.adapter_version).interface)]
+    adapter: super::adapter::AdapterFactoryClient,
+    #[input]
+    application: Application,
+    #[input]
+    provider: ProviderConfig,
+    #[input]
+    model: ModelConfig,
+    #[input]
+    policy: Policy,
+    #[input]
+    descriptor: composition_compat::Contract,
+}
+async fn export_provider_model(
+    instance: Rc<ProviderModelAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    let object = bind(
+        &instance.application,
+        owner,
+        &executor,
+        instance.provider.clone(),
+        instance.model.clone(),
+        instance.policy.clone(),
+        instance.adapter.clone(),
+    )
+    .await?;
+    if object.fingerprint() != instance.descriptor.fingerprint()? {
+        return Err(composition_compat::Error::ContractMismatch(
+            "Provider模型装配".into(),
+        ));
+    }
+    Ok(vec![object])
 }
 async fn validate_provider(application: &Application, provider: &ProviderConfig) -> Result<()> {
     let interface = super::adapter::interface(&provider.adapter, provider.adapter_version);
@@ -174,23 +201,17 @@ async fn bind(
     provider: ProviderConfig,
     model: ModelConfig,
     policy: Policy,
+    factory: super::adapter::AdapterFactoryClient,
 ) -> composition_compat::Result<Object> {
-    let dependency = super::adapter::interface(&provider.adapter, provider.adapter_version);
-    let adapter = owner.require_object(&dependency).await?;
-    let descriptor = super::adapter::describe(&owner, &adapter)
-        .await
-        .map_err(foreign)?;
+    let description = factory.describe().await?;
+    let descriptor: super::adapter::Descriptor =
+        serde_json::from_str(&description).map_err(foreign)?;
     super::adapter::validate(&descriptor, &provider).map_err(foreign)?;
     let allows_tools = descriptor.capabilities.tools;
     let request = super::adapter::OpenRequest {
         provider: provider.clone(),
         model: model.clone(),
     };
-    let factory = super::adapter::AdapterFactoryClient::new_at(
-        adapter,
-        owner.clone(),
-        super::adapter::contract(&provider.adapter, provider.adapter_version).interface,
-    )?;
     let client = factory
         .open(serde_json::to_string(&request).map_err(foreign)?)
         .await

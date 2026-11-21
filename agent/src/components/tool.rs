@@ -108,34 +108,53 @@ pub(crate) async fn install(
     spec: &ToolSpec,
     implementation: Rc<dyn Tool>,
 ) -> Result<composition_host::Service> {
-    let contract = contract(spec);
-    let exported = contract.clone();
-    let spec = spec.clone();
     application
-        .provide_with(
-            contract,
-            vec![super::catalog::INTERFACE.into()],
-            move |owner, executor| {
-                let implementation = implementation.clone();
-                let descriptor = exported.clone();
-                let spec = spec.clone();
-                Box::pin(async move {
-                    let catalog = owner.require_object(super::catalog::INTERFACE).await?;
-                    let catalog =
-                        super::catalog::CatalogServiceClient::new(catalog, owner.clone())?;
-                    catalog
-                        .register(serde_json::to_string(&spec).map_err(foreign)?)
-                        .await?;
-                    Rc::new(ToolService { implementation }).export_owned(
-                        &executor,
-                        owner.core_owner(),
-                        descriptor.interface,
-                    )
-                })
-            },
-        )
+        .install::<ToolAssembly>(ToolAssemblyInputs {
+            descriptor: contract(spec),
+            spec: spec.clone(),
+            implementation,
+        })
         .await
+        .and_then(composition_host::InstalledComponent::into_service)
         .map_err(bridge)
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![inputs.descriptor.clone()],initialize=initialize_tool,exports=export_tool)]
+struct ToolAssembly {
+    #[input]
+    descriptor: Contract,
+    #[inject]
+    catalog: super::catalog::CatalogServiceClient,
+    #[input]
+    spec: ToolSpec,
+    #[input]
+    implementation: Rc<dyn Tool>,
+}
+async fn initialize_tool(
+    instance: ToolAssembly,
+    _owner: GuestContext,
+    _executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<ToolAssembly> {
+    instance
+        .catalog
+        .register(serde_json::to_string(&instance.spec).map_err(foreign)?)
+        .await?;
+    Ok(instance)
+}
+fn export_tool(
+    instance: Rc<ToolAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<composition_compat::Object>> {
+    let object = Rc::new(ToolService {
+        implementation: instance.implementation.clone(),
+    })
+    .export_owned(
+        &executor,
+        owner.core_owner(),
+        instance.descriptor.interface.clone(),
+    )?;
+    Ok(vec![object])
 }
 /// 将原生实现接到通用观察者；内部任务继承调用上下文和日志span，不能脱离Run归属
 async fn execute_native(

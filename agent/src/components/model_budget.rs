@@ -1,18 +1,22 @@
 //! 配额属于宿主，不属于实现语言；生成和压缩在同一个模型槽中排队
 use crate::*;
-use composition_compat::{
-    Contract, ExportObject, GuestContext, ObjectRef, TypedEffect, component_interface,
-};
+use composition_compat::{GuestContext, ObjectRef, TypedEffect, component_interface};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 pub const INTERFACE: &str = "agent.model_budget/v1";
+#[cfg(test)]
+use composition_compat::{Contract, ExportObject};
+#[cfg(test)]
 fn contract() -> Contract {
     ModelBudget::contract()
 }
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
 }
+#[derive(composition_host::Component)]
 struct ModelBudget {
+    #[input]
     slots: Rc<RefCell<BTreeMap<String, Arc<tokio::sync::Semaphore>>>>,
+    #[input]
     limit: usize,
 }
 #[component_interface(namespace = "agent", name = "model_budget", version = 1)]
@@ -61,13 +65,7 @@ impl ModelBudget {
 pub async fn install(application: &Application, limit: usize) -> Result<()> {
     let slots = Rc::new(RefCell::new(BTreeMap::new()));
     application
-        .provide(contract(), move |owner, executor| {
-            let service = Rc::new(ModelBudget {
-                slots: slots.clone(),
-                limit,
-            });
-            Box::pin(async move { service.export(&executor, owner) })
-        })
+        .install::<ModelBudget>(ModelBudgetInputs { slots, limit })
         .await
         .map_err(|error| Error::Protocol(format!("模型配额组件：{error}")))?;
     Ok(())

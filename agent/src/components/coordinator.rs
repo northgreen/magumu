@@ -65,27 +65,56 @@ pub(crate) async fn install(
     done: Completion,
 ) -> Result<GuestContext> {
     let owner_slot = Rc::new(RefCell::new(None));
-    let slot = owner_slot.clone();
-    let dependencies = vec![
-        super::journal::INTERFACE.into(),
-        super::workspace::INTERFACE.into(),
-    ];
-
     application
-        .provide_with(contract(), dependencies, move |owner, executor| {
-            let client = client.clone();
-            let done = done.clone();
-            let slot = slot.clone();
-            Box::pin(async move {
-                *slot.borrow_mut() = Some(owner.clone());
-                register_shutdown(&owner, &executor, client.clone(), done).await?;
-                export_coordinator(&executor, owner, client)
-            })
+        .install::<CoordinatorAssembly>(CoordinatorAssemblyInputs {
+            client,
+            done,
+            owner_slot: owner_slot.clone(),
         })
         .await
         .map_err(bridge)?;
 
     owner_slot.borrow_mut().take().ok_or(Error::Interrupted)
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![contract()],initialize=initialize_coordinator,exports=export_assembly)]
+struct CoordinatorAssembly {
+    #[inject]
+    _journal: super::journal::JournalServiceClient,
+    #[inject]
+    _workspace: super::workspace::WorkspaceServiceClient,
+    #[input]
+    client: Client,
+    #[input]
+    done: Completion,
+    #[input]
+    owner_slot: Rc<RefCell<Option<GuestContext>>>,
+}
+async fn initialize_coordinator(
+    instance: CoordinatorAssembly,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<CoordinatorAssembly> {
+    *instance.owner_slot.borrow_mut() = Some(owner.clone());
+    register_shutdown(
+        &owner,
+        &executor,
+        instance.client.clone(),
+        instance.done.clone(),
+    )
+    .await?;
+    Ok(instance)
+}
+fn export_assembly(
+    instance: Rc<CoordinatorAssembly>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    Ok(vec![export_coordinator(
+        &executor,
+        owner,
+        instance.client.clone(),
+    )?])
 }
 
 /// 关闭Actor的责任先登记到组件上；清理时沿已提交的Journal依赖完成最终落盘

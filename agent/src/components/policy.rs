@@ -117,17 +117,29 @@ fn variant(case: &str, value: Wire) -> Wire {
 }
 pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
     application
-        .provide_with(
-            contract(),
-            vec![super::coordinator::INTERFACE.into()],
-            move |owner, executor| {
-                let client = client.clone();
-                Box::pin(async move { export_policy(&executor, owner, client) })
-            },
-        )
+        .install::<PolicyAssembly>(PolicyAssemblyInputs { client })
         .await
         .map_err(bridge)?;
     Ok(())
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![contract()],exports=export_policy_assembly)]
+struct PolicyAssembly {
+    #[inject]
+    _coordinator: super::coordinator::CoordinatorServiceClient,
+    #[input]
+    client: Client,
+}
+fn export_policy_assembly(
+    instance: Rc<PolicyAssembly>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    Ok(vec![export_policy(
+        &executor,
+        owner,
+        instance.client.clone(),
+    )?])
 }
 fn export_policy(
     executor: &LocalExecutor,
