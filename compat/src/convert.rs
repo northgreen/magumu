@@ -10,6 +10,10 @@ pub trait ComponentValue: Sized {
     fn from_value(value: Value) -> Result<Self>;
 }
 pub trait ExportObject: Sized + 'static {
+    /// 对象引用的Shape只需要身份；生成实现不递归展开整个对象契约
+    fn interface_id() -> crate::InterfaceId {
+        Self::contract().interface
+    }
     fn portable_contract() -> Contract;
     fn dispatch_portable(
         &self,
@@ -86,7 +90,7 @@ impl<T: ExportObject> ObjectRef<T> {
 }
 impl<T: ExportObject> ComponentValue for ObjectRef<T> {
     fn shape(_: &mut BTreeMap<String, Shape>) -> Shape {
-        Shape::Object(T::contract().interface)
+        Shape::Object(T::interface_id())
     }
     fn into_value(self) -> Result<Value> {
         Ok(Value::Object(self.object))

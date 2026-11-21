@@ -396,6 +396,11 @@ fn interface(
     }
     Ok(
         quote! {#item impl ::composition_compat::ExportObject for #ty{
+            fn interface_id() -> ::composition_compat::InterfaceId {
+                ::composition_compat::InterfaceId {
+                    namespace: #namespace.into(), name: #name.into(), major: #version
+                }
+            }
             fn portable_contract() -> ::composition_compat::Contract {
                 let mut types = ::std::collections::BTreeMap::new();
                 let methods = ::std::collections::BTreeMap::from([#(#portable_descriptions),*]);

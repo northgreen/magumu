@@ -5,55 +5,85 @@ use crate::{
     scene::{Batch, Tree},
 };
 use composition_compat::{
-    Contract, Effect, Error, GuestContext, InterfaceId, LocalExecutor, Method, Object, Result,
-    Shape, Value,
+    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object, Result, component_interface,
 };
 use composition_core::BindingId;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{rc::Rc, sync::Arc};
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_surface_keeps_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "surface".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "revision".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Integer {
+                            signed: false,
+                            bits: 64,
+                        },
+                    },
+                ),
+                (
+                    "commit".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: Shape::Integer {
+                            signed: false,
+                            bits: 64,
+                        },
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Content {
     pub owner: BindingId,
     pub tree: Arc<Tree>,
 }
 pub fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "surface".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "revision".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Integer {
-                        signed: false,
-                        bits: 64,
-                    },
-                },
-            ),
-            (
-                "commit".into(),
-                Method {
-                    arguments: vec![Shape::String],
-                    output: Shape::Integer {
-                        signed: false,
-                        bits: 64,
-                    },
-                },
-            ),
-        ]),
-    }
+    Surface::contract()
 }
 fn foreign(error: impl std::fmt::Display) -> Error {
     Error::Script(error.to_string())
 }
 #[derive(Clone)]
-struct Surface {
+pub(super) struct Surface {
     authority: Authority,
     buffer: BufferId,
+}
+#[component_interface(namespace = "ui", name = "surface", version = 1)]
+impl Surface {
+    pub async fn revision(&self, caller: GuestContext) -> Result<u64> {
+        let _lease = self.authority.pin(&caller).await?;
+        Ok(self.current()?.1.revision())
+    }
+    pub async fn commit(&self, caller: GuestContext, input: String) -> Result<u64> {
+        let _lease = self.authority.pin(&caller).await?;
+        if caller.is_cleanup() {
+            return Err(foreign("清理阶段不能更新显示树"));
+        }
+        let prepared = self.prepare(input).await?;
+        // 计算池运行期间可收键；必须再次核对原内容owner与绑定，不能仅信任初次pin
+        let _commit_lease = self.authority.pin(&caller).await?;
+        self.publish(prepared)
+    }
 }
 struct Prepared {
     buffer_revision: u64,
@@ -66,16 +96,8 @@ pub(super) fn export(
     authority: Authority,
     buffer: BufferId,
 ) -> Result<Object> {
-    let surface = Surface { authority, buffer };
-    Object::export_owner(
-        executor,
-        surface.authority.code.clone(),
-        contract(),
-        move |caller, method, args| {
-            let surface = surface.clone();
-            Box::pin(async move { surface.dispatch(caller, method, args).await })
-        },
-    )
+    let code = authority.code.clone();
+    Rc::new(Surface { authority, buffer }).export_owned(executor, code, contract().interface)
 }
 impl Surface {
     fn current(&self) -> Result<(u64, Arc<Tree>)> {
@@ -93,31 +115,7 @@ impl Surface {
             .unwrap_or_else(|| Arc::new(Tree::default()));
         Ok((buffer.revision, tree))
     }
-    async fn dispatch(
-        &self,
-        caller: GuestContext,
-        method: String,
-        mut args: Vec<Value>,
-    ) -> Result<Effect> {
-        let _lease = self.authority.pin(&caller).await?;
-        let value = match method.as_str() {
-            "revision" => Value::Unsigned(self.current()?.1.revision()),
-            "commit" => {
-                if caller.is_cleanup() {
-                    return Err(foreign("清理阶段不能更新显示树"));
-                }
-                let Value::String(input) = args.remove(0) else {
-                    unreachable!("已校验的显示树JSON参数")
-                };
-                let prepared = self.prepare(input).await?;
-                // 在计算池运行期间可正常收键；提交前拒绝退役owner与已经改变的绑定
-                let _lease = self.authority.pin(&caller).await?;
-                self.publish(prepared)?
-            }
-            _ => return Err(Error::UnknownMethod(method)),
-        };
-        Ok(Effect::read(value))
-    }
+
     async fn prepare(&self, input: String) -> Result<Prepared> {
         if input.len() > 8_388_608 {
             return Err(foreign("显示更新超过8MiB"));
@@ -152,7 +150,7 @@ impl Surface {
             actions,
         })
     }
-    fn publish(&self, prepared: Prepared) -> Result<Value> {
+    fn publish(&self, prepared: Prepared) -> Result<u64> {
         let (actual_buffer, actual_tree) = self.current()?;
         if actual_buffer != prepared.buffer_revision
             || actual_tree.revision() != prepared.tree_revision
@@ -181,6 +179,6 @@ impl Surface {
         target.revision = next;
         drop(ui);
         self.authority.touch();
-        Ok(Value::Unsigned(revision))
+        Ok(revision)
     }
 }

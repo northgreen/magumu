@@ -1,41 +1,16 @@
 use crate::{Bindings, Ui, key_action};
-use composition_compat::{Contract, InterfaceId, Method, Shape};
+use composition_compat::Contract;
 use composition_host::Scope;
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use next_agent::{Client, Command, Error, Result, Snapshot};
 use ratatui::{Frame, layout::Rect};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 pub const DESKTOP: &str = "ui.desktop/v1";
 const INPUT: &str = "ui.input/v1";
-fn id(name: &str) -> InterfaceId {
-    InterfaceId {
-        namespace: "ui".into(),
-        name: name.into(),
-        major: 1,
-    }
-}
+
 pub fn desktop_contract() -> Contract {
-    Contract {
-        interface: id("desktop"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "detach".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-            (
-                "attach".into(),
-                Method {
-                    arguments: vec![Shape::String, Shape::String],
-                    output: Shape::Object(id("buffer")),
-                },
-            ),
-        ]),
-    }
+    super::desktop_service::contract()
 }
 
 fn bridge(error: composition_compat::Error) -> Error {

@@ -261,6 +261,8 @@ pub(super) async fn install(
                     Box::pin(async move {
                         declare_content_groups(&owner).await?;
                         let desktop = owner.require_object(super::desktop::DESKTOP).await?;
+                        let desktop =
+                            super::desktop_service::DesktopApiClient::new(desktop, owner.clone())?;
                         let cleanup = executor.endpoint(move |_, _| {
                             let desktop = desktop.clone();
                             Box::pin(async move {
@@ -268,7 +270,7 @@ pub(super) async fn install(
                                     Wire::Null,
                                     Box::new(move |context| {
                                         Box::pin(async move {
-                                            desktop.invoke(&context, "detach", vec![]).await?;
+                                            desktop.in_context(context).detach().await?;
                                             Ok(())
                                         })
                                     }),

@@ -11,7 +11,8 @@ use crate::{
     workspace::AppBuffer,
 };
 use composition_compat::{
-    Effect, Error, GuestContext, LocalExecutor, Object, Result, Value as Wire,
+    Contract, Effect, Error, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Result,
+    Value as Wire, component_interface,
 };
 use composition_core::{ActivationOwner, BindingId};
 use composition_host::Application;
@@ -38,6 +39,73 @@ struct DesktopService {
     state: Rc<RefCell<Ui>>,
     registry: Registry,
     changes: watch::Sender<u64>,
+}
+struct DesktopApi {
+    service: DesktopService,
+    executor: LocalExecutor,
+    code: ActivationOwner,
+}
+#[component_interface(namespace = "ui", name = "desktop", version = 1)]
+impl DesktopApi {
+    pub fn detach(&self, caller: GuestContext) -> Result<()> {
+        self.service.detach(caller.identity());
+        Ok(())
+    }
+    pub async fn attach(
+        &self,
+        caller: GuestContext,
+        key: String,
+        title: String,
+    ) -> Result<ObjectRef<super::buffer::BufferService>> {
+        let buffer = self
+            .service
+            .attach(&caller, &self.executor, self.code.clone(), key, title)
+            .await?;
+        ObjectRef::new(buffer)
+    }
+}
+pub(super) fn contract() -> Contract {
+    DesktopApi::contract()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    #[test]
+    fn generated_desktop_keeps_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "desktop".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "detach".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Null,
+                    },
+                ),
+                (
+                    "attach".into(),
+                    Method {
+                        arguments: vec![Shape::String, Shape::String],
+                        output: Shape::Object(InterfaceId {
+                            namespace: "ui".into(),
+                            name: "buffer".into(),
+                            major: 1,
+                        }),
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
 }
 fn foreign(error: impl std::fmt::Display) -> Error {
     Error::Script(error.to_string())
@@ -83,49 +151,14 @@ pub(super) async fn install(
 }
 impl DesktopService {
     fn export(&self, owner: &GuestContext, executor: &LocalExecutor) -> Result<Object> {
-        let service = self.clone();
-        let local = executor.clone();
-        let code = owner.core_owner();
-        Object::export(
-            executor,
-            owner.clone(),
-            desktop_contract(),
-            move |caller, method, args| {
-                let service = service.clone();
-                let executor = local.clone();
-                let code = code.clone();
-                Box::pin(
-                    async move { service.dispatch(caller, method, args, executor, code).await },
-                )
-            },
-        )
+        Rc::new(DesktopApi {
+            service: self.clone(),
+            executor: executor.clone(),
+            code: owner.core_owner(),
+        })
+        .export(executor, owner.clone())
     }
-    async fn dispatch(
-        &self,
-        caller: GuestContext,
-        method: String,
-        mut args: Vec<Wire>,
-        executor: LocalExecutor,
-        code: ActivationOwner,
-    ) -> Result<Effect> {
-        match method.as_str() {
-            "detach" => {
-                self.detach(caller.identity());
-                Ok(Effect::read(Wire::Null))
-            }
-            "attach" => {
-                let Wire::String(key) = args.remove(0) else {
-                    unreachable!("已校验的Buffer键")
-                };
-                let Wire::String(title) = args.remove(0) else {
-                    unreachable!("已校验的Buffer标题")
-                };
-                let buffer = self.attach(&caller, &executor, code, key, title).await?;
-                Ok(Effect::read(Wire::Object(buffer)))
-            }
-            _ => Err(Error::UnknownMethod(method)),
-        }
-    }
+
     fn detach(&self, identity: BindingId) {
         let mut ui = self.state.borrow_mut();
         let buffers = ui

@@ -2,10 +2,15 @@
 use super::{authority::Authority, document::Document};
 use crate::framework::*;
 use composition_compat::{
-    Contract, Effect, Error, GuestContext, InterfaceId, LocalExecutor, Method, Object, Result,
-    Shape, Value as Wire,
+    Contract, Error, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Result,
+    component_interface,
 };
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+#[cfg(test)]
+use composition_compat::{InterfaceId, Method, Shape};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::{cell::RefCell, rc::Rc};
+#[cfg(test)]
 fn id(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "ui".into(),
@@ -13,6 +18,7 @@ fn id(name: &str) -> InterfaceId {
         major: 1,
     }
 }
+#[cfg(test)]
 fn revision_shape() -> Shape {
     Shape::Integer {
         signed: false,
@@ -20,36 +26,102 @@ fn revision_shape() -> Shape {
     }
 }
 pub(super) fn contract() -> Contract {
-    let methods = [
-        ("surface", vec![], Shape::Object(id("surface"))),
-        ("keymap", vec![Shape::String], Shape::Null),
-        ("text", vec![], Shape::String),
-        (
-            "edit",
-            vec![revision_shape(), Shape::String],
-            revision_shape(),
-        ),
-        ("window", vec![Shape::Bool], Shape::Object(id("window"))),
-        (
-            "document",
-            vec![revision_shape(), Shape::String],
-            revision_shape(),
-        ),
-        (
-            "update",
-            vec![revision_shape(), Shape::String],
-            revision_shape(),
-        ),
-        ("revision", vec![], revision_shape()),
-        ("open", vec![Shape::Bool], revision_shape()),
-    ];
-    Contract {
-        interface: id("buffer"),
-        types: BTreeMap::new(),
-        methods: methods
-            .into_iter()
-            .map(|(name, arguments, output)| (name.into(), Method { arguments, output }))
-            .collect(),
+    BufferService::contract()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn generated_buffer_keeps_previous_wire_contract() {
+        let methods = [
+            ("surface", vec![], Shape::Object(id("surface"))),
+            ("keymap", vec![Shape::String], Shape::Null),
+            ("text", vec![], Shape::String),
+            (
+                "edit",
+                vec![revision_shape(), Shape::String],
+                revision_shape(),
+            ),
+            ("window", vec![Shape::Bool], Shape::Object(id("window"))),
+            (
+                "document",
+                vec![revision_shape(), Shape::String],
+                revision_shape(),
+            ),
+            (
+                "update",
+                vec![revision_shape(), Shape::String],
+                revision_shape(),
+            ),
+            ("revision", vec![], revision_shape()),
+            ("open", vec![Shape::Bool], revision_shape()),
+        ];
+        let previous = Contract {
+            interface: id("buffer"),
+            types: BTreeMap::new(),
+            methods: methods
+                .into_iter()
+                .map(|(name, arguments, output)| (name.into(), Method { arguments, output }))
+                .collect(),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
+}
+pub(super) struct BufferService {
+    binding: BoundBuffer,
+    executor: LocalExecutor,
+}
+#[component_interface(namespace = "ui", name = "buffer", version = 1)]
+impl BufferService {
+    pub async fn text(&self, caller: GuestContext) -> Result<String> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding.text()
+    }
+    pub async fn revision(&self, caller: GuestContext) -> Result<u64> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding.revision()
+    }
+    pub async fn keymap(&self, caller: GuestContext, input: String) -> Result<()> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding.bind_keymap(input)
+    }
+    pub async fn edit(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding.edit(expected, text)
+    }
+    pub async fn update(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding.update(expected, text, false)
+    }
+    pub async fn document(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding.update(expected, text, true)
+    }
+    pub async fn window(
+        &self,
+        caller: GuestContext,
+        floating: bool,
+    ) -> Result<ObjectRef<super::window::WindowService>> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding
+            .window_object(&self.executor, &caller, floating)
+    }
+    pub async fn surface(
+        &self,
+        caller: GuestContext,
+    ) -> Result<ObjectRef<super::surface::Surface>> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        self.binding.surface(&self.executor, &caller)
+    }
+    pub async fn open(&self, caller: GuestContext, floating: bool) -> Result<u64> {
+        let _lease = self.binding.authority.pin(&caller).await?;
+        if caller.is_cleanup() {
+            return Err(foreign("退役清理期间不能创建窗口"));
+        }
+        Ok(self.binding.open_window(floating)?.0)
     }
 }
 fn foreign(error: impl std::fmt::Display) -> Error {
@@ -65,50 +137,13 @@ pub(super) struct BoundBuffer {
 }
 impl BoundBuffer {
     pub fn export(&self, executor: &LocalExecutor) -> Result<Object> {
-        let binding = self.clone();
-        let local = executor.clone();
-        Object::export_owner(
-            executor,
-            self.authority.code.clone(),
-            contract(),
-            move |caller, method, args| {
-                let binding = binding.clone();
-                let executor = local.clone();
-                Box::pin(async move { binding.dispatch(&executor, caller, method, args).await })
-            },
-        )
+        Rc::new(BufferService {
+            binding: self.clone(),
+            executor: executor.clone(),
+        })
+        .export_owned(executor, self.authority.code.clone(), contract().interface)
     }
-    async fn dispatch(
-        &self,
-        executor: &LocalExecutor,
-        caller: GuestContext,
-        method: String,
-        mut args: Vec<Wire>,
-    ) -> Result<Effect> {
-        let _lease = self.authority.pin(&caller).await?;
-        let value = match method.as_str() {
-            "window" => self.window_object(executor, &caller, boolean(args.remove(0)))?,
-            "surface" => self.surface(executor, &caller)?,
-            "keymap" => self.bind_keymap(string(args.remove(0)))?,
-            "text" => Wire::String(self.text()?),
-            "edit" => self.edit(unsigned(args.remove(0)), string(args.remove(0)))?,
-            "revision" => Wire::Unsigned(self.revision()?),
-            "update" | "document" => self.update(
-                unsigned(args.remove(0)),
-                string(args.remove(0)),
-                method == "document",
-            )?,
-            "open" => {
-                if caller.is_cleanup() {
-                    return Err(foreign("退役清理期间不能创建窗口"));
-                }
-                let window = self.open_window(boolean(args.remove(0)))?;
-                Wire::Unsigned(window.0)
-            }
-            _ => return Err(Error::UnknownMethod(method)),
-        };
-        Ok(Effect::read(value))
-    }
+
     fn text(&self) -> Result<String> {
         let ui = self.authority.state.borrow();
         let buffer = ui
@@ -125,14 +160,14 @@ impl BoundBuffer {
             .ok_or_else(|| foreign("Buffer已删除"))?
             .revision)
     }
-    fn bind_keymap(&self, input: String) -> Result<Wire> {
+    fn bind_keymap(&self, input: String) -> Result<()> {
         let mut ui = self.authority.state.borrow_mut();
         super::keymap::bind_buffer(&mut ui, &self.key, &input, self.authority.owner.identity())
             .map_err(foreign)?;
         self.authority.touch();
-        Ok(Wire::Null)
+        Ok(())
     }
-    fn edit(&self, expected: u64, text: String) -> Result<Wire> {
+    fn edit(&self, expected: u64, text: String) -> Result<u64> {
         if text.len() > 2_097_152 {
             return Err(foreign("编辑内容超过2MiB"));
         }
@@ -147,9 +182,9 @@ impl BoundBuffer {
         }
         let revision = ui.replace_editor_text(self.id, text).map_err(foreign)?;
         self.authority.touch();
-        Ok(Wire::Unsigned(revision))
+        Ok(revision)
     }
-    fn update(&self, expected: u64, text: String, structured: bool) -> Result<Wire> {
+    fn update(&self, expected: u64, text: String, structured: bool) -> Result<u64> {
         let document = parse_document(&text, structured)?;
         let mut ui = self.authority.state.borrow_mut();
         let target = ui
@@ -172,7 +207,7 @@ impl BoundBuffer {
             .checked_add(1)
             .ok_or_else(|| foreign("Buffer revision耗尽"))?;
         self.authority.touch();
-        Ok(Wire::Unsigned(target.revision))
+        Ok(target.revision)
     }
     /// 用户平铺视图保留；只把本次绑定创建的临时浮窗交给绑定清理回执
     fn open_window(&self, floating: bool) -> Result<WindowId> {
@@ -199,7 +234,7 @@ impl BoundBuffer {
         executor: &LocalExecutor,
         caller: &GuestContext,
         floating: bool,
-    ) -> Result<Wire> {
+    ) -> Result<ObjectRef<super::window::WindowService>> {
         if caller.is_cleanup() {
             return Err(foreign("清理期间不能创建窗口"));
         }
@@ -211,17 +246,21 @@ impl BoundBuffer {
             self.id,
             self.temporary_windows(),
         )?;
-        Ok(Wire::Object(object))
+        ObjectRef::new(object)
     }
-    fn surface(&self, executor: &LocalExecutor, caller: &GuestContext) -> Result<Wire> {
+    fn surface(
+        &self,
+        executor: &LocalExecutor,
+        caller: &GuestContext,
+    ) -> Result<ObjectRef<super::surface::Surface>> {
         if caller.is_cleanup() {
             return Err(foreign("清理期间不能创建Surface"));
         }
-        Ok(Wire::Object(super::surface::export(
+        ObjectRef::new(super::surface::export(
             executor,
             self.authority.clone(),
             self.id,
-        )?))
+        )?)
     }
     fn temporary_windows(&self) -> Rc<RefCell<Vec<WindowId>>> {
         super::desktop_service::temporary_windows(&self.registry, &self.key)
@@ -240,23 +279,4 @@ fn parse_document(text: &str, structured: bool) -> Result<super::document::Nativ
         Document::text(text)
     };
     document.native().map_err(foreign)
-}
-// Object已按契约检查参数；这些解构不做第二套类型转换或静默默认
-fn string(value: Wire) -> String {
-    let Wire::String(value) = value else {
-        unreachable!("已校验的String参数")
-    };
-    value
-}
-fn unsigned(value: Wire) -> u64 {
-    let Wire::Unsigned(value) = value else {
-        unreachable!("已校验的u64参数")
-    };
-    value
-}
-fn boolean(value: Wire) -> bool {
-    let Wire::Bool(value) = value else {
-        unreachable!("已校验的bool参数")
-    };
-    value
 }
