@@ -1,8 +1,8 @@
 # 保留式显示树
 
-显示树是Buffer中的另一种内容表示，不是富文本标记或Document简写。节点有稳定身份，布局、主题和各Window的视口彼此独立
+显示树是统一的底层显示数据，不是富文本标记或Document简写。节点有稳定身份，布局、主题和各Window的视口彼此独立
 
-现有Document/Markdown内容仍有自己的适配与缓存路径；Surface节点已经接入实际Buffer和后台绘制。两种内容不能同时占有同一个Buffer：提交Document或纯文本会切换回文档模式
+Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产生语义文本页后使用同一个Tree/Engine/Layout/paint底座；不存在正文Paragraph回退路径。Surface允许组件直接拥有树；提交Document或纯文本会撤销旧Surface的活动内容身份，不同时占用Buffer
 
 ## 组件与配色边界
 
@@ -61,7 +61,7 @@ ui.highlights/v1.declare('[{"name":"example.title","purpose":"标题"}]')
 
 ## 节点与事务
 
-- `text`：`runs`为`{text, highlight?}`数组，`overflow`为`wrap`、`clip`或`ellipsis`
+- `text`：`runs`为`{text, highlight?, groups?}`数组；`groups`按顺序组合，最多16项，须分别声明。`overflow`为`wrap`、`word_wrap`、`clip`或`ellipsis`；Document使用保持终端Paragraph词边界规则的`word_wrap`
 - `row` / `column`：`children`为节点ID数组，`gap`为终端单元格数
 - `box`：`child`、`padding`、`border`；背景来自高亮组
 - `scroll`：`child`；节点中没有offset或follow状态
@@ -111,14 +111,17 @@ ui.highlights/v1.declare('[{"name":"example.title","purpose":"标题"}]')
 
 树最多4096节点、64层、8MiB文本，每批最多8192项；更新JSON最多8MiB。单个Text最多65536片段，布局总共最多131072屏幕行；终端控制字符被拒绝，不作为ANSI执行
 
+可信Document适配器有独立的源行预算：最多65536源行、65538内部节点，通常每64行合为一页，不能通过Surface获得这个扩大的节点额度。内容更新候选失败不发布节点或索引；窗口布局缓存只保留当前可见宽度与分页。词边界页按稳定前缀复用已有Placement和文本流，避免每次追加重复测量整段历史
+
 Surface操作核对内容所有者代次和Buffer绑定；后台计算前后都复核，旧句柄不能转向同名新提供者。退役保留最后内容及用户窗口，拒绝新更新。纯绘制不调用组件、解析器或工作线程
 
 每个Window/Buffer保留各Scroll的独立偏移；滚轮选择鼠标命中节点最内层的Scroll，点击可切换键盘活动滚动区。同一Buffer分割为多个窗口后滚动互不影响，切Tab不丢失视口，关闭窗口回收相应状态。过滚在输入时按已经显示的边界夹紧，几何或内容已改变但新画面未准备时不将旧命中重定向到新节点
 
-现有内置Document与直接颜色样式的迁移仍在进行，不能把Surface入口已可用视作整个迁移完成
+内置内容只声明/引用语义组。实际色值与默认链接全部位于独立theme_provider；解析、节点和几何缓存均不依赖主题。列表与编辑输入的窗口状态仍由Desktop管理，节点不获得业务控制能力
 
 ## 验证
 
 - `cargo test -p next_tui scene::`：原子事务、图校验、ID/场景隔离、伸缩、Unicode、背景、剪裁、独立滚动和布局缓存
 - `cargo test -p next_tui --test appearance`：实际core调用的授权分离、主题失败原子性及声明清理
 - `cargo test -p next_tui --test scene_surface`：实际Buffer/Surface与终端单元格，颜色切换不改树revision，退役保留画面并拒绝迟到更新
+- `cargo test -p next_tui --test semantic_content`：实际内置对话、用户/工具卡片、Markdown、Tree-sitter和文件工具展示换色；正文/解析/高亮/布局计数不变，paint增加

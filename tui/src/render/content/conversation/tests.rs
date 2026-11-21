@@ -58,7 +58,12 @@ fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explici
         assert_eq!(block.children.len(), 1);
         assert!(block.lines.iter().any(|line| line.to_string() == "进度"));
         if source.error.is_some() {
-            assert_eq!(block.lines[0].style.fg, Some(Color::LightRed));
+            assert!(
+                block.lines[0]
+                    .style
+                    .groups
+                    .contains(&"diagnostic.error".into())
+            );
             assert!(
                 block
                     .lines

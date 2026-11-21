@@ -1,4 +1,9 @@
 use super::*;
+use crate::scene::text::{Line, Style};
+use ratatui::style::Modifier;
+const INK: &str = "ui.text";
+const ACCENT: &str = "ui.accent";
+const MUTED: &str = "ui.muted";
 use crate::workspace::BufferKind;
 use next_agent::{Id, RunState, TaskState};
 mod conversation;
@@ -11,6 +16,7 @@ pub(crate) struct Projection {
     pub items: Vec<ContentItem>,
     pub pages: Vec<Vec<Line<'static>>>,
 }
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ContentItem {
     pub text: String,
     pub style: Style,
@@ -210,8 +216,8 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>, query: &str) -
                             String::new()
                         }
                     )))
-                    .style(Style::default().fg(if failed {
-                        Color::LightRed
+                    .style(Style::group(if failed {
+                        "diagnostic.error"
                     } else {
                         INK
                     }))
@@ -231,8 +237,10 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>, query: &str) -
                 .values()
                 .map(|t| {
                     let color = match t.state {
-                        TaskState::Failed | TaskState::Interrupted => Color::LightRed,
-                        TaskState::AwaitingInput | TaskState::AwaitingReview => Color::Yellow,
+                        TaskState::Failed | TaskState::Interrupted => "diagnostic.error",
+                        TaskState::AwaitingInput | TaskState::AwaitingReview => {
+                            "diagnostic.warning"
+                        }
                         TaskState::Completed => ACCENT,
                         _ => INK,
                     };
@@ -240,7 +248,7 @@ pub(crate) fn build(ui: &Ui, kind: BufferKind, agent: Option<Id>, query: &str) -
                         "#{} {:?} · agent {:?} · v{}\n{}\n验收：{}",
                         t.id, t.state, t.assigned, t.revision, t.title, t.acceptance
                     )))
-                    .style(Style::default().fg(color))
+                    .style(Style::group(color))
                 })
                 .collect();
             Projection {

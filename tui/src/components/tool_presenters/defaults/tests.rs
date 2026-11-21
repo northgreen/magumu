@@ -42,7 +42,7 @@ fn file_read_numbers_and_highlights_the_returned_text_without_reading_disk() {
             .iter()
             .flat_map(NativeBlock::source_lines)
             .flat_map(|line| &line.spans)
-            .filter_map(|span| span.style.fg)
+            .filter_map(|span| span.style.test_style().fg)
             .collect::<std::collections::HashSet<_>>()
             .len()
             > 2

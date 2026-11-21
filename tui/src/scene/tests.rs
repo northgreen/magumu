@@ -11,6 +11,7 @@ fn text(id: u64, value: &str) -> Node {
         geometry: Geometry::default(),
         content: Content::Text {
             runs: vec![Run {
+                groups: vec![],
                 text: value.into(),
                 highlight: None,
             }],
@@ -20,6 +21,97 @@ fn text(id: u64, value: &str) -> Node {
 }
 fn groups() -> BTreeSet<String> {
     BTreeSet::from(["sample.text".into()])
+}
+#[test]
+fn cached_nodes_still_check_current_declarations_and_changed_payloads() {
+    let mut tree = Tree::default();
+    tree.apply(
+        Batch {
+            revision: 0,
+            edits: vec![
+                Edit::Put {
+                    node: text(1, "safe"),
+                },
+                Edit::Root { id: 1 },
+            ],
+        },
+        &groups(),
+    )
+    .unwrap();
+    // 同一个不可变节点命中局部缓存，也必须拒绝已撤销的高亮声明
+    assert!(
+        tree.apply(
+            Batch {
+                revision: 1,
+                edits: vec![]
+            },
+            &BTreeSet::new()
+        )
+        .is_err()
+    );
+    assert_eq!(tree.revision(), 1);
+    let mut branch = tree.clone();
+    assert!(
+        branch
+            .apply(
+                Batch {
+                    revision: 1,
+                    edits: vec![Edit::Put {
+                        node: text(1, "unsafe\u{1b}[31m")
+                    }]
+                },
+                &groups()
+            )
+            .is_err()
+    );
+    // 失败分支与父快照共享缓存不代表共享业务状态或跳过新载荷校验
+    tree.apply(
+        Batch {
+            revision: 1,
+            edits: vec![],
+        },
+        &groups(),
+    )
+    .unwrap();
+    assert_eq!(tree.text(), "safe");
+    assert_eq!(tree.revision(), 2);
+}
+#[test]
+fn every_composed_run_group_must_be_declared_and_composition_is_bounded() {
+    let mut node = text(1, "composed");
+    let Content::Text { runs, .. } = &mut node.content else {
+        unreachable!()
+    };
+    runs[0].groups = vec!["text.bold".into(), "text.italic".into()];
+    let batch = Batch {
+        revision: 0,
+        edits: vec![Edit::Put { node: node.clone() }, Edit::Root { id: 1 }],
+    };
+    let mut tree = Tree::default();
+    assert!(tree.apply(batch.clone(), &groups()).is_err());
+    let mut declared = groups();
+    declared.extend(["text.bold".into(), "text.italic".into()]);
+    tree.apply(batch, &declared).unwrap();
+    let rows = flow::rows(tree.node(1).unwrap(), 80).unwrap();
+    assert_eq!(
+        rows[0].fragments[0].groups,
+        vec!["text.bold", "text.italic"]
+    );
+    let Content::Text { runs, .. } = &mut node.content else {
+        unreachable!()
+    };
+    runs[0].groups = vec!["text.bold".into(); 17];
+    assert!(
+        tree.apply(
+            Batch {
+                revision: 1,
+                edits: vec![Edit::Put { node }]
+            },
+            &declared
+        )
+        .is_err()
+    );
+    assert_eq!(tree.revision(), 1);
 }
 fn initial() -> Tree {
     let mut tree = Tree::default();

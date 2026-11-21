@@ -1,7 +1,7 @@
 //! 表格只在宽度相关布局任务中折行；窄视口改为字段列表，任何列都不能被静默裁掉
 use super::*;
 use crate::components::document::NativeTable;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::Modifier;
 
 pub(super) fn layout(table: &NativeTable, width: usize) -> Vec<Line<'static>> {
     let columns = table.headings.len();
@@ -43,7 +43,7 @@ pub(super) fn layout(table: &NativeTable, width: usize) -> Vec<Line<'static>> {
             .map(|width| "─".repeat(*width))
             .collect::<Vec<_>>()
             .join("─┼─"),
-        Style::default().fg(Color::DarkGray),
+        Style::group("ui.muted"),
     ));
     for cells in &table.rows {
         output.extend(row(cells, &widths, false));
@@ -62,7 +62,7 @@ fn row(cells: &[Line<'static>], widths: &[usize], heading: bool) -> Vec<Line<'st
             let mut spans = Vec::new();
             for (column, width) in widths.iter().enumerate() {
                 if column > 0 {
-                    spans.push(Span::styled(" │ ", Style::default().fg(Color::DarkGray)));
+                    spans.push(Span::styled(" │ ", Style::group("ui.muted")));
                 }
                 let content = wrapped
                     .get(column)

@@ -1,9 +1,6 @@
 //! 内置展示只读已接受的参数与结果；绝不重新读取文件或重跑命令来生成画面
 use super::*;
-use ratatui::{
-    style::{Color, Style},
-    text::{Line, Span},
-};
+use crate::scene::text::{Line, Span, Style};
 
 pub(super) fn project(source: &ToolExecution, detail: bool) -> Vec<NativeBlock> {
     let limit = if detail { 4096 } else { 12 };
@@ -53,7 +50,7 @@ pub(super) fn project(source: &ToolExecution, detail: bool) -> Vec<NativeBlock> 
                         0,
                         Span::styled(
                             format!("{:>5} │ ", start.saturating_add(index as u64)),
-                            Style::default().fg(Color::DarkGray),
+                            Style::group("ui.muted"),
                         ),
                     );
                     line
@@ -99,17 +96,14 @@ pub(super) fn project(source: &ToolExecution, detail: bool) -> Vec<NativeBlock> 
                         .map(ToString::to_string)
                         .unwrap_or_else(|| "未知".into())
                 )));
-                for (name, color) in [("stdout", Color::Gray), ("stderr", Color::LightRed)] {
-                    lines.push(Line::styled(
-                        name.to_uppercase(),
-                        Style::default().fg(color),
-                    ));
+                for (name, color) in [("stdout", "ui.text"), ("stderr", "diagnostic.error")] {
+                    lines.push(Line::styled(name.to_uppercase(), Style::group(color)));
                     let value = output[name].as_str().unwrap_or("");
                     if value.is_empty() {
-                        lines.push(Line::styled("（空）", Style::default().fg(Color::DarkGray)));
+                        lines.push(Line::styled("（空）", Style::group("ui.muted")));
                     } else {
                         lines.extend(value.lines().take(limit).map(|line| {
-                            Line::styled(crate::render::safe(line), Style::default().fg(color))
+                            Line::styled(crate::render::safe(line), Style::group(color))
                         }));
                         folded(&mut lines, value.lines().count(), limit);
                     }
@@ -133,10 +127,7 @@ pub(super) fn project(source: &ToolExecution, detail: bool) -> Vec<NativeBlock> 
         }
     }
     if lines.is_empty() {
-        lines.push(Line::styled(
-            "暂无结果",
-            Style::default().fg(Color::DarkGray),
-        ));
+        lines.push(Line::styled("暂无结果", Style::group("ui.muted")));
     }
     vec![NativeBlock {
         lines: lines.into(),
@@ -147,7 +138,7 @@ fn folded(lines: &mut Vec<Line<'static>>, count: usize, limit: usize) {
     if count > limit {
         lines.push(Line::styled(
             format!("…折叠 {} 行 · F5 查看详情与完整原始JSON", count - limit),
-            Style::default().fg(Color::DarkGray),
+            Style::group("ui.muted"),
         ));
     }
 }
@@ -180,7 +171,7 @@ fn diff(old: &str, new: &str, limit: usize) -> Vec<Line<'static>> {
             before + 1,
             prefix - before + added + after
         ),
-        Style::default().fg(Color::Cyan),
+        Style::group("diff.header"),
     ));
     let changes = old[before..prefix]
         .iter()
@@ -205,16 +196,16 @@ fn diff(old: &str, new: &str, limit: usize) -> Vec<Line<'static>> {
     for (kind, line) in changes.take(limit) {
         lines.push(Line::styled(
             format!("{kind}{}", crate::render::safe(line.trim_end_matches('\n'))),
-            Style::default().fg(match kind {
-                '-' => Color::LightRed,
-                '+' => Color::LightGreen,
-                _ => Color::Gray,
+            Style::group(match kind {
+                '-' => "diagnostic.error",
+                '+' => "diff.add",
+                _ => "ui.text",
             }),
         ));
         if !line.ends_with('\n') {
             lines.push(Line::styled(
                 "\\ No newline at end of file",
-                Style::default().fg(Color::DarkGray),
+                Style::group("ui.muted"),
             ));
         }
     }

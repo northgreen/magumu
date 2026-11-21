@@ -1,0 +1,133 @@
+//! 保留式文本的词边界折行；与终端Paragraph的trim=false规则保持一致
+use super::{flow::TextRow, tree::Run};
+use std::collections::VecDeque;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+#[derive(Clone)]
+struct Glyph<'a> {
+    text: &'a str,
+    run: &'a Run,
+}
+impl Glyph<'_> {
+    fn width(&self) -> usize {
+        self.text.width()
+    }
+    fn whitespace(&self) -> bool {
+        self.text != "\u{a0}" && self.text.chars().all(char::is_whitespace)
+    }
+}
+#[derive(Default)]
+struct Wrapper<'a> {
+    rows: Vec<Vec<Glyph<'a>>>,
+    line: Vec<Glyph<'a>>,
+    word: Vec<Glyph<'a>>,
+    spaces: VecDeque<Glyph<'a>>,
+    line_width: usize,
+    word_width: usize,
+    space_width: usize,
+    previous_word: bool,
+}
+impl<'a> Wrapper<'a> {
+    fn finish_segment(&mut self) {
+        self.line.extend(self.spaces.drain(..));
+        self.line.append(&mut self.word);
+        self.line_width += self.space_width + self.word_width;
+        self.space_width = 0;
+        self.word_width = 0;
+    }
+    fn finish_row(&mut self, width: usize) {
+        self.rows.push(std::mem::take(&mut self.line));
+        let mut remaining = width.saturating_sub(self.line_width);
+        self.line_width = 0;
+        while self
+            .spaces
+            .front()
+            .is_some_and(|glyph| glyph.width() <= remaining)
+        {
+            let glyph = self.spaces.pop_front().expect("已检查空格队列");
+            self.space_width -= glyph.width();
+            remaining -= glyph.width();
+        }
+    }
+    fn push(&mut self, glyph: Glyph<'a>, width: usize) {
+        let size = glyph.width();
+        if size > width {
+            return;
+        }
+        let whitespace = glyph.whitespace();
+        if (self.previous_word && whitespace)
+            || (self.line.is_empty() && self.word_width + self.space_width + size > width)
+        {
+            self.finish_segment();
+        }
+        if self.line_width >= width
+            || (size > 0 && self.line_width + self.space_width + self.word_width >= width)
+        {
+            self.finish_row(width);
+            if whitespace && self.spaces.is_empty() {
+                return;
+            }
+        }
+        if whitespace {
+            self.space_width += size;
+            self.spaces.push_back(glyph);
+        } else {
+            self.word_width += size;
+            self.word.push(glyph);
+        }
+        self.previous_word = !whitespace;
+    }
+    fn finish(mut self) -> Vec<TextRow> {
+        self.finish_segment();
+        if !self.line.is_empty() || self.rows.is_empty() {
+            self.rows.push(self.line);
+        }
+        self.rows
+            .into_iter()
+            .map(|glyphs| {
+                let mut row = TextRow::default();
+                for glyph in glyphs {
+                    row.push(
+                        glyph.text,
+                        glyph.run.highlight.as_deref(),
+                        &glyph.run.groups,
+                    );
+                }
+                row
+            })
+            .collect()
+    }
+}
+pub(super) fn rows(runs: &[Run], width: u16) -> Vec<TextRow> {
+    if width == 0 {
+        return vec![];
+    }
+    let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+    let mut index = 0;
+    let mut end = runs.first().map_or(0, |run| run.text.len());
+    let mut wrapper = Wrapper::default();
+    let mut rows = Vec::new();
+    let mut source_line = 0;
+    for (offset, text) in text.grapheme_indices(true) {
+        while offset >= end && index + 1 < runs.len() {
+            index += 1;
+            end += runs[index].text.len();
+        }
+        if text == "\n" {
+            rows.extend(wrapper.finish().into_iter().map(|mut row| {
+                row.source_line = source_line;
+                row
+            }));
+            wrapper = Wrapper::default();
+            source_line += 1;
+        } else if let Some(run) = runs.get(index) {
+            wrapper.push(Glyph { text, run }, width as usize);
+        }
+    }
+    rows.extend(wrapper.finish().into_iter().map(|mut row| {
+        row.source_line = source_line;
+        row
+    }));
+    rows
+}

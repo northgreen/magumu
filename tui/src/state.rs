@@ -35,7 +35,8 @@ pub struct Ui {
     pub(crate) action_directory: crate::components::action_registry::Directory,
     pub(crate) keymaps: crate::keymap::Keymaps,
     pub(crate) input_state: crate::keymap::InputState,
-    pub(crate) paragraphs: BTreeMap<crate::framework::WindowId, crate::render::ParagraphCache>,
+    pub(crate) document_frames: BTreeMap<crate::framework::WindowId, crate::render::DocumentFrame>,
+    pub(crate) document_failures: BTreeMap<(crate::framework::BufferId, u16, usize), u64>,
     pub(crate) commands_dirty: bool,
     pub(crate) content_generation: u64,
     pub(crate) history_lines:
@@ -216,7 +217,7 @@ impl Ui {
             .update_buffer(buffer, |content| {
                 content.lines = text
                     .lines()
-                    .map(|line| ratatui::text::Line::from(line.to_owned()))
+                    .map(|line| crate::scene::text::Line::from(line.to_owned()))
                     .collect();
             })
             .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
@@ -357,7 +358,8 @@ impl Ui {
             keymaps: crate::keymap::Keymaps::compile(crate::keymap::defaults())
                 .expect("内置Keymap有效"),
             input_state: Default::default(),
-            paragraphs: BTreeMap::new(),
+            document_frames: BTreeMap::new(),
+            document_failures: BTreeMap::new(),
             commands_dirty: true,
             content_generation: 0,
             history_lines: Default::default(),

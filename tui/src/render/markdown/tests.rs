@@ -26,18 +26,18 @@ fn inline_emphasis_lists_links_and_safe_html_are_rendered() {
     ] {
         assert!(text.contains(part), "missing {part}: {text}");
     }
-    assert!(
-        lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.style.add_modifier.contains(Modifier::ITALIC))
-    );
-    assert!(
-        lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .any(|span| span.style.add_modifier.contains(Modifier::CROSSED_OUT))
-    );
+    assert!(lines.iter().flat_map(|line| &line.spans).any(|span| {
+        span.style
+            .test_style()
+            .add_modifier
+            .contains(Modifier::ITALIC)
+    }));
+    assert!(lines.iter().flat_map(|line| &line.spans).any(|span| {
+        span.style
+            .test_style()
+            .add_modifier
+            .contains(Modifier::CROSSED_OUT)
+    }));
 }
 #[test]
 fn all_grammars_produce_token_colours_and_preserve_source() {
@@ -60,7 +60,7 @@ fn all_grammars_produce_token_colours_and_preserve_source() {
         let styles = lines
             .iter()
             .flat_map(|line| &line.spans)
-            .filter_map(|span| span.style.fg)
+            .filter_map(|span| span.style.test_style().fg)
             .collect::<std::collections::HashSet<_>>();
         assert!(styles.len() > 1, "no token highlighting: {language}");
     }
@@ -110,6 +110,10 @@ async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_indepe
             .flat_map(|block| block.source_lines())
             .flat_map(|line| &line.spans)
             .any(|span| span.content.contains("中文")
-                && span.style.add_modifier.contains(Modifier::BOLD))
+                && span
+                    .style
+                    .test_style()
+                    .add_modifier
+                    .contains(Modifier::BOLD))
     );
 }

@@ -52,12 +52,15 @@ pub struct Run {
     pub text: String,
     #[serde(default)]
     pub highlight: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Overflow {
     #[default]
     Wrap,
+    WordWrap,
     Clip,
     Ellipsis,
 }
@@ -142,6 +145,26 @@ pub struct Tree {
     parents: BTreeMap<NodeId, NodeId>,
     high_water: NodeId,
     versions: BTreeMap<NodeId, u64>,
+    // 不可变节点的局部校验可复用；图结构和当前声明能力仍在每批更新时检查
+    checks: Arc<std::sync::Mutex<BTreeMap<NodeId, Arc<NodeCheck>>>>,
+}
+#[derive(Clone, Debug)]
+struct NodeCheck {
+    node: Arc<Node>,
+    bytes: usize,
+    groups: BTreeSet<String>,
+}
+impl NodeCheck {
+    fn groups(node: &Node) -> BTreeSet<String> {
+        let mut groups = node.highlight.iter().cloned().collect::<BTreeSet<_>>();
+        if let Content::Text { runs, .. } = &node.content {
+            for run in runs {
+                groups.extend(run.highlight.iter().cloned());
+                groups.extend(run.groups.iter().cloned());
+            }
+        }
+        groups
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
@@ -188,10 +211,55 @@ impl Tree {
     }
     /// 在候选快照上校验整批操作；失败既不改节点，也不推进revision
     pub fn apply(&mut self, batch: Batch, groups: &BTreeSet<String>) -> Result<Commit> {
+        self.apply_limited(batch, groups, 4096, 8192)
+    }
+    /// 已校验Document的源行节点；独立预算不扩大公开Surface的4096节点边界
+    pub(crate) fn apply_document(
+        mut self,
+        batch: Batch,
+        groups: &BTreeSet<String>,
+    ) -> Result<Self> {
+        if batch.revision != self.revision || batch.edits.len() > 131_076 {
+            return Err(invalid("Document显示树批次无效"));
+        }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("显示树revision耗尽"))?;
+        let previous_high_water = self.high_water;
+        for edit in batch.edits {
+            match edit {
+                Edit::Put { node } => {
+                    if !self.nodes.contains_key(&node.id) && node.id <= previous_high_water {
+                        return Err(invalid("显示节点ID已退役或未单调递增"));
+                    }
+                    self.high_water = self.high_water.max(node.id);
+                    self.versions.insert(node.id, revision);
+                    self.nodes.insert(node.id, Arc::new(node));
+                }
+                Edit::Remove { id } => {
+                    self.nodes.remove(&id);
+                    self.versions.remove(&id);
+                }
+                Edit::Root { id } => self.root = Some(id),
+                Edit::Clear => return Err(invalid("Document适配器不能清空场景身份")),
+            }
+        }
+        self.parents = self.validate(groups, 65_538)?;
+        self.revision = revision;
+        Ok(self)
+    }
+    fn apply_limited(
+        &mut self,
+        batch: Batch,
+        groups: &BTreeSet<String>,
+        max_nodes: usize,
+        max_edits: usize,
+    ) -> Result<Commit> {
         if batch.revision != self.revision {
             return Err(invalid("显示树revision不匹配"));
         }
-        if batch.edits.len() > 8192 {
+        if batch.edits.len() > max_edits {
             return Err(invalid("显示树更新超过8192项"));
         }
         let mut next = self.clone();
@@ -234,7 +302,7 @@ impl Tree {
                 }
             }
         }
-        next.parents = next.validate(groups)?;
+        next.parents = next.validate(groups, max_nodes)?;
         for id in dirty.clone() {
             mark_ancestors(id, &self.parents, &mut dirty);
             mark_ancestors(id, &next.parents, &mut dirty);
@@ -256,9 +324,13 @@ impl Tree {
         *self = next;
         Ok(result)
     }
-    fn validate(&self, groups: &BTreeSet<String>) -> Result<BTreeMap<NodeId, NodeId>> {
-        if self.nodes.len() > 4096 {
-            return Err(invalid("显示树最多4096节点"));
+    fn validate(
+        &self,
+        groups: &BTreeSet<String>,
+        max_nodes: usize,
+    ) -> Result<BTreeMap<NodeId, NodeId>> {
+        if self.nodes.len() > max_nodes {
+            return Err(invalid(format!("显示树最多{max_nodes}节点")));
         }
         let Some(root) = self.root else {
             if self.nodes.is_empty() {
@@ -270,6 +342,10 @@ impl Tree {
         let mut visited = BTreeSet::new();
         let mut parents = BTreeMap::new();
         let mut bytes = 0usize;
+        self.checks
+            .lock()
+            .expect("节点校验缓存锁中毒")
+            .retain(|id, _| self.nodes.contains_key(id));
         while let Some((id, depth)) = pending.pop() {
             if depth >= 64 || !visited.insert(id) {
                 return Err(invalid("显示树存在循环、共享子节点或深度超过64层"));
@@ -281,51 +357,83 @@ impl Tree {
             if id == 0 || node.id != id {
                 return Err(invalid("显示节点ID无效"));
             }
-            check_group(node.highlight.as_deref(), groups)?;
-            if let Some(action) = &node.click {
-                if !valid_name(&action.id) || action.version == 0 {
-                    return Err(invalid("节点动作引用无效"));
+            if node.content.children().len() > max_nodes {
+                return Err(invalid(format!("单节点子节点数量超过{max_nodes}")));
+            }
+            let cached = self
+                .checks
+                .lock()
+                .expect("节点校验缓存锁中毒")
+                .get(&id)
+                .filter(|check| Arc::ptr_eq(&check.node, node))
+                .cloned();
+            if let Some(check) = cached {
+                for group in &check.groups {
+                    check_group(Some(group), groups)?;
                 }
-                let size = serde_json::to_vec(&action.arguments)
-                    .map_err(|error| invalid(error.to_string()))?
-                    .len();
-                if size > 65536 {
-                    return Err(invalid("节点动作参数超过64KiB"));
-                }
-                bytes = bytes.saturating_add(size);
-            }
-            if node.content.children().len() > 4096 {
-                return Err(invalid("单节点子节点数量超过4096"));
-            }
-            let g = &node.geometry;
-            if g.max_width.is_some_and(|max| max < g.min_width)
-                || g.max_height.is_some_and(|max| max < g.min_height)
-                || matches!(g.width, Size::Flex { weight: 0 })
-                || matches!(g.height, Size::Flex { weight: 0 })
-            {
-                return Err(invalid("显示节点尺寸约束无效"));
-            }
-            match &node.content {
-                Content::Text { runs, .. } => {
-                    if runs.len() > 65536 {
-                        return Err(invalid("文本片段数量超过65536"));
+                bytes = bytes.saturating_add(check.bytes);
+            } else {
+                let before = bytes;
+                check_group(node.highlight.as_deref(), groups)?;
+                if let Some(action) = &node.click {
+                    if !valid_name(&action.id) || action.version == 0 {
+                        return Err(invalid("节点动作引用无效"));
                     }
-                    for run in runs {
-                        check_group(run.highlight.as_deref(), groups)?;
-                        bytes = bytes.saturating_add(run.text.len());
-                        if run
-                            .text
-                            .chars()
-                            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-                        {
-                            return Err(invalid("显示文本包含终端控制字符"));
+                    let size = serde_json::to_vec(&action.arguments)
+                        .map_err(|error| invalid(error.to_string()))?
+                        .len();
+                    if size > 65536 {
+                        return Err(invalid("节点动作参数超过64KiB"));
+                    }
+                    bytes = bytes.saturating_add(size);
+                }
+                if node.content.children().len() > max_nodes {
+                    return Err(invalid(format!("单节点子节点数量超过{max_nodes}")));
+                }
+                let g = &node.geometry;
+                if g.max_width.is_some_and(|max| max < g.min_width)
+                    || g.max_height.is_some_and(|max| max < g.min_height)
+                    || matches!(g.width, Size::Flex { weight: 0 })
+                    || matches!(g.height, Size::Flex { weight: 0 })
+                {
+                    return Err(invalid("显示节点尺寸约束无效"));
+                }
+                match &node.content {
+                    Content::Text { runs, .. } => {
+                        if runs.len() > 65536 {
+                            return Err(invalid("文本片段数量超过65536"));
+                        }
+                        for run in runs {
+                            check_group(run.highlight.as_deref(), groups)?;
+                            if run.groups.len() > 16 {
+                                return Err(invalid("文本片段最多组合16个高亮组"));
+                            }
+                            for group in &run.groups {
+                                check_group(Some(group), groups)?;
+                            }
+                            bytes = bytes.saturating_add(run.text.len());
+                            if run
+                                .text
+                                .chars()
+                                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                            {
+                                return Err(invalid("显示文本包含终端控制字符"));
+                            }
                         }
                     }
+                    Content::Box { padding, .. } if *padding > 64 => {
+                        return Err(invalid("显示节点内边距超过64单元格"));
+                    }
+                    _ => {}
                 }
-                Content::Box { padding, .. } if *padding > 64 => {
-                    return Err(invalid("显示节点内边距超过64单元格"));
-                }
-                _ => {}
+                self.checks.lock().expect("节点校验缓存锁中毒").insert(
+                    id,
+                    Arc::new(NodeCheck {
+                        node: node.clone(),
+                        bytes: bytes - before,
+                        groups: NodeCheck::groups(node),
+                    }),
+                );
             }
             if bytes > 8 * 1024 * 1024 {
                 return Err(invalid("显示树文本超过8MiB"));

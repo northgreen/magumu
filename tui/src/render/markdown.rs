@@ -4,15 +4,13 @@ mod highlight;
 pub(crate) fn code(source: &str, language: &str) -> Vec<Line<'static>> {
     highlight::code(source, language)
 }
-use super::{ACCENT, INK, MUTED, safe};
+use super::safe;
 use crate::components::document::{NativeBlock, NativeTable};
+use crate::scene::text::{Line, Span, Style};
 pub(crate) use cache::prepare;
 pub(crate) use cache::ready;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use ratatui::{
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-};
+use ratatui::style::Modifier;
 
 #[derive(Default)]
 struct Formatter {
@@ -44,6 +42,7 @@ pub(crate) fn render(source: &str) -> Vec<Line<'static>> {
         .collect()
 }
 fn render_mode(source: &str, live: bool) -> Vec<NativeBlock> {
+    crate::scene::statistics::markdown();
     let mut formatter = Formatter::default();
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
@@ -82,7 +81,9 @@ impl Formatter {
     fn style(&self) -> Style {
         self.styles
             .iter()
-            .fold(Style::default().fg(INK), |style, next| style.patch(*next))
+            .fold(Style::group("ui.text"), |style, next| {
+                style.patch(next.clone())
+            })
     }
     fn push(&mut self, text: &str) {
         let style = self.style();
@@ -96,11 +97,11 @@ impl Formatter {
         if self.quote > 0 {
             spans.push(Span::styled(
                 "│ ".repeat(self.quote),
-                Style::default().fg(MUTED),
+                Style::group("ui.muted"),
             ));
         }
         if let Some(prefix) = self.item_prefix.take() {
-            spans.push(Span::styled(prefix, Style::default().fg(ACCENT)));
+            spans.push(Span::styled(prefix, Style::group("ui.accent")));
         } else if !self.lists.is_empty() {
             spans.push(Span::raw("  ".repeat(self.lists.len())));
         }
@@ -130,15 +131,14 @@ impl Formatter {
                             &language
                         }
                     ),
-                    Style::default().fg(MUTED),
+                    Style::group("ui.muted"),
                 ));
                 self.lines.extend(if self.live {
                     highlight::stream(&source, &language)
                 } else {
                     highlight::code(&source, &language)
                 });
-                self.lines
-                    .push(Line::styled("└", Style::default().fg(MUTED)));
+                self.lines.push(Line::styled("└", Style::group("ui.muted")));
                 self.gap();
             }
             return;
@@ -150,9 +150,7 @@ impl Formatter {
             Event::Code(text) => {
                 self.spans.push(Span::styled(
                     safe(&text),
-                    Style::default()
-                        .fg(Color::Rgb(227, 195, 128))
-                        .bg(Color::Rgb(30, 40, 42)),
+                    self.style().patch(Style::group("markdown.code")),
                 ));
             }
             // 终端保留源换行，既便于阅读流式日志，也避免长段落被拼成单条巨型逻辑行
@@ -160,7 +158,7 @@ impl Formatter {
             Event::Rule => {
                 self.gap();
                 self.lines
-                    .push(Line::styled("────────────────", Style::default().fg(MUTED)));
+                    .push(Line::styled("────────────────", Style::group("ui.muted")));
                 self.gap();
             }
             Event::TaskListMarker(done) => self.push(if done { "[✓] " } else { "[ ] " }),
@@ -173,8 +171,7 @@ impl Formatter {
             Tag::Paragraph => {}
             Tag::Heading { .. } => {
                 self.gap();
-                self.styles
-                    .push(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+                self.styles.push(Style::group("markdown.heading"));
             }
             Tag::Strong => self
                 .styles
@@ -218,11 +215,7 @@ impl Formatter {
             }
             Tag::Link { dest_url, .. } => {
                 self.link.push(dest_url.to_string());
-                self.styles.push(
-                    Style::default()
-                        .fg(ACCENT)
-                        .add_modifier(Modifier::UNDERLINED),
-                );
+                self.styles.push(Style::group("markdown.link"));
             }
             Tag::Image { dest_url, .. } => {
                 self.push("[图片] ");

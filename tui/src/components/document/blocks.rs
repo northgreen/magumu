@@ -71,7 +71,7 @@ impl NativeBlock {
         1 + self.children.iter().map(Self::count).sum::<usize>()
     }
     pub fn valid_shape(&self) -> bool {
-        if self.card.is_some_and(|(_, padding)| padding > 4)
+        if self.card.as_ref().is_some_and(|(_, padding)| *padding > 4)
             || (!self.children.is_empty() && self.card.is_none())
         {
             return false;

@@ -7,22 +7,26 @@ use unicode_width::UnicodeWidthStr;
 pub struct Fragment {
     pub text: String,
     pub highlight: Option<String>,
+    pub groups: Vec<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextRow {
     pub fragments: Vec<Fragment>,
     pub width: u16,
+    pub source_line: usize,
 }
 impl TextRow {
-    fn push(&mut self, text: &str, highlight: Option<&str>) {
+    pub(super) fn push(&mut self, text: &str, highlight: Option<&str>, groups: &[String]) {
         if let Some(last) = self.fragments.last_mut()
             && last.highlight.as_deref() == highlight
+            && last.groups == groups
         {
             last.text.push_str(text);
         } else {
             self.fragments.push(Fragment {
                 text: text.into(),
                 highlight: highlight.map(str::to_owned),
+                groups: groups.to_vec(),
             });
         }
         self.width = self
@@ -44,7 +48,7 @@ impl TextRow {
                 self.fragments.pop();
             }
         }
-        self.push("…", None);
+        self.push("…", None, &[]);
     }
 }
 pub fn natural_width(node: &Node) -> u32 {
@@ -75,21 +79,36 @@ pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
     if width == 0 {
         return Ok(Vec::new());
     }
+    if *overflow == Overflow::WordWrap {
+        let rows = super::word_wrap::rows(runs, width);
+        if rows.len() > 131_072 {
+            return Err(invalid("文本排版超过131072屏幕行"));
+        }
+        return Ok(rows);
+    }
     let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
     let mut result = vec![TextRow::default()];
     let mut run_index = 0;
     let mut end = runs.first().map_or(0, |run| run.text.len());
     let mut clipped = false;
+    let mut source_line = 0;
     for (offset, glyph) in text.grapheme_indices(true) {
         while offset >= end && run_index + 1 < runs.len() {
             run_index += 1;
             end += runs[run_index].text.len();
         }
         if glyph == "\n" {
-            result.push(TextRow::default());
+            source_line += 1;
+            result.push(TextRow {
+                source_line,
+                ..TextRow::default()
+            });
             clipped = false;
         } else if !clipped {
             let group = runs.get(run_index).and_then(|run| run.highlight.as_deref());
+            let groups = runs
+                .get(run_index)
+                .map_or(&[][..], |run| run.groups.as_slice());
             let column = result.last().unwrap().width;
             let expanded = if glyph == "\t" {
                 " ".repeat((4 - column % 4) as usize)
@@ -99,14 +118,17 @@ pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
             let glyph_width = expanded.width();
             if usize::from(column) + glyph_width > usize::from(width) {
                 match overflow {
-                    Overflow::Wrap => {
+                    Overflow::Wrap | Overflow::WordWrap => {
                         if column > 0 {
-                            result.push(TextRow::default());
+                            result.push(TextRow {
+                                source_line,
+                                ..TextRow::default()
+                            });
                         }
                         if glyph_width > usize::from(width) {
-                            result.last_mut().unwrap().push("�", group);
+                            result.last_mut().unwrap().push("�", group, groups);
                         } else {
-                            result.last_mut().unwrap().push(&expanded, group);
+                            result.last_mut().unwrap().push(&expanded, group, groups);
                         }
                     }
                     Overflow::Clip => clipped = true,
@@ -116,7 +138,7 @@ pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
                     }
                 }
             } else {
-                result.last_mut().unwrap().push(&expanded, group);
+                result.last_mut().unwrap().push(&expanded, group, groups);
             }
         }
         if result.len() > 131_072 {

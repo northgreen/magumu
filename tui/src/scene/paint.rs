@@ -10,6 +10,26 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+/// 主题可合法不赋背景色。此时某些VT不会在宽字缩为窄字时自动清掉原占位格，
+/// 而终端diff会把未变的空格省略；只强制更新这些受影响的格子，不重画整行
+pub(crate) fn preserve_wide_transitions(previous: &Buffer, next: &mut Buffer) {
+    use ratatui::buffer::{CellDiffOption, CellWidth};
+    let area = previous.area.intersection(next.area);
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            let old_width = previous[(x, y)].cell_width();
+            let new_width = next[(x, y)].cell_width();
+            if old_width <= new_width {
+                continue;
+            }
+            for trailing in
+                x.saturating_add(new_width)..x.saturating_add(old_width).min(area.right())
+            {
+                next[(trailing, y)].set_diff_option(CellDiffOption::AlwaysUpdate);
+            }
+        }
+    }
+}
 /// 返回主题未赋值的高亮组，调用者可将它们发布到诊断视图，不在每帧重复写日志
 pub fn paint(
     tree: &Tree,
@@ -17,6 +37,7 @@ pub fn paint(
     theme: &ResolvedTheme,
     buffer: &mut Buffer,
 ) -> Result<Vec<String>> {
+    super::statistics::paint();
     if tree.revision() != layout.revision || !std::sync::Arc::ptr_eq(&tree.identity, &layout.scene)
     {
         return Err(invalid("显示树与布局版本不一致"));
@@ -48,7 +69,7 @@ pub fn paint(
             .intersection(buffer.area);
         fill(buffer, visible, style);
         match &node.content {
-            Content::Text { .. } => {
+            Content::Text { overflow, .. } => {
                 let Some(rows) = layout.text.get(&node.id) else {
                     continue;
                 };
@@ -62,21 +83,31 @@ pub fn paint(
                 for (index, row) in rows[first..end].iter().enumerate() {
                     let y = visible.y + index as u16;
                     let mut x = placement.region.x;
+                    let inherited = style;
                     for fragment in &row.fragments {
                         let style = fragment
                             .highlight
                             .as_ref()
                             .map_or(style, |group| resolve(theme, group, &mut missing, style));
+                        let style = fragment.groups.iter().fold(style, |style, group| {
+                            resolve(theme, group, &mut missing, style)
+                        });
                         for glyph in fragment.text.graphemes(true) {
                             let width = glyph.width() as i64;
                             if x >= i64::from(visible.x)
-                                && x + width <= i64::from(visible.right())
+                                && (x + width <= i64::from(visible.right())
+                                    || (*overflow == super::Overflow::WordWrap
+                                        && x < i64::from(visible.right())))
                                 && width > 0
                             {
-                                buffer.set_stringn(x as u16, y, glyph, width as usize, style);
+                                buffer[(x as u16, y)].set_symbol(glyph).set_style(style);
                                 // Ratatui重置宽字占位格，必须恢复背景，不能在Box内出现样式孔洞
-                                for column in 1..width {
-                                    buffer[((x + column) as u16, y)].set_style(style);
+                                for column in 1..width.min(i64::from(visible.right()) - x) {
+                                    buffer[((x + column) as u16, y)].reset();
+                                    buffer[((x + column) as u16, y)].set_style(inherited);
+                                    if let Some(background) = style.bg {
+                                        buffer[((x + column) as u16, y)].set_bg(background);
+                                    }
                                 }
                             }
                             x += width;

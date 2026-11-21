@@ -31,5 +31,7 @@ mod window;
 mod workspace;
 pub use bridge::AgentBridge;
 pub use desktop::{DesktopSession, InputAction, InputReply, desktop_contract};
-pub use snapshot::{BufferSnapshot, DesktopSnapshot, TabSnapshot, WindowSnapshot};
+pub use snapshot::{
+    BufferSnapshot, DesktopSnapshot, DocumentLayoutSnapshot, TabSnapshot, WindowSnapshot,
+};
 pub use terminal::TerminalClient;

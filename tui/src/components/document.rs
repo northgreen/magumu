@@ -1,14 +1,13 @@
 //! 语言无关的内容数据：拥有的文本、样式、列表和分页，不传Frame/Widget引用
 mod blocks;
 mod sizing;
+use crate::scene::text::{Line, Span, Style};
 pub use blocks::DocumentBlock;
 pub(crate) use blocks::{NativeBlock, NativeTable, ToolRef};
 use next_agent::{Error, Result};
 use ratatui::{
     layout::Alignment,
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::ListItem,
+    style::{Color, Modifier},
 };
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -21,6 +20,8 @@ pub struct Document {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocumentStyle {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     pub foreground: Option<String>,
     pub background: Option<String>,
     pub add: u16,
@@ -48,7 +49,7 @@ pub struct DocumentItem {
 pub(crate) struct NativeDocument {
     pub blocks: Vec<NativeBlock>,
     pub lines: Vec<Line<'static>>,
-    pub items: Vec<ListItem<'static>>,
+    pub items: Vec<crate::render::content::ContentItem>,
     pub pages: Vec<Vec<Line<'static>>>,
 }
 impl NativeDocument {
@@ -88,13 +89,17 @@ impl NativeDocument {
             ));
         }
         fn style(s: Style) -> usize {
-            96 + 96 * usize::from(s.fg.is_some()) + 96 * usize::from(s.bg.is_some())
+            128 + s
+                .groups
+                .iter()
+                .map(|group| group.len() * 6 + 8)
+                .sum::<usize>()
         }
         fn line(l: &Line<'_>) -> usize {
-            96 + style(l.style)
+            96 + style(l.style.clone())
                 + l.spans
                     .iter()
-                    .map(|s| 64 + style(s.style) + s.content.len().saturating_mul(6))
+                    .map(|s| 64 + style(s.style.clone()) + s.content.len().saturating_mul(6))
                     .sum::<usize>()
         }
         let bound = 64
@@ -112,7 +117,7 @@ impl NativeDocument {
             + projection
                 .items
                 .iter()
-                .map(|i| 64 + style(i.style) + i.text.len().saturating_mul(6))
+                .map(|i| 64 + style(i.style.clone()) + i.text.len().saturating_mul(6))
                 .sum::<usize>();
         if bound > 8_388_608 && sizing::projection_size(&projection) > 8_388_608 {
             return Err(Error::InvalidOutput("内容超过8MiB".into()));
@@ -143,7 +148,10 @@ impl NativeDocument {
             items: projection
                 .items
                 .into_iter()
-                .map(|i| ListItem::new(crate::render::safe(&i.text)).style(i.style))
+                .map(|i| {
+                    crate::render::content::ContentItem::new(crate::render::safe(&i.text))
+                        .style(i.style)
+                })
                 .collect(),
         })
     }
@@ -151,29 +159,45 @@ impl NativeDocument {
 impl DocumentStyle {
     pub(crate) fn capture(style: Style) -> Self {
         Self {
-            foreground: style.fg.map(|color| color.to_string()),
-            background: style.bg.map(|color| color.to_string()),
-            add: style.add_modifier.bits(),
-            remove: style.sub_modifier.bits(),
+            groups: style.groups.as_ref().clone(),
+            ..Self::default()
         }
     }
     fn native(self) -> Result<Style> {
+        if self.groups.len() > 16 {
+            return Err(Error::InvalidOutput(
+                "Document样式最多组合16个高亮组".into(),
+            ));
+        }
         let mut style = Style::default();
+        for group in self.groups {
+            if !crate::scene::valid_name(&group) {
+                return Err(Error::InvalidOutput("无效高亮组名".into()));
+            }
+            style = style.patch(Style::group(group));
+        }
         if let Some(color) = self.foreground {
-            style = style.fg(color
+            let color = color
                 .parse::<Color>()
-                .map_err(|_| Error::InvalidOutput("无效前景色".into()))?);
+                .map_err(|_| Error::InvalidOutput("无效前景色".into()))?;
+            style = style.patch(super::theme_provider::legacy_color(color, false)?);
         }
         if let Some(color) = self.background {
-            style = style.bg(color
+            let color = color
                 .parse::<Color>()
-                .map_err(|_| Error::InvalidOutput("无效背景色".into()))?);
+                .map_err(|_| Error::InvalidOutput("无效背景色".into()))?;
+            style = style.patch(super::theme_provider::legacy_color(color, true)?);
         }
         let add = Modifier::from_bits(self.add)
             .ok_or_else(|| Error::InvalidOutput("无效文字样式位".into()))?;
         let remove = Modifier::from_bits(self.remove)
             .ok_or_else(|| Error::InvalidOutput("无效移除样式位".into()))?;
-        Ok(style.add_modifier(add).remove_modifier(remove))
+        if !remove.is_empty() {
+            return Err(Error::InvalidOutput(
+                "Document语义样式不接受remove；请通过独立主题定义组".into(),
+            ));
+        }
+        Ok(style.add_modifier(add))
     }
 }
 impl DocumentLine {
@@ -261,9 +285,13 @@ impl Document {
         }
         fn style(s: &DocumentStyle) -> usize {
             96 + s
-                .foreground
-                .as_ref()
-                .map_or(0, |s| s.len().saturating_mul(6))
+                .groups
+                .iter()
+                .map(|group| group.len().saturating_mul(6) + 8)
+                .sum::<usize>()
+                + s.foreground
+                    .as_ref()
+                    .map_or(0, |s| s.len().saturating_mul(6))
                 + s.background
                     .as_ref()
                     .map_or(0, |s| s.len().saturating_mul(6))
@@ -327,7 +355,10 @@ impl Document {
             .items
             .into_iter()
             .map(|item| {
-                Ok(ListItem::new(crate::render::safe(&item.text)).style(item.style.native()?))
+                Ok(
+                    crate::render::content::ContentItem::new(crate::render::safe(&item.text))
+                        .style(item.style.native()?),
+                )
             })
             .collect::<Result<_>>()?;
         let pages = self
@@ -379,6 +410,39 @@ impl Document {
 mod native_tests {
     use super::*;
     #[test]
+    fn semantic_style_protocol_is_strict_and_legacy_input_stays_at_the_boundary() {
+        for input in [
+            serde_json::json!({"groups":"ui.text"}),
+            serde_json::json!({"groups":[],"color":"red"}),
+        ] {
+            assert!(serde_json::from_value::<DocumentStyle>(input).is_err());
+        }
+        for input in [
+            serde_json::json!({"groups":["bad group"]}),
+            serde_json::json!({"groups":vec!["ui.text";17]}),
+            serde_json::json!({"foreground":"#010203"}),
+            serde_json::json!({"foreground":"15"}),
+            serde_json::json!({"remove":1}),
+        ] {
+            assert!(
+                serde_json::from_value::<DocumentStyle>(input)
+                    .unwrap()
+                    .native()
+                    .is_err()
+            );
+        }
+        let old: DocumentStyle =
+            serde_json::from_value(serde_json::json!({"foreground":"red","add":1})).unwrap();
+        assert_eq!(
+            old.native().unwrap().groups.as_ref(),
+            &vec!["legacy.fg.red".to_string(), "text.bold".to_string()]
+        );
+        let serialized =
+            serde_json::to_value(DocumentStyle::capture(Style::group("ui.title"))).unwrap();
+        assert_eq!(serialized["groups"], serde_json::json!(["ui.title"]));
+        assert!(serialized["foreground"].is_null() && serialized["background"].is_null());
+    }
+    #[test]
     fn native_payload_counter_matches_actual_json_including_blocks_and_escaping() {
         for alignment in [
             None,
@@ -391,15 +455,12 @@ mod native_tests {
                 input.lines[0].alignment = alignment;
                 input.lines[0].spans.push(Span::styled(
                     "中文\n\t\u{1b}\"\\",
-                    Style::default()
-                        .fg(Color::Rgb(22, 33, 44))
-                        .bg(Color::Indexed(15))
-                        .add_modifier(Modifier::ITALIC),
+                    Style::group("syntax.string").add_modifier(Modifier::ITALIC),
                 ));
                 if card {
                     input.blocks = vec![NativeBlock {
                         lines: std::mem::take(&mut input.lines).into(),
-                        card: Some((Style::default().bg(Color::Blue), 2)),
+                        card: Some((Style::group("legacy.bg.blue"), 2)),
                         ..Default::default()
                     }];
                     input.blocks[0].children = vec![NativeBlock {
@@ -409,7 +470,7 @@ mod native_tests {
                             ],
                             rows: vec![vec![Line::styled(
                                 "value\n\t\"中文",
-                                Style::default().fg(Color::Cyan),
+                                Style::group("legacy.fg.cyan"),
                             )]],
                         })),
                         ..Default::default()
@@ -432,16 +493,14 @@ mod native_tests {
             lines: vec![
                 Line::from(vec![Span::styled(
                     "中文\x1b[31m 👩‍💻",
-                    Style::default()
-                        .fg(Color::Rgb(1, 2, 3))
-                        .add_modifier(Modifier::BOLD),
+                    Style::group("syntax.keyword").add_modifier(Modifier::BOLD),
                 )])
-                .style(Style::default().bg(Color::Indexed(4)))
+                .style(Style::group("legacy.bg.blue"))
                 .alignment(Alignment::Center),
             ],
             items: vec![
                 crate::render::content::ContentItem::new("item\x00".into())
-                    .style(Style::default().fg(Color::Green)),
+                    .style(Style::group("legacy.fg.green")),
             ],
             pages: vec![vec![Line::from("page\ttext")]],
         }

@@ -58,6 +58,9 @@ impl Job {
         };
         let mut cells = Buffer::empty(self.key.area);
         paint::paint(&self.tree, &layout, &self.theme, &mut cells)?;
+        if let Some(previous) = &self.previous {
+            paint::preserve_wide_transitions(&previous.cells, &mut cells);
+        }
         Ok((
             self.window,
             Cached {

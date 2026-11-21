@@ -28,7 +28,7 @@ appearance.rs提供独立高亮声明与主题权威：ui.highlights/v1只接受
 
 theme_provider.rs是独立默认配色组件，ui.theme_provider/v1只返回主题JSON，允许UI服务目标替换。appearance/source.rs在现有提供者监视器置脏后才读取目录；按尝试过的原BindingId负缓存，编译后再次核对提供者代次，避免退役结果覆盖新主题。普通按键不查询目录，主题提供者不获得theme_control；卸载保留最后有效配色
 
-surface.rs通过已有Buffer能力导出ui.surface/v1；后台候选树计算前后核对Authority、Buffer revision和原树revision。新内容所有者使用独立Tree身份，但提交成功前保留旧提供者最后画面。组件必须自己声明引用的高亮组，不能内联颜色。传统Document提交切换出scene，迟到Surface结果不能覆盖它。当前内置Document/Markdown迁移未完成，Surface入口测试不等于整个迁移完成
+surface.rs通过已有Buffer能力导出ui.surface/v1；后台候选树计算前后核对Authority、Buffer revision和原树revision。新内容所有者使用独立Tree身份，但提交成功前保留旧提供者最后画面。组件必须自己声明引用的高亮组，不能内联颜色。Document提交切换出直接Surface所有权，迟到Surface结果不能覆盖它；Document自身适配为同一scene底座的语义Text页，不再走正文Paragraph绘制
 
 scene_actions.rs校验节点click仅引用原内容owner注册的动作；参数Schema在计算池校验，提交前核对原handler身份。鼠标命中使用已展示Layout，click向父节点冒泡；Control只调统一ActionRegistry，不创建第二套执行目录。Target固定原Window/Buffer/场景身份/树revision/owner/公开版本/handler；排队和实际调用前复核，NodeEvent只提供node及revision，不授予业务控制能力。surface.rs具名分离prepare/publish，禁止把新逻辑重新塞入Object::export闭包
 
@@ -38,7 +38,7 @@ scene_actions.rs校验节点click仅引用原内容owner注册的动作；参数
 - terminal.rs：ui.terminal/v1持有Crossterm后端和恢复守卫；尺寸与draw经core调用。绘制只读已准备数据，panic恢复由宿主钩子兜底
 - input.rs：物理映射后转交Desktop，不保存另一份焦点/草稿
 - bridge.rs：ui.agent_bridge/v1转交业务命令和快照，订阅泵使用受管事件流；逆操作关闭流、等待泵并回收订阅Scope，不调用agent.shutdown
-- content.rs / document.rs：每类内置内容是独立core提供者，project返回拥有型Document；只构造可见Buffer，同一Buffer一帧只构造一次。纯绘制不调用这些服务
+- content.rs / document.rs：每类内置内容是独立core提供者，激活时声明使用的语义组，project返回拥有型语义Document；只构造可见Buffer，同一Buffer一帧只构造一次。Markdown/Tree-sitter/工具展示缓存不保存实际颜色，纯绘制不调用这些服务
 - 内置原生内容project仍实际经过core租约调用，可通过请求source对象身份与提供者BindingId共同校验的一次性NativeSlot传回拥有型文档，避免同进程逐帧JSON/颜色字符串往返。原生结果保留与JSON路径相同的字符清理/行数/8MiB限制；临时槽由Drop回收，超时/取消也不能残留。外部提供者始终返回严格JSON，空字符串不能伪造本地结果，不能为插件开放该私有通道
 - editor.rs：ui.editor/v1接收文本、光标、历史和按键，返回新数据；Desktop核对窗口/Buffer/revision/光标后提交。历史不可改写，只有明确Enter能提交原文。文件补全经WorkspaceAuthority
 - completion.rs：ui.completion/v1根据只读命令目录返回名称/代次；候选引用须属于同一快照，结果不能执行命令。策略退役或250ms观察超时清空候选并保留原输入
@@ -50,9 +50,9 @@ scene_actions.rs校验节点click仅引用原内容owner注册的动作；参数
 
 ## 数据和生命周期
 
-Document使用严格JSON，支持有样式的文本、列表和分页；不接受未知字段、非法颜色、修饰位或对齐。纯文本更新不超过2MiB/65536行，结构化载荷不超过8MiB
+Document使用严格JSON，支持语义组组合的文本、列表和分页；不接受未知字段、非法组名或对齐。旧命名色/add只作为输入适配，任意RGB/Indexed及非零remove明确拒绝，不允许绝对色进入内部语义模型。纯文本更新不超过2MiB/65536行，结构化载荷不超过8MiB
 
-Document.blocks提供text/card块，不能与lines/items/pages混用；最多4096块、合计65536源行，卡片padding为0..4。document/blocks.rs先校验协议，render/blocks.rs按窗口内宽布局卡片，稳定块前缀复用；普通正文仍使用可见范围Paragraph索引。AppBuffer.text()读取不含布局内边距的投影文本。宽字占位格恢复背景，防止Ratatui重置样式后卡片出现孔洞
+Document.blocks提供text/card/table块，不能与lines/items/pages混用；最多4096块、合计65536源行，卡片padding为0..4。document/blocks.rs先校验协议，render/blocks.rs按窗口内宽产生卡片/表格语义文本；render/wrapped.rs将连续源行适配成保留式Text页，稳定前缀复用真实Tree/Layout。AppBuffer.text()读取不含布局内边距的投影文本。宽字占位格恢复背景，防止卡片出现孔洞
 
 Buffer更新携带预期revision；同一扩展键重新装配时复用Buffer身份。退役只撤销交互/临时浮窗并标记离线，不清空用户草稿、最后内容或平铺视图。Window视口独立，关闭视图不删除Buffer；编辑经共享文本重定位规则同步各窗口光标
 

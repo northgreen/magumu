@@ -1,7 +1,7 @@
 //! 单次Prepare按预算串行调用扩展，CPU排版和原始记录编码交给计算池；故障与成功同样缓存
 use super::*;
+use crate::scene::text::Line;
 use crate::{BufferKind, components::document::ToolRef};
-use ratatui::text::Line;
 
 pub(in crate::components) async fn prepare(
     app: &Application,

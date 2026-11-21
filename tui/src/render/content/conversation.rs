@@ -2,8 +2,8 @@
 use super::*;
 use crate::components::document::{NativeBlock, ToolRef};
 use next_agent::{Message, ToolExecution};
-const USER_BG: Color = Color::Rgb(28, 44, 49);
-const TOOL_BG: Color = Color::Rgb(27, 34, 36);
+const USER_BG: &str = "user.surface";
+const TOOL_BG: &str = "tool.surface";
 
 pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
     let Some(agent) = ui.snapshot.agents.get(&agent) else {
@@ -34,7 +34,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             RunState::AwaitingInput => "等待用户回答 · Alt+3 收件箱",
             _ => "正在收尾",
         };
-        blocks.push(text(vec![Line::styled(label, Style::default().fg(ACCENT))]));
+        blocks.push(text(vec![Line::styled(label, Style::group(ACCENT))]));
         blocks.extend(
             crate::render::markdown::ready(&run.text, true)
                 .iter()
@@ -100,15 +100,13 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
                     "执行未完成 · 任务 #{} · Run #{} · {:?}",
                     run.task, run.id, run.state
                 ),
-                Style::default()
-                    .fg(Color::LightRed)
-                    .add_modifier(Modifier::BOLD),
+                Style::group("diagnostic.error").add_modifier(Modifier::BOLD),
             )]));
             blocks.push(text(styled_text(&error.to_string())));
         } else if run.state == RunState::Completed && agent.current.is_none() {
             blocks.push(text(vec![Line::styled(
                 format!("本轮执行已完成 · 任务 #{} · 可在任务视图验收", run.task),
-                Style::default().fg(ACCENT),
+                Style::group(ACCENT),
             )]));
         }
     }
@@ -163,7 +161,7 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
                 session.context_tokens,
                 session.summaries.len()
             ),
-            Style::default().fg(MUTED),
+            Style::group(MUTED),
         )]));
     }
     blocks
@@ -186,7 +184,7 @@ fn message_blocks(
     if message.role == "user" {
         let mut lines = vec![Line::styled(
             "USER",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::group(ACCENT).add_modifier(Modifier::BOLD),
         )];
         lines.extend(message.content.lines().map(|line| Line::raw(safe(line))));
         blocks.push(card(lines, USER_BG));
@@ -196,7 +194,7 @@ fn message_blocks(
                 "TOOL · {} · 历史记录",
                 message.call_id.as_deref().unwrap_or("未知调用")
             ),
-            Style::default().fg(MUTED),
+            Style::group(MUTED),
         )];
         lines.extend(styled_text(&tool_preview(&message.content)));
         blocks.push(card(lines, TOOL_BG));
@@ -204,7 +202,7 @@ fn message_blocks(
         if !message.content.is_empty() {
             blocks.push(text(vec![Line::styled(
                 message.role.to_uppercase(),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                Style::group(ACCENT).add_modifier(Modifier::BOLD),
             )]));
             blocks.extend(
                 crate::render::markdown::ready(&message.content, false)
@@ -225,7 +223,7 @@ fn message_blocks(
                             "等待执行"
                         }
                     )),
-                    Line::styled(arguments(&call.arguments), Style::default().fg(MUTED)),
+                    Line::styled(arguments(&call.arguments), Style::group(MUTED)),
                 ],
                 TOOL_BG,
             );
@@ -292,7 +290,7 @@ fn tool_card(
     let Some(source) = source else {
         let mut block = NativeBlock {
             lines: fallback,
-            card: Some((Style::default().fg(INK).bg(TOOL_BG), 1)),
+            card: Some((Style::group(TOOL_BG), 1)),
             tool: Some(reference.clone()),
             ..Default::default()
         };
@@ -309,7 +307,7 @@ fn tool_card(
             if let Some(first) = lines.first_mut() {
                 *first = Line::styled(
                     format!("{} · 未执行 · {:?}", first, run.state),
-                    Style::default().fg(MUTED),
+                    Style::group(MUTED),
                 );
             }
             block.lines = lines.into();
@@ -332,15 +330,14 @@ fn tool_card(
                 safe(&source.state),
                 end.saturating_sub(source.started_ms)
             ),
-            Style::default()
-                .fg(if source.error.is_some() {
-                    Color::LightRed
-                } else {
-                    ACCENT
-                })
-                .add_modifier(Modifier::BOLD),
+            Style::group(if source.error.is_some() {
+                "diagnostic.error"
+            } else {
+                ACCENT
+            })
+            .add_modifier(Modifier::BOLD),
         ),
-        Line::styled(arguments(&source.arguments), Style::default().fg(MUTED)),
+        Line::styled(arguments(&source.arguments), Style::group(MUTED)),
     ];
     let view = ui
         .tool_views
@@ -352,11 +349,11 @@ fn tool_card(
     if let Some(error) = view.and_then(|view| view.error.as_ref()) {
         lines.push(Line::styled(
             format!("展示回退：{error}"),
-            Style::default().fg(MUTED),
+            Style::group(MUTED),
         ));
     }
     if !source.progress.is_empty() {
-        lines.push(Line::styled("进度", Style::default().fg(MUTED)));
+        lines.push(Line::styled("进度", Style::group(MUTED)));
         lines.extend(
             source
                 .progress
@@ -379,7 +376,7 @@ fn tool_card(
             } else {
                 "实时展示"
             },
-            Style::default().fg(MUTED),
+            Style::group(MUTED),
         ));
         block.lines = lines.into();
         block.children = output.clone().into();
@@ -387,7 +384,7 @@ fn tool_card(
         let mut lines = block.lines.as_ref().clone();
         lines.push(Line::styled(
             "结果正在准备 · F5 查看原始记录",
-            Style::default().fg(MUTED),
+            Style::group(MUTED),
         ));
         block.lines = lines.into();
     }
@@ -433,10 +430,10 @@ fn text(lines: impl Into<std::sync::Arc<Vec<Line<'static>>>>) -> NativeBlock {
         ..Default::default()
     }
 }
-fn card(lines: Vec<Line<'static>>, background: Color) -> NativeBlock {
+fn card(lines: Vec<Line<'static>>, background: &str) -> NativeBlock {
     NativeBlock {
         lines: lines.into(),
-        card: Some((Style::default().fg(INK).bg(background), 1)),
+        card: Some((Style::group(background), 1)),
         ..Default::default()
     }
 }

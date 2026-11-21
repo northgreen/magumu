@@ -18,6 +18,7 @@ fn text(id: u64, value: &str) -> Node {
         id,
         Content::Text {
             runs: vec![Run {
+                groups: vec![],
                 text: value.into(),
                 highlight: None,
             }],
@@ -153,10 +154,12 @@ fn unicode_box_background_and_width_specific_layout_do_not_split_cross_run_graph
         Content::Text {
             runs: vec![
                 Run {
+                    groups: vec![],
                     text: "👩".into(),
                     highlight: None,
                 },
                 Run {
+                    groups: vec![],
                     text: "\u{200d}💻中文".into(),
                     highlight: None,
                 },
@@ -249,4 +252,19 @@ fn unrelated_trees_with_equal_ids_and_revisions_cannot_share_layout_or_paint() {
     assert!(paint::paint(&second, &old, &theme, &mut buffer).is_err());
     paint::paint(&second, &next, &theme, &mut buffer).unwrap();
     assert!(line(&buffer, 0).starts_with("SECOND"));
+}
+#[test]
+fn replacing_wide_text_without_background_forces_the_old_continuation_blank() {
+    use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+    let mut previous = Buffer::empty(Rect::new(0, 0, 40, 1));
+    previous.set_string(0, 0, "组件 lua-model 已退役", Style::default());
+    let mut next = Buffer::empty(previous.area);
+    next.set_string(0, 0, "组件 lua-runtime 已退役", Style::default());
+    super::paint::preserve_wide_transitions(&previous, &mut next);
+    assert!(
+        previous
+            .diff(&next)
+            .iter()
+            .any(|(x, y, cell)| *x == 16 && *y == 0 && cell.symbol() == " ")
+    );
 }

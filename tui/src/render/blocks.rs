@@ -1,10 +1,7 @@
-//! 块布局以窗口内宽为输入，输出已经折好的卡片行；滚动与背景使用同一高度
+//! 上层卡片/表格适配只产出语义文本，统一交给scene节点布局与单元格绘制
 use crate::components::document::NativeBlock;
-use ratatui::{
-    layout::Alignment,
-    style::Style,
-    text::{Line, Span},
-};
+use crate::scene::text::{Line, Span, Style};
+use ratatui::layout::Alignment;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -64,9 +61,6 @@ impl BlockLayout {
             .tool
             .clone()
     }
-    pub fn lines(&self) -> Arc<Vec<Line<'static>>> {
-        self.lines.clone()
-    }
     pub fn update(
         &mut self,
         revision: u64,
@@ -99,13 +93,13 @@ pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>
     if let Some(table) = &block.table {
         return table::layout(table, width as usize);
     }
-    // 普通正文继续使用可见范围Paragraph索引，不提前排版整份助手回复
-    let Some((style, requested)) = block.card else {
+    // 普通正文由保留式Text页按宽度排版，卡片/表格只补充上层语义布局
+    let Some((style, requested)) = &block.card else {
         return block.lines.as_ref().clone();
     };
-    let padding = requested.min(width.saturating_sub(1) / 2) as usize;
+    let padding = (*requested).min(width.saturating_sub(1) / 2) as usize;
     let body_width = width as usize - padding * 2;
-    let mut output = vec![blank(width, style)];
+    let mut output = vec![blank(width, style.clone())];
     let children = block
         .children
         .iter()
@@ -114,10 +108,10 @@ pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>
         output.extend(
             wrap_card_line(&line, body_width)
                 .into_iter()
-                .map(|row| pad_row(row, width as usize, padding, style, line.alignment)),
+                .map(|row| pad_row(row, width as usize, padding, style.clone(), line.alignment)),
         );
     }
-    output.push(blank(width, style));
+    output.push(blank(width, style.clone()));
     output
 }
 
@@ -126,30 +120,47 @@ fn wrap_card_line(line: &Line<'_>, width: usize) -> Vec<Vec<Span<'static>>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut used = 0;
-    for span in &line.spans {
-        for grapheme in span.content.graphemes(true) {
-            let count = grapheme.width();
-            if used + count > width && used > 0 {
-                rows.push(std::mem::take(&mut row));
-                used = 0;
-            }
-            // 极窄窗口不能容纳宽字，显示明确占位，不能越界写下一列
-            let (symbol, count) = if count > width {
-                ("�", 1)
-            } else {
-                (grapheme, count)
-            };
-            let style = line.style.patch(span.style);
-            if let Some(last) = row
-                .last_mut()
-                .filter(|last: &&mut Span<'static>| last.style == style)
-            {
-                last.content.to_mut().push_str(symbol);
-            } else {
-                row.push(Span::styled(symbol.to_owned(), style));
-            }
-            used += count;
+    let text = line
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect::<String>();
+    let mut span_index = 0;
+    let mut end = line.spans.first().map_or(0, |span| span.content.len());
+    for (offset, grapheme) in text.grapheme_indices(true) {
+        while offset >= end && span_index + 1 < line.spans.len() {
+            span_index += 1;
+            end += line.spans[span_index].content.len();
         }
+        if grapheme == "\n" {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+            continue;
+        }
+        let count = grapheme.width();
+        if used + count > width && used > 0 {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+        // 极窄窗口不能容纳宽字，显示明确占位，不能越界写下一列
+        let (symbol, count) = if count > width {
+            ("�", 1)
+        } else {
+            (grapheme, count)
+        };
+        let style = line
+            .style
+            .clone()
+            .patch(line.spans[span_index].style.clone());
+        if let Some(last) = row
+            .last_mut()
+            .filter(|last: &&mut Span<'static>| last.style == style)
+        {
+            last.content.to_mut().push_str(symbol);
+        } else {
+            row.push(Span::styled(symbol.to_owned(), style));
+        }
+        used += count;
     }
     rows.push(row);
     rows
@@ -170,31 +181,13 @@ fn pad_row(
             _ => 0,
         };
     let right = width.saturating_sub(left + used);
-    row.insert(0, Span::styled(" ".repeat(left), style));
-    row.push(Span::styled(" ".repeat(right), style));
+    row.insert(0, Span::styled(" ".repeat(left), style.clone()));
+    row.push(Span::styled(" ".repeat(right), style.clone()));
     Line::from(row).style(style)
 }
 fn blank(width: u16, style: Style) -> Line<'static> {
     Line::styled(" ".repeat(width as usize), style)
 }
 
-/// Ratatui清空宽字的后续单元格时会重置样式；补回背景以免卡片出现未着色孔洞
-pub(crate) fn restore_wide_backgrounds(cells: &mut ratatui::buffer::Buffer) {
-    let area = cells.area;
-    for y in area.y..area.bottom() {
-        let mut continuation = 0;
-        let mut background = ratatui::style::Color::Reset;
-        for x in area.x..area.right() {
-            let cell = &mut cells[(x, y)];
-            if continuation > 0 {
-                cell.bg = background;
-                continuation -= 1;
-                continue;
-            }
-            continuation = cell.symbol().width().saturating_sub(1);
-            background = cell.bg;
-        }
-    }
-}
 #[cfg(test)]
 mod tests;

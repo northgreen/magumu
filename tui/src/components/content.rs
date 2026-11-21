@@ -128,10 +128,14 @@ pub(super) async fn install(
             .provide_in(
                 root,
                 contract(kind),
-                vec![super::desktop::DESKTOP.into()],
+                vec![
+                    super::desktop::DESKTOP.into(),
+                    super::appearance::HIGHLIGHTS.into(),
+                ],
                 move |owner, executor| {
                     let state = state.clone();
                     Box::pin(async move {
+                        declare_content_groups(&owner).await?;
                         let desktop = owner.require_object(super::desktop::DESKTOP).await?;
                         let cleanup = executor.endpoint(move |_, _| {
                             let desktop = desktop.clone();
@@ -208,6 +212,58 @@ pub(super) async fn install(
             .await
             .map_err(bridge)?;
     }
+    Ok(())
+}
+async fn declare_content_groups(owner: &GuestContext) -> composition_compat::Result<()> {
+    let names = [
+        "ui.text",
+        "ui.surface",
+        "ui.title",
+        "ui.accent",
+        "ui.muted",
+        "ui.selected",
+        "user.surface",
+        "tool.surface",
+        "tool.title",
+        "tool.error",
+        "diagnostic.error",
+        "diagnostic.warning",
+        "markdown.code",
+        "markdown.heading",
+        "markdown.link",
+        "diff.header",
+        "diff.add",
+        "syntax.keyword",
+        "syntax.string",
+        "syntax.comment",
+        "syntax.function",
+        "syntax.type",
+        "syntax.number",
+        "syntax.constant",
+        "syntax.operator",
+        "syntax.property",
+        "syntax.variable",
+        "syntax.punctuation",
+        "syntax.plain",
+        "text.bold",
+        "text.dim",
+        "text.italic",
+        "text.underline",
+        "text.reverse",
+        "text.strike",
+    ];
+    let declarations = names
+        .into_iter()
+        .map(|name| crate::scene::highlight::Declaration {
+            name: name.into(),
+            purpose: format!("内置内容语义：{name}"),
+        })
+        .collect::<Vec<_>>();
+    let directory = owner.require_object(super::appearance::HIGHLIGHTS).await?;
+    let input = serde_json::to_string(&declarations).map_err(foreign)?;
+    directory
+        .invoke(owner, "declare", vec![Wire::String(input)])
+        .await?;
     Ok(())
 }
 fn source_contract() -> Contract {

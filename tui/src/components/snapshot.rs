@@ -22,6 +22,8 @@ pub struct BufferSnapshot {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowSnapshot {
+    #[serde(default)]
+    pub document: Option<DocumentLayoutSnapshot>,
     pub id: u64,
     pub buffer: u64,
     pub tab: u64,
@@ -31,6 +33,15 @@ pub struct WindowSnapshot {
     pub horizontal: u16,
     pub selection: usize,
     pub follow: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentLayoutSnapshot {
+    pub tree_revision: u64,
+    pub nodes: usize,
+    pub text_pages: usize,
+    pub rows: usize,
+    pub width: u16,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +69,7 @@ pub(super) fn capture(ui: &crate::Ui) -> DesktopSnapshot {
             .desktop
             .windows()
             .map(|window| WindowSnapshot {
+                document: document_layout(ui, window),
                 id: window.id.0,
                 buffer: window.buffer.0,
                 tab: window.tab.0,
@@ -79,4 +91,23 @@ pub(super) fn capture(ui: &crate::Ui) -> DesktopSnapshot {
             .collect(),
         focused: ui.desktop.focused().map(|id| id.0),
     }
+}
+fn document_layout(
+    ui: &crate::Ui,
+    window: &crate::framework::Window,
+) -> Option<DocumentLayoutSnapshot> {
+    let place = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .find(|place| place.window == window.id)?;
+    let width = place
+        .area
+        .width
+        .saturating_sub(crate::render::border(ui, window))
+        .max(1);
+    ui.wrap_cache
+        .borrow()
+        .get(&(window.buffer, width, window.viewport.selection))
+        .map(|layout| layout.snapshot(width))
 }

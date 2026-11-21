@@ -7,8 +7,8 @@ use crate::{
     framework::*,
     state::{Pane, Ui, View},
 };
+use crate::{render::content::ContentItem, scene::text::Line};
 use next_agent::{Error, Id, Result};
-use ratatui::{text::Line, widgets::ListItem};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BufferKind {
@@ -50,7 +50,7 @@ pub struct AppBuffer {
     pub kind: BufferKind,
     pub agent: Option<Id>,
     pub lines: Vec<Line<'static>>,
-    pub items: Vec<ListItem<'static>>,
+    pub(crate) items: Vec<ContentItem>,
     pub pages: Vec<Vec<Line<'static>>>,
     pub pane: Option<Pane>,
     pub query: String,

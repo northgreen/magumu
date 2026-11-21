@@ -23,8 +23,8 @@ pub(super) fn build(ui: &Ui, agent: Option<Id>, query: &str) -> Projection {
                 source.tool_generation,
                 safe(&source.state)
             ),
-            Style::default().fg(if source.error.is_some() {
-                Color::LightRed
+            Style::group(if source.error.is_some() {
+                "diagnostic.error"
             } else {
                 ACCENT
             }),
@@ -47,7 +47,7 @@ pub(super) fn build(ui: &Ui, agent: Option<Id>, query: &str) -> Projection {
             blocks.push(NativeBlock {
                 lines: vec![Line::styled(
                     format!("展示回退：{error}"),
-                    Style::default().fg(MUTED),
+                    Style::group(MUTED),
                 )]
                 .into(),
                 ..Default::default()
@@ -59,7 +59,7 @@ pub(super) fn build(ui: &Ui, agent: Option<Id>, query: &str) -> Projection {
         blocks.push(NativeBlock {
             lines: vec![Line::styled(
                 "完整原始记录（真实参数、状态与结果）",
-                Style::default().fg(ACCENT),
+                Style::group(ACCENT),
             )]
             .into(),
             ..Default::default()

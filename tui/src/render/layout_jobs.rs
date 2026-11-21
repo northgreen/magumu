@@ -1,6 +1,7 @@
 //! 只把拥有型正文、旧索引和几何键送计算池；Desktop与RefCell始终留在UI线程
 use super::*;
 use crate::components::document::NativeBlock;
+use crate::scene::text::Line;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 type Key = (crate::framework::BufferId, u16, usize);
 type Geometry = Vec<(WindowId, Rect, Option<(crate::framework::BufferId, usize)>)>;
@@ -28,94 +29,83 @@ struct Job {
     block_layout: blocks::BlockLayout,
 }
 impl Job {
-    fn run(mut self) -> Self {
+    fn run(mut self) -> next_agent::Result<Self> {
         let lines = if self.blocks.is_empty() {
             self.source.clone()
         } else {
             self.block_layout
                 .update(self.revision, self.key.1, &self.blocks)
         };
-        self.wrapped.update(self.revision, self.key.1, &lines);
-        self
+        self.wrapped.update(self.revision, self.key.1, &lines)?;
+        Ok(self)
     }
+}
+fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
+    let mut seen = BTreeSet::new();
+    let mut jobs = Vec::new();
+    for placement in ui.desktop.arrange(area) {
+        let Some(window) = ui.desktop.window(placement.window) else {
+            continue;
+        };
+        let Some(buffer) = ui.desktop.buffer(window.buffer) else {
+            continue;
+        };
+        let content = &buffer.content;
+        if content.scene.is_some()
+            || content.pane.is_some()
+            || content.kind == BufferKind::Candidates
+        {
+            continue;
+        }
+        let width = placement
+            .area
+            .width
+            .saturating_sub(border(ui, window))
+            .max(1);
+        let key = (window.buffer, width, window.viewport.selection);
+        if !seen.insert(key)
+            || ui.document_failures.get(&key) == Some(&buffer.revision)
+            || ui
+                .wrap_cache
+                .borrow()
+                .get(&key)
+                .is_some_and(|layout| layout.current(buffer.revision))
+        {
+            continue;
+        }
+        let source = if content.blocks.is_empty() {
+            document_lines(content, window.viewport.selection).into_owned()
+        } else {
+            Vec::new()
+        };
+        jobs.push(Job {
+            key,
+            revision: buffer.revision,
+            source: source.into(),
+            blocks: content.blocks.clone(),
+            wrapped: ui
+                .wrap_cache
+                .borrow()
+                .get(&key)
+                .cloned()
+                .unwrap_or_default(),
+            block_layout: ui
+                .block_layouts
+                .borrow()
+                .get(&(window.buffer, width))
+                .cloned()
+                .unwrap_or_default(),
+        });
+    }
+    jobs
 }
 /// 首次长历史排版、宽度改变和流式新增行均在计算池更新索引，输入可在等待期间继续处理
 pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::Result<()> {
     let before = geometry(&state.borrow(), area);
-    let jobs = {
-        let ui = state.borrow();
-        let mut seen = BTreeSet::new();
-        let mut jobs = Vec::new();
-        for placement in ui.desktop.arrange(area) {
-            let Some(window) = ui.desktop.window(placement.window) else {
-                continue;
-            };
-            let Some(buffer) = ui.desktop.buffer(window.buffer) else {
-                continue;
-            };
-            let content = &buffer.content;
-            if content.scene.is_some()
-                || content.pane.is_some()
-                || matches!(
-                    content.kind,
-                    BufferKind::Header
-                        | BufferKind::Status
-                        | BufferKind::Candidates
-                        | BufferKind::Agents
-                        | BufferKind::Tasks
-                        | BufferKind::Palette
-                )
-            {
-                continue;
-            }
-            let width = placement
-                .area
-                .width
-                .saturating_sub(if window.border { 2 } else { 0 })
-                .max(1);
-            let key = (window.buffer, width, window.viewport.selection);
-            if !seen.insert(key)
-                || ui
-                    .wrap_cache
-                    .borrow()
-                    .get(&key)
-                    .is_some_and(|layout| layout.current(buffer.revision))
-            {
-                continue;
-            }
-            let source = if matches!(content.kind, BufferKind::Inbox | BufferKind::Extension)
-                && !content.pages.is_empty()
-            {
-                content.pages[window.viewport.selection.min(content.pages.len() - 1)].clone()
-            } else if content.blocks.is_empty() {
-                content.lines.clone()
-            } else {
-                Vec::new()
-            };
-            jobs.push(Job {
-                key,
-                revision: buffer.revision,
-                source: source.into(),
-                blocks: content.blocks.clone(),
-                wrapped: ui
-                    .wrap_cache
-                    .borrow()
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_default(),
-                block_layout: ui
-                    .block_layouts
-                    .borrow()
-                    .get(&(window.buffer, width))
-                    .cloned()
-                    .unwrap_or_default(),
-            });
-        }
-        jobs
-    };
+    let jobs = plan(&state.borrow(), area);
     if !jobs.is_empty() {
         let jobs =
-            tokio::task::spawn_blocking(move || jobs.into_iter().map(Job::run).collect::<Vec<_>>())
+            tokio::task::spawn_blocking(move || jobs.into_iter().map(run_job).collect::<Vec<_>>())
                 .await
                 .map_err(|error| {
                     next_agent::Error::Protocol(format!("排版计算任务失败：{error}"))
@@ -126,7 +116,15 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::
             return Ok(());
         }
         let mut stale = false;
-        for job in jobs {
+        for (key, revision, job) in jobs {
+            let job = match job {
+                Ok(job) => job,
+                Err(error) => {
+                    ui.document_failures.insert(key, revision);
+                    ui.message = format!("内容排版失败（保留上次画面）：{error}");
+                    continue;
+                }
+            };
             if ui
                 .desktop
                 .buffer(job.key.0)
@@ -136,6 +134,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::
                 continue;
             }
             restore_readers(&mut ui, &job);
+            ui.document_failures.remove(&job.key);
             ui.wrap_cache.borrow_mut().insert(job.key, job.wrapped);
             ui.block_layouts
                 .borrow_mut()
@@ -155,6 +154,29 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> next_agent::
     finish_prepare(&mut state.borrow_mut(), area);
     Ok(())
 }
+/// 直接Ui调用的同步入口；正式DesktopSession通过上面的计算池入口准备同一批数据
+pub(super) fn prepare_sync(ui: &mut Ui, area: Rect) {
+    for job in plan(ui, area) {
+        let (key, revision, result) = run_job(job);
+        match result {
+            Ok(job) => {
+                restore_readers(ui, &job);
+                ui.document_failures.remove(&job.key);
+                ui.wrap_cache.borrow_mut().insert(job.key, job.wrapped);
+                ui.block_layouts
+                    .borrow_mut()
+                    .insert((job.key.0, job.key.1), job.block_layout);
+            }
+            Err(error) => {
+                ui.document_failures.insert(key, revision);
+                ui.message = format!("内容排版失败（保留上次画面）：{error}");
+            }
+        }
+    }
+}
+fn run_job(job: Job) -> (Key, u64, next_agent::Result<Job>) {
+    (job.key, job.revision, job.run())
+}
 /// 用提交时的最新滚动位置定位旧块，再映射到新布局；用户在计算期间继续滚动也不会被旧位置覆盖
 fn restore_readers(ui: &mut Ui, job: &Job) {
     let windows = ui
@@ -166,12 +188,7 @@ fn restore_readers(ui: &mut Ui, job: &Job) {
             (window.buffer == job.key.0
                 && window.viewport.selection == job.key.2
                 && !window.viewport.follow
-                && place
-                    .area
-                    .width
-                    .saturating_sub(if window.border { 2 } else { 0 })
-                    .max(1)
-                    == job.key.1)
+                && place.area.width.saturating_sub(border(ui, window)).max(1) == job.key.1)
                 .then_some((window.id, window.viewport.scroll))
         })
         .collect::<Vec<_>>();

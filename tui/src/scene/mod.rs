@@ -28,3 +28,6 @@ pub fn valid_name(name: &str) -> bool {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'@'))
         })
 }
+pub mod statistics;
+pub mod text;
+mod word_wrap;

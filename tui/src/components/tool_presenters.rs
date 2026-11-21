@@ -74,7 +74,7 @@ pub(crate) struct View {
     pub owner: Option<composition_core::BindingId>,
     pub blocks: Option<Vec<NativeBlock>>,
     pub error: Option<String>,
-    pub raw: std::sync::Arc<Vec<ratatui::text::Line<'static>>>,
+    pub raw: std::sync::Arc<Vec<crate::scene::text::Line<'static>>>,
 }
 fn id(name: &str) -> InterfaceId {
     InterfaceId {

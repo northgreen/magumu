@@ -2,19 +2,38 @@ use super::*;
 use crate::components::document::{
     Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle,
 };
+use ratatui::layout::Rect;
 use ratatui::style::Color;
-use ratatui::{
-    buffer::Buffer,
-    layout::Rect,
-    widgets::{Paragraph, Widget},
-};
 
 fn card(input: &str) -> NativeBlock {
     NativeBlock {
         lines: vec![Line::raw(input.to_owned())].into(),
-        card: Some((Style::default().bg(Color::Rgb(28, 44, 49)), 1)),
+        card: Some((Style::group("user.surface"), 1)),
         ..Default::default()
     }
+}
+#[test]
+fn embedded_card_newlines_are_padded_and_counted_as_real_rows() {
+    let lines = layout_block(&card("first\nsecond"), 12);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[1].to_string(), " first      ");
+    assert_eq!(lines[2].to_string(), " second     ");
+}
+#[test]
+fn card_and_table_adapters_do_not_split_graphemes_at_semantic_style_boundaries() {
+    let line = Line::from(vec![
+        Span::styled("👩", Style::group("ui.accent")),
+        Span::styled("‍💻中文", Style::group("ui.muted")),
+    ]);
+    let rows = wrap_card_line(&line, 2);
+    assert_eq!(
+        rows[0]
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>(),
+        "👩‍💻"
+    );
+    assert_eq!(rows.len(), 3);
 }
 #[test]
 fn card_wraps_at_inner_width_and_fills_blank_rows_and_padding() {
@@ -25,9 +44,16 @@ fn card_wraps_at_inner_width_and_fills_blank_rows_and_padding() {
         let expected = wrap_card_line(&block.lines[0], (width - padding * 2) as usize).len() + 2;
         assert_eq!(lines.len(), expected);
         let area = Rect::new(0, 0, width, lines.len() as u16);
-        let mut cells = Buffer::empty(area);
-        Paragraph::new(lines).render(area, &mut cells);
-        restore_wide_backgrounds(&mut cells);
+        let mut layout = crate::render::wrapped::WrappedLines::default();
+        layout.update(1, width, &lines).unwrap();
+        let cells = layout.paint(
+            area,
+            0,
+            0,
+            &crate::components::theme_provider::default_theme()
+                .compile(0)
+                .unwrap(),
+        );
         for y in 0..area.height {
             for x in 0..width {
                 assert_eq!(
@@ -59,7 +85,7 @@ fn block_cache_reuses_revision_and_replaces_only_changed_suffix() {
 }
 #[test]
 fn block_document_rejects_mixed_formats_and_bad_styles() {
-    let json = r##"{"blocks":[{"kind":"card","lines":[{"spans":[{"text":"hello","style":{"foreground":"#76d7b4"}}]}],"style":{"background":"#1c2c31"}}]}"##;
+    let json = r##"{"blocks":[{"kind":"card","lines":[{"spans":[{"text":"hello","style":{"groups":["ui.accent"]}}]}],"style":{"groups":["user.surface"]}}]}"##;
     let mut document: Document = serde_json::from_str(json).unwrap();
     document.check_payload().unwrap();
     let native = document.clone().native().unwrap();
@@ -92,7 +118,7 @@ fn block_text_sanitizes_escape_sequences_without_losing_styles() {
     let native = document.native().unwrap();
     assert_eq!(native.blocks[0].lines[0].to_string(), "�[2Jsafe");
     assert_eq!(
-        native.blocks[0].lines[0].spans[0].style.fg,
+        native.blocks[0].lines[0].spans[0].style.test_style().fg,
         Some(Color::Red)
     );
 }
@@ -138,8 +164,16 @@ fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
     let mut document:Document=serde_json::from_value(serde_json::json!({"blocks":[{"kind":"card","lines":[{"spans":[{"text":"header"}]}],"blocks":[{"kind":"table","headings":[{"spans":[{"text":"field"}]}],"rows":[[{"spans":[{"text":"VALUE"}]}]]}],"style":{"background":"blue"}}]})).unwrap();
     let native = document.clone().native().unwrap();
     let lines = layout_block(&native.blocks[0], 20);
-    let mut cells = Buffer::empty(Rect::new(0, 0, 20, lines.len() as u16));
-    Paragraph::new(lines).render(cells.area, &mut cells);
+    let mut layout = crate::render::wrapped::WrappedLines::default();
+    layout.update(1, 20, &lines).unwrap();
+    let cells = layout.paint(
+        Rect::new(0, 0, 20, lines.len() as u16),
+        0,
+        0,
+        &crate::components::theme_provider::default_theme()
+            .compile(0)
+            .unwrap(),
+    );
     assert!(cells.content.iter().all(|cell| cell.bg == Color::Blue));
     if let DocumentBlock::Card { blocks, .. } = &mut document.blocks[0]
         && let DocumentBlock::Table { rows, .. } = &mut blocks[0]

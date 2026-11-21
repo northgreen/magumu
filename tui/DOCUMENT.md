@@ -1,6 +1,6 @@
 # Buffer内容格式
 
-组件通过 `buffer:document(revision, json)` 提交结构化内容，更新必须携带当前 `revision`。显示结果与工具原始输出分开，文档不包含可执行终端命令
+组件通过 `buffer:document(revision, json)` 提交结构化内容，更新必须携带当前 `revision`。Document是保留式显示树的上层适配器；内置对话、Markdown、代码、列表、卡片与工具展示均使用scene的节点、布局和单元格绘制。显示结果与工具原始输出分开，文档不包含可执行终端命令
 
 ## 样式与块
 
@@ -12,9 +12,9 @@
     {
       "kind": "card",
       "padding": 1,
-      "style": {"background": "#1c2c31"},
+      "style": {"groups": ["user.surface"]},
       "lines": [
-        {"spans": [{"text": "用户", "style": {"foreground": "#76d7b4", "add": 1}}]},
+        {"spans": [{"text": "用户", "style": {"groups": ["ui.title"]}}]},
         {"spans": [{"text": "这是一段卡片内容"}]}
       ]
     },
@@ -26,8 +26,9 @@
 }
 ```
 
-- `foreground`、`background` 接受颜色名或 `#RRGGBB`
-- `add`、`remove` 使用Ratatui文字效果位；`1`表示粗体
+- 新组件的样式只使用 `groups`，按顺序组合高亮组；内容组件向 `ui.highlights/v1` 声明组名与用途，颜色与效果由独立 `ui.theme_provider/v1` 定义，见[SCENE.md](SCENE.md)
+- 行样式先于片段样式组合，父卡片背景继承；Markdown嵌套强调与Tree-sitter捕获保留语义组，不在解析缓存中保存颜色
+- 旧输入适配只接受终端命名色及旧示例前景色 `#76d7b4`，转为独立主题管理的语义组；任意RGB/Indexed与非零 `remove` 明确拒绝。`add`效果位适配成 `text.*` 组，新组件无需使用这些旧字段
 - 行可设置 `alignment: "left" | "center" | "right"`
 - 卡片 `padding` 默认1，范围0～4；上下各留一行背景，极窄窗口自动缩减左右内边距
 - 卡片内容按字素折行，不切开中文或emoji组合；宽度小于字素自身宽度时显示占位字符
@@ -43,3 +44,5 @@
 表格最多32列、4096行，行的单元格数必须与表头一致；每个单元格是样式行。宽窗口分配列宽并折行，窄窗口改为“字段名: 内容”，不丢列。Markdown同样使用这个语义表格，改变窗口宽度不重新解析Markdown
 
 块文档最多8层、4096块（含子块）、合计65536源行（表格按单元格计），结构化载荷最多8MiB。工具展示最多7层，为宿主外层卡片预留1层。未知字段、非法样式、混合内容格式、错列数和越界内边距都会明确报错；控制字符被替换，不作为ANSI执行
+
+显示适配按最多64个连续左对齐源行组成一个Text页，稳定页复用节点与文本流；居中/右对齐行独立成页。每个Buffer/窗口宽度/分页的布局与窗口视口分离，滚动只裁切已准备Layout，换主题只重新paint。`scene::statistics::snapshot()`提供实际正文投影、Markdown、Tree-sitter、布局与着色工作计数；`cargo test -p next_tui --test semantic_content`验证真正内置内容换主题时只有paint增加

@@ -225,7 +225,7 @@ def main():
                 pump()
                 if check():
                     return
-                assert process.poll() is None, (label, process.poll(), visible())
+                assert process.poll() is None, (label, process.poll(), visible(), output[-1500:])
             raise AssertionError((label, visible(), output[-1500:]))
 
         def send(value):

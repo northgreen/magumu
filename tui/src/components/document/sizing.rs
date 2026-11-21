@@ -17,12 +17,13 @@ fn array<T>(items: &[T], mut size: impl FnMut(&T) -> usize) -> usize {
     items.iter().map(&mut size).sum::<usize>() + items.len().saturating_sub(1)
 }
 impl Counter {
-    fn style(&mut self, style: Style) -> usize {
-        r#"{"foreground":,"background":,"add":,"remove":}"#.len()
-            + color(style.fg)
-            + color(style.bg)
-            + number(style.add_modifier.bits())
-            + number(style.sub_modifier.bits())
+    fn style(&mut self, style: &Style) -> usize {
+        r#"{"foreground":null,"background":null,"add":0,"remove":0}"#.len()
+            + if style.groups.is_empty() {
+                0
+            } else {
+                ",\"groups\":[]".len() + array(&style.groups, |group| text(group))
+            }
     }
     fn line(&mut self, line: &Line<'_>) -> usize {
         let alignment = match line.alignment {
@@ -33,9 +34,9 @@ impl Counter {
         };
         r#"{"spans":[],"style":,"alignment":}"#.len()
             + array(&line.spans, |span| {
-                r#"{"text":,"style":}"#.len() + text(&span.content) + self.style(span.style)
+                r#"{"text":,"style":}"#.len() + text(&span.content) + self.style(&span.style)
             })
-            + self.style(line.style)
+            + self.style(&line.style)
             + alignment
     }
     fn block(&mut self, block: &NativeBlock) -> usize {
@@ -45,7 +46,7 @@ impl Counter {
                 + array(&table.rows, |row| 2 + array(row, |line| self.line(line)));
         }
         let lines = array(&block.lines, |line| self.line(line));
-        match block.card {
+        match &block.card {
             None => r#"{"kind":"text","lines":[]}"#.len() + lines,
             Some((style, padding)) => {
                 r#"{"kind":"card","lines":[],"style":,"padding":}"#.len()
@@ -67,20 +68,9 @@ pub(super) fn projection_size(projection: &crate::render::content::Projection) -
         + array(&projection.blocks, |block| counter.block(block))
         + array(&projection.lines, |line| counter.line(line))
         + array(&projection.items, |item| {
-            r#"{"text":,"style":}"#.len() + text(&item.text) + counter.style(item.style)
+            r#"{"text":,"style":}"#.len() + text(&item.text) + counter.style(&item.style)
         })
         + array(&projection.pages, |page| {
             2 + array(page, |line| counter.line(line))
         })
-}
-fn number(value: u16) -> usize {
-    value.checked_ilog10().map_or(1, |power| power as usize + 1)
-}
-fn color(value: Option<Color>) -> usize {
-    match value {
-        None => 4,
-        Some(Color::Rgb(..)) => 9,
-        Some(Color::Indexed(index)) => 2 + number(index as u16),
-        Some(color) => 2 + color.to_string().len(),
-    }
 }

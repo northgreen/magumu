@@ -104,23 +104,13 @@ pub(super) fn configuration(name: &str) -> Option<HighlightConfiguration> {
     Some(config)
 }
 fn capture_style(index: usize) -> Style {
-    let color = match CAPTURES[index] {
-        "keyword" => Color::Rgb(198, 160, 222),
-        "string" => Color::Rgb(165, 203, 146),
-        "comment" => MUTED,
-        "function" => Color::Rgb(123, 191, 218),
-        "type" => Color::Rgb(227, 195, 128),
-        "number" | "constant" => Color::Rgb(225, 165, 120),
-        "property" => ACCENT,
-        _ => INK,
-    };
-    Style::default().fg(color)
+    Style::group(format!("syntax.{}", CAPTURES[index]))
 }
 pub(super) fn code(source: &str, name: &str) -> Vec<Line<'static>> {
     let plain = || {
         source
             .lines()
-            .map(|line| Line::styled(safe(line), Style::default().fg(Color::Rgb(193, 199, 155))))
+            .map(|line| Line::styled(safe(line), Style::group("syntax.plain")))
             .collect()
     };
     let Some(name) = language(name) else {
@@ -151,6 +141,7 @@ pub(super) fn code(source: &str, name: &str) -> Vec<Line<'static>> {
         else {
             return plain();
         };
+        crate::scene::statistics::highlight();
         let Ok(events) = highlighter.highlight(config, source.as_bytes(), None, None, |_| None)
         else {
             return plain();
@@ -166,7 +157,7 @@ pub(super) fn code(source: &str, name: &str) -> Vec<Line<'static>> {
                 Ok(HighlightEvent::Source { start, end }) => append(
                     &mut lines,
                     &source[start..end],
-                    styles.last().copied().unwrap_or_default(),
+                    styles.last().cloned().unwrap_or_default(),
                 ),
                 Err(_) => return plain(),
             }
@@ -193,7 +184,7 @@ fn append(lines: &mut Vec<Line<'static>>, text: &str, style: Style) {
                 .last_mut()
                 .unwrap()
                 .spans
-                .push(Span::styled(safe(part), style));
+                .push(Span::styled(safe(part), style.clone()));
         }
     }
 }

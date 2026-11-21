@@ -16,36 +16,44 @@ pub(super) fn render_completion(frame: &mut Frame, ui: &Ui, rect: Rect) {
     let selected = pane.completion.selected;
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        panel(&format!(
-            " 斜杠命令 · {}/{} · ↑↓选择 · Tab/Enter填入 · Esc关闭 ",
-            selected + 1,
-            candidates.len()
-        ))
-        .style(Style::default().bg(BG)),
+        panel(
+            ui,
+            &format!(
+                " 斜杠命令 · {}/{} · ↑↓选择 · Tab/Enter填入 · Esc关闭 ",
+                selected + 1,
+                candidates.len()
+            ),
+        )
+        .style(theme(ui).style("ui.surface")),
         rect,
     );
     let items = candidates
         .iter()
         .map(|command| {
             ListItem::new(Line::from(vec![
-                Span::styled(format!("{:<12}", command.name), Style::default().fg(ACCENT)),
+                Span::styled(
+                    format!("{:<12}", command.name),
+                    theme(ui).style("ui.accent"),
+                ),
                 Span::raw(command.description.clone()),
             ]))
         })
         .collect::<Vec<_>>();
     frame.render_stateful_widget(
-        List::new(items).highlight_symbol("▸ ").highlight_style(
-            Style::default()
-                .bg(Color::Rgb(34, 58, 56))
-                .add_modifier(Modifier::BOLD),
-        ),
+        List::new(items)
+            .highlight_symbol("▸ ")
+            .highlight_style(theme(ui).style("ui.selected")),
         Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 3),
         &mut ListState::default().with_selected(Some(selected)),
     );
     let command = &candidates[selected];
     frame.render_widget(
         Paragraph::new(format!("用法：{} {}", command.name, command.usage))
-            .style(Style::default().fg(MUTED)),
+            .style(theme(ui).style("ui.muted")),
         Rect::new(rect.x + 1, rect.y + rect.height - 2, rect.width - 2, 1),
     );
 }
+use ratatui::{
+    text::{Line, Span},
+    widgets::{List, ListItem, ListState},
+};

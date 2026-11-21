@@ -96,12 +96,80 @@ pub struct Engine {
     flows: BTreeMap<NodeId, Flow>,
 }
 impl Engine {
+    /// Document适配器的扁平文本列；稳定前缀直接复用Placement/文本流，避免每次流式追加
+    /// 都让通用Flex分配器反复测量数万条历史行。布局仍是同一Tree/Layout/paint协议
+    pub(crate) fn document(
+        &mut self,
+        tree: &Tree,
+        width: u16,
+        previous: Option<&Layout>,
+        common: usize,
+    ) -> Result<Layout> {
+        super::statistics::layout();
+        let root = tree.root().ok_or_else(|| invalid("Document缺少根节点"))?;
+        let Content::Column { children, gap: 0 } = &tree.node(root).unwrap().content else {
+            return Err(invalid("Document适配根必须为无间隙文本列"));
+        };
+        self.flows.retain(|id, _| tree.node(*id).is_some());
+        self.row_count = self.flows.values().map(|flow| flow.rows.len()).sum();
+        let area = Rect::new(0, 0, width, 1);
+        let mut layout = Layout {
+            scene: tree.identity.clone(),
+            revision: tree.revision(),
+            area,
+            placements: vec![Placement {
+                node: root,
+                parent: None,
+                clip: area,
+                region: Region {
+                    x: 0,
+                    y: 0,
+                    width: width.into(),
+                    height: 0,
+                },
+            }],
+            scroll_bounds: BTreeMap::new(),
+            text: BTreeMap::new(),
+        };
+        let mut y = 0;
+        for (index, id) in children.iter().enumerate() {
+            let node = tree.node(*id).unwrap();
+            if index < common
+                && let Some(previous) = previous
+            {
+                let placement = previous.placements[index + 1].clone();
+                y += placement.region.height;
+                layout.placements.push(placement);
+                layout.text.insert(*id, previous.text[id].clone());
+                continue;
+            }
+            let natural = flow::natural_width(node).max(1).min(width.into());
+            let rows = self.flow(tree, *id, natural)?;
+            let height = rows.len() as u32;
+            layout.placements.push(Placement {
+                node: *id,
+                parent: Some(root),
+                clip: area,
+                region: Region {
+                    x: align(&node.geometry, width.into(), natural).into(),
+                    y: y.into(),
+                    width: natural,
+                    height,
+                },
+            });
+            layout.text.insert(*id, rows);
+            y += height;
+        }
+        layout.placements[0].region.height = y;
+        Ok(layout)
+    }
     pub fn layout(
         &mut self,
         tree: &Tree,
         area: Rect,
         offsets: &BTreeMap<NodeId, Offset>,
     ) -> Result<Layout> {
+        super::statistics::layout();
         if self
             .scene
             .as_ref()
