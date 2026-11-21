@@ -16,38 +16,50 @@ impl ProvidersReady {
 fn contract() -> Contract {
     ProvidersReady::contract()
 }
+#[derive(composition_host::Component)]
+#[component(contracts=vec![contract()],exports_async=activate_providers)]
+struct ProvidersAssembly {
+    #[inject]
+    _desktop: super::desktop_service::DesktopApiClient,
+    #[input]
+    runtime: composition_core::Runtime,
+    #[input]
+    interfaces: Interfaces,
+    #[input]
+    changes: tokio::sync::watch::Sender<u64>,
+    #[input]
+    state: Rc<RefCell<crate::Ui>>,
+}
+async fn activate_providers(
+    instance: Rc<ProvidersAssembly>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Vec<composition_compat::Object>> {
+    let stop = CancellationToken::new();
+    let task = tokio::task::spawn_local(watch_providers(
+        instance.runtime.clone(),
+        instance.interfaces.clone(),
+        instance.changes.clone(),
+        instance.state.clone(),
+        stop.clone(),
+    ));
+    register_cleanup(&owner, &executor, task, stop).await?;
+    Ok(vec![Rc::new(ProvidersReady).export(&executor, owner)?])
+}
 pub(super) async fn install(
     application: &Application,
     root: &GuestContext,
     changes: tokio::sync::watch::Sender<u64>,
     state: Rc<RefCell<crate::Ui>>,
 ) -> Result<()> {
-    let runtime = application.runtime();
-    let interfaces = application.interfaces();
     application
-        .provide_in(
+        .install_in::<ProvidersAssembly>(
             root,
-            contract(),
-            vec![super::desktop::DESKTOP.into()],
-            move |owner, executor| {
-                let (runtime, interfaces, changes, state) = (
-                    runtime.clone(),
-                    interfaces.clone(),
-                    changes.clone(),
-                    state.clone(),
-                );
-                Box::pin(async move {
-                    let stop = CancellationToken::new();
-                    let task = tokio::task::spawn_local(watch_providers(
-                        runtime,
-                        interfaces,
-                        changes,
-                        state,
-                        stop.clone(),
-                    ));
-                    register_cleanup(&owner, &executor, task, stop).await?;
-                    Rc::new(ProvidersReady).export(&executor, owner)
-                })
+            ProvidersAssemblyInputs {
+                runtime: application.runtime(),
+                interfaces: application.interfaces(),
+                changes,
+                state,
             },
         )
         .await

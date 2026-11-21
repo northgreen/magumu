@@ -105,8 +105,12 @@ impl RegisteredAction {
         self.delegate.in_context(context).invoke(input).await
     }
 }
+#[derive(composition_host::Component)]
+#[component(initialize=initialize_registry)]
 struct ActionRegistry {
+    #[input]
     directory: Directory,
+    #[input]
     executor: LocalExecutor,
 }
 #[component_interface(namespace = "ui", name = "actions", version = 1)]
@@ -224,20 +228,24 @@ pub(super) async fn install(
     app.interfaces()
         .declare_contract(handler_contract())
         .map_err(|error| Error::Protocol(error.to_string()))?;
-    app.provide_in(root, contract(), vec![], move |owner, executor| {
-        let directory = directory.clone();
-        Box::pin(async move {
-            register_cleanup(&owner, &executor, directory.tasks.clone()).await?;
-            Rc::new(ActionRegistry {
-                directory,
-                executor: executor.clone(),
-            })
-            .export(&executor, owner)
-        })
-    })
+    app.install_in::<ActionRegistry>(
+        root,
+        ActionRegistryInputs {
+            directory,
+            executor: app.executor(),
+        },
+    )
     .await
     .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())
+}
+async fn initialize_registry(
+    instance: ActionRegistry,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<ActionRegistry> {
+    register_cleanup(&owner, &executor, instance.directory.tasks.clone()).await?;
+    Ok(instance)
 }
 type Tasks = Rc<RefCell<BTreeMap<String, tokio::task::JoinHandle<()>>>>;
 async fn register_cleanup(

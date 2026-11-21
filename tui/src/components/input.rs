@@ -1,11 +1,15 @@
 //! 输入路由只转交，所有界面写入由Desktop控制接口执行
 use super::desktop::InputAction;
 use crate::Bindings;
-use composition_compat::{Contract, ExportObject, GuestContext, component_interface};
+#[cfg(test)]
+use composition_compat::{Contract, ExportObject};
+use composition_compat::{GuestContext, component_interface};
 use next_agent::{Application, Error, Result};
-use std::rc::Rc;
+#[derive(composition_host::Component)]
 struct InputService {
+    #[inject]
     control: super::control::ControlClient,
+    #[input]
     bindings: Bindings,
 }
 #[component_interface(namespace = "ui", name = "input", version = 1)]
@@ -24,6 +28,7 @@ impl InputService {
         self.control.in_context(caller).dispatch(input).await
     }
 }
+#[cfg(test)]
 pub(super) fn contract() -> Contract {
     InputService::contract()
 }
@@ -33,19 +38,7 @@ pub(super) async fn install(
     bindings: Bindings,
 ) -> Result<()> {
     application
-        .provide_in(
-            root,
-            contract(),
-            vec![super::control::INTERFACE.into()],
-            move |owner, executor| {
-                let bindings = bindings.clone();
-                Box::pin(async move {
-                    let control = owner.require_object(super::control::INTERFACE).await?;
-                    let control = super::control::ControlClient::new(control, owner.clone())?;
-                    Rc::new(InputService { control, bindings }).export(&executor, owner)
-                })
-            },
-        )
+        .install_in::<InputService>(root, InputServiceInputs { bindings })
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())

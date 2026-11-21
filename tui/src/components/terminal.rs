@@ -68,6 +68,23 @@ async fn activate(
     register_cleanup(&owner, &executor, terminal.clone()).await?;
     Rc::new(TerminalService { terminal, state }).export(&executor, owner)
 }
+#[derive(composition_host::Component)]
+#[component(contracts=vec![contract()],exports_async=activate_terminal)]
+struct TerminalAssembly {
+    #[inject]
+    _desktop: super::desktop_service::DesktopApiClient,
+    #[input]
+    state: Rc<RefCell<crate::Ui>>,
+}
+async fn activate_terminal(
+    instance: Rc<TerminalAssembly>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    Ok(vec![
+        activate(owner, executor, instance.state.clone()).await?,
+    ])
+}
 async fn register_cleanup(
     owner: &GuestContext,
     executor: &LocalExecutor,
@@ -101,13 +118,9 @@ impl TerminalClient {
         let state = desktop.state();
         let root = desktop.root_context();
         let service = application
-            .provide_in(
-                &root,
-                contract(),
-                vec![super::desktop::DESKTOP.into()],
-                move |owner, executor| Box::pin(activate(owner, executor, state.clone())),
-            )
+            .install_in::<TerminalAssembly>(&root, TerminalAssemblyInputs { state })
             .await
+            .and_then(composition_host::InstalledComponent::into_service)
             .map_err(bridge)?;
         let scope = application
             .scope_in(&root, "terminal.client", vec![INTERFACE.into()])

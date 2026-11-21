@@ -1,8 +1,7 @@
 //! UI的agent桥接组件；订阅泵归组件所有，关闭UI不会调用全局agent.shutdown
 use super::desktop::DesktopSession;
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object, Value as Wire,
-    component_interface,
+    Effect, GuestContext, LocalExecutor, Object, Value as Wire, component_interface,
 };
 use next_agent::components::coordinator::{CoordinatorServiceClient, EventStreamClient};
 use next_agent::{Application, Client, Command, Error, Event, Result, Snapshot};
@@ -10,6 +9,9 @@ use std::{cell::RefCell, rc::Rc};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 const INTERFACE: &str = "ui.agent_bridge/v1";
+#[cfg(test)]
+use composition_compat::{Contract, ExportObject};
+#[cfg(test)]
 fn contract() -> Contract {
     BridgeService::contract()
 }
@@ -19,8 +21,15 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
+#[derive(composition_host::Component)]
+#[component(initialize=activate)]
 struct BridgeService {
-    backend: Object,
+    #[inject]
+    backend: CoordinatorServiceClient,
+    #[input]
+    application: Application,
+    #[input]
+    events: broadcast::Sender<Event>,
 }
 #[component_interface(namespace = "ui", name = "agent_bridge", version = 1)]
 impl BridgeService {
@@ -29,14 +38,10 @@ impl BridgeService {
         context: GuestContext,
         input: String,
     ) -> composition_compat::Result<String> {
-        CoordinatorServiceClient::new(self.backend.clone(), context)?
-            .command(input)
-            .await
+        self.backend.in_context(context).command(input).await
     }
     pub async fn snapshot(&self, context: GuestContext) -> composition_compat::Result<String> {
-        CoordinatorServiceClient::new(self.backend.clone(), context)?
-            .snapshot()
-            .await
+        self.backend.in_context(context).snapshot().await
     }
 }
 /// 订阅资源先登记清理，再发布桥接入口；事件泵不能脱离UI组件独立存活
@@ -50,7 +55,7 @@ impl Subscription {
     async fn start(
         application: &Application,
         owner: &GuestContext,
-        backend: &Object,
+        backend: &CoordinatorServiceClient,
         events: broadcast::Sender<Event>,
     ) -> composition_compat::Result<Self> {
         let scope = application
@@ -60,7 +65,7 @@ impl Subscription {
                 vec![next_agent::components::coordinator::INTERFACE.into()],
             )
             .await?;
-        let client = CoordinatorServiceClient::new(backend.clone(), scope.context())?;
+        let client = backend.in_context(scope.context());
         let stream = client.subscribe().await?.object;
         let client = EventStreamClient::new(stream.clone(), scope.context())?;
         let stop = CancellationToken::new();
@@ -158,20 +163,16 @@ impl AgentBridge {
     pub async fn mount(desktop: &DesktopSession, _: &Client) -> Result<Self> {
         let application = desktop.application();
         let (events, _) = broadcast::channel(256);
-        let source = events.clone();
-        let host = application.clone();
         let service = application
-            .provide_in(
+            .install_in::<BridgeService>(
                 &desktop.root_context(),
-                contract(),
-                vec![next_agent::components::coordinator::INTERFACE.into()],
-                move |owner, executor| {
-                    let application = host.clone();
-                    let events = source.clone();
-                    Box::pin(activate(application, owner, executor, events))
+                BridgeServiceInputs {
+                    application: application.clone(),
+                    events: events.clone(),
                 },
             )
             .await
+            .and_then(composition_host::InstalledComponent::into_service)
             .map_err(bridge)?;
         let scope = application
             .scope_in(
@@ -214,17 +215,19 @@ impl AgentBridge {
     }
 }
 async fn activate(
-    application: Application,
+    instance: BridgeService,
     owner: GuestContext,
     executor: LocalExecutor,
-    events: broadcast::Sender<Event>,
-) -> composition_compat::Result<Object> {
-    let backend = owner
-        .require_object(next_agent::components::coordinator::INTERFACE)
-        .await?;
-    let subscription = Subscription::start(&application, &owner, &backend, events).await?;
+) -> composition_compat::Result<BridgeService> {
+    let subscription = Subscription::start(
+        &instance.application,
+        &owner,
+        &instance.backend,
+        instance.events.clone(),
+    )
+    .await?;
     register_subscription(&owner, &executor, subscription).await?;
-    Rc::new(BridgeService { backend }).export(&executor, owner)
+    Ok(instance)
 }
 #[cfg(test)]
 mod tests {

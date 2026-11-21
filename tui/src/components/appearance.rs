@@ -61,7 +61,9 @@ mod contract_tests {
         );
     }
 }
+#[derive(composition_host::Component)]
 pub struct HighlightsService {
+    #[input]
     appearance: Appearance,
 }
 #[component_interface(namespace = "ui", name = "highlights", version = 1)]
@@ -247,39 +249,42 @@ pub async fn install(
         state: Rc::new(RefCell::new(State::default())),
         changes,
     };
-    let declarations = appearance.clone();
     application
-        .provide_in(
+        .install_in::<HighlightsService>(
             parent,
-            highlights_contract(),
-            vec![],
-            move |owner, executor| {
-                let service = Rc::new(HighlightsService {
-                    appearance: declarations.clone(),
-                });
-                Box::pin(async move { service.export(&executor, owner) })
+            HighlightsServiceInputs {
+                appearance: appearance.clone(),
             },
         )
         .await?;
-    let colors = appearance.clone();
     application
-        .provide_bundle_in(
+        .install_in::<ThemeAssembly>(
             parent,
-            vec![theme_contract(), control_contract()],
-            vec![],
-            move |owner, executor| {
-                let colors = colors.clone();
-                Box::pin(async move {
-                    let read = Rc::new(ThemeViewService {
-                        appearance: colors.clone(),
-                    })
-                    .export(&executor, owner.clone())?;
-                    let write = Rc::new(ThemeControlService { appearance: colors })
-                        .export(&executor, owner)?;
-                    Ok(vec![read, write])
-                })
+            ThemeAssemblyInputs {
+                appearance: appearance.clone(),
             },
         )
         .await?;
     Ok(appearance)
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![theme_contract(),control_contract()],exports=export_theme)]
+struct ThemeAssembly {
+    #[input]
+    appearance: Appearance,
+}
+fn export_theme(
+    instance: Rc<ThemeAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> Result<Vec<composition_compat::Object>> {
+    let read = Rc::new(ThemeViewService {
+        appearance: instance.appearance.clone(),
+    })
+    .export(&executor, owner.clone())?;
+    let write = Rc::new(ThemeControlService {
+        appearance: instance.appearance.clone(),
+    })
+    .export(&executor, owner)?;
+    Ok(vec![read, write])
 }

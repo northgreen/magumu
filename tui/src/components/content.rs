@@ -247,49 +247,13 @@ pub(super) async fn install(
     state: Rc<RefCell<Ui>>,
 ) -> Result<()> {
     for &kind in KINDS {
-        let state = state.clone();
         application
-            .provide_in(
+            .install_in::<ContentAssembly>(
                 root,
-                contract(kind),
-                vec![
-                    super::desktop::DESKTOP.into(),
-                    super::appearance::HIGHLIGHTS.into(),
-                ],
-                move |owner, executor| {
-                    let state = state.clone();
-                    Box::pin(async move {
-                        declare_content_groups(&owner).await?;
-                        let desktop = owner.require_object(super::desktop::DESKTOP).await?;
-                        let desktop =
-                            super::desktop_service::DesktopApiClient::new(desktop, owner.clone())?;
-                        let cleanup = executor.endpoint(move |_, _| {
-                            let desktop = desktop.clone();
-                            Box::pin(async move {
-                                Ok(Effect::new(
-                                    Wire::Null,
-                                    Box::new(move |context| {
-                                        Box::pin(async move {
-                                            desktop.in_context(context).detach().await?;
-                                            Ok(())
-                                        })
-                                    }),
-                                ))
-                            })
-                        })?;
-                        owner.invoke(cleanup, Wire::Null).await?;
-                        let identity = owner.identity();
-                        Rc::new(ContentProvider {
-                            state,
-                            kind,
-                            identity,
-                        })
-                        .export_owned(
-                            &executor,
-                            owner.core_owner(),
-                            contract(kind).interface,
-                        )
-                    })
+                ContentAssemblyInputs {
+                    state: state.clone(),
+                    kind,
+                    descriptor: contract(kind),
                 },
             )
             .await
@@ -297,7 +261,64 @@ pub(super) async fn install(
     }
     Ok(())
 }
-async fn declare_content_groups(owner: &GuestContext) -> composition_compat::Result<()> {
+#[derive(composition_host::Component)]
+#[component(contracts=vec![inputs.descriptor.clone()],initialize=initialize_content,exports=export_content)]
+struct ContentAssembly {
+    #[inject]
+    desktop: super::desktop_service::DesktopApiClient,
+    #[inject]
+    highlights: super::appearance::HighlightsServiceClient,
+    #[input]
+    state: Rc<RefCell<Ui>>,
+    #[input]
+    kind: BufferKind,
+    #[input]
+    descriptor: Contract,
+}
+async fn initialize_content(
+    instance: ContentAssembly,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<ContentAssembly> {
+    declare_content_groups(&instance.highlights).await?;
+    let desktop = instance.desktop.clone();
+    let cleanup = executor.endpoint(move |_, _| {
+        let desktop = desktop.clone();
+        Box::pin(async move {
+            Ok(Effect::new(
+                Wire::Null,
+                Box::new(move |context| Box::pin(detach_content(desktop, context))),
+            ))
+        })
+    })?;
+    owner.invoke(cleanup, Wire::Null).await?;
+    Ok(instance)
+}
+async fn detach_content(
+    desktop: super::desktop_service::DesktopApiClient,
+    context: GuestContext,
+) -> composition_compat::Result<()> {
+    desktop.in_context(context).detach().await
+}
+fn export_content(
+    instance: Rc<ContentAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<composition_compat::Object>> {
+    let provider = Rc::new(ContentProvider {
+        state: instance.state.clone(),
+        kind: instance.kind,
+        identity: owner.identity(),
+    });
+    Ok(vec![provider.export_owned(
+        &executor,
+        owner.core_owner(),
+        instance.descriptor.interface.clone(),
+    )?])
+}
+async fn declare_content_groups(
+    directory: &super::appearance::HighlightsServiceClient,
+) -> composition_compat::Result<()> {
     let names = [
         "ui.text",
         "ui.surface",
@@ -342,8 +363,6 @@ async fn declare_content_groups(owner: &GuestContext) -> composition_compat::Res
             purpose: format!("内置内容语义：{name}"),
         })
         .collect::<Vec<_>>();
-    let directory = owner.require_object(super::appearance::HIGHLIGHTS).await?;
-    let directory = super::appearance::HighlightsServiceClient::new(directory, owner.clone())?;
     let input = serde_json::to_string(&declarations).map_err(foreign)?;
     directory.declare(input).await?;
     Ok(())

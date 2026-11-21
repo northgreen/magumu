@@ -242,28 +242,34 @@ pub(super) async fn install(
         changes,
     });
     application
-        .provide_bundle_in(
-            root,
-            vec![contract(), control_contract()],
-            vec![super::control::INTERFACE.into()],
-            move |owner, executor| {
-                let registry = registry.clone();
-                Box::pin(async move {
-                    let desktop = owner.require_object(super::control::INTERFACE).await?;
-                    *registry.desktop.borrow_mut() =
-                        Some(super::control::ControlClient::new(desktop, owner.clone())?);
-                    let public = Rc::new(CommandDirectory {
-                        registry: registry.clone(),
-                    })
-                    .export(&executor, owner.clone())?;
-                    let private = Rc::new(CommandControl { registry }).export(&executor, owner)?;
-                    Ok(vec![public, private])
-                })
-            },
-        )
+        .install_in::<CommandRegistryAssembly>(root, CommandRegistryAssemblyInputs { registry })
         .await
         .map_err(bridge)?;
     Ok(())
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![contract(),control_contract()],exports=export_command_registry)]
+struct CommandRegistryAssembly {
+    #[inject]
+    desktop: super::control::ControlClient,
+    #[input]
+    registry: Rc<Registry>,
+}
+fn export_command_registry(
+    instance: Rc<CommandRegistryAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    *instance.registry.desktop.borrow_mut() = Some(instance.desktop.clone());
+    let public = Rc::new(CommandDirectory {
+        registry: instance.registry.clone(),
+    })
+    .export(&executor, owner.clone())?;
+    let private = Rc::new(CommandControl {
+        registry: instance.registry.clone(),
+    })
+    .export(&executor, owner)?;
+    Ok(vec![public, private])
 }
 impl Registry {
     async fn snapshot(&self) -> composition_compat::Result<String> {

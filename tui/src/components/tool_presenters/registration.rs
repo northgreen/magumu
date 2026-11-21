@@ -1,10 +1,14 @@
 //! 工厂只装配目录；注册校验和撤销责任分别实现，避免把生命周期藏在多层闭包里
 use super::*;
-#[derive(Clone)]
+#[derive(Clone, composition_host::Component)]
 struct PresenterRegistry {
+    #[input]
     app: Application,
+    #[input]
     directory: Directory,
+    #[input]
     state: Rc<RefCell<crate::Ui>>,
+    #[input]
     changes: watch::Sender<u64>,
 }
 pub(super) fn contract() -> Contract {
@@ -26,10 +30,15 @@ pub(in crate::components) async fn install(
         changes,
     };
     bindings::ensure(app, root, &registry.directory, catalog(app).await?).await?;
-    app.provide_in(root, contract(), vec![], move |owner, executor| {
-        let registry = registry.clone();
-        Box::pin(async move { Rc::new(registry).export(&executor, owner) })
-    })
+    app.install_in::<PresenterRegistry>(
+        root,
+        PresenterRegistryInputs {
+            app: registry.app,
+            directory: registry.directory,
+            state: registry.state,
+            changes: registry.changes,
+        },
+    )
     .await
     .map_err(bridge)?;
     Ok(())

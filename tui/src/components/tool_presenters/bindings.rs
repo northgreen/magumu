@@ -76,26 +76,36 @@ pub(super) async fn ensure(
             continue;
         }
         let descriptor = contract(&spec);
-        let description = serde_json::to_string(&spec)?;
-        app.provide_in(
+        app.install_in::<ReadOnlyBindingAssembly>(
             root,
-            descriptor.clone(),
-            vec![dependency],
-            move |owner, executor| {
-                let descriptor = descriptor.clone();
-                let description = description.clone();
-                Box::pin(async move {
-                    Rc::new(ReadOnlyToolBinding { description }).export_owned(
-                        &executor,
-                        owner.core_owner(),
-                        descriptor.interface,
-                    )
-                })
-            },
+            ReadOnlyBindingAssemblyInputs { descriptor, spec },
         )
         .await
         .map_err(bridge)?;
         directory.bindings.borrow_mut().insert(name);
     }
     Ok(())
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![inputs.descriptor.clone()],exports=export_readonly_binding)]
+struct ReadOnlyBindingAssembly {
+    #[inject(identity=next_agent::components::tool::contract(&inputs.spec).interface)]
+    _tool: next_agent::components::tool::ToolServiceClient,
+    #[input]
+    descriptor: Contract,
+    #[input]
+    spec: ToolSpec,
+}
+fn export_readonly_binding(
+    instance: Rc<ReadOnlyBindingAssembly>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    let description = serde_json::to_string(&instance.spec).map_err(foreign)?;
+    let object = Rc::new(ReadOnlyToolBinding { description }).export_owned(
+        &executor,
+        owner.core_owner(),
+        instance.descriptor.interface.clone(),
+    )?;
+    Ok(vec![object])
 }

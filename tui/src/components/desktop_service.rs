@@ -122,32 +122,42 @@ pub(super) async fn install(
         registry: Rc::new(RefCell::new(BTreeMap::new())),
         changes,
     };
-    let host = application.clone();
-    let control_root = root.clone();
     application
-        .provide_bundle_in(
+        .install_in::<DesktopAssembly>(
             root,
-            vec![desktop_contract(), super::control::contract()],
-            vec![],
-            move |owner, executor| {
-                let desktop = desktop.clone();
-                let application = host.clone();
-                let root = control_root.clone();
-                Box::pin(async move {
-                    let control = Control {
-                        application,
-                        root,
-                        state: desktop.state.clone(),
-                        changes: desktop.changes.clone(),
-                    };
-                    let public = desktop.export(&owner, &executor)?;
-                    let private = control.export(owner, &executor)?;
-                    Ok(vec![public, private])
-                })
+            DesktopAssemblyInputs {
+                desktop,
+                application: application.clone(),
+                root: root.clone(),
             },
         )
         .await?;
     Ok(())
+}
+#[derive(composition_host::Component)]
+#[component(contracts=vec![desktop_contract(),super::control::contract()],exports=export_desktop)]
+struct DesktopAssembly {
+    #[input]
+    desktop: DesktopService,
+    #[input]
+    application: Application,
+    #[input]
+    root: GuestContext,
+}
+fn export_desktop(
+    instance: Rc<DesktopAssembly>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> Result<Vec<Object>> {
+    let control = Control {
+        application: instance.application.clone(),
+        root: instance.root.clone(),
+        state: instance.desktop.state.clone(),
+        changes: instance.desktop.changes.clone(),
+    };
+    let public = instance.desktop.export(&owner, &executor)?;
+    let private = control.export(owner, &executor)?;
+    Ok(vec![public, private])
 }
 impl DesktopService {
     fn export(&self, owner: &GuestContext, executor: &LocalExecutor) -> Result<Object> {

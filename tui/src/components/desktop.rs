@@ -6,7 +6,6 @@ use next_agent::{Client, Command, Error, Result, Snapshot};
 use ratatui::{Frame, layout::Rect};
 use std::{cell::RefCell, rc::Rc};
 
-pub const DESKTOP: &str = "ui.desktop/v1";
 const INPUT: &str = "ui.input/v1";
 
 pub fn desktop_contract() -> Contract {
