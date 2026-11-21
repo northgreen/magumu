@@ -40,7 +40,7 @@ struct DesktopService {
     registry: Registry,
     changes: watch::Sender<u64>,
 }
-struct DesktopApi {
+pub struct DesktopApi {
     service: DesktopService,
     executor: LocalExecutor,
     code: ActivationOwner,

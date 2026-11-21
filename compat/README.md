@@ -33,6 +33,8 @@
 
 ## 自描述对象与自动导出
 
+组件从声明、创建、装配到实际调用的完整说明见[组件接口指南](COMPONENTS.md)，可运行 `cargo run -p example --bin components`
+
 ```rust,ignore
 use composition_compat::{ComponentValue, component_interface, Result};
 
@@ -61,6 +63,8 @@ impl Service {
 `ObjectRef<T>` 是同一对象的类型化 Rust 引用；构造时比较完整指纹。对象方法的动态签名按接口身份匹配，类型化引用转换再校验契约指纹。对象和回调是能力，不是裸地址；Object 在调用期间钉住所属激活，旧代次拒绝新调用
 
 当前自动导出支持具体类型的固有 impl、公开 `&self` 方法及显式 Result 返回类型；泛型方法、裸引用参数、union 和可变 self 不会隐式抹除为不安全动态对象。新 Rust 实现仍需编译自己的模块，但无需重新编译宿主，原生动态库使用 [composition_native](../compat-native/README.md) 的稳定 C ABI
+
+运行时服务名使用 `contract_at`、`export_owned` 和生成客户端的 `new_at`，只改变根接口身份。`#[component_method(name = "wire-name")]` 保留协议名称映射；客户端 `in_context` 保留原对象和身份，只重绑定本次实际调用上下文。已知对象参数使用 `ObjectRef<T>`，明确的 Dynamic 边界才使用 `Value`
 
 ## 原生策略与内核对象
 

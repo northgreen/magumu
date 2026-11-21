@@ -486,6 +486,7 @@ name = "example"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_host",
  "composition_lua",
  "core",
  "tokio",

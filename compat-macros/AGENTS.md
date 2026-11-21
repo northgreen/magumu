@@ -16,4 +16,6 @@ GuestContext参数由调用器注入，不出现在契约参数和类型化Clien
 
 component_method(name="wire-name")只映射公开wire名称，宏展开时移除此辅助属性；重复名称、非法字符和零版本必须拒绝。ExportObject::contract_at/生成Client::new_at显式绑定运行时根接口身份，方法Shape不变；export_owned固定原代码owner，业务资源仍按传入GuestContext记账。Value的ComponentValue仅对应明确Dynamic接口，已知对象优先ObjectRef，不以Dynamic绕过指纹检查
 
+生成interface_id只返回根接口身份，ObjectRef<T>构造Shape用它，不递归调用整个T::contract；窗口split等自引用对象必须有限展开。生成Client::in_context只更换调用记账上下文，不能重新解析/替换对象或赋予目录能力；wire名不得与该生成辅助方法冲突。独立测试必须使用真正不同的caller身份，并对照旧手写契约，不能用生成契约对比自身
+
 宏运行行为测试见compat/tests/macros.rs，真实Lua对象互操作测试见compat-lua/tests/lifecycle.rs。动态库ABI在compat-native，固定宿主加载验收见其tests/dynamic.rs；自动分派生成不能单独当作动态加载验收证据

@@ -70,7 +70,7 @@ mod tests {
         );
     }
 }
-pub(super) struct BufferService {
+pub struct BufferService {
     binding: BoundBuffer,
     executor: LocalExecutor,
 }

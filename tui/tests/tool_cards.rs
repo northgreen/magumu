@@ -42,13 +42,26 @@ fn messages(run: Id, content: &str) -> [Message; 2] {
     [assistant, result]
 }
 async fn prepare(desktop: &DesktopSession) {
-    desktop
-        .dispatch(InputAction::Prepare {
-            width: 140,
-            height: 55,
-        })
-        .await
-        .unwrap();
+    let changes = desktop.subscribe();
+    // 展示器每轮有150ms准备预算，冷启动时可能先完成最近一张卡片
+    // 与真实UI一样继续处理刷新通知，不把第一轮准备当成最终画面
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let before = *changes.borrow();
+            desktop
+                .dispatch(InputAction::Prepare {
+                    width: 140,
+                    height: 55,
+                })
+                .await
+                .unwrap();
+            if *changes.borrow() == before {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("卡片准备必须在有界时间内收敛");
 }
 #[tokio::test]
 async fn one_card_per_call_and_click_f5_use_exact_run_not_latest_reused_id() {
@@ -112,8 +125,16 @@ async fn one_card_per_call_and_click_f5_use_exact_run_not_latest_reused_id() {
                 2,
                 "each call has exactly one card: {content}"
             );
-            assert_eq!(content.matches("OLD_RESULT").count(), 1);
-            assert_eq!(content.matches("NEW_RESULT").count(), 1);
+            assert_eq!(
+                content.matches("OLD_RESULT").count(),
+                1,
+                "原调用结果必须完整展示：{content}"
+            );
+            assert_eq!(
+                content.matches("NEW_RESULT").count(),
+                1,
+                "新调用结果必须完整展示：{content}"
+            );
             assert!(content.contains("行 1–1") && content.contains("8ms"));
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 55)).unwrap();

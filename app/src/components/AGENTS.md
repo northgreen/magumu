@@ -9,6 +9,7 @@
 - `adapters.rs`：Adapter候选工厂在撤下旧实现前验证describe/open与既有Provider模型；短Scope限制目录并回收预检效果，预检不能运行模型生成。完整模型target不能覆盖Provider模型来绕过配额/重试。运行时provider-load先登记凭据脱敏，再装配并交由Coordinator发布模型与预算
 - `commands.rs`：宿主显式注册component-load/reload/unload/components命令。公共ui.commands只能注册/列举，不能执行宿主命令；只有受限command_control入口可执行
 - 命令装配只转交activate；注册与解析共用COMMANDS，ComponentCommands/ManagementCommand通过component_interface生成契约和分派，command_result区分业务提示与协议失败。路径参数保留完整尾部，不做shell拆词；实际调用保留命令调用者context，不能改用装配owner扩大能力。禁止将注册循环、参数解析和manager.invoke重新内联进工厂闭包
+- 管理命令使用ManagerServiceClient和公开CommandDirectoryClient，不手写固定方法invoke；Backend/Adapter预检同样使用生成客户端。loading.rs的清单entry名称/参数集合是运行时协议，仍经通用Object调用，不伪造固定Rust接口来遮掩动态边界
 - `tests.rs`/`failure_tests.rs`：真实模型和未知面板、命令、失败恢复与无任务重放
 - 测试同样要求正常分行、具名中间值和明确的准备/触发/断言/回收阶段；LocalSet闭包不能成为压缩整段测试的容器。保留服务身份、实际调用、无重放和端点归零断言，不为整理格式弱化验证
 

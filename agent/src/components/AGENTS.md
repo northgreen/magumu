@@ -14,7 +14,9 @@
 - workspace.rs：应用级规范路径与锁权威，独立工具目录也不能复制锁实例；锁等待可取消，锁后再授权
 - coordinator.rs：命令/快照/事件服务，公开Client命令和快照经core调用；单写者Actor仍持业务状态，组件逆操作停止Actor并等待退出，异常终止不伪装成正常清理
 
-组件装配闭包只捕获依赖并调用具名装配函数；生命周期清理、方法派发和事件流分别实现，不把异步业务逻辑堆进一行嵌套闭包。coordinator.rs的register_shutdown登记回执、shutdown_actor等待权威终态、export_coordinator/dispatch处理请求、export_events/next_event管理订阅；业务错误仍编码为JSON Result，关闭等待必须沿清理上下文保留Journal依赖
+组件装配闭包只捕获依赖并调用具名装配函数；生命周期清理、方法和事件流分别实现，不把异步业务逻辑堆进一行嵌套闭包。coordinator.rs的register_shutdown登记回执、shutdown_actor等待权威终态，CoordinatorService与EventStream以component_interface声明方法；业务错误仍编码为JSON Result，关闭等待必须沿清理上下文保留Journal依赖
+
+固定接口和子对象以component_interface生成契约/分派/Client，Rust消费者使用生成客户端，不另写Contract和字符串match。模型别名、工具名和API type仍以contract_at/new_at绑定运行时身份；客户端in_context保留原目标，传入本轮真正的caller。TypedEffect传回资源回执，不能因业务结果失败而丢undo；JSON Result不改成桥接Err。测试保存独立旧契约指纹作为协议基线
 
 源码注释说明资源归属、异步等待与失败边界；公开能力需交代代次、清理和调用限制。不要用目录文档替代源码旁约束，不逐行翻译显然代码，不记录修改历史
 - policy.rs：将实时Authorize请求送到单写者，返回允许、拒绝、特殊结果或受管回答对象；等待回答可取消，权限不复制成缓存

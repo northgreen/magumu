@@ -8,4 +8,5 @@ edition.workspace = true
 composition_core.workspace = true
 tokio.workspace = true
 composition_compat.workspace = true
+composition_host.workspace = true
 composition_lua.workspace = true

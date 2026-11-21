@@ -472,8 +472,12 @@ fn interface(
                 )
             }
         }
-        #[derive(Clone)]pub struct #client{object: ::composition_compat::Object,context: ::composition_compat::GuestContext}
-        impl #client{
+        #[derive(Clone)]
+        pub struct #client {
+            object: ::composition_compat::Object,
+            context: ::composition_compat::GuestContext,
+        }
+        impl #client {
             /// 复用已验证的对象身份，显式使用本次实际调用者的资源上下文
             pub fn in_context(&self, context: ::composition_compat::GuestContext) -> Self {
                 Self { object: self.object.clone(), context }
@@ -485,7 +489,9 @@ fn interface(
             ) -> ::composition_compat::Result<Self> {
                 let expected = <#ty as ::composition_compat::ExportObject>::contract_at(interface);
                 if object.fingerprint() != expected.fingerprint()? {
-                    return Err(::composition_compat::Error::ContractMismatch("typed client identity".into()));
+                    return Err(::composition_compat::Error::ContractMismatch(
+                        "typed client identity".into()
+                    ));
                 }
                 Ok(Self { object, context })
             }
@@ -493,8 +499,11 @@ fn interface(
                 object: ::composition_compat::Object,
                 context: ::composition_compat::GuestContext
             ) -> ::composition_compat::Result<Self> {
-                if object.fingerprint() != <#ty as ::composition_compat::ExportObject>::contract().fingerprint()? {
-                    return Err(::composition_compat::Error::ContractMismatch("typed client".into()));
+                let expected = <#ty as ::composition_compat::ExportObject>::contract();
+                if object.fingerprint() != expected.fingerprint()? {
+                    return Err(::composition_compat::Error::ContractMismatch(
+                        "typed client".into()
+                    ));
                 }
                 Ok(Self { object, context })
             }

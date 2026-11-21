@@ -18,7 +18,7 @@ struct Split {
     axis: Axis,
     size: SplitSize,
 }
-pub(super) struct WindowService {
+pub struct WindowService {
     authority: Authority,
     window: WindowId,
     expected: BufferId,

@@ -4,6 +4,7 @@
 
 - lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
 - language.rs：prepare_language短暂解析Backend发现入口，Compiled固定原工厂；retain让代码generation Scope随派生工厂存活，discovery仅绑定可退役的入口。scope_root用于可信长寿命代码代次，不继承临时加载动作。实例最先登记Object.pin_owner租约，最后释放，根关闭时必须先完成VM清理再允许语言代次退役
+- 语言固定describe/prepare/instantiate通过compat::language生成Client调用；retain/discovery仍按传入对象契约转发事先未知的方法，不把任意业务对象降级成固定语言接口，也不复制契约或改变签发来源
 - tests/lifecycle.rs：并发幂等启动、共享根、调用回执释放及旧调用者拒绝
 
 provide注册的是真正提供Object的core组件，scope声明实际依赖，调用走GuestContext.require_object与Object.invoke，不能返回裸实现或绕过core的effect链。root/context的可复制代理不是业务状态的另一份真相

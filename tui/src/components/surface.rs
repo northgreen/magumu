@@ -64,7 +64,7 @@ fn foreign(error: impl std::fmt::Display) -> Error {
     Error::Script(error.to_string())
 }
 #[derive(Clone)]
-pub(super) struct Surface {
+pub struct Surface {
     authority: Authority,
     buffer: BufferId,
 }
