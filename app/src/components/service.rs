@@ -1,7 +1,11 @@
 //! 组件管理器的固定wire接口；业务失败保留在JSON Result内，不变成桥接异常
 use super::*;
-use composition_compat::{ExportObject, component_interface};
+#[cfg(test)]
+use composition_compat::ExportObject;
+use composition_compat::component_interface;
+#[derive(composition_host::Component)]
 pub(super) struct ManagerService {
+    #[input]
     pub manager: Rc<Manager>,
 }
 #[component_interface(namespace = "app", name = "components", version = 1)]
@@ -26,6 +30,7 @@ impl ManagerService {
 fn encode(result: Result<String>) -> composition_compat::Result<String> {
     serde_json::to_string(&result).map_err(foreign)
 }
+#[cfg(test)]
 pub(super) fn contract() -> Contract {
     ManagerService::contract()
 }

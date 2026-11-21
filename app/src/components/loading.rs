@@ -3,7 +3,7 @@
 //! prepare阶段建立候选与工厂，不直接替换当前服务。原生模块是可信代码；
 //! 其他语言经开放Backend准备，授予目录始终由requires收紧，不能继承加载命令的私有能力
 use super::*;
-use composition_compat::{Definition, Effect, Loader, Value as Wire};
+use composition_compat::{Definition, Effect, Value as Wire};
 #[derive(Clone)]
 pub(super) struct Prepared {
     pub probe: Option<composition_compat::Endpoint>,
@@ -73,7 +73,6 @@ pub(super) async fn prepare(
     allowed.push(name.clone());
     let interfaces = global.restricted(&allowed).map_err(bridge)?;
     let executor = application.executor();
-    let loader = Loader::new(executor.clone(), interfaces.clone());
     let definition = Definition {
         name: format!("module:{}", config.name),
         backend: config.backend.as_str().into(),
@@ -112,9 +111,10 @@ pub(super) async fn prepare(
     let probe_interfaces = interfaces.clone();
     let entry = config.entry.clone();
     let requires = config.requires.clone();
+    let assembly_interfaces = interfaces.clone();
+    let assembly_executor = executor.clone();
     let expected = expected.clone();
-    let component = loader
-        .native(definition, move |context, _| {
+    let assembly = composition_host::PreparedAssembly::native(definition,&assembly_interfaces, move |context, _| {
             let host=host.clone();
             let (executor, global, interfaces, code, factory, entry, requires, expected, name) = (
                 executor.clone(),
@@ -192,7 +192,9 @@ pub(super) async fn prepare(
                 }
                 Ok(Effect::read(Wire::Null))
             })
-        })
+        }).map_err(bridge)?;
+    let component = assembly
+        .component(assembly_executor, assembly_interfaces)
         .map_err(bridge)?;
     Ok(Prepared {
         probe,

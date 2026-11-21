@@ -1,7 +1,8 @@
 //! 依赖绑定在挂载前固定，激活只解析既定绑定；单接口与多接口共用原core装配路径
 use crate::Application;
 use composition_compat::{
-    Contract, Error, GuestContext, LocalExecutor, LocalFuture, Object, Result,
+    Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
+    LocalFuture, Object, Result, Value,
 };
 use composition_core::FiberId;
 use std::{collections::BTreeMap, rc::Rc};
@@ -11,11 +12,20 @@ pub trait ComponentAssembly: Sized + 'static {
     fn prepare(inputs: Self::Inputs) -> Result<PreparedAssembly>;
 }
 type Factory = dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>>;
+type NativeFactory = dyn Fn(GuestContext, Value) -> LocalFuture<Result<Effect>>;
+#[derive(Clone)]
+enum ActivationFactory {
+    Objects(Rc<Factory>),
+    Native {
+        definition: Definition,
+        factory: Rc<NativeFactory>,
+    },
+}
 #[derive(Clone)]
 pub struct PreparedAssembly {
     contracts: Vec<Contract>,
     dependencies: Vec<Contract>,
-    factory: Rc<Factory>,
+    factory: ActivationFactory,
 }
 impl PreparedAssembly {
     pub fn new<F>(contracts: Vec<Contract>, dependencies: Vec<Contract>, factory: F) -> Result<Self>
@@ -46,7 +56,7 @@ impl PreparedAssembly {
         Ok(Self {
             contracts,
             dependencies: required.into_values().collect(),
-            factory: Rc::new(factory),
+            factory: ActivationFactory::Objects(Rc::new(factory)),
         })
     }
     pub fn contracts(&self) -> &[Contract] {
@@ -54,6 +64,98 @@ impl PreparedAssembly {
     }
     pub fn dependencies(&self) -> &[Contract] {
         &self.dependencies
+    }
+    /// 动态语言可能发布未知契约或返回Continue；保留Effect边界，不强制伪造Rust对象
+    pub fn native<F>(
+        mut definition: Definition,
+        interfaces: &Interfaces,
+        factory: F,
+    ) -> Result<Self>
+    where
+        F: Fn(GuestContext, Value) -> LocalFuture<Result<Effect>> + 'static,
+    {
+        let mut names = std::collections::BTreeSet::new();
+        definition.inject.retain(|name| names.insert(name.clone()));
+        let dependencies = definition
+            .inject
+            .iter()
+            .map(|name| interfaces.describe(name))
+            .collect::<Result<Vec<_>>>()?;
+        let contracts = definition
+            .provide
+            .iter()
+            .filter_map(|name| interfaces.describe(name).ok())
+            .collect();
+        Ok(Self {
+            contracts,
+            dependencies,
+            factory: ActivationFactory::Native {
+                definition,
+                factory: Rc::new(factory),
+            },
+        })
+    }
+    pub fn component(
+        &self,
+        executor: LocalExecutor,
+        interfaces: Interfaces,
+    ) -> Result<composition_core::Component> {
+        for contract in self.contracts.iter().chain(&self.dependencies) {
+            interfaces.declare_contract(contract.clone())?;
+        }
+        let loader = Loader::new(executor.clone(), interfaces);
+        match &self.factory {
+            ActivationFactory::Native {
+                definition,
+                factory,
+            } => {
+                let factory = factory.clone();
+                loader.native(definition.clone(), move |owner, value| {
+                    factory(owner, value)
+                })
+            }
+            ActivationFactory::Objects(factory) => {
+                let provided = self
+                    .contracts
+                    .iter()
+                    .map(|c| c.interface.key())
+                    .collect::<Vec<_>>();
+                let expected = provided
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                let definition = Definition {
+                    name: format!("assembly:{}", provided[0]),
+                    backend: "native".into(),
+                    source: String::new(),
+                    inject: self
+                        .dependencies
+                        .iter()
+                        .map(|c| c.interface.key())
+                        .collect(),
+                    provide: provided,
+                };
+                let factory = factory.clone();
+                loader.native(definition, move |owner, _| {
+                    let (factory, executor, expected) =
+                        (factory.clone(), executor.clone(), expected.clone());
+                    Box::pin(async move {
+                        let objects = factory(owner.clone(), executor.clone()).await?;
+                        let actual = objects
+                            .iter()
+                            .map(|object| object.contract().interface.key())
+                            .collect::<std::collections::BTreeSet<_>>();
+                        if actual != expected || objects.len() != expected.len() {
+                            return Err(Error::InvalidContract("工厂返回接口与声明不一致".into()));
+                        }
+                        for object in objects {
+                            owner.provide_object(&executor, object).await?;
+                        }
+                        Ok(Effect::read(Value::Null))
+                    })
+                })
+            }
+        }
     }
 }
 #[derive(Clone)]
@@ -113,28 +215,16 @@ impl Application {
                 return Err(Error::ContractMismatch(contract.interface.key()));
             }
         }
-        let names = prepared
-            .contracts
-            .iter()
-            .map(|c| c.interface.key())
-            .collect();
-        let dependencies = prepared
-            .dependencies
-            .iter()
-            .map(|c| c.interface.key())
-            .collect();
-        for contract in &prepared.dependencies {
-            self.interfaces().declare_contract(contract.clone())?;
-        }
-        let factory = prepared.factory;
-        let component = self
-            .provide_bundle_in(
-                parent,
-                prepared.contracts,
-                dependencies,
-                move |owner, executor| factory(owner, executor),
-            )
-            .await?;
+        let names = match &prepared.factory {
+            ActivationFactory::Objects(_) => prepared
+                .contracts
+                .iter()
+                .map(|c| c.interface.key())
+                .collect(),
+            ActivationFactory::Native { definition, .. } => definition.provide.clone(),
+        };
+        let definition = prepared.component(self.executor(), self.interfaces())?;
+        let component = self.mount_in(parent, definition).await?;
         Ok(InstalledComponent {
             component,
             interfaces: names,

@@ -11,7 +11,9 @@ mod service;
 mod test_language;
 #[cfg(test)]
 mod tests;
-use composition_compat::{Contract, GuestContext, Object, Value as Wire};
+#[cfg(test)]
+use composition_compat::Contract;
+use composition_compat::{GuestContext, Object, Value as Wire};
 use loading::Prepared;
 use next_agent::*;
 use std::{
@@ -20,9 +22,6 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
 };
-fn contract() -> Contract {
-    service::contract()
-}
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("组件装配：{error}"))
 }
@@ -63,14 +62,9 @@ impl Manager {
             ui: RefCell::new(None),
             operations: tokio::sync::Mutex::new(()),
         });
-        let service = manager.clone();
         application
-            .provide(contract(), move |owner, executor| {
-                let service = service.clone();
-                Box::pin(async move {
-                    use composition_compat::ExportObject;
-                    Rc::new(service::ManagerService { manager: service }).export(&executor, owner)
-                })
+            .install::<service::ManagerService>(service::ManagerServiceInputs {
+                manager: manager.clone(),
             })
             .await
             .map_err(bridge)?;
