@@ -1,8 +1,6 @@
 //! 只委托取消观察能力，不将CancellationToken跨语言传递
 use crate::*;
-use composition_compat::{
-    ExportObject, GuestContext, InterfaceId, LocalExecutor, Object, component_interface,
-};
+use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object, component_interface};
 use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
 pub(crate) struct Cancellation(pub CancellationToken);
@@ -21,9 +19,6 @@ impl CancellationService {
         Ok(())
     }
 }
-pub(crate) fn identity() -> InterfaceId {
-    CancellationService::contract().interface
-}
 pub(crate) fn export(
     executor: &LocalExecutor,
     owner: GuestContext,
@@ -39,7 +34,7 @@ pub(crate) fn export(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use composition_compat::{Contract, Method, Shape};
+    use composition_compat::{Contract, InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
     fn cancellation_keeps_original_wire_contract() {

@@ -335,21 +335,16 @@ async fn complete(
         let workspace = scope
             .require(next_agent::components::workspace::INTERFACE)
             .await?;
-        scope
-            .call(
-                &workspace,
-                "complete",
-                vec![Value::String(plan.2.clone()), Value::String(plan.1.clone())],
-            )
-            .await
+        let client = next_agent::components::workspace::WorkspaceServiceClient::new(
+            workspace,
+            scope.context(),
+        )?;
+        client.complete(plan.2.clone(), plan.1.clone()).await
     }
     .await;
     let cleanup = scope.close().await;
-    let value = result.map_err(|error| Error::Protocol(error.to_string()))?;
+    let output = result.map_err(|error| Error::Protocol(error.to_string()))?;
     cleanup.map_err(|error| Error::Protocol(error.to_string()))?;
-    let Value::String(output) = value else {
-        return Err(Error::InvalidOutput("文件补全类型错误".into()));
-    };
     if let Some(value) = serde_json::from_str::<Result<Option<String>>>(&output)?? {
         let mut state = state.borrow_mut();
         if state.desktop.focused() != plan.3 || state.pane().editor.text != plan.0 {

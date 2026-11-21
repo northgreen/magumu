@@ -165,22 +165,11 @@ pub(super) async fn install(
                                                 .last()
                                                 .and_then(|value| value.strip_prefix('@'))
                                         {
-                                            let Wire::String(output) = workspace
-                                                .invoke(
-                                                    &context,
-                                                    "complete",
-                                                    vec![
-                                                        Wire::String(root.clone()),
-                                                        Wire::String(prefix.into()),
-                                                    ],
-                                                )
-                                                .await
-                                                .map_err(bridge)?
-                                            else {
-                                                return Err(Error::Protocol(
-                                                    "文件补全返回错误类型".into(),
-                                                ));
-                                            };
+                                            let client = next_agent::components::workspace::WorkspaceServiceClient::new(
+                                                workspace.clone(), context.clone(),
+                                            ).map_err(bridge)?;
+                                            let output = client.complete(root.clone(), prefix.into())
+                                                .await.map_err(bridge)?;
                                             if let Some(value) =
                                                 serde_json::from_str::<Result<Option<String>>>(
                                                     &output,
