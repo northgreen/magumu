@@ -3,7 +3,7 @@ use crate::{
     Ui,
     framework::{BufferId, WindowId},
     scene::{
-        Content, Tree,
+        Tree,
         highlight::ResolvedTheme,
         layout::{Engine, Layout, Offset},
         paint,
@@ -20,8 +20,7 @@ pub(crate) struct Key {
     buffer: BufferId,
     revision: u64,
     area: Rect,
-    scroll: u16,
-    horizontal: u16,
+    offsets: Vec<(u64, Offset)>,
     theme: u64,
 }
 #[derive(Clone)]
@@ -49,24 +48,12 @@ impl Job {
             cache.key.buffer == self.key.buffer
                 && cache.key.revision == self.key.revision
                 && cache.key.area == self.key.area
-                && cache.key.scroll == self.key.scroll
-                && cache.key.horizontal == self.key.horizontal
+                && cache.key.offsets == self.key.offsets
         });
         let layout = if let Some(cache) = reuse {
             cache.layout.clone()
         } else {
-            let scroll = first_scroll(&self.tree);
-            let offsets = scroll
-                .map(|id| {
-                    BTreeMap::from([(
-                        id,
-                        Offset {
-                            x: u32::from(self.key.horizontal),
-                            y: u32::from(self.key.scroll),
-                        },
-                    )])
-                })
-                .unwrap_or_default();
+            let offsets = self.key.offsets.iter().copied().collect();
             Arc::new(engine.layout(&self.tree, self.key.area, &offsets)?)
         };
         let mut cells = Buffer::empty(self.key.area);
@@ -82,28 +69,30 @@ impl Job {
         ))
     }
 }
-fn first_scroll(tree: &Tree) -> Option<u64> {
-    // TODO: 将键盘/鼠标路由到各Window中命中的Scroll节点；目前外层窗口控制首个滚动区
-    let mut stack = tree.root().into_iter().collect::<Vec<_>>();
-    while let Some(id) = stack.pop() {
-        let node = tree.node(id)?;
-        if matches!(node.content, Content::Scroll { .. }) {
-            return Some(id);
-        }
-        stack.extend(node.content.children().iter().rev().copied());
-    }
-    None
-}
 fn key(ui: &Ui, window: WindowId, area: Rect) -> Option<Key> {
     let window = ui.desktop.window(window)?;
     let buffer = ui.desktop.buffer(window.buffer)?;
-    buffer.content.scene.as_ref()?;
+    let scene = buffer.content.scene.as_ref()?;
+    let offsets = ui
+        .scene_views
+        .get(&(window.id, window.buffer))
+        .filter(|view| {
+            view.scene
+                .as_ref()
+                .is_some_and(|id| Arc::ptr_eq(id, &scene.tree.identity))
+        })
+        .map(|view| {
+            view.offsets
+                .iter()
+                .map(|(id, offset)| (*id, *offset))
+                .collect()
+        })
+        .unwrap_or_default();
     Some(Key {
         buffer: window.buffer,
         revision: buffer.revision,
         area,
-        scroll: window.viewport.scroll,
-        horizontal: window.viewport.horizontal,
+        offsets,
         theme: ui.appearance.as_ref()?.theme().revision,
     })
 }
@@ -120,6 +109,19 @@ fn inner(area: Rect, border: bool) -> Rect {
 pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
     {
         let mut ui = state.borrow_mut();
+        let windows = ui
+            .desktop
+            .windows()
+            .map(|window| window.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let buffers = ui
+            .desktop
+            .buffers()
+            .filter(|buffer| buffer.content.scene.is_some())
+            .map(|buffer| buffer.id)
+            .collect::<std::collections::BTreeSet<_>>();
+        ui.scene_views
+            .retain(|(window, buffer), _| windows.contains(window) && buffers.contains(buffer));
         let visible = ui
             .desktop
             .arrange(area)
@@ -197,7 +199,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
         if key(&ui, window, inner(*area, view.border)).as_ref() != Some(&attempt) {
             continue;
         }
-        let cached = match result {
+        let mut cached = match result {
             Ok((_, cached)) => cached,
             Err(error) => {
                 ui.scene_failures.insert(window, attempt);
@@ -205,30 +207,43 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
                 continue;
             }
         };
-        if let Some(scroll) = first_scroll(
-            &ui.desktop
-                .buffer(view.buffer)
-                .unwrap()
-                .content
-                .scene
-                .as_ref()
-                .unwrap()
-                .tree,
-        ) {
-            let maximum = cached
-                .layout
-                .scroll_bounds
-                .get(&scroll)
-                .map_or(0, |extent| extent.height.min(u32::from(u16::MAX)) as u16);
-            ui.scroll_bounds.insert(
-                window,
-                (cached.key.buffer, cached.key.area.width, 0, maximum),
-            );
+        if let Some(view) = ui.scene_views.get_mut(&(window, cached.key.buffer)) {
+            view.offsets.retain(|id, offset| {
+                let Some(bounds) = cached.layout.scroll_bounds.get(id) else {
+                    return false;
+                };
+                offset.x = offset.x.min(bounds.width);
+                offset.y = offset.y.min(bounds.height);
+                offset.x > 0 || offset.y > 0
+            });
+            cached.key.offsets = view
+                .offsets
+                .iter()
+                .map(|(id, offset)| (*id, *offset))
+                .collect();
         }
         ui.scene_frames.insert(window, cached);
         ui.scene_failures.remove(&window);
     }
     Ok(())
+}
+/// 输入使用屏幕上已显示的几何；新内容或分割尚未准备时，不把旧节点ID重定向到新树
+pub(crate) fn current_layout(ui: &Ui, window: WindowId) -> Option<Arc<Layout>> {
+    let view = ui.desktop.window(window)?;
+    let cached = ui.scene_frames.get(&window)?;
+    let placement = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .find(|p| p.window == window)?;
+    let current = key(ui, window, inner(placement.area, view.border))?;
+    if current.buffer != cached.key.buffer
+        || current.revision != cached.key.revision
+        || current.area != cached.key.area
+    {
+        return None;
+    }
+    Some(cached.layout.clone())
 }
 pub(crate) fn draw(frame: &mut ratatui::Frame, ui: &Ui, window: WindowId, area: Rect) {
     if let Some(cached) = ui.scene_frames.get(&window)

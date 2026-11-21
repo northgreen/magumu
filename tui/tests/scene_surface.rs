@@ -8,6 +8,50 @@ use next_tui::{
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::json;
 use std::{collections::BTreeMap, rc::Rc};
+
+fn locate(cells: &ratatui::buffer::Buffer, label: &str) -> (u16, u16) {
+    for y in cells.area.y..cells.area.bottom() {
+        for x in cells.area.x..cells.area.right() {
+            if label.chars().enumerate().all(|(index, ch)| {
+                x + (index as u16) < cells.area.right()
+                    && cells[(x + index as u16, y)].symbol() == ch.to_string()
+            }) {
+                return (x, y);
+            }
+        }
+    }
+    panic!("label not visible: {label}")
+}
+
+#[tokio::test]
+async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_independent() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+    tokio::task::LocalSet::new().run_until(async{
+        let app=Application::new();let client=start_in_application(app.clone(),Config::demo(),BTreeMap::from([("demo".into(),Rc::new(DemoModel)as Rc<dyn Model>)]),Tools::in_application(app.clone()),Journal::memory(),Snapshot::default()).unwrap();
+        let desktop=DesktopSession::mount(&client,Bindings::default()).await.unwrap();let owner=app.scope_root("scroll.content",vec!["ui.desktop/v1".into()]).await.unwrap();let service=owner.require("ui.desktop/v1").await.unwrap();
+        let buffer=object(&owner,&service,"attach",vec![Value::String("scroll.scene".into()),Value::String("SCROLL SCENE".into())]).await;
+        let surface=object(&owner,&buffer,"surface",vec![]).await;
+        let text=|prefix:&str|(0..10).map(|i|format!("{prefix}_{i:02}")).collect::<Vec<_>>().join("\n");
+        let edits=json!({"revision":0,"edits":[
+            {"op":"put","node":{"id":1,"content":{"kind":"row","children":[2,3],"gap":1}}},
+            {"op":"put","node":{"id":2,"geometry":{"width":{"kind":"flex","weight":1},"height":{"kind":"cells","value":4}},"content":{"kind":"scroll","child":4}}},
+            {"op":"put","node":{"id":3,"geometry":{"width":{"kind":"flex","weight":1},"height":{"kind":"cells","value":4}},"content":{"kind":"scroll","child":5}}},
+            {"op":"put","node":{"id":4,"content":{"kind":"text","runs":[{"text":text("LEFT")}]}}},
+            {"op":"put","node":{"id":5,"content":{"kind":"text","runs":[{"text":text("RIGHT")}]}}},
+            {"op":"root","id":1}
+        ]}).to_string();
+        owner.call(&surface,"commit",vec![Value::String(edits)]).await.unwrap();owner.call(&buffer,"open",vec![Value::Bool(false)]).await.unwrap();
+        let cells=prepare(&desktop).await;let(x,y)=locate(&cells,"RIGHT_00");
+        desktop.dispatch(InputAction::Mouse(MouseEvent{kind:MouseEventKind::ScrollDown,column:x,row:y,modifiers:KeyModifiers::NONE})).await.unwrap();
+        let cells=prepare(&desktop).await;locate(&cells,"LEFT_00");locate(&cells,"RIGHT_03");
+        desktop.dispatch(InputAction::Invoke{action:"ui.scroll".into(),args:json!({"lines":1})}).await.unwrap();let cells=prepare(&desktop).await;locate(&cells,"RIGHT_04");
+        let(x,y)=locate(&cells,"LEFT_00");desktop.dispatch(InputAction::Mouse(MouseEvent{kind:MouseEventKind::Down(crossterm::event::MouseButton::Left),column:x,row:y,modifiers:KeyModifiers::NONE})).await.unwrap();
+        desktop.dispatch(InputAction::Invoke{action:"ui.scroll".into(),args:json!({"lines":i32::MAX})}).await.unwrap();let cells=prepare(&desktop).await;locate(&cells,"LEFT_06");locate(&cells,"RIGHT_04");
+        desktop.dispatch(InputAction::Key(KeyEvent::new(KeyCode::Char('w'),KeyModifiers::CONTROL))).await.unwrap();desktop.dispatch(InputAction::Key(KeyCode::Char('v').into())).await.unwrap();
+        let cells=prepare(&desktop).await;locate(&cells,"LEFT_00");locate(&cells,"LEFT_06");
+        owner.close().await.unwrap();desktop.close().await.unwrap();client.shutdown().await.unwrap();app.shutdown().await.unwrap();
+    }).await
+}
 fn batch(revision: u64, label: &str) -> String {
     json!({"revision":revision,"edits":[{"op":"put","node":{"id":1,"highlight":"sample.title","geometry":{"width":{"kind":"flex","weight":1}},"content":{"kind":"text","runs":[{"text":label}]}}},{"op":"put","node":{"id":2,"geometry":{"width":{"kind":"flex","weight":1}},"content":{"kind":"text","runs":[{"text":"中文右侧"}]}}},{"op":"put","node":{"id":3,"content":{"kind":"row","children":[1,2],"gap":2}}},{"op":"root","id":3}]}).to_string()
 }

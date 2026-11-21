@@ -1,6 +1,7 @@
 //! agent 业务到通用窗口框架的适配；框架不依赖这些内容类型
 mod focus;
 mod input;
+pub(crate) mod scene;
 mod windows;
 use crate::{
     framework::*,
@@ -367,6 +368,9 @@ impl Ui {
         }
     }
     pub(crate) fn scroll_window(&mut self, id: WindowId, delta: i32) {
+        if scene::scroll(self, id, None, delta) {
+            return;
+        }
         let limit = crate::render::scroll_limit(self, id).unwrap_or(u16::MAX);
         let conversation = self
             .desktop

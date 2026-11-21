@@ -17,6 +17,10 @@ pub struct Pane {
     pub(crate) completion: crate::commands::Completion,
 }
 pub struct Ui {
+    pub(crate) scene_views: BTreeMap<
+        (crate::framework::WindowId, crate::framework::BufferId),
+        crate::workspace::scene::View,
+    >,
     pub(crate) scene_failures: BTreeMap<crate::framework::WindowId, crate::render::scene_jobs::Key>,
     pub(crate) appearance: Option<crate::components::appearance::Appearance>,
     pub(crate) scene_frames:
@@ -342,6 +346,7 @@ impl Ui {
             pending_actions: Default::default(),
             appearance: None,
             scene_frames: BTreeMap::new(),
+            scene_views: BTreeMap::new(),
             scene_failures: BTreeMap::new(),
             action_generation: 0,
             unavailable_actions: BTreeMap::new(),

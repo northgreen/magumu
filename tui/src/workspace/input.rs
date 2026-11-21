@@ -171,6 +171,9 @@ impl Ui {
         }
         if window.focusable {
             self.focus_window(id)?;
+            if super::scene::scroll(self, id, Some((x, y)), 0) {
+                return Ok(());
+            }
             if kind == BufferKind::Conversation {
                 if let Some(tool) = crate::render::tool_at(self, id, x, y) {
                     self.message = format!(
@@ -187,6 +190,9 @@ impl Ui {
     }
     pub fn scroll_at(&mut self, x: u16, y: u16, delta: i32) {
         if let Some(id) = self.desktop.hit_test(self.last_area, x, y) {
+            if super::scene::scroll(self, id, Some((x, y)), delta) {
+                return;
+            }
             let window = self.desktop.window(id).unwrap();
             let buffer = &self.desktop.buffer(window.buffer).unwrap().content;
             let count = match buffer.kind {
