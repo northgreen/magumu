@@ -1,5 +1,7 @@
 Cargo 工作区使用 Rust 2024，resolver 为 3
 
+单行命令不要超过80字，要有完善的注释以及文档
+
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
 - `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
 - `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
