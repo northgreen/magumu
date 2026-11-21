@@ -1,6 +1,9 @@
 //! 唯一拥有终端后端的组件；扩展只提供数据，不拿Frame或stdout
 use super::desktop::DesktopSession;
-use composition_compat::{Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire};
+use composition_compat::{
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object, Value as Wire,
+    component_interface,
+};
 use crossterm::{
     event::{EnableBracketedPaste, EnableMouseCapture},
     execute,
@@ -8,39 +11,15 @@ use crossterm::{
 };
 use next_agent::{Error, Result};
 use ratatui::{Terminal, backend::CrosstermBackend};
-use std::{cell::RefCell, collections::BTreeMap, io::stdout, rc::Rc};
+use std::{
+    cell::RefCell,
+    io::{Stdout, stdout},
+    rc::Rc,
+};
 const INTERFACE: &str = "ui.terminal/v1";
+type TerminalSlot = Rc<RefCell<Option<(Terminal<CrosstermBackend<Stdout>>, crate::Guard)>>>;
 fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "terminal".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([
-            (
-                "size".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Tuple(vec![
-                        Shape::Integer {
-                            signed: false,
-                            bits: 16
-                        };
-                        2
-                    ]),
-                },
-            ),
-            (
-                "draw".into(),
-                Method {
-                    arguments: vec![],
-                    output: Shape::Null,
-                },
-            ),
-        ]),
-    }
+    TerminalService::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("终端组件调用失败：{error}"))
@@ -48,9 +27,72 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
+struct TerminalService {
+    terminal: TerminalSlot,
+    state: Rc<RefCell<crate::Ui>>,
+}
+#[component_interface(namespace = "ui", name = "terminal", version = 1)]
+impl TerminalService {
+    pub fn size(&self) -> composition_compat::Result<(u16, u16)> {
+        let mut slot = self.terminal.borrow_mut();
+        let (terminal, _) = slot.as_mut().ok_or(composition_compat::Error::Closed)?;
+        terminal.autoresize().map_err(foreign)?;
+        let area = terminal.get_frame().area();
+        Ok((area.width, area.height))
+    }
+    pub fn draw(&self) -> composition_compat::Result<()> {
+        let mut slot = self.terminal.borrow_mut();
+        let (terminal, _) = slot.as_mut().ok_or(composition_compat::Error::Closed)?;
+        terminal
+            .draw(|frame| crate::render::render(frame, &self.state.borrow()))
+            .map_err(foreign)?;
+        Ok(())
+    }
+}
+async fn activate(
+    owner: GuestContext,
+    executor: LocalExecutor,
+    state: Rc<RefCell<crate::Ui>>,
+) -> composition_compat::Result<Object> {
+    enable_raw_mode().map_err(foreign)?;
+    let guard = crate::Guard;
+    execute!(
+        stdout(),
+        EnterAlternateScreen,
+        EnableBracketedPaste,
+        EnableMouseCapture
+    )
+    .map_err(foreign)?;
+    let terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(foreign)?;
+    let terminal = Rc::new(RefCell::new(Some((terminal, guard))));
+    register_cleanup(&owner, &executor, terminal.clone()).await?;
+    Rc::new(TerminalService { terminal, state }).export(&executor, owner)
+}
+async fn register_cleanup(
+    owner: &GuestContext,
+    executor: &LocalExecutor,
+    terminal: TerminalSlot,
+) -> composition_compat::Result<()> {
+    let cleanup = executor.endpoint(move |_, _| {
+        let terminal = terminal.clone();
+        Box::pin(async move {
+            Ok(Effect::new(
+                Wire::Null,
+                Box::new(move |_| {
+                    Box::pin(async move {
+                        terminal.borrow_mut().take();
+                        Ok(())
+                    })
+                }),
+            ))
+        })
+    })?;
+    owner.invoke(cleanup, Wire::Null).await?;
+    Ok(())
+}
 pub struct TerminalClient {
     scope: composition_host::Scope,
-    object: Object,
+    client: TerminalServiceClient,
     service: composition_host::Service,
 }
 impl TerminalClient {
@@ -63,67 +105,7 @@ impl TerminalClient {
                 &root,
                 contract(),
                 vec![super::desktop::DESKTOP.into()],
-                move |owner, executor| {
-                    let state = state.clone();
-                    Box::pin(async move {
-                        enable_raw_mode().map_err(foreign)?;
-                        let guard = crate::Guard;
-                        execute!(
-                            stdout(),
-                            EnterAlternateScreen,
-                            EnableBracketedPaste,
-                            EnableMouseCapture
-                        )
-                        .map_err(foreign)?;
-                        let terminal =
-                            Terminal::new(CrosstermBackend::new(stdout())).map_err(foreign)?;
-                        let terminal = Rc::new(RefCell::new(Some((terminal, guard))));
-                        let release = terminal.clone();
-                        let cleanup = executor.endpoint(move |_, _| {
-                            let release = release.clone();
-                            Box::pin(async move {
-                                Ok(Effect::new(
-                                    Wire::Null,
-                                    Box::new(move |_| {
-                                        Box::pin(async move {
-                                            release.borrow_mut().take();
-                                            Ok(())
-                                        })
-                                    }),
-                                ))
-                            })
-                        })?;
-                        owner.invoke(cleanup, Wire::Null).await?;
-                        Object::export(&executor, owner, contract(), move |_, method, _| {
-                            let terminal = terminal.clone();
-                            let state = state.clone();
-                            Box::pin(async move {
-                                let mut slot = terminal.borrow_mut();
-                                let (terminal, _) =
-                                    slot.as_mut().ok_or(composition_compat::Error::Closed)?;
-                                match method.as_str() {
-                                    "size" => {
-                                        terminal.autoresize().map_err(foreign)?;
-                                        let area = terminal.get_frame().area();
-                                        Ok(Effect::read(Wire::List(vec![
-                                            Wire::Unsigned(area.width as u64),
-                                            Wire::Unsigned(area.height as u64),
-                                        ])))
-                                    }
-                                    "draw" => {
-                                        terminal
-                                            .draw(|frame| {
-                                                crate::render::render(frame, &state.borrow())
-                                            })
-                                            .map_err(foreign)?;
-                                        Ok(Effect::read(Wire::Null))
-                                    }
-                                    _ => Err(composition_compat::Error::UnknownMethod(method)),
-                                }
-                            })
-                        })
-                    })
-                },
+                move |owner, executor| Box::pin(activate(owner, executor, state.clone())),
             )
             .await
             .map_err(bridge)?;
@@ -132,35 +114,64 @@ impl TerminalClient {
             .await
             .map_err(bridge)?;
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
+        let client = TerminalServiceClient::new(object, scope.context()).map_err(bridge)?;
         Ok(Self {
             scope,
-            object,
+            client,
             service,
         })
     }
     pub async fn size(&self) -> Result<(u16, u16)> {
-        let Wire::List(values) = self
-            .scope
-            .call(&self.object, "size", vec![])
-            .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("终端尺寸返回错误类型".into()));
-        };
-        match values.as_slice() {
-            [Wire::Unsigned(width), Wire::Unsigned(height)] => Ok((*width as u16, *height as u16)),
-            _ => Err(Error::Protocol("终端尺寸返回错误参数".into())),
-        }
+        self.client.size().await.map_err(bridge)
     }
     pub async fn draw(&self) -> Result<()> {
-        self.scope
-            .call(&self.object, "draw", vec![])
-            .await
-            .map_err(bridge)?;
-        Ok(())
+        self.client.draw().await.map_err(bridge)
     }
     pub async fn close(self) -> Result<()> {
         self.scope.close().await.map_err(bridge)?;
         self.service.retire().await.map_err(bridge)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_terminal_keeps_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "terminal".into(),
+                major: 1,
+            },
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([
+                (
+                    "size".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Tuple(vec![
+                            Shape::Integer {
+                                signed: false,
+                                bits: 16
+                            };
+                            2
+                        ]),
+                    },
+                ),
+                (
+                    "draw".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Null,
+                    },
+                ),
+            ]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
     }
 }

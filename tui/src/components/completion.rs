@@ -1,31 +1,64 @@
 //! 候选策略通过core计算，Desktop保存窗口局部选择；候选始终只补全、不执行
 use crate::{BufferKind, SlashCommand, Ui, commands::CandidateProjection};
 use composition_compat::{
-    Contract, Effect, GuestContext, InterfaceId, Method, Object, Shape, Value as Wire,
+    Contract, Effect, ExportObject, GuestContext, Value as Wire, component_interface,
 };
 use next_agent::{Application, Error, Result};
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 pub const INTERFACE: &str = "ui.completion/v1";
-pub fn contract() -> Contract {
-    Contract {
-        interface: InterfaceId {
-            namespace: "ui".into(),
-            name: "completion".into(),
-            major: 1,
-        },
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "filter".into(),
-            Method {
-                arguments: vec![Shape::String],
-                output: Shape::String,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{InterfaceId, Method, Shape};
+    use std::collections::BTreeMap;
+    #[test]
+    fn generated_completion_keeps_previous_wire_contract() {
+        let previous = Contract {
+            interface: InterfaceId {
+                namespace: "ui".into(),
+                name: "completion".into(),
+                major: 1,
             },
-        )]),
+            types: BTreeMap::new(),
+            methods: BTreeMap::from([(
+                "filter".into(),
+                Method {
+                    arguments: vec![Shape::String],
+                    output: Shape::String,
+                },
+            )]),
+        };
+        assert_eq!(
+            contract().fingerprint().unwrap(),
+            previous.fingerprint().unwrap()
+        );
+    }
+}
+pub fn contract() -> Contract {
+    CompletionPolicy::contract()
+}
+struct CompletionPolicy;
+#[component_interface(namespace = "ui", name = "completion", version = 1)]
+impl CompletionPolicy {
+    pub fn filter(&self, input: String) -> composition_compat::Result<String> {
+        let request: Request = serde_json::from_str(&input).map_err(foreign)?;
+        let choices = if request.cursor == request.text.len()
+            && request.text.starts_with('/')
+            && !request.text.chars().any(char::is_whitespace)
+        {
+            request
+                .commands
+                .into_iter()
+                .filter(|command| command.name.starts_with(&request.text))
+                .map(|command| Choice {
+                    name: command.name,
+                    generation: command.generation,
+                })
+                .collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
+        serde_json::to_string(&Ok::<_, Error>(choices)).map_err(foreign)
     }
 }
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -73,33 +106,7 @@ pub(super) async fn install(application: &Application, root: &GuestContext) -> R
                         })
                     })?;
                     owner.invoke(cleanup, Wire::Null).await?;
-                    Object::export(&executor, owner, contract(), move |_, _, mut args| {
-                        Box::pin(async move {
-                            let Wire::String(input) = args.remove(0) else {
-                                unreachable!()
-                            };
-                            let request: Request = serde_json::from_str(&input).map_err(foreign)?;
-                            let choices = if request.cursor == request.text.len()
-                                && request.text.starts_with('/')
-                                && !request.text.chars().any(char::is_whitespace)
-                            {
-                                request
-                                    .commands
-                                    .into_iter()
-                                    .filter(|command| command.name.starts_with(&request.text))
-                                    .map(|command| Choice {
-                                        name: command.name,
-                                        generation: command.generation,
-                                    })
-                                    .collect::<Vec<_>>()
-                            } else {
-                                vec![]
-                            };
-                            Ok(Effect::read(Wire::String(
-                                serde_json::to_string(&Ok::<_, Error>(choices)).map_err(foreign)?,
-                            )))
-                        })
-                    })
+                    Rc::new(CompletionPolicy).export(&executor, owner)
                 })
             },
         )
@@ -249,17 +256,11 @@ async fn project(
             .await
             .map_err(bridge)?;
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let Wire::String(output) = scope
-            .call(
-                &object,
-                "filter",
-                vec![Wire::String(serde_json::to_string(request)?)],
-            )
+        let client = CompletionPolicyClient::new(object, scope.context()).map_err(bridge)?;
+        let output = client
+            .filter(serde_json::to_string(request)?)
             .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::InvalidOutput("候选返回错误类型".into()));
-        };
+            .map_err(bridge)?;
         let choices = serde_json::from_str::<Result<Vec<Choice>>>(&output)??;
         Ok((choices, owner))
     }

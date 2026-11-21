@@ -1,5 +1,5 @@
 use crate::{Bindings, Ui, key_action};
-use composition_compat::{Contract, InterfaceId, Method, Object, Shape, Value as Wire};
+use composition_compat::{Contract, InterfaceId, Method, Shape, Value as Wire};
 use composition_host::Scope;
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use next_agent::{Client, Command, Error, Result, Snapshot};
@@ -35,19 +35,6 @@ pub fn desktop_contract() -> Contract {
                 },
             ),
         ]),
-    }
-}
-pub(super) fn input_contract() -> Contract {
-    Contract {
-        interface: id("input"),
-        types: BTreeMap::new(),
-        methods: BTreeMap::from([(
-            "dispatch".into(),
-            Method {
-                arguments: vec![Shape::String],
-                output: Shape::String,
-            },
-        )]),
     }
 }
 
@@ -87,7 +74,7 @@ pub struct DesktopSession {
     changed: tokio::sync::watch::Receiver<u64>,
     state: Rc<RefCell<Ui>>,
     scope: Scope,
-    input: Object,
+    input: super::input::InputServiceClient,
     root: Scope,
 }
 impl DesktopSession {
@@ -174,6 +161,8 @@ impl DesktopSession {
             .await
             .map_err(bridge)?;
         let input = scope.require(INPUT).await.map_err(bridge)?;
+        let input =
+            super::input::InputServiceClient::new(input, scope.context()).map_err(bridge)?;
         Ok(Self {
             changed,
             state,
@@ -190,14 +179,7 @@ impl DesktopSession {
         } else {
             serde_json::to_string(&action)?
         };
-        let Wire::String(output) = self
-            .scope
-            .call(&self.input, "dispatch", vec![Wire::String(input)])
-            .await
-            .map_err(bridge)?
-        else {
-            return Err(Error::Protocol("界面输入组件返回错误类型".into()));
-        };
+        let output = self.input.dispatch(input).await.map_err(bridge)?;
         serde_json::from_str::<Result<InputReply>>(&output).map_err(Error::from)?
     }
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
