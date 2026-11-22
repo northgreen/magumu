@@ -1,5 +1,6 @@
 //! Thread-bound language execution with core-owned lifecycle and inverses.
 extern crate self as composition_compat;
+pub mod assembly;
 mod binding;
 mod containers;
 mod contract;
@@ -36,6 +37,7 @@ pub use value::{Value, ValueMap};
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    CapabilityRevoked,
     RevisionConflict { expected: u64, actual: u64 },
     InvalidOperation(String),
     NativeAbi(i32),

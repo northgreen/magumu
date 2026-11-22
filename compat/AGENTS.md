@@ -19,7 +19,8 @@ portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值�
 - `containers.rs`：标准集合/定长数组/共享数据指针及平台整数转换；HashMap固定排序，Set拒绝重复，usize/isize以u64/i64描述并检查本机范围，Rc/Arc不保留跨语言指针身份
 - `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定
 - `language.rs`：开放Backend的describe/prepare与编译工厂instantiate契约、严格能力/执行限制及业务代次包装；language生成的对象/回调绑定业务owner，不能以运行时owner寿命延长业务调用权限
-- `language/types.rs`：语言v2稳定DTO；Description以Capability集合及OptionsSchema声明能力，Prepare.options是Data且要求Map根节点，Instantiate仅在kernel字段委托能力。Limits的Serde仅用于外部配置，不用于Backend组件传输；旧Backend需重编译
+- `language/types.rs`：语言v2稳定DTO；Description以Capability集合及OptionsSchema声明能力，Prepare.options是Data且要求Map根节点，Instantiate.kernel显式委托内核、inputs独立传实例值或明确能力。Limits的Serde仅用于外部配置，不用于Backend组件传输；旧Backend需重编译
+- `assembly.rs`：AssemblyDefinition/AssemblyFactory/AssemblyInstance结构化协议；输入Shape和名义types、requires/provides完整Contract、每节点backend_options及子图分别声明。验证限制16层/256节点并拒绝重复提供者，不执行工厂或把inputs塞入语言选项。Rust宿主资源输入仍保持独立类型，跨ABI不能传Rc
 
 Object.owner是当前调用保护的所属代次，origin是最初签发对象的owner。language::bind_value增加业务保护时必须保留origin，不能把宿主授予的真实对象变成身份不明的假代理；相同契约的自建对象仍有自己的origin。核对能力签发者用Object.originates_from(Runtime, BindingId)，同时检查Runtime实例；BindingId数值不是全局唯一，也不是权限令牌。新注册可用pin_live_owner拒绝退役代理；这些API均不授予目录解析或全局Runtime控制权限
 - `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级

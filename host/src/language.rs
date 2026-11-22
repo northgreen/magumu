@@ -62,12 +62,22 @@ impl Application {
 }
 impl Compiled {
     pub fn endpoint(&self, application: &Application, interfaces: Interfaces) -> Result<Endpoint> {
+        self.endpoint_with_inputs(application, interfaces, Value::Null)
+    }
+    /// inputs固定于本次prepare；每次激活克隆值，不重新求值动态身份或后端选项
+    pub fn endpoint_with_inputs(
+        &self,
+        application: &Application,
+        interfaces: Interfaces,
+        inputs: Value,
+    ) -> Result<Endpoint> {
         let compiled = self.clone();
         let app = application.clone();
         application.executor().endpoint(move |caller, _| {
             let compiled = compiled.clone();
             let app = app.clone();
             let interfaces = interfaces.clone();
+            let inputs = inputs.clone();
             Box::pin(async move {
                 let caller = caller.with_interfaces(interfaces.clone());
                 let lease = compiled.factory.pin_owner().await?;
@@ -105,6 +115,7 @@ impl Compiled {
                 let output = factory
                     .instantiate(protocol::Instantiate {
                         kernel: Value::Object(kernel),
+                        inputs,
                     })
                     .await?;
                 Ok(Effect::read(protocol::bind_value(

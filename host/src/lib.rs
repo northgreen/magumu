@@ -8,7 +8,9 @@ use composition_compat::{
 };
 use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
 mod assembly;
+pub mod graph;
 pub mod language;
+pub mod portable_assembly;
 pub use assembly::{ComponentAssembly, InstalledComponent, PreparedAssembly};
 pub use composition_compat_macros::Component;
 use std::{

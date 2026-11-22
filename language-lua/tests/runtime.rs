@@ -3,6 +3,9 @@ use composition_compat::{Definition, Effect, Interfaces, Loader, Value, language
 use composition_core::View;
 use composition_host::{Application, Service};
 use composition_native::NativeLibrary;
+#[path = "../../test-support/language.rs"]
+#[allow(dead_code)] // 本测试自己管理发现入口，仅共享固定库路径解析
+mod backend_runtime;
 async fn backend(app: &Application, library: &NativeLibrary) -> Service {
     let scope = app.scope("test.language-generation", vec![]).await.unwrap();
     let object = library.object(&app.executor(), scope.context()).unwrap();
@@ -15,21 +18,7 @@ async fn backend(app: &Application, library: &NativeLibrary) -> Service {
     .unwrap()
 }
 fn library() -> NativeLibrary {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap();
-    let status = std::process::Command::new("cargo")
-        .args(["build", "-p", "composition_language_lua"])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let path = root.join("target/debug").join(format!(
-        "{}composition_language_lua{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    ));
-    unsafe { NativeLibrary::open_versioned(path) }.unwrap()
+    unsafe { NativeLibrary::open_versioned(backend_runtime::library_path()) }.unwrap()
 }
 fn request(source: &str) -> language::Prepare {
     language::Prepare {

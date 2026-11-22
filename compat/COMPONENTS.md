@@ -173,6 +173,49 @@ Rust、Lua 和原生模块仍调用同一份服务，不存在语言专属注册
 
 ## 9. 实际代码导航
 
+### 跨ABI装配图与独立输入
+
+`compat::assembly::AssemblyDefinition`声明`input: Shape`、名义`types`、完整
+`requires/provides: Vec<Contract>`和`children: Vec<AssemblyInstance>`。
+每个节点的`AssemblyFactory`指定开放Backend身份、版本、源码、执行限制和
+`backend_options`；实例`inputs`不会混入语言选项。所有节点的工厂在
+`Application::prepare_assembly(definition, inputs).await`期间冻结，不执行实例顶层
+
+`PreparedGraph.install_in(&application, &parent, interfaces).await`等待整棵所有权
+子树就绪，后代初始化失败会退役并回收新子图。取消观察也提交新子图释放请求。
+低层`PreparedGraph.assembly(&application, interfaces)`返回普通`PreparedAssembly`，
+仅用`install_prepared_in`时确认的是根节点，不承诺所有后代均就绪。子节点是真正的core所有权子组件，
+可为自己选择其他已安装Backend；准备完成后移除Backend发现入口不改变这棵已准备子图
+
+Lua激活签名是`function(ctx, inputs)`。完整装配返回一个自描述Object或Object列表；
+对象必须与`provides`集合完全一致，同一次激活可共享一个VM状态。空提供集合可返回nil。
+多阶段激活最终阶段才返回导出集合，Continue和异步inverse继续由core记账。
+普通`compiled.component`和自发布旧入口没有这层严格导出集合检查
+
+当前图按父节点激活后创建子节点，父节点的依赖应在激活前可用；不能让父节点依赖
+尚未由自己创建的后代。图限制16层、256节点，同一图不能重复提供同名服务。
+契约元数据登记不是服务发布；登记后实例失败不会抹去已登记描述，也不回滚外部文件写入
+
+### 显式图管理能力
+
+宿主在获得用户批准后构造`host::graph::GraphAuthority`，通过
+`approve_graph_control(owner)`签发Object，再作为明确的能力委托给扩展。
+普通Kernel和manifest不会自动获得管理能力，也不能自行声明trusted
+
+`GraphControlClient`支持`inspect/define/prepare/difference/discard/mount/retire/grant/revoke`。
+此管理器不按`agent.`、`app.`或`ui.`名称禁止新定义，但只管理自身创建的实例，
+尚未接管现存Coordinator/Desktop。revision只覆盖本控制器，不冒充整个Runtime的全局
+事务版本。候选绑定定义时的revision，过期mount会拒绝；
+撤销祖先授权会立即使现有Object和子委托失效，正在编译的请求也在发布前复核。
+撤销管理权不会销毁已挂载的产品状态
+
+无用候选通过`discard`释放编译工厂租约；方法不执行实例初始化或删除契约元数据
+
+客户端方法返回外层调用`Result`和内层`GraphReply<T>`，内层保留结构化
+`Revoked/RevisionConflict/ProviderConflict/Faulted/InvalidOperation/Assembly`分支，不能用错误文本识别撤权。
+管理器尚不提供多组件发现原子切换、replace、authority导入导出或可信全产品profile，
+不能将新增实例管理等同于无重放替换事务
+
 | 场景 | 位置 |
 |---|---|
 | 依赖绑定与客户端能力 | `compat/src/binding.rs` |

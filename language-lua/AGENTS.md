@@ -9,5 +9,6 @@ Backend发现与编译工厂使用v2契约，Description/Prepare/Instantiate均�
 - tests/restricted.rs：有权消费者不能向语言回调泄露私有目录
 - tests/faults.rs：逆操作失败保留Faulted和代码租约，不强卸载
 - tests/continue.rs：编译工厂跨ABI产生三阶段Continue，逐阶段记录副作用，退役按逆序释放并核对端点归零
+- tests/assembly.rs：结构化inputs、多接口同owner共享VM、真实孙组件、整图prepare后撤销Backend发现入口、最终阶段发布集合检查、图授权撤销在存活Lua中即时生效及候选revision冲突；不等于已覆盖原生assembly Backend或批次替换事务
 
 构建cargo build -p composition_language_lua。正常生产宿主不能自动执行Cargo或探测并加载随机库；使用清单显式指定路径。test-support/language.rs只用于测试期间独立编译和动态加载

@@ -30,8 +30,8 @@ impl LanguageBackend {
             let request = request.clone();
             Box::pin(async move {
                 let input = args.pop().ok_or("语言工厂缺少实例化参数")?;
-                let kernel = decode_kernel(input)?;
-                super::instantiate(host, kernel, request).await
+                let (kernel, inputs) = decode_instance(input)?;
+                super::instantiate(host, kernel, request, inputs).await
             })
         })?;
         Ok(Factory(wire))
@@ -51,7 +51,7 @@ impl NativeValue for Factory {
     }
 }
 /// 能力不经过portable数据解码器；先核对稳定DTO身份，再读取已委托Host能力
-fn decode_kernel(input: Wire) -> NativeResult<Capability> {
+fn decode_instance(input: Wire) -> NativeResult<(Capability, Wire)> {
     let Wire::Record {
         type_name,
         mut fields,
@@ -61,6 +61,7 @@ fn decode_kernel(input: Wire) -> NativeResult<Capability> {
     };
     let expected = language::Instantiate {
         kernel: composition_compat::Value::Null,
+        inputs: composition_compat::Value::Null,
     }
     .into_value()
     .map_err(error)?;
@@ -71,11 +72,12 @@ fn decode_kernel(input: Wire) -> NativeResult<Capability> {
     else {
         unreachable!("Instantiate是具名记录")
     };
-    if type_name != expected || fields.len() != 1 {
+    if type_name != expected || fields.len() != 2 {
         return Err("语言实例参数身份或字段不匹配".into());
     }
+    let inputs = fields.remove("inputs").ok_or("语言实例缺少inputs")?;
     match fields.remove("kernel") {
-        Some(Wire::Host(kernel)) if kernel.contract.is_some() => Ok(kernel),
+        Some(Wire::Host(kernel)) if kernel.contract.is_some() => Ok((kernel, inputs)),
         _ => Err("语言实例缺少宿主Kernel能力".into()),
     }
 }

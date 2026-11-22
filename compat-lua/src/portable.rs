@@ -29,6 +29,7 @@ async fn instantiate(
     host: Host,
     kernel: composition_native::Capability,
     request: language::Prepare,
+    inputs: Wire,
 ) -> Result<NativeEffect, String> {
     let lua = Lua::new();
     let imports = std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeSet::from([
@@ -43,7 +44,7 @@ async fn instantiate(
         call: Default::default(),
     };
     install_cleanup(&lua, &bridge).await?;
-    let execution = activate(&lua, &bridge, &request).await;
+    let execution = activate(&lua, &bridge, &request, inputs).await;
     let (value, inverse) = match execution {
         Ok(values) => values,
         Err(error) => return Ok(finish(lua, bridge, Err(error), None)),
@@ -55,6 +56,7 @@ async fn activate(
     lua: &Lua,
     bridge: &Bridge,
     request: &language::Prepare,
+    inputs: Wire,
 ) -> Result<(mlua::Value, Option<Function>), String> {
     configure(lua, &request.limits)?;
     let activate: Function = lua
@@ -63,9 +65,13 @@ async fn activate(
         .eval_async()
         .await
         .map_err(error)?;
+    let inputs = values::to_lua(lua, bridge, inputs, 0).map_err(error)?;
     bridge
         .call
-        .scope(bridge.host.clone(), activate.call_async(bridge.clone()))
+        .scope(
+            bridge.host.clone(),
+            activate.call_async((bridge.clone(), inputs)),
+        )
         .await
         .map_err(error)
 }
@@ -95,10 +101,14 @@ fn activation_result(
     let output = values::from_lua(&lua, &bridge, value, 0)
         .map_err(error)
         .and_then(|output| {
-            if matches!(output,Wire::Guest(ref value)if value.contract.is_some()) {
+            if matches!(output,Wire::Guest(ref value)if value.contract.is_some())
+                || matches!(&output, Wire::List(objects) if objects.iter().all(
+                    |object| matches!(object, Wire::Guest(value) if value.contract.is_some())
+                ))
+            {
                 Ok(output)
             } else {
-                Err("激活需返回逆操作函数或自描述对象".into())
+                Err("激活需返回逆操作函数、自描述对象或对象列表".into())
             }
         });
     finish(lua, bridge, output, None)

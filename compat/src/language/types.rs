@@ -180,4 +180,6 @@ impl Prepare {
 #[component_value(name = "composition.language.instantiate", version = 2)]
 pub struct Instantiate {
     pub kernel: Value,
+    /// 实例输入独立于Prepare.options；不得把实例数据混入语言执行选项
+    pub inputs: Value,
 }

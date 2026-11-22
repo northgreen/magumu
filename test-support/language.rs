@@ -1,5 +1,10 @@
 //! 测试专用：测试程序固定后才构建并加载语言组件，生产宿主不在运行时调用Cargo
 pub fn library_path() -> std::path::PathBuf {
+    // 并行工作树共享target时，允许测试调度器传入已固定的本轮库副本。
+    // 仅测试代码读取此变量，生产加载器不探测环境中的随机路径。
+    if let Some(path) = std::env::var_os("COMPOSITION_TEST_LANGUAGE_LIBRARY") {
+        return std::path::PathBuf::from(path);
+    }
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -11,7 +16,10 @@ pub fn library_path() -> std::path::PathBuf {
             .status()
             .unwrap();
         assert!(status.success());
-        root.join("target/debug").join(format!(
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| root.join("target"));
+        target.join("debug").join(format!(
             "{}composition_language_lua{}",
             std::env::consts::DLL_PREFIX,
             std::env::consts::DLL_SUFFIX
