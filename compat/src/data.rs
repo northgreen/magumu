@@ -85,7 +85,7 @@ fn into_value(data: Data, depth: usize) -> Result<Value> {
             for (key, value) in values {
                 output.insert(key, into_value(value, depth + 1)?);
             }
-            Value::Map(output)
+            Value::Map(output.into())
         }
     })
 }

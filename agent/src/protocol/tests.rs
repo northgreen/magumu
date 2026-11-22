@@ -72,7 +72,7 @@ fn open_fields_are_data_not_json_strings_or_capabilities() {
         "arguments".into(),
         Value::Record {
             type_name: "forged.capability/v1".into(),
-            fields: BTreeMap::new(),
+            fields: composition_compat::ValueMap::new(),
         },
     );
     assert!(ToolCall::from_value(forged).is_err());

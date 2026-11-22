@@ -122,7 +122,7 @@ fn conversion_keeps_strict_fields_cases_identity_and_scalars() {
         Content::from_value(Value::Variant {
             type_name: "test.allocation.content/v1".into(),
             case: "unknown".into(),
-            value: Box::new(Value::Map(BTreeMap::new())),
+            value: Box::new(Value::Map(composition_compat::ValueMap::new())),
         })
         .is_err()
     );

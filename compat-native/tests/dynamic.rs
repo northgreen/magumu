@@ -2,7 +2,7 @@
 use composition_compat::*;
 use composition_core::{FiberState, Runtime, View};
 use composition_native::NativeLibrary;
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 #[path = "dynamic/fixture.rs"]
 mod fixture;
@@ -101,7 +101,7 @@ fn client(ctx: GuestContext, saved: Saved, name: String) -> LocalFuture<Result<E
     Box::pin(async move {
         let request = Value::Record {
             type_name: "LateRequest".into(),
-            fields: BTreeMap::from([
+            fields: composition_compat::ValueMap::from([
                 ("text".into(), Value::String("new module".into())),
                 ("number".into(), Value::Unsigned(u64::MAX)),
             ]),

@@ -187,3 +187,12 @@ Rust、Lua 和原生模块仍调用同一份服务，不存在语言专属注册
 | 动态清单 | `app/src/components/loading.rs` |
 
 接口格式和业务行为保持原约定：JSON Result 不改成桥接错误，已知对象使用 `ObjectRef`，回执使用 `TypedEffect`，输出转换失败不丢 `undo`。装配声明不会替代权限、取消、lease、generation 或 revision 检查
+# 紧凑字段值
+
+`Value::Map`与`Value::Record.fields`使用`ValueMap`，字段按名称有序。
+可用`ValueMap::from([("name".into(), value)])`、迭代器`collect()`或
+`BTreeMap<String, Value>::into()`构造；`get/get_mut/insert/remove`、
+字符串索引、`iter/keys/values`及拥有型/借用型迭代与常见映射用法一致。
+`BTreeMap::from(fields)`可转回标准集合。插入同名键返回旧值，收集同名键
+保留最后值；外部ABI的重复字段由严格解码器拒绝，不经过覆盖归一化。
+名义Record/Variant身份、完整字段校验和ABI格式不变。

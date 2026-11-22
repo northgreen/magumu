@@ -1,5 +1,6 @@
 use crate::{Endpoint, Error, Result};
-use std::collections::BTreeMap;
+mod map;
+pub use map::ValueMap;
 
 /// Owned cross-language values. Handles retain local callable objects; no raw
 /// addresses, interpreter objects or serialized JSON are required in-process.
@@ -13,11 +14,11 @@ pub enum Value {
     String(String),
     Bytes(Vec<u8>),
     List(Vec<Value>),
-    Map(BTreeMap<String, Value>),
+    Map(ValueMap),
     Handle(Endpoint),
     Record {
         type_name: String,
-        fields: BTreeMap<String, Value>,
+        fields: ValueMap,
     },
     Variant {
         type_name: String,

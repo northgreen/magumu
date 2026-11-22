@@ -313,7 +313,7 @@ impl Contract {
     fn check_fields(
         &self,
         expected: &BTreeMap<String, Shape>,
-        values: &BTreeMap<String, Value>,
+        values: &crate::ValueMap,
         path: &ValuePath<'_>,
         depth: usize,
     ) -> Result<()> {

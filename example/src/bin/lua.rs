@@ -31,7 +31,7 @@ fn request(op: &str, callback: Option<Value>) -> Value {
     if let Some(callback) = callback {
         map.insert("callback".into(), callback);
     }
-    Value::Map(map)
+    Value::Map(map.into())
 }
 async fn demo() -> Result<()> {
     let owner = thread::current().id();

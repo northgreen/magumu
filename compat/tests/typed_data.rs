@@ -137,7 +137,7 @@ fn nested_data_rejects_nominal_values_and_nonfinite_floats() {
     let invalid = [
         Value::Record {
             type_name: "fake".into(),
-            fields: BTreeMap::new(),
+            fields: composition_compat::ValueMap::new(),
         },
         Value::Variant {
             type_name: "fake".into(),
@@ -146,7 +146,13 @@ fn nested_data_rejects_nominal_values_and_nonfinite_floats() {
         },
     ];
     for value in invalid {
-        assert!(Data::from_value(Value::Map(BTreeMap::from([("nested".into(), value)]))).is_err());
+        assert!(
+            Data::from_value(Value::Map(composition_compat::ValueMap::from([(
+                "nested".into(),
+                value
+            )])))
+            .is_err()
+        );
     }
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(Data::Float(value).into_value().is_err());
@@ -220,7 +226,7 @@ fn nominal_enums_options_and_business_results_keep_layers() {
     let bad = Value::Variant {
         type_name: "test.response/v1".into(),
         case: "Unknown".into(),
-        value: Box::new(Value::Map(BTreeMap::new())),
+        value: Box::new(Value::Map(composition_compat::ValueMap::new())),
     };
     assert!(Response::from_value(bad).is_err());
 }

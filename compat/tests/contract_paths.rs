@@ -25,9 +25,12 @@ fn nested_field_index_and_map_errors_keep_exact_paths() {
     let schema = contract(Shape::List(Box::new(Shape::Map(Box::new(Shape::Record(
         BTreeMap::from([("field".into(), Shape::Bool)]),
     ))))));
-    let value = Value::List(vec![Value::Map(BTreeMap::from([(
+    let value = Value::List(vec![Value::Map(composition_compat::ValueMap::from([(
         "key.with.dot".into(),
-        Value::Map(BTreeMap::from([("field".into(), Value::Null)])),
+        Value::Map(composition_compat::ValueMap::from([(
+            "field".into(),
+            Value::Null,
+        )])),
     )]))]);
     assert!(matches!(
         schema.check_output("check", &value),
@@ -48,7 +51,7 @@ fn field_set_and_dynamic_depth_errors_keep_exact_paths() {
         Shape::Bool,
     )])));
     assert!(matches!(
-        schema.check_output("check", &Value::Map(BTreeMap::new())),
+        schema.check_output("check", &Value::Map(composition_compat::ValueMap::new())),
         Err(Error::InvalidValue { path, expected })
             if path == "output" && expected == "精确匹配字段集合"
     ));

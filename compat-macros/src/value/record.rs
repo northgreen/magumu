@@ -20,7 +20,7 @@ fn encode(type_name: &TokenStream, fields: &FieldSet<'_>) -> TokenStream {
     quote! {
         Ok(::composition_compat::Value::Record {
             type_name: (#type_name).to_owned(),
-            fields: ::std::collections::BTreeMap::from([
+            fields: ::composition_compat::ValueMap::from([
                 #(
                     (
                         #keys.into(),

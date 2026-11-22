@@ -266,7 +266,7 @@ async fn unknown_object_methods_are_proxied_both_directions_without_type_binding
             let output = ctx
                 .call(
                     "test.lua/v1",
-                    Value::Map(BTreeMap::from([
+                    Value::Map(composition_compat::ValueMap::from([
                         ("object".into(), Value::Object(native)),
                         ("number".into(), Value::Unsigned(u64::MAX)),
                     ])),

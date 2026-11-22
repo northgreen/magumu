@@ -10,6 +10,12 @@ use std::sync::Arc;
 /// 绑定创建者代次的自描述对象能力；调用前后均按同一契约检查值
 #[derive(Clone)]
 pub struct Object {
+    inner: Arc<ObjectInner>,
+}
+
+/// 能力描述与签发者不可变共享，避免放大每一个普通Value的枚举槽位。
+#[derive(Clone)]
+struct ObjectInner {
     owner: composition_core::ActivationOwner,
     origin: composition_core::ActivationOwner,
     contract: Arc<Contract>,
@@ -19,9 +25,9 @@ pub struct Object {
 impl std::fmt::Debug for Object {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Object")
-            .field("owner", &self.owner.identity())
-            .field("origin", &self.origin.identity())
-            .field("contract", &self.contract)
+            .field("owner", &self.inner.owner.identity())
+            .field("origin", &self.inner.origin.identity())
+            .field("contract", &self.inner.contract)
             .field("identity", &self.identity())
             .finish()
     }
@@ -29,11 +35,11 @@ impl std::fmt::Debug for Object {
 impl Object {
     /// 宿主可把代码租约作为消费者资源登记；不能用它授予新的服务解析权限
     pub async fn pin_owner(&self) -> Result<composition_core::CallLease> {
-        Ok(self.owner.pin().await?)
+        Ok(self.inner.owner.pin().await?)
     }
     /// 注册新的能力时拒绝已退役的外层代理；此租约不授予其服务目录
     pub async fn pin_live_owner(&self) -> Result<composition_core::CallLease> {
-        Ok(self.owner.pin_live().await?)
+        Ok(self.inner.owner.pin_live().await?)
     }
     /// 语言层可以增加业务代次保护，但不能改变能力最初由谁签发
     pub fn originates_from(
@@ -41,10 +47,10 @@ impl Object {
         runtime: &composition_core::Runtime,
         owner: composition_core::BindingId,
     ) -> bool {
-        self.origin.belongs_to(runtime) && self.origin.identity() == owner
+        self.inner.origin.belongs_to(runtime) && self.inner.origin.identity() == owner
     }
     pub(crate) fn inherit_origin(mut self, source: &Self) -> Self {
-        self.origin = source.origin.clone();
+        Arc::make_mut(&mut self.inner).origin = source.inner.origin.clone();
         self
     }
     /// 增加外层owner和保活资源，只能转发原对象，不能替换实现或伪造origin。
@@ -96,17 +102,17 @@ impl Object {
         .map(|object| object.inherit_origin(self))
     }
     pub fn identity(&self) -> u64 {
-        self.endpoint.identity()
+        self.inner.endpoint.identity()
     }
     /// 创建者身份仅用于核对对象归属，不授予其依赖目录或代次租约
     pub fn owner_identity(&self) -> composition_core::BindingId {
-        self.owner.identity()
+        self.inner.owner.identity()
     }
     pub fn contract(&self) -> &Contract {
-        &self.contract
+        &self.inner.contract
     }
     pub fn fingerprint(&self) -> &str {
-        &self.fingerprint
+        &self.inner.fingerprint
     }
     /// 持有创建者代次租约，输入先校验；输出转换失败仍保留逆操作
     pub fn export<F>(
@@ -141,11 +147,13 @@ impl Object {
             Box::pin(dispatch_object(context, owner, descriptor, handler, value))
         })?;
         Ok(Self {
-            origin: object_owner.clone(),
-            owner: object_owner,
-            contract,
-            fingerprint,
-            endpoint,
+            inner: Arc::new(ObjectInner {
+                origin: object_owner.clone(),
+                owner: object_owner,
+                contract,
+                fingerprint,
+                endpoint,
+            }),
         })
     }
     /// 所有调用均经 Context.effect，不能直接执行未记账的语言端点
@@ -155,11 +163,11 @@ impl Object {
         method: &str,
         arguments: Vec<Value>,
     ) -> Result<Value> {
-        self.contract.check_arguments(method, &arguments)?;
+        self.inner.contract.check_arguments(method, &arguments)?;
         context
             .invoke(
-                self.endpoint.clone(),
-                Value::Map(std::collections::BTreeMap::from([
+                self.inner.endpoint.clone(),
+                Value::Map(crate::ValueMap::from([
                     ("method".into(), Value::String(method.into())),
                     ("arguments".into(), Value::List(arguments)),
                 ])),

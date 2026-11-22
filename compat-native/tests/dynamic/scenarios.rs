@@ -70,7 +70,7 @@ pub async fn automatic_record(
     let type_name = library.contract().types.keys().next().unwrap().clone();
     let value = Value::Record {
         type_name,
-        fields: BTreeMap::from([
+        fields: composition_compat::ValueMap::from([
             ("label".into(), Value::String("automatic".into())),
             ("sequence".into(), Value::Unsigned(u64::MAX)),
         ]),

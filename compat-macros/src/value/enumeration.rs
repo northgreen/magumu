@@ -56,7 +56,7 @@ fn encode_case(
             type_name: (#type_name).to_owned(),
             case: #case.into(),
             value: Box::new(::composition_compat::Value::Map(
-                ::std::collections::BTreeMap::from([
+                ::composition_compat::ValueMap::from([
                     #(
                         (
                             #keys.into(),

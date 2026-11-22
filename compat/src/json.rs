@@ -1,6 +1,5 @@
 //! JSON数据编解码；不将能力、字节或名义类型隐式抹成JSON
 use crate::{Error, Result, Value};
-use std::collections::BTreeMap;
 pub fn json_decode(input: &str) -> Result<Value> {
     if input.len() > 16_777_216 {
         return Err(Error::InvalidValue {
@@ -45,7 +44,7 @@ fn decode(value: serde_json::Value, depth: usize) -> Result<Value> {
             values
                 .into_iter()
                 .map(|(key, value)| Ok((key, decode(value, depth + 1)?)))
-                .collect::<Result<BTreeMap<_, _>>>()?,
+                .collect::<Result<crate::ValueMap>>()?,
         ),
     })
 }

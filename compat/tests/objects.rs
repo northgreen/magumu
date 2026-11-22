@@ -57,7 +57,10 @@ fn contract_checks_exact_fields_ranges_unknown_refs_and_fingerprints() {
             "add",
             &[Value::Record {
                 type_name: "Node".into(),
-                fields: BTreeMap::from([("label".into(), Value::String("ok".into()))])
+                fields: composition_compat::ValueMap::from([(
+                    "label".into(),
+                    Value::String("ok".into())
+                )])
             }]
         )
         .is_ok()
@@ -65,7 +68,7 @@ fn contract_checks_exact_fields_ranges_unknown_refs_and_fingerprints() {
     assert!(
         c.check_arguments(
             "add",
-            &[Value::Map(BTreeMap::from([
+            &[Value::Map(composition_compat::ValueMap::from([
                 ("label".into(), Value::String("ok".into())),
                 ("extra".into(), Value::Null)
             ]))]

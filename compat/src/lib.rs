@@ -29,7 +29,7 @@ pub use executor::{
 pub use interface::{Backend, Definition, GuestContext, Interfaces, Loader};
 pub use resources::{StreamHandle, StreamSender, TaskHandle};
 use std::fmt;
-pub use value::Value;
+pub use value::{Value, ValueMap};
 
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, PartialEq, Eq)]

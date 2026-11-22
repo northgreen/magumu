@@ -145,7 +145,7 @@ pub(crate) fn from_lua(
                     }
                     return Ok(Value::Record {
                         type_name: name,
-                        fields,
+                        fields: fields.into(),
                     });
                 }
                 if let Some(name) = meta.raw_get::<Option<String>>("__composition_variant")? {
@@ -195,7 +195,7 @@ pub(crate) fn from_lua(
                         from_lua(lua, executor, owner, item, depth + 1)?,
                     );
                 }
-                Value::Map(map)
+                Value::Map(map.into())
             }
         }
         _ => return Err(mlua::Error::external("unsupported cross-language value")),

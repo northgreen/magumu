@@ -11,13 +11,13 @@ use next_tui::components::{
 };
 use std::collections::BTreeMap;
 
-fn fields(value: &mut Value) -> &mut BTreeMap<String, Value> {
+fn fields(value: &mut Value) -> &mut composition_compat::ValueMap {
     let Value::Record { fields, .. } = value else {
         panic!("expected record")
     };
     fields
 }
-fn payload(value: &mut Value) -> &mut BTreeMap<String, Value> {
+fn payload(value: &mut Value) -> &mut composition_compat::ValueMap {
     let Value::Variant { value, .. } = value else {
         panic!("expected variant")
     };
