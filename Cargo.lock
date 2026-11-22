@@ -1106,6 +1106,7 @@ dependencies = [
  "next_tui",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-util",

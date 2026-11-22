@@ -7,6 +7,7 @@ pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings
 mod context;
 mod coordinator;
 mod dispatch;
+pub mod instructions;
 mod journal;
 mod lua;
 mod model;

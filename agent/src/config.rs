@@ -1,5 +1,6 @@
 use crate::{Error, Permission, Result};
 mod components;
+mod document;
 mod providers;
 pub use components::{ComponentBackend, ComponentConfig, ComponentTarget};
 pub use providers::{ModelConfig, ProviderConfig, RetryPolicy};
@@ -123,8 +124,14 @@ pub struct HttpModelSettings {
     pub api_key_env: Option<String>,
 }
 impl Config {
+    pub const SOURCE_LIMIT: usize = 2 * 1024 * 1024;
+    /// 持久化 JSON 的统一入口：包括开放 options 在内的对象均拒绝重复键。
+    /// 此处不记录正文；分层合并前必须先经过此检查。
+    pub fn parse_document(text: &str) -> Result<serde_json::Value> {
+        Ok(document::parse(text)?)
+    }
     pub fn parse(text: &str) -> Result<Self> {
-        let c: Self = serde_json::from_str(text)?;
+        let c: Self = serde_json::from_value(Self::parse_document(text)?)?;
         if c.roles
             .iter()
             .any(|r| r.system_prompt_file.is_some() && !r.system_prompt.is_empty())
@@ -137,7 +144,7 @@ impl Config {
         Ok(c)
     }
     pub fn load(path: &Path) -> Result<Self> {
-        let mut config = Self::parse(&std::fs::read_to_string(path)?)?;
+        let mut config = Self::parse(&read_config_text(path)?)?;
         for role in &mut config.roles {
             if let Some(file) = &role.system_prompt_file {
                 if !role.system_prompt.is_empty() {
@@ -146,7 +153,7 @@ impl Config {
                     ));
                 }
                 role.system_prompt =
-                    std::fs::read_to_string(path.parent().unwrap_or(Path::new(".")).join(file))?;
+                    read_config_text(&path.parent().unwrap_or(Path::new(".")).join(file))?;
                 if role.system_prompt.trim().is_empty() {
                     return Err(Error::Configuration("empty prompt file".into()));
                 }
@@ -276,6 +283,29 @@ impl Config {
             lua_tools: vec![],
         }
     }
+}
+
+/// 显式加载 API 不负责授予项目信任；宿主自动发现应使用自己的可信根校验。
+/// 常规文件和实际读取双重限额避免目录/FIFO 或增长文件拖住配置入口。
+fn read_config_text(path: &Path) -> Result<String> {
+    use std::io::Read;
+    const LIMIT: u64 = Config::SOURCE_LIMIT as u64;
+    let metadata = std::fs::metadata(path)?;
+    if !metadata.is_file() || metadata.len() > LIMIT {
+        return Err(Error::Configuration(
+            "配置来源必须是至多 2 MiB 的常规文件".into(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(Error::Configuration("配置来源超过 2 MiB".into()));
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| Error::Configuration("配置来源不是 UTF-8".into()))?;
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 #[derive(Clone, Debug)]
 pub struct Workspace {

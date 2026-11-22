@@ -1,0 +1,131 @@
+//! 有界、严格 UTF-8 的常规文件读取；不输出可能含密钥的正文。
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+pub type SourceResult<T> = Result<T, SourceError>;
+#[derive(Clone, Debug, PartialEq, Eq, composition_compat::ComponentValue)]
+#[component_value(name = "app.source_error_kind", version = 1)]
+pub enum SourceErrorKind {
+    Missing,
+    Io,
+    NotRegularFile,
+    OutsideTrustedRoot,
+    TooLarge,
+    InvalidEncoding,
+    InvalidJson,
+    InvalidConfig,
+    InvalidScope,
+    BrokenSymlink,
+    ChangedDuringRead,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceError {
+    pub kind: SourceErrorKind,
+    pub path: PathBuf,
+}
+impl SourceError {
+    pub(super) fn new(kind: SourceErrorKind, path: &Path) -> Self {
+        Self {
+            kind,
+            path: path.into(),
+        }
+    }
+}
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "来源错误 {:?}: {}", self.kind, self.path.display())
+    }
+}
+impl std::error::Error for SourceError {}
+impl From<SourceError> for next_agent::Error {
+    fn from(error: SourceError) -> Self {
+        Self::Configuration(error.to_string())
+    }
+}
+fn io_error(path: &Path, error: std::io::Error) -> SourceError {
+    let kind = if error.kind() == std::io::ErrorKind::NotFound {
+        SourceErrorKind::Missing
+    } else {
+        SourceErrorKind::Io
+    };
+    SourceError::new(kind, path)
+}
+/// `root` 是宿主已批准的边界。符号链接只能留在该边界内。
+/// 此合作式边界不声称抵御恶意进程同时改写目录的 TOCTOU 攻击。
+pub(super) fn read_text(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
+    let canonical = trusted_path(path, root)?;
+    let bytes = read_bounded(&canonical)?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| SourceError::new(SourceErrorKind::InvalidEncoding, path))?;
+    Ok((
+        text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned(),
+        canonical,
+    ))
+}
+fn trusted_path(path: &Path, root: &Path) -> SourceResult<PathBuf> {
+    if path.to_str().is_none() || root.to_str().is_none() {
+        return Err(SourceError::new(SourceErrorKind::InvalidEncoding, path));
+    }
+    let canonical = path.canonicalize().map_err(|e| {
+        if path
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            SourceError::new(SourceErrorKind::BrokenSymlink, path)
+        } else {
+            io_error(path, e)
+        }
+    })?;
+    let root = root.canonicalize().map_err(|e| io_error(root, e))?;
+    if canonical.to_str().is_none() || root.to_str().is_none() {
+        return Err(SourceError::new(SourceErrorKind::InvalidEncoding, path));
+    }
+    if !canonical.starts_with(root) {
+        return Err(SourceError::new(SourceErrorKind::OutsideTrustedRoot, path));
+    }
+    Ok(canonical)
+}
+fn check_metadata(path: &Path, metadata: &std::fs::Metadata) -> SourceResult<()> {
+    if !metadata.is_file() {
+        return Err(SourceError::new(SourceErrorKind::NotRegularFile, path));
+    }
+    if metadata.len() > super::FILE_LIMIT as u64 {
+        return Err(SourceError::new(SourceErrorKind::TooLarge, path));
+    }
+    Ok(())
+}
+fn read_bounded(path: &Path) -> SourceResult<Vec<u8>> {
+    let metadata = std::fs::metadata(path).map_err(|e| io_error(path, e))?;
+    check_metadata(path, &metadata)?;
+    let mut bytes = Vec::new();
+    let file = File::open(path).map_err(|e| io_error(path, e))?;
+    let before = file.metadata().map_err(|e| io_error(path, e))?;
+    check_metadata(path, &before)?;
+    (&file)
+        .take(super::FILE_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| io_error(path, e))?;
+    if bytes.len() > super::FILE_LIMIT {
+        return Err(SourceError::new(SourceErrorKind::TooLarge, path));
+    }
+    let after = file.metadata().map_err(|e| io_error(path, e))?;
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, path));
+    }
+    Ok(bytes)
+}
+
+/// 只限制新建目录，不 chmod 用户原有目录；Windows 继承当前用户目录 ACL。
+pub fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}

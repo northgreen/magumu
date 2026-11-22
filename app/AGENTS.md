@@ -20,7 +20,15 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 每个Provider可选timeouts对象：connect_ms/response_headers_ms/read_idle_ms，单位正整数毫秒或null无限，省略使用30s/180s/180s。响应头计时含连接过程，流空闲每块重置，不设置HTTP总时限。应用只接受version2的providers结构，不解析旧根models或全局上下文预算。Adapter按组件目标加载，不在app硬编码协议分支。strict配置与真实TLS握手停滞/延迟响应头/停滞流/持续慢流/无限等待取消测试见agent/tests/model_timeouts.rs
 
-默认按规范化工作区在用户状态目录保存数据，依次使用 XDG_STATE_HOME、LOCALAPPDATA、HOME/.local/state。--journal 覆盖路径，--memory 禁用磁盘持久化，两者互斥
+`sources/`负责标准config/state/cache目录、严格配置分层、可信指令快照、来源服务及命令。Unix使用绝对XDG目录，macOS用Library，Windows用Known Folder API；新建Unix目录0700，已有目录不改。旧历史只探测提示，不自动迁移
+
+自动配置为内置默认→全局config.json→可信项目.next-agents/config.json；--config优先于NEXT_AGENTS_CONFIG，显式模式仅一个外部配置。每层先拒绝重复键/未知字段，数组整体替换，null仅明确可空字段合法；路径先按各来源文件目录解析再合并。--demo跳过自动配置，--trust-project仅由可信CLI授予当前工作树批准，不接受项目文本自行授权
+
+全局AGENTS.md与工作树根到agent.workspace/明确active祖先链累加，APPEND项目优先全局回退，不递归全库。InstructionStore保存Rc不可变快照，SHA-256/generation进入请求system；reload对全部已发现作用域成功后一次发布，错误保留旧版。在途请求及旧RequestRecord不改。每文件2MiB/每作用域8MiB，常规严格UTF-8/BOM、symlink根检查；来源查询不默认输出正文。用户合同见CONFIGURATION.md
+
+`sources/context.rs`通过agent.context/v2复用ContextBuilder、模型实际计数和压缩取消，并从可信Coordinator结构化session定位各agent.workspace，不从live文本猜路径。当前额外snapshot克隆的TODO交由上下文集成移入冻结Projection；SourceService和InstructionScope为后续上下文接点，禁止绕过来源代次/预算/实际权限
+
+默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory禁用磁盘持久化，两者互斥；配置变更需重启，/instructions-reload仅重载指令，不声称Provider或组件图已动态切换
 
 示例位于 config.example.json、roles/、prompts/、tools/greet.json 和 keys.example.json。提示词路径相对于配置或角色文件，不相对于进程工作目录
 
@@ -39,3 +47,5 @@ PTY屏幕断言依赖app/tests/requirements.txt中的pyte，通过VT屏幕模型
 `python3 app/tests/pty_windows.py` 在真实 PTY 中检查共享草稿分割、浮动/关闭、Tab引用、SGR鼠标焦点、模态拦截和resize；窗口操作不能产生模型任务或把草稿写入诊断日志。CLI和授权测试使用临时生成配置，不依赖用户已移动的示例文件或dist中的真实配置
 
 `python3 app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v2和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见tui/KEYMAP.md
+
+`config_sources.rs`/`instruction_sources.rs`/`source_cli.rs`只用合成目录或隔离HOME/XDG。`instruction_requests.rs`捕获本地HTTP实际system、在途重载、RequestRecord保留及多worktree信任边界。`python3 app/tests/pty_sources.py`验证真实来源命令、候选接受/派发、重载失败保旧、正文不显示和终端恢复，不创建模型任务

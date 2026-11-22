@@ -11,10 +11,10 @@ agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型�
 ## 离线启动
 
 ```sh
-cargo run -p next-agents -- --memory
+cargo run -p next-agents -- --demo --memory
 ```
 
-默认启动离线演示模型。输入任务后调用真实的本地目录读取工具并显示结果；演示模型不提供通用推理
+`--demo` 明确启动离线演示模型；无自动配置时默认也使用演示。输入任务后调用真实的本地目录读取工具并显示结果；演示模型不提供通用推理
 
 使用 `/agent 审查员 reviewer` 创建第二个 agent；Alt+2 查看和分配任务，Alt+3 处理提问和授权，Alt+1 返回 agent 视图，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4
 
@@ -96,6 +96,8 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 ## 配置规则
 
+全局与可信项目的自动分层、标准系统目录、AGENTS.md/APPEND_SYSTEM.md、来源查询与原子指令重载见[配置与项目指令](CONFIGURATION.md)
+
 配置仅接受严格版本2 JSON，不支持旧根models/context_limit/output_reserve。未知字段、重复角色/Provider/模型或工具、缺失提示词、非法限额及不支持的Schema关键字均报错；模型预算在Provider内的Model定义中指定
 
 角色在 `system_prompt` 和 `system_prompt_file` 中选择一项。相对提示词路径以配置文件为基准；TUI `/role ROLE.json` 以角色文件为基准。工具列表是精确白名单，write、execute、manage 标志进一步限制能力
@@ -104,6 +106,10 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 ```text
 --config PATH
+--demo
+--trust-project
+--config-sources
+--instruction-sources
 --workspace PATH
 --journal PATH | --memory
 --keys PATH
@@ -116,7 +122,7 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 使用 `tracing`、`tracing-subscriber` 和 `tracing-appender`，与用于会话恢复的业务 Journal 分开。默认记录 info 及以上级别，后台写入 JSONL 文件，不向 TUI 的 stdout/stderr 输出诊断事件
 
-默认路径是用户状态目录下的 `next-agents/logs/diagnostic.jsonl`：优先使用 `$XDG_STATE_HOME`，其次 `$LOCALAPPDATA`，否则使用 `~/.local/state`。Linux 常见位置为：
+默认路径是系统状态目录下的 `logs/diagnostic.jsonl`；Linux 使用 XDG_STATE_HOME，macOS/Windows 使用各自系统目录，详见[目录表](CONFIGURATION.md#系统目录)。Linux 常见位置为：
 
 ```text
 ~/.local/state/next-agents/logs/diagnostic.jsonl
@@ -155,11 +161,14 @@ python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_model_error.py
 python3 app/tests/pty_long_output.py
+python3 app/tests/pty_sources.py
 cargo test -p next-agents --bin next-agents --test logging
 ```
 
 冒烟 PTY 操作真实终端，覆盖双 agent、Unicode 括号粘贴、执行与验收、窗口缩放、取消，以及正常退出和 panic 后的终端标志与备用屏幕恢复
 
 授权 PTY 使用本地回环 HTTP 模型请求文件写入，确认授权前文件未改变，在真实收件箱回答后检查文件内容及模型续跑
+
+来源 PTY 使用隔离 HOME/XDG，验证真实来源 Buffer、指令重载、失败保旧、正文不显示和终端恢复，不创建模型任务；instruction_requests.rs 另用本地 HTTP 捕获新旧请求及不变的 RequestRecord
 
 参阅[运行时契约](../agent/README.md)和 [TUI 操作](../tui/README.md)

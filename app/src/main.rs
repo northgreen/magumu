@@ -1,4 +1,7 @@
 use next_agent::*;
+use next_agents::sources::{
+    self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope, UserDirectories,
+};
 mod components;
 mod logging;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
@@ -13,6 +16,10 @@ async fn main() {
 }
 async fn run() -> Result<()> {
     let mut config_path = None;
+    let mut trust_project = false;
+    let mut demo = false;
+    let mut config_sources = false;
+    let mut instruction_sources = false;
     let mut workspace = std::env::current_dir()?;
     let mut journal_path = None;
     let mut memory = false;
@@ -25,6 +32,10 @@ async fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--trust-project" => trust_project = true,
+            "--demo" => demo = true,
+            "--config-sources" => config_sources = true,
+            "--instruction-sources" => instruction_sources = true,
             "--log-dir" => {
                 log_directory =
                     Some(PathBuf::from(args.next().ok_or_else(|| {
@@ -69,9 +80,17 @@ async fn run() -> Result<()> {
                     .ok_or_else(|| Error::Configuration("--prompt text".into()))?
             }
             "--help" | "-h" => {
-                println!(
-                    "next-agents [--config config.json] [--workspace PATH] [--journal PATH | --memory] [--keys keys.json] [--headless] [--prompt TEXT]\n日志：--log-dir PATH · --log-level off/error/warn/info/debug/trace · --no-log；默认用户状态目录 next-agents/logs，级别 info\nDefault: offline demo model; per-workspace journal in user state directory. TUI: F9 commands, Alt+1 Agents, Alt+2 Tasks, Alt+3 Inbox, Alt+4 Runtime, Ctrl+D exit."
-                );
+                println!(concat!(
+                    "next-agents [--config FILE | --demo] [--workspace PATH]\n",
+                    "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
+                    "[--prompt TEXT] [--trust-project]\n",
+                    "来源：--config-sources · --instruction-sources（查询后退出）\n",
+                    "配置：显式 --config > NEXT_AGENTS_CONFIG；否则全局与可信项目分层\n",
+                    "无配置时离线演示，--demo 明确跳过自动配置\n",
+                    "日志：--log-dir PATH · --log-level LEVEL · --no-log\n",
+                    "默认日志位于用户状态目录，--memory 不关闭日志\n",
+                    "TUI：F9 命令，Alt+1～4 视图，Ctrl+D 退出"
+                ));
                 return Ok(());
             }
             _ => return Err(Error::Configuration(format!("unknown option {arg}"))),
@@ -85,12 +104,50 @@ async fn run() -> Result<()> {
     if no_log && log_directory.is_some() {
         return Err(Error::Configuration("--no-log 与 --log-dir 互斥".into()));
     }
+    let directories = UserDirectories::discover()?;
+    let project = ProjectScope::discover(&workspace, &workspace, trust_project)?;
+    let selection = ConfigSelection {
+        explicit: config_path,
+        environment: std::env::var_os("NEXT_AGENTS_CONFIG").map(PathBuf::from),
+        directories: directories.clone(),
+        project: project.root.clone(),
+        project_trusted: trust_project,
+    };
+    if demo && (selection.explicit.is_some() || selection.environment.is_some()) {
+        return Err(Error::Configuration("--demo 与显式配置互斥".into()));
+    }
+    let loaded = if demo {
+        sources::ConfigSnapshot::demo()
+    } else {
+        sources::load_config(&selection)?
+    };
+    if config_sources {
+        println!(
+            "{}",
+            sources::service::format_configuration(loaded.inventory())
+        );
+        if !instruction_sources {
+            return Ok(());
+        }
+    }
+    let instructions = InstructionStore::open(InstructionLoader {
+        global: directories.config.clone(),
+        project,
+    })?;
+    if instruction_sources {
+        println!(
+            "{}",
+            sources::service::format_instructions(instructions.snapshot().inventory())
+        );
+        return Ok(());
+    }
+    warn_legacy_state(&directories);
     let directory = if no_log {
         None
     } else {
         Some(match log_directory {
             Some(path) => path,
-            None => state_directory()?.join("logs"),
+            None => directories.state.join("logs"),
         })
     };
     let diagnostics = Rc::new(logging::Logging::init(directory, &log_level)?);
@@ -125,11 +182,9 @@ async fn run() -> Result<()> {
             .start()
             .await
             .map_err(|e| Error::Protocol(e.to_string()))?;
-        let config = if let Some(path) = config_path {
-            Config::load(&path)?
-        } else {
-            Config::demo()
-        };
+        sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
+        let instruction_context = sources::context::install(&application).await?;
+        let config = loaded.config;
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models =
             BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
@@ -175,7 +230,8 @@ async fn run() -> Result<()> {
                 .fold(0xcbf29ce484222325_u64, |h, b| {
                     (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
                 });
-            journal_path = Some(state_directory()?.join(format!("{hash:016x}.jsonl")));
+            directories.create_state()?;
+            journal_path = Some(directories.state.join(format!("{hash:016x}.jsonl")));
         }
         let (journal, snapshot) = if let Some(path) = journal_path {
             Journal::open(&path)?
@@ -194,6 +250,7 @@ async fn run() -> Result<()> {
             journal,
             snapshot,
         )?;
+        instruction_context.bind(client.clone());
         let mut snapshot = client.snapshot().await?;
         manager.set_client(client.clone(), &provider_definitions);
         manager
@@ -268,6 +325,7 @@ async fn run() -> Result<()> {
             .map_err(|_| Error::Model("headless timeout".into()))
             .and_then(|r| r)
         } else {
+            let setup_application = application.clone();
             next_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
                 let parent = ui.owner_context();
                 manager.set_ui(parent.clone());
@@ -279,7 +337,8 @@ async fn run() -> Result<()> {
                             .collect(),
                     )
                     .await?;
-                manager.install_commands(&parent).await
+                manager.install_commands(&parent).await?;
+                sources::commands::install(&setup_application, &parent).await
             })
             .await
         }
@@ -301,15 +360,16 @@ async fn run() -> Result<()> {
     drop(diagnostics);
     result
 }
-fn state_directory() -> Result<PathBuf> {
-    std::env::var_os("XDG_STATE_HOME")
+fn warn_legacy_state(directories: &UserDirectories) {
+    let previous = std::env::var_os("XDG_STATE_HOME")
+        .or_else(|| std::env::var_os("LOCALAPPDATA"))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-        .map(|path| path.join("next-agents"))
-        .ok_or_else(|| {
-            Error::Configuration(
-                "缺少用户状态目录；请指定 --journal/--memory 与 --log-dir/--no-log".into(),
-            )
-        })
+        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")))
+        .map(|p| p.join("next-agents"));
+    if let Some(path) = previous.and_then(|p| directories.legacy_state(&p)) {
+        eprintln!(
+            "发现旧状态目录 {}；未移动历史，请用 --journal 显式打开旧会话",
+            path.display()
+        );
+    }
 }
