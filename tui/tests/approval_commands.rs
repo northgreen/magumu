@@ -20,6 +20,7 @@ fn ui() -> Ui {
     s.sessions.insert(
         1,
         Session {
+            recovery: next_agent::RecoveryState::default(),
             id: 1,
             messages: vec![],
             summaries: vec![],

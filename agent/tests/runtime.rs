@@ -63,7 +63,14 @@ async fn history_read_recovers_an_original_message_by_projection_reference() {
     tokio::task::LocalSet::new().run_until(async{
     let root=tempfile::tempdir().unwrap();let mut snapshot=Snapshot{next_id:2,..Default::default()};
     snapshot.agents.insert(1,Agent{id:1,name:"reader".into(),role:"reviewer".into(),model:"test".into(),workspace:root.path().into(),session:2,current:None,queue:vec![],revision:0,enabled:true});
-    snapshot.sessions.insert(2,Session{id:2,messages:vec![Message::text("user","ORIGINAL_SOURCE_SENTINEL")],summaries:vec![],context_tokens:0,context_revision:0});
+    snapshot.sessions.insert(2, Session {
+        recovery: RecoveryState::default(),
+        id: 2,
+        messages: vec![Message::text("user", "ORIGINAL_SOURCE_SENTINEL")],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+    });
     let client=start(Config::demo(),models(vec![Ok(vec![ModelEvent::Call(ToolCall{id:"history".into(),name:"history.read".into(),arguments:json!({"run":4,"message_start":0,"message_limit":1,"limit":4096})}),ModelEvent::Finished]),Ok(vec![ModelEvent::Text("recovered".into()),ModelEvent::Finished])]),Tools::default(),Journal::memory(),snapshot).unwrap();
     let t=task(&client,1,"recover history").await;let s=wait(&client,t,|t|t.state==TaskState::AwaitingReview||t.state==TaskState::Failed).await;
     assert_eq!(s.tasks[&t].state,TaskState::AwaitingReview);let text=s.tools[0].output.as_ref().unwrap()["text"].as_str().unwrap();assert!(text.contains("ORIGINAL_SOURCE_SENTINEL"));assert!(!text.contains("recover history"));client.shutdown().await.unwrap();
@@ -100,6 +107,7 @@ async fn failed_optional_compression_does_not_abort_an_in_budget_reply() {
             snapshot.sessions.insert(
                 2,
                 Session {
+                    recovery: RecoveryState::default(),
                     id: 2,
                     messages: (0..7)
                         .map(|_| Message::text("assistant", "history ".repeat(125)))

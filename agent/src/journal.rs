@@ -179,6 +179,7 @@ mod tests {
         snapshot.sessions.insert(
             1,
             crate::Session {
+                recovery: crate::RecoveryState::default(),
                 id: 1,
                 messages: vec![crate::Message::text("user", "never lose this constraint")],
                 summaries: vec![],

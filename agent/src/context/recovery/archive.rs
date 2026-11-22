@@ -1,0 +1,230 @@
+use super::*;
+
+impl RecoveryState {
+    pub fn synchronize(&mut self, session: Id, messages: &[Message]) -> RecoveryResult<()> {
+        let mut candidate = self.clone();
+        candidate.append_sources(session, messages)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn append_sources(&mut self, session: Id, messages: &[Message]) -> RecoveryResult<()> {
+        let mut previous = 0;
+        for (index, entry) in self.sources.iter().enumerate() {
+            if entry.ordinal != index
+                || entry.reference.message <= previous
+                || entry.reference.message > self.next_message
+                || entry.reference.session != session
+                || entry.reference.project != self.project
+            {
+                return Err(RecoveryError::SourceChanged);
+            }
+            previous = entry.reference.message;
+            let message = messages
+                .get(entry.ordinal)
+                .ok_or(RecoveryError::MissingSource)?;
+            if entry.reference.digest != message_digest(message) {
+                return Err(RecoveryError::SourceChanged);
+            }
+        }
+        for (ordinal, message) in messages.iter().enumerate().skip(self.sources.len()) {
+            let call = self.call_owner(messages, ordinal)?;
+            self.next_message = self
+                .next_message
+                .checked_add(1)
+                .ok_or(RecoveryError::SourceChanged)?;
+            self.sources.push(SourceEntry {
+                ordinal,
+                reference: SourceRef {
+                    project: self.project.clone(),
+                    session,
+                    message: self.next_message,
+                    part: SourcePart::Message,
+                    call,
+                    digest: message_digest(message),
+                },
+            });
+        }
+        Ok(())
+    }
+
+    fn call_owner(
+        &self,
+        messages: &[Message],
+        ordinal: usize,
+    ) -> RecoveryResult<Option<SourceCall>> {
+        let message = &messages[ordinal];
+        let Some(id) = &message.call_id else {
+            return Ok(None);
+        };
+        for index in (0..ordinal).rev() {
+            let owner = &messages[index];
+            if owner.run != message.run {
+                continue;
+            }
+            let slots: Vec<_> = owner
+                .calls
+                .iter()
+                .enumerate()
+                .filter(|(_, call)| call.id == *id)
+                .collect();
+            if slots.is_empty() {
+                continue;
+            }
+            if slots.len() != 1
+                || messages[index + 1..ordinal]
+                    .iter()
+                    .any(|result| result.run == message.run && result.call_id.as_ref() == Some(id))
+            {
+                return Err(RecoveryError::SourceChanged);
+            }
+            return Ok(Some(SourceCall {
+                owner: self.sources[index].reference.message,
+                slot: slots[0].0,
+                provider_id: id.clone(),
+            }));
+        }
+        Err(RecoveryError::MissingSource)
+    }
+
+    pub fn locate(&self, source: &SourceRef, messages: &[Message]) -> RecoveryResult<usize> {
+        let index = self
+            .sources
+            .binary_search_by_key(&source.message, |entry| entry.reference.message)
+            .map_err(|_| RecoveryError::MissingSource)?;
+        let entry = &self.sources[index];
+        if entry.reference.session != source.session || entry.reference.project != source.project {
+            return Err(RecoveryError::MissingSource);
+        }
+        let message = messages
+            .get(entry.ordinal)
+            .ok_or(RecoveryError::MissingSource)?;
+        if entry.reference.digest != source.digest
+            || message_digest(message) != source.digest
+            || entry.reference.call != source.call
+        {
+            return Err(RecoveryError::SourceChanged);
+        }
+        if let SourcePart::Call { slot } = source.part
+            && slot >= message.calls.len()
+        {
+            return Err(RecoveryError::MissingSource);
+        }
+        Ok(entry.ordinal)
+    }
+
+    /// 按 Unicode 标量分页，页大小有界；绝不按相似正文或 call_id 搜索。
+    pub fn expand(
+        &self,
+        messages: &[Message],
+        source: &SourceRef,
+        offset: usize,
+        limit: usize,
+    ) -> RecoveryResult<SourcePage> {
+        if limit == 0 || limit > 8192 {
+            return Err(RecoveryError::InvalidPage);
+        }
+        let ordinal = self.locate(source, messages)?;
+        let message = &messages[ordinal];
+        let text = match source.part {
+            SourcePart::Content => message.content.clone(),
+            SourcePart::Call { slot } => serde_json::to_string(&message.calls[slot])
+                .map_err(|_| RecoveryError::SourceChanged)?,
+            SourcePart::Message => {
+                serde_json::to_string(message).map_err(|_| RecoveryError::SourceChanged)?
+            }
+        };
+        page(source.clone(), ordinal, text, offset, limit)
+    }
+
+    /// 本地历史检索接点：调用者先授权整个 Session，再调用此纯索引视图。
+    /// 仅返回已退出投影的原文；知识/FTS提供者可以复用同一个 HistoryHit。
+    pub fn search(&self, messages: &[Message], query: &str, limit: usize) -> Vec<HistoryHit> {
+        if query.trim().is_empty() {
+            return vec![];
+        }
+        let query = query.to_lowercase();
+        let hidden = self.hidden_messages();
+        self.sources
+            .iter()
+            .filter_map(|entry| {
+                let message = messages.get(entry.ordinal)?;
+                if !hidden.contains(&entry.reference.message)
+                    || !message.content.to_lowercase().contains(&query)
+                {
+                    return None;
+                }
+                Some(HistoryHit {
+                    source: entry.reference.clone(),
+                    ordinal: entry.ordinal,
+                    preview: message.content.chars().take(256).collect(),
+                })
+            })
+            .take(limit.min(50))
+            .collect()
+    }
+
+    /// 页预算覆盖整个范围而不是每条消息，续页锚点仍是稳定身份。
+    pub fn expand_range(
+        &self,
+        messages: &[Message],
+        source: &SourceRef,
+        count: usize,
+        offset: usize,
+        limit: usize,
+    ) -> RecoveryResult<SourceRangePage> {
+        if count == 0 || count > 20 || limit == 0 || limit > 8192 {
+            return Err(RecoveryError::InvalidPage);
+        }
+        let start = self.locate(source, messages)?;
+        let end = start.saturating_add(count).min(self.sources.len());
+        let mut output = SourceRangePage {
+            pages: vec![],
+            next_source: None,
+            next_offset: 0,
+        };
+        let mut remaining = limit;
+        for index in start..end {
+            let mut reference = self.sources[index].reference.clone();
+            reference.part = source.part.clone();
+            let offset = if index == start { offset } else { 0 };
+            if remaining == 0 {
+                output.next_source = Some(reference);
+                return Ok(output);
+            }
+            let page = self.expand(messages, &reference, offset, remaining)?;
+            remaining -= page.text.chars().count();
+            let continuation = page.next_offset;
+            output.pages.push(page);
+            if let Some(offset) = continuation {
+                output.next_source = Some(reference);
+                output.next_offset = offset;
+                return Ok(output);
+            }
+        }
+        Ok(output)
+    }
+}
+
+fn page(
+    source: SourceRef,
+    ordinal: usize,
+    text: String,
+    offset: usize,
+    limit: usize,
+) -> RecoveryResult<SourcePage> {
+    let total_chars = text.chars().count();
+    if offset > total_chars {
+        return Err(RecoveryError::InvalidPage);
+    }
+    let text: String = text.chars().skip(offset).take(limit).collect();
+    let end = offset + text.chars().count();
+    Ok(SourcePage {
+        source,
+        ordinal,
+        text,
+        offset,
+        total_chars,
+        next_offset: (end < total_chars).then_some(end),
+    })
+}

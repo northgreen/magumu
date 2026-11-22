@@ -174,6 +174,8 @@ impl Worker {
                     "压缩失败"
                 );
                 self.send(WorkerEvent::Summary {
+                    run: self.run,
+                    generation: prepared.session.recovery.historian_generation,
                     session: prepared.session.id,
                     revision: prepared.session.context_revision,
                     result: Err(error.clone()),
@@ -213,6 +215,8 @@ impl Worker {
                 "压缩候选未通过预算检查"
             );
             self.send(WorkerEvent::Summary {
+                run: self.run,
+                generation: prepared.session.recovery.historian_generation,
                 session: prepared.session.id,
                 revision: prepared.session.context_revision,
                 result: Err(error.clone()),
@@ -224,6 +228,8 @@ impl Worker {
             return Ok(prepared);
         }
         self.send(WorkerEvent::Summary {
+            run: self.run,
+            generation: prepared.session.recovery.historian_generation,
             session: prepared.session.id,
             revision: prepared.session.context_revision,
             result: Ok(Some(summary)),

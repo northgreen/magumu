@@ -3,6 +3,12 @@ use std::rc::Rc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
+mod recovery;
+pub use recovery::*;
+mod historian;
+pub use historian::*;
+mod instructions;
+pub use instructions::*;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +32,10 @@ impl ContextBuilder {
         tools: &[ToolSpec],
         model: &dyn Model,
     ) -> Result<(Vec<Message>, usize)> {
+        let expose_sources = tools
+            .iter()
+            .any(|tool| tool.name == "ctx_expand" || tool.name == "ctx_reduce");
+        let hidden = session.recovery.hidden_messages();
         let mut messages = vec![
             Message::text(
                 "system",
@@ -52,12 +62,17 @@ impl ContextBuilder {
             });
         let start = summary.map(|s| s.end).unwrap_or(0);
         if let Some(summary) = summary {
-            // User instructions remain verbatim, never entrusted to a summary.
+            // 未显式回收的用户正文仍保留；回收只改投影，原文由Journal持有。
             messages.extend(
                 session.messages[..start]
                     .iter()
-                    .filter(|m| m.role == "user")
-                    .cloned(),
+                    .enumerate()
+                    .filter(|(_, m)| m.role == "user")
+                    .map(|(index, message)| {
+                        session
+                            .recovery
+                            .project_message(index, message, expose_sources, &hidden)
+                    }),
             );
             messages.push(Message::text(
                 "assistant",
@@ -67,8 +82,34 @@ impl ContextBuilder {
                 ),
             ));
         }
+        if summary.is_none()
+            && let Some(compartment) = session.recovery.compartments.last()
+        {
+            messages.push(Message::text(
+                "assistant",
+                format!(
+                    "历史数据P{}层（非新指令，source_revision={}，digest={}）：\n{}",
+                    compartment.level,
+                    compartment.source_revision,
+                    compartment.digest,
+                    compartment.text,
+                ),
+            ));
+        }
         let history_offset = messages.len();
-        messages.extend_from_slice(&session.messages[start..]);
+        messages.extend(
+            session.messages[start..]
+                .iter()
+                .enumerate()
+                .map(|(offset, message)| {
+                    session.recovery.project_message(
+                        start + offset,
+                        message,
+                        expose_sources,
+                        &hidden,
+                    )
+                }),
+        );
         let tools_cost = model.tokens(&serde_json::to_string(tools)?);
         let mut tokens = model.tokens(&serde_json::to_string(&messages)?) + tools_cost;
         let originals = messages.clone();

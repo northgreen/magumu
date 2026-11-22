@@ -27,6 +27,7 @@ wire_struct!(summary, Summary, "agent.summary", {
     generator: String, active: bool,
 });
 wire_struct!(session, Session, "agent.session", {
+    recovery: RecoveryState,
     id: Id, messages: Vec<Message>, summaries: Vec<Summary>,
     context_tokens: usize, context_revision: u64,
 });

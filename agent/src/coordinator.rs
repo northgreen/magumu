@@ -154,6 +154,8 @@ pub(crate) struct Control {
     pub handoff: Option<Id>,
 }
 pub(crate) struct Engine {
+    /// 显式Historian归Coordinator所有；关闭等待取消和作用域回收完成。
+    pub historians: BTreeMap<Id, HistorianJob>,
     pub approval_matcher: crate::approval::ApprovalMatcher,
     pub auto_grants: BTreeMap<(Id, String), ApprovalSource>,
     pub waiting_approvals: BTreeMap<Id, (ToolSpec, ToolCall)>,
@@ -179,6 +181,14 @@ pub(crate) struct Engine {
     pub lua: LuaTools,
     pub registrations: BTreeMap<String, Registration>,
     pub storage_error: Option<Error>,
+}
+pub(crate) struct HistorianJob {
+    pub cancel: CancellationToken,
+}
+impl Drop for HistorianJob {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 /// Start within LocalSet. The coordinator owns state; model/tool futures are
 /// separate cooperative tasks and report facts back over a bounded channel.
@@ -275,6 +285,7 @@ fn start_host(
         snapshot.lua_tools.push(definition.clone());
     }
     let engine = Engine {
+        historians: BTreeMap::new(),
         approval_matcher: crate::approval::ApprovalMatcher::compile(
             &snapshot.approval,
             &snapshot.agents,
@@ -509,6 +520,9 @@ fn start_host(
                     );
                     engine.stopping = true;
                     engine.stop_waiters.push(reply);
+                    for job in engine.historians.values() {
+                        job.cancel.cancel();
+                    }
                     for control in engine.controls.values_mut() {
                         control.pause = false;
                         control.handoff = None;
@@ -523,6 +537,7 @@ fn start_host(
             }
             if engine.stopping
                 && engine.controls.is_empty()
+                && engine.historians.is_empty()
                 && engine.commits.is_empty()
                 && engine.checkpoints.is_empty()
                 && (!application.cancellation().is_cancelled()

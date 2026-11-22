@@ -118,6 +118,7 @@ macro_rules! identity_field {
     )*};
 }
 pub(crate) use {identity_field, wire_enum, wire_struct};
+identity_field!(RecoveryState);
 
 /// 工具/API 的原始 JSON 业务值进入数据协议；能力和二进制不会伪装成 JSON。
 pub fn data(value: serde_json::Value) -> composition_compat::Result<Data> {

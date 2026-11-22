@@ -25,6 +25,8 @@
 - `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell
 - `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
+- `context/recovery*`：Project/Session/Message/Part/Call稳定来源、分页、pending/applied/rejected投影账本及原文校验；`context/historian.rs`提供有取消的多层生成，`instructions.rs`接收宿主冻结指令，不读取Config或磁盘
+- `runner/context_tools.rs`：ctx工具的JSON边缘与逐消息实时归属检查；本地字面检索返回稳定HistoryHit供知识FTS接入
 - `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
 - `lua.rs`：通过共享Application解析已装配的Lua Backend，异步准备受限工厂；不依赖mlua或静态LuaJit。每次工具调用新状态、调用级清理；缺失Backend明确报错，不隐式安装解释器
@@ -52,5 +54,9 @@
 Lua工具是可信纯转换，只持有显式输入输出接口，不自动获得文件或网络API。Backend须支持宿主要求的200万指令/2秒/16MiB/危险全局移除/no_stdout；子脚本继承策略。工具prepare在Coordinator外等待，PreparedLua提交前复核取消、Run lease、实时角色与工具代次；注册确认仍等待Journal。后台准备使用独立Pending授权结果，不得混为用户批准或直接阻塞协调器
 
 ## 验证
+
+恢复投影只改变模型视图：允许旧用户正文经显式操作退出视图，用户原文仍永久保存在Journal检查点。Prepare和摘要发布等原文检查点确认后重建，不能以stamp成功宣称净省token；刚恢复保护只在完整响应后消费。回收不删除工具弧，原文身份不以正文/call_id/ordinal猜测。SourceRef按默认worktree域生成，宿主可预设显式ProjectIdentity；跨项目知识共享不由该域自动授予
+
+ctx工具须列入角色白名单，命名由宿主保留。Historian生成在Actor外等待，发布在单写者检查来源revision/generation/digest/闭合工具弧/预算，候选和对应pending操作原子提交；默认不启动付费后台。显式/rebuild清空派生投影并失效在途代次，但不改原文或稳定来源
 
 运行 `cargo test -p next_agent`、工作区严格 Clippy 和 app PTY 测试。测试使用脚本模型及本地回环 HTTP，不在缺少明确用户配置时请求付费模型。保持配置严格，准确描述输出限制、合作式取消与恢复行为

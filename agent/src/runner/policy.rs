@@ -184,6 +184,9 @@ impl Engine {
                 return Ok(Authorization::Special(json!({"agent":id})));
             }
             "history.read" => return self.history(&a, &t, call.arguments),
+            "ctx_reduce" | "ctx_expand" | "ctx_search" => {
+                return self.context_tool(&a, &t, &spec.name, call.arguments);
+            }
             "agent.send" => {
                 let to = call.arguments["to"]
                     .as_u64()
@@ -509,5 +512,6 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
         permission,
         parallel: true,
     })
+    .chain(super::context_tools::specs())
     .collect()
 }

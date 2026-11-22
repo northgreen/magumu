@@ -24,6 +24,7 @@ fn ui() -> Ui {
         snapshot.sessions.insert(
             id,
             Session {
+                recovery: next_agent::RecoveryState::default(),
                 id,
                 messages: vec![Message::text(
                     "assistant",

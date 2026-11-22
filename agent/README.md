@@ -67,10 +67,13 @@ client.shutdown().await?;
 | `component.load` / `component.retire` | 经授权动态注册或退役 Lua 工具 |
 | `agent.ask` | 等待用户回答 |
 | `history.read` | 有界读取原始消息和工具结果，检查 agent 与任务访问权限 |
+| `ctx_reduce` | 将稳定来源排入pending队列，允许重建时才退出投影 |
+| `ctx_expand` | 按稳定消息身份恢复message/content/call slot，支持有界范围续页 |
+| `ctx_search` | 检索当前会话已退出投影的本地原文，返回恢复锚点 |
 
 工具定义包含严格输入输出模式、注册代次、权限和并行策略。支持的 JSON Schema 2020-12 子集为：type、description、properties、required、布尔 additionalProperties、items、enum、minimum/maximum、minLength/maxLength、minItems/maxItems。`$schema` 只能指定 2020-12 方言。未知关键字直接拒绝，不静默忽略
 
-工具名最多 31 个 ASCII 字母、数字、点、下划线或连字符，以便在供应商函数名限制内无冲突编码。宿主保留 agent.*、component.* 和 history.read。在当前明确子集中，整数字段必须使用 JSON 整数表示，不把小数或指数浮点编码强制转换为 ID
+工具名最多 31 个 ASCII 字母、数字、点、下划线或连字符，以便在供应商函数名限制内无冲突编码。宿主保留 agent.*、component.*、history.read 及上述三个ctx工具名。在当前明确子集中，整数字段必须使用 JSON 整数表示，不把小数或指数浮点编码强制转换为 ID
 
 模型请求只包含当前有效角色允许的工具。执行时在用户授权和工作区锁等待后，重新检查实时角色、委派上限、任务租约和工具代次。注册新工具不会自动授权；同名替换产生新代次，不把旧快照悄悄重定向到新实现
 
@@ -98,9 +101,9 @@ client.shutdown().await?;
 
 预算使用模型适配器计数器；默认采用保守 UTF-8 字节上界。扣除输出预留、工具模式和安全余量后，先逐级缩减可恢复的长工具结果预览，保留调用配对、成功或失败标志及原始消息索引，不修改原始历史。通过 `history.read` 的 run、message_start、message_limit 选择原文，再用 offset/limit 分页。模型被告知当前 Run ID；此读取仍受角色和任务权限约束
 
-最新完成的工具批次优先保留完整正文，包括刚通过 history.read 恢复的内容；旧工具历史先缩减，恢复说明只在宿主规则中提供一次，避免占位信息反过来耗尽预算。硬预算仍不足时，先将较早的助手长说明改为带原始消息索引的摘录，保留全部用户原文及工具调用结构；最新批次确实仍无法容纳时才截取正文，且保留非空摘录，不降为纯引用。预算预览不能作为权限拒绝的证据
+最新完成的工具批次优先保留完整正文，包括刚通过 history.read 恢复的内容；旧工具历史先缩减，恢复说明只在宿主规则中提供一次，避免占位信息反过来耗尽预算。硬预算仍不足时，先将较早的助手长说明改为带原始消息索引的摘录，保留未显式回收的用户正文及工具调用结构；最新批次确实仍无法容纳时才截取正文，且保留非空摘录，不降为纯引用。预算预览不能作为权限拒绝的证据
 
-投影后输入仍超过预算 80% 时尝试自动压缩。用户消息保留原文；不可再缩减的内容仍超预算时返回 `ContextBudgetExceeded`
+投影后输入仍超过预算 80% 时尝试自动压缩。所有原始消息仍保留；不可再缩减的内容仍超预算时返回 `ContextBudgetExceeded`
 
 压缩选取较早、已闭合的历史前缀，保持工具调用与结果成组，并保留最近四条消息。按有界片段摘要原始记录，关闭工具；来源范围和摘要值由宿主固定，不以模型是否逐字输出英文章节名作为有效性条件。候选摘要保留来源摘要值、范围、生成器和上下文版本。失败、取消或超预算候选不替换旧版本；生成前再次检查重建请求预算
 
@@ -108,7 +111,25 @@ client.shutdown().await?;
 
 摘要是可能出错的笔记，不是权威状态。任务归属、权限和工作区从实时状态读取。`history.read` 恢复细节；F7 查看摘要来源，F8 查看实际提示词与工具快照
 
-`/rebuild` 停用已有摘要，供下一次从原文重建，但不删除摘要和原始历史。之后可以基于原始消息重新压缩
+`/rebuild` 停用已有摘要并清空投影操作和派生compartments，作废在途Historian代次；稳定来源及原始历史保持不变。之后可以基于原始消息重新压缩
+
+### 可恢复投影（2026）
+
+角色的 `tools` 显式加入 `ctx_reduce`、`ctx_expand`、`ctx_search` 才会暴露相应工具；不自动扩大既有角色白名单。启用恢复工具后，模型历史正文带 `session/message/ordinal` 来源头，`message` 是持久化身份，`ordinal` 仅供显示。重复正文和跨Run重复call_id不作为匹配依据；工具结果保存原调用的稳定owner/slot
+
+```json
+{"session": 2, "message": 901, "part": "content"}
+```
+
+以上参数可用于stamp或展开；展开另支持 `offset`、`limit`（1..8192字符）、`message_limit`（1..20）和 `part=call` 的 `slot`。范围的总输出预算仍为limit，返回 `next_source/next_offset`；不把每条消息都展开到最大值。`session` 省略为当前会话；跨会话读取逐消息检查同任务授权，回收只能修改自己的会话
+
+stamp返回操作结果，不承诺即时省token。队列保存在Journal，下一请求边界先等待原文检查点确认，再按输入预算1/8（至少1024字节）的尾部窗口、最新工具弧及刚恢复正文保护策略重建。操作有 `Pending/Applied/Rejected` 状态；原文未落盘或还在保护窗口时保持Pending。回收只替换正文为恢复锚点，工具调用/结果骨架不删除。刚恢复的原文保护直到完整模型响应，失败、截断或取消不会消费该保护
+
+`session.recovery.stats` 区分原文、受保护、pending和applied的保守UTF-8字节量，并提供实际project输入计数、硬预算、投影revision和重建原因。Applied内容量不等于净省token，锚点也计入模型输入。`ctx_search` 当前是可替换的会话本地字面检索，不提供跨项目知识、向量或付费rerank；知识FTS可复用 `HistoryHit/SourceRef` 接口
+
+显式压缩命令在Actor外运行两层Historian，无工具、共用模型配额，并沿应用取消。`HistorianPlan/generate_compartments` 支持1..4层和独立层预算，所有层直接引用原文范围。发布重新检查source revision、完整工具弧、digest、generation和预算；全部层、摘要来源和对应pending操作一起发布。失败/截断/取消不推进覆盖范围。不会自动启动付费后台定时维护
+
+宿主可以预设 `RecoveryState.project` 作为稳定项目域；默认新会话按规范化workspace生成worktree域。此域不是授权凭据，共享项目知识的范围由独立知识组件决定。`PromptInstructions` 接收已验证的指令快照，按宿主→全局→项目→角色→APPEND拼装，可将 `assemble()` 结果传入 `Projection.system`，文件发现和Config由宿主负责
 
 ## 模型适配器
 

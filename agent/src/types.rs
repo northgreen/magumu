@@ -120,6 +120,8 @@ pub struct Summary {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
+    #[serde(default)]
+    pub recovery: crate::RecoveryState,
     pub id: Id,
     pub messages: Vec<Message>,
     pub summaries: Vec<Summary>,

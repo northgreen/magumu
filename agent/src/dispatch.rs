@@ -1,6 +1,5 @@
 use crate::coordinator::{Engine, Input};
 use crate::*;
-use tokio_util::sync::CancellationToken;
 
 impl Engine {
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
@@ -60,9 +59,13 @@ impl Engine {
                     ));
                 }
                 let s = self.snapshot.sessions.get_mut(&a.session).unwrap();
+                if let Some(job) = self.historians.get(&a.session) {
+                    job.cancel.cancel();
+                }
                 for summary in &mut s.summaries {
                     summary.active = false;
                 }
+                s.recovery.reset_projection();
                 s.context_revision += 1;
                 self.publish(EventKind::Changed);
                 Ok(agent)
@@ -102,6 +105,10 @@ impl Engine {
                 self.snapshot.sessions.insert(
                     session,
                     Session {
+                        recovery: RecoveryState {
+                            project: ProjectIdentity::workspace(&workspace),
+                            ..Default::default()
+                        },
                         id: session,
                         messages: vec![],
                         summaries: vec![],
@@ -416,8 +423,12 @@ impl Engine {
                     ));
                 }
                 let session = a.session;
-                let source = self.snapshot.sessions[&session].clone();
-                let model = self.models[&a.model].clone();
+                if self.historians.contains_key(&session) {
+                    return Err(Error::InvalidTransition("Historian already running".into()));
+                }
+                let mut source = self.snapshot.sessions[&session].clone();
+                synchronize(&mut source).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+                let model = a.model.clone();
                 let builder = self.builder(&a.model);
                 let output_limit = self
                     .config
@@ -431,12 +442,30 @@ impl Engine {
                     })
                     .and_then(|model| model.output_limit);
                 let tx = self.client.tx.clone();
+                let application = self.client.application();
+                let cancel = application.cancellation().child_token();
+                let budget = output_limit.unwrap_or(builder.output_reserve).min(4096);
+                let plan = HistorianPlan::closed(source.clone(), vec![budget, (budget / 2).max(1)]);
+                if plan.end == 0 {
+                    return Ok(agent);
+                }
+                self.historians.insert(
+                    session,
+                    crate::coordinator::HistorianJob {
+                        cancel: cancel.clone(),
+                    },
+                );
                 tokio::task::spawn_local(async move {
-                    let result = builder
-                        .compress_with_limit(&source, model, CancellationToken::new(), output_limit)
-                        .await;
+                    let work = crate::components::context::HistorianWork {
+                        plan,
+                        builder,
+                        model,
+                    };
+                    let result =
+                        crate::components::context::historian(&application, work, cancel).await;
                     let _ = tx
-                        .send(Input::Worker(crate::runner::WorkerEvent::Summary {
+                        .send(Input::Worker(crate::runner::WorkerEvent::Compartments {
+                            generation: source.recovery.historian_generation,
                             session,
                             revision: source.context_revision,
                             result,

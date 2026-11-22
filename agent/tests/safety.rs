@@ -97,6 +97,7 @@ async fn malformed_summary_does_not_change_history_and_cancel_during_approval_ex
     tokio::task::LocalSet::new()
         .run_until(async {
             let mut session = Session {
+                recovery: RecoveryState::default(),
                 id: 1,
                 messages: (0..8)
                     .map(|i| Message::text("user", format!("constraint {i}")))

@@ -9,6 +9,7 @@ fn old_assistant_explanations_do_not_displace_new_read_evidence() {
         serde_json::json!({"ok":true,"result":{"text":"CURRENT_FILE_BODY 可读取的真实正文"}})
             .to_string();
     let session = Session {
+        recovery: RecoveryState::default(),
         id: 1,
         messages: vec![
             Message::text("user", "USER_CONSTRAINT_KEEP_VERBATIM"),
@@ -85,6 +86,7 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
     };
     let recovered=serde_json::json!({"ok":true,"result":{"text":format!("RECOVERED_REAL_TEXT {}","actual file content ".repeat(65))}}).to_string();
     let session = Session {
+        recovery: RecoveryState::default(),
         id: 1,
         messages: vec![
             Message::text("user", "constraint ".repeat(380)),
@@ -130,6 +132,7 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
 fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
     let content=serde_json::json!({"ok":true,"result":{"content":format!("REAL_CONTENT_SENTINEL {}","document ".repeat(20000))}}).to_string();
     let session = Session {
+        recovery: RecoveryState::default(),
         id: 1,
         messages: vec![
             Message {
@@ -180,6 +183,7 @@ fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
 fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
     let content = serde_json::json!({"result":{"content":"长工具原文\n".repeat(4000)}}).to_string();
     let session = Session {
+        recovery: RecoveryState::default(),
         id: 1,
         messages: vec![
             Message::text("user", "保留明确约束"),
@@ -237,6 +241,7 @@ async fn chinese_summary_uses_host_owned_source_provenance() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let session = Session {
+                recovery: RecoveryState::default(),
                 id: 1,
                 messages: (0..8)
                     .map(|i| Message::text("assistant", format!("原始消息{i}")))
@@ -336,7 +341,15 @@ async fn compression_preserves_original_user_constraints_and_complete_tool_pairs
     tokio::task::LocalSet::new().run_until(async{
     let mut messages=vec![Message::text("user","NEVER modify production"),Message{run:None,finish:None,role:"assistant".into(),content:"planned, not yet verified".into(),calls:vec![ToolCall{id:"c".into(),name:"fs.read".into(),arguments:serde_json::json!({"path":"a"})}],call_id:None},Message{run:None,finish:None,role:"tool".into(),content:"found error E123 in core/a.rs".into(),calls:vec![],call_id:Some("c".into())}];
     messages.extend((0..5).map(|i|Message::text("assistant",format!("recent {i}"))));
-    let mut session=Session{id:1,messages,summaries:vec![],context_tokens:0,context_revision:1};let before=session.messages.len();
+    let mut session = Session {
+        recovery: RecoveryState::default(),
+        id: 1,
+        messages,
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 1,
+    };
+    let before = session.messages.len();
     let model=Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![ModelEvent::Text("Goals: inspect. Constraints: source message 0. Decisions: none. Completed: read only, message 2. Pending: verification. Paths: core/a.rs E123".into()),ModelEvent::Finished])]))));
     let builder=ContextBuilder{limit:12000,output_reserve:2000,margin:512};let summary=builder.compress(&session,model.clone(),CancellationToken::new()).await.unwrap().unwrap();assert!(summary.end>=3);assert_eq!(summary.source_digest,digest(&session.messages[..summary.end]));session.summaries.push(summary);
     let(input,_)=builder.build(&session,"Reviewer system","Current role read-only",&[],model.as_ref()).unwrap();assert!(input.iter().any(|m|m.content=="NEVER modify production"));assert!(input[0].content.contains("Reviewer system"));assert!(input[1].content.contains("Current role read-only"));assert_eq!(session.messages.len(),before);

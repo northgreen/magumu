@@ -1,0 +1,400 @@
+//! 实际模型调用边界捕获：投影、重启恢复及不重放原工具。
+use next_agent::*;
+use serde_json::json;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+struct CaptureModel {
+    requests: Rc<RefCell<Vec<ModelRequest>>>,
+    responses: RefCell<VecDeque<Vec<ModelEvent>>>,
+}
+impl Model for CaptureModel {
+    fn generate(
+        &self,
+        request: ModelRequest,
+        events: mpsc::Sender<ModelEvent>,
+        _cancel: CancellationToken,
+    ) -> LocalFuture<Result<()>> {
+        self.requests.borrow_mut().push(request);
+        let response = self
+            .responses
+            .borrow_mut()
+            .pop_front()
+            .expect("unexpected model request");
+        Box::pin(async move {
+            for event in response {
+                events.send(event).await.map_err(|_| Error::Interrupted)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+fn call(name: &str) -> Vec<ModelEvent> {
+    vec![
+        ModelEvent::Call(ToolCall {
+            id: "same-provider-call-id".into(),
+            name: name.into(),
+            arguments: json!({"session": 2, "message": 901, "part": "content", "limit": 8192}),
+        }),
+        ModelEvent::Finished,
+    ]
+}
+
+fn model(responses: Vec<Vec<ModelEvent>>) -> (Models, Rc<RefCell<Vec<ModelRequest>>>) {
+    let requests = Rc::new(RefCell::new(vec![]));
+    let model = Rc::new(CaptureModel {
+        requests: requests.clone(),
+        responses: RefCell::new(responses.into()),
+    });
+    (
+        BTreeMap::from([("test".into(), model as Rc<dyn Model>)]),
+        requests,
+    )
+}
+
+fn config() -> Config {
+    let mut config = Config::demo();
+    config.context_limit = 100000;
+    let role = config
+        .roles
+        .iter_mut()
+        .find(|role| role.name == "reviewer")
+        .unwrap();
+    role.tools
+        .extend(["ctx_reduce", "ctx_expand", "ctx_search"].map(String::from));
+    config
+}
+
+async fn run_task(client: &Client) -> Snapshot {
+    let task = client
+        .command(Command::CreateTask {
+            title: "合成回收验证".into(),
+            acceptance: "真实模型请求".into(),
+            parent: None,
+            dependencies: vec![],
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::Assign {
+            task,
+            agent: 1,
+            revision: 0,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut events = client.subscribe();
+        loop {
+            let snapshot = client.snapshot().await.unwrap();
+            if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+                return snapshot;
+            }
+            assert_ne!(
+                snapshot.tasks[&task].state,
+                TaskState::Failed,
+                "{:?}",
+                snapshot.tasks[&task].error
+            );
+            events.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap()
+}
+
+fn seed(root: &std::path::Path, mut snapshot: Snapshot) -> Snapshot {
+    snapshot.next_id = 2;
+    snapshot.agents.insert(
+        1,
+        Agent {
+            id: 1,
+            name: "synthetic".into(),
+            role: "reviewer".into(),
+            model: "test".into(),
+            workspace: root.into(),
+            session: 2,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
+    );
+    snapshot.sessions.insert(
+        2,
+        Session {
+            id: 2,
+            messages: vec![
+                Message::text("user", format!("ORIGINAL_SENTINEL {}", "old ".repeat(1000))),
+                Message::text("assistant", "tail ".repeat(3000)),
+            ],
+            summaries: vec![],
+            context_tokens: 0,
+            context_revision: 0,
+            recovery: RecoveryState {
+                next_message: 900,
+                ..Default::default()
+            },
+        },
+    );
+    snapshot
+}
+
+#[tokio::test]
+async fn stamp_applies_at_request_boundary_and_restart_expands_without_replay() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("synthetic.jsonl");
+            let (journal, snapshot) = Journal::open(&path).unwrap();
+            let snapshot = seed(root.path(), snapshot);
+            let (models, requests) = model(vec![
+                call("ctx_reduce"),
+                vec![ModelEvent::Text("回收已观察".into()), ModelEvent::Finished],
+            ]);
+            let client = start(config(), models, Tools::default(), journal, snapshot).unwrap();
+            let snapshot = run_task(&client).await;
+            assert!(
+                requests.borrow()[0]
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+            );
+            assert!(
+                !requests.borrow()[1]
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+            );
+            assert!(matches!(
+                snapshot.sessions[&2].recovery.operations[0].status,
+                ProjectionStatus::Applied { .. }
+            ));
+            assert_eq!(snapshot.tools.len(), 1);
+            client.shutdown().await.unwrap();
+            drop(client);
+
+            let (journal, recovered) = Journal::open(&path).unwrap();
+            assert!(
+                recovered.sessions[&2].messages[0]
+                    .content
+                    .contains("ORIGINAL_SENTINEL")
+            );
+            let (models, requests) = model(vec![
+                call("ctx_expand"),
+                vec![ModelEvent::Text("恢复已观察".into()), ModelEvent::Finished],
+            ]);
+            let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
+            let snapshot = run_task(&client).await;
+            assert!(
+                !requests.borrow()[0]
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+            );
+            assert!(
+                requests.borrow()[1]
+                    .messages
+                    .iter()
+                    .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+            );
+            assert_eq!(snapshot.tools.len(), 2);
+            assert_eq!(
+                snapshot
+                    .tools
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["ctx_reduce", "ctx_expand"]
+            );
+            assert_eq!(
+                snapshot.sessions[&2].recovery.sources[0].reference.message,
+                901
+            );
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+/// 回环服务器抓供应商真实HTTP正文，不能只证明内存投影函数返回了某个值。
+#[tokio::test]
+async fn loopback_http_observes_drop_then_exact_expansion() {
+    tokio::task::LocalSet::new().run_until(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::task::spawn_local(async move {
+            let mut requests = Vec::new();
+            for name in [Some("ctx_reduce"), Some("ctx_expand"), None] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_http(&mut socket).await;
+                requests.push(request);
+                let delta = match name {
+                    Some(name) => json!({"tool_calls": [{
+                        "index": 0, "id": format!("{name}-call"), "type": "function",
+                        "function": {"name": name, "arguments": json!({
+                            "session": 2, "message": 901, "part": "content", "limit": 8192,
+                        }).to_string()}
+                    }]}),
+                    None => json!({"content": "验证结束"}),
+                };
+                let frame = json!({"choices": [{"delta": delta,
+                    "finish_reason": if name.is_some() { "tool_calls" } else { "stop" }
+                }]});
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {frame}\n\ndata: [DONE]\n\n",
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        let root = tempfile::tempdir().unwrap();
+        let http = HttpModel::new(&HttpModelSettings {
+            name: "test".into(), endpoint: format!("http://{address}/v1/chat/completions"),
+            model: "local-fixture".into(), api_key_env: None, timeouts: Default::default(),
+        }).unwrap();
+        let models = BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]);
+        let client = start(config(), models, Tools::default(), Journal::memory(),
+            seed(root.path(), Snapshot::default())).unwrap();
+        let snapshot = run_task(&client).await;
+        let requests = server.await.unwrap();
+        assert!(requests[0]["messages"].to_string().contains("ORIGINAL_SENTINEL"));
+        assert!(!requests[1]["messages"].to_string().contains("ORIGINAL_SENTINEL"));
+        assert!(requests[2]["messages"].to_string().contains("ORIGINAL_SENTINEL"));
+        assert_eq!(snapshot.sessions[&2].recovery.sources[0].reference.message, 901);
+        assert_eq!(snapshot.sessions[&2].messages[0].content.matches("ORIGINAL_SENTINEL").count(), 1);
+        client.shutdown().await.unwrap();
+    }).await;
+}
+
+async fn read_http(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = socket.read(&mut buffer).await.unwrap();
+        assert_ne!(count, 0);
+        bytes.extend_from_slice(&buffer[..count]);
+        assert!(bytes.len() < 256 * 1024);
+        let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = String::from_utf8_lossy(&bytes[..end]);
+        let length: usize = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse().unwrap())
+            })
+            .unwrap();
+        if bytes.len() >= end + 4 + length {
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn explicit_historian_publishes_two_layers_outside_actor() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut snapshot = seed(root.path(), Snapshot::default());
+            snapshot.sessions.get_mut(&2).unwrap().messages = (0..8)
+                .map(|index| {
+                    Message::text("assistant", format!("来源{index} {}", "证据".repeat(100)))
+                })
+                .collect();
+            let source_digest = digest(&snapshot.sessions[&2].messages[..4]);
+            snapshot
+                .sessions
+                .get_mut(&2)
+                .unwrap()
+                .summaries
+                .push(Summary {
+                    start: 0,
+                    end: 4,
+                    source_digest,
+                    text: "OLD_SUMMARY".into(),
+                    generator: "fixture".into(),
+                    active: true,
+                });
+            let (models, requests) = model(vec![
+                vec![
+                    ModelEvent::Text("P1:事实、来源与待办".into()),
+                    ModelEvent::Finished,
+                ],
+                vec![
+                    ModelEvent::Text("P2:已验证摘要".into()),
+                    ModelEvent::Finished,
+                ],
+            ]);
+            let client = start(
+                config(),
+                models,
+                Tools::default(),
+                Journal::memory(),
+                snapshot,
+            )
+            .unwrap();
+            client
+                .command(Command::Compress { agent: 1 })
+                .await
+                .unwrap();
+            let published = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                let mut events = client.subscribe();
+                loop {
+                    let snapshot = client.snapshot().await.unwrap();
+                    if snapshot.sessions[&2].recovery.compartments.len() == 2 {
+                        return snapshot;
+                    }
+                    events.recv().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(requests.borrow().len(), 2);
+            assert!(
+                requests
+                    .borrow()
+                    .iter()
+                    .all(|request| request.tools.is_empty())
+            );
+            assert_eq!(published.sessions[&2].recovery.historian_generation, 1);
+            assert_eq!(published.sessions[&2].recovery.operations.len(), 4);
+            assert!(published.tools.is_empty());
+            assert_eq!(published.sessions[&2].messages.len(), 8);
+            let (projection, _) = ContextBuilder {
+                limit: 100000,
+                output_reserve: 4096,
+                margin: 1024,
+            }
+            .build(&published.sessions[&2], "", "", &[], &DemoModel)
+            .unwrap();
+            assert!(
+                projection
+                    .iter()
+                    .any(|message| message.content.contains("P2:已验证摘要"))
+            );
+            assert!(
+                !projection
+                    .iter()
+                    .any(|message| message.content.contains("OLD_SUMMARY"))
+            );
+            client
+                .command(Command::RebuildContext { agent: 1 })
+                .await
+                .unwrap();
+            let reset = client.snapshot().await.unwrap();
+            assert!(reset.sessions[&2].recovery.compartments.is_empty());
+            assert!(reset.sessions[&2].recovery.operations.is_empty());
+            assert_eq!(reset.sessions[&2].recovery.sources.len(), 8);
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}

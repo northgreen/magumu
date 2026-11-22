@@ -334,6 +334,7 @@ mod tests {
             snapshot.sessions.insert(
                 1,
                 next_agent::Session {
+                    recovery: next_agent::RecoveryState::default(),
                     id: 1,
                     messages: vec![
                         next_agent::Message::text("tool", tool_result.to_string()),

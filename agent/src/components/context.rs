@@ -65,6 +65,31 @@ pub struct Compression {
     pub builder: ContextBuilder,
     pub model: String,
 }
+/// 输入是调用者已经授权的不可变快照；服务不自行读取其他会话或存储。
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_recovery_read", version = 1)]
+pub struct RecoveryRead {
+    pub session: Session,
+    pub source: SourceRef,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_history_search", version = 1)]
+pub struct HistorySearch {
+    pub session: Session,
+    pub query: String,
+    pub limit: usize,
+}
+
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_historian", version = 1)]
+pub struct HistorianWork {
+    pub plan: HistorianPlan,
+    pub builder: ContextBuilder,
+    pub model: String,
+}
 pub fn contract() -> Contract {
     ContextService::contract()
 }
@@ -78,6 +103,47 @@ struct ContextService {
 }
 #[component_interface(namespace = "agent", name = "context", version = 2)]
 impl ContextService {
+    /// 可替换生成器，费用准入在宿主；请求沿当前Run/维护job的受管作用域。
+    pub async fn historian(
+        &self,
+        context: GuestContext,
+        input: HistorianWork,
+        control: ObjectRef<super::control::CancellationService>,
+    ) -> composition_compat::Result<Result<Vec<Compartment>>> {
+        let control = super::control::CancellationServiceClient::new(control.object, context)?;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let model = super::model::client(self.application.clone(), &input.model);
+        let pending = generate_compartments(input.plan, input.builder, model, cancel.clone());
+        tokio::pin!(pending);
+        let result = tokio::select! {
+            result = &mut pending => result,
+            _ = control.wait() => {
+                cancel.cancel();
+                pending.await
+            }
+        };
+        Ok(result)
+    }
+
+    pub fn expand(
+        &self,
+        input: RecoveryRead,
+    ) -> composition_compat::Result<RecoveryResult<SourcePage>> {
+        Ok(input.session.recovery.expand(
+            &input.session.messages,
+            &input.source,
+            input.offset,
+            input.limit,
+        ))
+    }
+
+    pub fn search(&self, input: HistorySearch) -> composition_compat::Result<Vec<HistoryHit>> {
+        Ok(input
+            .session
+            .recovery
+            .search(&input.session.messages, &input.query, input.limit))
+    }
+
     pub async fn project(
         &self,
         input: Projection,
@@ -141,6 +207,31 @@ pub(crate) async fn compress(
         let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
         let control = ObjectRef::new(control).map_err(bridge)?;
         client.compress(input, control).await.map_err(bridge)?
+    }
+    .await;
+    guard.0.cancel();
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and_then(|value| cleanup.map(|_| value))
+}
+/// 显式维护调用，不隐式启动定时后台或绕过共享模型配额。
+pub async fn historian(
+    application: &Application,
+    input: HistorianWork,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<Vec<Compartment>> {
+    let scope = application
+        .scope("context.historian", vec![INTERFACE.into()])
+        .await
+        .map_err(bridge)?;
+    let (control, guard) =
+        super::control::export(&application.executor(), scope.context(), &cancel)?;
+    let result = async {
+        let object = scope.require(INTERFACE).await.map_err(bridge)?;
+        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        client
+            .historian(input, ObjectRef::new(control).map_err(bridge)?)
+            .await
+            .map_err(bridge)?
     }
     .await;
     guard.0.cancel();

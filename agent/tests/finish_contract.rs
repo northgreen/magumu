@@ -131,6 +131,7 @@ async fn incomplete_end_only_component_cannot_commit_summary() {
                 }),
             ])]))));
             let session = Session {
+                recovery: RecoveryState::default(),
                 id: 1,
                 messages: (0..8)
                     .map(|_| Message::text("user", "history evidence"))

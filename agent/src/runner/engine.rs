@@ -57,9 +57,17 @@ pub(crate) enum WorkerEvent {
         result: Result<Value>,
     },
     Summary {
+        run: Id,
         session: Id,
         revision: u64,
+        generation: u64,
         result: Result<Option<Summary>>,
+    },
+    Compartments {
+        session: Id,
+        revision: u64,
+        generation: u64,
+        result: Result<Vec<Compartment>>,
     },
     Done {
         run: Id,
@@ -110,12 +118,49 @@ impl Engine {
             }
             event => event,
         };
-        if matches!(event, WorkerEvent::Authorize { .. }) && !self.commits.is_empty() {
+        if matches!(
+            event,
+            WorkerEvent::Authorize { .. }
+                | WorkerEvent::Prepare { .. }
+                | WorkerEvent::Compartments { .. }
+                | WorkerEvent::Summary { .. }
+        ) && !self.commits.is_empty()
+        {
             self.deferred_workers.push(event);
             return;
         }
         match event {
+            WorkerEvent::Compartments {
+                session,
+                revision,
+                generation,
+                result,
+            } => {
+                self.historians.remove(&session);
+                let result = result.and_then(|layers| {
+                    self.publish_compartments(session, revision, generation, layers)
+                });
+                if let Err(error) = result {
+                    self.snapshot
+                        .notices
+                        .push(format!("Historian发布失败：{error}"));
+                }
+                self.publish(EventKind::Changed);
+            }
             WorkerEvent::Finish { run, finish } => {
+                if finish.error().is_none()
+                    && let Some(execution) = self.snapshot.runs.get(&run)
+                {
+                    // 只有完整响应证明模型消费了恢复结果；传输失败/取消保留保护。
+                    let session = self.snapshot.agents[&execution.agent].session;
+                    self.snapshot
+                        .sessions
+                        .get_mut(&session)
+                        .unwrap()
+                        .recovery
+                        .restored
+                        .clear();
+                }
                 if let Some(record) = self
                     .snapshot
                     .runs
@@ -182,6 +227,16 @@ impl Engine {
                         return Err(Error::Cancelled);
                     }
                     let session = agent.session;
+                    let budget = self.builder(&agent.model).budget()?;
+                    let stats = &mut self
+                        .snapshot
+                        .sessions
+                        .get_mut(&session)
+                        .unwrap()
+                        .recovery
+                        .stats;
+                    stats.measured_input_tokens = tokens;
+                    stats.input_budget_tokens = budget;
                     self.snapshot
                         .sessions
                         .get_mut(&session)
@@ -306,20 +361,43 @@ impl Engine {
                 self.publish(EventKind::Changed);
             }
             WorkerEvent::Summary {
+                run,
                 session,
                 revision,
+                generation,
                 result,
             } => {
                 match result {
                     Ok(Some(summary)) => {
                         let s = &self.snapshot.sessions[&session];
                         if s.context_revision == revision
+                            && self
+                                .controls
+                                .get(&run)
+                                .is_some_and(|control| !control.cancel.is_cancelled())
+                            && self.snapshot.runs.get(&run).is_some_and(|execution| {
+                                self.snapshot.tasks[&execution.task].lease == execution.lease
+                            })
+                            && s.recovery.historian_generation == generation
                             && summary.start <= summary.end
                             && summary.end <= s.messages.len()
                             && summary.source_digest
                                 == digest(&s.messages[summary.start..summary.end])
                         {
                             let mut candidate = s.clone();
+                            let publication = self.prepare_summary_publication(
+                                &mut candidate,
+                                &summary,
+                                revision,
+                                generation,
+                            );
+                            if let Err(error) = publication {
+                                self.snapshot
+                                    .notices
+                                    .push(format!("Historian发布失败：{error:?}"));
+                                self.publish(EventKind::Changed);
+                                return;
+                            }
                             candidate.summaries.push(summary);
                             let valid = self
                                 .snapshot
@@ -378,6 +456,7 @@ impl Engine {
         }
     }
     fn prepare(&mut self, run: Id, catalog: Vec<ToolSpec>) -> Result<Prepared> {
+        self.prepare_recovery(run)?;
         let r = &self.snapshot.runs[&run];
         let a = &self.snapshot.agents[&r.agent];
         let task = &self.snapshot.tasks[&r.task];
@@ -477,6 +556,114 @@ impl Engine {
             live,
             model_name: a.model.clone(),
         })
+    }
+    fn prepare_summary_publication(
+        &self,
+        session: &mut Session,
+        summary: &Summary,
+        revision: u64,
+        generation: u64,
+    ) -> RecoveryResult<()> {
+        synchronize(session)?;
+        let sources = session.recovery.sources[summary.start..summary.end]
+            .iter()
+            .map(|entry| entry.reference.clone())
+            .collect();
+        let candidate = Compartment {
+            level: 1,
+            sources,
+            source_revision: revision,
+            digest: summary.source_digest,
+            text: summary.text.clone(),
+            generator: summary.generator.clone(),
+            budget: 65536,
+            generation,
+        };
+        session
+            .recovery
+            .publish_compartment(&session.messages, revision, generation, candidate)
+    }
+    /// 候选在Actor外产生；原文revision/lease/预算全通过才单写者原子切换。
+    fn publish_compartments(
+        &mut self,
+        id: Id,
+        revision: u64,
+        generation: u64,
+        layers: Vec<Compartment>,
+    ) -> Result<()> {
+        if self.stopping || self.client.application().cancellation().is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let session = self.snapshot.sessions.get(&id).ok_or(Error::Cancelled)?;
+        if session.context_revision != revision {
+            return Err(Error::Conflict {
+                expected: revision,
+                actual: session.context_revision,
+            });
+        }
+        let mut candidate = session.clone();
+        synchronize(&mut candidate).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        candidate
+            .recovery
+            .publish_layers(&candidate.messages, revision, generation, layers)
+            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        for summary in &mut candidate.summaries {
+            summary.active = false;
+        }
+        let agent = self
+            .snapshot
+            .agents
+            .values()
+            .find(|agent| agent.session == id)
+            .ok_or(Error::Cancelled)?;
+        let protection = (self.builder(&agent.model).budget()? / 8).max(1024);
+        candidate.recovery.rebuild(
+            &candidate.messages,
+            candidate.messages.len(),
+            protection,
+            true,
+            "historian_publication",
+        );
+        self.builder(&agent.model).build(
+            &candidate,
+            &self.snapshot.roles[&agent.role].system_prompt,
+            "",
+            &[],
+            self.models[&agent.model].as_ref(),
+        )?;
+        candidate.context_revision += 1;
+        self.snapshot.sessions.insert(id, candidate);
+        Ok(())
+    }
+    /// 只有已确认原文才可进入回收重建；Prepare在提交泵排空前会延后。
+    fn prepare_recovery(&mut self, run: Id) -> Result<()> {
+        let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        if self.snapshot.tasks[&execution.task].lease != execution.lease
+            || self
+                .controls
+                .get(&run)
+                .is_none_or(|control| control.cancel.is_cancelled())
+        {
+            return Err(Error::Cancelled);
+        }
+        let agent = &self.snapshot.agents[&self.snapshot.runs[&run].agent];
+        let session = agent.session;
+        let project = ProjectIdentity::workspace(&agent.workspace);
+        let protection = (self.builder(&agent.model).budget()? / 8).max(1024);
+        let session = self.snapshot.sessions.get_mut(&session).unwrap();
+        if session.recovery.sources.is_empty() && session.recovery.project.id.is_empty() {
+            session.recovery.project = project;
+        }
+        synchronize(session).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        session.recovery.rebuild(
+            &session.messages,
+            session.messages.len(),
+            protection,
+            true,
+            "request_boundary_after_journal_confirmation",
+        );
+        self.publish(EventKind::Changed);
+        Ok(())
     }
     fn finish(&mut self, run: Id, result: Result<()>) {
         let Some(control) = self.controls.remove(&run) else {

@@ -352,6 +352,10 @@ pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
     if spec.name.starts_with("agent.")
         || spec.name.starts_with("component.")
         || spec.name == "history.read"
+        || matches!(
+            spec.name.as_str(),
+            "ctx_reduce" | "ctx_expand" | "ctx_search"
+        )
     {
         return Err(Error::Configuration("reserved host tool namespace".into()));
     }
