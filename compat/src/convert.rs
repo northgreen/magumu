@@ -57,6 +57,10 @@ pub trait ExportObject: Sized + 'static {
         arguments: Vec<Value>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Effect>> + '_>>;
     fn contract() -> Contract;
+    /// 固定接口可复用描述指纹；运行时身份仍须单独计算完整契约指纹
+    fn contract_fingerprint() -> Result<std::borrow::Cow<'static, str>> {
+        Self::contract().fingerprint().map(std::borrow::Cow::Owned)
+    }
     fn export(self: Rc<Self>, executor: &LocalExecutor, owner: GuestContext) -> Result<Object>;
     /// 固定方法集合可使用运行时服务身份，不放宽任何方法或参数约束
     fn contract_at(interface: crate::InterfaceId) -> Contract {
@@ -109,7 +113,7 @@ impl<T: ExportObject> Clone for ObjectRef<T> {
 }
 impl<T: ExportObject> ObjectRef<T> {
     pub fn new(object: Object) -> Result<Self> {
-        if object.fingerprint() != T::contract().fingerprint()? {
+        if object.fingerprint() != T::contract_fingerprint()?.as_ref() {
             return Err(Error::ContractMismatch("object reference".into()));
         }
         Ok(Self {

@@ -31,6 +31,18 @@ fn identity() -> InterfaceId {
     }
 }
 #[test]
+fn fixed_fingerprint_is_shared_without_replacing_dynamic_identity() {
+    let first = NamedService::contract_fingerprint().unwrap();
+    let second = NamedService::contract_fingerprint().unwrap();
+    assert!(matches!(first, std::borrow::Cow::Borrowed(_)));
+    assert_eq!(first.as_ptr(), second.as_ptr());
+    assert_eq!(first, NamedService::contract().fingerprint().unwrap());
+    assert_ne!(
+        first,
+        NamedService::contract_at(identity()).fingerprint().unwrap()
+    );
+}
+#[test]
 fn renamed_method_and_dynamic_identity_preserve_independent_manual_contract() {
     let contract = Contract {
         interface: identity(),

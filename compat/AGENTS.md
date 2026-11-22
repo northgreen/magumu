@@ -8,6 +8,8 @@ Interfaces.restricted复用明确授予接口的原服务槽，保留类型描�
 - `executor.rs`：LocalSet 分发器、本地可调用对象与逆操作所有权；真实语言对象保持 !Send，只有句柄和结果跨越内核命令边界
 - `value.rs`：有所有权的跨语言值与可调用能力
 - `contract.rs`：可发现契约、版本身份、规范指纹和严格值校验
+
+值校验成功路径只借用地址段，错误时再生成完整InvalidValue.path；字段集合、名义身份和深度预算保持严格。生成接口通过ExportObject::contract_fingerprint复用固定身份的成功指纹，不缓存对象/owner/权限；new_at的不同运行时身份仍计算完整契约指纹，不能复用默认身份结果
 - `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
 - `data.rs`：公开Data受限动态数据树及Bytes字段包装；逐分支直接转Value，Data拒绝所有能力/名义值、非有限浮点及超过64层嵌套。from_json/into_json仅为显式外部JSON边界，Bytes转JSON报错，不作隐式编码

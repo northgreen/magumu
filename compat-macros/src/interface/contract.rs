@@ -28,6 +28,16 @@ pub(super) fn declarations(
     // ObjectRef<T>::shape 仅查询 interface_id；若改为 T::contract 会无限展开自引用对象
     quote! {
         fn interface_id() -> ::composition_compat::InterfaceId { #root }
+        fn contract_fingerprint() -> ::composition_compat::Result<::std::borrow::Cow<'static, str>> {
+            // 每个生成的固定接口独占缓存；只发布成功结果，不缓存对象或权限
+            static FINGERPRINT: ::std::sync::OnceLock<String> = ::std::sync::OnceLock::new();
+            if let Some(value) = FINGERPRINT.get() {
+                return Ok(::std::borrow::Cow::Borrowed(value));
+            }
+            let value = Self::contract().fingerprint()?;
+            let _ = FINGERPRINT.set(value);
+            Ok(::std::borrow::Cow::Borrowed(FINGERPRINT.get().unwrap()))
+        }
         #portable
         #full
     }

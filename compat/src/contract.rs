@@ -4,6 +4,22 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+/// 成功校验只借用路径段；仅在错误边界分配完整地址
+enum ValuePath<'a> {
+    Root(&'a str),
+    Field(&'a ValuePath<'a>, &'a str),
+    Index(&'a ValuePath<'a>, usize),
+}
+impl std::fmt::Display for ValuePath<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Root(name) => f.write_str(name),
+            Self::Field(parent, name) => write!(f, "{parent}.{name}"),
+            Self::Index(parent, index) => write!(f, "{parent}[{index}]"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceId {
@@ -62,10 +78,10 @@ pub struct Contract {
     pub methods: BTreeMap<String, Method>,
 }
 impl Contract {
-    fn check_dynamic(value: &Value, path: &str, depth: usize) -> Result<()> {
+    fn check_dynamic(value: &Value, path: &ValuePath<'_>, depth: usize) -> Result<()> {
         if depth > 64 {
             return Err(Error::InvalidValue {
-                path: path.into(),
+                path: path.to_string(),
                 expected: "动态值深度不超过64".into(),
             });
         }
@@ -170,7 +186,12 @@ impl Contract {
             });
         }
         for (index, (shape, value)) in method.arguments.iter().zip(values).enumerate() {
-            self.check(shape, value, &format!("arguments[{index}]"), 0)?;
+            self.check(
+                shape,
+                value,
+                &ValuePath::Index(&ValuePath::Root("arguments"), index),
+                0,
+            )?;
         }
         Ok(())
     }
@@ -180,11 +201,17 @@ impl Contract {
             .methods
             .get(name)
             .ok_or_else(|| Error::UnknownMethod(name.into()))?;
-        self.check(&method.output, value, "output", 0)
+        self.check(&method.output, value, &ValuePath::Root("output"), 0)
     }
-    fn check(&self, shape: &Shape, value: &Value, path: &str, depth: usize) -> Result<()> {
+    fn check(
+        &self,
+        shape: &Shape,
+        value: &Value,
+        path: &ValuePath<'_>,
+        depth: usize,
+    ) -> Result<()> {
         let invalid = || Error::InvalidValue {
-            path: path.into(),
+            path: path.to_string(),
             expected: format!("{shape:?}"),
         };
         if depth > 64 {
@@ -215,19 +242,19 @@ impl Contract {
             }
             (Shape::List(s), Value::List(values)) => {
                 for (i, v) in values.iter().enumerate() {
-                    self.check(s, v, &format!("{path}[{i}]"), depth + 1)?;
+                    self.check(s, v, &ValuePath::Index(path, i), depth + 1)?;
                 }
                 true
             }
             (Shape::Tuple(shapes), Value::List(values)) if shapes.len() == values.len() => {
                 for (i, (s, v)) in shapes.iter().zip(values).enumerate() {
-                    self.check(s, v, &format!("{path}[{i}]"), depth + 1)?;
+                    self.check(s, v, &ValuePath::Index(path, i), depth + 1)?;
                 }
                 true
             }
             (Shape::Map(s), Value::Map(values)) => {
                 for (k, v) in values {
-                    self.check(s, v, &format!("{path}.{k}"), depth + 1)?;
+                    self.check(s, v, &ValuePath::Field(path, k), depth + 1)?;
                 }
                 true
             }
@@ -254,7 +281,7 @@ impl Contract {
                     return Err(invalid());
                 };
                 let s = cases.get(case).ok_or_else(invalid)?;
-                self.check(s, value, &format!("{path}.{case}"), depth + 1)?;
+                self.check(s, value, &ValuePath::Field(path, case), depth + 1)?;
                 true
             }
             (Shape::Ref(_), Value::Record { .. } | Value::Variant { .. }) => false,
@@ -271,7 +298,7 @@ impl Contract {
                 self.check(
                     cases.get(case).ok_or_else(invalid)?,
                     value,
-                    &format!("{path}.{case}"),
+                    &ValuePath::Field(path, case),
                     depth + 1,
                 )?;
                 true
@@ -287,17 +314,22 @@ impl Contract {
         &self,
         expected: &BTreeMap<String, Shape>,
         values: &BTreeMap<String, Value>,
-        path: &str,
+        path: &ValuePath<'_>,
         depth: usize,
     ) -> Result<()> {
         if expected.len() != values.len() || expected.keys().ne(values.keys()) {
             return Err(Error::InvalidValue {
-                path: path.into(),
+                path: path.to_string(),
                 expected: "精确匹配字段集合".into(),
             });
         }
         for (name, shape) in expected {
-            self.check(shape, &values[name], &format!("{path}.{name}"), depth + 1)?;
+            self.check(
+                shape,
+                &values[name],
+                &ValuePath::Field(path, name),
+                depth + 1,
+            )?;
         }
         Ok(())
     }
