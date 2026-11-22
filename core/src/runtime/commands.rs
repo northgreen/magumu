@@ -31,20 +31,22 @@ impl Driver {
                 view,
                 reply,
             } => {
+                let changes_discovery = !component.spec.provide.is_empty();
                 let result = self.insert(component, parent, view);
-                if result.is_ok() {
+                if result.is_ok() && changes_discovery {
                     self.state.revision += 1;
                 }
                 let _ = reply.send(result);
             }
             Command::Retire(id, reply) => {
+                let changes_discovery = self.state.contains_exports(id);
                 let result = self
                     .state
                     .fibers
                     .get_mut(&id)
                     .ok_or(Error::UnknownFiber(id))
                     .map(|f| f.retired = true);
-                if result.is_ok() {
+                if result.is_ok() && changes_discovery {
                     self.state.revision += 1;
                 }
                 let _ = reply.send(result);
@@ -63,12 +65,16 @@ impl Driver {
                     });
                 if result.is_ok() {
                     self.state.fibers.get_mut(&id).unwrap().retired = true;
-                    self.state.revision += 1;
+                    if self.state.contains_exports(id) {
+                        self.state.revision += 1;
+                    }
                 }
                 let _ = reply.send(result);
             }
             Command::Discard(id) => {
-                self.state.revision += 1;
+                if self.state.contains_exports(id) {
+                    self.state.revision += 1;
+                }
                 let mut pending = vec![id];
                 while let Some(id) = pending.pop() {
                     pending.extend(
@@ -296,8 +302,11 @@ impl Driver {
             return Err(Error::NotRemovable(id));
         }
         let parent = f.parent.zip(f.parent_receipt);
+        let changes_discovery = !f.component.spec.provide.is_empty();
         self.state.fibers.remove(&id);
-        self.state.revision += 1;
+        if changes_discovery {
+            self.state.revision += 1;
+        }
         // 子组件已退役且全部资源排空，父级对应逆操作只剩UnknownFiber→Ok，可一并回收
         if let Some((parent, receipt)) = parent
             && let Some(owner) = self.state.fibers.get_mut(&parent)

@@ -17,6 +17,22 @@ pub(crate) struct State {
     pub closing: bool,
 }
 impl State {
+    /// 纯调用Scope不改变服务图；退役含服务后代的Scope仍推进发现revision
+    pub fn contains_exports(&self, root: FiberId) -> bool {
+        self.fibers.iter().any(|(id, fiber)| {
+            if fiber.component.spec.provide.is_empty() {
+                return false;
+            }
+            let mut current = Some(*id);
+            while let Some(id) = current {
+                if id == root {
+                    return true;
+                }
+                current = self.fibers.get(&id).and_then(|fiber| fiber.parent);
+            }
+            false
+        })
+    }
     pub fn fiber(&self, who: BindingId) -> Result<&Fiber> {
         let fiber = self.fibers.get(&who.fiber).ok_or(Error::StaleActivation)?;
         if fiber.epoch != who.epoch {
