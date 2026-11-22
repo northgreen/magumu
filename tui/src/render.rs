@@ -15,7 +15,16 @@ use ratatui::{
 
 /// 按内容版本和视口准备的终端单元格；输入重绘不重新遍历整段历史
 pub(crate) struct DocumentFrame {
-    key: (crate::framework::BufferId, u64, Rect, u16, u16, usize, u64),
+    key: (
+        crate::framework::BufferId,
+        u64,
+        Rect,
+        u16,
+        u16,
+        usize,
+        u64,
+        bool,
+    ),
     cells: ratatui::buffer::Buffer,
 }
 fn prepare_document_frames(ui: &mut Ui, area: Rect) {
@@ -78,6 +87,7 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
             view.horizontal,
             view.selection,
             theme(ui).revision,
+            ui.desktop.focused() == Some(placement.window),
         );
         if ui
             .document_frames
@@ -90,7 +100,8 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         let Some(layout) = layouts.get(&(window.buffer, inner.width.max(1), view.selection)) else {
             continue;
         };
-        let mut cells = layout.paint(inner, view.scroll as usize, view.horizontal, &theme(ui));
+        let theme = theme(ui).with_focus(ui.desktop.focused() == Some(placement.window));
+        let mut cells = layout.paint(inner, view.scroll as usize, view.horizontal, &theme);
         if let Some(previous) = ui.document_frames.get(&placement.window) {
             crate::scene::paint::preserve_wide_transitions(&previous.cells, &mut cells);
         }
@@ -438,9 +449,9 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     let border = border(ui, &window);
     let block = if border > 0 {
         panel(ui, &label).border_style(theme(ui).style(if focused {
-            "ui.accent"
+            "ui.border.focused"
         } else {
-            "ui.muted"
+            "ui.border.unfocused"
         }))
     } else {
         Block::default().style(theme(ui).style("ui.surface"))
@@ -495,6 +506,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 view.horizontal,
                 view.selection,
                 theme(ui).revision,
+                focused,
             )
     {
         frame.render_widget(block, area);
@@ -513,7 +525,8 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
             .borrow()
             .get(&(window.buffer, inner.width.max(1), view.selection))
     {
-        let mut cells = layout.paint(inner, view.scroll as usize, view.horizontal, &theme(ui));
+        let theme = theme(ui).with_focus(focused);
+        let mut cells = layout.paint(inner, view.scroll as usize, view.horizontal, &theme);
         if let Some(previous) = ui.document_frames.get(&id) {
             crate::scene::paint::preserve_wide_transitions(&previous.cells, &mut cells);
         }

@@ -1,11 +1,14 @@
 //! 视觉语义与视觉实现分离：组件声明只有名称/用途；调色板、颜色和组链接只属于主题
 use super::{invalid, valid_name};
+mod capability;
+pub use capability::{ColorMode, TerminalColors};
 use next_agent::Result;
 use ratatui::style::{Color, Modifier, Style};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     str::FromStr,
+    sync::Arc,
 };
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
@@ -78,22 +81,65 @@ pub enum Assignment {
 #[component_value(name = "ui.theme.definition", version = 2)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_map")]
     pub palette: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_map")]
     pub groups: BTreeMap<String, Assignment>,
 }
 /// 已解析样式只依赖主题版本；不会修改节点内容版本或几何缓存
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedTheme {
     pub revision: u64,
-    styles: BTreeMap<String, Style>,
+    styles: Arc<BTreeMap<String, Style>>,
+    focused: Option<bool>,
 }
 impl ResolvedTheme {
+    /// 窗口视觉状态后于provider/overrides；共享样式表，不复制内容或几何
+    pub fn with_focus(&self, focused: bool) -> Self {
+        Self {
+            focused: Some(focused),
+            ..self.clone()
+        }
+    }
+    /// 降色只变换解析后的样式，绝不进入树、Markdown或布局缓存键
+    pub fn with_color_mode(mut self, mode: ColorMode, terminal: &TerminalColors) -> Self {
+        let mode = terminal.resolve(mode);
+        for (group, style) in Arc::make_mut(&mut self.styles) {
+            *style = capability::quantize(*style, mode);
+            if mode == ColorMode::Mono {
+                if group.contains("selected") {
+                    *style = style.add_modifier(Modifier::REVERSED);
+                } else if group.starts_with("diagnostic.")
+                    || group.ends_with(".focused")
+                    || group.ends_with(".error")
+                {
+                    *style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+                }
+            }
+        }
+        self
+    }
     pub fn assigned(&self, group: &str) -> bool {
         self.styles.contains_key(group)
     }
     pub fn style(&self, group: &str) -> Style {
+        if group == "ui.selected"
+            && let Some(focused) = self.focused
+        {
+            let name = if focused {
+                "ui.selected.focused"
+            } else {
+                "ui.selected.unfocused"
+            };
+            if let Some(style) = self.styles.get(name) {
+                return self
+                    .styles
+                    .get(group)
+                    .copied()
+                    .unwrap_or_default()
+                    .patch(*style);
+            }
+        }
         self.styles.get(group).copied().unwrap_or_default()
     }
     pub fn unassigned<'a>(
@@ -104,6 +150,8 @@ impl ResolvedTheme {
             .into_iter()
             .filter(|group| !self.styles.contains_key(&group.name))
             .map(|group| group.name.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect()
     }
 }
@@ -216,9 +264,41 @@ impl Theme {
                 styles.insert(entry.to_string(), style);
             }
         }
-        Ok(ResolvedTheme { revision, styles })
+        Ok(ResolvedTheme {
+            revision,
+            styles: Arc::new(styles),
+            focused: None,
+        })
     }
 }
 fn color(value: &str) -> Result<Color> {
     Color::from_str(value).map_err(|_| invalid(format!("无效主题颜色：{value}")))
+}
+
+/// 配置中的重复键必须报错，不能由Map静默保留最后一项
+fn unique_map<'de, D, V>(deserializer: D) -> std::result::Result<BTreeMap<String, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("无重复键的主题对象")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut output = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, V>()? {
+                if output.insert(key.clone(), value).is_some() {
+                    return Err(serde::de::Error::custom(format!("重复主题键：{key}")));
+                }
+            }
+            Ok(output)
+        }
+    }
+    deserializer.deserialize_map(Unique(std::marker::PhantomData))
 }

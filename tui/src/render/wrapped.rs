@@ -412,7 +412,7 @@ mod tests {
             Line::from("     indent and spaces  "),
             Line::from(""),
             Line::from(vec![
-                Span::styled("coloured 中文", Style::group("legacy.fg.red")),
+                Span::styled("coloured 中文", Style::group("diagnostic.error")),
                 Span::raw(" trailing words"),
             ]),
             Line::from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),

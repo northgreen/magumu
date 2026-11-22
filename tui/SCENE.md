@@ -12,7 +12,7 @@ Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产
 - 普通组件清单不能要求theme_control，也不能替换高亮目录或主题基础权威
 - 原生可信宿主可明确装配配色提供者；内容组件不会因此获得控制能力
 
-`ui.theme_provider/v2.snapshot()`直接返回Theme，默认配色也是独立core组件。Lua/原生主题组件可通过普通UI服务目标替换它，既不要求Desktop也不要求theme_control。宿主监视提供者代次，只在变更时读取/编译主题；普通按键不查询目录。错类型、坏链接或退役的迟到结果保留原主题，同一坏代次不逐帧重试。提供者卸载后保留最后有效配色
+`ui.theme_provider/v2.snapshot()`直接返回Theme，默认Catppuccin Mocha也是独立core组件。Lua/原生主题组件可通过UI服务目标替换它，既不要求Desktop也不要求theme_control。v2按身份变化或显式重载读取；v3增加轻量revision与结构化ProviderSnapshot，监视任务检测同一提供者内部更新。普通按键不轮询provider。错类型、坏链接或退役的迟到结果保留原主题，同一坏代次/revision不逐帧重试。提供者卸载后保留最后有效配色，完整入口和覆盖规则见[主题指南](THEMES.md)
 
 加载Lua运行时后可直接运行：
 

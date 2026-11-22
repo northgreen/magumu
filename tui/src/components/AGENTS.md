@@ -45,12 +45,16 @@ Surface后台准备前后复核Authority、Buffer revision与原Tree revision；
 
 内置Conversation通过document/history.rs按源行范围使用原生槽：通常每批512KiB/1024行，单个较长行独占批次且不超过8MiB。每批执行原NativeDocument校验，宿主保留原始块边界、Arc及连续坐标，不把内部范围变成Document.pages；总历史不再作为单个Document受载荷总量限制。外部Document与其他内置内容的总量预算不变。原生槽携带Result，容量等数据错误不应作为core端点执行错误抛出；故障后同一提供者可恢复
 
-主题提供者只在目录变更时读取，按尝试过的BindingId负缓存，坏候选/退役结果保留旧主题；卸载保留最后有效配色。换主题仅paint，不改变Buffer/Tree revision、不重跑内容、Markdown、Tree-sitter或布局
+主题单一权威为Appearance：provider或内置主题→用户palette/groups overrides→窗口视觉状态，覆盖assignment整体替换后统一编译/降色。ThemeSettings配置/命令/原生控制共享状态；configure先完整编译再CAS提交。v2只在身份变化/显式reload读取；v3监视任务每100ms轮询轻量revision，按BindingId/revision负缓存，全量快照与编译前后均核对身份/revision。坏候选保留旧主题，Status区分最后有效与最近尝试来源；v3卸载不能静默回落到已存在的默认v2。管理v3与v2同样受限，普通内容无权持有
+
+换主题/降色/焦点只paint，不改变Buffer/Tree revision、不重跑正文、Markdown、Tree-sitter或布局。Document与Surface使用各窗口focused状态，色彩能力不进入几何键。chrome同内容Prepare不得推进Buffer revision。内置flavor由theme_provider/builtin读取固定官方资源，palette26色不得混入应用派生色
+
+每次实际provider快照分配独立source_request令牌，v2/v3都必须在异步边界后复核；不能从共享State取“最新revision”替代本次候选捕获的revision。v2重叠reload与v3迟到旧快照由tests/theme_runtime/race.rs真实挂起/释放调用验证
 
 命令目录最多256项。名称/描述/参数/快捷键严格校验，扩展不能抢占安全入口、普通文字或模态范围；旧异步失败只取消原输入generation，不干预新Hydra
 
 ## 文档与验证
 
-Document最多8层、4096块、65536源行，工具嵌套预留宿主一层；表格最多32列/4096行。样式只引用语义组；旧命名色/add输入适配仍明确受限，任意RGB/Indexed与非零remove拒绝
+Document最多8层、4096块、65536源行，工具嵌套预留宿主一层；表格最多32列/4096行。样式只引用语义组；foreground/background任意非空值均拒绝，不能利用命名色绕过主题。add仅转为text.*语义效果，非零remove拒绝。旧原生颜色适配只转用途组，不发布legacy颜色名组
 
 cargo test -p next_tui验证公开Rust客户端、Lua DTO夹具、未知原生展示器、Authority/来源/退役、共享编辑、候选、独立视口、模态、主题仅paint与阅读锚点。tests/fixtures/protocol.lua只是测试期按公开Shape构造协议值的工具，不进入生产调用链；不得用它放宽生产缺字段或未知分支的拒绝规则。真实app/PTY验收由应用宿主完成

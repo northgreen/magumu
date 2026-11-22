@@ -612,6 +612,19 @@ pub(super) async fn prepare(
                 if target.revision != expected {
                     continue;
                 }
+                // chrome每次Prepare读取动态状态，但纯配色刷新不能制造正文revision
+                if matches!(kind, BufferKind::Header | BufferKind::Status)
+                    && target.content.lines == document.lines
+                    && target.content.blocks.is_empty()
+                    && document.blocks.is_empty()
+                    && target.content.items.is_empty()
+                    && document.items.is_empty()
+                    && target.content.pages == document.pages
+                    && target.content.provider == Some(owner.identity())
+                    && !target.content.offline
+                {
+                    continue;
+                }
                 target.content.blocks = document.blocks;
                 target.content.lines = document.lines;
                 target.content.items = document.items;

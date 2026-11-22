@@ -58,7 +58,7 @@ fn card_wraps_at_inner_width_and_fills_blank_rows_and_padding() {
             for x in 0..width {
                 assert_eq!(
                     cells[(x, y)].bg,
-                    Color::Rgb(28, 44, 49),
+                    Color::Rgb(24, 24, 37),
                     "width={width},x={x},y={y}"
                 );
             }
@@ -106,7 +106,7 @@ fn block_text_sanitizes_escape_sequences_without_losing_styles() {
                 spans: vec![DocumentSpan {
                     text: "\u{1b}[2Jsafe".into(),
                     style: DocumentStyle {
-                        foreground: Some("red".into()),
+                        groups: vec!["diagnostic.error".into()],
                         ..Default::default()
                     },
                 }],
@@ -118,8 +118,8 @@ fn block_text_sanitizes_escape_sequences_without_losing_styles() {
     let native = document.native().unwrap();
     assert_eq!(native.blocks[0].lines[0].to_string(), "�[2Jsafe");
     assert_eq!(
-        native.blocks[0].lines[0].spans[0].style.test_style().fg,
-        Some(Color::Red)
+        native.blocks[0].lines[0].spans[0].style.groups.as_ref(),
+        &vec!["diagnostic.error".to_string()]
     );
 }
 
@@ -161,7 +161,19 @@ fn tables_wrap_columns_and_fall_back_to_fields_without_losing_cells() {
 }
 #[test]
 fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
-    let mut document:Document=serde_json::from_value(serde_json::json!({"blocks":[{"kind":"card","lines":[{"spans":[{"text":"header"}]}],"blocks":[{"kind":"table","headings":[{"spans":[{"text":"field"}]}],"rows":[[{"spans":[{"text":"VALUE"}]}]]}],"style":{"background":"blue"}}]})).unwrap();
+    let mut document: Document = serde_json::from_value(serde_json::json!({
+        "blocks": [{
+            "kind": "card",
+            "lines": [{"spans": [{"text": "header"}]}],
+            "blocks": [{
+                "kind": "table",
+                "headings": [{"spans": [{"text": "field"}]}],
+                "rows": [[{"spans": [{"text": "VALUE"}]}]]
+            }],
+            "style": {"groups": ["tool.surface"]}
+        }]
+    }))
+    .unwrap();
     let native = document.clone().native().unwrap();
     let lines = layout_block(&native.blocks[0], 20);
     let mut layout = crate::render::wrapped::WrappedLines::default();
@@ -174,7 +186,12 @@ fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
             .compile(0)
             .unwrap(),
     );
-    assert!(cells.content.iter().all(|cell| cell.bg == Color::Blue));
+    assert!(
+        cells
+            .content
+            .iter()
+            .all(|cell| cell.bg == Color::Rgb(49, 50, 68))
+    );
     if let DocumentBlock::Card { blocks, .. } = &mut document.blocks[0]
         && let DocumentBlock::Table { rows, .. } = &mut blocks[0]
     {

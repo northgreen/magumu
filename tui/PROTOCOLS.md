@@ -27,6 +27,8 @@
 | `ui.theme/v2` | snapshot返回ThemeSnapshot |
 | `ui.theme_control/v2` | replace接expected revision和Theme |
 | `ui.theme_provider/v2` | snapshot直接返回Theme |
+| `ui.theme_control/v3` | list/snapshot返回描述；select/configure/reload返回Result<u64, ThemeFailure>，可信管理能力 |
+| `ui.theme_provider/v3` | revision返回u64，snapshot返回ProviderSnapshot（revision与Theme） |
 | `ui.tool_presenters/v2` | register接Registration、只读工具绑定和展示器能力 |
 | `ui.tool_presenter/v2` | project接Request，直接返回Document |
 | `ui.tool_binding_名称十六进制_代次/v2` | describe直接返回ToolSpec，无execute能力 |
@@ -38,6 +40,8 @@
 ## DTO与开放数据
 
 DTO均声明显式稳定名义身份，例如`ui.document/v2`、`ui.scene.batch/v2`、`ui.input.action/v2`，不依赖Rust模块路径。缺字段、多字段、错误名义身份与未知枚举分支明确拒绝，Serde默认值不会成为组件协议的隐式补字段机制
+
+ThemeSettings/ThemeStatus/ColorMode使用独立稳定v1 DTO身份；新增提供者快照使用ui.theme.provider_snapshot/v3。两代provider并存时优先v3，完整覆盖/刷新/授权规则见[THEMES.md](THEMES.md)。DocumentStyle的foreground/background仅保留空协议槽，任何非空值在文档校验拒绝；原生旧适配不授予外部内容颜色选择能力
 
 Crossterm键码、媒体键、修饰键、Press/Repeat/Release和鼠标事件有独立协议枚举。Unicode键以有效码点传递；修饰键与锁定状态使用具名布尔字段，不传第三方位标记布局。框架ID和几何类型有稳定的名义协议；usize在边界按受范围检查的u64转换。编辑器工作区使用agent的无损PathValue
 

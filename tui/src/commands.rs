@@ -57,6 +57,11 @@ commands![
         "管理按工具参数JSON匹配的自动批准正则"
     ),
     ("/keymap", "", "查看当前有效Keymap定义"),
+    (
+        "/theme",
+        "list|select NAME|reload|snapshot|group NAME",
+        "主题选择、重载与来源"
+    ),
     ("/describe-key", "KEY", "解释按键，不执行动作"),
     ("/vsplit", "", "左右分割当前窗口，共享 Buffer"),
     ("/split", "", "上下分割当前窗口，共享 Buffer"),

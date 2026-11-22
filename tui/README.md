@@ -149,6 +149,8 @@ cargo run -p next-agents -- --keys /你的路径/keys.json
 
 正文、代码和差异使用语义颜色，不依赖颜色也能读懂状态标签。合并模型事件，最多每秒绘制 30 次。命令异步执行，耗时工作区操作不阻塞键盘。终端过窄时显示明确的调整尺寸提示
 
+默认配色是Catppuccin Mocha，提供四flavor及原配色legacy。`/theme list`列出主题，`/theme select latte`切换，`/theme reload`重载提供者，`/theme snapshot`与`/theme group NAME`查询来源与用途。用户覆盖、颜色能力及宿主配置入口见[主题指南](THEMES.md)
+
 对话中的用户消息和工具调用使用背景卡片，助手正文解析标题、强调、列表、引用、链接、代码和表格。围栏代码使用Tree-sitter支持Rust、Lua、Python、JavaScript、TypeScript/TSX、JSON及Bash；未知语言回退为代码文本。未闭合代码块的流式颜色是临时展示，闭合和最终消息重新校验。解析、载荷校验和长文换行在计算池进行，输入与绘制继续读取已准备画面
 
 组件可提交带样式的[块文档](DOCUMENT.md)，工具可提供独立的[结果展示器](TOOL_PRESENTERS.md)。屏幕摘要与交给模型的原始结果分开；展示失败不会改变工具终态，F5保留完整原始记录

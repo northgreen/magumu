@@ -27,7 +27,7 @@ fn document(expanded: bool) -> Document {
                 lines: header,
                 blocks: vec![],
                 style: DocumentStyle {
-                    background: Some("blue".into()),
+                    groups: vec!["tool.surface".into()],
                     ..Default::default()
                 },
                 padding: 1,

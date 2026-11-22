@@ -1,7 +1,6 @@
 //! 只观察UI提供者身份变化；调用、绘制和临时Scope不会触发自激刷新
 use composition_compat::{
-    Contract, Effect, ExportObject, GuestContext, Interfaces, LocalExecutor, Value,
-    component_interface,
+    Contract, Effect, ExportObject, GuestContext, LocalExecutor, Value, component_interface,
 };
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -22,9 +21,7 @@ struct ProvidersAssembly {
     #[inject]
     _desktop: super::desktop_service::DesktopApiClient,
     #[input]
-    runtime: composition_core::Runtime,
-    #[input]
-    interfaces: Interfaces,
+    application: Application,
     #[input]
     changes: tokio::sync::watch::Sender<u64>,
     #[input]
@@ -37,8 +34,8 @@ async fn activate_providers(
 ) -> composition_compat::Result<Vec<composition_compat::Object>> {
     let stop = CancellationToken::new();
     let task = tokio::task::spawn_local(watch_providers(
-        instance.runtime.clone(),
-        instance.interfaces.clone(),
+        instance.application.clone(),
+        owner.clone(),
         instance.changes.clone(),
         instance.state.clone(),
         stop.clone(),
@@ -56,8 +53,7 @@ pub(super) async fn install(
         .install_in::<ProvidersAssembly>(
             root,
             ProvidersAssemblyInputs {
-                runtime: application.runtime(),
-                interfaces: application.interfaces(),
+                application: application.clone(),
                 changes,
                 state,
             },
@@ -67,12 +63,14 @@ pub(super) async fn install(
     Ok(())
 }
 async fn watch_providers(
-    runtime: composition_core::Runtime,
-    interfaces: Interfaces,
+    application: Application,
+    parent: GuestContext,
     changes: tokio::sync::watch::Sender<u64>,
     state: Rc<RefCell<crate::Ui>>,
     cancel: CancellationToken,
 ) {
+    let runtime = application.runtime();
+    let interfaces = application.interfaces();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut previous = vec![];
@@ -81,6 +79,14 @@ async fn watch_providers(
             biased;
             _ = cancel.cancelled() => return,
             _ = tick.tick() => {},
+        }
+        // 后台轮询只访问小revision；不借用Ui跨await，也不逐按键RPC
+        let appearance = state.borrow().appearance.clone();
+        if let Some(appearance) = appearance
+            && let Err(error) = appearance.poll_source(&application, &parent).await
+        {
+            state.borrow_mut().message = format!("配色更新失败（保留原主题）：{error}");
+            changes.send_modify(|_| {});
         }
         let Ok(snapshot) = runtime.status().await else {
             return;

@@ -1,7 +1,36 @@
 //! 独立配色实现；内容组件只引用组名，不从这个模块导入颜色常量
 use composition_compat::{Contract, ExportObject, GuestContext, Result, component_interface};
 use composition_host::Application;
+mod builtin;
+pub use builtin::{BUILTINS, builtin_theme};
 pub const INTERFACE: &str = "ui.theme_provider/v2";
+pub const REVISIONED: &str = "ui.theme_provider/v3";
+
+#[derive(Clone, Debug, composition_compat::ComponentValue)]
+#[component_value(name = "ui.theme.provider_snapshot", version = 3)]
+pub struct ProviderSnapshot {
+    pub revision: u64,
+    pub theme: crate::scene::highlight::Theme,
+}
+
+/// 可变provider在自身单写者上下文更新整份快照，并递增revision
+#[derive(composition_host::Component)]
+pub struct RevisionedThemeProvider {
+    #[input]
+    pub source: std::rc::Rc<std::cell::RefCell<ProviderSnapshot>>,
+}
+#[component_interface(namespace = "ui", name = "theme_provider", version = 3)]
+impl RevisionedThemeProvider {
+    pub fn revision(&self) -> Result<u64> {
+        Ok(self.source.borrow().revision)
+    }
+    pub fn snapshot(&self) -> Result<ProviderSnapshot> {
+        Ok(self.source.borrow().clone())
+    }
+}
+pub fn revisioned_contract() -> Contract {
+    RevisionedThemeProvider::contract()
+}
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -61,6 +90,10 @@ pub(super) async fn install_default(
 }
 
 pub(crate) fn default_theme() -> crate::scene::highlight::Theme {
+    builtin_theme("mocha").expect("内置官方色表必须有效")
+}
+
+fn legacy_theme() -> crate::scene::highlight::Theme {
     use crate::scene::highlight::{Assignment, Effect, Theme};
     let mut theme = Theme::default();
     for (name, color) in [
@@ -132,10 +165,6 @@ pub(crate) fn default_theme() -> crate::scene::highlight::Theme {
     ] {
         groups.insert(format!("text.{name}"), style(None, None, vec![effect]));
     }
-    for name in LEGACY_COLORS {
-        groups.insert(format!("legacy.fg.{name}"), style(Some(name), None, vec![]));
-        groups.insert(format!("legacy.bg.{name}"), style(None, Some(name), vec![]));
-    }
     theme
 }
 
@@ -171,8 +200,8 @@ const LEGACY_COLORS: &[&str] = &[
     "lightcyan",
     "white",
 ];
-/// 旧Document只保留终端命名色输入；任意RGB/Indexed不能进入节点，须由独立主题声明
-pub(crate) fn legacy_color(
+/// 仅宿主原生旧适配使用；转换为用途组，不发布可被内容引用的颜色命名组
+pub fn host_legacy_style(
     color: ratatui::style::Color,
     background: bool,
 ) -> next_agent::Result<crate::scene::text::Style> {
@@ -185,8 +214,18 @@ pub(crate) fn legacy_color(
             "Document绝对RGB/Indexed颜色不受支持，请使用groups与独立主题".into(),
         ));
     }
-    let channel = if background { "bg" } else { "fg" };
-    Ok(crate::scene::text::Style::group(format!(
-        "legacy.{channel}.{name}"
-    )))
+    let group = if background {
+        "tool.surface"
+    } else {
+        match name.as_str() {
+            "red" | "lightred" => "diagnostic.error",
+            "green" | "lightgreen" => "diagnostic.success",
+            "yellow" | "lightyellow" => "diagnostic.warning",
+            "blue" | "lightblue" | "cyan" | "lightcyan" => "diagnostic.info",
+            "magenta" | "lightmagenta" => "ui.accent",
+            "darkgray" | "gray" => "ui.muted",
+            _ => "ui.text",
+        }
+    };
+    Ok(crate::scene::text::Style::group(group))
 }

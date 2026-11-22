@@ -5,6 +5,7 @@ use composition_compat::{
 };
 use next_agent::{Application, Command, Error, Result};
 use std::rc::Rc;
+mod theme;
 #[derive(composition_host::Component)]
 #[component(initialize=activate)]
 struct BuiltinCommands {
@@ -12,6 +13,8 @@ struct BuiltinCommands {
     directory: registry::CommandControlClient,
     #[inject]
     control: super::control::ControlClient,
+    #[inject]
+    theme: super::appearance::ThemeManagerClient,
 }
 #[component_interface(namespace = "ui", name = "builtin_commands", version = 1)]
 impl BuiltinCommands {
@@ -25,6 +28,7 @@ fn contract() -> composition_compat::Contract {
 }
 pub struct CommandHandler {
     control: super::control::ControlClient,
+    theme: super::appearance::ThemeManagerClient,
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl CommandHandler {
@@ -33,6 +37,9 @@ impl CommandHandler {
         context: GuestContext,
         invocation: registry::Invocation,
     ) -> composition_compat::Result<Result<registry::Execution>> {
+        if invocation.text.split_whitespace().next() == Some("/theme") {
+            return theme::invoke(&self.theme.in_context(context), &invocation.text).await;
+        }
         match load_file_command(&invocation.text).await {
             Ok(Some(command)) => Ok(Ok(registry::Execution::Builtin(InputReply {
                 command: Some(command),
@@ -69,7 +76,11 @@ async fn activate(
     executor: LocalExecutor,
 ) -> composition_compat::Result<BuiltinCommands> {
     let control = instance.control.clone();
-    let handler = Rc::new(CommandHandler { control }).export(&executor, owner.clone())?;
+    let handler = Rc::new(CommandHandler {
+        control,
+        theme: instance.theme.clone(),
+    })
+    .export(&executor, owner.clone())?;
     for spec in crate::commands::builtins() {
         instance
             .directory
@@ -78,6 +89,7 @@ async fn activate(
     }
     Ok(instance)
 }
+
 async fn load_file_command(text: &str) -> Result<Option<Command>> {
     let mut words = text.split_whitespace();
     let name = words.next().unwrap_or("");

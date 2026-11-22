@@ -22,6 +22,7 @@ pub(crate) struct Key {
     area: Rect,
     offsets: Vec<(u64, Offset)>,
     theme: u64,
+    focused: bool,
 }
 #[derive(Clone)]
 pub(crate) struct Cached {
@@ -97,6 +98,7 @@ fn key(ui: &Ui, window: WindowId, area: Rect) -> Option<Key> {
         area,
         offsets,
         theme: ui.appearance.as_ref()?.theme().revision,
+        focused: ui.desktop.focused() == Some(window.id),
     })
 }
 fn inner(area: Rect, border: bool) -> Rect {
@@ -165,7 +167,12 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
                     window: window.id,
                     key,
                     tree,
-                    theme: ui.appearance.as_ref()?.theme(),
+                    theme: Arc::new(
+                        ui.appearance
+                            .as_ref()?
+                            .theme()
+                            .with_focus(ui.desktop.focused() == Some(window.id)),
+                    ),
                     previous: ui.scene_frames.get(&window.id).cloned(),
                 })
             })

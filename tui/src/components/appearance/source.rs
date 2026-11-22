@@ -1,49 +1,219 @@
-//! 配色提供者只返回主题数据；宿主负责验证/提交，不把theme_control授予普通组件
+//! provider身份、revision与独立请求令牌共同验证；旧异步结果不能冒领新提交权
 use super::super::theme_provider;
 use super::*;
+
+struct Candidate {
+    provider: BindingId,
+    interface: &'static str,
+    revision: Option<u64>,
+    request: u64,
+    theme: Theme,
+}
+
 impl Appearance {
-    /// 由现有提供者监视器置脏；普通按键只检查Cell，不查询core目录
+    pub(crate) async fn poll_source(&self, app: &Application, parent: &GuestContext) -> Result<()> {
+        if self.state.borrow().versioned_source {
+            self.source_changed();
+        }
+        self.refresh_source(app, parent).await
+    }
     pub(crate) fn source_changed(&self) {
         self.source_dirty.set(true);
     }
+
     pub(crate) async fn refresh_source(
         &self,
-        application: &Application,
+        app: &Application,
         parent: &GuestContext,
     ) -> Result<()> {
-        if !self.source_dirty.replace(false) {
+        if self.state.borrow().settings.theme != "provider" || !self.source_dirty.replace(false) {
             return Ok(());
         }
-        let provider = application.provider(theme_provider::INTERFACE).await?;
-        if self.state.borrow().source == provider {
-            return Ok(());
-        }
-        self.state.borrow_mut().source = provider;
-        let Some(provider) = provider else {
+        let modern = app.provider(theme_provider::REVISIONED).await?;
+        let (provider, interface) = if modern.is_some() {
+            (modern, theme_provider::REVISIONED)
+        } else {
+            (
+                app.provider(theme_provider::INTERFACE).await?,
+                theme_provider::INTERFACE,
+            )
+        };
+        let Some(provider) = self.accept_discovery(modern.is_some(), provider) else {
             return Ok(());
         };
-        let scope = application
-            .scope_in(
-                parent,
-                "ui.theme.read",
-                vec![theme_provider::INTERFACE.into()],
-            )
+        self.read_source(app, parent, provider, interface).await
+    }
+
+    fn accept_discovery(&self, modern: bool, provider: Option<BindingId>) -> Option<BindingId> {
+        let mut state = self.state.borrow_mut();
+        // v3卸载保留画面；已有默认v2只有显式reload/选择才重新取得发现权
+        if !modern && state.versioned_source {
+            state.suppressed_source = provider;
+            state.source = None;
+            state.versioned_source = false;
+            state.provider_revision = None;
+            return None;
+        }
+        let Some(provider) = provider else {
+            state.source = None;
+            state.versioned_source = false;
+            return None;
+        };
+        if state.suppressed_source == Some(provider) || (!modern && state.source == Some(provider))
+        {
+            return None;
+        }
+        Some(provider)
+    }
+
+    async fn read_source(
+        &self,
+        app: &Application,
+        parent: &GuestContext,
+        provider: BindingId,
+        interface: &'static str,
+    ) -> Result<()> {
+        let scope = app
+            .scope_in(parent, "ui.theme.read", vec![interface.into()])
             .await?;
-        let result = async {
-            let object = scope.require(theme_provider::INTERFACE).await?;
-            let client = theme_provider::ThemeProviderClient::new(object, scope.context())?;
-            let input = client.snapshot().await?;
-            let revision = self.theme().revision;
-            let (theme, resolved) = Self::compile_theme(revision, input).await?;
-            if application.provider(theme_provider::INTERFACE).await? != Some(provider) {
+        let before = self.theme().revision;
+        let result = self
+            .read_candidate(app, scope.context(), provider, interface)
+            .await;
+        let cleanup = scope.close().await;
+        if let Err(error) = &result {
+            // 另一轮已成功发布时，不把旧异步失败写成新主题的故障状态
+            if self.theme().revision == before {
+                self.state.borrow_mut().source_error = Some(error.to_string());
+            }
+        }
+        result.and(cleanup)
+    }
+
+    async fn read_candidate(
+        &self,
+        app: &Application,
+        context: GuestContext,
+        provider: BindingId,
+        interface: &'static str,
+    ) -> Result<()> {
+        let object = context.require_object(interface).await?;
+        let modern = interface == theme_provider::REVISIONED;
+        let revision = if modern {
+            Some(
+                theme_provider::RevisionedThemeProviderClient::new(
+                    object.clone(),
+                    context.clone(),
+                )?
+                .revision()
+                .await?,
+            )
+        } else {
+            None
+        };
+        let Some(request) = self.begin_attempt(provider, revision, modern)? else {
+            return Ok(());
+        };
+        let theme = if modern {
+            let input =
+                theme_provider::RevisionedThemeProviderClient::new(object, context.clone())?
+                    .snapshot()
+                    .await?;
+            if Some(input.revision) != revision {
                 self.source_changed();
                 return Ok(());
             }
-            self.commit_theme(revision, theme, resolved)?;
-            Ok(())
+            input.theme
+        } else {
+            theme_provider::ThemeProviderClient::new(object, context.clone())?
+                .snapshot()
+                .await?
+        };
+        let candidate = Candidate {
+            provider,
+            interface,
+            revision,
+            request,
+            theme,
+        };
+        self.publish_source(app, &context, candidate).await
+    }
+
+    fn begin_attempt(
+        &self,
+        provider: BindingId,
+        revision: Option<u64>,
+        modern: bool,
+    ) -> Result<Option<u64>> {
+        let mut state = self.state.borrow_mut();
+        if state.source == Some(provider)
+            && state.provider_revision == revision
+            && state.versioned_source == modern
+        {
+            return Ok(None);
         }
-        .await;
-        let cleanup = scope.close().await;
-        result.and(cleanup)
+        state.source_request = state.source_request.checked_add(1).ok_or(Error::Closed)?;
+        state.source = Some(provider);
+        state.provider_revision = revision;
+        state.versioned_source = modern;
+        Ok(Some(state.source_request))
+    }
+
+    fn candidate_matches(&self, candidate: &Candidate) -> bool {
+        let state = self.state.borrow();
+        state.source == Some(candidate.provider)
+            && state.provider_revision == candidate.revision
+            && state.source_request == candidate.request
+    }
+
+    async fn candidate_live(
+        &self,
+        app: &Application,
+        context: &GuestContext,
+        candidate: &Candidate,
+    ) -> Result<bool> {
+        if !self.candidate_matches(candidate)
+            || app.provider(candidate.interface).await? != Some(candidate.provider)
+        {
+            return Ok(false);
+        }
+        if let Some(expected) = candidate.revision {
+            let object = context.require_object(candidate.interface).await?;
+            let client =
+                theme_provider::RevisionedThemeProviderClient::new(object, context.clone())?;
+            if client.revision().await? != expected {
+                return Ok(false);
+            }
+        }
+        // 最后一次RPC仍是异步边界；发现查询完成后再同步复核请求令牌
+        let provider = app.provider(candidate.interface).await?;
+        Ok(provider == Some(candidate.provider) && self.candidate_matches(candidate))
+    }
+
+    async fn publish_source(
+        &self,
+        app: &Application,
+        context: &GuestContext,
+        candidate: Candidate,
+    ) -> Result<()> {
+        let settings = self.state.borrow().settings.clone();
+        if settings.theme != "provider" {
+            return Ok(());
+        }
+        let revision = self.theme().revision;
+        let (theme, resolved) = self
+            .compile_candidate(revision, candidate.theme.clone(), &settings)
+            .await?;
+        if !self.candidate_live(app, context, &candidate).await? {
+            self.source_changed();
+            return Ok(());
+        }
+        self.commit_theme(revision, theme, resolved)?;
+        let mut state = self.state.borrow_mut();
+        state.provider_theme = candidate.theme;
+        state.applied_source = Some(candidate.provider);
+        state.applied_provider_revision = candidate.revision;
+        state.source_error = None;
+        Ok(())
     }
 }

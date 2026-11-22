@@ -1,0 +1,170 @@
+//! 固定官方 v1.8.0 色表；语义用途映射属于本应用，不修改官方26色
+use super::{legacy_theme, style};
+use crate::scene::highlight::{Assignment, Effect, Theme};
+use std::collections::BTreeMap;
+
+pub const BUILTINS: &[&str] = &["mocha", "latte", "frappe", "macchiato", "legacy"];
+
+#[derive(serde::Deserialize)]
+struct Palette {
+    version: String,
+    #[serde(flatten)]
+    flavors: BTreeMap<String, Flavor>,
+}
+#[derive(serde::Deserialize)]
+struct Flavor {
+    colors: BTreeMap<String, Swatch>,
+}
+#[derive(serde::Deserialize)]
+struct Swatch {
+    hex: String,
+}
+
+/// 只返回拥有的数据；无解释器、环境探测或宿主能力隐藏在配色中
+pub fn builtin_theme(name: &str) -> next_agent::Result<Theme> {
+    if name == "legacy" {
+        let mut theme = legacy_theme();
+        aliases(&mut theme);
+        return Ok(theme);
+    }
+    let palette: Palette =
+        serde_json::from_str(include_str!("../../../themes/catppuccin/palette.json"))?;
+    assert_eq!(palette.version, "1.8.0");
+    let flavor = palette
+        .flavors
+        .get(name)
+        .ok_or_else(|| next_agent::Error::Configuration(format!("未知内置主题：{name}")))?;
+    let mut theme = Theme {
+        palette: flavor
+            .colors
+            .iter()
+            .map(|(key, value)| (key.clone(), value.hex.clone()))
+            .collect(),
+        groups: BTreeMap::new(),
+    };
+    assign_colors(&mut theme);
+    aliases(&mut theme);
+    Ok(theme)
+}
+
+fn assign_colors(theme: &mut Theme) {
+    for (name, color) in [
+        ("ui.text", "text"),
+        ("ui.muted", "overlay2"),
+        ("ui.accent", "lavender"),
+        ("diagnostic.error", "red"),
+        ("diagnostic.warning", "yellow"),
+        ("diagnostic.info", "blue"),
+        ("diagnostic.success", "green"),
+        ("diff.header", "blue"),
+        ("diff.add", "green"),
+        ("diff.delete", "red"),
+        ("diff.context", "subtext0"),
+        ("syntax.keyword", "mauve"),
+        ("syntax.string", "green"),
+        ("syntax.comment", "overlay2"),
+        ("syntax.function", "blue"),
+        ("syntax.type", "yellow"),
+        ("syntax.number", "peach"),
+        ("syntax.constant", "peach"),
+        ("syntax.operator", "sky"),
+        ("syntax.property", "blue"),
+        ("syntax.variable", "text"),
+        ("syntax.punctuation", "overlay2"),
+        ("syntax.plain", "text"),
+        ("ui.border.focused", "lavender"),
+        ("ui.border.unfocused", "overlay0"),
+    ] {
+        theme
+            .groups
+            .insert(name.into(), style(Some(color), None, vec![]));
+    }
+    assign_surfaces(theme);
+}
+
+fn assign_surfaces(theme: &mut Theme) {
+    for (name, fg, bg, effects) in [
+        ("ui.surface", "text", Some("base"), vec![]),
+        ("user.surface", "text", Some("mantle"), vec![]),
+        ("tool.surface", "text", Some("surface0"), vec![]),
+        ("ui.title", "lavender", None, vec![Effect::Bold]),
+        (
+            "ui.selected.focused",
+            "text",
+            Some("surface2"),
+            vec![Effect::Bold],
+        ),
+        (
+            "ui.selected.unfocused",
+            "subtext0",
+            Some("surface0"),
+            vec![],
+        ),
+        ("markdown.link", "blue", None, vec![Effect::Underline]),
+        ("markdown.code", "peach", Some("mantle"), vec![]),
+    ] {
+        theme
+            .groups
+            .insert(name.into(), style(Some(fg), bg, effects));
+    }
+    for (name, effect) in [
+        ("bold", Effect::Bold),
+        ("dim", Effect::Dim),
+        ("italic", Effect::Italic),
+        ("underline", Effect::Underline),
+        ("reverse", Effect::Reverse),
+        ("strike", Effect::Strike),
+    ] {
+        theme
+            .groups
+            .insert(format!("text.{name}"), style(None, None, vec![effect]));
+    }
+}
+
+fn aliases(theme: &mut Theme) {
+    for (name, target) in [
+        ("markdown.heading", "ui.title"),
+        ("markdown.quote", "ui.muted"),
+        ("markdown.rule", "ui.muted"),
+        ("tool.title", "ui.title"),
+        ("tool.error", "diagnostic.error"),
+        ("tool.warning", "diagnostic.warning"),
+        ("tool.success", "diagnostic.success"),
+        ("tool.running", "diagnostic.info"),
+        ("diagram.text", "ui.text"),
+        ("diagram.border", "ui.border.unfocused"),
+        ("diagram.edge", "ui.accent"),
+        ("diagram.label", "ui.title"),
+        ("diagram.surface", "ui.surface"),
+        ("diagram.error", "diagnostic.error"),
+    ] {
+        theme.groups.insert(
+            name.into(),
+            Assignment::Link {
+                group: target.into(),
+            },
+        );
+    }
+    theme
+        .groups
+        .entry("ui.selected".into())
+        .or_insert_with(|| style(None, None, vec![]));
+    // 旧主题保持原视觉，新增语义仍有完整赋值；不把遗留色表混进Catppuccin
+    for (name, target) in [
+        ("ui.selected.focused", "ui.selected"),
+        ("ui.selected.unfocused", "ui.muted"),
+        ("ui.border.focused", "ui.accent"),
+        ("ui.border.unfocused", "ui.muted"),
+        ("diagnostic.info", "ui.accent"),
+        ("diagnostic.success", "ui.accent"),
+        ("diff.delete", "diagnostic.error"),
+        ("diff.context", "ui.text"),
+    ] {
+        theme
+            .groups
+            .entry(name.into())
+            .or_insert_with(|| Assignment::Link {
+                group: target.into(),
+            });
+    }
+}

@@ -12,7 +12,12 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::watch;
+mod failure;
+mod management;
+pub use failure::ThemeFailure;
 mod source;
+pub use management::{GroupDiagnostic, ThemeSettings, ThemeStatus};
+pub use management::{MANAGEMENT, ThemeManager, ThemeManagerClient};
 pub const HIGHLIGHTS: &str = "ui.highlights/v2";
 pub const THEME: &str = "ui.theme/v2";
 pub const CONTROL: &str = "ui.theme_control/v2";
@@ -141,6 +146,15 @@ struct State {
     declarations: BTreeMap<(BindingId, u64), Vec<Declaration>>,
     theme: Theme,
     resolved: Arc<ResolvedTheme>,
+    settings: ThemeSettings,
+    provider_theme: Theme,
+    provider_revision: Option<u64>,
+    versioned_source: bool,
+    applied_source: Option<BindingId>,
+    applied_provider_revision: Option<u64>,
+    source_error: Option<String>,
+    suppressed_source: Option<BindingId>,
+    source_request: u64,
 }
 /// 只交给可信原生装配器；组件只能通过获授的契约访问声明或主题控制接口
 #[derive(Clone)]
@@ -148,6 +162,7 @@ pub struct Appearance {
     source_dirty: Rc<std::cell::Cell<bool>>,
     state: Rc<RefCell<State>>,
     changes: watch::Sender<u64>,
+    terminal: crate::scene::highlight::TerminalColors,
 }
 impl Appearance {
     pub fn groups(&self, owner: BindingId) -> BTreeSet<String> {
@@ -209,16 +224,43 @@ impl Appearance {
         ))
     }
     async fn replace(&self, expected: u64, input: Theme) -> Result<u64> {
-        let (theme, resolved) = Self::compile_theme(expected, input).await?;
-        self.commit_theme(expected, theme, resolved)
+        let mut settings = self.state.borrow().settings.clone();
+        settings.theme = "provider".into();
+        let (theme, resolved) = self
+            .compile_candidate(expected, input.clone(), &settings)
+            .await?;
+        let revision = self.commit_theme(expected, theme, resolved)?;
+        self.state.borrow_mut().provider_theme = input;
+        self.state.borrow_mut().settings = settings;
+        self.state.borrow_mut().applied_source = None;
+        self.state.borrow_mut().applied_provider_revision = None;
+        Ok(revision)
     }
-    async fn compile_theme(expected: u64, theme: Theme) -> Result<(Theme, Arc<ResolvedTheme>)> {
+    async fn compile_candidate(
+        &self,
+        expected: u64,
+        mut base: Theme,
+        settings: &ThemeSettings,
+    ) -> Result<(Theme, Arc<ResolvedTheme>)> {
+        base.palette.extend(settings.overrides.palette.clone());
+        base.groups.extend(settings.overrides.groups.clone());
+        Self::compile_theme(expected, base, settings.color_mode, self.terminal.clone()).await
+    }
+    async fn compile_theme(
+        expected: u64,
+        theme: Theme,
+        mode: crate::scene::highlight::ColorMode,
+        terminal: crate::scene::highlight::TerminalColors,
+    ) -> Result<(Theme, Arc<ResolvedTheme>)> {
         if theme.payload_size() > 8_388_608 {
             return Err(foreign("主题超过8MiB"));
         }
         let revision = expected.checked_add(1).ok_or(Error::Closed)?;
         tokio::task::spawn_blocking(move || {
-            let resolved = theme.compile(revision).map_err(foreign)?;
+            let resolved = theme
+                .compile(revision)
+                .map_err(foreign)?
+                .with_color_mode(mode, &terminal);
             Ok::<_, Error>((theme, Arc::new(resolved)))
         })
         .await
@@ -283,10 +325,14 @@ pub async fn install(
     parent: &GuestContext,
     changes: watch::Sender<u64>,
 ) -> Result<Appearance> {
+    application
+        .interfaces()
+        .declare_contract(super::theme_provider::revisioned_contract())?;
     let appearance = Appearance {
         source_dirty: Rc::new(std::cell::Cell::new(true)),
         state: Rc::new(RefCell::new(State::default())),
         changes,
+        terminal: crate::scene::highlight::TerminalColors::from_env(),
     };
     application
         .install_in::<HighlightsService>(
@@ -301,16 +347,22 @@ pub async fn install(
             parent,
             ThemeAssemblyInputs {
                 appearance: appearance.clone(),
+                application: application.clone(),
             },
         )
         .await?;
     Ok(appearance)
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![theme_contract(),control_contract()],exports=export_theme)]
+#[component(
+    contracts=vec![theme_contract(), control_contract(), ThemeManager::contract()],
+    exports=export_theme
+)]
 struct ThemeAssembly {
     #[input]
     appearance: Appearance,
+    #[input]
+    application: Application,
 }
 fn export_theme(
     instance: Rc<ThemeAssembly>,
@@ -324,6 +376,12 @@ fn export_theme(
     let write = Rc::new(ThemeControlService {
         appearance: instance.appearance.clone(),
     })
+    .export(&executor, owner.clone())?;
+    let manager = Rc::new(ThemeManager {
+        appearance: instance.appearance.clone(),
+        application: instance.application.clone(),
+        owner: owner.clone(),
+    })
     .export(&executor, owner)?;
-    Ok(vec![read, write])
+    Ok(vec![read, write, manager])
 }

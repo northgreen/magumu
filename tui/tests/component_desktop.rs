@@ -15,7 +15,7 @@ async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer
             local provider=ctx:object(ctx:describe('{name}'),{{project=function(args)
                 local evidence=p.call(args[2],'ui.content_source/v2','read',{{{{section='agents',limit=10}}}})
                 assert(evidence.case=='ok' and evidence.value.value['_0'][1].name=='reader')
-                return p.output('{name}','project',{{lines={{{{spans={{{{text='Lua替换后的内置会话面板',style={{foreground='Green',add=1}}}}}}}}}}}})
+                return p.output('{name}','project',{{lines={{{{spans={{{{text='Lua替换后的内置会话面板',style={{groups={{'diagnostic.success'}},add=1}}}}}}}}}}}})
             end}})
             ctx:provide('{name}',function() return provider end)
         end"#);application.mount(loader.load(Definition{name:"lua-conversation-provider".into(),backend:"lua".into(),source:support::lua(source),inject:vec![],provide:vec![name]}).unwrap(),composition_core::View::default()).await.unwrap();desktop.dispatch(InputAction::Prepare{width:100,height:30}).await.unwrap();let after=desktop.inspect().await.unwrap();let changed=after.buffers.iter().find(|buffer|buffer.text=="Lua替换后的内置会话面板").unwrap_or_else(|| panic!("{after:?}"));assert_eq!(changed.id,conversation);assert!(after.buffers.iter().any(|buffer|buffer.text=="草稿不受内容替换影响"));assert!(client.snapshot().await.unwrap().runs.is_empty());desktop.close().await.unwrap();client.shutdown().await.unwrap();application.shutdown().await.unwrap();

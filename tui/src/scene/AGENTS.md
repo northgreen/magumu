@@ -7,6 +7,7 @@ Batch/Edit/Node/Content/Geometry及高亮/主题类型使用显式稳定身份�
 - tree.rs：稳定NodeId、批次revision、候选图验证、祖先失效版本。Tree.identity是共享的独立场景标记；不同Surface相同ID/revision不能共享缓存，清空不重置高水位
 - NodeCheck仅复用Arc身份相同节点的局部载荷/组引用校验；每次仍检查当前声明能力、完整图结构、总载荷与节点边界。缓存可跨候选快照共享但不能改变业务状态；错载荷、撤销声明与失败分支必须回归，不能以命中缓存跳过能力复核
 - highlight.rs：组件声明只有name/purpose；独立Theme编译调色板与组链接。ResolvedTheme与Tree版本分离，缺失赋值保留基础样式并可查询。不能让声明接口设置颜色或默认链接
+- highlight/capability.rs：终端能力捕获与auto/truecolor/256/16/mono量化只变paint样式。ResolvedTheme共享不可变样式表，各Window用with_focus选择ui.selected视觉状态，不能把焦点或颜色塞入几何key。主题JSON的palette/groups重复键必须拒绝
 - flow.rs：字素与文本测量，跨Run拼接后识别组合字素，不按样式边界切开emoji。片段只保存组名；物理折行与源码分开，不修改原始字符串
 - text.rs：上层Document/Markdown使用的语义Line/Span/Style，Style共享组引用且只在paint时解析主题；不使用Ratatui颜色字段编码语义ID。word_wrap.rs保持文档词边界折行及source_line索引
 - layout.rs：每个Window独立Engine与滚动状态；缓存以场景身份、节点/祖先版本及约束为依据，主题不参与。Region使用带符号内容坐标，只有剪裁后才转为终端坐标；显式约束可溢出父级但不能越过clip绘制

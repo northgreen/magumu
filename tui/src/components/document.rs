@@ -7,10 +7,7 @@ pub use blocks::DocumentBlock;
 pub use blocks::ToolRef;
 pub(crate) use blocks::{NativeBlock, NativeTable};
 use next_agent::{Error, Result};
-use ratatui::{
-    layout::Alignment,
-    style::{Color, Modifier},
-};
+use ratatui::{layout::Alignment, style::Modifier};
 #[derive(
     Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
 )]
@@ -193,17 +190,10 @@ impl DocumentStyle {
             }
             style = style.patch(Style::group(group));
         }
-        if let Some(color) = self.foreground {
-            let color = color
-                .parse::<Color>()
-                .map_err(|_| Error::InvalidOutput("无效前景色".into()))?;
-            style = style.patch(super::theme_provider::legacy_color(color, false)?);
-        }
-        if let Some(color) = self.background {
-            let color = color
-                .parse::<Color>()
-                .map_err(|_| Error::InvalidOutput("无效背景色".into()))?;
-            style = style.patch(super::theme_provider::legacy_color(color, true)?);
+        if self.foreground.is_some() || self.background.is_some() {
+            return Err(Error::InvalidOutput(
+                "内容组件不能指定颜色；请声明groups并由独立主题赋值".into(),
+            ));
         }
         let add = Modifier::from_bits(self.add)
             .ok_or_else(|| Error::InvalidOutput("无效文字样式位".into()))?;
@@ -423,7 +413,7 @@ impl Document {
 mod native_tests {
     use super::*;
     #[test]
-    fn semantic_style_protocol_is_strict_and_legacy_input_stays_at_the_boundary() {
+    fn semantic_style_protocol_rejects_all_external_color_channels() {
         for input in [
             serde_json::json!({"groups":"ui.text"}),
             serde_json::json!({"groups":[],"color":"red"}),
@@ -435,6 +425,8 @@ mod native_tests {
             serde_json::json!({"groups":vec!["ui.text";17]}),
             serde_json::json!({"foreground":"#010203"}),
             serde_json::json!({"foreground":"15"}),
+            serde_json::json!({"foreground":"red"}),
+            serde_json::json!({"background":"blue"}),
             serde_json::json!({"remove":1}),
         ] {
             assert!(
@@ -444,11 +436,12 @@ mod native_tests {
                     .is_err()
             );
         }
-        let old: DocumentStyle =
-            serde_json::from_value(serde_json::json!({"foreground":"red","add":1})).unwrap();
+        let semantic: DocumentStyle =
+            serde_json::from_value(serde_json::json!({"groups":["diagnostic.error"],"add":1}))
+                .unwrap();
         assert_eq!(
-            old.native().unwrap().groups.as_ref(),
-            &vec!["legacy.fg.red".to_string(), "text.bold".to_string()]
+            semantic.native().unwrap().groups.as_ref(),
+            &vec!["diagnostic.error".to_string(), "text.bold".to_string()]
         );
         let serialized =
             serde_json::to_value(DocumentStyle::capture(Style::group("ui.title"))).unwrap();
@@ -473,7 +466,7 @@ mod native_tests {
                 if card {
                     input.blocks = vec![NativeBlock {
                         lines: std::mem::take(&mut input.lines).into(),
-                        card: Some((Style::group("legacy.bg.blue"), 2)),
+                        card: Some((Style::group("tool.surface"), 2)),
                         ..Default::default()
                     }];
                     input.blocks[0].children = vec![NativeBlock {
@@ -483,7 +476,7 @@ mod native_tests {
                             ],
                             rows: vec![vec![Line::styled(
                                 "value\n\t\"中文",
-                                Style::group("legacy.fg.cyan"),
+                                Style::group("diagnostic.info"),
                             )]],
                         })),
                         ..Default::default()
@@ -507,12 +500,12 @@ mod native_tests {
                     "中文\x1b[31m 👩‍💻",
                     Style::group("syntax.keyword").add_modifier(Modifier::BOLD),
                 )])
-                .style(Style::group("legacy.bg.blue"))
+                .style(Style::group("tool.surface"))
                 .alignment(Alignment::Center),
             ],
             items: vec![
                 crate::render::content::ContentItem::new("item\x00".into())
-                    .style(Style::group("legacy.fg.green")),
+                    .style(Style::group("diagnostic.success")),
             ],
             pages: vec![vec![Line::from("page\ttext")]],
         }
