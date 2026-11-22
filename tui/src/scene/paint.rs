@@ -62,11 +62,18 @@ pub fn paint(
         } else {
             parent
         };
-        styles.insert(node.id, style);
+        // 只有容器的样式会被后代继承，离屏文本不应扩充每帧的样式索引
+        // 高亮诊断仍在裁剪前解析，保持离屏节点的缺失组报告
+        if !node.content.children().is_empty() {
+            styles.insert(node.id, style);
+        }
         let visible = placement
             .region
             .clipped(placement.clip)
             .intersection(buffer.area);
+        if visible.is_empty() {
+            continue;
+        }
         fill(buffer, visible, style);
         match &node.content {
             Content::Text { overflow, .. } => {

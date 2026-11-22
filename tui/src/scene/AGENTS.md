@@ -12,6 +12,8 @@ Batch/Edit/Node/Content/Geometry及高亮/主题类型使用显式稳定身份�
 - layout.rs：每个Window独立Engine与滚动状态；缓存以场景身份、节点/祖先版本及约束为依据，主题不参与。Region使用带符号内容坐标，只有剪裁后才转为终端坐标；显式约束可溢出父级但不能越过clip绘制
 - paint.rs：只读Tree/Layout/ResolvedTheme生成可见单元格，拒绝错场景/错revision。父组样式继承，子组覆盖；宽字占位格背景须恢复。布局总行数与节点/深度/文本载荷均有边界
 
+paint每帧仅为有后代的容器建立继承样式索引，空可见区域在文本/边框访问前跳过；离屏节点自身的高亮缺失诊断仍保留。不能按父容器可见性跳过后代：溢出与独立Scroll的裁剪由各Placement决定
+
 实际core接口见components/appearance.rs及surface.rs；实际后台排版/着色提交见render/scene_jobs.rs。不要为了调用便利把Ui的RefCell借用带入计算池或跨await，不要把旧Surface默默转到新内容所有者
 
 Document/Markdown/工具内容统一进入Tree/Engine/Layout/paint；render/wrapped.rs只维护语义页适配、源行索引和可见Layout裁切。通用Surface仍受4096节点限制；可信Document适配单独允许65536源行展开的内部节点，不能扩大公开协议权限。Engine.document复用稳定页Placement，不重跑通用Flex测量；所有后台错误保留最后画面
