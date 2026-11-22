@@ -47,7 +47,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 - `backend_options`：由Backend v2 Description中的OptionsSchema严格校验，默认空对象；进入运行时后为不携带能力的Data
 - `limits`：instructions、wall_time_ms、memory_bytes、restricted_globals、no_stdout；宿主对所有脚本强制no_stdout，native不接受解释器限制
 - `path`：脚本或原生动态库路径
-- `target.kind`：`backend`（language/version）、`adapter`（api_type/version）、`model`（alias）、`context`、`tool`（完整ToolSpec，generation必须为0）或`service`（interface、可选contract、ui）
+- `target.kind`：`backend`（language/version）、`adapter`（api_type/version）、`model`（alias）、`context`、`tool`（完整ToolSpec，generation必须为0）、`service`（interface、可选contract、ui）或`assembly`（definition、inputs、ui）
 - `requires`：显式授予的接口身份，包含主版本
 - `entry`：仅原生通用服务使用，接收按requires顺序排列的对象能力，返回Null
 
@@ -58,6 +58,20 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 示例模型、命令、Surface、主题和展示器均使用v2结构化接口，固定DTO通过ctx:record/variant构造，Option与空List显式保留，无符号整数使用ctx:integer。JSON只用于用户清单与通用契约自省，不作为业务请求/响应载体。完整表示见[TUI协议](../../tui/PROTOCOLS.md)
 
 ## 生命周期与权限
+
+### 完整装配与可信profile
+
+`assembly.definition`直接采用`composition_compat::assembly::AssemblyDefinition`：name、factory（backend/version/source/backend_options/limits）、input Shape、types、requires/provides Contract及children。每个child携带自己的definition和inputs，支持不同语言与多层子图。`target.inputs`为按input Shape检查的纯数据，不能自造Object/Handle；能力经宿主授予。Assembly的依赖和入口只在definition声明，外层requires必须为空、entry必须省略；外层path保留清单字段但不会作为工厂源码读取
+
+同一owner可发布多个接口，实际发布集合必须与声明完全一致。所有子孙节点属于真实core所有权树；Backend发现替换不重建已有工厂，显式重载Assembly才创建新的实例
+
+普通清单继续限制系统控制能力。用户可在TUI执行`/component-trust /path/manifest.json`或以`--trust-component /path/manifest.json`明确批准全产品权限；批准只登记，不自动加载。批准绑定规范清单路径与name，持久于state/component-trust.json。之后使用`/component-load`加载，`/component-revoke 名称`实时撤销既有对象、目录及子委托能力，保留已挂载状态
+
+全产品profile允许管理产品服务、策略及图，不固定禁止agent./app./ui.命名空间；仍检查ABI、契约、输入、代次和代码租约。可信脚本可用`ctx:capability('graph')`取得主体专属GraphControl，普通Kernel无此能力
+
+替换先在隔离realm激活完整候选，提交时检查graph revision与旧/新提供者epoch，单个core批次切换全部发现。命令、动作、展示器及Buffer绑定在提交前保留旧注册，失败不重新运行旧工厂。Buffer/Surface初始化尚无完整草稿隔离，可能在提交前改变共享显示内容；激活失败会报告PartialEffects，不能据此声称任意初始化副作用已回滚
+
+Coordinator与Desktop替换的是控制门面，稳定状态仍由原单写者持有。候选须导出对应`composition.authority_<name>/v1`协议并使用宿主授予的`authority:<name>`连续性能力：quiesce/drain→export_state→validate_state/import_state→发现cutover→resume。状态通过结构化DTO和受管Object转交，不导出Rc或裸内存，不重建Session、Run、Buffer或工具事实；导入失败解除旧权威冻结，发现不切换。发现提交后resume失败明确报告PartialEffects，不假称已回滚
 
 UI模块只在Desktop装配后加载，headless跳过UI项。替换保留草稿和已有窗口；卸载撤销注册并保留最后内容、标记离线。卸载不会自动恢复内置实现；需要重新加载所需服务
 

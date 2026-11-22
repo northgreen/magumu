@@ -85,8 +85,9 @@ def run(panic=False):
             os.write(master, text.encode())
 
         try:
-            until(lambda: b"NEXT / AGENTS" in output, "first frame")
             if panic:
+                # panic注入点在首帧后，异步正文尚未就绪时首帧可只有窗口边框。
+                until(lambda: b"\x1b[?1049h" in output, "entered alternate screen")
                 process.wait(timeout=8)
                 for _ in range(3):
                     pump()
@@ -97,6 +98,7 @@ def run(panic=False):
                 assert any(line["fields"].get("event")=="panic" for line in logs), "panic diagnostic not flushed"
                 print("PTY PASS: panic restores terminal flags and alternate screen")
                 return
+            until(lambda: b"NEXT / AGENTS" in output, "first frame")
             # 命令候选只填入，不执行；模型别名参数输入后才提交
             output.clear()
             send("/mo")

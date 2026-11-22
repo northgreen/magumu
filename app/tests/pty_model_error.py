@@ -113,7 +113,11 @@ def main(truncated=False):
                 return {}
 
             def visible():
-                return "\n".join(screen.display).encode()
+                # 宽字增量覆盖可能保留空stub；按实际VT单元格投影，避免索引空串。
+                return "\n".join(
+                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                    for y in range(screen.lines)
+                ).encode()
 
             def until(check):
                 deadline = time.monotonic() + 8

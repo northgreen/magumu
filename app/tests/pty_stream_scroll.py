@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
     code = os.environ.get("NEXT_AGENTS_PTY_CODE") == "1"
+    lines = int(os.environ.get("NEXT_AGENTS_PTY_LINES", "800"))
+    if not 800 <= lines <= 50_000:
+        raise ValueError("NEXT_AGENTS_PTY_LINES需在800..50000之间")
+    tail = f"STREAM_LINE_{lines - 1:04}"
     resume = threading.Event()
     half = threading.Event()
     finish = threading.Event()
@@ -47,15 +51,20 @@ def main():
 
             try:
                 if code:
-                    emit("```rust\n" + "".join(f'let STREAM_LINE_{i:04} = "中文历史";\n' for i in range(800)))
-                else:
-                    emit("".join(f"STREAM_LINE_{i:04} 中文历史\n" for i in range(800)))
-                assert resume.wait(12)
+                    emit("```rust\n")
+                # 长历史分成合法SSE帧，不通过放大生产1MiB单帧上限绕过协议。
+                for start in range(0, lines, 800):
+                    chunk = range(start, min(start + 800, lines))
+                    if code:
+                        emit("".join(f'let STREAM_LINE_{i:04} = "中文历史";\n' for i in chunk))
+                    else:
+                        emit("".join(f"STREAM_LINE_{i:04} 中文历史\n" for i in chunk))
+                assert resume.wait(60 if lines > 800 else 12)
                 for i in range(25):
                     emit(f"LIVE_DELTA_{i:03}\n")
                     time.sleep(0.04)
                 half.set()
-                assert finish.wait(12)
+                assert finish.wait(60 if lines > 800 else 12)
                 emit(("```\n" if code else "") + "STREAM_FINAL_COMPLETE")
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
@@ -133,7 +142,7 @@ def main():
                     stream.feed(os.read(master, 65536))
 
             def until(check):
-                deadline = time.monotonic() + 10
+                deadline = time.monotonic() + (30 if lines > 800 else 10)
                 while time.monotonic() < deadline:
                     pump()
                     if check():
@@ -143,7 +152,7 @@ def main():
 
             def anchors():
                 return [
-                    line.split("STREAM_LINE_", 1)[1][:4]
+                    line.split("STREAM_LINE_", 1)[1].split()[0]
                     for line in screen.display
                     if "STREAM_LINE_" in line
                 ]
@@ -151,9 +160,9 @@ def main():
             try:
                 until(lambda: "NEXT / AGENTS" in visible())
                 os.write(master, b"stream output\r")
-                until(lambda: "STREAM_LINE_0799" in visible())
+                until(lambda: tail in visible())
                 if code:
-                    assert any(cell.fg == "c6a0de" for row in screen.buffer.values() for cell in row.values()), "代码关键字应有Tree-sitter语义着色"
+                    assert any(cell.fg == "cba6f7" for row in screen.buffer.values() for cell in row.values()), "代码关键字应有Mocha Tree-sitter语义着色"
                 bottom = anchors()
                 for _ in range(30):
                     os.write(master, b"\x1b[<65;60;12M")
@@ -162,7 +171,7 @@ def main():
                 for _ in range(12):
                     os.write(master, b"\x1b[<64;60;12M")
                     pump()
-                until(lambda: bool(anchors()) and anchors()[-1] != "0799")
+                until(lambda: bool(anchors()) and anchors()[-1] != tail.removeprefix("STREAM_LINE_"))
                 # 等待已收到的滚动事件显示完，记录历史锚点，再继续流式输出
                 deadline = time.monotonic() + 0.3
                 while time.monotonic() < deadline:
@@ -196,7 +205,7 @@ def main():
                 assert process.returncode == 0
                 assert termios.tcgetattr(slave) == original
                 print(
-                    "PTY PASS: continuous SSE -> mouse scroll keeps historical anchor -> all deltas and final text intact -> terminal restored"
+                    f"PTY PASS: {lines} lines continuous SSE -> mouse scroll keeps historical anchor -> all deltas and final text intact -> terminal restored"
                 )
             finally:
                 resume.set()

@@ -36,6 +36,8 @@ cargo run -p next-agents -- --config app/config.example.json
 
 默认按工作区在用户状态目录保存 JSONL 历史。`--journal /path/session.jsonl` 指定文件，`--memory` 禁用持久化。同一日志不能被两个进程同时打开
 
+项目事实、note、primer与会话原文检索使用独立SQLite；后台模型维护默认关闭，必须显式配置开启。工具白名单、项目权限、费用准入与`/knowledge-status`见[项目知识与维护](KNOWLEDGE.md)
+
 ## 自动授权
 
 默认需要确认的工具操作保持人工批准。可通过可信用户命令开启YOLO，或只批准手动正则匹配的操作；两者都不能扩大角色、任务、工作区路径或组件能力范围，也不会自动回答提问
