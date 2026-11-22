@@ -149,11 +149,15 @@ impl ComponentConfig {
     }
     pub fn parse(text: &str, base: &Path) -> Result<Self> {
         let mut manifest: Self = serde_json::from_str(text)?;
-        manifest.validate()?;
+        manifest.validate_for_profile(true)?;
         manifest.resolve(base);
         Ok(manifest)
     }
     pub fn validate(&self) -> Result<()> {
+        self.validate_for_profile(false)
+    }
+    /// profile只能由宿主用户批准，manifest不能自行携带trusted布尔值
+    pub fn validate_for_profile(&self, full_product: bool) -> Result<()> {
         if self.backend == ComponentBackend::Native
             && (self.backend_version != 1
                 || self.backend_options != serde_json::json!({})
@@ -208,9 +212,12 @@ impl ComponentConfig {
                     ));
                 }
                 for name in self.interfaces() {
-                    validate_service(&name, *ui)?;
+                    validate_interface(&name)?;
+                    if !full_product {
+                        validate_service(&name, *ui)?;
+                    }
                 }
-                if assembly_requests_privileged(definition) {
+                if !full_product && assembly_requests_privileged(definition) {
                     return Err(Error::Configuration("assembly不能自授宿主控制能力".into()));
                 }
             }
@@ -248,7 +255,10 @@ impl ComponentConfig {
                     return Err(Error::Configuration("工具组件不能指定运行时代次".into()));
                 }
             }
-            ComponentTarget::Service { interface, ui, .. } => validate_service(interface, *ui)?,
+            ComponentTarget::Service { interface, ui, .. } if !full_product => {
+                validate_service(interface, *ui)?
+            }
+            ComponentTarget::Service { .. } => {}
             ComponentTarget::Context => {}
         }
         let name = self.interface();
@@ -268,17 +278,17 @@ impl ComponentConfig {
             if required == &name || !unique.insert(required) {
                 return Err(Error::Configuration("组件有重复依赖或依赖自身".into()));
             }
-            if privileged(required) {
+            if !full_product && privileged(required) {
                 return Err(Error::Configuration(format!(
                     "组件不能获得宿主控制接口：{required}"
                 )));
             }
-            if self.is_ui() && required.starts_with("agent.") {
+            if !full_product && self.is_ui() && required.starts_with("agent.") {
                 return Err(Error::Configuration(
                     "界面扩展不能直接获得业务控制服务".into(),
                 ));
             }
-            if !self.is_ui() && required.starts_with("ui.") {
+            if !full_product && !self.is_ui() && required.starts_with("ui.") {
                 return Err(Error::Configuration(
                     "无界面业务组件不能依赖终端能力".into(),
                 ));
@@ -402,7 +412,7 @@ pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
     let mut names = BTreeSet::new();
     let mut provides = BTreeSet::new();
     for component in components {
-        component.validate()?;
+        component.validate_for_profile(true)?;
         if !names.insert(&component.name)
             || component
                 .interfaces()

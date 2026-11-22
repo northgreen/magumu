@@ -16,6 +16,7 @@ pub struct Object {
 /// 能力描述与签发者不可变共享，避免放大每一个普通Value的枚举槽位。
 #[derive(Clone)]
 struct ObjectInner {
+    grants: Vec<crate::CapabilityGrant>,
     owner: composition_core::ActivationOwner,
     origin: composition_core::ActivationOwner,
     descriptor: crate::ContractDescriptor,
@@ -32,6 +33,10 @@ impl std::fmt::Debug for Object {
     }
 }
 impl Object {
+    pub(crate) fn with_grants(mut self, grants: Vec<crate::CapabilityGrant>) -> Self {
+        Arc::make_mut(&mut self.inner).grants.extend(grants);
+        self
+    }
     /// 宿主可把代码租约作为消费者资源登记；不能用它授予新的服务解析权限
     pub async fn pin_owner(&self) -> Result<composition_core::CallLease> {
         Ok(self.inner.owner.pin().await?)
@@ -124,6 +129,7 @@ impl Object {
         F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
     {
         Self::export_owner(executor, owner.core.owner(), contract, handler)
+            .map(|object| owner.interfaces().guard_object(object))
     }
     pub fn export_owner<F>(
         executor: &LocalExecutor,
@@ -162,6 +168,7 @@ impl Object {
         })?;
         Ok(Self {
             inner: Arc::new(ObjectInner {
+                grants: Vec::new(),
                 origin: object_owner.clone(),
                 owner: object_owner,
                 descriptor,
@@ -176,6 +183,11 @@ impl Object {
         method: &str,
         arguments: Vec<Value>,
     ) -> Result<Value> {
+        if !context.is_cleanup() {
+            for grant in &self.inner.grants {
+                grant.check()?;
+            }
+        }
         self.inner.descriptor.check_arguments(method, &arguments)?;
         context
             .invoke(
@@ -186,6 +198,7 @@ impl Object {
                 ])),
             )
             .await
+            .map(|value| value.with_grants(&self.inner.grants))
     }
 }
 

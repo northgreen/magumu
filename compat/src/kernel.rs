@@ -75,6 +75,7 @@ impl Kernel {
                     Shape::Ref("composition.contract/v2".into()),
                 ),
                 ("require", vec![Shape::String], Shape::Dynamic),
+                ("capability", vec![Shape::String], Shape::Dynamic),
                 ("call", vec![Shape::String, Shape::Dynamic], Shape::Dynamic),
                 (
                     "invoke_object",
@@ -153,6 +154,9 @@ impl Kernel {
             )),
             "require" => Ok(Effect::read(Value::Object(
                 ctx.require_object(&string(args.remove(0))?).await?,
+            ))),
+            "capability" => Ok(Effect::read(Value::Object(
+                ctx.interfaces().capability(&string(args.remove(0))?)?,
             ))),
             "call" => {
                 let name = string(args.remove(0))?;

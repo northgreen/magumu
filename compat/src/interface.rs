@@ -20,6 +20,8 @@ struct Service(Endpoint);
 pub struct Interfaces(Arc<RwLock<InterfaceRegistry>>);
 #[derive(Default)]
 struct InterfaceRegistry {
+    capabilities: BTreeMap<String, crate::Object>,
+    grants: Vec<crate::CapabilityGrant>,
     metadata_contracts: BTreeMap<String, crate::Contract>,
     policies: BTreeMap<String, PolicyAdapter>,
     keys: BTreeMap<String, Key<Service>>,
@@ -39,6 +41,8 @@ impl Interfaces {
     pub fn restricted(&self, names: &[String]) -> Result<Self> {
         let registry = self.0.read().expect("interface lock");
         let mut restricted = InterfaceRegistry {
+            capabilities: registry.capabilities.clone(),
+            grants: registry.grants.clone(),
             contracts: registry.contracts.clone(),
             metadata_contracts: registry.metadata_contracts.clone(),
             ..Default::default()
@@ -56,6 +60,58 @@ impl Interfaces {
             }
         }
         Ok(Self(Arc::new(RwLock::new(restricted))))
+    }
+    /// 共享原服务槽，但不把撤销令牌安装到宿主全局目录
+    pub fn guarded(&self, grant: crate::CapabilityGrant) -> Result<Self> {
+        grant.check()?;
+        let names = {
+            let registry = self.0.read().expect("interface lock");
+            registry
+                .keys
+                .keys()
+                .chain(registry.native.keys())
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let restricted = self.restricted(&names)?;
+        restricted
+            .0
+            .write()
+            .expect("interface lock")
+            .grants
+            .push(grant);
+        Ok(restricted)
+    }
+    pub fn check_grants(&self) -> Result<()> {
+        for grant in &self.0.read().expect("interface lock").grants {
+            grant.check()?;
+        }
+        Ok(())
+    }
+    /// 独立于服务发现的宿主显式能力，普通目录默认没有graph等管理对象
+    pub fn grant_capability(&self, name: String, object: crate::Object) -> Result<()> {
+        self.check_grants()?;
+        self.0
+            .write()
+            .expect("interface lock")
+            .capabilities
+            .insert(name, object);
+        Ok(())
+    }
+    pub fn capability(&self, name: &str) -> Result<crate::Object> {
+        self.check_grants()?;
+        let object = self
+            .0
+            .read()
+            .expect("interface lock")
+            .capabilities
+            .get(name)
+            .cloned()
+            .ok_or_else(|| Error::UnknownInterface(name.into()))?;
+        Ok(self.guard_object(object))
+    }
+    pub(crate) fn guard_object(&self, object: crate::Object) -> crate::Object {
+        object.with_grants(self.0.read().expect("interface lock").grants.clone())
     }
     /// 诊断反向映射保留运行时名称，不把动态名称泄漏到静态内存
     pub fn name_for(&self, key: composition_core::ServiceKey) -> Option<String> {
@@ -415,6 +471,7 @@ impl GuestContext {
         component: Component,
         view: composition_core::View,
     ) -> Result<composition_core::FiberId> {
+        self.interfaces.check_grants()?;
         self.core.spawn(component, view).await.map_err(Error::from)
     }
     pub fn isolate(
@@ -445,6 +502,9 @@ impl GuestContext {
         self.core.pin_installed().await.map_err(Error::from)
     }
     pub async fn call(&self, interface: &str, value: Value) -> Result<Value> {
+        if !self.is_cleanup() {
+            self.interfaces.check_grants()?;
+        }
         let key = self.interfaces.key(interface)?;
         self.core
             .call(
@@ -486,6 +546,7 @@ impl GuestContext {
         .await
     }
     pub async fn require_object(&self, interface: &str) -> Result<crate::Object> {
+        self.interfaces.check_grants()?;
         let native = self
             .interfaces
             .0
@@ -495,7 +556,9 @@ impl GuestContext {
             .get(interface)
             .cloned();
         if let Some(native) = native {
-            return (native.resolve)(self.clone()).await;
+            return (native.resolve)(self.clone())
+                .await
+                .map(|object| self.interfaces.guard_object(object));
         }
         let contract = self.interfaces.describe(interface)?;
         let Value::Object(object) = self.call(interface, Value::Null).await? else {
@@ -504,10 +567,13 @@ impl GuestContext {
         if contract.fingerprint()? != object.fingerprint() {
             return Err(Error::ContractMismatch(interface.into()));
         }
-        Ok(object)
+        Ok(self.interfaces.guard_object(object))
     }
     /// Invoke a callback under this component's resource accounting.
     pub async fn invoke(&self, endpoint: Endpoint, value: Value) -> Result<Value> {
+        if !self.is_cleanup() {
+            self.interfaces.check_grants()?;
+        }
         let context = self.clone();
         let span = tracing::Span::current();
         self.core

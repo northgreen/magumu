@@ -148,6 +148,10 @@ impl UserData for Bridge {
             let value = this.call("require", vec![Wire::String(name)]).await?;
             values::to_lua(&lua, &this, value, 0)
         });
+        methods.add_async_method("capability", |lua, this, name: String| async move {
+            let value = this.call("capability", vec![Wire::String(name)]).await?;
+            values::to_lua(&lua, &this, value, 0)
+        });
         methods.add_async_method(
             "call",
             |lua, this, (name, value): (String, mlua::Value)| async move {

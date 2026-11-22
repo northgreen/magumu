@@ -6,6 +6,7 @@ use super::*;
 use composition_compat::{Definition, Effect, Value as Wire};
 #[derive(Clone)]
 pub(super) struct Prepared {
+    pub _authority_scope: Option<composition_host::Scope>,
     pub graph: Option<composition_host::portable_assembly::PreparedGraph>,
     pub probe: Option<composition_compat::Endpoint>,
     pub interfaces: composition_compat::Interfaces,
@@ -15,9 +16,27 @@ pub(super) struct Prepared {
 }
 pub(super) async fn prepare(
     application: &Application,
+    authority: &composition_host::graph::GraphAuthority,
     config: ComponentConfig,
+    grant: Option<composition_compat::CapabilityGrant>,
 ) -> Result<Prepared> {
-    config.validate()?;
+    config.validate_for_profile(grant.is_some())?;
+    let authority_scope = if let Some(grant) = &grant {
+        let scope = application
+            .scope_root(format!("authority:{}", config.name), vec![])
+            .await
+            .map_err(bridge)?;
+        let interfaces = scope
+            .context()
+            .interfaces()
+            .guarded(grant.clone())
+            .map_err(bridge)?;
+        let owner = scope.context().with_interfaces(interfaces);
+        let graph = authority.approve_graph_control(owner).map_err(bridge)?;
+        Some((scope, graph.control.object))
+    } else {
+        None
+    };
     if let ComponentTarget::Assembly {
         definition, inputs, ..
     } = &config.target
@@ -26,12 +45,28 @@ pub(super) async fn prepare(
             .prepare_assembly(definition.clone(), inputs.clone())
             .await
             .map_err(bridge)?;
-        let interfaces = application.interfaces();
+        // 描述注册归应用目录；受限副本只持有服务槽和主体撤销令牌
+        graph
+            .assembly(application, application.interfaces())
+            .map_err(bridge)?;
+        let interfaces = match &grant {
+            Some(grant) => application
+                .interfaces()
+                .guarded(grant.clone())
+                .map_err(bridge)?,
+            None => application.interfaces(),
+        };
+        if let Some((_, graph)) = &authority_scope {
+            interfaces
+                .grant_capability("graph".into(), graph.clone())
+                .map_err(bridge)?;
+        }
         let component = graph
             .assembly(application, interfaces.clone())
             .and_then(|assembly| assembly.component(application.executor(), interfaces.clone()))
             .map_err(bridge)?;
         return Ok(Prepared {
+            _authority_scope: authority_scope.map(|(scope, _)| scope),
             graph: Some(graph),
             probe: None,
             interfaces,
@@ -95,6 +130,15 @@ pub(super) async fn prepare(
     let mut allowed = config.requires.clone();
     allowed.push(name.clone());
     let interfaces = global.restricted(&allowed).map_err(bridge)?;
+    let interfaces = match grant {
+        Some(grant) => interfaces.guarded(grant).map_err(bridge)?,
+        None => interfaces,
+    };
+    if let Some((_, graph)) = &authority_scope {
+        interfaces
+            .grant_capability("graph".into(), graph.clone())
+            .map_err(bridge)?;
+    }
     let executor = application.executor();
     let definition = Definition {
         name: format!("module:{}", config.name),
@@ -221,6 +265,7 @@ pub(super) async fn prepare(
         .component(assembly_executor, assembly_interfaces)
         .map_err(bridge)?;
     Ok(Prepared {
+        _authority_scope: authority_scope.map(|(scope, _)| scope),
         graph: None,
         probe,
         interfaces: probe_interfaces,

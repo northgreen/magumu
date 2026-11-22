@@ -14,6 +14,9 @@ mod service;
 mod test_language;
 #[cfg(test)]
 mod tests;
+mod trust;
+#[cfg(test)]
+mod trust_tests;
 #[cfg(test)]
 use composition_compat::Contract;
 use composition_compat::{GuestContext, Object, Value as Wire};
@@ -35,6 +38,8 @@ struct Record {
     origin: Option<PathBuf>,
 }
 pub struct Manager {
+    graph_authority: composition_host::graph::GraphAuthority,
+    trust: RefCell<trust::TrustStore>,
     credential_protector: RefCell<Option<CredentialProtector>>,
     client: RefCell<Option<Client>>,
     providers: RefCell<BTreeMap<String, ProviderConfig>>,
@@ -52,6 +57,8 @@ impl Manager {
     }
     pub async fn install(application: Application, tools: Tools) -> Result<Rc<Self>> {
         let manager = Rc::new(Self {
+            graph_authority: composition_host::graph::GraphAuthority::new(application.clone()),
+            trust: Default::default(),
             credential_protector: RefCell::new(None),
             client: RefCell::new(None),
             providers: Default::default(),
@@ -206,7 +213,13 @@ impl Manager {
     }
     async fn load(&self, config: ComponentConfig, origin: Option<PathBuf>) -> Result<String> {
         let _operation = self.operations.lock().await;
+        let grant = self
+            .trust
+            .borrow_mut()
+            .grant(origin.as_deref(), &config.name)?;
+        config.validate_for_profile(grant.is_some())?;
         if let ComponentTarget::Model { alias } = &config.target
+            && grant.is_none()
             && self.providers.borrow().values().any(|provider| {
                 provider
                     .models
@@ -248,7 +261,13 @@ impl Manager {
         } else {
             None
         };
-        let prepared = loading::prepare(&self.application, config).await?;
+        let prepared = loading::prepare(
+            &self.application,
+            &self.graph_authority,
+            config,
+            grant.clone(),
+        )
+        .await?;
         let providers = self
             .providers
             .borrow()
@@ -269,6 +288,9 @@ impl Manager {
                     "组件依赖未就绪：{required}"
                 )));
             }
+        }
+        if let Some(grant) = &grant {
+            grant.check().map_err(bridge)?;
         }
         let mut previous = self.records.borrow_mut().remove(&name);
         if let Some(record) = previous.as_mut() {

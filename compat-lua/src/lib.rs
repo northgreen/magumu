@@ -328,6 +328,14 @@ impl UserData for LuaContext {
                 .map_err(mlua::Error::external)?;
             value::to_lua(&lua, Value::Object(object), &this, 0)
         });
+        methods.add_method("capability", |lua, this, name: String| {
+            let object = this
+                .context
+                .interfaces()
+                .capability(&name)
+                .map_err(mlua::Error::external)?;
+            value::to_lua(lua, Value::Object(object), this, 0)
+        });
         methods.add_async_method(
             "provide_object",
             |_, this, object: mlua::AnyUserData| async move {

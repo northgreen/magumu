@@ -70,13 +70,17 @@ impl Drop for Lease {
 }
 /// Sendable identity only. The target closure never leaves its owning thread.
 #[derive(Clone)]
-pub struct Endpoint(Arc<Lease>);
+pub struct Endpoint(Arc<Lease>, Arc<Vec<crate::CapabilityGrant>>);
 impl fmt::Debug for Endpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Endpoint").field(&self.0.identity).finish()
     }
 }
 impl Endpoint {
+    pub(crate) fn with_grants(mut self, grants: Vec<crate::CapabilityGrant>) -> Self {
+        Arc::make_mut(&mut self.1).extend(grants);
+        self
+    }
     pub fn identity(&self) -> u64 {
         self.0.identity
     }
@@ -85,6 +89,11 @@ impl Endpoint {
         context: GuestContext,
         value: Value,
     ) -> Result<composition_core::Effect<Result<Value>>> {
+        if !context.is_cleanup() {
+            for grant in self.1.iter() {
+                grant.check()?;
+            }
+        }
         let (reply, rx) = oneshot::channel();
         self.0
             .tx
@@ -96,7 +105,9 @@ impl Endpoint {
                 reply,
             })
             .map_err(|_| Error::Closed)?;
-        rx.await.map_err(|_| Error::Closed)?
+        let mut effect = rx.await.map_err(|_| Error::Closed)??;
+        effect.value = effect.value.map(|value| value.with_grants(&self.1));
+        Ok(effect)
     }
 }
 type Reply<T> = oneshot::Sender<Result<T>>;
@@ -254,19 +265,23 @@ impl LocalExecutor {
             .handlers
             .borrow_mut()
             .insert(id, Rc::new(handler));
-        Ok(Endpoint(Arc::new(Lease {
-            id,
-            identity: {
-                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-                NEXT.fetch_update(
-                    std::sync::atomic::Ordering::Relaxed,
-                    std::sync::atomic::Ordering::Relaxed,
-                    |n| n.checked_add(1),
-                )
-                .expect("endpoint identity exhausted")
-            },
-            tx: self.tx.clone(),
-        })))
+        Ok(Endpoint(
+            Arc::new(Lease {
+                id,
+                identity: {
+                    static NEXT: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(1);
+                    NEXT.fetch_update(
+                        std::sync::atomic::Ordering::Relaxed,
+                        std::sync::atomic::Ordering::Relaxed,
+                        |n| n.checked_add(1),
+                    )
+                    .expect("endpoint identity exhausted")
+                },
+                tx: self.tx.clone(),
+            }),
+            Arc::new(Vec::new()),
+        ))
     }
     pub fn live_endpoints(&self) -> usize {
         self.state.handlers.borrow().len()

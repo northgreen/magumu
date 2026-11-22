@@ -13,6 +13,18 @@ struct CommandDefinition {
 // 注册与解析共用同一份定义，避免新增命令时遗漏其管理器方法映射
 const COMMANDS: &[CommandDefinition] = &[
     CommandDefinition {
+        name: "/component-trust",
+        method: "trust",
+        usage: "清单.json",
+        description: "明确批准清单主体的full_product全产品权限（持久）",
+    },
+    CommandDefinition {
+        name: "/component-revoke",
+        method: "revoke",
+        usage: "名称",
+        description: "实时撤销主体及再委托的全产品能力，保留状态",
+    },
+    CommandDefinition {
         name: "/component-load",
         method: "load",
         usage: "清单.json",
@@ -78,6 +90,8 @@ impl ManagementCommand {
         let manager = self.manager.in_context(context);
         let argument = command.argument.to_owned();
         let output = match command.method {
+            "trust" => manager.trust(argument).await?,
+            "revoke" => manager.revoke(argument).await?,
             "load" => manager.load(argument).await?,
             "provider-load" => manager.provider_load(argument).await?,
             "reload" => manager.reload(argument).await?,

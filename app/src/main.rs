@@ -18,6 +18,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let mut config_path = None;
     let mut trust_project = false;
+    let mut trust_components = Vec::new();
     let mut demo = false;
     let mut config_sources = false;
     let mut instruction_sources = false;
@@ -33,6 +34,11 @@ async fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--trust-component" => {
+                trust_components.push(PathBuf::from(args.next().ok_or_else(|| {
+                    Error::Configuration("--trust-component 清单.json（明确批准全产品权限）".into())
+                })?))
+            }
             "--trust-project" => trust_project = true,
             "--demo" => demo = true,
             "--config-sources" => config_sources = true,
@@ -85,6 +91,7 @@ async fn run() -> Result<()> {
                     "next-agents [--config FILE | --demo] [--workspace PATH]\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
                     "[--prompt TEXT] [--trust-project]\n",
+                    "--trust-component 清单.json：明确持久批准full_product权限\n",
                     "来源：--config-sources · --instruction-sources（查询后退出）\n",
                     "配置：显式 --config > NEXT_AGENTS_CONFIG；否则全局与可信项目分层\n",
                     "无配置时离线演示，--demo 明确跳过自动配置\n",
@@ -192,6 +199,10 @@ async fn run() -> Result<()> {
             BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
         let tools = Tools::in_application(application.clone());
         let manager = components::Manager::install(application.clone(), tools.clone()).await?;
+        manager.set_trust_file(directories.state.join("component-trust.json"))?;
+        for path in &trust_components {
+            manager.approve_full_product(path).await?;
+        }
         manager.protect_credentials_with(diagnostics.credential_protector());
         next_agent::components::adapter::install_builtin(&application).await?;
         manager.install_prerequisites(&config.components).await?;

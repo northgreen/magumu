@@ -10,6 +10,12 @@ pub(super) struct ManagerService {
 }
 #[component_interface(namespace = "app", name = "components", version = 2)]
 impl ManagerService {
+    pub async fn trust(&self, path: String) -> composition_compat::Result<Result<String>> {
+        Ok(self.manager.approve_full_product(Path::new(&path)).await)
+    }
+    pub fn revoke(&self, name: String) -> composition_compat::Result<Result<String>> {
+        Ok(self.manager.revoke_full_product(&name))
+    }
     pub async fn load(&self, path: String) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.load_file(Path::new(&path)).await)
     }
