@@ -1,5 +1,6 @@
 //! Lua语言组件的稳定ABI入口；解释器及Lua对象完全留在动态库中
 mod backend;
+mod call_scope;
 mod context;
 mod values;
 use composition_compat::language;
@@ -39,6 +40,7 @@ async fn instantiate(
         guests: Default::default(),
         imports,
         released: Default::default(),
+        call: Default::default(),
     };
     install_cleanup(&lua, &bridge).await?;
     let execution = activate(&lua, &bridge, &request).await;
@@ -61,8 +63,9 @@ async fn activate(
         .eval_async()
         .await
         .map_err(error)?;
-    context::CALL
-        .scope(bridge.clone(), activate.call_async(bridge.clone()))
+    bridge
+        .call
+        .scope(bridge.host.clone(), activate.call_async(bridge.clone()))
         .await
         .map_err(error)
 }

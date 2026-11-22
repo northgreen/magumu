@@ -1,6 +1,6 @@
 //! 动态库内Lua上下文：把脚本操作转成宿主Kernel能力调用
 //!
-//! 重入回调通过CALL切换当前调用通道；kernel能力仍来自原Bridge，不能借调用者提权。
+//! 重入回调在单VM的poll作用域切换当前调用通道；kernel能力仍来自原Bridge。
 //! guest/import/released集合记录跨ABI对象引用，解释器回收与宿主租约释放需分别完成
 use super::{error, values};
 use composition_compat::ComponentValue;
@@ -16,16 +16,11 @@ pub(super) struct Bridge {
     pub guests: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
     pub imports: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
     pub released: std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u64>>>,
-}
-tokio::task_local! {
-    pub(super) static CALL: Bridge;
+    pub call: super::call_scope::CallScope<Host>,
 }
 impl Bridge {
     pub fn active(&self) -> Self {
-        self.with_host(
-            CALL.try_with(|ctx| ctx.host.clone())
-                .unwrap_or_else(|_| self.host.clone()),
-        )
+        self.with_host(self.call.current().unwrap_or_else(|| self.host.clone()))
     }
     pub fn with_host(&self, host: Host) -> Self {
         Self {
@@ -34,6 +29,7 @@ impl Bridge {
             guests: self.guests.clone(),
             imports: self.imports.clone(),
             released: self.released.clone(),
+            call: self.call.clone(),
         }
     }
     async fn call(&self, method: &str, args: Vec<Wire>) -> mlua::Result<Wire> {
@@ -322,7 +318,7 @@ fn object(
     values::to_lua(lua, bridge, object, 0)
 }
 
-/// bridge保留代码owner目录，CALL只切换本次宿主回调通道；转换失败仍交回inverse。
+/// bridge保留代码owner目录，poll作用域只切换本次宿主回调通道；转换失败仍交回inverse。
 async fn invoke_method(
     lua: Lua,
     bridge: Bridge,
@@ -331,8 +327,12 @@ async fn invoke_method(
 ) -> Result<NativeEffect, String> {
     let function = function.ok_or("未知Lua方法")?;
     let input = values::to_lua(&lua, &bridge, Wire::List(args), 0).map_err(error)?;
-    let (output, inverse): (mlua::Value, Option<Function>) = CALL
-        .scope(bridge.clone(), function.call_async((input, bridge.clone())))
+    let (output, inverse): (mlua::Value, Option<Function>) = bridge
+        .call
+        .scope(
+            bridge.host.clone(),
+            function.call_async((input, bridge.clone())),
+        )
         .await
         .map_err(error)?;
     let value = values::from_lua(&lua, &bridge, output, 0).map_err(error);

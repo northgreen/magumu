@@ -82,6 +82,8 @@ async fn fixed_non_lua_host_loads_runtime_and_old_factories_survive_discovery_re
         .await;
 }
 async fn check_runtime() {
+    #[cfg(target_os = "linux")]
+    let mappings_before = module_mappings();
     use sha2::{Digest, Sha256};
     let exe = std::env::current_exe().unwrap();
     let before = Sha256::digest(std::fs::read(&exe).unwrap());
@@ -207,4 +209,18 @@ async fn check_runtime() {
         "正常退出不能遗留语言实例或代码租约"
     );
     assert_eq!(before, Sha256::digest(std::fs::read(exe).unwrap()));
+    drop(code);
+    // 线程仍然活着：释放最后租约后必须真实卸载，不能等TLS析构到进程退出。
+    #[cfg(target_os = "linux")]
+    assert_eq!(module_mappings(), mappings_before);
+}
+
+#[cfg(target_os = "linux")]
+fn module_mappings() -> Vec<String> {
+    std::fs::read_to_string("/proc/self/maps")
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains("composition-module-"))
+        .map(str::to_owned)
+        .collect()
 }

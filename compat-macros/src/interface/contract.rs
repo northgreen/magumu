@@ -23,8 +23,13 @@ pub(super) fn declarations(
     portable_descriptions: &[TokenStream],
 ) -> TokenStream {
     let root = self::identity(identity);
-    let full = contract(quote!(contract), &root, descriptions);
-    let portable = contract(quote!(portable_contract), &root, portable_descriptions);
+    let full = contract(quote!(contract), &root, descriptions, true);
+    let portable = contract(
+        quote!(portable_contract),
+        &root,
+        portable_descriptions,
+        false,
+    );
     // ObjectRef<T>::shape 仅查询 interface_id；若改为 T::contract 会无限展开自引用对象
     quote! {
         fn interface_id() -> ::composition_compat::InterfaceId { #root }
@@ -68,14 +73,26 @@ pub(super) fn declarations(
     }
 }
 
-fn contract(name: TokenStream, root: &TokenStream, descriptions: &[TokenStream]) -> TokenStream {
+fn contract(
+    name: TokenStream,
+    root: &TokenStream,
+    descriptions: &[TokenStream],
+    cached: bool,
+) -> TokenStream {
+    let build = quote! {
+        let mut types = ::std::collections::BTreeMap::new();
+        let methods = ::std::collections::BTreeMap::from([#(#descriptions),*]);
+        ::composition_compat::Contract { interface: #root, types, methods }
+    };
+    // portable描述可能来自可卸载映像；Rust静态堆值没有卸载析构，不能在这里常驻缓存。
+    if !cached {
+        return quote! { fn #name() -> ::composition_compat::Contract { #build } };
+    }
     quote! {
         fn #name() -> ::composition_compat::Contract {
             static DESCRIPTION: ::std::sync::OnceLock<::composition_compat::Contract> = ::std::sync::OnceLock::new();
             DESCRIPTION.get_or_init(|| {
-                let mut types = ::std::collections::BTreeMap::new();
-                let methods = ::std::collections::BTreeMap::from([#(#descriptions),*]);
-                ::composition_compat::Contract { interface: #root, types, methods }
+                #build
             }).clone()
         }
     }

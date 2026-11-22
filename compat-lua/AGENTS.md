@@ -8,7 +8,7 @@
 - `src/portable.rs`和portable/：独立语言模块的稳定ABI后端；prepare只语法编译，instantiate建VM，Lua方法通过模块Host回调访问显式Kernel。数据转换保留null/空列表/名义标签/整数；禁止搬运GuestContext或解释器指针跨ABI
 - portable/backend.rs以native_interface导出LanguageBackend/v2；Description/Prepare直接使用稳定ComponentValue DTO，Factory保留language_factory/v2对象身份，Instantiate记录显式携带kernel能力。Prepare不执行源码顶层，编译器内存受请求限制。旧Backend须重编译，不接受JSON封包回退；Kernel描述/定义同样直接使用结构化反射值
 
-portable的VM释放callback先以Kernel.defer登记，用户逆操作随后登记，LIFO确保用户清理完成后再拆对象表/宿主能力/解释器。调用完成GC释放临时observer，返回结果携带的Host能力须保留到宿主解码。回调Host通道来自CALL任务局部，Kernel目录来自代码owner；模块内部对象方法也走宿主Kernel.invoke_object以保留undo。故障保留原生Session，不能在失败inverse后强制forget_guest
+portable的VM释放callback先以Kernel.defer登记，用户逆操作随后登记，LIFO确保用户清理完成后再拆对象表/宿主能力/解释器。调用完成GC释放临时observer，返回结果携带的Host能力须保留到宿主解码。回调Host通道来自每VM的poll作用域，Kernel目录来自代码owner；作用域在Pending/退出/取消/panic时恢复原通道，不跨await持有借用，不使用会注册线程析构器的Bridge任务局部。嵌套及交错调用只在实际poll期间生效。模块内部对象方法仍走宿主Kernel.invoke_object以保留undo。故障保留原生Session，不能在失败inverse后强制forget_guest
 - `tests/lifecycle.rs`：语法与定义错误、激活失败回滚、输出转换失败仍保留逆操作、清理 Faulted 钉住依赖、修订使用新解释器、过期上下文、名义接口校验及数值和容器往返
 
 Lua 代码块返回激活函数。服务函数接收 `(argument, caller_context)`，返回 `(output, optional_inverse)`；逆操作接收 cleanup_context。不得用旧激活 Context 代替传入的清理 Context

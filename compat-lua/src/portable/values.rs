@@ -98,8 +98,12 @@ pub(super) fn callback(lua: &Lua, bridge: &Bridge, function: Function) -> Result
         let (lua, bridge, function) = (lua.clone(), owner.with_host(host), function.clone());
         Box::pin(async move {
             let arg = to_lua(&lua, &bridge, input, 0).map_err(error)?;
-            let (output, inverse): (mlua::Value, Option<Function>) = super::context::CALL
-                .scope(bridge.clone(), function.call_async((arg, bridge.clone())))
+            let (output, inverse): (mlua::Value, Option<Function>) = bridge
+                .call
+                .scope(
+                    bridge.host.clone(),
+                    function.call_async((arg, bridge.clone())),
+                )
                 .await
                 .map_err(error)?;
             let value = from_lua(&lua, &bridge, output, 0).map_err(error);
@@ -121,8 +125,8 @@ pub(super) fn inverse(lua: Lua, owner: Bridge, function: Function) -> Inverse {
         let bridge = owner.with_host(host);
         Box::pin(async move {
             let _lua = lua;
-            super::context::CALL
-                .scope(bridge.clone(), function.call_async::<()>(bridge))
+            let call = bridge.call.clone();
+            call.scope(bridge.host.clone(), function.call_async::<()>(bridge))
                 .await
                 .map_err(error)?;
             Ok(Wire::Null)

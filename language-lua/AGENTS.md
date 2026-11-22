@@ -4,7 +4,7 @@ composition_language_lua只生成cdylib，src/lib.rs导出composition_lua::porta
 
 Backend发现与编译工厂使用v2契约，Description/Prepare/Instantiate均为稳定ComponentValue记录；options经Data限制，capabilities为枚举，OptionsSchema不接受能力。原生模块须按ABI v2重编译，不回退旧JSON载荷
 
-- tests/runtime.rs：测试宿主固定后才构建语言库，发现服务退役/更换不重跑旧实例，编译工厂可离线继续实例化，宿主hash和资源归零
+- tests/runtime.rs：测试宿主固定后才构建语言库，发现服务退役/更换不重跑旧实例，编译工厂可离线继续实例化，宿主hash和资源归零；Linux在执行脚本/对象调用并释放最后代码租约后检查真实映像卸载，线程仍保持活动
 - tests/kernel.rs：完整u64、空值/空列表、名义类型、受管任务/流、子组件继承预算、模块内对象调用经Kernel保留逆操作LIFO
 - tests/restricted.rs：有权消费者不能向语言回调泄露私有目录
 - tests/faults.rs：逆操作失败保留Faulted和代码租约，不强卸载
