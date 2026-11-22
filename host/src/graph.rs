@@ -49,6 +49,7 @@ pub struct GraphGrant {
 #[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
 #[component_value(name = "composition.graph.failure", version = 1)]
 pub enum GraphFailure {
+    Committed { instance: u64, detail: String },
     Revoked,
     RevisionConflict { expected: u64, actual: u64 },
     ProviderConflict { service_label: String },
@@ -60,6 +61,7 @@ pub type GraphReply<T> = std::result::Result<T, GraphFailure>;
 impl From<Error> for GraphFailure {
     fn from(error: Error) -> Self {
         match error {
+            Error::Committed { instance, detail } => Self::Committed { instance, detail },
             Error::CapabilityRevoked => Self::Revoked,
             Error::RevisionConflict { expected, actual } => {
                 Self::RevisionConflict { expected, actual }

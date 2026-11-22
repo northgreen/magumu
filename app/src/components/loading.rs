@@ -19,6 +19,7 @@ pub(super) async fn prepare(
     authority: &composition_host::graph::GraphAuthority,
     config: ComponentConfig,
     grant: Option<composition_compat::CapabilityGrant>,
+    capabilities: Vec<(String, Object)>,
 ) -> Result<Prepared> {
     config.validate_for_profile(grant.is_some())?;
     let authority_scope = if let Some(grant) = &grant {
@@ -59,6 +60,11 @@ pub(super) async fn prepare(
         if let Some((_, graph)) = &authority_scope {
             interfaces
                 .grant_capability("graph".into(), graph.clone())
+                .map_err(bridge)?;
+        }
+        for (name, object) in &capabilities {
+            interfaces
+                .grant_capability(name.clone(), object.clone())
                 .map_err(bridge)?;
         }
         let component = graph
@@ -138,6 +144,9 @@ pub(super) async fn prepare(
         interfaces
             .grant_capability("graph".into(), graph.clone())
             .map_err(bridge)?;
+    }
+    for (name, object) in capabilities {
+        interfaces.grant_capability(name, object).map_err(bridge)?;
     }
     let executor = application.executor();
     let definition = Definition {

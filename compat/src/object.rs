@@ -33,6 +33,10 @@ impl std::fmt::Debug for Object {
     }
 }
 impl Object {
+    /// 代理包装可改变endpoint身份，但不能改变原始签发者及Runtime
+    pub fn shares_origin(&self, other: &Self) -> bool {
+        self.inner.origin.same_owner(&other.inner.origin)
+    }
     pub(crate) fn with_grants(mut self, grants: Vec<crate::CapabilityGrant>) -> Self {
         Arc::make_mut(&mut self.inner).grants.extend(grants);
         self

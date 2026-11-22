@@ -8,6 +8,7 @@ use composition_compat::{
 };
 use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
 mod assembly;
+pub mod authority;
 pub mod graph;
 pub mod language;
 pub mod portable_assembly;
@@ -336,6 +337,26 @@ impl Application {
         name: impl Into<String>,
         dependencies: Vec<String>,
     ) -> Result<Scope> {
+        self.scope_in_view(parent, name, dependencies, parent.view())
+            .await
+    }
+    /// 可信装配者检查隔离候选，Scope不改变原父节点的视图
+    pub async fn scope_view(
+        &self,
+        name: impl Into<String>,
+        dependencies: Vec<String>,
+        view: View,
+    ) -> Result<Scope> {
+        self.scope_in_view(&self.root()?, name, dependencies, view)
+            .await
+    }
+    pub async fn scope_in_view(
+        &self,
+        parent: &GuestContext,
+        name: impl Into<String>,
+        dependencies: Vec<String>,
+        view: View,
+    ) -> Result<Scope> {
         if !parent.belongs_to(&self.runtime()) {
             return Err(Error::InvalidDefinition(
                 "调用父作用域属于其他Runtime".into(),
@@ -354,7 +375,6 @@ impl Application {
                         Ok(Effect::read(Value::Null))
                     })
                 })?;
-        let view = parent.view();
         let id = self.mount_under(parent.clone(), component, view).await?;
         let context = slot.borrow_mut().take().ok_or(Error::Closed)?;
         Ok(Scope {

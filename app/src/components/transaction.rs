@@ -6,6 +6,10 @@ struct CandidateGuard {
     runtime: Runtime,
     root: Option<FiberId>,
 }
+pub(super) struct Committed {
+    pub id: FiberId,
+    pub authority_error: Option<Error>,
+}
 impl Drop for CandidateGuard {
     fn drop(&mut self) {
         if let Some(root) = self.root {
@@ -20,7 +24,8 @@ impl Manager {
         prepared: &Prepared,
         parent: Option<&GuestContext>,
         grant: Option<&composition_compat::CapabilityGrant>,
-    ) -> Result<FiberId> {
+        migrations: &mut [migration::Migration],
+    ) -> Result<Committed> {
         let runtime = self.application.runtime();
         let destination = parent.map_or_else(View::default, GuestContext::view);
         let realm = RealmId::new();
@@ -73,6 +78,9 @@ impl Manager {
                 view: destination.clone(),
             });
         }
+        for migration in migrations.iter_mut() {
+            migration.transfer(staging.clone()).await.map_err(bridge)?;
+        }
         let revision = runtime
             .discovery_revision()
             .await
@@ -85,12 +93,23 @@ impl Manager {
             .await
             .map_err(|error| bridge(error.into()))?;
         guard.root = None;
+        let mut authority_error = None;
+        for migration in migrations.iter_mut() {
+            if let Err(error) = migration.finish().await {
+                authority_error = Some(Error::PartialEffects(format!(
+                    "发现已提交，authority恢复失败：{error}"
+                )));
+            }
+        }
         // 清理只提交给core，不在已提交发现后声称外部副作用已回滚
         for displaced in committed.displaced {
             runtime
                 .request_dispose(displaced)
                 .map_err(|error| bridge(error.into()))?;
         }
-        Ok(id)
+        Ok(Committed {
+            id,
+            authority_error,
+        })
     }
 }

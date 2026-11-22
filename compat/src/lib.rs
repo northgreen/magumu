@@ -39,6 +39,7 @@ pub use value::{Value, ValueMap};
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
+    Committed { instance: u64, detail: String },
     CapabilityRevoked,
     RevisionConflict { expected: u64, actual: u64 },
     InvalidOperation(String),

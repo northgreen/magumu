@@ -38,9 +38,23 @@ impl ControlState {
                 actual,
             });
         }
+        let mut transitions = crate::authority::Transition::discover(
+            app,
+            &graph
+                .providers
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+        let directory = self.directory()?;
+        for transition in &transitions {
+            let (name, object) = transition.capability();
+            directory.grant_capability(name, object)?;
+        }
         let definition = graph
             .graph
-            .assembly(app, self.directory()?)?
+            .assembly(app, directory)?
             .component(app.executor(), app.interfaces())?;
         let realm = RealmId::new();
         let mut staging = View::default();
@@ -66,6 +80,9 @@ impl ControlState {
                 candidate: binding,
                 view: View::default(),
             });
+        }
+        for transition in &mut transitions {
+            transition.transfer(staging.clone()).await?;
         }
         let revision = runtime.discovery_revision().await?;
         self.check_revision(expected_revision)?;
@@ -94,6 +111,14 @@ impl ControlState {
         }
         for old in commit.displaced {
             runtime.request_dispose(old)?;
+        }
+        for transition in &mut transitions {
+            if let Err(error) = transition.finish().await {
+                return Err(Error::Committed {
+                    instance: id,
+                    detail: error.to_string(),
+                });
+            }
         }
         Ok(id)
     }

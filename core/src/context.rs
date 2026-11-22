@@ -29,6 +29,9 @@ pub struct ActivationOwner {
     pub(crate) who: BindingId,
 }
 impl ActivationOwner {
+    pub fn same_owner(&self, other: &Self) -> bool {
+        self.runtime.same_instance(&other.runtime) && self.who == other.who
+    }
     /// BindingId只在一个Runtime内唯一，跨宿主核对对象归属时不能只比较数值
     pub fn belongs_to(&self, runtime: &Runtime) -> bool {
         self.runtime.same_instance(runtime)

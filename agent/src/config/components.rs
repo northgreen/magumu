@@ -340,6 +340,8 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
             || [
                 "desktop",
                 "desktop_control",
+                "desktop_engine",
+                "desktop_control_engine",
                 "input",
                 "terminal",
                 "commands",
@@ -363,12 +365,14 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
     Ok(())
 }
 fn privileged(name: &str) -> bool {
-    name.starts_with("composition.backend_")
+    name.starts_with("composition.authority_")
+        || name.starts_with("composition.backend_")
         || name.starts_with("api.adapter_")
         || name.starts_with("app.")
         || name.starts_with("application.")
         || [
             "agent.coordinator",
+            "agent.coordinator_engine",
             "agent.policy",
             "agent.journal",
             "agent.workspace",
@@ -376,6 +380,8 @@ fn privileged(name: &str) -> bool {
             "agent.tool_catalog",
             "agent.model_budget",
             "ui.desktop_control",
+            "ui.desktop_engine",
+            "ui.desktop_control_engine",
             "ui.command_control",
             "ui.theme_control",
             "ui.terminal",

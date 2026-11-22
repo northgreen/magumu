@@ -9,10 +9,18 @@ use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 pub const INTERFACE: &str = "agent.coordinator/v2";
+const ENGINE: &str = "agent.coordinator_engine/v2";
 type Completion = watch::Receiver<Option<Result<()>>>;
 
 pub fn contract() -> Contract {
     CoordinatorService::contract()
+}
+fn engine_contract() -> Contract {
+    CoordinatorService::contract_at(composition_compat::InterfaceId {
+        namespace: "agent".into(),
+        name: "coordinator_engine".into(),
+        major: 2,
+    })
 }
 pub struct CoordinatorService {
     client: Client,
@@ -60,6 +68,7 @@ pub(crate) async fn install(
     done: Completion,
 ) -> Result<GuestContext> {
     let owner_slot = Rc::new(RefCell::new(None));
+    let state_client = client.clone();
     application
         .install::<CoordinatorAssembly>(CoordinatorAssemblyInputs {
             client,
@@ -69,10 +78,28 @@ pub(crate) async fn install(
         .await
         .map_err(bridge)?;
 
-    owner_slot.borrow_mut().take().ok_or(Error::Interrupted)
+    let owner = owner_slot.borrow_mut().take().ok_or(Error::Interrupted)?;
+    let source = export_coordinator(&application.executor(), owner.clone(), state_client.clone())
+        .map_err(bridge)?;
+    let authority = composition_host::authority::Authority::new(vec![source], move |_| {
+        let client = state_client.clone();
+        Box::pin(async move {
+            use composition_compat::ComponentValue;
+            snapshot_with_catalog(&client)
+                .await
+                .map_err(|error| foreign(error))?
+                .into_value()
+        })
+    })
+    .map_err(bridge)?;
+    authority
+        .install_facade(application, &owner, "coordinator", vec![ENGINE.into()])
+        .await
+        .map_err(bridge)?;
+    Ok(owner)
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![contract()],initialize=initialize_coordinator,exports=export_assembly)]
+#[component(contracts=vec![engine_contract()],initialize=initialize_coordinator,exports=export_assembly)]
 struct CoordinatorAssembly {
     #[inject]
     _journal: super::journal::JournalServiceClient,
@@ -105,11 +132,13 @@ fn export_assembly(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    Ok(vec![export_coordinator(
-        &executor,
-        owner,
-        instance.client.clone(),
-    )?])
+    Ok(vec![
+        Rc::new(CoordinatorService {
+            client: instance.client.clone(),
+            executor: executor.clone(),
+        })
+        .export_owned(&executor, owner.core_owner(), engine_contract().interface)?,
+    ])
 }
 
 /// 关闭Actor的责任先登记到组件上；清理时沿已提交的Journal依赖完成最终落盘

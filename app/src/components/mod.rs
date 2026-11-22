@@ -8,6 +8,9 @@ mod failure_tests;
 mod inventory;
 mod languages;
 mod loading;
+mod migration;
+#[cfg(test)]
+mod migration_tests;
 mod service;
 #[cfg(test)]
 #[path = "../../../test-support/language.rs"]
@@ -262,11 +265,25 @@ impl Manager {
         } else {
             None
         };
+        let mut migrations =
+            migration::Migration::discover(&self.application, &config.interfaces())
+                .await
+                .map_err(bridge)?;
+        if !migrations.is_empty() && grant.is_none() {
+            return Err(Error::Configuration(
+                "authority状态迁移需要显式full_product批准".into(),
+            ));
+        }
+        let capabilities = migrations
+            .iter()
+            .map(migration::Migration::capability)
+            .collect();
         let prepared = loading::prepare(
             &self.application,
             &self.graph_authority,
             config,
             grant.clone(),
+            capabilities,
         )
         .await?;
         let providers = self
@@ -293,16 +310,26 @@ impl Manager {
         if let Some(grant) = &grant {
             grant.check().map_err(bridge)?;
         }
-        let id = self
-            .commit_prepared(&prepared, parent.as_ref(), grant.as_ref())
-            .await?;
-        let registration = match self.register(&prepared.config).await {
-            Ok(registration) => registration,
+        let committed = self
+            .commit_prepared(&prepared, parent.as_ref(), grant.as_ref(), &mut migrations)
+            .await;
+        let committed = match committed {
+            Ok(committed) => committed,
             Err(error) => {
-                self.application.retire(id).await.map_err(bridge)?;
+                for migration in &mut migrations {
+                    if let Err(recovery) = migration.abort().await {
+                        return Err(Error::PartialEffects(format!(
+                            "候选未提交：{error}；旧权威resume失败：{recovery}"
+                        )));
+                    }
+                }
                 return Err(error);
             }
         };
+        let id = committed.id;
+        let registration = self.register(&prepared.config).await;
+        let registration_error = registration.as_ref().err().cloned();
+        let registration = registration.unwrap_or(None);
         let previous = self.records.borrow_mut().remove(&name);
         if let Some(previous) = previous {
             self.retain_code(previous);
@@ -317,6 +344,11 @@ impl Manager {
             },
         );
         tracing::info!(event="component_loaded",component=?id,"受管模块已加载");
+        if let Some(error) = committed.authority_error.or(registration_error) {
+            return Err(Error::PartialEffects(format!(
+                "组件 {name} 发现已提交：{error}"
+            )));
+        }
         Ok(format!("组件 {name} 已加载"))
     }
     async fn register(&self, config: &ComponentConfig) -> Result<Option<Registration>> {

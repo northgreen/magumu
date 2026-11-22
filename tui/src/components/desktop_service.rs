@@ -122,6 +122,7 @@ pub(super) async fn install(
     state: Rc<RefCell<Ui>>,
     changes: watch::Sender<u64>,
 ) -> Result<()> {
+    let authority_slot = Rc::new(RefCell::new(None));
     let desktop = DesktopService {
         state,
         registry: Rc::new(RefCell::new(BTreeMap::new())),
@@ -134,13 +135,27 @@ pub(super) async fn install(
                 desktop,
                 application: application.clone(),
                 root: root.clone(),
+                authority_slot: authority_slot.clone(),
             },
+        )
+        .await?;
+    let (owner, authority): (GuestContext, composition_host::authority::Authority) =
+        authority_slot.borrow_mut().take().ok_or(Error::Closed)?;
+    authority
+        .install_facade(
+            application,
+            &owner,
+            "desktop",
+            vec![
+                engine_contract(desktop_contract()).interface.key(),
+                engine_contract(super::control::contract()).interface.key(),
+            ],
         )
         .await?;
     Ok(())
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![desktop_contract(),super::control::contract()],exports=export_desktop)]
+#[component(contracts=vec![engine_contract(desktop_contract()),engine_contract(super::control::contract())],exports=export_desktop)]
 struct DesktopAssembly {
     #[input]
     desktop: DesktopService,
@@ -148,6 +163,12 @@ struct DesktopAssembly {
     application: Application,
     #[input]
     root: GuestContext,
+    #[input]
+    authority_slot: Rc<RefCell<Option<(GuestContext, composition_host::authority::Authority)>>>,
+}
+fn engine_contract(mut contract: Contract) -> Contract {
+    contract.interface.name.push_str("_engine");
+    contract
 }
 fn export_desktop(
     instance: Rc<DesktopAssembly>,
@@ -161,8 +182,32 @@ fn export_desktop(
         changes: instance.desktop.changes.clone(),
     };
     let public = instance.desktop.export(&owner, &executor)?;
-    let private = control.export(owner, &executor)?;
-    Ok(vec![public, private])
+    let private = control.export(owner.clone(), &executor)?;
+    let snapshot = private.clone();
+    let authority = composition_host::authority::Authority::new(
+        vec![public.clone(), private.clone()],
+        move |caller| {
+            let snapshot = snapshot.clone();
+            Box::pin(async move { snapshot.invoke(&caller, "snapshot", vec![]).await })
+        },
+    )?;
+    *instance.authority_slot.borrow_mut() = Some((owner.clone(), authority));
+    [public, private]
+        .into_iter()
+        .map(|source| {
+            Object::export(
+                &executor,
+                owner.clone(),
+                engine_contract(source.contract().clone()),
+                move |caller, method, args| {
+                    let source = source.clone();
+                    Box::pin(async move {
+                        Ok(Effect::read(source.invoke(&caller, &method, args).await?))
+                    })
+                },
+            )
+        })
+        .collect()
 }
 impl DesktopService {
     fn export(&self, owner: &GuestContext, executor: &LocalExecutor) -> Result<Object> {

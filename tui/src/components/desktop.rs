@@ -15,7 +15,7 @@ pub fn desktop_contract() -> Contract {
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("界面组件调用失败：{error}"))
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum InputAction {
     Invoke {
@@ -49,10 +49,17 @@ pub struct InputReply {
 pub struct DesktopSession {
     changed: tokio::sync::watch::Receiver<u64>,
     state: Rc<RefCell<Ui>>,
+    services: Rc<RefCell<DesktopServices>>,
+    root: Scope,
+}
+struct DesktopServices {
     scope: Scope,
     input: super::input::InputServiceClient,
     control: super::control::ControlClient,
-    root: Scope,
+    providers: (
+        Option<composition_core::BindingId>,
+        Option<composition_core::BindingId>,
+    ),
 }
 impl DesktopSession {
     /// 可信宿主装配入口，不在公开Desktop契约中导出主题控制能力
@@ -167,20 +174,82 @@ impl DesktopSession {
         Ok(Self {
             changed,
             state,
-            scope,
-            input,
-            control,
+            services: Rc::new(RefCell::new(DesktopServices {
+                scope,
+                input,
+                control,
+                providers: (
+                    application.provider(INPUT).await.map_err(bridge)?,
+                    application
+                        .provider(super::control::INTERFACE)
+                        .await
+                        .map_err(bridge)?,
+                ),
+            })),
             root,
         })
     }
     pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
-        self.input.dispatch(action).await.map_err(bridge)?
+        self.refresh_services().await?;
+        let input = self.services.borrow().input.clone();
+        match input.dispatch(action.clone()).await {
+            Err(composition_compat::Error::Core(
+                composition_core::Error::StaleActivation | composition_core::Error::TargetChanged,
+            )) => {
+                self.refresh_services().await?;
+                let input = self.services.borrow().input.clone();
+                input.dispatch(action).await.map_err(bridge)?
+            }
+            result => result.map_err(bridge)?,
+        }
     }
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.clone()
     }
     pub async fn inspect(&self) -> Result<super::DesktopSnapshot> {
-        self.control.snapshot().await.map_err(bridge)
+        self.refresh_services().await?;
+        let control = self.services.borrow().control.clone();
+        control.snapshot().await.map_err(bridge)
+    }
+    async fn refresh_services(&self) -> Result<()> {
+        let app = self.application();
+        let providers = (
+            app.provider(INPUT).await.map_err(bridge)?,
+            app.provider(super::control::INTERFACE)
+                .await
+                .map_err(bridge)?,
+        );
+        if self.services.borrow().providers == providers {
+            return Ok(());
+        }
+        let scope = app
+            .scope_in(
+                &self.root.context(),
+                "tui.terminal.rebind",
+                vec![INPUT.into(), super::control::INTERFACE.into()],
+            )
+            .await
+            .map_err(bridge)?;
+        let input = super::input::InputServiceClient::new(
+            scope.require(INPUT).await.map_err(bridge)?,
+            scope.context(),
+        )
+        .map_err(bridge)?;
+        let control = super::control::ControlClient::new(
+            scope
+                .require(super::control::INTERFACE)
+                .await
+                .map_err(bridge)?,
+            scope.context(),
+        )
+        .map_err(bridge)?;
+        let old = self.services.replace(DesktopServices {
+            scope,
+            input,
+            control,
+            providers,
+        });
+        old.scope.close().await.map_err(bridge)
     }
     pub fn draw(&self, frame: &mut Frame) {
         crate::render::render(frame, &self.state.borrow());
@@ -210,7 +279,8 @@ impl DesktopSession {
         self.state.borrow_mut().pending_actions.pop_front()
     }
     pub async fn close(self) -> Result<()> {
-        self.scope.close().await.map_err(bridge)?;
+        let scope = self.services.borrow().scope.clone();
+        scope.close().await.map_err(bridge)?;
         self.root.close().await.map_err(bridge)
     }
     pub(crate) fn state(&self) -> Rc<RefCell<Ui>> {
