@@ -69,6 +69,8 @@ fn config() -> Config {
         .unwrap();
     role.tools
         .extend(["ctx_reduce", "ctx_expand", "ctx_search"].map(String::from));
+    role.tools.sort();
+    role.tools.dedup();
     config
 }
 

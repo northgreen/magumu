@@ -106,7 +106,7 @@ impl Engine {
                     session,
                     Session {
                         recovery: RecoveryState {
-                            project: ProjectIdentity::workspace(&workspace),
+                            project: ProjectIdentity::session_workspace(&workspace),
                             ..Default::default()
                         },
                         id: session,

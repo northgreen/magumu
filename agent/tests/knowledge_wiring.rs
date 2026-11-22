@@ -1,0 +1,450 @@
+//! 真实回环HTTP + 独立SQLite + Journal重启，不以脚本模型代替生产接线。
+use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use next_agent::*;
+use serde_json::{Value, json};
+use std::{cell::RefCell, collections::BTreeMap, path::Path, rc::Rc};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+type Requests = Rc<RefCell<Vec<Value>>>;
+async fn read_request(socket: &mut tokio::net::TcpStream) -> Value {
+    let mut bytes = Vec::new();
+    let (end, length) = loop {
+        let mut part = [0; 4096];
+        let count = socket.read(&mut part).await.unwrap();
+        assert!(count > 0);
+        bytes.extend_from_slice(&part[..count]);
+        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+            let header = String::from_utf8_lossy(&bytes[..end]);
+            let length: usize = header
+                .lines()
+                .find_map(|line| {
+                    line.to_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|v| v.trim().parse().unwrap())
+                })
+                .unwrap();
+            break (end + 4, length);
+        }
+    };
+    while bytes.len() < end + length {
+        let mut part = [0; 4096];
+        let count = socket.read(&mut part).await.unwrap();
+        assert!(count > 0);
+        bytes.extend_from_slice(&part[..count]);
+    }
+    serde_json::from_slice(&bytes[end..end + length]).unwrap()
+}
+async fn respond(socket: &mut tokio::net::TcpStream, delta: Value, tools: bool) {
+    let frame = json!({"choices":[{"delta":delta,
+        "finish_reason":if tools { "tool_calls" } else { "stop" }}],
+        "usage":{"prompt_tokens":90,"completion_tokens":10}});
+    let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    socket.write_all(response.as_bytes()).await.unwrap();
+}
+fn tool(name: &str, args: Value) -> Value {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    json!({"tool_calls":[{"index":0,"id":format!("{name}-{id}"),"type":"function",
+        "function":{"name":name,"arguments":args.to_string()}}]})
+}
+async fn endpoint(replies: Vec<(Value, bool)>) -> (String, Requests, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let captured = requests.clone();
+    let task = tokio::task::spawn_local(async move {
+        for (delta, tools) in replies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            captured.borrow_mut().push(read_request(&mut socket).await);
+            respond(&mut socket, delta, tools).await;
+        }
+    });
+    (endpoint, requests, task)
+}
+fn config() -> Config {
+    let mut config = Config::demo();
+    config.context_limit = 100_000;
+    config.roles[0].confirm_write = false;
+    config.max_per_model = 1;
+    config
+}
+fn http(endpoint: &str) -> Models {
+    let model = HttpModel::new(&HttpModelSettings {
+        name: "test".into(),
+        endpoint: endpoint.into(),
+        model: "local".into(),
+        api_key_env: None,
+        timeouts: Default::default(),
+    })
+    .unwrap();
+    BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)])
+}
+fn runtime(path: &Path) -> KnowledgeRuntime {
+    KnowledgeRuntime::open(
+        path,
+        next_knowledge::ProjectIdentity {
+            repository: "synthetic-repository".into(),
+            scope: "repository".into(),
+        },
+    )
+    .unwrap()
+}
+fn seed(root: &Path) -> Snapshot {
+    let mut snapshot = Snapshot::default();
+    snapshot.next_id = 2;
+    snapshot.agents.insert(
+        1,
+        Agent {
+            id: 1,
+            name: "knowledge-fixture".into(),
+            role: "implementer".into(),
+            model: "test".into(),
+            workspace: root.into(),
+            session: 2,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
+    );
+    let mut session = Session {
+        id: 2,
+        messages: vec![
+            Message::text("user", "跨会话证据🙂PRIVATE_SENTINEL"),
+            Message::text("assistant", "recent ".repeat(4000)),
+        ],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+        recovery: RecoveryState {
+            project: ProjectIdentity {
+                id: "stable-incarnation".into(),
+            },
+            next_message: 900,
+            ..Default::default()
+        },
+    };
+    synchronize(&mut session).unwrap();
+    session
+        .recovery
+        .reduce(
+            &session.messages,
+            session.recovery.sources[0].reference.clone(),
+            0,
+        )
+        .unwrap();
+    snapshot.sessions.insert(2, session);
+    snapshot
+}
+async fn assign(client: &Client) -> Id {
+    let task = client
+        .command(Command::CreateTask {
+            title: "验证知识接线".into(),
+            acceptance: "可观测真实HTTP".into(),
+            parent: None,
+            dependencies: vec![],
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::Assign {
+            task,
+            agent: 1,
+            revision: 0,
+        })
+        .await
+        .unwrap();
+    task
+}
+async fn complete(client: &Client, task: Id) -> Snapshot {
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let mut events = client.subscribe();
+        loop {
+            let snapshot = client.snapshot().await.unwrap();
+            assert_ne!(
+                snapshot.tasks[&task].state,
+                TaskState::Failed,
+                "{:?}",
+                snapshot.tasks[&task].error
+            );
+            if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+                return snapshot;
+            }
+            events.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap()
+}
+async fn boot(
+    config: Config,
+    endpoint: &str,
+    knowledge: KnowledgeRuntime,
+    journal: Journal,
+    snapshot: Snapshot,
+) -> Client {
+    let app = Application::new();
+    app.start().await.unwrap();
+    start_with_knowledge(
+        app,
+        config,
+        http(endpoint),
+        Tools::default(),
+        journal,
+        snapshot,
+        knowledge,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgetting() {
+    async fn scenario() {
+        // 准备：真实文件Journal与独立SQLite；来源号故意与ordinal不同。
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("knowledge.sqlite3");
+        let journal_path = root.path().join("history.jsonl");
+        let knowledge = runtime(&database);
+        let snapshot = seed(root.path());
+        let original = snapshot.sessions[&2].messages[0].clone();
+        let source = knowledge
+            .source(&snapshot.sessions[&2].recovery.sources[0].reference)
+            .unwrap();
+        let private_source = knowledge
+            .source(&snapshot.sessions[&2].recovery.sources[1].reference)
+            .unwrap();
+        assert_eq!(
+            knowledge.agent_source(&source).unwrap(),
+            snapshot.sessions[&2].recovery.sources[0].reference
+        );
+        let (url,_,server)=endpoint(vec![
+            (tool("ctx_memory",json!({"action":"write","content":"持久知识证据","category":"Architecture","sources":[source]})),true),
+            (tool("ctx_note",json!({"action":"write","content":"待办证据","sources":[source]})),true),
+            (json!({"content":"第一会话完成"}),false),
+        ]).await;
+        let (journal, _) = Journal::open(&journal_path).unwrap();
+        let client = boot(config(), &url, knowledge.clone(), journal, snapshot).await;
+        let task = assign(&client).await;
+        let snapshot = complete(&client, task).await;
+        assert_eq!(snapshot.tools.len(), 2);
+        for tool in &snapshot.tools {
+            assert!(tool.error.is_none(), "{:?}", tool.error);
+        }
+        assert!(
+            snapshot.sessions[&2]
+                .recovery
+                .operations
+                .iter()
+                .any(|operation| matches!(operation.status, ProjectionStatus::Applied { .. }))
+        );
+        server.await.unwrap();
+        client.shutdown().await.unwrap();
+        client.application().shutdown().await.unwrap();
+        drop(client);
+        drop(knowledge);
+        // 触发：Journal重启并切换到新的Session，SQLite保留原会话来源和稳定ID。
+        let knowledge = runtime(&database);
+        let (journal, mut recovered) = Journal::open(&journal_path).unwrap();
+        recovered.next_id = 50;
+        recovered.agents.get_mut(&1).unwrap().session = 50;
+        let peer = root.path().join("peer-worktree");
+        std::fs::create_dir(&peer).unwrap();
+        recovered.agents.get_mut(&1).unwrap().workspace = peer.clone();
+        recovered.sessions.insert(
+            50,
+            Session {
+                id: 50,
+                messages: vec![],
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+                recovery: Default::default(),
+            },
+        );
+        let (url, requests, server) = endpoint(vec![
+            (
+                tool("ctx_search", json!({"query":"PRIVATE_SENTINEL"})),
+                true,
+            ),
+            (tool("ctx_note", json!({"action":"read"})), true),
+            (tool("ctx_memory", json!({"action":"get","id":1})), true),
+            (
+                tool("ctx_expand", json!({"source":source,"offset":0,"limit":7})),
+                true,
+            ),
+            (
+                tool(
+                    "ctx_expand",
+                    json!({"source":source,"offset":7,"limit":8192}),
+                ),
+                true,
+            ),
+            (
+                tool(
+                    "ctx_expand",
+                    json!({"source":source,"part":"content","offset":0,"limit":5}),
+                ),
+                true,
+            ),
+            (
+                tool(
+                    "ctx_expand",
+                    json!({"source":source,"message_limit":2,"offset":0,"limit":8192}),
+                ),
+                true,
+            ),
+            (json!({"content":"重启恢复完成"}), false),
+        ])
+        .await;
+        let client = boot(config(), &url, knowledge.clone(), journal, recovered).await;
+        let task = assign(&client).await;
+        let snapshot = complete(&client, task).await;
+        let results = snapshot
+            .tools
+            .iter()
+            .filter(|tool| Some(&tool.run) == snapshot.tasks[&task].attempts.last())
+            .filter_map(|tool| tool.output.as_ref())
+            .collect::<Vec<_>>();
+        assert!(
+            results[0]["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hit| hit["source"] == json!(source)),
+            "{:#?}",
+            results[0]
+        );
+        assert!(
+            results[1]["entries"].as_array().unwrap().is_empty(),
+            "工作树意图不共享"
+        );
+        assert_eq!(results[2]["entry"]["content"], "持久知识证据");
+        let combined = format!(
+            "{}{}",
+            results[3]["text"].as_str().unwrap(),
+            results[4]["text"].as_str().unwrap()
+        );
+        assert_eq!(
+            serde_json::from_str::<Message>(&combined).unwrap().content,
+            original.content
+        );
+        assert!(
+            requests.borrow()[5]["messages"]
+                .to_string()
+                .contains("PRIVATE_SENTINEL")
+        );
+        assert_eq!(
+            results[5]["text"],
+            original.content.chars().take(5).collect::<String>()
+        );
+        assert!(
+            snapshot
+                .tools
+                .iter()
+                .any(|tool| tool.arguments["message_limit"] == 2
+                    && tool.error == Some(Error::Knowledge(next_knowledge::Error::Denied)))
+        );
+        let principal = format!("{}:1:{task}", ProjectIdentity::workspace(&peer).id);
+        assert_eq!(
+            knowledge
+                .store
+                .original(&principal, &private_source)
+                .unwrap_err(),
+            next_knowledge::Error::Denied
+        );
+        assert_eq!(
+            knowledge.store.get(&principal, 1).unwrap().content,
+            "持久知识证据"
+        );
+        // 实时撤权同时阻断preview和全文；恢复角色后再次授权。
+        let mut role = snapshot.roles["implementer"].clone();
+        let granted = role.clone();
+        role.tools.retain(|name| !name.starts_with("ctx_"));
+        client.command(Command::UpdateRole(role)).await.unwrap();
+        assert_eq!(
+            knowledge.store.get(&principal, 1),
+            Err(next_knowledge::Error::Denied)
+        );
+        assert_eq!(
+            knowledge.store.original(&principal, &source).unwrap_err(),
+            next_knowledge::Error::Denied
+        );
+        client.command(Command::UpdateRole(granted)).await.unwrap();
+        assert!(knowledge.store.original(&principal, &source).is_ok());
+        knowledge.forget_source(&source).unwrap();
+        assert_eq!(
+            knowledge.store.get(&principal, 1),
+            Err(next_knowledge::Error::NotFound)
+        );
+        assert_eq!(
+            knowledge.store.original(&principal, &source).unwrap_err(),
+            next_knowledge::Error::DeletedSource
+        );
+        assert!(
+            knowledge
+                .store
+                .search_originals(&principal, "PRIVATE_SENTINEL", 10)
+                .unwrap()
+                .is_empty()
+        );
+        server.await.unwrap();
+        client.shutdown().await.unwrap();
+        client.application().shutdown().await.unwrap();
+        let reopened = runtime(&database);
+        assert!(reopened.store.source_deleted(&source).unwrap());
+    }
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+}
+
+#[tokio::test]
+async fn disabled_background_has_zero_http_and_strict_config_is_checked() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!(
+                "http://{}/v1/chat/completions",
+                listener.local_addr().unwrap()
+            );
+            let knowledge = runtime(&root.path().join("db"));
+            let client = boot(
+                config(),
+                &url,
+                knowledge.clone(),
+                Journal::memory(),
+                seed(root.path()),
+            )
+            .await;
+            let background =
+                KnowledgeBackground::start(knowledge, client.clone(), config(), root.path().into())
+                    .await
+                    .unwrap();
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
+                    .await
+                    .is_err()
+            );
+            background.shutdown().await.unwrap();
+            client.shutdown().await.unwrap();
+            client.application().shutdown().await.unwrap();
+            for invalid in [
+                json!({"enabled":true}),
+                json!({"enabled":false,"schedule_ms":0}),
+                json!({"enabled":false,"typo":1}),
+                json!({"enabled":false,"lease_ms":1.5}),
+            ] {
+                let mut value = serde_json::to_value(config()).unwrap();
+                value["knowledge"] = invalid;
+                assert!(Config::parse(&value.to_string()).is_err());
+            }
+        })
+        .await;
+}

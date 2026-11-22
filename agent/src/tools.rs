@@ -354,7 +354,7 @@ pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
         || spec.name == "history.read"
         || matches!(
             spec.name.as_str(),
-            "ctx_reduce" | "ctx_expand" | "ctx_search"
+            "ctx_reduce" | "ctx_expand" | "ctx_search" | "ctx_memory" | "ctx_note"
         )
     {
         return Err(Error::Configuration("reserved host tool namespace".into()));

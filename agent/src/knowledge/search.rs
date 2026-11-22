@@ -1,0 +1,207 @@
+//! 原文与事实采用同一实时来源权威，分页锚点不使用文本猜测。
+use super::*;
+use crate::{coordinator::Engine, runner::Authorization};
+use serde_json::{Value, json};
+impl Engine {
+    pub(crate) fn knowledge_search(
+        &self,
+        agent: &Agent,
+        task: &Task,
+        args: Value,
+    ) -> Result<Authorization> {
+        let runtime = self.knowledge.as_ref().unwrap();
+        let principal = principal(agent, task);
+        let query = args["query"].as_str().unwrap_or("");
+        let limit = args["limit"].as_u64().unwrap_or(10) as usize;
+        let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+        if offset > 10000 {
+            return Err(Error::InvalidArguments("offset上限10000".into()));
+        }
+        let facts = runtime
+            .store
+            .search(
+                &principal,
+                knowledge::SearchQuery {
+                    text: query.into(),
+                    limit: limit as u32,
+                    visible: vec![],
+                },
+                None,
+                None,
+            )
+            .map_err(bridge)?;
+        let mut originals = Vec::new();
+        let visible = self
+            .snapshot
+            .sessions
+            .get(&agent.session)
+            .map(|session| {
+                let hidden = session.recovery.hidden_messages();
+                session
+                    .recovery
+                    .sources
+                    .iter()
+                    .filter(|entry| !hidden.contains(&entry.reference.message))
+                    .map(|entry| runtime.source(&entry.reference))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        for original in runtime
+            .store
+            .search_originals_excluding(&principal, query, offset + limit + 1, &visible)
+            .map_err(bridge)?
+        {
+            let source = runtime.agent_source(&original.source)?;
+            if let Some(session) = self.snapshot.sessions.get(&source.session)
+                && session.recovery.project == source.project
+                && source.session == agent.session
+                && !session.recovery.hidden_messages().contains(&source.message)
+            {
+                continue;
+            }
+            let message = checked_message(&original.payload, &source)?;
+            originals.push(json!({
+                "source": original.source, "agent_source": source,
+                "preview": message.content.chars().take(256).collect::<String>()
+            }));
+        }
+        let more = originals.len() > offset.saturating_add(limit);
+        let hits = originals
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .collect::<Vec<_>>();
+        Ok(Authorization::Special(json!({
+            "entries": facts.into_iter().map(|hit| hit.entry).filter(|entry|
+                !matches!(&entry.kind,knowledge::EntryKind::Note { session,.. }
+                    if session.as_ref()!=Some(&super::tools::note_scope(agent))))
+                .collect::<Vec<_>>(),
+            "hits": hits, "next_offset": more.then_some(offset + limit)
+        })))
+    }
+    pub(crate) fn knowledge_expand(
+        &mut self,
+        agent: &Agent,
+        task: &Task,
+        args: Value,
+    ) -> Result<Authorization> {
+        let runtime = self.knowledge.as_ref().unwrap();
+        let reference: knowledge::SourceRef = serde_json::from_value(args["source"].clone())?;
+        let anchor = runtime.agent_source(&reference)?;
+        let offset = page_number(&args, "offset", 0)?;
+        let limit = page_number(&args, "limit", 4096)?;
+        let count = page_number(&args, "message_limit", 1)?;
+        if limit == 0 || limit > 8192 || count == 0 || count > 20 {
+            return Err(Error::InvalidArguments("原文分页范围".into()));
+        }
+        let mut candidates = runtime
+            .authority
+            .originals
+            .borrow()
+            .values()
+            .filter_map(|original| {
+                let source = runtime.agent_source(&original.source).ok()?;
+                (source.project == anchor.project
+                    && source.session == anchor.session
+                    && source.message >= anchor.message)
+                    .then_some((source, original.source.clone()))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|(source, _)| source.message);
+        candidates.truncate(count);
+        if candidates
+            .first()
+            .is_none_or(|(_, source)| source != &reference)
+        {
+            return Err(Error::Knowledge(knowledge::Error::NotFound));
+        }
+        // 整个范围先授权，不能先输出第一页再发现后续消息属于别的任务。
+        let originals = candidates
+            .iter()
+            .map(|(_, source)| {
+                runtime
+                    .store
+                    .original(&principal(agent, task), source)
+                    .map_err(bridge)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut remaining = limit;
+        let mut pages = Vec::new();
+        let mut restored = Vec::new();
+        let mut next_source = None;
+        let mut continuation = 0;
+        let mut text = String::new();
+        for (index, ((source, reference), original)) in
+            candidates.iter().zip(originals.iter()).enumerate()
+        {
+            if index > 0 && source.message != candidates[index - 1].0.message + 1 {
+                return Err(Error::Knowledge(knowledge::Error::NotFound));
+            }
+            let message = checked_message(&original.payload, source)?;
+            let part = match args["part"].as_str().unwrap_or("message") {
+                "message" => original.payload.clone(),
+                "content" => message.content,
+                "call" => {
+                    let slot = page_number(&args, "slot", 0)?;
+                    serde_json::to_string(
+                        message
+                            .calls
+                            .get(slot)
+                            .ok_or_else(|| Error::InvalidArguments("call slot不存在".into()))?,
+                    )?
+                }
+                _ => return Err(Error::InvalidArguments("part".into())),
+            };
+            let start = if index == 0 { offset } else { 0 };
+            let total = part.chars().count();
+            if start > total {
+                return Err(Error::InvalidArguments("offset超出原文".into()));
+            }
+            if remaining == 0 {
+                next_source = Some(reference.clone());
+                break;
+            }
+            let page: String = part.chars().skip(start).take(remaining).collect();
+            let used = page.chars().count();
+            let next = start + used;
+            text.push_str(&page);
+            remaining -= used;
+            pages.push(json!({"source":reference,"text":page,"offset":start,"total_chars":total}));
+            restored.push(source.clone());
+            if next < total {
+                next_source = Some(reference.clone());
+                continuation = next;
+                break;
+            }
+        }
+        for source in restored {
+            if let Some(session) = self.snapshot.sessions.get_mut(&source.session)
+                && session.recovery.project == source.project
+            {
+                session
+                    .recovery
+                    .restore(&source, &session.messages)
+                    .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+                session.context_revision += 1;
+            }
+        }
+        let next_offset = next_source.as_ref().map(|_| continuation);
+        self.publish(EventKind::Changed);
+        Ok(Authorization::Special(
+            json!({"source":reference,"text":text,"pages":pages,
+            "offset":offset,"next_source":next_source,"next_offset":next_offset}),
+        ))
+    }
+}
+fn checked_message(payload: &str, source: &SourceRef) -> Result<Message> {
+    let message: Message = serde_json::from_str(payload)?;
+    if crate::context::digest(std::slice::from_ref(&message)) != source.digest {
+        return Err(Error::Knowledge(knowledge::Error::Conflict));
+    }
+    Ok(message)
+}
+fn page_number(args: &Value, key: &str, default: u64) -> Result<usize> {
+    usize::try_from(args[key].as_u64().unwrap_or(default))
+        .map_err(|_| Error::InvalidArguments(format!("{key}超出平台范围")))
+}

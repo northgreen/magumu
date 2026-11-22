@@ -11,6 +11,31 @@ pub struct KnowledgeStore {
 }
 
 impl KnowledgeStore {
+    /// 可信宿主的共享事实证据清单；不返回正文，不是模型可调用的授权门面。
+    pub fn project_evidence(&self) -> Result<Vec<SourceRef>> {
+        let db = self.db.borrow();
+        let mut query = db.prepare("SELECT payload FROM entries ORDER BY id")?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0))?;
+        let mut sources = Vec::new();
+        for row in rows {
+            let entry: Entry = serde_json::from_str(&row?)?;
+            if matches!(entry.kind, EntryKind::Memory(_) | EntryKind::Primer { .. })
+                && searchable(&entry.state)
+            {
+                sources.extend(entry.sources);
+            }
+        }
+        let mut index = 0;
+        while index < sources.len() {
+            for source in crate::originals::dependencies(&db, &sources[index])? {
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+            }
+            index += 1;
+        }
+        Ok(sources)
+    }
     pub fn open(
         path: &Path,
         project: ProjectIdentity,
@@ -133,8 +158,22 @@ impl KnowledgeStore {
         let mut db = self.db.borrow_mut();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = source_key(source)?;
-        tx.execute("INSERT OR IGNORE INTO tombstones VALUES(?1)", [&key])?;
-        crate::mutations::delete_dependents(&tx, &key)?;
+        let affected = {
+            let mut query = tx.prepare(
+                "WITH RECURSIVE affected(source) AS (SELECT ?1 UNION \
+                 SELECT d.source FROM original_dependencies d JOIN affected a \
+                 ON d.dependency=a.source) SELECT source FROM affected",
+            )?;
+            query
+                .query_map([&key], |row| row.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        for key in affected {
+            tx.execute("INSERT OR IGNORE INTO tombstones VALUES(?1)", [&key])?;
+            tx.execute("DELETE FROM originals WHERE source=?1", [&key])?;
+            tx.execute("DELETE FROM original_fts WHERE source=?1", [&key])?;
+            crate::mutations::delete_dependents(&tx, &key)?;
+        }
         tx.commit()?;
         Ok(())
     }

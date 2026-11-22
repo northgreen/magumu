@@ -244,14 +244,24 @@ async fn run() -> Result<()> {
         let first_role = config.roles[0].name.clone();
         let manifests = config.components.clone();
         let provider_definitions = config.providers.clone();
-        let client = start_in_application(
+        let knowledge = next_agents::knowledge::open(&directories, &workspace, memory)?;
+        let background_config = config.clone();
+        let client = start_with_knowledge(
             application.clone(),
             config,
             models,
             tools,
             journal,
             snapshot,
+            knowledge.clone(),
         )?;
+        let background = next_agent::knowledge::KnowledgeBackground::start(
+            knowledge.clone(),
+            client.clone(),
+            background_config,
+            workspace.clone(),
+        )
+        .await?;
         let mut snapshot = client.snapshot().await?;
         manager.set_client(client.clone(), &provider_definitions);
         manager
@@ -274,76 +284,86 @@ async fn run() -> Result<()> {
                 .await?;
             snapshot = client.snapshot().await?;
         }
-        if headless {
-            let agent = *snapshot.agents.keys().next().unwrap();
-            let task = client
-                .command(Command::CreateTask {
-                    title: prompt,
-                    acceptance: "Headless completion".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await?;
-            client
-                .command(Command::Assign {
-                    task,
-                    agent,
-                    revision: 0,
-                })
-                .await?;
-            let mut events = client.subscribe();
-            tokio::time::timeout(Duration::from_secs(120), async {
-                loop {
-                    let snapshot = client.snapshot().await?;
-                    let state = &snapshot.tasks[&task].state;
-                    if matches!(
-                        state,
-                        TaskState::AwaitingReview
-                            | TaskState::Failed
-                            | TaskState::Cancelled
-                            | TaskState::Interrupted
-                    ) {
-                        println!("{}", serde_json::to_string_pretty(&snapshot.tasks[&task])?);
-                        return if *state == TaskState::AwaitingReview {
-                            Ok::<_, Error>(())
-                        } else {
-                            Err(snapshot.tasks[&task]
-                                .error
-                                .clone()
-                                .unwrap_or(Error::Interrupted))
-                        };
-                    }
-                    if *state == TaskState::AwaitingInput {
-                        return Err(Error::PermissionDenied(
+        let outcome = async {
+            if headless {
+                let agent = *snapshot.agents.keys().next().unwrap();
+                let task = client
+                    .command(Command::CreateTask {
+                        title: prompt,
+                        acceptance: "Headless completion".into(),
+                        parent: None,
+                        dependencies: vec![],
+                    })
+                    .await?;
+                client
+                    .command(Command::Assign {
+                        task,
+                        agent,
+                        revision: 0,
+                    })
+                    .await?;
+                let mut events = client.subscribe();
+                tokio::time::timeout(Duration::from_secs(120), async {
+                    loop {
+                        let snapshot = client.snapshot().await?;
+                        let state = &snapshot.tasks[&task].state;
+                        if matches!(
+                            state,
+                            TaskState::AwaitingReview
+                                | TaskState::Failed
+                                | TaskState::Cancelled
+                                | TaskState::Interrupted
+                        ) {
+                            println!("{}", serde_json::to_string_pretty(&snapshot.tasks[&task])?);
+                            return if *state == TaskState::AwaitingReview {
+                                Ok::<_, Error>(())
+                            } else {
+                                Err(snapshot.tasks[&task]
+                                    .error
+                                    .clone()
+                                    .unwrap_or(Error::Interrupted))
+                            };
+                        }
+                        if *state == TaskState::AwaitingInput {
+                            return Err(Error::PermissionDenied(
                             "headless mode requires explicit interactive authorization; run TUI"
                                 .into(),
                         ));
+                        }
+                        let _ = events.recv().await;
                     }
-                    let _ = events.recv().await;
-                }
-            })
-            .await
-            .map_err(|_| Error::Model("headless timeout".into()))
-            .and_then(|r| r)
-        } else {
-            let setup_application = application.clone();
-            next_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
-                let parent = ui.owner_context();
-                manager.set_ui(parent.clone());
-                manager
-                    .install_many(
-                        manifests
-                            .into_iter()
-                            .filter(ComponentConfig::is_ui)
-                            .collect(),
+                })
+                .await
+                .map_err(|_| Error::Model("headless timeout".into()))
+                .and_then(|r| r)
+            } else {
+                let setup_application = application.clone();
+                next_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
+                    let parent = ui.owner_context();
+                    manager.set_ui(parent.clone());
+                    manager
+                        .install_many(
+                            manifests
+                                .into_iter()
+                                .filter(ComponentConfig::is_ui)
+                                .collect(),
+                        )
+                        .await?;
+                    manager.install_commands(&parent).await?;
+                    sources::commands::install(&setup_application, &parent).await?;
+                    next_agents::knowledge::commands::install(
+                        &setup_application,
+                        &parent,
+                        knowledge,
                     )
                     .await?;
-                manager.install_commands(&parent).await?;
-                presentation::configure(&ui, theme).await?;
-                sources::commands::install(&setup_application, &parent).await
-            })
-            .await
+                    presentation::configure(&ui, theme).await
+                })
+                .await
+            }
         }
+        .await;
+        outcome.and(background.shutdown().await)
     }
     .await;
     let cleanup = application

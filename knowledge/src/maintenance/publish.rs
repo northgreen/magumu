@@ -58,6 +58,15 @@ impl KnowledgeStore {
                 serde_json::to_string(&publication)?
             ],
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO maintenance_usage VALUES(?1,?2,?3,?4)",
+            params![
+                publication.lease.job,
+                publication.lease.generation,
+                publication.usage.input_tokens,
+                publication.usage.output_tokens
+            ],
+        )?;
         tx.commit()?;
         Ok(())
     }

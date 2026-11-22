@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""隔离HOME的生产接线：Headless写库→进程重启→真实PTY检索及原文展开"""
+import fcntl
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import signal
+import sqlite3
+import struct
+import subprocess
+import tempfile
+import termios
+import threading
+import time
+
+import pyte
+
+ROOT = Path(__file__).resolve().parents[2]
+BINARY = Path(os.environ.get(
+    "NEXT_AGENTS_TEST_BINARY", str(ROOT / "target/debug/next-agents")
+))
+
+
+class LocalModel(BaseHTTPRequestHandler):
+    requests = []
+    failure = None
+
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        try:
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            index = len(self.requests)
+            self.requests.append(request)
+            descriptions = request.get("tools", [])
+
+            def name(prefix):
+                return next(tool["function"]["name"] for tool in descriptions
+                            if tool["function"]["description"].startswith(prefix))
+
+            if index == 0:
+                tool = name("独立项目知识库")
+                args = {"action": "write", "category": "Architecture",
+                        "content": "PTY_PERSISTED_FACT"}
+            elif index == 2:
+                tool = name("检索")
+                args = {"query": "PTY_PERSISTED_FACT"}
+            elif index == 3:
+                results = [json.loads(message["content"][message["content"].index("{"):])
+                           for message in request["messages"]
+                           if message["role"] == "tool"]
+                results = [result.get("result", result) for result in results]
+                search = next(result for result in reversed(results)
+                              if "entries" in result)
+                assert search["entries"][0]["content"] == "PTY_PERSISTED_FACT"
+                source = search["entries"][0]["sources"][0]
+                tool = name("按稳定message")
+                args = {"source": source, "offset": 0, "limit": 8192}
+            else:
+                if index == 4:
+                    assert "SEED_USER_ORIGINAL" in json.dumps(request, ensure_ascii=False)
+                tool = None
+            if tool:
+                delta = {"tool_calls": [{
+                    "index": 0, "id": f"knowledge-{index}", "type": "function",
+                    "function": {"name": tool, "arguments": json.dumps(args)},
+                }]}
+                reason = "tool_calls"
+            else:
+                delta = {"content": "HEADLESS_STORED" if index == 1
+                         else "PTY_KNOWLEDGE_RESTORED"}
+                reason = "stop"
+            frame = {"choices": [{"delta": delta, "finish_reason": reason}],
+                     "usage": {"prompt_tokens": 90, "completion_tokens": 10}}
+            body = ("data: " + json.dumps(frame, ensure_ascii=False)
+                    + "\n\ndata: [DONE]\n\n").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+        except Exception as error:
+            type(self).failure = repr(error)
+            raise
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), LocalModel)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="next-knowledge-pty-") as temporary:
+            root = Path(temporary)
+            project = root / "project"
+            project.mkdir()
+            environment = dict(os.environ, HOME=str(root / "home"),
+                               XDG_CONFIG_HOME=str(root / "config"),
+                               XDG_STATE_HOME=str(root / "state"),
+                               XDG_CACHE_HOME=str(root / "cache"), TERM="xterm-256color")
+            config = {
+                "version": 2,
+                "roles": [{"name": "writer", "system_prompt": "本地知识验收",
+                           "tools": ["ctx_memory", "ctx_search", "ctx_expand"],
+                           "write": True, "confirm_write": False}],
+                "providers": [{
+                    "name": "local", "adapter": "openai-chat-completions",
+                    "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
+                    "models": [{"name": "fixture", "model": "local",
+                                "context_length": 65536, "max_output_tokens": 8192}],
+                }],
+            }
+            path = root / "config.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            journal = root / "history.jsonl"
+            command = [str(BINARY), "--config", str(path), "--workspace", str(project),
+                       "--journal", str(journal), "--no-log"]
+            first = subprocess.run(command + ["--headless", "--prompt", "SEED_USER_ORIGINAL"],
+                                   env=environment, text=True, capture_output=True, timeout=25)
+            assert first.returncode == 0, (first.stdout, first.stderr, LocalModel.failure)
+            databases = list((root / "state/next-agents/knowledge").glob("*.sqlite3"))
+            assert len(databases) == 1
+            with sqlite3.connect(databases[0]) as db:
+                assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+                entry = json.loads(db.execute("SELECT payload FROM entries").fetchone()[0])
+                assert entry["id"] == 1 and entry["content"] == "PTY_PERSISTED_FACT"
+                assert entry["sources"][0]["revision"] == 1
+            master, slave = pty.openpty()
+            original = termios.tcgetattr(slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 160, 0, 0))
+            screen = pyte.Screen(160, 60)
+            stream = pyte.ByteStream(screen)
+
+            def setup():
+                os.setsid()
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+            process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave,
+                                       env=environment, preexec_fn=setup)
+
+            def visible():
+                return "\n".join("".join(screen.buffer[y][x].data
+                                         for x in range(screen.columns))
+                                 for y in range(screen.lines))
+
+            def pump():
+                if select.select([master], [], [], 0.04)[0]:
+                    try:
+                        stream.feed(os.read(master, 65536))
+                    except OSError:
+                        pass
+
+            def until(marker):
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    pump()
+                    if marker in visible():
+                        return
+                    assert process.poll() is None, (marker, visible(), LocalModel.failure)
+                raise AssertionError((marker, visible(), LocalModel.failure))
+
+            try:
+                until("Builder")
+                os.write(master, b"retrieve persistent project fact\r")
+                until("PTY_KNOWLEDGE_RESTORED")
+                assert len(LocalModel.requests) == 5, "默认关闭的后台不能产生额外HTTP"
+                assert LocalModel.failure is None
+                os.write(master, b"\x04")
+                deadline = time.monotonic() + 10
+                while process.poll() is None and time.monotonic() < deadline:
+                    pump()
+                assert process.poll() == 0, visible()
+                assert termios.tcgetattr(slave) == original
+                print("知识PTY通过：独立state SQLite、重启、稳定事实ID、检索、精确原文、默认零后台HTTP")
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                os.close(master)
+                os.close(slave)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

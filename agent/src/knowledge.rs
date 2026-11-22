@@ -1,0 +1,337 @@
+//! 可信宿主的项目知识装配。模型不能提供principal或获得全权服务门面。
+mod background;
+mod model;
+mod search;
+pub(crate) mod tools;
+
+use crate::*;
+pub use background::KnowledgeBackground;
+
+#[derive(Clone, composition_compat::ComponentValue)]
+#[component_value(name = "agent.knowledge_status", version = 1)]
+pub struct KnowledgeStatus {
+    pub enabled: bool,
+    pub model: String,
+    pub spending: knowledge::SpendingStatus,
+    pub last_error: Option<Error>,
+}
+use next_knowledge as knowledge;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    rc::Rc,
+};
+
+#[derive(Default)]
+struct Authority {
+    originals: RefCell<BTreeMap<String, knowledge::Original>>,
+    grants: RefCell<BTreeMap<String, BTreeSet<String>>>,
+}
+impl knowledge::SourceAuthority for Authority {
+    fn permits(&self, principal: &str, source: &knowledge::SourceRef) -> bool {
+        let Ok(key) = serde_json::to_string(source) else {
+            return false;
+        };
+        self.originals.borrow().contains_key(&key)
+            && self
+                .grants
+                .borrow()
+                .get(principal)
+                .is_some_and(|sources| sources.contains(&key))
+    }
+}
+#[derive(Clone)]
+pub struct KnowledgeRuntime {
+    maintenance_config: Rc<RefCell<knowledge::MaintenanceConfig>>,
+    maintenance_error: Rc<RefCell<Option<Error>>>,
+    pub store: knowledge::KnowledgeStore,
+    project: knowledge::ProjectIdentity,
+    authority: Rc<Authority>,
+}
+impl KnowledgeRuntime {
+    /// path由宿主选择state目录，绝不从模型参数读取。
+    pub fn open(path: &Path, project: knowledge::ProjectIdentity) -> Result<Self> {
+        let authority = Rc::new(Authority::default());
+        let store = knowledge::KnowledgeStore::open(path, project.clone(), authority.clone())
+            .map_err(bridge)?;
+        let runtime = Self {
+            store,
+            project,
+            authority,
+            maintenance_error: Default::default(),
+            maintenance_config: Default::default(),
+        };
+        for original in runtime.store.original_metadata().map_err(bridge)? {
+            runtime.register(original)?;
+        }
+        Ok(runtime)
+    }
+    pub fn maintenance_error(&self) -> Option<Error> {
+        self.maintenance_error.borrow().clone()
+    }
+    pub fn status(&self) -> Result<KnowledgeStatus> {
+        let config = self.maintenance_config.borrow();
+        Ok(KnowledgeStatus {
+            enabled: self.authority.grants.borrow().contains_key("maintenance"),
+            model: config.model.clone(),
+            spending: self
+                .store
+                .spending_status(config.window_ms, crate::now_ms())
+                .map_err(bridge)?,
+            last_error: self.maintenance_error(),
+        })
+    }
+    fn register(&self, mut original: knowledge::Original) -> Result<()> {
+        original.payload = String::new();
+        original.search_text = String::new();
+        original.dependencies = Vec::new();
+        let key = serde_json::to_string(&original.source)?;
+        self.authority.originals.borrow_mut().insert(key, original);
+        Ok(())
+    }
+    /// 可信用户的逻辑遗忘。墓碑同时阻断知识、原文预览、全文及未来重新摄取。
+    /// Journal仍由其保留策略持有；不宣称SQLite页或备份的物理擦除。
+    pub fn forget_source(&self, source: &knowledge::SourceRef) -> Result<()> {
+        let key = serde_json::to_string(source)?;
+        if !self.authority.originals.borrow().contains_key(&key) {
+            return Err(Error::Knowledge(knowledge::Error::NotFound));
+        }
+        self.authority
+            .grants
+            .borrow_mut()
+            .insert("host:forget".into(), BTreeSet::from([key]));
+        let result = self
+            .store
+            .delete_source("host:forget", source)
+            .map_err(bridge);
+        self.authority.grants.borrow_mut().remove("host:forget");
+        result
+    }
+    /// 显式无损桥：项目域、part、call owner/slot均保留，不以callId替代身份。
+    pub fn source(&self, source: &SourceRef) -> Result<knowledge::SourceRef> {
+        Ok(knowledge::SourceRef {
+            project: self.project.clone(),
+            session: serde_json::to_string(&(source.project.clone(), source.session))?,
+            message: source.message.to_string(),
+            part: Some(serde_json::to_string(&source.part)?),
+            call: source
+                .call
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+            revision: 1,
+            digest: format!("{:016x}", source.digest),
+        })
+    }
+    pub fn agent_source(&self, source: &knowledge::SourceRef) -> Result<SourceRef> {
+        if source.project != self.project || source.revision != 1 {
+            return Err(Error::PermissionDenied("来源项目或revision".into()));
+        }
+        let (project, session) = serde_json::from_str(&source.session)?;
+        Ok(SourceRef {
+            project,
+            session,
+            message: source
+                .message
+                .parse()
+                .map_err(|_| Error::InvalidArguments("来源message".into()))?,
+            part: serde_json::from_str(
+                source
+                    .part
+                    .as_deref()
+                    .ok_or_else(|| Error::InvalidArguments("来源part".into()))?,
+            )?,
+            call: source
+                .call
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?,
+            digest: u64::from_str_radix(&source.digest, 16)
+                .map_err(|_| Error::InvalidArguments("来源digest".into()))?,
+        })
+    }
+    /// 只能在Journal确认边界调用；被删除的来源永远不重新摄取。
+    pub(crate) fn ingest(&self, snapshot: &Snapshot) -> Result<()> {
+        for session in snapshot.sessions.values() {
+            let Some(agent) = snapshot.agents.values().find(|a| a.session == session.id) else {
+                continue;
+            };
+            for entry in &session.recovery.sources {
+                let key = serde_json::to_string(&self.source(&entry.reference)?)?;
+                if self.authority.originals.borrow().contains_key(&key) {
+                    continue;
+                }
+                if self
+                    .store
+                    .source_deleted(&self.source(&entry.reference)?)
+                    .map_err(bridge)?
+                {
+                    continue;
+                }
+                session
+                    .recovery
+                    .locate(&entry.reference, &session.messages)
+                    .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+                let message = &session.messages[entry.ordinal];
+                // 恢复副本保留精确分页能力，但不重新进入检索；血缘使遗忘覆盖副本。
+                let context_result = message.call_id.as_ref().is_some_and(|id| {
+                    session.messages[..entry.ordinal].iter().rev().any(|owner| {
+                        owner.run == message.run
+                            && owner
+                                .calls
+                                .iter()
+                                .any(|call| &call.id == id && call.name.starts_with("ctx_"))
+                    })
+                });
+                let mut dependencies = Vec::new();
+                if context_result && let Ok(value) = serde_json::from_str(&message.content) {
+                    collect_sources(&value, &mut dependencies);
+                }
+                let original = knowledge::Original {
+                    dependencies,
+                    search_text: if context_result {
+                        String::new()
+                    } else {
+                        message.content.clone()
+                    },
+                    source: self.source(&entry.reference)?,
+                    payload: serde_json::to_string(message)?,
+                    owner: owner(&agent.workspace, agent.id),
+                    task: message
+                        .run
+                        .and_then(|id| snapshot.runs.get(&id))
+                        .map(|run| owner(&agent.workspace, run.task)),
+                };
+                match self.store.index_original(&original) {
+                    Ok(()) => self.register(original)?,
+                    Err(knowledge::Error::DeletedSource) => continue,
+                    Err(error) => return Err(bridge(error)),
+                }
+            }
+        }
+        self.refresh(snapshot);
+        Ok(())
+    }
+    /// 每个业务发布同步重算许可，撤销不等待下次模型请求或后台tick。
+    pub(crate) fn refresh(&self, snapshot: &Snapshot) {
+        let mut grants = BTreeMap::new();
+        let shared: BTreeSet<_> = self
+            .store
+            .project_evidence()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|source| serde_json::to_string(source).ok())
+            .collect();
+        for task in snapshot.tasks.values() {
+            let Some(agent) = task.assigned.and_then(|id| snapshot.agents.get(&id)) else {
+                continue;
+            };
+            let Some(role) = snapshot.roles.get(&agent.role) else {
+                continue;
+            };
+            if !["ctx_memory", "ctx_note", "ctx_search", "ctx_expand"]
+                .iter()
+                .any(|tool| role.tools.iter().any(|name| name == tool))
+            {
+                continue;
+            }
+            let allowed = self
+                .authority
+                .originals
+                .borrow()
+                .iter()
+                .filter(|(_, original)| {
+                    original.owner == owner(&agent.workspace, agent.id)
+                        || original.task.as_ref() == Some(&owner(&agent.workspace, task.id))
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            let mut allowed: BTreeSet<String> = allowed;
+            // 仓库共享的是事实/primer的已公开证据，不是任意会话全文。
+            if role
+                .tools
+                .iter()
+                .any(|name| matches!(name.as_str(), "ctx_search" | "ctx_memory"))
+            {
+                allowed.extend(shared.iter().cloned());
+            }
+            grants.insert(principal(agent, task), allowed);
+        }
+        if self.authority.grants.borrow().contains_key("maintenance") {
+            grants.insert(
+                "maintenance".into(),
+                self.authority.originals.borrow().keys().cloned().collect(),
+            );
+        }
+        *self.authority.grants.borrow_mut() = grants;
+    }
+    pub(crate) fn maintenance_authority(&self, enabled: bool) {
+        if enabled {
+            self.authority.grants.borrow_mut().insert(
+                "maintenance".into(),
+                self.authority.originals.borrow().keys().cloned().collect(),
+            );
+        } else {
+            self.authority.grants.borrow_mut().remove("maintenance");
+        }
+    }
+}
+fn owner(workspace: &Path, id: Id) -> String {
+    format!("{}:{id}", ProjectIdentity::workspace(workspace).id)
+}
+fn principal(agent: &Agent, task: &Task) -> String {
+    format!("{}:{}", owner(&agent.workspace, agent.id), task.id)
+}
+fn bridge(error: knowledge::Error) -> Error {
+    Error::Knowledge(error)
+}
+fn collect_sources(value: &serde_json::Value, sources: &mut Vec<knowledge::SourceRef>) {
+    if value.as_object().is_some_and(|fields| {
+        fields.contains_key("project")
+            && fields.contains_key("digest")
+            && fields.contains_key("revision")
+    }) && let Ok(source) = serde_json::from_value::<knowledge::SourceRef>(value.clone())
+    {
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
+        return;
+    }
+    match value {
+        serde_json::Value::Object(fields) => {
+            for field in fields.values() {
+                collect_sources(field, sources);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                collect_sources(value, sources);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl crate::coordinator::Engine {
+    pub(crate) fn synchronize_sources(&mut self) -> Result<()> {
+        let mut changed = false;
+        for agent in self.snapshot.agents.values() {
+            let session = self
+                .snapshot
+                .sessions
+                .get_mut(&agent.session)
+                .ok_or(Error::Interrupted)?;
+            if session.recovery.project.id.is_empty() {
+                session.recovery.project = ProjectIdentity::session_workspace(&agent.workspace);
+            }
+            let before = session.recovery.sources.len();
+            synchronize(session).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+            changed |= before != session.recovery.sources.len();
+        }
+        if changed {
+            self.publish(EventKind::Changed);
+        }
+        Ok(())
+    }
+}

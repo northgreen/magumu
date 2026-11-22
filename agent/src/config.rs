@@ -64,6 +64,8 @@ pub struct Config {
     #[serde(default)]
     pub theme: theme::ThemeConfig,
     #[serde(default)]
+    pub knowledge: next_knowledge::MaintenanceConfig,
+    #[serde(default)]
     pub components: Vec<ComponentConfig>,
     pub version: u32,
     pub roles: Vec<Role>,
@@ -169,6 +171,8 @@ impl Config {
     }
     pub fn validate(&self) -> Result<()> {
         self.theme.validate()?;
+        next_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.knowledge)?)
+            .map_err(|error| Error::Configuration(error.to_string()))?;
         components::validate_list(&self.components)?;
         if self.version != 2
             || self.max_agents == 0
@@ -233,11 +237,16 @@ impl Config {
             "agent.send",
             "agent.ask",
             "history.read",
+            "ctx_search",
+            "ctx_expand",
             "component.list",
         ];
         let mut writer = reader.clone();
         writer.extend([
             "fs.patch",
+            "ctx_memory",
+            "ctx_note",
+            "ctx_reduce",
             "process.exec",
             "agent.delegate",
             "agent.create",
@@ -248,6 +257,7 @@ impl Config {
         Self {
             theme: theme::ThemeConfig::default(),
             components: vec![],
+            knowledge: Default::default(),
             version: 2,
             roles: vec![
                 Role {

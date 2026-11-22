@@ -9,6 +9,7 @@ pub(super) trait ProtocolField: Sized {
 }
 identity_field!(String, bool, u16, u32, u64, i32, usize);
 identity_field!(crate::instructions::InstructionInventory);
+identity_field!(next_knowledge::Error);
 
 impl ProtocolField for serde_json::Value {
     type Wire = Data;

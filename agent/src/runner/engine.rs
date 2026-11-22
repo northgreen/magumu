@@ -6,6 +6,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    Knowledge {
+        publication: next_knowledge::Publication,
+        reply: oneshot::Sender<Result<()>>,
+    },
     Finish {
         run: Id,
         finish: ModelFinish,
@@ -123,6 +127,7 @@ impl Engine {
         if matches!(
             event,
             WorkerEvent::Authorize { .. }
+                | WorkerEvent::Knowledge { .. }
                 | WorkerEvent::Prepare { .. }
                 | WorkerEvent::Compartments { .. }
                 | WorkerEvent::Summary { .. }
@@ -132,6 +137,10 @@ impl Engine {
             return;
         }
         match event {
+            WorkerEvent::Knowledge { publication, reply } => {
+                let result = self.consume_knowledge(publication);
+                self.confirm(reply, result);
+            }
             WorkerEvent::Compartments {
                 session,
                 revision,
@@ -588,7 +597,7 @@ impl Engine {
             .publish_compartment(&session.messages, revision, generation, candidate)
     }
     /// 候选在Actor外产生；原文revision/lease/预算全通过才单写者原子切换。
-    fn publish_compartments(
+    pub(crate) fn publish_compartments(
         &mut self,
         id: Id,
         revision: u64,
@@ -652,13 +661,32 @@ impl Engine {
         }
         let agent = &self.snapshot.agents[&self.snapshot.runs[&run].agent];
         let session = agent.session;
-        let project = ProjectIdentity::workspace(&agent.workspace);
+        let project = ProjectIdentity::session_workspace(&agent.workspace);
         let protection = (self.builder(&agent.model).budget()? / 8).max(1024);
         let session = self.snapshot.sessions.get_mut(&session).unwrap();
         if session.recovery.sources.is_empty() && session.recovery.project.id.is_empty() {
             session.recovery.project = project;
         }
         synchronize(session).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        if let Some(runtime) = &self.knowledge {
+            for entry in &session.recovery.sources {
+                let source = runtime.source(&entry.reference)?;
+                if runtime
+                    .store
+                    .source_deleted(&source)
+                    .map_err(Error::Knowledge)?
+                    && !session
+                        .recovery
+                        .deleted_sources
+                        .contains(&entry.reference.message)
+                {
+                    session
+                        .recovery
+                        .deleted_sources
+                        .push(entry.reference.message);
+                }
+            }
+        }
         session.recovery.rebuild(
             &session.messages,
             session.messages.len(),
@@ -666,6 +694,9 @@ impl Engine {
             true,
             "request_boundary_after_journal_confirmation",
         );
+        if let Some(runtime) = &self.knowledge {
+            runtime.ingest(&self.snapshot)?;
+        }
         self.publish(EventKind::Changed);
         Ok(())
     }

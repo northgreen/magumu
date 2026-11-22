@@ -2,7 +2,7 @@
 pub mod commands;
 mod configuration;
 pub mod context;
-mod files;
+pub(crate) mod files;
 mod instructions;
 mod paths;
 pub mod service;

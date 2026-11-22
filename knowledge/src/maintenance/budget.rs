@@ -1,6 +1,43 @@
 use super::*;
 use rusqlite::{TransactionBehavior, params};
 
+/// 费用指标不包含来源或知识正文，供可信宿主的状态视图使用。
+#[derive(Clone, Debug, Default, ComponentValue)]
+#[component_value(name = "knowledge.spending_status", version = 1)]
+pub struct SpendingStatus {
+    pub reserved_tokens: u64,
+    pub reserved_money_micros: u64,
+    pub recorded_input_tokens: u64,
+    pub recorded_output_tokens: u64,
+}
+impl KnowledgeStore {
+    pub fn spending_status(&self, window_ms: u64, now_ms: u64) -> Result<SpendingStatus> {
+        use rusqlite::OptionalExtension;
+        if window_ms == 0 {
+            return Err(Error::Invalid("空费用时间窗".into()));
+        }
+        let db = self.db.borrow();
+        let (reserved_tokens, reserved_money_micros) = db
+            .query_row(
+                "SELECT tokens,money FROM spending WHERE window=?1",
+                [now_ms / window_ms],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or((0, 0));
+        let (recorded_input_tokens,recorded_output_tokens)=db.query_row(
+            "SELECT coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0) FROM maintenance_usage",[],
+            |row|Ok((row.get(0)?,row.get(1)?)),
+        )?;
+        Ok(SpendingStatus {
+            reserved_tokens,
+            reserved_money_micros,
+            recorded_input_tokens,
+            recorded_output_tokens,
+        })
+    }
+}
+
 impl MaintenanceRunner {
     /// 发起前做保守预留，取消、未知usage和崩溃都不退款，避免跨进程超卖
     pub(super) fn reserve(&self) -> Result<(u64, u64)> {

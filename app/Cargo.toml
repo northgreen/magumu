@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+next_knowledge = { path = "../knowledge" }
 next_agent.workspace = true
 next_tui.workspace = true
 composition_core.workspace = true

@@ -136,6 +136,7 @@ impl RecoveryState {
                     && !restored.contains(&operation.source.message)
             })
             .map(|operation| operation.source.message)
+            .chain(self.deleted_sources.iter().copied())
             .collect()
     }
 
@@ -174,6 +175,13 @@ impl RecoveryState {
             return visible;
         }
         let mut projected = message.clone();
+        if self.deleted_sources.contains(&entry.reference.message) {
+            projected.content = "[来源已删除，不可恢复]".into();
+            for call in &mut projected.calls {
+                call.arguments = serde_json::json!({});
+            }
+            return projected;
+        }
         projected.content = format!(
             "[原文退出投影；ctx_expand session={} message={}; ordinal={index}]",
             entry.reference.session, entry.reference.message,

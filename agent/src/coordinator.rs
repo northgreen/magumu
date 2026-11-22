@@ -16,6 +16,7 @@ pub(crate) enum Input {
     Command(Command, oneshot::Sender<Result<Id>>),
     PreparedLua(Box<PreparedLua>),
     Snapshot(oneshot::Sender<Snapshot>),
+    DurableSnapshot(oneshot::Sender<Result<Snapshot>>),
     Worker(crate::runner::WorkerEvent),
     Stop(
         oneshot::Sender<Result<()>>,
@@ -95,6 +96,16 @@ impl Client {
             .map_err(|_| Error::Interrupted)?;
         rx.await.map_err(|_| Error::Interrupted)
     }
+    /// 维护与索引只摄取已落盘的不可变消息；不改变普通UI快照的低延迟合同。
+    pub async fn durable_snapshot(&self) -> Result<Snapshot> {
+        self.wait_ready().await?;
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Input::DurableSnapshot(tx))
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        rx.await.map_err(|_| Error::Interrupted)?
+    }
     /// Subscribe BEFORE reading a snapshot; discard events <= its sequence. A
     /// lagged bounded receiver must resnapshot rather than lose business facts.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -154,6 +165,7 @@ pub(crate) struct Control {
     pub handoff: Option<Id>,
 }
 pub(crate) struct Engine {
+    pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
     /// 显式Historian归Coordinator所有；关闭等待取消和作用域回收完成。
     pub historians: BTreeMap<Id, HistorianJob>,
     pub approval_matcher: crate::approval::ApprovalMatcher,
@@ -219,6 +231,27 @@ pub fn start_in_application(
 ) -> Result<Client> {
     start_host(application, false, config, models, tools, journal, snapshot)
 }
+/// 可信宿主显式选择知识库；原有程序内调用不隐式访问用户state。
+pub fn start_with_knowledge(
+    application: Application,
+    config: Config,
+    models: Models,
+    tools: Tools,
+    journal: Journal,
+    snapshot: Snapshot,
+    knowledge: crate::knowledge::KnowledgeRuntime,
+) -> Result<Client> {
+    start_host_with_knowledge(
+        application,
+        false,
+        config,
+        models,
+        tools,
+        journal,
+        snapshot,
+        Some(knowledge),
+    )
+}
 fn start_host(
     application: Application,
     owns_host: bool,
@@ -226,7 +259,29 @@ fn start_host(
     models: Models,
     tools: Tools,
     journal: Journal,
+    snapshot: Snapshot,
+) -> Result<Client> {
+    start_host_with_knowledge(
+        application,
+        owns_host,
+        config,
+        models,
+        tools,
+        journal,
+        snapshot,
+        None,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn start_host_with_knowledge(
+    application: Application,
+    owns_host: bool,
+    config: Config,
+    models: Models,
+    tools: Tools,
+    journal: Journal,
     mut snapshot: Snapshot,
+    knowledge: Option<crate::knowledge::KnowledgeRuntime>,
 ) -> Result<Client> {
     config.validate()?;
     tools.attach(application.clone())?;
@@ -285,6 +340,7 @@ fn start_host(
         snapshot.lua_tools.push(definition.clone());
     }
     let engine = Engine {
+        knowledge,
         historians: BTreeMap::new(),
         approval_matcher: crate::approval::ApprovalMatcher::compile(
             &snapshot.approval,
@@ -505,6 +561,11 @@ fn start_host(
                     }
                     let _ = reply.send(engine.snapshot.clone());
                 }
+                Input::DurableSnapshot(reply) => {
+                    let result = engine.synchronize_sources();
+                    let result = result.map(|()| engine.snapshot.clone());
+                    engine.confirm(reply, result);
+                }
                 Input::Worker(event) => engine.worker(event),
                 Input::Checkpoint { sequence, result } => engine.checkpoint(sequence, result),
                 Input::Stop(reply, context) => {
@@ -620,6 +681,11 @@ impl Engine {
         self.snapshot.next_id
     }
     pub(crate) fn publish(&mut self, kind: EventKind) {
+        if matches!(kind, EventKind::Changed)
+            && let Some(knowledge) = &self.knowledge
+        {
+            knowledge.refresh(&self.snapshot);
+        }
         self.snapshot.sequence += 1;
         if !matches!(
             kind,

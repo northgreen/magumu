@@ -16,6 +16,24 @@ pub struct ProjectIdentity {
     pub id: String,
 }
 impl ProjectIdentity {
+    /// 每个新会话的持久来源域，避免新Journal重新从message=1产生碰撞。
+    /// 时间和进程序列只用于唯一性，不参与授权判定。
+    pub fn session_workspace(root: &std::path::Path) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        Self {
+            id: format!(
+                "{}:{}:{nanos}:{}",
+                Self::workspace(root).id,
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ),
+        }
+    }
     /// 原始历史的默认worktree域；项目知识的共享范围由宿主显式选择。
     /// 身份散列不授予权限，也不向模型披露原始路径。
     pub fn workspace(root: &std::path::Path) -> Self {
@@ -72,6 +90,7 @@ pub struct SourceEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.recovery_error", version = 1)]
 pub enum RecoveryError {
+    SourceDeleted,
     MissingSource,
     SourceChanged,
     InvalidPage,
@@ -117,6 +136,10 @@ pub struct ProjectionStats {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.recovery_state", version = 1)]
 pub struct RecoveryState {
+    #[serde(default)]
+    pub deleted_sources: Vec<u64>,
+    #[serde(default)]
+    pub knowledge_publications: Vec<String>,
     pub project: ProjectIdentity,
     pub sources: Vec<SourceEntry>,
     pub next_message: u64,

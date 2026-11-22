@@ -46,7 +46,7 @@ units [ContextBudgetExceeded, Cancelled, Interrupted],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
     PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
     InvalidOutput(message: String), Model(message: String), Io(message: String), PartialEffects(message: String),
-    Protocol(message: String)],
+    Protocol(message: String), Knowledge(error: next_knowledge::Error)],
 records [
     Conflict { expected: u64, actual: u64 },
     ModelIncomplete { reason: String }, ModelTransport { phase: ModelTimeoutPhase },

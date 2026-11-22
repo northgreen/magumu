@@ -184,6 +184,12 @@ impl Engine {
                 return Ok(Authorization::Special(json!({"agent":id})));
             }
             "history.read" => return self.history(&a, &t, call.arguments),
+            "ctx_memory" | "ctx_note" if !approved && role.confirm_write => {
+                return self.approval_interaction(run, spec, call);
+            }
+            "ctx_memory" | "ctx_note" => {
+                return self.knowledge_tool(&a, &t, &spec.name, call.arguments);
+            }
             "ctx_reduce" | "ctx_expand" | "ctx_search" => {
                 return self.context_tool(&a, &t, &spec.name, call.arguments);
             }
@@ -303,6 +309,26 @@ impl Engine {
             return Err(Error::PermissionDenied(
                 "history belongs to another task".into(),
             ));
+        }
+        if let Some(runtime) = &self.knowledge {
+            let session = &self.snapshot.sessions[&self.snapshot.agents[&source.agent].session];
+            let start = args["message_start"].as_u64().unwrap_or(0) as usize;
+            let count = args["message_limit"].as_u64().unwrap_or(20) as usize;
+            for entry in &session.recovery.sources {
+                let selected = if args["call"].is_string() {
+                    session.messages[entry.ordinal].run == Some(run)
+                } else {
+                    (start..start.saturating_add(count)).contains(&entry.ordinal)
+                };
+                if selected
+                    && runtime
+                        .store
+                        .source_deleted(&runtime.source(&entry.reference)?)
+                        .map_err(Error::Knowledge)?
+                {
+                    return Err(Error::Knowledge(next_knowledge::Error::DeletedSource));
+                }
+            }
         }
         let text = if let Some(id) = args["call"].as_str() {
             let execution = self
@@ -513,5 +539,6 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
         parallel: true,
     })
     .chain(super::context_tools::specs())
+    .chain(crate::knowledge::tools::specs())
     .collect()
 }

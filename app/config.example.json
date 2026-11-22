@@ -6,13 +6,42 @@
     "overrides": {}
   },
   "roles": [
-    {"name": "implementer", "system_prompt": "先检查再修改，通过实际运行验证结果", "tools": ["fs.read", "fs.list", "fs.search", "fs.patch", "process.exec", "history.read"], "write": true, "execute": true, "confirm_write": true},
-    {"name": "reviewer", "system_prompt": "只读检查实现与实际行为，指出具体证据", "tools": ["fs.read", "fs.list", "fs.search", "history.read"]}
+    {
+      "name": "implementer",
+      "system_prompt": "先检查再修改，通过实际运行验证结果",
+      "tools": [
+        "fs.read", "fs.list", "fs.search", "fs.patch", "process.exec",
+        "history.read", "ctx_memory", "ctx_note", "ctx_search",
+        "ctx_reduce", "ctx_expand"
+      ],
+      "write": true,
+      "execute": true,
+      "confirm_write": true
+    },
+    {
+      "name": "reviewer",
+      "system_prompt": "只读检查实现与实际行为，指出具体证据",
+      "tools": [
+        "fs.read", "fs.list", "fs.search", "history.read",
+        "ctx_search", "ctx_expand"
+      ]
+    }
   ],
   "providers": [],
   "components": [],
   "max_agents": 4,
   "max_per_model": 4,
   "max_steps": 32,
-  "lua_tools": []
+  "lua_tools": [],
+  "knowledge": {
+    "enabled": false,
+    "model": "",
+    "schedule_ms": 3600000,
+    "lease_ms": 120000,
+    "window_ms": 86400000,
+    "max_request_tokens": 4096,
+    "window_tokens": 65536,
+    "window_money_micros": null,
+    "price_per_million_micros": null
+  }
 }

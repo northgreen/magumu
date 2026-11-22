@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 /// 身份由宿主登记，不从目录或调用者提供的字符串推导授权
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.project", version = 1)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectIdentity {
     pub repository: String,
     pub scope: String,
@@ -12,6 +13,7 @@ pub struct ProjectIdentity {
 /// 原文由外部来源服务持有；序号和文件路径都不是主键
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.source", version = 1)]
+#[serde(deny_unknown_fields)]
 pub struct SourceRef {
     pub project: ProjectIdentity,
     pub session: String,
@@ -89,7 +91,7 @@ pub trait SourceAuthority {
     fn permits(&self, principal: &str, source: &SourceRef) -> bool;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.error", version = 1)]
 pub enum Error {
     Storage(String),
@@ -114,6 +116,25 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+impl Error {
+    /// 可见诊断只输出固定分类，不包含SQL、模型正文或来源文本。
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Storage(_) => "Storage",
+            Self::Invalid(_) => "Invalid",
+            Self::Conflict => "Conflict",
+            Self::NotFound => "NotFound",
+            Self::Denied => "Denied",
+            Self::DeletedSource => "DeletedSource",
+            Self::LeaseLost => "LeaseLost",
+            Self::Disabled => "Disabled",
+            Self::Cancelled => "Cancelled",
+            Self::Budget => "Budget",
+            Self::UnknownPrice => "UnknownPrice",
+            Self::Model(_) => "Model",
+        }
+    }
+}
 impl From<rusqlite::Error> for Error {
     fn from(value: rusqlite::Error) -> Self {
         Self::Storage(value.to_string())

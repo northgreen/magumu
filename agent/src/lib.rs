@@ -84,6 +84,7 @@ pub enum Error {
         truncated: bool,
     },
     Protocol(String),
+    Knowledge(next_knowledge::Error),
     Language {
         backend: String,
         message: String,
@@ -139,6 +140,7 @@ impl Error {
             Self::PartialEffects(_) => "PartialEffects",
             Self::CommandFailed { .. } => "CommandFailed",
             Self::Protocol(_) => "Protocol",
+            Self::Knowledge(_) => "Knowledge",
             Self::Language { .. } => "Language",
             Self::Interrupted => "Interrupted",
         }
@@ -154,3 +156,4 @@ impl From<serde_json::Error> for Error {
         Self::Configuration(e.to_string())
     }
 }
+pub mod knowledge;

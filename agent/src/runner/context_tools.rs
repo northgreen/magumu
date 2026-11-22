@@ -12,6 +12,15 @@ impl Engine {
         name: &str,
         args: Value,
     ) -> Result<Authorization> {
+        if let Some(runtime) = &self.knowledge {
+            runtime.ingest(&self.snapshot)?;
+            if name == "ctx_search" {
+                return self.knowledge_search(agent, task, args);
+            }
+            if name == "ctx_expand" && args.get("source").is_some() {
+                return self.knowledge_expand(agent, task, args);
+            }
+        }
         let session_id = args["session"].as_u64().unwrap_or(agent.session);
         let session = self
             .snapshot
@@ -56,6 +65,16 @@ impl Engine {
             return Err(Error::PermissionDenied("context range".into()));
         }
         let mut source = entry.reference.clone();
+        if let Some(runtime) = &self.knowledge {
+            let reference = runtime.source(&source)?;
+            if runtime
+                .store
+                .source_deleted(&reference)
+                .map_err(|error| Error::Protocol(error.to_string()))?
+            {
+                return Err(Error::Unknown("来源已删除".into()));
+            }
+        }
         source.part = match args["part"].as_str().unwrap_or("message") {
             "content" => SourcePart::Content,
             "message" => SourcePart::Message,
@@ -103,7 +122,7 @@ impl Engine {
         Ok(Authorization::Special(output))
     }
 
-    fn context_source_allowed(
+    pub(crate) fn context_source_allowed(
         &self,
         agent: &Agent,
         task: &Task,
@@ -135,10 +154,12 @@ fn spec(name: &str) -> ToolSpec {
         json!({
             "session": {"type": "integer", "minimum": 1},
             "query": {"type": "string", "minLength": 1, "maxLength": 4096},
+            "offset": {"type": "integer", "minimum": 0},
             "limit": {"type": "integer", "minimum": 1, "maximum": 50}
         })
     } else {
         json!({
+            "source": {"type": "object"},
             "session": {"type": "integer", "minimum": 1},
             "message": {"type": "integer", "minimum": 1},
             "part": {"type": "string", "enum": ["message", "content", "call"]},
@@ -155,12 +176,12 @@ fn spec(name: &str) -> ToolSpec {
         } else if name == "ctx_expand" {
             "按稳定message身份分页恢复原文或call slot，不执行原工具"
         } else {
-            "检索当前Session已退出投影的本地原文，返回稳定来源"
+            "检索项目事实和跨会话已授权原文；过滤当前可见内容，返回稳定来源和分页锚点"
         }
         .into(),
         input: json!({
             "type": "object", "properties": properties,
-            "required": if name == "ctx_search" { vec!["query"] } else { vec!["message"] },
+            "required": if name == "ctx_search" { vec!["query"] } else { vec![] },
             "additionalProperties": false
         }),
         output: json!({"type": "object"}),

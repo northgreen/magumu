@@ -1,0 +1,417 @@
+//! 开启维护后的真实HTTP、共享宿主并发槽、usage及原子投影验收。
+use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use next_agent::*;
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    sync::Notify,
+};
+use tokio_util::sync::CancellationToken;
+
+async fn read(socket: &mut tokio::net::TcpStream) -> Value {
+    let mut bytes = Vec::new();
+    loop {
+        let mut part = [0; 4096];
+        let n = socket.read(&mut part).await.unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&part[..n]);
+        if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+            let header = String::from_utf8_lossy(&bytes[..end]);
+            let length: usize = header
+                .lines()
+                .find_map(|line| {
+                    line.to_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|value| value.trim().parse().unwrap())
+                })
+                .unwrap();
+            if bytes.len() >= end + 4 + length {
+                return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            }
+        }
+    }
+}
+async fn reply(socket: &mut tokio::net::TcpStream, text: String) {
+    let frame = json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}],
+        "usage":{"prompt_tokens":90,"completion_tokens":10}});
+    let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
+    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+}
+fn config(enabled: bool) -> Config {
+    let mut config = Config::demo();
+    config.context_limit = 100000;
+    config.max_per_model = 1;
+    config.knowledge = next_knowledge::MaintenanceConfig {
+        enabled,
+        model: "test".into(),
+        schedule_ms: 60000,
+        lease_ms: 60000,
+        window_ms: 86400000,
+        max_request_tokens: 65536,
+        window_tokens: 524288,
+        window_money_micros: Some(524288),
+        price_per_million_micros: Some(1000000),
+    };
+    config
+}
+fn seed(root: &std::path::Path) -> Snapshot {
+    let mut snapshot = Snapshot::default();
+    snapshot.next_id = 2;
+    snapshot.agents.insert(
+        1,
+        Agent {
+            id: 1,
+            name: "foreground".into(),
+            role: "implementer".into(),
+            model: "test".into(),
+            workspace: root.into(),
+            session: 2,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
+    );
+    let mut session = Session {
+        id: 2,
+        messages: vec![
+            Message::text("user", "OLD_PREFIX ".repeat(2500)),
+            Message::text("assistant", "tail ".repeat(2800)),
+            Message::text("user", "recent-user-1"),
+            Message::text("assistant", "recent-assistant-1"),
+            Message::text("user", "recent-user-2"),
+            Message::text("assistant", "recent-assistant-2"),
+        ],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 0,
+        recovery: RecoveryState {
+            project: ProjectIdentity {
+                id: "http-maintenance".into(),
+            },
+            ..Default::default()
+        },
+    };
+    synchronize(&mut session).unwrap();
+    snapshot.sessions.insert(2, session);
+    snapshot
+}
+async fn boot(root: &std::path::Path, url: String, enabled: bool) -> (Client, KnowledgeRuntime) {
+    let runtime = KnowledgeRuntime::open(
+        &root.join("knowledge.sqlite3"),
+        next_knowledge::ProjectIdentity {
+            repository: "fixture".into(),
+            scope: "repository".into(),
+        },
+    )
+    .unwrap();
+    let model = HttpModel::new(&HttpModelSettings {
+        name: "test".into(),
+        endpoint: url,
+        model: "local".into(),
+        api_key_env: None,
+        timeouts: Default::default(),
+    })
+    .unwrap();
+    let (journal, _) = Journal::open(&root.join("history.jsonl")).unwrap();
+    let app = Application::new();
+    app.start().await.unwrap();
+    let client = start_with_knowledge(
+        app,
+        config(enabled),
+        BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+        Tools::default(),
+        journal,
+        seed(root),
+        runtime.clone(),
+    )
+    .unwrap();
+    (client, runtime)
+}
+async fn until(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        let mut events = client.subscribe();
+        loop {
+            let snapshot = client.snapshot().await.unwrap();
+            if predicate(&snapshot) {
+                return snapshot;
+            }
+            tokio::select! {
+                _=events.recv()=>{},
+                _=tokio::time::sleep(std::time::Duration::from_millis(20))=>{},
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn enabled_http_historian_consumes_projection_and_restarts_without_duplicate_receipt() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!(
+                "http://{}/v1/chat/completions",
+                listener.local_addr().unwrap()
+            );
+            let requests = Rc::new(RefCell::new(Vec::new()));
+            let captured = requests.clone();
+            let cancel = CancellationToken::new();
+            let stop = cancel.clone();
+            let server = tokio::task::spawn_local(async move {
+                loop {
+                    let accepted = tokio::select! {
+                        _=stop.cancelled()=>break,
+                        result=listener.accept()=>result.unwrap(),
+                    };
+                    let mut socket = accepted.0;
+                    let request = read(&mut socket).await;
+                    let data = serde_json::from_str::<Value>(
+                        request["messages"][1]["content"].as_str().unwrap(),
+                    );
+                    let text = if data.as_ref().is_ok_and(|data| data["kind"] == "Historian") {
+                        json!({"summaries":["HTTP_P1_ACTUAL_CONTEXT","HTTP_P2_ACTUAL_CONTEXT"]})
+                            .to_string()
+                    } else if data.is_ok() {
+                        json!({"actions":[]}).to_string()
+                    } else {
+                        "foreground-finished".into()
+                    };
+                    captured.borrow_mut().push(request);
+                    reply(&mut socket, text).await;
+                }
+            });
+            let (client, runtime) = boot(root.path(), url, true).await;
+            let background = KnowledgeBackground::start(
+                runtime.clone(),
+                client.clone(),
+                config(true),
+                root.path().into(),
+            )
+            .await
+            .unwrap();
+            // 观测：持久publication被Coordinator真实消费，且回收与两层摘要同一检查点。
+            let seen = Cell::new(usize::MAX);
+            let snapshot = until(&client, |snapshot| {
+                if seen.replace(requests.borrow().len()) != requests.borrow().len() {
+                    eprintln!(
+                        "HTTP={} snapshot={} layers={} notices={:?}",
+                        requests.borrow().len(),
+                        snapshot.sequence,
+                        snapshot.sessions[&2].recovery.compartments.len(),
+                        snapshot.notices
+                    );
+                }
+                snapshot.sessions[&2].recovery.compartments.len() == 2
+                    || runtime.maintenance_error().is_some()
+            })
+            .await;
+            assert!(
+                runtime.maintenance_error().is_none(),
+                "{:?}; HTTP count={}",
+                runtime.maintenance_error(),
+                requests.borrow().len()
+            );
+            eprintln!("已观察Historian发布，HTTP={}", requests.borrow().len());
+            let recovery = &snapshot.sessions[&2].recovery;
+            assert_eq!(recovery.knowledge_publications.len(), 1);
+            assert!(
+                recovery
+                    .operations
+                    .iter()
+                    .any(|operation| matches!(operation.status, ProjectionStatus::Applied { .. }))
+            );
+            let publications = runtime.store.publications("maintenance").unwrap();
+            assert!(
+                publications
+                    .iter()
+                    .filter(|publication| publication.lease.job != "notes")
+                    .all(|publication| publication.usage.input_tokens == 90
+                        && publication.usage.output_tokens == 10
+                        && publication.reserved_money_micros > 0),
+                "{publications:?}"
+            );
+            assert!(
+                requests
+                    .borrow()
+                    .iter()
+                    .all(|request| request["tools"].as_array().is_none_or(Vec::is_empty))
+            );
+            let task = client
+                .command(Command::CreateTask {
+                    title: "观察实际上下文".into(),
+                    acceptance: "真实HTTP".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await
+                .unwrap();
+            client
+                .command(Command::Assign {
+                    task,
+                    agent: 1,
+                    revision: 0,
+                })
+                .await
+                .unwrap();
+            let finished = until(&client, |snapshot| {
+                matches!(
+                    snapshot.tasks[&task].state,
+                    TaskState::AwaitingReview | TaskState::Failed | TaskState::AwaitingInput
+                )
+            })
+            .await;
+            assert_eq!(
+                finished.tasks[&task].state,
+                TaskState::AwaitingReview,
+                "{:?}",
+                finished.tasks[&task].error
+            );
+            let actual = requests.borrow().last().unwrap().clone();
+            assert!(
+                actual["messages"]
+                    .to_string()
+                    .contains("HTTP_P2_ACTUAL_CONTEXT")
+            );
+            assert!(
+                !actual["messages"]
+                    .to_string()
+                    .contains("OLD_PREFIX OLD_PREFIX")
+            );
+            background.shutdown().await.unwrap();
+            client.shutdown().await.unwrap();
+            client.application().shutdown().await.unwrap();
+            drop(client);
+            let (journal, recovered) = Journal::open(&root.path().join("history.jsonl")).unwrap();
+            assert_eq!(
+                recovered.sessions[&2].recovery.knowledge_publications.len(),
+                1
+            );
+            assert_eq!(recovered.sessions[&2].recovery.compartments.len(), 2);
+            assert!(
+                recovered.sessions[&2].messages[0]
+                    .content
+                    .contains("OLD_PREFIX")
+            );
+            drop(journal);
+            cancel.cancel();
+            server.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels_socket() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!(
+                "http://{}/v1/chat/completions",
+                listener.local_addr().unwrap()
+            );
+            let started = Rc::new(Notify::new());
+            let accepted = started.clone();
+            let release = Rc::new(Notify::new());
+            let gate = release.clone();
+            let count = Rc::new(Cell::new(0));
+            let observed = count.clone();
+            let stop = CancellationToken::new();
+            let cancel = stop.clone();
+            let server = tokio::task::spawn_local(async move {
+                let (mut first, _) = listener.accept().await.unwrap();
+                let _request = read(&mut first).await;
+                observed.set(1);
+                accepted.notify_one();
+                // 第一个维护HTTP停住时继续accept，若宿主槽失效会观察到第二连接。
+                tokio::select! {
+                    _=gate.notified()=>{},
+                    _=listener.accept()=>panic!("前台绕过共享宿主模型槽"),
+                }
+                reply(&mut first, json!({"actions":[]}).to_string()).await;
+                loop {
+                    let (mut socket, _) = tokio::select! {
+                        _=cancel.cancelled()=>break,
+                        result=listener.accept()=>result.unwrap(),
+                    };
+                    observed.set(observed.get() + 1);
+                    let _ = read(&mut socket).await;
+                    // 后续请求故意不响应；shutdown必须关闭真实socket。
+                    let mut byte = [0];
+                    let n = tokio::time::timeout(
+                        std::time::Duration::from_secs(10),
+                        socket.read(&mut byte),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    assert_eq!(n, 0, "取消必须关闭连接");
+                    break;
+                }
+            });
+            let (client, runtime) = boot(root.path(), url, true).await;
+            let background = KnowledgeBackground::start(
+                runtime,
+                client.clone(),
+                config(true),
+                root.path().into(),
+            )
+            .await
+            .unwrap();
+            started.notified().await;
+            let task = client
+                .command(Command::CreateTask {
+                    title: "并发前台".into(),
+                    acceptance: "共享槽".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await
+                .unwrap();
+            client
+                .command(Command::Assign {
+                    task,
+                    agent: 1,
+                    revision: 0,
+                })
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            assert_eq!(count.get(), 1);
+            // 先取消前台排队，再释放维护，确保被取消的前台不会发送HTTP。
+            let snapshot = client.snapshot().await.unwrap();
+            client
+                .command(Command::Cancel {
+                    task,
+                    revision: snapshot.tasks[&task].revision,
+                    cascade: false,
+                })
+                .await
+                .unwrap();
+            release.notify_one();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while count.get() < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(2), background.shutdown())
+                .await
+                .unwrap()
+                .unwrap();
+            client.shutdown().await.unwrap();
+            client.application().shutdown().await.unwrap();
+            stop.cancel();
+            server.await.unwrap();
+            assert_eq!(count.get(), 2);
+        })
+        .await;
+}

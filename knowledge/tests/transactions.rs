@@ -265,7 +265,7 @@ fn schema_future_version_and_invalid_drafts_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future");
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.pragma_update(None, "user_version", 2).unwrap();
+    raw.pragma_update(None, "user_version", 3).unwrap();
     drop(raw);
     assert!(matches!(
         KnowledgeStore::open(&path, project(), Rc::new(Authority(Cell::new(true)))),

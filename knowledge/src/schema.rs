@@ -6,8 +6,8 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "foreign_keys", "ON")?;
     let version: u64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 1 {
-        return Err(Error::Invalid("知识库schema版本高于1".into()));
+    if version > 2 {
+        return Err(Error::Invalid("知识库schema版本高于2".into()));
     }
     db.execute_batch(SCHEMA)?;
     Ok(())
@@ -47,6 +47,20 @@ CREATE TABLE IF NOT EXISTS publications (
 CREATE TABLE IF NOT EXISTS spending (
     window INTEGER PRIMARY KEY, tokens INTEGER NOT NULL, money INTEGER NOT NULL
 );
-PRAGMA user_version=1;
+CREATE TABLE IF NOT EXISTS maintenance_usage (
+    job TEXT NOT NULL, generation INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+    PRIMARY KEY(job,generation)
+);
+CREATE TABLE IF NOT EXISTS originals (
+    source TEXT PRIMARY KEY, reference TEXT NOT NULL, payload TEXT NOT NULL,
+    owner TEXT NOT NULL, task TEXT
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS original_fts USING fts5(source UNINDEXED,content);
+CREATE TABLE IF NOT EXISTS original_dependencies (
+    source TEXT NOT NULL, dependency TEXT NOT NULL, reference TEXT NOT NULL,
+    PRIMARY KEY(source,dependency)
+);
+PRAGMA user_version=2;
 COMMIT;
 "#;

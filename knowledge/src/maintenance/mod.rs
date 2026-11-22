@@ -1,5 +1,6 @@
 //! 维护任务不继承前台工具或管理目录；模型只返回候选，事务发布前重验来源
 mod budget;
+pub use budget::SpendingStatus;
 mod component;
 mod config;
 mod lease;

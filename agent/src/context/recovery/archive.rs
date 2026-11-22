@@ -88,6 +88,9 @@ impl RecoveryState {
     }
 
     pub fn locate(&self, source: &SourceRef, messages: &[Message]) -> RecoveryResult<usize> {
+        if self.deleted_sources.contains(&source.message) {
+            return Err(RecoveryError::SourceDeleted);
+        }
         let index = self
             .sources
             .binary_search_by_key(&source.message, |entry| entry.reference.message)

@@ -1,0 +1,289 @@
+//! 默认关闭的宿主维护生命周期；关闭先撤权、取消并等待模型作用域回收。
+use super::*;
+use next_knowledge::{
+    ClosedPrefix, ConditionChecker, JobKind, MaintenanceAction, MaintenanceRunner, Publication,
+    SystemClock,
+};
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+pub struct KnowledgeBackground {
+    cancel: CancellationToken,
+    runner: Rc<MaintenanceRunner>,
+    task: Option<tokio::task::JoinHandle<()>>,
+    runtime: KnowledgeRuntime,
+}
+impl KnowledgeBackground {
+    pub async fn start(
+        runtime: KnowledgeRuntime,
+        client: Client,
+        config: Config,
+        workspace: std::path::PathBuf,
+    ) -> Result<Self> {
+        // 等待Coordinator发布所有模型和唯一共享预算，再允许第一项后台请求。
+        client.wait_ready().await?;
+        let enabled = config.knowledge.enabled;
+        if enabled
+            && client
+                .application()
+                .interfaces()
+                .describe(&crate::components::model::interface(
+                    &config.knowledge.model,
+                ))
+                .is_err()
+        {
+            return Err(Error::Configuration(
+                "knowledge.model未引用已装配模型".into(),
+            ));
+        }
+        *runtime.maintenance_config.borrow_mut() = config.knowledge.clone();
+        let runner = Rc::new(
+            MaintenanceRunner::new(
+                runtime.store.clone(),
+                "maintenance".into(),
+                format!("host:{}:{}", std::process::id(), crate::now_ms()),
+                Rc::new(super::model::HostModel {
+                    application: client.application(),
+                    config: config.clone(),
+                }),
+                Some(Rc::new(FileCondition { root: workspace })),
+                Rc::new(SystemClock),
+                config.knowledge.clone(),
+            )
+            .map_err(bridge)?,
+        );
+        runtime.maintenance_authority(enabled);
+        let cancel = CancellationToken::new();
+        let task = if enabled {
+            Some(tokio::task::spawn_local(serve(
+                runtime.clone(),
+                client,
+                runner.clone(),
+                cancel.clone(),
+                config.knowledge.schedule_ms,
+            )))
+        } else {
+            None
+        };
+        Ok(Self {
+            cancel,
+            runner,
+            task,
+            runtime,
+        })
+    }
+    pub async fn shutdown(mut self) -> Result<()> {
+        self.runtime.maintenance_authority(false);
+        self.runner.set_enabled(false);
+        self.cancel.cancel();
+        if let Some(task) = self.task.take() {
+            task.await
+                .map_err(|error| Error::Protocol(error.to_string()))?;
+        }
+        Ok(())
+    }
+}
+impl Drop for KnowledgeBackground {
+    fn drop(&mut self) {
+        self.runtime.maintenance_authority(false);
+        self.runner.set_enabled(false);
+        self.cancel.cancel();
+    }
+}
+async fn serve(
+    runtime: KnowledgeRuntime,
+    client: Client,
+    runner: Rc<MaintenanceRunner>,
+    cancel: CancellationToken,
+    schedule_ms: u64,
+) {
+    let mut timer = tokio::time::interval(std::time::Duration::from_millis(schedule_ms));
+    loop {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => break,
+            _ = timer.tick() => {
+                let job = cycle(&runtime, &client, &runner);
+                tokio::pin!(job);
+                let result = tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    result = &mut job => result,
+                };
+                if let Err(error) = result {
+                    *runtime.maintenance_error.borrow_mut() = Some(error.clone());
+                    tracing::warn!(event="knowledge_maintenance_failed",
+                        error_kind=error.kind(), "知识维护未发布，保留原文");
+                }
+            }
+        }
+    }
+}
+async fn cycle(
+    runtime: &KnowledgeRuntime,
+    client: &Client,
+    runner: &MaintenanceRunner,
+) -> Result<()> {
+    let snapshot = client.durable_snapshot().await?;
+    runtime.ingest(&snapshot)?;
+    for publication in runtime.store.publications("maintenance").map_err(bridge)? {
+        if publication.lease.job == "historian" {
+            let _ = deliver(client, publication).await;
+        }
+    }
+    runner.run_due().await.map_err(bridge)?;
+    for session in snapshot.sessions.values() {
+        if session.recovery.sources.is_empty() {
+            continue;
+        }
+        let mut frozen = session.clone();
+        // sources只在已确认Journal边界登记；不把未登记的尾部当持久前缀。
+        frozen.messages.truncate(frozen.recovery.sources.len());
+        let plan = HistorianPlan::closed(frozen.clone(), vec![2048, 1024]);
+        if plan.validate().is_err() {
+            continue;
+        }
+        let prefix = ClosedPrefix {
+            session: session.id.to_string(),
+            revision: session.context_revision,
+            sources: frozen.recovery.sources[..plan.end]
+                .iter()
+                .map(|entry| runtime.source(&entry.reference))
+                .collect::<Result<_>>()?,
+            text: serde_json::to_string(&frozen.messages[..plan.end])?,
+            projection_operations: vec![frozen.recovery.historian_generation.to_string()],
+        };
+        let publication = runner
+            .run(JobKind::Historian, Some(prefix))
+            .await
+            .map_err(bridge)?;
+        deliver(client, publication).await?;
+    }
+    Ok(())
+}
+async fn deliver(client: &Client, publication: Publication) -> Result<()> {
+    let (reply, response) = oneshot::channel();
+    client
+        .tx
+        .send(crate::coordinator::Input::Worker(
+            crate::runner::WorkerEvent::Knowledge { publication, reply },
+        ))
+        .await
+        .map_err(|_| Error::Interrupted)?;
+    response.await.map_err(|_| Error::Interrupted)?
+}
+struct FileCondition {
+    root: std::path::PathBuf,
+}
+impl ConditionChecker for FileCondition {
+    fn check(
+        &self,
+        condition: String,
+        cancel: CancellationToken,
+    ) -> futures_util::future::LocalBoxFuture<'_, knowledge::Result<Option<String>>> {
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err(knowledge::Error::Cancelled);
+            }
+            let relative = condition
+                .strip_prefix("file_exists:")
+                .ok_or_else(|| knowledge::Error::Invalid("条件需file_exists:相对路径".into()))?;
+            let root = self
+                .root
+                .canonicalize()
+                .map_err(|_| knowledge::Error::Denied)?;
+            let path = self.root.join(relative);
+            let Ok(path) = path.canonicalize() else {
+                return Ok(None);
+            };
+            if !path.starts_with(root) {
+                return Err(knowledge::Error::Denied);
+            }
+            Ok(path
+                .is_file()
+                .then(|| format!("已观测项目文件存在：{relative}")))
+        })
+    }
+}
+
+impl crate::coordinator::Engine {
+    pub(crate) fn consume_knowledge(&mut self, publication: Publication) -> Result<()> {
+        let runtime = self
+            .knowledge
+            .as_ref()
+            .ok_or_else(|| Error::Configuration("未装配知识库".into()))?;
+        let receipt = format!(
+            "{}:{}:{}",
+            publication.lease.job, publication.lease.holder, publication.lease.generation
+        );
+        let recorded = runtime.store.publications("maintenance").map_err(bridge)?;
+        if !recorded.iter().any(|record| {
+            record.lease == publication.lease && record.actions == publication.actions
+        }) {
+            return Err(Error::PermissionDenied("非持久化publication".into()));
+        }
+        let [
+            MaintenanceAction::History {
+                prefix,
+                compartments,
+            },
+        ] = publication.actions.as_slice()
+        else {
+            return Err(Error::InvalidArguments("非Historian发布".into()));
+        };
+        let id: Id = prefix
+            .session
+            .parse()
+            .map_err(|_| Error::InvalidArguments("session".into()))?;
+        let session = self.snapshot.sessions.get(&id).ok_or(Error::Cancelled)?;
+        if session.recovery.knowledge_publications.contains(&receipt) {
+            return Ok(());
+        }
+        runtime.ingest(&self.snapshot)?;
+        for source in &prefix.sources {
+            runtime
+                .store
+                .original("maintenance", source)
+                .map_err(bridge)?;
+        }
+        let generation = prefix
+            .projection_operations
+            .first()
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| Error::InvalidArguments("投影代次".into()))?;
+        let sources = prefix
+            .sources
+            .iter()
+            .map(|source| runtime.agent_source(source))
+            .collect::<Result<Vec<_>>>()?;
+        let end = sources.len();
+        if end > session.messages.len()
+            || prefix.text != serde_json::to_string(&session.messages[..end])?
+        {
+            return Err(Error::Protocol("闭合前缀已变化".into()));
+        }
+        let digest = crate::context::digest(&session.messages[..end]);
+        let layers = compartments
+            .iter()
+            .map(|layer| Compartment {
+                level: layer.level as u8,
+                sources: sources.clone(),
+                source_revision: prefix.revision,
+                digest,
+                text: layer.summary.clone(),
+                generator: "knowledge.historian/v1".into(),
+                budget: 65536,
+                generation,
+            })
+            .collect();
+        self.publish_compartments(id, prefix.revision, generation, layers)?;
+        self.snapshot
+            .sessions
+            .get_mut(&id)
+            .unwrap()
+            .recovery
+            .knowledge_publications
+            .push(receipt);
+        self.publish(EventKind::Changed);
+        Ok(())
+    }
+}

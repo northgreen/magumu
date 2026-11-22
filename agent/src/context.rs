@@ -59,6 +59,18 @@ impl ContextBuilder {
                 s.start == 0
                     && s.end <= session.messages.len()
                     && s.source_digest == digest(&session.messages[s.start..s.end])
+                    && !session
+                        .recovery
+                        .sources
+                        .get(s.start..s.end)
+                        .is_some_and(|sources| {
+                            sources.iter().any(|entry| {
+                                session
+                                    .recovery
+                                    .deleted_sources
+                                    .contains(&entry.reference.message)
+                            })
+                        })
             });
         let start = summary.map(|s| s.end).unwrap_or(0);
         if let Some(summary) = summary {
@@ -84,6 +96,10 @@ impl ContextBuilder {
         }
         if summary.is_none()
             && let Some(compartment) = session.recovery.compartments.last()
+            && !compartment
+                .sources
+                .iter()
+                .any(|source| session.recovery.deleted_sources.contains(&source.message))
         {
             messages.push(Message::text(
                 "assistant",
