@@ -20,7 +20,7 @@ async fn setup() -> (Application, Client, Rc<Manager>) {
 }
 
 #[tokio::test]
-async fn failed_reload_restores_previous_service_without_replaying_any_task() {
+async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replaying_any_task() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;
@@ -53,13 +53,13 @@ async fn failed_reload_restores_previous_service_without_replaying_any_task() {
             .unwrap();
             assert!(manager.reload("model").await.is_err());
 
-            // 回滚会重新激活旧工厂：组件身份变化，但必须仍能调用原实现
+            // 候选失败不触碰旧工厂，身份、代次及仍可调用的实现完全保留
             let restored = application
                 .provider("agent.model_64656d6f/v2")
                 .await
                 .unwrap()
                 .unwrap();
-            assert_ne!(previous.fiber, restored.fiber);
+            assert_eq!(previous, restored);
             let model = next_agent::components::model::client(application.clone(), "demo");
             let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
             let request = ModelRequest {

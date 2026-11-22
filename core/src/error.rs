@@ -7,6 +7,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
+    RevisionConflict { expected: u64, actual: u64 },
+    InvalidDiscoveryBatch,
     UndeclaredAccess(&'static str),
     InactiveAccess(&'static str),
     StaleActivation,

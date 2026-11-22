@@ -11,6 +11,7 @@ mod tests;
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub revision: u64,
     pub fibers: BTreeMap<FiberId, Fiber>,
     pub reservations: BTreeMap<Slot, FiberId>,
     pub closing: bool,
@@ -56,7 +57,10 @@ impl State {
                     *key,
                     Binding {
                         id: source.identity(provider),
-                        value: source.bindings.get(&slot)?.clone(),
+                        value: source
+                            .bindings
+                            .get(&Slot(*key, source.view.realm(*key)))?
+                            .clone(),
                     },
                 ))
             })
@@ -79,7 +83,10 @@ impl State {
                 self.fibers
                     .get(id)
                     .filter(|source| {
-                        source.state == FiberState::Active && source.bindings.contains_key(&slot)
+                        source.state == FiberState::Active
+                            && source
+                                .bindings
+                                .contains_key(&Slot(*key, source.view.realm(*key)))
                     })
                     .map(|source| source.identity(*id))
             });
@@ -227,7 +234,8 @@ impl State {
                         .get(&slot)
                         .and_then(|p| self.fibers.get(p))
                         .is_none_or(|p| {
-                            p.state != FiberState::Active || !p.bindings.contains_key(&slot)
+                            p.state != FiberState::Active
+                                || !p.bindings.contains_key(&Slot(**key, p.view.realm(**key)))
                         })
                 })
                 .map(|key| key.name)

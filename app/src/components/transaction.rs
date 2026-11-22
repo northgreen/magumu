@@ -1,0 +1,96 @@
+//! 候选先在独立realm完整初始化；一次core命令切换全部发现，不重启旧工厂
+use super::*;
+use composition_core::{DiscoveryChange, FiberId, RealmId, Runtime, View};
+
+struct CandidateGuard {
+    runtime: Runtime,
+    root: Option<FiberId>,
+}
+impl Drop for CandidateGuard {
+    fn drop(&mut self) {
+        if let Some(root) = self.root {
+            let _ = self.runtime.request_dispose(root);
+        }
+    }
+}
+
+impl Manager {
+    pub(super) async fn commit_prepared(
+        &self,
+        prepared: &Prepared,
+        parent: Option<&GuestContext>,
+        grant: Option<&composition_compat::CapabilityGrant>,
+    ) -> Result<FiberId> {
+        let runtime = self.application.runtime();
+        let destination = parent.map_or_else(View::default, GuestContext::view);
+        let realm = RealmId::new();
+        let mut staging = destination.clone();
+        let mut changes = Vec::new();
+        for interface in prepared.config.interfaces() {
+            let key = self
+                .application
+                .interfaces()
+                .service_key(&interface)
+                .map_err(bridge)?;
+            let expected = runtime
+                .provider(key, destination.clone())
+                .await
+                .map_err(|error| bridge(error.into()))?;
+            staging = staging.isolate_service(key, realm);
+            changes.push((key, expected));
+        }
+        let id = if let Some(parent) = parent {
+            self.application
+                .mount_in_view(parent, prepared.component.clone(), staging.clone())
+                .await
+        } else {
+            self.application
+                .mount(prepared.component.clone(), staging.clone())
+                .await
+        }
+        .map_err(bridge)?;
+        let mut guard = CandidateGuard {
+            runtime: runtime.clone(),
+            root: Some(id),
+        };
+        if let Some(graph) = &prepared.graph {
+            graph
+                .wait_ready(&self.application, id)
+                .await
+                .map_err(bridge)?;
+        }
+        let mut batch = Vec::new();
+        for (key, expected) in changes {
+            let candidate = runtime
+                .provider(key, staging.clone())
+                .await
+                .map_err(|error| bridge(error.into()))?
+                .ok_or_else(|| Error::Protocol("候选完整激活但没有发布声明服务".into()))?;
+            batch.push(DiscoveryChange {
+                key,
+                expected,
+                candidate,
+                view: destination.clone(),
+            });
+        }
+        let revision = runtime
+            .discovery_revision()
+            .await
+            .map_err(|error| bridge(error.into()))?;
+        if let Some(grant) = grant {
+            grant.check().map_err(bridge)?;
+        }
+        let committed = runtime
+            .cutover(revision, batch)
+            .await
+            .map_err(|error| bridge(error.into()))?;
+        guard.root = None;
+        // 清理只提交给core，不在已提交发现后声称外部副作用已回滚
+        for displaced in committed.displaced {
+            runtime
+                .request_dispose(displaced)
+                .map_err(|error| bridge(error.into()))?;
+        }
+        Ok(id)
+    }
+}

@@ -42,7 +42,7 @@ pub(super) async fn prepare(
     } = &config.target
     {
         let graph = application
-            .prepare_assembly(definition.clone(), inputs.clone())
+            .prepare_assembly(*definition.clone(), inputs.clone())
             .await
             .map_err(bridge)?;
         // 描述注册归应用目录；受限副本只持有服务槽和主体撤销令牌

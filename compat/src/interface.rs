@@ -88,6 +88,16 @@ impl Interfaces {
         }
         Ok(())
     }
+    /// 当前目录保留服务集合，仅继承签发主体的实时撤销链
+    pub fn inherit_grants(&self, source: &Self) -> Result<Self> {
+        source.check_grants()?;
+        let mut directory = self.clone();
+        let grants = source.0.read().expect("interface lock").grants.clone();
+        for grant in grants {
+            directory = directory.guarded(grant)?;
+        }
+        Ok(directory)
+    }
     /// 独立于服务发现的宿主显式能力，普通目录默认没有graph等管理对象
     pub fn grant_capability(&self, name: String, object: crate::Object) -> Result<()> {
         self.check_grants()?;

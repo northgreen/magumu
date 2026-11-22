@@ -12,6 +12,13 @@ pub(crate) type Invoke =
     Box<dyn FnOnce(Value, Option<Policy>) -> BoxFuture<'static, Result<Effect<Value>>> + Send>;
 
 pub(crate) enum Command {
+    DiscoveryRevision(Reply<u64>),
+    Providers(Vec<crate::ServiceKey>, View, Reply<Vec<Option<BindingId>>>),
+    Cutover(
+        u64,
+        Vec<super::DiscoveryChange>,
+        Reply<super::DiscoveryCommit>,
+    ),
     Insert {
         component: Component,
         parent: Option<BindingId>,

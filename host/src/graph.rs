@@ -1,10 +1,10 @@
 //! 显式签发的图管理能力；不出现在普通Kernel中，清单不能自行声明可信
 //!
-//! 本协议管理本控制器创建的装配，尚不提供发现批次切换或authority迁移。
+//! 本协议提供主体授权、隔离候选和Runtime发现批次切换。
 //! prepare/mount发布前复核授权；撤销不等待Backend编译或组件初始化。
 //! 已接受的退役必须排空清理，撤权不撤销其资源回收责任。
-// TODO: 将候选隔离/发现批次提交与authority状态迁移接入同一core事务，
-// 完成后再提供replace和应用全权profile；不能通过退役旧实例后重激活模拟回滚。
+// TODO: authority状态迁移仍须显式export/import和quiesce/drain协议，
+// 发现原子切换不能代替业务状态迁移，也不能重激活旧工厂模拟回滚。
 use crate::{Application, InstalledComponent, portable_assembly::PreparedGraph};
 use composition_compat::{
     ComponentValue, Error, ExportObject, GuestContext, ObjectRef, Result, Value,
@@ -13,6 +13,7 @@ use composition_compat::{
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 mod difference;
 mod interface;
+mod replacement;
 use difference::definition_names;
 pub use interface::GraphControlClient;
 
@@ -29,6 +30,7 @@ pub struct GraphSnapshot {
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "composition.graph.difference", version = 1)]
 pub struct CandidateDifference {
+    pub runtime_revision: u64,
     pub revision: u64,
     pub candidate: u64,
     pub provides: Vec<String>,
@@ -60,6 +62,9 @@ impl From<Error> for GraphFailure {
         match error {
             Error::CapabilityRevoked => Self::Revoked,
             Error::RevisionConflict { expected, actual } => {
+                Self::RevisionConflict { expected, actual }
+            }
+            Error::Core(composition_core::Error::RevisionConflict { expected, actual }) => {
                 Self::RevisionConflict { expected, actual }
             }
             Error::InvalidOperation(message) => Self::InvalidOperation { message },
@@ -98,10 +103,14 @@ struct State {
 }
 #[derive(Clone)]
 struct Candidate {
+    runtime_revision: u64,
+    providers: Vec<(String, Option<composition_core::BindingId>)>,
     revision: u64,
     graph: PreparedGraph,
 }
 struct Grant {
+    capability: composition_compat::CapabilityGrant,
+    directory: composition_compat::Interfaces,
     parent: Option<u64>,
     active: bool,
 }
@@ -123,11 +132,12 @@ impl GraphAuthority {
     /// 仅宿主持有的撤销入口；已签发Object和子委托在下一次调用同时失效
     pub fn revoke(&self, id: u64) -> Result<()> {
         let mut state = self.0.state.borrow_mut();
-        state
+        let grant = state
             .grants
             .get_mut(&id)
-            .ok_or_else(|| Error::InvalidOperation("未知图授权".into()))?
-            .active = false;
+            .ok_or_else(|| Error::InvalidOperation("未知图授权".into()))?;
+        grant.active = false;
+        grant.capability.revoke();
         state.revision += 1;
         Ok(())
     }
@@ -139,16 +149,40 @@ impl GraphAuthority {
             ));
         }
         let id = self.next_id()?;
+        let capability = if let Some(parent) = parent {
+            self.0
+                .state
+                .borrow()
+                .grants
+                .get(&parent)
+                .ok_or(Error::CapabilityRevoked)?
+                .capability
+                .delegate()?
+        } else {
+            composition_compat::CapabilityGrant::default()
+        };
+        let directory = if let Some(parent) = parent {
+            owner
+                .interfaces()
+                .inherit_grants(&self.0.state.borrow().grants[&parent].directory)?
+        } else {
+            owner.interfaces()
+        };
         let control = Rc::new(GraphControl {
             control: ControlState {
                 authority: self.clone(),
                 grant: id,
             },
         });
-        let object = control.export(&self.0.application.executor(), owner)?;
+        let object = control.export(
+            &self.0.application.executor(),
+            owner.with_interfaces(directory.clone()),
+        )?;
         self.0.state.borrow_mut().grants.insert(
             id,
             Grant {
+                capability,
+                directory,
                 parent,
                 active: true,
             },
@@ -178,6 +212,17 @@ struct ControlState {
 }
 
 impl ControlState {
+    fn directory(&self) -> Result<composition_compat::Interfaces> {
+        self.authorize()?;
+        let state = self.authority.0.state.borrow();
+        let grant = &state.grants[&self.grant];
+        self.authority
+            .0
+            .application
+            .interfaces()
+            .inherit_grants(&grant.directory)?
+            .guarded(grant.capability.clone())
+    }
     fn authorize(&self) -> Result<()> {
         let state = self.authority.0.state.borrow();
         let mut current = Some(self.grant);
@@ -252,9 +297,23 @@ impl ControlState {
             .await?;
         self.check_revision(expected_revision)?;
         let id = self.authority.next_id()?;
+        let app = &self.authority.0.application;
+        let mut providers = Vec::new();
+        for name in definition_names(prepared.definition()).0 {
+            let binding = match app.provider(&name).await {
+                Ok(binding) => binding,
+                Err(Error::UnknownInterface(_)) => None,
+                Err(error) => return Err(error),
+            };
+            providers.push((name, binding));
+        }
+        let runtime_revision = app.runtime().discovery_revision().await?;
+        self.check_revision(expected_revision)?;
         self.authority.0.state.borrow_mut().candidates.insert(
             id,
             Candidate {
+                runtime_revision,
+                providers,
                 revision: expected_revision,
                 graph: prepared,
             },
@@ -285,6 +344,7 @@ impl ControlState {
         }
         self.check_revision(candidate_graph.revision)?;
         Ok(CandidateDifference {
+            runtime_revision: candidate_graph.runtime_revision,
             revision: candidate_graph.revision,
             candidate,
             provides,
@@ -331,7 +391,7 @@ impl ControlState {
         // 产品实例归应用根所有，不能归临时管理调用；撤销能力不等于销毁产品状态
         let installed = graph
             .graph
-            .install_in(app, &app.root()?, app.interfaces())
+            .install_in(app, &app.root()?, self.directory()?)
             .await?;
         if let Err(error) = self.check_revision(expected_revision) {
             installed.retire().await?;

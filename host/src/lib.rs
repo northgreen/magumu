@@ -167,6 +167,20 @@ impl Application {
         self.mount_under(parent.clone(), component, parent.view())
             .await
     }
+    /// 受信装配者使用隔离View准备候选，所有权仍属于原父节点
+    pub async fn mount_in_view(
+        &self,
+        parent: &GuestContext,
+        component: composition_core::Component,
+        view: View,
+    ) -> Result<FiberId> {
+        if !parent.belongs_to(&self.runtime()) {
+            return Err(Error::InvalidDefinition(
+                "候选父作用域属于其他Runtime".into(),
+            ));
+        }
+        self.mount_under(parent.clone(), component, view).await
+    }
     async fn mount_under(
         &self,
         parent: GuestContext,

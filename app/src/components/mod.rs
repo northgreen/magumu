@@ -14,6 +14,7 @@ mod service;
 mod test_language;
 #[cfg(test)]
 mod tests;
+mod transaction;
 mod trust;
 #[cfg(test)]
 mod trust_tests;
@@ -172,7 +173,7 @@ impl Manager {
         loop {
             let before = needed.len();
             for module in manifests {
-                if needed.contains(&module.interface()) {
+                if module.interfaces().iter().any(|name| needed.contains(name)) {
                     needed.extend(module.load_dependencies());
                 }
             }
@@ -183,7 +184,7 @@ impl Manager {
         self.install_many(
             manifests
                 .iter()
-                .filter(|module| needed.contains(&module.interface()))
+                .filter(|module| module.interfaces().iter().any(|name| needed.contains(name)))
                 .cloned()
                 .collect(),
         )
@@ -292,69 +293,9 @@ impl Manager {
         if let Some(grant) = &grant {
             grant.check().map_err(bridge)?;
         }
-        let mut previous = self.records.borrow_mut().remove(&name);
-        if let Some(record) = previous.as_mut() {
-            record.registration.take();
-            if let Err(error) = self.application.retire(record.id).await.map_err(bridge) {
-                self.records
-                    .borrow_mut()
-                    .insert(name, previous.expect("旧模块存在"));
-                return Err(error);
-            }
-        }
-        let keys = prepared
-            .config
-            .interfaces()
-            .iter()
-            .map(|name| {
-                self.application
-                    .interfaces()
-                    .service_key(name)
-                    .map_err(bridge)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let existing = self
-            .application
-            .status()
-            .await
-            .map_err(bridge)?
-            .fibers
-            .iter()
-            .filter(|fiber| !fiber.retired && fiber.provided.iter().any(|key| keys.contains(key)))
-            .map(|fiber| fiber.id)
-            .collect::<Vec<_>>();
-        for id in existing {
-            self.application.retire(id).await.map_err(bridge)?;
-        }
-        let result = self.mount(&prepared, parent.as_ref()).await;
-        let id = match result {
-            Ok(id) => id,
-            Err(error) => {
-                if let Some(old) = previous {
-                    match self.mount(&old.prepared, parent.as_ref()).await {
-                        Ok(id) => {
-                            let registration = self.register(&old.prepared.config).await?;
-                            self.records.borrow_mut().insert(
-                                name.clone(),
-                                Record {
-                                    prepared: old.prepared,
-                                    id,
-                                    registration,
-                                    origin: old.origin,
-                                },
-                            );
-                        }
-                        Err(rollback) => {
-                            self.retain_code(old);
-                            return Err(Error::Protocol(format!(
-                                "替换失败：{error}；恢复旧实现失败：{rollback}"
-                            )));
-                        }
-                    }
-                }
-                return Err(error);
-            }
-        };
+        let id = self
+            .commit_prepared(&prepared, parent.as_ref(), grant.as_ref())
+            .await?;
         let registration = match self.register(&prepared.config).await {
             Ok(registration) => registration,
             Err(error) => {
@@ -362,6 +303,7 @@ impl Manager {
                 return Err(error);
             }
         };
+        let previous = self.records.borrow_mut().remove(&name);
         if let Some(previous) = previous {
             self.retain_code(previous);
         }
@@ -376,76 +318,6 @@ impl Manager {
         );
         tracing::info!(event="component_loaded",component=?id,"受管模块已加载");
         Ok(format!("组件 {name} 已加载"))
-    }
-    async fn mount(
-        &self,
-        prepared: &Prepared,
-        parent: Option<&GuestContext>,
-    ) -> Result<composition_core::FiberId> {
-        let id = if let Some(parent) = parent {
-            self.application
-                .mount_in(parent, prepared.component.clone())
-                .await
-                .map_err(bridge)?
-        } else {
-            self.application
-                .mount(
-                    prepared.component.clone(),
-                    composition_core::View::default(),
-                )
-                .await
-                .map_err(bridge)?
-        };
-        let result = async {
-            if let Some(graph) = &prepared.graph {
-                graph
-                    .wait_ready(&self.application, id)
-                    .await
-                    .map_err(bridge)?;
-            }
-            for interface in prepared.config.interfaces() {
-                let scope = self
-                    .application
-                    .scope("app.component.verify", vec![interface.clone()])
-                    .await
-                    .map_err(bridge)?;
-                let result = scope.require(&interface).await.map(|_| ()).map_err(bridge);
-                let cleanup = scope.close().await.map_err(bridge);
-                result.and(cleanup)?;
-            }
-            if let ComponentTarget::Adapter { api_type, version } = &prepared.config.target {
-                let providers = self
-                    .providers
-                    .borrow()
-                    .values()
-                    .filter(|provider| {
-                        provider.adapter == *api_type && provider.adapter_version == *version
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                for provider in providers {
-                    for model in &provider.models {
-                        let name =
-                            next_agent::components::model::interface(&provider.model_id(model));
-                        let scope = self
-                            .application
-                            .scope("app.adapter.verify-model", vec![name.clone()])
-                            .await
-                            .map_err(bridge)?;
-                        let result = scope.require(&name).await.map(|_| ()).map_err(bridge);
-                        let cleanup = scope.close().await.map_err(bridge);
-                        result.and(cleanup)?;
-                    }
-                }
-            }
-            Ok::<_, Error>(())
-        }
-        .await;
-        if let Err(error) = result {
-            self.application.retire(id).await.map_err(bridge)?;
-            return Err(error);
-        }
-        Ok(id)
     }
     async fn register(&self, config: &ComponentConfig) -> Result<Option<Registration>> {
         if let ComponentTarget::Tool { spec } = &config.target {

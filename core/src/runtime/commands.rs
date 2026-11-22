@@ -11,6 +11,20 @@ use crate::{
 impl Driver {
     pub(super) fn command(&mut self, command: Command) {
         match command {
+            Command::Providers(keys, view, reply) => {
+                let providers = keys
+                    .into_iter()
+                    .map(|key| self.discovered(Slot(key.0, view.realm(key.0))))
+                    .collect();
+                let _ = reply.send(Ok(providers));
+            }
+            Command::DiscoveryRevision(reply) => {
+                let _ = reply.send(Ok(self.state.revision));
+            }
+            Command::Cutover(revision, changes, reply) => {
+                let result = self.cutover(revision, changes);
+                let _ = reply.send(result);
+            }
             Command::Insert {
                 component,
                 parent,
@@ -18,6 +32,9 @@ impl Driver {
                 reply,
             } => {
                 let result = self.insert(component, parent, view);
+                if result.is_ok() {
+                    self.state.revision += 1;
+                }
                 let _ = reply.send(result);
             }
             Command::Retire(id, reply) => {
@@ -27,6 +44,9 @@ impl Driver {
                     .get_mut(&id)
                     .ok_or(Error::UnknownFiber(id))
                     .map(|f| f.retired = true);
+                if result.is_ok() {
+                    self.state.revision += 1;
+                }
                 let _ = reply.send(result);
             }
             Command::RetireChild(who, id, cleanup, reply) => {
@@ -43,10 +63,12 @@ impl Driver {
                     });
                 if result.is_ok() {
                     self.state.fibers.get_mut(&id).unwrap().retired = true;
+                    self.state.revision += 1;
                 }
                 let _ = reply.send(result);
             }
             Command::Discard(id) => {
+                self.state.revision += 1;
                 let mut pending = vec![id];
                 while let Some(id) = pending.pop() {
                     pending.extend(
@@ -69,7 +91,9 @@ impl Driver {
                         .filter(|fiber| {
                             !fiber.retired
                                 && fiber.state == FiberState::Active
-                                && fiber.bindings.contains_key(&slot)
+                                && fiber
+                                    .bindings
+                                    .contains_key(&Slot(key, fiber.view.realm(key)))
                         })
                         .map(|fiber| fiber.identity(*id))
                 });
@@ -273,6 +297,7 @@ impl Driver {
         }
         let parent = f.parent.zip(f.parent_receipt);
         self.state.fibers.remove(&id);
+        self.state.revision += 1;
         // 子组件已退役且全部资源排空，父级对应逆操作只剩UnknownFiber→Ok，可一并回收
         if let Some((parent, receipt)) = parent
             && let Some(owner) = self.state.fibers.get_mut(&parent)

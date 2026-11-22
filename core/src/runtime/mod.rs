@@ -1,4 +1,5 @@
 mod commands;
+mod discovery;
 mod driver;
 pub(crate) mod protocol;
 mod state;
@@ -8,6 +9,21 @@ use protocol::Command;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+/// 已隔离激活的候选服务；expected精确绑定旧提供者身份及代次
+#[derive(Clone)]
+pub struct DiscoveryChange {
+    pub key: crate::ServiceKey,
+    pub view: View,
+    pub expected: Option<crate::BindingId>,
+    pub candidate: crate::BindingId,
+}
+
+#[derive(Clone, Debug)]
+pub struct DiscoveryCommit {
+    pub revision: u64,
+    pub displaced: Vec<FiberId>,
+}
+
 /// Cloneable command handle. The driver owns accepted work independently of
 /// callers. Call shutdown explicitly before dropping the enclosing Tokio runtime.
 #[derive(Clone)]
@@ -16,6 +32,27 @@ pub struct Runtime {
     local: bool,
 }
 impl Runtime {
+    pub async fn discovery_revision(&self) -> Result<u64> {
+        self.request(Command::DiscoveryRevision).await
+    }
+    /// 同一个命令观察整批发现，避免多次单键查询跨过cutover边界
+    pub async fn providers(
+        &self,
+        keys: Vec<crate::ServiceKey>,
+        view: View,
+    ) -> Result<Vec<Option<crate::BindingId>>> {
+        self.request(|reply| Command::Providers(keys, view, reply))
+            .await
+    }
+    /// 单写者一次校验并切换整批发现，失败不触碰旧实例或重跑旧工厂
+    pub async fn cutover(
+        &self,
+        revision: u64,
+        changes: Vec<DiscoveryChange>,
+    ) -> Result<DiscoveryCommit> {
+        self.request(|reply| Command::Cutover(revision, changes, reply))
+            .await
+    }
     pub fn same_instance(&self, other: &Self) -> bool {
         self.tx.same_channel(&other.tx)
     }

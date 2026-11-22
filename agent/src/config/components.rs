@@ -23,7 +23,7 @@ impl ComponentBackend {
 pub enum ComponentTarget {
     /// 完整声明子图；实例输入不与解释器选项混用
     Assembly {
-        definition: composition_compat::assembly::AssemblyDefinition,
+        definition: Box<composition_compat::assembly::AssemblyDefinition>,
         #[serde(with = "composition_compat::assembly::input_json")]
         inputs: composition_compat::Value,
         #[serde(default)]

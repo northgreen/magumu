@@ -3,6 +3,13 @@ use super::*;
 
 #[component_interface(namespace = "composition", name = "graph_control", version = 1)]
 impl GraphControl {
+    pub async fn replace(&self, revision: u64, candidate: u64) -> Result<GraphReply<u64>> {
+        Ok(self
+            .control
+            .replace(revision, candidate)
+            .await
+            .map_err(Into::into))
+    }
     pub fn inspect(&self) -> Result<GraphReply<GraphSnapshot>> {
         Ok(self.control.inspect().map_err(Into::into))
     }

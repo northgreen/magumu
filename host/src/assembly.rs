@@ -165,6 +165,17 @@ pub struct InstalledComponent {
     application: Application,
 }
 impl InstalledComponent {
+    pub(crate) fn mounted(
+        application: Application,
+        component: FiberId,
+        interfaces: Vec<String>,
+    ) -> Self {
+        Self {
+            application,
+            component,
+            interfaces,
+        }
+    }
     /// 单接口旧管理门面复用同一组件身份，不重复挂载服务
     pub fn into_service(self) -> Result<crate::Service> {
         if self.interfaces.len() != 1 {
