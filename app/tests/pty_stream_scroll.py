@@ -25,6 +25,8 @@ def main():
     if not 800 <= lines <= 50_000:
         raise ValueError("NEXT_AGENTS_PTY_LINES需在800..50000之间")
     tail = f"STREAM_LINE_{lines - 1:04}"
+    code_bytes = sum(len(f'let STREAM_LINE_{i:04} = "中文历史";\n'.encode())
+                     for i in range(lines)) if code else 0
     resume = threading.Event()
     half = threading.Event()
     finish = threading.Event()
@@ -162,7 +164,12 @@ def main():
                 os.write(master, b"stream output\r")
                 until(lambda: tail in visible())
                 if code:
-                    assert any(cell.fg == "cba6f7" for row in screen.buffer.values() for cell in row.values()), "代码关键字应有Mocha Tree-sitter语义着色"
+                    highlighted = any(cell.fg == "cba6f7" for row in screen.buffer.values() for cell in row.values())
+                    if code_bytes <= 65_536:
+                        assert highlighted, "预算内代码关键字应有Mocha Tree-sitter语义着色"
+                    else:
+                        assert not highlighted, "超64KiB代码块应保留全文并按明确预算降级着色"
+                        print(f"PTY CODE syntax=plain bytes={code_bytes} budget=65536")
                 bottom = anchors()
                 for _ in range(30):
                     os.write(master, b"\x1b[<65;60;12M")
@@ -200,6 +207,7 @@ def main():
                 assert "STREAM_LINE_0000" in reply and reply.endswith(
                     "STREAM_FINAL_COMPLETE"
                 )
+                assert reply.count("STREAM_LINE_") == lines, "原文不能因显示预算而截断"
                 os.write(master, b"\x04")
                 process.wait(timeout=8)
                 assert process.returncode == 0
