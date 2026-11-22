@@ -21,6 +21,7 @@ fn diagram_worker_has_kernel_memory_and_cpu_limits() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
+        None,
     );
     let path = format!("/proc/{}/limits", worker.0.id());
     let deadline = Instant::now() + Duration::from_secs(1);
@@ -45,7 +46,9 @@ fn diagram_worker_has_kernel_memory_and_cpu_limits() {
 #[test]
 fn diagram_parent_timeout_and_cancel_reap_real_child() {
     for cancelled in [false, true] {
-        let mut worker = Worker(Command::new("/bin/sleep").arg("10").spawn().unwrap());
+        let mut command = Command::new("/bin/sleep");
+        command.arg("10");
+        let mut worker = Worker::launch(command).unwrap();
         let pid = worker.0.id() as libc::pid_t;
         let cancel = tokio_util::sync::CancellationToken::new();
         if cancelled {
@@ -66,5 +69,62 @@ fn diagram_parent_timeout_and_cancel_reap_real_child() {
         // SAFETY:空status表示忽略退出码，仅检查本测试创建的子进程已被wait回收
         let remaining = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
         assert_eq!(remaining, -1, "子进程必须已回收");
+    }
+}
+
+#[test]
+fn diagram_worker_protocol_rejects_versions_malformed_and_large_output() {
+    assert_eq!(decode(b"OK\ngrid".to_vec()), Err(Failure::Backend));
+    assert_eq!(
+        decode(b"NEXT-DIAGRAM/2\nOK\ngrid".to_vec()),
+        Err(Failure::Backend)
+    );
+    assert_eq!(
+        decode(b"NEXT-DIAGRAM/1\nOK\n\xff".to_vec()),
+        Err(Failure::Backend)
+    );
+    assert_eq!(
+        decode(vec![b'a'; OUTPUT_BYTES as usize + 1]),
+        Err(Failure::GridBudget)
+    );
+    assert_eq!(
+        decode("NEXT-DIAGRAM/1\nOK\n中文\n".as_bytes().to_vec()),
+        Ok("中文\n".into())
+    );
+    assert_eq!(
+        decode(b"NEXT-DIAGRAM/1\nERR syntax\n".to_vec()),
+        Err(Failure::InvalidSource)
+    );
+}
+
+#[test]
+fn diagram_request_carries_version_before_untrusted_source() {
+    let mut bytes = Vec::new();
+    write_request(&mut bytes, "mindmap\n  root((中文))").unwrap();
+    assert_eq!(
+        bytes,
+        b"NEXT-DIAGRAM/1\nmindmap\n  root((\xe4\xb8\xad\xe6\x96\x87))"
+    );
+}
+
+#[test]
+fn diagram_launch_failure_is_explicit_and_does_not_consume_slot() {
+    let command = Command::new("/nonexistent/next-diagram-worker");
+    assert!(matches!(Worker::launch(command), Err(Failure::Backend)));
+}
+
+#[test]
+fn standard_install_and_development_lookup_use_adjacent_worker() {
+    let root = std::env::temp_dir().join("diagram install 中文 &");
+    let expected = root.join(format!(
+        "next-diagram-worker{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    for executable in [
+        root.join("next-agents"),
+        root.join("deps/test"),
+        root.join("examples/demo"),
+    ] {
+        assert_eq!(installed_worker_path(&executable).unwrap(), expected);
     }
 }

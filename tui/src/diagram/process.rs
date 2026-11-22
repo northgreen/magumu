@@ -9,6 +9,11 @@ use std::{
 };
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 const OUTPUT_BYTES: u64 = 524_288;
+const PROTOCOL: &str = "NEXT-DIAGRAM/1\n";
+#[cfg(test)]
+#[path = "process_lifecycle_tests.rs"]
+mod lifecycle_tests;
+mod platform;
 #[cfg(test)]
 #[path = "process_tests.rs"]
 mod tests;
@@ -29,15 +34,35 @@ impl Drop for Slot {
     }
 }
 /// Drop在所有异常/超时路径回收子进程；不留下僵尸或脱管后台布局
-struct Worker(Child);
-impl Drop for Worker {
-    fn drop(&mut self) {
+struct Worker(Child, Option<platform::Isolation>);
+impl Worker {
+    fn launch(mut command: Command) -> Result<Self, Failure> {
+        let child = command.spawn().map_err(|_| Failure::Backend)?;
+        let mut worker = Self(child, None);
+        worker.1 = Some(platform::Isolation::attach(&worker.0).map_err(|_| Failure::Backend)?);
+        Ok(worker)
+    }
+    fn terminate(&mut self) {
+        // Windows先关闭Job，确保所有管道写端所属后代也终止，再join读线程
+        self.1 = None;
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
 fn worker_path() -> Result<std::path::PathBuf, Failure> {
+    if let Some(path) = std::env::var_os("NEXT_AGENTS_DIAGRAM_WORKER") {
+        let path = std::path::PathBuf::from(path);
+        return path.is_absolute().then_some(path).ok_or(Failure::Backend);
+    }
     let executable = std::env::current_exe().map_err(|_| Failure::Backend)?;
+    installed_worker_path(&executable)
+}
+fn installed_worker_path(executable: &std::path::Path) -> Result<std::path::PathBuf, Failure> {
     let mut directory = executable.parent().ok_or(Failure::Backend)?;
     if directory
         .file_name()
@@ -54,38 +79,48 @@ pub(super) fn run(
     request: &Request,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<String, Failure> {
+    run_with_launcher(request, cancel, spawn_worker)
+}
+/// 可替换启动边界供本地生命周期夹具使用；生产固定为邻接/显式worker
+fn run_with_launcher(
+    request: &Request,
+    cancel: &tokio_util::sync::CancellationToken,
+    launch: impl FnOnce() -> Result<Worker, Failure>,
+) -> Result<String, Failure> {
     let _slot = Slot::acquire()?;
-    let mut worker = spawn_worker(&request.source)?;
+    let mut worker = launch()?;
     let reader = output_reader(&mut worker)?;
+    let input = worker.0.stdin.take().ok_or(Failure::Backend)?;
+    let source = request.source.clone();
+    // 输入也可能堵塞；交给独立线程，墙钟/取消覆盖写管道与读管道全生命周期
+    let writer = std::thread::spawn(move || write_request(input, &source));
     let result = wait(&mut worker, request.options.timeout_ms, cancel);
-    if result.is_err() {
-        let _ = worker.0.kill();
-    }
+    worker.terminate();
     let bytes = reader
         .join()
         .map_err(|_| Failure::Backend)?
         .map_err(|_| Failure::Backend)?;
+    let written = writer.join().map_err(|_| Failure::Backend)?;
+    if bytes.len() as u64 > OUTPUT_BYTES {
+        return Err(Failure::GridBudget);
+    }
     result?;
+    written.map_err(|_| Failure::Backend)?;
     decode(bytes)
 }
-fn spawn_worker(source: &str) -> Result<Worker, Failure> {
-    let mut worker = Worker(
-        Command::new(worker_path()?)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| Failure::Backend)?,
-    );
-    worker
-        .0
-        .stdin
-        .take()
-        .ok_or(Failure::Backend)?
-        .write_all(source.as_bytes())
-        .map_err(|_| Failure::Backend)?;
-    Ok(worker)
+fn spawn_worker() -> Result<Worker, Failure> {
+    let mut command = Command::new(worker_path()?);
+    command
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Command直接传可执行路径，不经过shell；Windows由标准库编码/quote参数
+    Worker::launch(command)
+}
+fn write_request(mut input: impl Write, source: &str) -> std::io::Result<()> {
+    input.write_all(PROTOCOL.as_bytes())?;
+    input.write_all(source.as_bytes())
 }
 fn output_reader(
     worker: &mut Worker,
@@ -105,7 +140,8 @@ fn decode(bytes: Vec<u8>) -> Result<String, Failure> {
         return Err(Failure::GridBudget);
     }
     let text = String::from_utf8(bytes).map_err(|_| Failure::Backend)?;
-    match text.as_str() {
+    let text = text.strip_prefix(PROTOCOL).ok_or(Failure::Backend)?;
+    match text {
         "ERR grid\n" => Err(Failure::GridBudget),
         "ERR timeout\n" => Err(Failure::Timeout),
         "ERR syntax\n" => Err(Failure::InvalidSource),
@@ -135,11 +171,19 @@ fn wait(
 }
 /// 只有worker调用。不能在多线程宿主内设置全局进程限额
 pub fn worker_main() -> std::io::Result<()> {
-    limits()?;
+    platform::limits()?;
     let mut source = String::new();
     std::io::stdin()
-        .take(super::backend::MAX_SOURCE as u64 + 1)
+        .take(super::backend::MAX_SOURCE as u64 + PROTOCOL.len() as u64 + 1)
         .read_to_string(&mut source)?;
+    #[cfg(windows)]
+    platform::verify_attachment()?;
+    let source = source
+        .strip_prefix(PROTOCOL)
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "图表worker协议版本不匹配")
+        })?
+        .to_owned();
     let request = Request {
         source,
         generation: 0,
@@ -153,6 +197,7 @@ pub fn worker_main() -> std::io::Result<()> {
     };
     let reply = super::backend::render_in_worker(&request);
     let mut stdout = std::io::stdout().lock();
+    stdout.write_all(PROTOCOL.as_bytes())?;
     if let Some(failure) = reply.failure {
         return stdout.write_all(match failure {
             Failure::GridBudget => b"ERR grid\n",
@@ -166,26 +211,4 @@ pub fn worker_main() -> std::io::Result<()> {
         writeln!(stdout, "{}", row.text)?;
     }
     Ok(())
-}
-#[cfg(target_os = "linux")]
-fn limits() -> std::io::Result<()> {
-    for (resource, bytes) in [(libc::RLIMIT_AS, 192 * 1024 * 1024), (libc::RLIMIT_CPU, 1)] {
-        let limit = libc::rlimit {
-            rlim_cur: bytes,
-            rlim_max: bytes,
-        };
-        // SAFETY:有效的局部rlimit指针；仅降低本worker限额，不影响父进程
-        if unsafe { libc::setrlimit(resource, &limit) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-    }
-    Ok(())
-}
-#[cfg(not(target_os = "linux"))]
-fn limits() -> std::io::Result<()> {
-    // TODO:提供其他平台的硬内存限额后开放默认布局；不能静默退回无隔离线程
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "此平台尚无图表进程内存隔离",
-    ))
 }
