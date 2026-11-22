@@ -8,6 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+// 队列断言与独立生命周期夹具共享进程级配额；仅串行这些测试，不改生产并发
+#[cfg(test)]
+static TEST_PROCESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const OUTPUT_BYTES: u64 = 524_288;
 const PROTOCOL: &str = "NEXT-DIAGRAM/1\n";
 #[cfg(test)]
@@ -56,11 +59,14 @@ impl Drop for Worker {
 }
 fn worker_path() -> Result<std::path::PathBuf, Failure> {
     if let Some(path) = std::env::var_os("NEXT_AGENTS_DIAGRAM_WORKER") {
-        let path = std::path::PathBuf::from(path);
-        return path.is_absolute().then_some(path).ok_or(Failure::Backend);
+        return explicit_worker_path(path);
     }
     let executable = std::env::current_exe().map_err(|_| Failure::Backend)?;
     installed_worker_path(&executable)
+}
+fn explicit_worker_path(path: std::ffi::OsString) -> Result<std::path::PathBuf, Failure> {
+    let path = std::path::PathBuf::from(path);
+    path.is_absolute().then_some(path).ok_or(Failure::Backend)
 }
 fn installed_worker_path(executable: &std::path::Path) -> Result<std::path::PathBuf, Failure> {
     let mut directory = executable.parent().ok_or(Failure::Backend)?;
@@ -96,11 +102,11 @@ fn run_with_launcher(
     let writer = std::thread::spawn(move || write_request(input, &source));
     let result = wait(&mut worker, request.options.timeout_ms, cancel);
     worker.terminate();
-    let bytes = reader
-        .join()
-        .map_err(|_| Failure::Backend)?
-        .map_err(|_| Failure::Backend)?;
-    let written = writer.join().map_err(|_| Failure::Backend)?;
+    // 两线程都必须join，即使其中一个报告I/O错误也不能提前丢弃另一个句柄
+    let bytes = reader.join().map_err(|_| Failure::Backend);
+    let written = writer.join().map_err(|_| Failure::Backend);
+    let bytes = bytes?.map_err(|_| Failure::Backend)?;
+    let written = written?;
     if bytes.len() as u64 > OUTPUT_BYTES {
         return Err(Failure::GridBudget);
     }

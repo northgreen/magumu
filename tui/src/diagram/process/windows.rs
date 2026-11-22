@@ -3,9 +3,10 @@ use std::{io, os::windows::io::AsRawHandle};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE},
     System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject,
     },
 };
 
@@ -19,9 +20,11 @@ impl Isolation {
         }
         let job = Self(handle);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+            | JOB_OBJECT_LIMIT_JOB_MEMORY;
         limits.ProcessMemoryLimit = 192 * 1024 * 1024;
+        limits.JobMemoryLimit = 192 * 1024 * 1024;
         // SAFETY:结构类型/长度匹配API；child句柄在调用期间由Child持有
         let configured = unsafe {
             SetInformationJobObject(
@@ -64,10 +67,14 @@ pub(crate) fn check_limits() -> io::Result<()> {
     if queried == 0 {
         return Err(io::Error::last_os_error());
     }
-    let required = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+    let required = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        | JOB_OBJECT_LIMIT_JOB_MEMORY;
     if limits.BasicLimitInformation.LimitFlags & required != required
         || limits.ProcessMemoryLimit == 0
         || limits.ProcessMemoryLimit > 192 * 1024 * 1024
+        || limits.JobMemoryLimit == 0
+        || limits.JobMemoryLimit > 192 * 1024 * 1024
     {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,

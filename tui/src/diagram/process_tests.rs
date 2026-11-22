@@ -3,6 +3,7 @@ use super::*;
 
 #[test]
 fn diagram_queue_is_bounded_and_releases_slots() {
+    let _guard = TEST_PROCESS_LOCK.lock().unwrap();
     let first = Slot::acquire().unwrap();
     let second = Slot::acquire().unwrap();
     assert_eq!(Slot::acquire().err(), Some(Failure::QueueFull));
@@ -127,4 +128,18 @@ fn standard_install_and_development_lookup_use_adjacent_worker() {
     ] {
         assert_eq!(installed_worker_path(&executable).unwrap(), expected);
     }
+}
+
+#[test]
+fn explicit_worker_path_must_be_absolute_without_shell_interpretation() {
+    assert_eq!(
+        explicit_worker_path("relative/worker".into()),
+        Err(Failure::Backend)
+    );
+    assert_eq!(explicit_worker_path("".into()), Err(Failure::Backend));
+    let path = std::env::temp_dir().join("安装目录 ; & worker");
+    assert_eq!(
+        explicit_worker_path(path.clone().into_os_string()),
+        Ok(path)
+    );
 }

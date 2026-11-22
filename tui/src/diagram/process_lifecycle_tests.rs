@@ -82,6 +82,7 @@ fn request(source: String) -> Request {
 
 #[test]
 fn blocked_input_timeout_and_cancel_are_bounded_and_reaped() {
+    let _guard = TEST_PROCESS_LOCK.lock().unwrap();
     for cancelled in [false, true] {
         // 故意越过源码校验测试传输层；填满管道后writer必须仍受墙钟控制
         let request = request("a".repeat(1024 * 1024));
@@ -118,6 +119,7 @@ fn blocked_input_timeout_and_cancel_are_bounded_and_reaped() {
 
 #[test]
 fn oversized_child_output_is_bounded() {
+    let _guard = TEST_PROCESS_LOCK.lock().unwrap();
     let mut request = request("flowchart LR\nA-->B".into());
     request.options.timeout_ms = 1000;
     assert_eq!(
@@ -132,6 +134,7 @@ fn oversized_child_output_is_bounded() {
 
 #[test]
 fn installed_worker_path_with_spaces_and_shell_characters_renders() {
+    let _guard = TEST_PROCESS_LOCK.lock().unwrap();
     let directory = tempfile::Builder::new()
         .prefix("diagram install ; & ")
         .tempdir()
