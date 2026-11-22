@@ -87,7 +87,7 @@ pub(crate) async fn install(
             use composition_compat::ComponentValue;
             snapshot_with_catalog(&client)
                 .await
-                .map_err(|error| foreign(error))?
+                .map_err(foreign)?
                 .into_value()
         })
     })

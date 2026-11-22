@@ -165,8 +165,9 @@ def main():
         journal = root / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 100, 140, 0, 0))
-        screen = pyte.Screen(140, 100)
+        # 完整卡片及Markdown同时可见；窄屏行为在后半段独立resize验证。
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 140, 140, 0, 0))
+        screen = pyte.Screen(140, 140)
         stream = pyte.ByteStream(screen)
         output = bytearray()
 
@@ -261,7 +262,8 @@ def main():
             assert "-fn OLD_VISIBLE" in text and "+fn NEW_VISIBLE" in text
             assert "STDOUT" in text and "STDERR" in text and "折叠 23 行" in text
             assert (root / "source.rs").read_text() == NEW
-            for marker, expected in [("USER", "1c2c31"), ("TOOL fs.read", "1b2224")]:
+            # 默认Mocha的mantle/surface0，直接检查实际VT单元格。
+            for marker, expected in [("USER", "181825"), ("TOOL fs.read", "313244")]:
                 y = next(y for y, line in enumerate(rows()) if marker in line)
                 x = rows()[y].index(marker)
                 assert screen.buffer[y][x].bg.lower().lstrip("#") == expected, (

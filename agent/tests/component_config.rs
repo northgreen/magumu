@@ -30,7 +30,23 @@ fn manifest() -> Value {
     json!({"name":"model","backend":"lua","path":"module.lua","target":{"kind":"model","alias":"demo"},"requires":[]})
 }
 fn parse(value: Value) -> Result<ComponentConfig> {
-    ComponentConfig::parse(&value.to_string(), std::path::Path::new("/config"))
+    let config = ComponentConfig::parse(&value.to_string(), std::path::Path::new("/config"))?;
+    // 清单语法与宿主授权分开校验；本组断言覆盖未批准的普通profile。
+    config.validate()?;
+    Ok(config)
+}
+#[test]
+fn privileged_manifests_require_explicit_host_profile_after_parsing() {
+    let mut input = manifest();
+    input["target"] = json!({
+        "kind": "service",
+        "interface": "agent.policy/v1"
+    });
+    input["requires"] = json!(["agent.coordinator/v2"]);
+    let config =
+        ComponentConfig::parse(&input.to_string(), std::path::Path::new("/config")).unwrap();
+    assert!(config.validate().is_err());
+    assert!(config.validate_for_profile(true).is_ok());
 }
 #[test]
 fn strict_component_fields_and_capabilities_are_validated_before_loading() {

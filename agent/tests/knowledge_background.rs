@@ -60,8 +60,10 @@ fn config(enabled: bool) -> Config {
     config
 }
 fn seed(root: &std::path::Path) -> Snapshot {
-    let mut snapshot = Snapshot::default();
-    snapshot.next_id = 2;
+    let mut snapshot = Snapshot {
+        next_id: 2,
+        ..Snapshot::default()
+    };
     snapshot.agents.insert(
         1,
         Agent {
@@ -336,10 +338,10 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
                     _=listener.accept()=>panic!("前台绕过共享宿主模型槽"),
                 }
                 reply(&mut first, json!({"actions":[]}).to_string()).await;
-                loop {
+                {
                     let (mut socket, _) = tokio::select! {
-                        _=cancel.cancelled()=>break,
-                        result=listener.accept()=>result.unwrap(),
+                        _ = cancel.cancelled() => return,
+                        result = listener.accept() => result.unwrap(),
                     };
                     observed.set(observed.get() + 1);
                     let _ = read(&mut socket).await;
@@ -353,7 +355,6 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
                     .unwrap()
                     .unwrap();
                     assert_eq!(n, 0, "取消必须关闭连接");
-                    break;
                 }
             });
             let (client, runtime) = boot(root.path(), url, true).await;

@@ -63,7 +63,8 @@ async fn endpoint(replies: Vec<(Value, bool)>) -> (String, Requests, tokio::task
     let task = tokio::task::spawn_local(async move {
         for (delta, tools) in replies {
             let (mut socket, _) = listener.accept().await.unwrap();
-            captured.borrow_mut().push(read_request(&mut socket).await);
+            let request = read_request(&mut socket).await;
+            captured.borrow_mut().push(request);
             respond(&mut socket, delta, tools).await;
         }
     });
@@ -98,8 +99,10 @@ fn runtime(path: &Path) -> KnowledgeRuntime {
     .unwrap()
 }
 fn seed(root: &Path) -> Snapshot {
-    let mut snapshot = Snapshot::default();
-    snapshot.next_id = 2;
+    let mut snapshot = Snapshot {
+        next_id: 2,
+        ..Snapshot::default()
+    };
     snapshot.agents.insert(
         1,
         Agent {

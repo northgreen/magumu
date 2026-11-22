@@ -114,33 +114,14 @@ async fn watch_providers(
         if current == previous {
             continue;
         }
-        let editor_key = interfaces.service_key(super::editor::INTERFACE).ok();
-        let editor = snapshot
-            .fibers
-            .iter()
-            .find(|fiber| {
-                !fiber.retired
-                    && fiber.state == composition_core::FiberState::Active
-                    && editor_key.is_some_and(|key| fiber.provided.contains(&key))
-            })
-            .map(|fiber| composition_core::BindingId {
-                fiber: fiber.id,
-                epoch: fiber.epoch,
-            });
+        // Active不代表已经发布：候选realm也能有活跃实例，必须读取真实发现槽。
+        let Ok(editor) = application.provider(super::editor::INTERFACE).await else {
+            continue;
+        };
+        let Ok(diagram) = application.provider(crate::diagram::INTERFACE).await else {
+            continue;
+        };
         let mut ui = state.borrow_mut();
-        let diagram_key = interfaces.service_key(crate::diagram::INTERFACE).ok();
-        let diagram = snapshot
-            .fibers
-            .iter()
-            .find(|fiber| {
-                !fiber.retired
-                    && fiber.state == composition_core::FiberState::Active
-                    && diagram_key.is_some_and(|key| fiber.provided.contains(&key))
-            })
-            .map(|fiber| composition_core::BindingId {
-                fiber: fiber.id,
-                epoch: fiber.epoch,
-            });
         if ui.diagram_provider != diagram {
             ui.diagram_provider = diagram;
             ui.content_generation = ui.content_generation.wrapping_add(1);
