@@ -39,6 +39,7 @@ impl Worker {
         .await?;
         let mut prepared = rx.await.map_err(|_| Error::Interrupted)??;
         let input = crate::components::context::Projection {
+            workspace: prepared.workspace.clone(),
             session: prepared.session.clone(),
             builder: prepared.builder.clone(),
             system: prepared.system.clone(),
@@ -46,18 +47,22 @@ impl Worker {
             tools: prepared.request.tools.clone(),
             model: prepared.model_name.clone(),
         };
-        let (messages, tokens) =
+        let projected =
             match crate::components::context::project(&self.client.application(), input).await {
                 Ok(value) => value,
-                Err(Error::ContextBudgetExceeded) => (
-                    vec![Message::text(
+                Err(Error::ContextBudgetExceeded) => crate::components::context::Projected {
+                    messages: vec![Message::text(
                         "system",
                         format!("{}\n{}", prepared.system, prepared.live),
                     )],
-                    prepared.builder.limit,
-                ),
+                    tokens: prepared.builder.limit,
+                    instructions: None,
+                },
                 Err(error) => return Err(error),
             };
+        let messages = projected.messages;
+        let tokens = projected.tokens;
+        prepared.instructions = projected.instructions;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::ContextBuilt {
             run: self.run,
@@ -198,6 +203,7 @@ impl Worker {
         if let Err(error) = crate::components::context::project(
             &self.client.application(),
             crate::components::context::Projection {
+                workspace: prepared.workspace.clone(),
                 session: candidate,
                 builder: prepared.builder.clone(),
                 system: prepared.system.clone(),
@@ -257,6 +263,7 @@ impl Worker {
             self.send(WorkerEvent::Request {
                 run: self.run,
                 record: RequestRecord {
+                    instructions: prepared.instructions.clone(),
                     finish: None,
                     model: prepared.model_name.clone(),
                     system_prompt: request.messages[0].content.clone(),

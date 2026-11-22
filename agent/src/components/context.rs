@@ -50,12 +50,21 @@ pub const INTERFACE: &str = "agent.context/v2";
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_projection", version = 1)]
 pub struct Projection {
+    /// 协调器在 Prepare 时冻结的可信工作区；不能从 live 文本反推路径。
+    pub workspace: crate::protocol::PathValue,
     pub session: Session,
     pub builder: ContextBuilder,
     pub system: String,
     pub live: String,
     pub tools: Vec<ToolSpec>,
     pub model: String,
+}
+#[derive(composition_compat::ComponentValue)]
+#[component_value(name = "agent.context_projected", version = 1)]
+pub struct Projected {
+    pub messages: Vec<Message>,
+    pub tokens: usize,
+    pub instructions: Option<crate::instructions::InstructionInventory>,
 }
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_compression", version = 1)]
@@ -97,9 +106,15 @@ fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("上下文组件调用失败：{error}"))
 }
 #[derive(composition_host::Component)]
-struct ContextService {
+pub struct ContextService {
     #[input]
     application: Application,
+}
+impl ContextService {
+    /// 宿主装饰默认上下文时复用完整恢复、Historian、计数及取消行为。
+    pub fn new(application: Application) -> Self {
+        Self { application }
+    }
 }
 #[component_interface(namespace = "agent", name = "context", version = 2)]
 impl ContextService {
@@ -147,7 +162,7 @@ impl ContextService {
     pub async fn project(
         &self,
         input: Projection,
-    ) -> composition_compat::Result<Result<(Vec<Message>, usize)>> {
+    ) -> composition_compat::Result<Result<Projected>> {
         Ok(project_native(&self.application, input).await)
     }
     pub async fn compress(
@@ -238,10 +253,7 @@ pub async fn historian(
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|value| cleanup.map(|_| value))
 }
-async fn project_native(
-    application: &Application,
-    input: Projection,
-) -> Result<(Vec<Message>, usize)> {
+async fn project_native(application: &Application, input: Projection) -> Result<Projected> {
     // 保留UTF-8字节保守预算；提供者计数更大时采用实际值，不能放松硬预算
     let (messages, estimate) = input.builder.build(
         &input.session,
@@ -263,12 +275,13 @@ async fn project_native(
     if tokens > input.builder.budget()? {
         return Err(Error::ContextBudgetExceeded);
     }
-    Ok((messages, tokens))
+    Ok(Projected {
+        messages,
+        tokens,
+        instructions: None,
+    })
 }
-pub(crate) async fn project(
-    application: &Application,
-    input: Projection,
-) -> Result<(Vec<Message>, usize)> {
+pub(crate) async fn project(application: &Application, input: Projection) -> Result<Projected> {
     let scope = application
         .scope("context.projection", vec![INTERFACE.into()])
         .await

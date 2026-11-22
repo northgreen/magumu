@@ -80,6 +80,8 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    pub(super) workspace: crate::protocol::PathValue,
+    pub(super) instructions: Option<crate::instructions::InstructionInventory>,
     pub(super) binding_revision: u64,
     pub(super) request: ModelRequest,
     pub(super) session: Session,
@@ -542,6 +544,8 @@ impl Engine {
         r.steps += 1;
         r.state = RunState::Generating;
         Ok(Prepared {
+            workspace: a.workspace.clone().into(),
+            instructions: None,
             binding_revision: a.revision,
             request: ModelRequest {
                 messages,

@@ -23,7 +23,7 @@ impl crate::ContextBuilder {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ComponentValue)]
 #[component_value(name = "agent.instruction_source", version = 1)]
 pub struct InstructionSource {
     /// 展示路径，不作为可逆文件句柄或授权身份使用。
@@ -49,23 +49,35 @@ pub struct InstructionSnapshot {
     pub sources: Vec<InstructionSource>,
 }
 impl InstructionSnapshot {
+    /// 统一使用上下文的分层指令组装器，来源和正文来自同一个冻结快照。
+    pub fn prompt_for_role(&self, role: &str) -> crate::PromptInstructions {
+        let mut prompt = crate::PromptInstructions {
+            generation: self.generation,
+            ..Default::default()
+        };
+        for section in &self.sections {
+            let entry = crate::InstructionSection {
+                source: section.source.path.clone(),
+                digest: section.source.digest.clone(),
+                text: format!("[{} instructions]\n{}", section.source.scope, section.text),
+            };
+            match section.source.scope.as_str() {
+                "append" => prompt.append.push(entry),
+                "global" => prompt.global.push(entry),
+                _ => prompt.project.push(entry),
+            }
+        }
+        prompt.role.push(crate::InstructionSection {
+            source: "role".into(),
+            digest: String::new(),
+            text: format!("[role instructions]\n{role}"),
+        });
+        prompt
+    }
     /// 宿主协议由 ContextBuilder 单独加在最前；task/mail/history 保持 user/data。
     /// 返回值归本次请求拥有，发布新代次不能修改已有 RequestRecord。
     pub fn system_for_role(&self, role: &str) -> String {
-        let mut sections = self
-            .sections
-            .iter()
-            .filter(|s| s.source.scope != "append")
-            .map(|s| format!("[{} instructions]\n{}", s.source.scope, s.text))
-            .collect::<Vec<_>>();
-        sections.push(format!("[role instructions]\n{role}"));
-        sections.extend(
-            self.sections
-                .iter()
-                .filter(|s| s.source.scope == "append")
-                .map(|s| format!("[append instructions]\n{}", s.text)),
-        );
-        sections.join("\n\n")
+        self.prompt_for_role(role).assemble()
     }
     /// 公开来源查询不默认暴露正文；可信上下文消费者才取完整快照。
     pub fn inventory(&self) -> InstructionInventory {
@@ -76,7 +88,7 @@ impl InstructionSnapshot {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ComponentValue)]
 #[component_value(name = "agent.instruction_inventory", version = 1)]
 pub struct InstructionInventory {
     pub generation: u64,

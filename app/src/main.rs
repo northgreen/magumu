@@ -183,7 +183,7 @@ async fn run() -> Result<()> {
             .await
             .map_err(|e| Error::Protocol(e.to_string()))?;
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
-        let instruction_context = sources::context::install(&application).await?;
+        sources::context::install(&application).await?;
         let config = loaded.config;
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models =
@@ -250,7 +250,6 @@ async fn run() -> Result<()> {
             journal,
             snapshot,
         )?;
-        instruction_context.bind(client.clone());
         let mut snapshot = client.snapshot().await?;
         manager.set_client(client.clone(), &provider_definitions);
         manager

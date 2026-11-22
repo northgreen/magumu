@@ -87,31 +87,9 @@ async fn provide_context_probe(
                 &executor,
                 owner,
                 components::context::contract(),
-                move |_, method, mut args| {
+                move |_, method, args| {
                     let records = records.clone();
-                    Box::pin(async move {
-                        let output = if method == "project" {
-                            let input =
-                                components::context::Projection::from_value(args.remove(0))?;
-                            records
-                                .borrow_mut()
-                                .push((input.builder.limit, input.builder.output_reserve));
-                            input
-                                .builder
-                                .build(
-                                    &input.session,
-                                    &input.system,
-                                    &input.live,
-                                    &input.tools,
-                                    &DemoModel,
-                                )
-                                .into_value()?
-                        } else {
-                            components::context::Compression::from_value(args.remove(0))?;
-                            Ok::<Option<Summary>, Error>(None).into_value()?
-                        };
-                        Ok(composition_compat::Effect::read(output))
-                    })
+                    Box::pin(async move { context_probe(&records, &method, args) })
                 },
             )
         })
@@ -119,17 +97,143 @@ async fn provide_context_probe(
     .await
     .unwrap();
 }
+fn context_probe(
+    records: &std::cell::RefCell<Vec<(usize, usize)>>,
+    method: &str,
+    mut args: Vec<composition_compat::Value>,
+) -> composition_compat::Result<composition_compat::Effect> {
+    let output = if method == "project" {
+        let input = components::context::Projection::from_value(args.remove(0))?;
+        records
+            .borrow_mut()
+            .push((input.builder.limit, input.builder.output_reserve));
+        input
+            .builder
+            .build(
+                &input.session,
+                &input.system,
+                &input.live,
+                &input.tools,
+                &DemoModel,
+            )
+            .map(|(messages, tokens)| components::context::Projected {
+                messages,
+                tokens,
+                instructions: None,
+            })
+            .into_value()?
+    } else {
+        components::context::Compression::from_value(args.remove(0))?;
+        Ok::<Option<Summary>, Error>(None).into_value()?
+    };
+    Ok(composition_compat::Effect::read(output))
+}
 #[tokio::test]
 async fn changing_models_updates_actual_context_projection_and_request_output_limit() {
-    tokio::task::LocalSet::new().run_until(async{
- let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let server=tokio::task::spawn_local(async move{for(remote,limit)in[("remote-fast",1024),("remote-large",2048)]{let(mut socket,_)=listener.accept().await.unwrap();let body=request(&mut socket).await;assert_eq!(body["model"],remote);assert_eq!(body["max_tokens"],limit);socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",SSE.len()).as_bytes()).await.unwrap();}});
- let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();let definition=provider(format!("http://{address}/test"));let models=components::providers::install(&app,std::slice::from_ref(&definition)).await.unwrap();
- let observed=Rc::new(std::cell::RefCell::new(vec![]));let records=observed.clone();
- provide_context_probe(&app, records).await;
- let mut config=Config::demo();config.providers=vec![definition];for role in &mut config.roles{role.tools.clear();}let client=start_in_application(app.clone(),config,models,Tools::in_application(app.clone()),Journal::memory(),Snapshot::default()).unwrap();client.snapshot().await.unwrap();let directory=tempfile::tempdir().unwrap();let agent=client.command(Command::CreateAgent{name:"budgets".into(),role:"reviewer".into(),model:"primary/fast".into(),workspace:directory.path().into()}).await.unwrap();
- for model in ["primary/fast","primary/large"]{client.command(Command::ChangeModel{agent,model:model.into()}).await.unwrap();let task=client.command(Command::CreateTask{title:"verify per-model budget".into(),acceptance:"actual HTTP request".into(),parent:None,dependencies:vec![]}).await.unwrap();client.command(Command::Assign{task,agent,revision:0}).await.unwrap();tokio::time::timeout(Duration::from_secs(5),async{loop{let snapshot=client.snapshot().await.unwrap();if snapshot.tasks[&task].state==TaskState::AwaitingReview{break;}assert_ne!(snapshot.tasks[&task].state,TaskState::Failed,"{:?}",snapshot.runs);tokio::task::yield_now().await;}}).await.unwrap();}
-  server.await.unwrap();assert_eq!(&*observed.borrow(),&[(16000,2048),(64000,4096)]);client.shutdown().await.unwrap();app.shutdown().await.unwrap();
-}).await;
+    tokio::task::LocalSet::new()
+        .run_until(run_budget_projection())
+        .await;
+}
+async fn run_budget_projection() {
+    // 准备：本地HTTP校验两个模型的实际输出上限；组件探针记录构建预算。
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::task::spawn_local(async move {
+        for (remote, limit) in [("remote-fast", 1024), ("remote-large", 2048)] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let body = request(&mut socket).await;
+            assert_eq!(body["model"], remote);
+            assert_eq!(body["max_tokens"], limit);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",
+                SSE.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let app = Application::new();
+    app.start().await.unwrap();
+    components::adapter::install_builtin(&app).await.unwrap();
+    let definition = provider(format!("http://{address}/test"));
+    let models = components::providers::install(&app, std::slice::from_ref(&definition))
+        .await
+        .unwrap();
+    let observed = Rc::new(std::cell::RefCell::new(vec![]));
+    provide_context_probe(&app, observed.clone()).await;
+    let mut config = Config::demo();
+    config.providers = vec![definition];
+    for role in &mut config.roles {
+        role.tools.clear();
+    }
+    let client = start_in_application(
+        app.clone(),
+        config,
+        models,
+        Tools::in_application(app.clone()),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    client.snapshot().await.unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let agent = client
+        .command(Command::CreateAgent {
+            name: "budgets".into(),
+            role: "reviewer".into(),
+            model: "primary/fast".into(),
+            workspace: directory.path().into(),
+        })
+        .await
+        .unwrap();
+    // 触发：切换模型并执行，不能只断言配置而不观察真实请求。
+    for model in ["primary/fast", "primary/large"] {
+        client
+            .command(Command::ChangeModel {
+                agent,
+                model: model.into(),
+            })
+            .await
+            .unwrap();
+        let task = client
+            .command(Command::CreateTask {
+                title: "verify per-model budget".into(),
+                acceptance: "actual HTTP request".into(),
+                parent: None,
+                dependencies: vec![],
+            })
+            .await
+            .unwrap();
+        client
+            .command(Command::Assign {
+                task,
+                agent,
+                revision: 0,
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snapshot = client.snapshot().await.unwrap();
+                if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+                    break;
+                }
+                assert_ne!(
+                    snapshot.tasks[&task].state,
+                    TaskState::Failed,
+                    "{:?}",
+                    snapshot.runs
+                );
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    // 断言与回收：两个请求均完成，预算必须随模型切换且所有资源退出。
+    server.await.unwrap();
+    assert_eq!(&*observed.borrow(), &[(16000, 2048), (64000, 4096)]);
+    client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
 }
 async fn request(socket: &mut tokio::net::TcpStream) -> serde_json::Value {
     let mut bytes = vec![];

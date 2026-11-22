@@ -149,6 +149,9 @@ pub struct Run {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RequestRecord {
+    /// 与实际请求同一次冻结的来源元数据；不在发送后重新读取文件。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<crate::instructions::InstructionInventory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<crate::ModelFinish>,
     pub model: String,

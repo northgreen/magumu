@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// 调用方传入已校验的不可变正文，来源只用于审计，不构成能力授予。
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "agent.instruction_section", version = 1)]
+#[component_value(name = "agent.prompt_instruction_section", version = 1)]
 pub struct InstructionSection {
     pub source: String,
     pub digest: String,

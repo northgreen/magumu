@@ -145,7 +145,7 @@ async fn actual_requests() {
     )
     .await
     .unwrap();
-    let binding = sources::context::install(&app).await.unwrap();
+    sources::context::install(&app).await.unwrap();
     let mut config = Config::demo();
     config.roles.truncate(1);
     config.roles[0].system_prompt = "ROLE_SECTION".into();
@@ -170,7 +170,6 @@ async fn actual_requests() {
         Snapshot::default(),
     )
     .unwrap();
-    binding.bind(client.clone());
     let agent = client
         .command(Command::CreateAgent {
             name: "synthetic".into(),
@@ -232,6 +231,15 @@ async fn actual_requests() {
         .find(|run| run.task == first_task)
         .unwrap();
     assert_eq!(old_run.requests[0].system_prompt, old_system);
+    let provenance = old_run.requests[0].instructions.as_ref().unwrap();
+    assert_eq!(provenance.generation, 1);
+    assert!(old_system.contains(&provenance.digest));
+    assert!(
+        provenance
+            .sources
+            .iter()
+            .any(|source| source.path.ends_with("AGENTS.md"))
+    );
     let second_task = assign(&client, agent, "SECOND_DATA").await;
     let second = requests.recv().await.unwrap();
     let new_system = second["messages"][0]["content"]
@@ -241,7 +249,19 @@ async fn actual_requests() {
     assert!(new_system.contains("GLOBAL_NEW"));
     assert!(!new_system.contains("GLOBAL_OLD"));
     assert!(new_system.contains("generation=2"));
-    completed(&client, second_task).await;
+    let second_snapshot = completed(&client, second_task).await;
+    let second_record = &second_snapshot
+        .runs
+        .values()
+        .find(|run| run.task == second_task)
+        .unwrap()
+        .requests[0];
+    assert_eq!(second_record.instructions.as_ref().unwrap().generation, 2);
+    assert_ne!(
+        second_record.instructions.as_ref().unwrap().digest,
+        provenance.digest
+    );
+    verify_recovery_adapter(&app, &project).await;
     // 失败重载不能把已读成功的全局文件半发布。
     write(&global.join("AGENTS.md"), "NOT_PUBLISHED");
     fs::write(project.join("AGENTS.md"), [0xff]).unwrap();
@@ -297,4 +317,84 @@ async fn actual_requests() {
     scope.close().await.unwrap();
     app.shutdown().await.unwrap();
     server.await.unwrap();
+}
+
+/// 同一生产适配器必须同时保留投影、旧原文恢复、字面检索和指令来源。
+async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
+    use next_agent::components::context::*;
+    let mut session = Session {
+        id: 902,
+        messages: vec![
+            Message::text("user", "OLD_RECOVERABLE_DATA"),
+            Message::text("assistant", "middle"),
+            Message::text("user", "latest"),
+        ],
+        summaries: vec![],
+        context_tokens: 0,
+        context_revision: 1,
+        recovery: RecoveryState::default(),
+    };
+    synchronize(&mut session).unwrap();
+    let source = session.recovery.sources[0].reference.clone();
+    session
+        .recovery
+        .reduce(&session.messages, source.clone(), 1)
+        .unwrap();
+    session
+        .recovery
+        .rebuild(&session.messages, 3, 1, true, "adapter_test");
+    let scope = app
+        .scope("adapter_recovery", vec![INTERFACE.into()])
+        .await
+        .unwrap();
+    let context =
+        ContextServiceClient::new(scope.require(INTERFACE).await.unwrap(), scope.context())
+            .unwrap();
+    let output = context
+        .project(Projection {
+            workspace: workspace.to_path_buf().into(),
+            session: session.clone(),
+            builder: ContextBuilder {
+                limit: 32768,
+                output_reserve: 4096,
+                margin: 512,
+            },
+            system: "ROLE_SECTION".into(),
+            live: "TASK_DATA_ONLY".into(),
+            tools: vec![],
+            model: "loopback".into(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        !output
+            .messages
+            .iter()
+            .any(|message| message.content.contains("OLD_RECOVERABLE_DATA"))
+    );
+    assert!(output.messages[0].content.contains("GLOBAL_NEW"));
+    assert!(output.messages[0].content.contains("ROLE_SECTION"));
+    assert_eq!(output.instructions.unwrap().generation, 2);
+    let found = context
+        .search(HistorySearch {
+            session: session.clone(),
+            query: "OLD_RECOVERABLE_DATA".into(),
+            limit: 4,
+        })
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    let page = context
+        .expand(RecoveryRead {
+            session,
+            source,
+            offset: 0,
+            limit: 100,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(page.text.contains("OLD_RECOVERABLE_DATA"));
+    scope.close().await.unwrap();
 }
