@@ -1,5 +1,7 @@
 //! Markdown只在内容准备阶段解析，不在render或滚动时调用；原文由业务历史完整保留
 mod cache;
+#[cfg(test)]
+mod diagram_tests;
 mod highlight;
 pub(crate) fn code(source: &str, language: &str) -> Vec<Line<'static>> {
     highlight::code(source, language)
@@ -7,9 +9,21 @@ pub(crate) fn code(source: &str, language: &str) -> Vec<Line<'static>> {
 use super::safe;
 use crate::components::document::{NativeBlock, NativeTable};
 use crate::scene::text::{Line, Span, Style};
+pub(crate) use cache::Prepared;
 pub(crate) use cache::Source;
+#[cfg(test)]
 pub(crate) use cache::prepare;
+pub(crate) use cache::prepare_guarded;
+pub(crate) use cache::prepare_renderer;
 pub(crate) use cache::ready;
+/// 每个Desktop独立缓存身份，隔离相同BindingId来自不同Runtime的renderer结果
+pub(crate) fn new_owner() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+pub(crate) fn invalidate_diagrams() {
+    cache::select_backend("invalidated".into());
+}
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::Modifier;
 
@@ -26,6 +40,8 @@ struct Formatter {
     code: Option<(String, String)>,
     table: Option<TableBuilder>,
     live: bool,
+    code_closed: bool,
+    diagrams: Option<std::sync::Arc<std::collections::BTreeMap<String, crate::diagram::Reply>>>,
 }
 #[derive(Default)]
 struct TableBuilder {
@@ -43,8 +59,18 @@ pub(crate) fn render(source: &str) -> Vec<Line<'static>> {
         .collect()
 }
 fn render_mode(source: &str, live: bool) -> Vec<NativeBlock> {
+    render_diagrams(source, live, None)
+}
+fn render_diagrams(
+    source: &str,
+    live: bool,
+    diagrams: Option<std::sync::Arc<std::collections::BTreeMap<String, crate::diagram::Reply>>>,
+) -> Vec<NativeBlock> {
     crate::scene::statistics::markdown();
-    let mut formatter = Formatter::default();
+    let mut formatter = Formatter {
+        diagrams,
+        ..Default::default()
+    };
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
@@ -61,14 +87,28 @@ fn render_mode(source: &str, live: bool) -> Vec<NativeBlock> {
             }];
         }
         if matches!(event, Event::End(TagEnd::CodeBlock)) {
-            let last = source[range].lines().last().unwrap_or("").trim();
-            formatter.live = live && !(last.starts_with("```") || last.starts_with("~~~"));
+            formatter.code_closed = fence_closed(&source[range]);
+            formatter.live = live && !formatter.code_closed;
         }
         formatter.event(event);
     }
     formatter.flush();
     formatter.flush_block();
     formatter.blocks
+}
+/// 围栏字符和长度必须匹配，代码正文中的另一种围栏不能触发布局
+fn fence_closed(source: &str) -> bool {
+    let mut lines = source.lines();
+    let first = lines.next().unwrap_or("").trim_start();
+    let Some(marker @ ('`' | '~')) = first.chars().next() else {
+        return false;
+    };
+    let count = first.chars().take_while(|c| *c == marker).count();
+    if count < 3 {
+        return false;
+    }
+    let last = lines.last().unwrap_or("").trim();
+    last.chars().count() >= count && last.chars().all(|c| c == marker)
 }
 impl Formatter {
     fn flush_block(&mut self) {
@@ -123,6 +163,16 @@ impl Formatter {
             }
             if matches!(event, Event::End(TagEnd::CodeBlock)) {
                 let (language, source) = self.code.take().unwrap();
+                if language.eq_ignore_ascii_case("mermaid") {
+                    self.flush_block();
+                    let prepared = self.diagrams.as_ref().and_then(|map| map.get(&source));
+                    self.blocks.extend(crate::diagram::markdown_reply(
+                        &source,
+                        self.code_closed,
+                        prepared,
+                    ));
+                    return;
+                }
                 self.lines.push(Line::styled(
                     format!(
                         "┌ {}",

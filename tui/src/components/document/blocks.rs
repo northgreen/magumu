@@ -36,6 +36,8 @@ fn default_padding() -> u16 {
 /// 已校验的块；宽度属于Window，因此转换时尚不折行
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(crate) struct NativeBlock {
+    /// 图表网格按显示列裁剪；连线不可交给段落折行器重排
+    pub clip_grid: bool,
     pub lines: std::sync::Arc<Vec<Line<'static>>>,
     pub card: Option<(Style, u16)>,
     pub table: Option<std::sync::Arc<NativeTable>>,

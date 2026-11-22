@@ -36,7 +36,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         };
         blocks.push(text(vec![Line::styled(label, Style::group(ACCENT))]));
         blocks.extend(
-            crate::render::markdown::ready(&run.text, true)
+            crate::render::markdown::ready(&run.text, true, ui.diagram_cache_owner)
                 .iter()
                 .cloned(),
         );
@@ -90,7 +90,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
                 });
             if !run.text.is_empty() && !archived {
                 blocks.extend(
-                    crate::render::markdown::ready(&run.text, false)
+                    crate::render::markdown::ready(&run.text, false, ui.diagram_cache_owner)
                         .iter()
                         .cloned(),
                 );
@@ -147,9 +147,12 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
         Default::default()
     };
     for message in &session.messages[common..] {
-        history
-            .blocks
-            .extend(message_blocks(message, index, &paired));
+        history.blocks.extend(message_blocks(
+            message,
+            index,
+            &paired,
+            ui.diagram_cache_owner,
+        ));
         history.ends.push(history.blocks.len());
         history.messages.push(message.clone());
     }
@@ -170,6 +173,7 @@ fn message_blocks(
     message: &Message,
     index: &ToolIndex<'_>,
     paired: &std::collections::BTreeSet<(Id, &str)>,
+    cache_owner: u64,
 ) -> Vec<NativeBlock> {
     if message.role == "tool"
         && message
@@ -205,7 +209,7 @@ fn message_blocks(
                 Style::group(ACCENT).add_modifier(Modifier::BOLD),
             )]));
             blocks.extend(
-                crate::render::markdown::ready(&message.content, false)
+                crate::render::markdown::ready(&message.content, false, cache_owner)
                     .iter()
                     .cloned(),
             );

@@ -364,6 +364,9 @@ async fn declare_content_groups(
         "markdown.code",
         "markdown.heading",
         "markdown.link",
+        "diagram.text",
+        "diagram.source",
+        "diagram.error",
         "diff.header",
         "diff.add",
         "syntax.keyword",
@@ -485,7 +488,19 @@ pub(super) async fn prepare(
     let markdown = crate::render::content::markdown_sources(&state.borrow());
     let generation = state.borrow().content_generation;
     // 批次租约保护大正文和本批被淘汰的结果；结束投影即释放，不残留在全局缓存
-    let _markdown = crate::render::markdown::prepare(markdown).await?;
+    let source_detail = state.borrow().diagram_source_detail;
+    let preparation = crate::diagram::Preparation::new(state.borrow().diagram_preparation.clone());
+    let _markdown = crate::diagram::prepare_markdown(
+        application,
+        root,
+        markdown,
+        source_detail,
+        preparation.clone(),
+    )
+    .await?;
+    if !preparation.accepts() {
+        return Ok(());
+    }
     crate::render::content::prepare_tools(state).await?;
     if state.borrow().content_generation != generation {
         return Ok(());

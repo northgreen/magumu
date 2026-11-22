@@ -90,6 +90,13 @@ impl BlockLayout {
     }
 }
 pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
+    if block.clip_grid {
+        return block
+            .lines
+            .iter()
+            .map(|line| clip_grid(line, width))
+            .collect();
+    }
     if let Some(table) = &block.table {
         return table::layout(table, width as usize);
     }
@@ -113,6 +120,25 @@ pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>
     }
     output.push(blank(width, style.clone()));
     output
+}
+/// 字素作为不可分单元，宽字跨右边界时不输出半个字符
+fn clip_grid(line: &Line<'_>, width: u16) -> Line<'static> {
+    let mut remaining = width as usize;
+    let mut spans = Vec::new();
+    for span in &line.spans {
+        let mut text = String::new();
+        for grapheme in span.content.graphemes(true) {
+            let cells = grapheme.width();
+            if cells > remaining {
+                spans.push(Span::styled(text, span.style.clone()));
+                return Line::from(spans).style(line.style.clone());
+            }
+            remaining -= cells;
+            text.push_str(grapheme);
+        }
+        spans.push(Span::styled(text, span.style.clone()));
+    }
+    Line::from(spans).style(line.style.clone())
 }
 
 /// 对卡片逐字素折行，padding在此之前扣除；计数和绘制均使用这些实际行

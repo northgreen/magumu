@@ -82,6 +82,9 @@ impl DesktopSession {
         super::theme_provider::install_default(&application, &root.context())
             .await
             .map_err(bridge)?;
+        crate::diagram::install(&application, &root.context())
+            .await
+            .map_err(bridge)?;
         appearance
             .refresh_source(&application, &root.context())
             .await
@@ -98,6 +101,14 @@ impl DesktopSession {
         super::content::install(&application, &root.context(), state.clone()).await?;
         super::command_registry::install(&application, &root.context(), changes.clone()).await?;
         super::builtin_commands::install(&application, &root.context()).await?;
+        crate::diagram::install_commands(
+            &application,
+            &root.context(),
+            state.clone(),
+            changes.clone(),
+        )
+        .await
+        .map_err(bridge)?;
         super::workspace::install(&application, &root.context()).await?;
         super::editor::install(&application, &root.context(), state.clone()).await?;
         let native_editor = application
@@ -128,6 +139,13 @@ impl DesktopSession {
         )
         .await?;
         super::input::install(&application, &root.context(), bindings).await?;
+
+        // 所有装配完成后冻结初始提供者，避免首轮监视被误判成替换并撤销长历史准备
+        let diagram_provider = application
+            .provider(crate::diagram::INTERFACE)
+            .await
+            .map_err(bridge)?;
+        state.borrow_mut().diagram_provider = diagram_provider;
 
         let scope = application
             .scope_in(

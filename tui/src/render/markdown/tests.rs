@@ -94,6 +94,7 @@ async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_indepe
     let source = "中文\n===\n\n| key | value |\n| :--- | ---: |\n| alpha | beta gamma delta |\n\n```rust\nfn main() { println!(\"done\"); }\n```\n\n**complete**\n";
     for (index, _) in source.char_indices().step_by(7) {
         prepare(vec![Source {
+            owner: 0,
             text: source[..index].into(),
             live: true,
             run: Some(987654),
@@ -102,13 +103,14 @@ async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_indepe
         .unwrap();
     }
     let _prepared = prepare(vec![Source {
+        owner: 0,
         text: source.into(),
         live: false,
         run: Some(987654),
     }])
     .await
     .unwrap();
-    let ready = ready(source, false);
+    let ready = ready(source, false, 0);
     assert_eq!(*ready, render_mode(source, false));
     let table = ready.iter().find(|block| block.table.is_some()).unwrap();
     let narrow = super::super::blocks::layout_block(table, 8);

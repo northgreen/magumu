@@ -90,6 +90,7 @@ pub(crate) fn markdown_sources(ui: &Ui) -> Vec<crate::render::markdown::Source> 
                     .iter()
                     .filter(|message| message.role == "assistant")
                     .map(|message| crate::render::markdown::Source {
+                        owner: ui.diagram_cache_owner,
                         text: message.content.clone(),
                         live: false,
                         run: message.run,
@@ -105,6 +106,7 @@ pub(crate) fn markdown_sources(ui: &Ui) -> Vec<crate::render::markdown::Source> 
             && (agent.current.is_some() || run.error.is_some())
         {
             sources.push(crate::render::markdown::Source {
+                owner: ui.diagram_cache_owner,
                 text: run.text.clone(),
                 live: agent.current.is_some(),
                 run: Some(run.id),

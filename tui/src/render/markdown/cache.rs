@@ -9,6 +9,7 @@ const MAX_ENTRIES: usize = 256;
 
 /// Run身份只用于替换流式版本，稳定历史仍按正文共享
 pub(crate) struct Source {
+    pub owner: u64,
     pub text: String,
     pub live: bool,
     pub run: Option<next_agent::Id>,
@@ -24,6 +25,8 @@ struct Cache {
     // 超预算项与本批被淘汰项仅由Prepared持有；全局只有弱引用
     pending: Vec<Weak<Entry>>,
     bytes: usize,
+    backend: String,
+    generation: u64,
 }
 pub(crate) struct Prepared {
     _entries: Vec<Arc<Entry>>,
@@ -33,19 +36,30 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(|| Mutex::new(Cache::default()))
 }
 impl Cache {
+    #[cfg(test)]
     fn find(&self, source: &str, live: bool) -> Option<Arc<Entry>> {
+        self.find_owned(source, live, 0)
+    }
+    fn find_owned(&self, source: &str, live: bool, owner: u64) -> Option<Arc<Entry>> {
         self.entries
             .iter()
             .cloned()
             .chain(self.pending.iter().filter_map(Weak::upgrade))
-            .find(|entry| entry.source.live == live && entry.source.text == source)
+            .find(|entry| {
+                entry.source.owner == owner
+                    && entry.source.live == live
+                    && entry.source.text == source
+            })
     }
     fn insert(&mut self, source: Source, blocks: Vec<NativeBlock>) -> Arc<Entry> {
         self.pending.retain(|entry| entry.strong_count() > 0);
         // 仅同一Run的旧活跃版本可被替换；前缀相同不意味着同一个流
         if let Some(run) = source.run {
-            self.entries
-                .retain(|entry| !(entry.source.live && entry.source.run == Some(run)));
+            self.entries.retain(|entry| {
+                !(entry.source.live
+                    && entry.source.run == Some(run)
+                    && entry.source.owner == source.owner)
+            });
         }
         self.bytes = self.entries.iter().map(|entry| entry.bytes).sum();
         let bytes = std::mem::size_of::<Entry>()
@@ -119,8 +133,12 @@ fn block_bytes(block: &NativeBlock) -> usize {
         + 3 * (std::mem::size_of::<Vec<usize>>() + 2 * std::mem::size_of::<usize>())
 }
 /// 等待中的新正文先安全显示原文；缓存未命中绝不在收键线程解析
-pub(crate) fn ready(source: &str, live: bool) -> Arc<Vec<NativeBlock>> {
-    if let Some(entry) = cache().lock().expect("markdown cache").find(source, live) {
+pub(crate) fn ready(source: &str, live: bool, owner: u64) -> Arc<Vec<NativeBlock>> {
+    if let Some(entry) = cache()
+        .lock()
+        .expect("markdown cache")
+        .find_owned(source, live, owner)
+    {
         return entry.blocks.clone();
     }
     vec![NativeBlock {
@@ -134,14 +152,122 @@ pub(crate) fn ready(source: &str, live: bool) -> Arc<Vec<NativeBlock>> {
     .into()
 }
 /// 缓存拥有的展开成本不超过8MiB；超预算当前结果随Prepared租约释放
+#[cfg(test)]
 pub(crate) async fn prepare(sources: Vec<Source>) -> next_agent::Result<Prepared> {
+    prepare_guarded(sources, None).await
+}
+pub(crate) async fn prepare_guarded(
+    sources: Vec<Source>,
+    preparation: Option<crate::diagram::Preparation>,
+) -> next_agent::Result<Prepared> {
     let (entries, missing) = plan_sources(sources);
     if missing.is_empty() {
         return Ok(Prepared { _entries: entries });
     }
-    tokio::task::spawn_blocking(move || prepare_missing(entries, missing))
+    tokio::task::spawn_blocking(move || prepare_missing(entries, missing, preparation))
         .await
         .map_err(|error| next_agent::Error::Protocol(format!("Markdown排版任务失败：{error}")))
+}
+/// backend绑定core提供者代次；替换后不能沿用仅正文相同的旧几何
+pub(crate) async fn prepare_renderer(
+    sources: Vec<Source>,
+    client: Option<&crate::diagram::DiagramRendererClient>,
+    backend: String,
+    options: crate::diagram::Options,
+    preparation: crate::diagram::Preparation,
+) -> next_agent::Result<Prepared> {
+    let generation = select_backend(backend);
+    let (entries, missing) = plan_sources(sources);
+    let texts = missing
+        .iter()
+        .map(|source| source.text.clone())
+        .collect::<Vec<_>>();
+    let fences = tokio::task::spawn_blocking(move || closed_diagrams(texts))
+        .await
+        .map_err(|error| next_agent::Error::Protocol(error.to_string()))?;
+    let mut diagrams = std::collections::BTreeMap::new();
+    for source in fences {
+        let request = crate::diagram::Request {
+            source: source.clone(),
+            generation,
+            options: options.clone(),
+        };
+        let rendered = match client {
+            Some(client) => client.render(request.clone()).await,
+            None => Ok(crate::diagram::Reply::failed(
+                &request,
+                crate::diagram::Failure::Backend,
+                "图表后端不可用，显示源码",
+            )),
+        };
+        let reply = match rendered {
+            Ok(reply) => crate::diagram::checked_reply(&request, reply),
+            Err(_) => crate::diagram::Reply::failed(
+                &request,
+                crate::diagram::Failure::Backend,
+                "图表组件调用失败",
+            ),
+        };
+        diagrams.insert(source, reply);
+    }
+    let diagrams = Arc::new(diagrams);
+    tokio::task::spawn_blocking(move || {
+        let mut entries = entries;
+        for source in missing {
+            let blocks = render_diagrams(&source.text, source.live, Some(diagrams.clone()));
+            let mut cache = cache().lock().expect("markdown cache");
+            if cache.generation != generation || !preparation.accepts() {
+                break;
+            }
+            entries.push(cache.insert(source, blocks));
+        }
+        Prepared { _entries: entries }
+    })
+    .await
+    .map_err(|error| next_agent::Error::Protocol(error.to_string()))
+}
+pub(super) fn select_backend(backend: String) -> u64 {
+    let mut cache = cache().lock().expect("markdown cache");
+    if cache.backend != backend {
+        cache.entries.clear();
+        cache.pending.clear();
+        cache.bytes = 0;
+        cache.backend = backend;
+        cache.generation += 1;
+    }
+    cache.generation
+}
+fn closed_diagrams(texts: Vec<String>) -> std::collections::BTreeSet<String> {
+    let mut sources = std::collections::BTreeSet::new();
+    for text in texts {
+        let mut code = None;
+        for (event, range) in Parser::new(&text).into_offset_iter() {
+            match event {
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
+                    if info
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("mermaid")) =>
+                {
+                    code = Some(String::new());
+                }
+                Event::Text(part) => {
+                    if let Some(source) = &mut code {
+                        source.push_str(&part);
+                    }
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    if let Some(source) = code.take()
+                        && fence_closed(&text[range])
+                    {
+                        sources.insert(source);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    sources
 }
 fn plan_sources(sources: Vec<Source>) -> (Vec<Arc<Entry>>, Vec<Source>) {
     let mut entries = Vec::new();
@@ -151,7 +277,7 @@ fn plan_sources(sources: Vec<Source>) -> (Vec<Arc<Entry>>, Vec<Source>) {
         sources
             .into_iter()
             .filter(|source| {
-                if let Some(entry) = cache.find(&source.text, source.live) {
+                if let Some(entry) = cache.find_owned(&source.text, source.live, source.owner) {
                     entries.push(entry);
                     false
                 } else {
@@ -162,21 +288,30 @@ fn plan_sources(sources: Vec<Source>) -> (Vec<Arc<Entry>>, Vec<Source>) {
     };
     (entries, missing)
 }
-fn prepare_missing(mut entries: Vec<Arc<Entry>>, missing: Vec<Source>) -> Prepared {
+fn prepare_missing(
+    mut entries: Vec<Arc<Entry>>,
+    missing: Vec<Source>,
+    preparation: Option<crate::diagram::Preparation>,
+) -> Prepared {
     for source in missing {
-        let found = cache()
-            .lock()
-            .expect("markdown cache")
-            .find(&source.text, source.live);
+        let found = cache().lock().expect("markdown cache").find_owned(
+            &source.text,
+            source.live,
+            source.owner,
+        );
         if let Some(entry) = found {
             entries.push(entry);
             continue;
         }
         let blocks = render_mode(&source.text, source.live);
-        let entry = cache()
-            .lock()
-            .expect("markdown cache")
-            .insert(source, blocks);
+        let mut cache = cache().lock().expect("markdown cache");
+        if preparation
+            .as_ref()
+            .is_some_and(|current| !current.accepts())
+        {
+            break;
+        }
+        let entry = cache.insert(source, blocks);
         entries.push(entry);
     }
     Prepared { _entries: entries }
@@ -186,11 +321,59 @@ fn prepare_missing(mut entries: Vec<Arc<Entry>>, missing: Vec<Source>) -> Prepar
 mod tests {
     use super::*;
     #[test]
+    fn diagram_cache_owner_isolates_equal_sources_runs_and_runtime_binding_numbers() {
+        let mut cache = Cache::default();
+        for owner in [41, 42] {
+            cache.insert(
+                Source {
+                    owner,
+                    text: "same".into(),
+                    live: true,
+                    run: Some(1),
+                },
+                vec![NativeBlock {
+                    lines: vec![Line::raw(format!("owner={owner}"))].into(),
+                    ..Default::default()
+                }],
+            );
+        }
+        assert_eq!(cache.entries.len(), 2);
+        for owner in [41, 42] {
+            let entry = cache.find_owned("same", true, owner).unwrap();
+            assert_eq!(
+                entry.blocks[0].lines[0].spans[0].content,
+                format!("owner={owner}")
+            );
+        }
+    }
+    #[test]
+    fn diagram_stale_preparation_cannot_replace_newer_run_cache() {
+        let current = crate::diagram::Generation::default();
+        let old = crate::diagram::Preparation::new(current.clone());
+        let _new = crate::diagram::Preparation::new(current);
+        let stale = Source {
+            owner: 9876,
+            text: "old".into(),
+            live: true,
+            run: Some(9876),
+        };
+        let prepared = prepare_missing(Vec::new(), vec![stale], Some(old));
+        assert!(prepared._entries.is_empty());
+        assert!(
+            cache()
+                .lock()
+                .unwrap()
+                .find_owned("old", true, 9876)
+                .is_none()
+        );
+    }
+    #[test]
     fn append_versions_are_replaced_and_expansion_is_budgeted() {
         let mut cache = Cache::default();
         let stable = "历史 **稳定正文**";
         cache.insert(
             Source {
+                owner: 0,
                 text: stable.into(),
                 live: false,
                 run: None,
@@ -204,6 +387,7 @@ mod tests {
             let blocks = render_mode(&text, true);
             cache.insert(
                 Source {
+                    owner: 0,
                     text: text.clone(),
                     live: true,
                     run: Some(7),
@@ -239,6 +423,7 @@ mod tests {
         text.push_str("```\n");
         cache.insert(
             Source {
+                owner: 0,
                 text: text.clone(),
                 live: false,
                 run: Some(7),
@@ -258,6 +443,7 @@ mod tests {
             let text = format!("common prefix {run}");
             cache.insert(
                 Source {
+                    owner: 0,
                     text: text.clone(),
                     live: true,
                     run: Some(run),
@@ -280,6 +466,7 @@ mod tests {
         }];
         let held = cache.insert(
             Source {
+                owner: 0,
                 text: "first".into(),
                 live: false,
                 run: None,
@@ -289,6 +476,7 @@ mod tests {
         for index in 0..100 {
             cache.insert(
                 Source {
+                    owner: 0,
                     text: format!("item-{index}"),
                     live: false,
                     run: None,
@@ -318,6 +506,7 @@ mod tests {
         }];
         let held = cache.insert(
             Source {
+                owner: 0,
                 text: "large".into(),
                 live: false,
                 run: None,
@@ -343,6 +532,7 @@ mod tests {
         let sources = texts
             .iter()
             .map(|text| Source {
+                owner: 0,
                 text: text.clone(),
                 live: false,
                 run: None,
@@ -351,7 +541,7 @@ mod tests {
         let _batch = prepare(sources).await.unwrap();
         for text in &texts {
             // 早期结果可能已经被缓存淘汰，仍须显示完整语义样式而非原文回退
-            assert_eq!(*ready(text, false), render_mode(text, false));
+            assert_eq!(*ready(text, false, 0), render_mode(text, false));
         }
     }
 }

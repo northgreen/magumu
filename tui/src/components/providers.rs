@@ -128,6 +128,26 @@ async fn watch_providers(
                 epoch: fiber.epoch,
             });
         let mut ui = state.borrow_mut();
+        let diagram_key = interfaces.service_key(crate::diagram::INTERFACE).ok();
+        let diagram = snapshot
+            .fibers
+            .iter()
+            .find(|fiber| {
+                !fiber.retired
+                    && fiber.state == composition_core::FiberState::Active
+                    && diagram_key.is_some_and(|key| fiber.provided.contains(&key))
+            })
+            .map(|fiber| composition_core::BindingId {
+                fiber: fiber.id,
+                epoch: fiber.epoch,
+            });
+        if ui.diagram_provider != diagram {
+            ui.diagram_provider = diagram;
+            ui.content_generation = ui.content_generation.wrapping_add(1);
+            ui.projection_cache.clear();
+            ui.history_lines.borrow_mut().clear();
+            crate::render::markdown::invalidate_diagrams();
+        }
         if let Some(appearance) = &ui.appearance {
             appearance.source_changed();
         }

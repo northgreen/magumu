@@ -638,3 +638,4 @@ mod tests {
         assert!(ui.pane().editor.text.contains(paste));
     }
 }
+pub mod diagram;

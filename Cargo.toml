@@ -38,6 +38,11 @@ tempfile = "3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 tracing-appender = "0.2"
+libc = "0.2"
+
+[workspace.dependencies.figurehead]
+git = "https://github.com/Mootikins/figurehead-rs"
+rev = "ba20125c6dde3b263f4d2d40377a6173563098ff"
 
 [profile.dev]
 debug = 0
