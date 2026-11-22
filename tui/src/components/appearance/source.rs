@@ -26,6 +26,15 @@ impl Appearance {
         app: &Application,
         parent: &GuestContext,
     ) -> Result<()> {
+        self.refresh_source_with(app, parent, false).await
+    }
+
+    pub(super) async fn refresh_source_with(
+        &self,
+        app: &Application,
+        parent: &GuestContext,
+        force: bool,
+    ) -> Result<()> {
         if self.state.borrow().settings.theme != "provider" || !self.source_dirty.replace(false) {
             return Ok(());
         }
@@ -38,13 +47,19 @@ impl Appearance {
                 theme_provider::INTERFACE,
             )
         };
-        let Some(provider) = self.accept_discovery(modern.is_some(), provider) else {
+        let Some(provider) = self.accept_discovery(modern.is_some(), provider, force) else {
             return Ok(());
         };
-        self.read_source(app, parent, provider, interface).await
+        self.read_source(app, parent, provider, interface, force)
+            .await
     }
 
-    fn accept_discovery(&self, modern: bool, provider: Option<BindingId>) -> Option<BindingId> {
+    fn accept_discovery(
+        &self,
+        modern: bool,
+        provider: Option<BindingId>,
+        force: bool,
+    ) -> Option<BindingId> {
         let mut state = self.state.borrow_mut();
         // v3卸载保留画面；已有默认v2只有显式reload/选择才重新取得发现权
         if !modern && state.versioned_source {
@@ -59,7 +74,9 @@ impl Appearance {
             state.versioned_source = false;
             return None;
         };
-        if state.suppressed_source == Some(provider) || (!modern && state.source == Some(provider))
+        if !force
+            && (state.suppressed_source == Some(provider)
+                || (!modern && state.source == Some(provider)))
         {
             return None;
         }
@@ -72,13 +89,14 @@ impl Appearance {
         parent: &GuestContext,
         provider: BindingId,
         interface: &'static str,
+        force: bool,
     ) -> Result<()> {
         let scope = app
             .scope_in(parent, "ui.theme.read", vec![interface.into()])
             .await?;
         let before = self.theme().revision;
         let result = self
-            .read_candidate(app, scope.context(), provider, interface)
+            .read_candidate(app, scope.context(), provider, interface, force)
             .await;
         let cleanup = scope.close().await;
         if let Err(error) = &result {
@@ -96,6 +114,7 @@ impl Appearance {
         context: GuestContext,
         provider: BindingId,
         interface: &'static str,
+        force: bool,
     ) -> Result<()> {
         let object = context.require_object(interface).await?;
         let modern = interface == theme_provider::REVISIONED;
@@ -111,7 +130,7 @@ impl Appearance {
         } else {
             None
         };
-        let Some(request) = self.begin_attempt(provider, revision, modern)? else {
+        let Some(request) = self.begin_attempt(provider, revision, modern, force)? else {
             return Ok(());
         };
         let theme = if modern {
@@ -144,9 +163,11 @@ impl Appearance {
         provider: BindingId,
         revision: Option<u64>,
         modern: bool,
+        force: bool,
     ) -> Result<Option<u64>> {
         let mut state = self.state.borrow_mut();
-        if state.source == Some(provider)
+        if !force
+            && state.source == Some(provider)
             && state.provider_revision == revision
             && state.versioned_source == modern
         {

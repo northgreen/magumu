@@ -94,7 +94,8 @@ impl Appearance {
         self.state.borrow_mut().source = None;
         self.state.borrow_mut().suppressed_source = None;
         self.state.borrow_mut().versioned_source = false;
-        self.refresh_source(application, parent).await?;
+        // 显式reload必须等待自己的快照，不把后台同身份在途读取当成已完成。
+        self.refresh_source_with(application, parent, true).await?;
         Ok(self.theme().revision)
     }
 
