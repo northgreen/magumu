@@ -62,11 +62,15 @@ impl ContentProvider {
             (projection, slot)
         };
         if let Some(slot) = slot {
+            let history = self.kind == BufferKind::Conversation;
             let document = tokio::task::spawn_blocking(move || {
-                super::document::NativeDocument::capture(projection)
+                if history {
+                    super::document::NativeDocument::capture_history(projection)
+                } else {
+                    super::document::NativeDocument::capture(projection)
+                }
             })
             .await
-            .map_err(foreign)?
             .map_err(foreign)?;
             *slot.borrow_mut() = Some(document);
             return Ok(None);
@@ -89,7 +93,7 @@ struct NativeDelivery {
 }
 pub(crate) struct NativeSlot {
     pub owner: composition_core::BindingId,
-    pub document: Rc<RefCell<Option<super::document::NativeDocument>>>,
+    pub document: Rc<RefCell<Option<Result<super::document::NativeDocument>>>>,
 }
 impl Drop for NativeDelivery {
     fn drop(&mut self) {
@@ -480,7 +484,8 @@ pub(super) async fn prepare(
     crate::render::begin_prepare(&mut state.borrow_mut(), area);
     let markdown = crate::render::content::markdown_sources(&state.borrow());
     let generation = state.borrow().content_generation;
-    crate::render::markdown::prepare(markdown).await?;
+    // 批次租约保护大正文和本批被淘汰的结果；结束投影即释放，不残留在全局缓存
+    let _markdown = crate::render::markdown::prepare(markdown).await?;
     crate::render::content::prepare_tools(state).await?;
     if state.borrow().content_generation != generation {
         return Ok(());
@@ -693,7 +698,7 @@ async fn project(
         let local = slot.borrow_mut().take();
         drop(delivery);
         let document = if let Some(document) = local {
-            document
+            document?
         } else {
             output
                 .ok_or_else(|| Error::InvalidOutput("外部内容提供者没有返回Document".into()))?

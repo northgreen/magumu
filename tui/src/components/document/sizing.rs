@@ -75,6 +75,10 @@ pub(super) fn projection_size(projection: &crate::render::content::Projection) -
         })
 }
 
+pub(super) fn line_size(line: &Line<'_>) -> usize {
+    Counter.line(line)
+}
+
 /// 与历史载荷预算一致的字节计数；不分配整份编码结果
 pub(super) fn document_size(document: &Document) -> usize {
     fn style(style: &DocumentStyle) -> usize {

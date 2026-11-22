@@ -1,5 +1,6 @@
 //! 语言无关的内容数据：拥有的文本、样式、列表和分页，不传Frame/Widget引用
 mod blocks;
+mod history;
 mod sizing;
 use crate::scene::text::{Line, Span, Style};
 pub use blocks::DocumentBlock;

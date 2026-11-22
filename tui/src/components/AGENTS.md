@@ -41,7 +41,9 @@ Surface后台准备前后复核Authority、Buffer revision与原Tree revision；
 
 完整快照同步及Prepare由独立JoinSet监管，退出取消并回收；等待期间新事件由refresh_ticket保留。CPU解析、长内容校验、Markdown/工具预览、布局与着色在计算池执行，不能用spawn_local冒充卸载CPU负载。异步扩展等待期间不持Ui RefCell借用，Scope始终显式清理
 
-内置内容仍实际经过core租约，以请求source对象身份与提供者BindingId验证一次性NativeSlot，避免反复映射整份文档。槽由Drop回收，取消/超时无残留；只有真实槽交付时Option<Document>::None才合法，外部空结果拒绝。原生与外部结果保持同一字符清理、行数、深度和8MiB预算
+内置内容仍实际经过core租约，以请求source对象身份与提供者BindingId验证一次性NativeSlot，避免反复映射整份文档。槽由Drop回收，取消/超时无残留；只有真实槽交付时Option<Document>::None才合法，外部空结果拒绝。原生与外部结果保持同一字符清理、深度和单批预算；完整历史的范围规则见下段
+
+内置Conversation通过document/history.rs按源行范围使用原生槽：通常每批512KiB/1024行，单个较长行独占批次且不超过8MiB。每批执行原NativeDocument校验，宿主保留原始块边界、Arc及连续坐标，不把内部范围变成Document.pages；总历史不再作为单个Document受载荷总量限制。外部Document与其他内置内容的总量预算不变。原生槽携带Result，容量等数据错误不应作为core端点执行错误抛出；故障后同一提供者可恢复
 
 主题提供者只在目录变更时读取，按尝试过的BindingId负缓存，坏候选/退役结果保留旧主题；卸载保留最后有效配色。换主题仅paint，不改变Buffer/Tree revision、不重跑内容、Markdown、Tree-sitter或布局
 

@@ -7,6 +7,7 @@ pub(crate) fn code(source: &str, language: &str) -> Vec<Line<'static>> {
 use super::safe;
 use crate::components::document::{NativeBlock, NativeTable};
 use crate::scene::text::{Line, Span, Style};
+pub(crate) use cache::Source;
 pub(crate) use cache::prepare;
 pub(crate) use cache::ready;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};

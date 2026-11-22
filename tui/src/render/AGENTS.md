@@ -4,6 +4,8 @@
 
 - `content.rs`及`content/`：快照到语义块；稳定历史按Message内容比较前缀，工具摘要JSON在计算池生成
 - `markdown.rs`及`markdown/`：正式Markdown解析和静态Tree-sitter grammar/query；缓存只持语义组引用，不持Ui借用或实际色值。稳定历史不重复解析，流式未闭合代码只重新分析尾部32行；围栏闭合及最终消息必须完整解析。未知语言和超过64KiB的代码只降级语法捕获，不截断源码
+
+Markdown缓存按展开容量保守计费（包含source、块/行/片段及样式字符串），常驻总量8MiB/256项；不能仅按source长度计费。活跃版本仅按Run身份替换，不能凭相同前缀认定同一个流。prepare返回的Prepared租约须覆盖整个内容投影批次；超预算结果与本批被淘汰项只由租约保活，全局仅保留弱引用。历史持有的Arc不计作缓存独占空间，淘汰不能改变其正文与最终高亮
 - `blocks.rs`：卡片/表格上层适配，补充语义背景组与padding；原生块共享不可变Arc行，实际内容由scene节点布局/绘制
 - `blocks/table.rs`：Table保留列/单元格语义，按各Window宽度分列与换行，过窄转字段列表；不能先拼成含分隔符的一条文本后裁剪。Card.children共享一个宿主卡片背景，严格校验后才能进入布局
 - `wrapped.rs`：按最多64个左对齐源行构造保留式Text页，保存真实Tree/Engine/Layout和源行前缀索引；稳定页共享节点与文本流。窗口滚动只裁切已有Layout并调用scene::paint，不再使用Paragraph正文旁路；主题只影响单元格帧，不进入内容/几何缓存键

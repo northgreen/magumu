@@ -93,9 +93,21 @@ fn table_and_nested_lists_keep_all_cells_and_markers() {
 async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_independent() {
     let source = "中文\n===\n\n| key | value |\n| :--- | ---: |\n| alpha | beta gamma delta |\n\n```rust\nfn main() { println!(\"done\"); }\n```\n\n**complete**\n";
     for (index, _) in source.char_indices().step_by(7) {
-        prepare(vec![(source[..index].into(), true)]).await.unwrap();
+        prepare(vec![Source {
+            text: source[..index].into(),
+            live: true,
+            run: Some(987654),
+        }])
+        .await
+        .unwrap();
     }
-    prepare(vec![(source.into(), false)]).await.unwrap();
+    let _prepared = prepare(vec![Source {
+        text: source.into(),
+        live: false,
+        run: Some(987654),
+    }])
+    .await
+    .unwrap();
     let ready = ready(source, false);
     assert_eq!(*ready, render_mode(source, false));
     let table = ready.iter().find(|block| block.table.is_some()).unwrap();

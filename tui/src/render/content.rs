@@ -60,7 +60,7 @@ pub(crate) async fn prepare_tools(
     tool_preview::prepare(sources).await
 }
 /// 只复制可见会话尚未投影的消息后缀和活跃正文；CPU解析在持有状态借用之外执行
-pub(crate) fn markdown_sources(ui: &Ui) -> Vec<(String, bool)> {
+pub(crate) fn markdown_sources(ui: &Ui) -> Vec<crate::render::markdown::Source> {
     let agents = ui
         .desktop
         .arrange(ui.last_area)
@@ -88,10 +88,12 @@ pub(crate) fn markdown_sources(ui: &Ui) -> Vec<(String, bool)> {
             sources.extend(
                 session.messages[common..]
                     .iter()
-                    .filter(|message| {
-                        message.role == "assistant" && message.content.len() <= 8_388_608
-                    })
-                    .map(|message| (message.content.clone(), false)),
+                    .filter(|message| message.role == "assistant")
+                    .map(|message| crate::render::markdown::Source {
+                        text: message.content.clone(),
+                        live: false,
+                        run: message.run,
+                    }),
             );
         }
         if let Some(run) = ui
@@ -100,10 +102,13 @@ pub(crate) fn markdown_sources(ui: &Ui) -> Vec<(String, bool)> {
             .values()
             .rev()
             .find(|run| run.agent == agent.id)
-            && run.text.len() <= 8_388_608
             && (agent.current.is_some() || run.error.is_some())
         {
-            sources.push((run.text.clone(), agent.current.is_some()));
+            sources.push(crate::render::markdown::Source {
+                text: run.text.clone(),
+                live: agent.current.is_some(),
+                run: Some(run.id),
+            });
         }
     }
     sources
