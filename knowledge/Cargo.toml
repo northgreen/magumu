@@ -1,0 +1,17 @@
+[package]
+name = "next_knowledge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_compat.workspace = true
+composition_host.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.38", features = ["bundled", "fallible_uint"] }
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -41,6 +41,8 @@ Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看�
 
 agent与TUI的实际调用已接入同一个[应用组件宿主](host/README.md)：模型、上下文、工具、实时权限、工作区、Journal、界面内容、编辑器、候选及命令都使用受管服务。可在不重编译app时加载新模块，配置与运行时操作见[动态组件指南](app/components/README.md)
 
+独立项目知识组件提供SQLite事实、意图、primer及授权检索，后台维护默认关闭。需要宿主显式装配，不随`--memory`演示自动启动；使用与数据删除边界见[项目知识指南](knowledge/README.md)
+
 ## 组件组合示例
 
 ```sh

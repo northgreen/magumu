@@ -11,6 +11,7 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，不启用 send；包名 `composition_lua`
 - `language-lua/`：可独立编译的Lua语言支持cdylib，包名composition_language_lua；app和agent正常依赖不链接解释器，须通过backend目标显式装配
 - `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `next_agent`。权限与恢复约束见 `agent/AGENTS.md`
+- `knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和默认关闭的维护任务；包名`next_knowledge`，不修改业务Snapshot；约束见knowledge/AGENTS.md
 - `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab 框架；包名 `next_tui`。框架契约见 tui/src/framework/AGENTS.md，业务适配见 tui/src/workspace/AGENTS.md
 - `app/`：`next-agents` 可执行程序、严格配置、示例和真实 PTY 回归测试
 - 根 `Cargo.toml`：成员列表、共享包元数据和依赖版本

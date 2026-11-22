@@ -1,0 +1,19 @@
+# knowledge 项目知识组件
+
+包名`next_knowledge`，独立于agent业务Snapshot和Journal。只处理已授权的项目事实、意图、primer与维护handoff；原始会话仍由原文组件持有
+
+- `types.rs`定义ComponentValue身份/来源/事实/note/primer/错误；不得使用路径字符串当授权
+- `store.rs`在同步SQLite事务内维护CAS修订、证据、状态、历史与删除墓碑；不跨await持有RefCell或事务
+- `mutations.rs`复用事务内插入/合并和删除依赖清理，宿主工具与维护任务不能复制这些不变量
+- `schema.rs`维护唯一SQLite schema，user_version=1，未知更高版本拒绝。已有版本升级必须显式迁移，不降低版本
+- `search.rs`提供FTS5、短字面量、可选embedding/rerank融合。任何preview在输出前实时授权；索引不拥有原文
+- `component.rs`通过component_interface公开ctx_memory/ctx_note/ctx_search；principal为宿主授予，不能从模型参数获取
+- `maintenance/`分离配置、费用准入、租约、事务发布与模型/外部条件执行；默认off，不在构造或组件装配时spawn任务
+
+SQLite连接和能力为LocalSet内Rc资源；各进程使用独立连接。所有写事务BEGIN IMMEDIATE、CAS和向量失效同步；不要引入JSON业务分派，持久化payload/用户配置JSON例外。rusqlite启用bundled及fallible u64↔SQLite INTEGER转换，不靠as截断巨大输入
+
+宿主必须实现SourceAuthority的当前身份、授权、来源存在/revision/digest复核。publication和派生事实必须保留实际输入来源，删除覆盖旧修订及未来revision；物理页/WAL/备份不宣称安全擦除。删除和备份合同见README
+
+MaintenanceModel和ConditionChecker不继承前台管理权限，显式空tool_allowlist。停用和丢弃future必须停止真实工作，先取消Runner/serve再退役组件。历史闭合前缀由context分支提供；这里的发布记录仅是持久交接，不能在此直接改context投影或提前隐藏原文
+
+测试仅用临时库与脚本模型，不读真实用户库/配置，不调用付费服务。先运行本crate测试与Clippy；`processes.rs`父测试实际执行被ignore的辅助子进程。根Cargo.lock是唯一锁文件，沿用共享target且dev/test不启用debug/incremental
