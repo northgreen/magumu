@@ -121,7 +121,7 @@ impl Driver {
                 let (done, undo) = step.split();
                 self.receipt(who.fiber, "activation step".into(), undo);
                 let f = self.state.fibers.get_mut(&who.fiber).expect("step owner");
-                if f.target.as_ref() != Some(&f.committed_ids()) {
+                if !f.target_matches_committed() {
                     f.state = FiberState::Unloading;
                 } else if done && f.calls == 0 {
                     f.state = FiberState::Active;
@@ -174,10 +174,12 @@ impl Driver {
             let ids = self.state.fibers.keys().copied().collect::<Vec<_>>();
             let mut changed = false;
             for id in &ids {
-                let target = self.state.target(*id);
+                if !self.state.target_is_current(*id) {
+                    let target = self.state.target(*id);
+                    self.state.fibers.get_mut(id).expect("registered").target = target;
+                }
                 let f = self.state.fibers.get_mut(id).expect("registered");
-                f.target = target;
-                if f.state == FiberState::Active && f.target.as_ref() != Some(&f.committed_ids()) {
+                if f.state == FiberState::Active && !f.target_matches_committed() {
                     f.state = FiberState::Unloading;
                     changed = true;
                 }
@@ -210,7 +212,7 @@ impl Driver {
                 true
             }
             FiberState::Loading => {
-                if f.finished && f.target.as_ref() == Some(&f.committed_ids()) {
+                if f.finished && f.target_matches_committed() {
                     self.state.fibers.get_mut(&id).expect("registered").state = FiberState::Active;
                     self.continuations.remove(&id);
                 } else {
@@ -262,7 +264,7 @@ impl Driver {
     }
     fn next(&mut self, id: FiberId) {
         let f = self.state.fibers.get_mut(&id).expect("registered");
-        if f.target.as_ref() != Some(&f.committed_ids()) {
+        if !f.target_matches_committed() {
             f.state = FiberState::Unloading;
             self.continuations.remove(&id);
             return;

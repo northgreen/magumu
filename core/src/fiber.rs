@@ -123,10 +123,14 @@ impl Fiber {
             FiberState::Loading | FiberState::Active | FiberState::Unloading | FiberState::Faulted
         )
     }
-    pub fn committed_ids(&self) -> BTreeMap<ErasedKey, BindingId> {
-        self.committed
-            .iter()
-            .map(|(key, binding)| (*key, binding.id))
-            .collect()
+    /// 比较绑定身份不需要构造临时映射，仍区分None与空依赖集合。
+    pub fn target_matches_committed(&self) -> bool {
+        self.target.as_ref().is_some_and(|target| {
+            target.len() == self.committed.len()
+                && target.iter().eq(self
+                    .committed
+                    .iter()
+                    .map(|(key, binding)| (key, &binding.id)))
+        })
     }
 }

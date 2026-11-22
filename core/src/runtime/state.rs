@@ -5,6 +5,9 @@ use crate::{
     key::ErasedKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -28,7 +31,7 @@ impl State {
         if !matches!(f.state, FiberState::Loading | FiberState::Active) {
             return Err(Error::StaleActivation);
         }
-        if f.retired || f.target.as_ref() != Some(&f.committed_ids()) {
+        if f.retired || !f.target_matches_committed() {
             return Err(Error::TargetChanged);
         }
         Ok(())
@@ -62,6 +65,34 @@ impl State {
     pub fn target(&self, id: FiberId) -> Target {
         self.resolve(id)
             .map(|v| v.into_iter().map(|(k, b)| (k, b.id)).collect())
+    }
+    /// 实时扫描原服务槽及Active身份；未变化时保留原目标，避免每次驱动分配两张表。
+    pub fn target_is_current(&self, id: FiberId) -> bool {
+        let fiber = &self.fibers[&id];
+        if fiber.retired || fiber.error.is_some() {
+            return fiber.target.is_none();
+        }
+        let mut resolved = 0;
+        for key in fiber.component.spec.inject.keys() {
+            let slot = Slot(*key, fiber.view.realm(*key));
+            let source = self.reservations.get(&slot).and_then(|id| {
+                self.fibers
+                    .get(id)
+                    .filter(|source| {
+                        source.state == FiberState::Active && source.bindings.contains_key(&slot)
+                    })
+                    .map(|source| source.identity(*id))
+            });
+            let Some(source) = source else {
+                return fiber.target.is_none();
+            };
+            if fiber.target.as_ref().and_then(|target| target.get(key)) == Some(&source) {
+                resolved += 1;
+            }
+        }
+        fiber.target.as_ref().is_some_and(|target| {
+            target.len() == fiber.component.spec.inject.len() && resolved == target.len()
+        })
     }
     pub fn relied(&self, id: FiberId) -> Vec<FiberId> {
         self.fibers
@@ -174,9 +205,11 @@ impl State {
                 effect: effect.clone(),
             });
         }
-        let relied = self.relied(id);
-        if f.state == FiberState::Unloading && !relied.is_empty() {
-            blockers.push(Blocker::WaitingFor(relied));
+        if f.state == FiberState::Unloading {
+            let relied = self.relied(id);
+            if !relied.is_empty() {
+                blockers.push(Blocker::WaitingFor(relied));
+            }
         }
         if f.state == FiberState::Inactive && !f.retired {
             let cycle = self.cycle(id);
