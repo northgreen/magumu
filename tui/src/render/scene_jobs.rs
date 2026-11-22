@@ -26,7 +26,7 @@ pub(crate) struct Key {
 #[derive(Clone)]
 pub(crate) struct Cached {
     key: Key,
-    engine: Engine,
+    engine: Arc<Engine>,
     layout: Arc<Layout>,
     pub cells: Buffer,
 }
@@ -54,7 +54,7 @@ impl Job {
             cache.layout.clone()
         } else {
             let offsets = self.key.offsets.iter().copied().collect();
-            Arc::new(engine.layout(&self.tree, self.key.area, &offsets)?)
+            Arc::new(Arc::make_mut(&mut engine).layout(&self.tree, self.key.area, &offsets)?)
         };
         let mut cells = Buffer::empty(self.key.area);
         paint::paint(&self.tree, &layout, &self.theme, &mut cells)?;

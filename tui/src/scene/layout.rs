@@ -247,15 +247,22 @@ impl Engine {
         );
         Ok(rows)
     }
-    fn measure(&mut self, tree: &Tree, id: NodeId, available: Extent) -> Result<Extent> {
+    fn measure(&mut self, tree: &Tree, id: NodeId, mut available: Extent) -> Result<Extent> {
         let version = tree.layout_version(id).unwrap_or(0);
+        let node = tree.node(id).ok_or_else(|| invalid("布局节点不存在"))?;
+        // 非Flex文本的高度只依赖折行宽度，不依赖父级分配给它的高度。
+        // 容器/Scroll仍使用完整约束，不能把嵌套视口当成普通文本。
+        if matches!(node.content, Content::Text { .. })
+            && !matches!(node.geometry.height, Size::Flex { .. })
+        {
+            available.height = 0;
+        }
         if let Some(cached) = self.measure.get(&id)
             && cached.version == version
             && cached.available == available
         {
             return Ok(cached.size);
         }
-        let node = tree.node(id).ok_or_else(|| invalid("布局节点不存在"))?;
         let width = match node.geometry.width {
             Size::Auto => {
                 if matches!(node.content, Content::Text { .. }) {
