@@ -55,9 +55,13 @@ pub(super) async fn compile_presenter(directory: &Path, spec: &ToolSpec, version
         .unwrap()
 }
 fn compile_module(root: &Path, directory: &Path, source: &str) -> PathBuf {
+    let artifacts = BuildArtifacts {
+        target: root.join("target/debug"),
+        package: format!("late_tool_presenter_fixture_{}", std::process::id()),
+    };
     let manifest = format!(
         r#"[package]
-name="late_tool_presenter"
+name={:?}
 version="0.1.0"
 edition="2024"
 [lib]
@@ -71,6 +75,7 @@ next_tui={{path={:?}}}
 debug=0
 incremental=false
 "#,
+        artifacts.package,
         root.join("compat-native"),
         root.join("compat"),
         root.join("tui")
@@ -89,9 +94,86 @@ incremental=false
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    root.join("target/debug").join(format!(
-        "{}late_tool_presenter{}",
+    let name = format!(
+        "{}{}{}",
         std::env::consts::DLL_PREFIX,
+        artifacts.package,
         std::env::consts::DLL_SUFFIX,
-    ))
+    );
+    let destination = directory.join(&name);
+    std::fs::copy(artifacts.target.join(name), &destination).unwrap();
+    destination
+}
+
+/// 只删除当前进程的fixture产物，共享依赖及其他测试的映像不属于该租约
+/// Drop也覆盖Cargo失败与复制失败的展开路径
+struct BuildArtifacts {
+    target: PathBuf,
+    package: String,
+}
+impl Drop for BuildArtifacts {
+    fn drop(&mut self) {
+        let library = format!("{}{}", std::env::consts::DLL_PREFIX, self.package);
+        for directory in [
+            self.target.clone(),
+            self.target.join("deps"),
+            self.target.join(".fingerprint"),
+        ] {
+            let Ok(entries) = std::fs::read_dir(directory) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if ![&self.package, &library].iter().any(|prefix| {
+                    name.strip_prefix(prefix.as_str())
+                        .is_some_and(|rest| rest.starts_with(['-', '.']))
+                }) {
+                    continue;
+                }
+                let path = entry.path();
+                let result = if path.is_dir() {
+                    std::fs::remove_dir_all(&path)
+                } else {
+                    std::fs::remove_file(&path)
+                };
+                if let Err(error) = result {
+                    eprintln!("无法回收fixture产物 {}: {error}", path.display());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fixture_artifacts_are_reclaimed_on_unwind_without_touching_dependencies() {
+    let root = tempfile::tempdir().unwrap();
+    let package = "late_tool_presenter_fixture_failure";
+    let fingerprint = root
+        .path()
+        .join(".fingerprint")
+        .join(format!("{package}-abc"));
+    std::fs::create_dir_all(&fingerprint).unwrap();
+    std::fs::create_dir_all(root.path().join("deps")).unwrap();
+    let library = format!(
+        "{}{package}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    std::fs::write(root.path().join(&library), []).unwrap();
+    std::fs::write(root.path().join("deps").join(&library), []).unwrap();
+    let shared = root.path().join("deps/libcomposition_compat-shared.rlib");
+    std::fs::write(&shared, []).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let _lease = BuildArtifacts {
+            target: root.path().to_owned(),
+            package: package.into(),
+        };
+        panic!("模拟构建失败");
+    });
+    assert!(result.is_err());
+    assert!(!root.path().join(&library).exists());
+    assert!(!root.path().join("deps").join(&library).exists());
+    assert!(!fingerprint.exists());
+    assert!(shared.exists());
 }
