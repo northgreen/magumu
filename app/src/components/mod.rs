@@ -1,5 +1,7 @@
 //! 可信宿主组件装配。模型与脚本不能获得此管理对象
 mod adapters;
+#[cfg(test)]
+mod assembly_tests;
 mod commands;
 #[cfg(test)]
 mod failure_tests;
@@ -133,7 +135,7 @@ impl Manager {
         while !pending.is_empty() {
             let interfaces = pending
                 .iter()
-                .map(ComponentConfig::interface)
+                .flat_map(ComponentConfig::interfaces)
                 .collect::<std::collections::BTreeSet<_>>();
             let position = pending
                 .iter()
@@ -217,21 +219,23 @@ impl Manager {
             ));
         }
         let name = config.name.clone();
-        let interface = config.interface();
         if self.records.borrow().get(&name).is_some_and(|record| {
-            record.prepared.config.interface() != interface
+            record.prepared.config.interfaces() != config.interfaces()
                 || record.prepared.config.is_ui() != config.is_ui()
         }) {
             return Err(Error::Configuration(
                 "同名组件替换不能改变接口身份或所有权范围；请先显式卸载".into(),
             ));
         }
-        if self
-            .records
-            .borrow()
-            .iter()
-            .any(|(key, record)| key != &name && record.prepared.config.interface() == interface)
-        {
+        if self.records.borrow().iter().any(|(key, record)| {
+            key != &name
+                && record
+                    .prepared
+                    .config
+                    .interfaces()
+                    .iter()
+                    .any(|provided| config.interfaces().contains(provided))
+        }) {
             return Err(Error::Configuration("接口已由另一个受管模块提供".into()));
         }
         let parent = if config.is_ui() {
@@ -253,10 +257,10 @@ impl Manager {
             .collect::<Vec<_>>();
         adapters::preflight(&self.application, &prepared, &providers).await?;
         languages::preflight(&self.application, &prepared).await?;
-        for required in &prepared.config.requires {
+        for required in prepared.config.load_dependencies() {
             if self
                 .application
-                .provider(required)
+                .provider(&required)
                 .await
                 .map_err(bridge)?
                 .is_none()
@@ -276,11 +280,17 @@ impl Manager {
                 return Err(error);
             }
         }
-        let key = self
-            .application
+        let keys = prepared
+            .config
             .interfaces()
-            .service_key(&interface)
-            .map_err(bridge)?;
+            .iter()
+            .map(|name| {
+                self.application
+                    .interfaces()
+                    .service_key(name)
+                    .map_err(bridge)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let existing = self
             .application
             .status()
@@ -288,7 +298,7 @@ impl Manager {
             .map_err(bridge)?
             .fibers
             .iter()
-            .filter(|fiber| !fiber.retired && fiber.provided.contains(&key))
+            .filter(|fiber| !fiber.retired && fiber.provided.iter().any(|key| keys.contains(key)))
             .map(|fiber| fiber.id)
             .collect::<Vec<_>>();
         for id in existing {
@@ -365,15 +375,22 @@ impl Manager {
                 .map_err(bridge)?
         };
         let result = async {
-            let interface = prepared.config.interface();
-            let scope = self
-                .application
-                .scope("app.component.verify", vec![interface.clone()])
-                .await
-                .map_err(bridge)?;
-            let result = scope.require(&interface).await.map(|_| ()).map_err(bridge);
-            let cleanup = scope.close().await.map_err(bridge);
-            result.and(cleanup)?;
+            if let Some(graph) = &prepared.graph {
+                graph
+                    .wait_ready(&self.application, id)
+                    .await
+                    .map_err(bridge)?;
+            }
+            for interface in prepared.config.interfaces() {
+                let scope = self
+                    .application
+                    .scope("app.component.verify", vec![interface.clone()])
+                    .await
+                    .map_err(bridge)?;
+                let result = scope.require(&interface).await.map(|_| ()).map_err(bridge);
+                let cleanup = scope.close().await.map_err(bridge);
+                result.and(cleanup)?;
+            }
             if let ComponentTarget::Adapter { api_type, version } = &prepared.config.target {
                 let providers = self
                     .providers

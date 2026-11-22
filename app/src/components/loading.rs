@@ -6,6 +6,7 @@ use super::*;
 use composition_compat::{Definition, Effect, Value as Wire};
 #[derive(Clone)]
 pub(super) struct Prepared {
+    pub graph: Option<composition_host::portable_assembly::PreparedGraph>,
     pub probe: Option<composition_compat::Endpoint>,
     pub interfaces: composition_compat::Interfaces,
     pub config: ComponentConfig,
@@ -17,6 +18,28 @@ pub(super) async fn prepare(
     config: ComponentConfig,
 ) -> Result<Prepared> {
     config.validate()?;
+    if let ComponentTarget::Assembly {
+        definition, inputs, ..
+    } = &config.target
+    {
+        let graph = application
+            .prepare_assembly(definition.clone(), inputs.clone())
+            .await
+            .map_err(bridge)?;
+        let interfaces = application.interfaces();
+        let component = graph
+            .assembly(application, interfaces.clone())
+            .and_then(|assembly| assembly.component(application.executor(), interfaces.clone()))
+            .map_err(bridge)?;
+        return Ok(Prepared {
+            graph: Some(graph),
+            probe: None,
+            interfaces,
+            config,
+            component,
+            library: None,
+        });
+    }
     let name = config.interface();
     let global = application.interfaces();
     let expected = config.contract();
@@ -198,6 +221,7 @@ pub(super) async fn prepare(
         .component(assembly_executor, assembly_interfaces)
         .map_err(bridge)?;
     Ok(Prepared {
+        graph: None,
         probe,
         interfaces: probe_interfaces,
         config,

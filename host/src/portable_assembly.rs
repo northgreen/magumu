@@ -61,6 +61,15 @@ impl PreparedGraph {
         &self.definition
     }
 
+    /// 挂载者须等待完整所有权树，不以根接口出现冒充后代初始化成功
+    pub async fn wait_ready(
+        &self,
+        app: &Application,
+        root: composition_core::FiberId,
+    ) -> Result<()> {
+        wait_graph(app, root, self.node_count()).await
+    }
+
     /// 确认整棵所有权子树就绪；不使用会被代码租约长期钉住的全局settle
     pub async fn install_in(
         &self,

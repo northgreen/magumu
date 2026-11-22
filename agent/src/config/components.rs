@@ -21,6 +21,14 @@ impl ComponentBackend {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ComponentTarget {
+    /// 完整声明子图；实例输入不与解释器选项混用
+    Assembly {
+        definition: composition_compat::assembly::AssemblyDefinition,
+        #[serde(with = "composition_compat::assembly::input_json")]
+        inputs: composition_compat::Value,
+        #[serde(default)]
+        ui: bool,
+    },
     Backend {
         language: String,
         #[serde(default = "adapter_version")]
@@ -74,7 +82,25 @@ fn backend_options() -> serde_json::Value {
     serde_json::json!({})
 }
 impl ComponentConfig {
+    /// 包含真实后代的所有导出，用于加载顺序、冲突检测和就绪验收
+    pub fn interfaces(&self) -> Vec<String> {
+        if let ComponentTarget::Assembly { definition, .. } = &self.target {
+            let mut names = Vec::new();
+            collect_exports(definition, &mut names);
+            names
+        } else {
+            vec![self.interface()]
+        }
+    }
     pub fn load_dependencies(&self) -> Vec<String> {
+        if let ComponentTarget::Assembly { definition, .. } = &self.target {
+            let mut names = BTreeSet::new();
+            collect_dependencies(definition, &mut names);
+            for provided in self.interfaces() {
+                names.remove(&provided);
+            }
+            return names.into_iter().collect();
+        }
         let mut requires = self.requires.clone();
         if self.backend != ComponentBackend::Native {
             requires.push(
@@ -85,10 +111,14 @@ impl ComponentConfig {
         requires
     }
     pub fn is_ui(&self) -> bool {
-        matches!(self.target, ComponentTarget::Service { ui: true, .. })
+        matches!(
+            self.target,
+            ComponentTarget::Service { ui: true, .. } | ComponentTarget::Assembly { ui: true, .. }
+        )
     }
     pub fn contract(&self) -> Option<Contract> {
         match &self.target {
+            ComponentTarget::Assembly { definition, .. } => definition.provides.first().cloned(),
             ComponentTarget::Backend { language, version } => {
                 Some(composition_compat::language::contract(language, *version))
             }
@@ -103,6 +133,11 @@ impl ComponentConfig {
     }
     pub fn interface(&self) -> String {
         match &self.target {
+            ComponentTarget::Assembly { definition, .. } => definition
+                .provides
+                .first()
+                .map(|contract| contract.interface.key())
+                .unwrap_or_default(),
             ComponentTarget::Service { interface, .. } => interface.clone(),
             _ => self.contract().expect("业务目标有固定契约").interface.key(),
         }
@@ -156,6 +191,29 @@ impl ComponentConfig {
             return Err(Error::Configuration("无效组件名称、路径或依赖数量".into()));
         }
         match &self.target {
+            ComponentTarget::Assembly {
+                definition,
+                inputs,
+                ui,
+            } => {
+                definition
+                    .validate(inputs)
+                    .map_err(|error| Error::Configuration(error.to_string()))?;
+                if definition.provides.is_empty()
+                    || !self.requires.is_empty()
+                    || self.entry.is_some()
+                {
+                    return Err(Error::Configuration(
+                        "assembly需至少一个根导出；依赖与入口只在definition声明".into(),
+                    ));
+                }
+                for name in self.interfaces() {
+                    validate_service(&name, *ui)?;
+                }
+                if assembly_requests_privileged(definition) {
+                    return Err(Error::Configuration("assembly不能自授宿主控制能力".into()));
+                }
+            }
             ComponentTarget::Backend { language, version } => {
                 if language == "native"
                     || language.is_empty()
@@ -345,7 +403,12 @@ pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
     let mut provides = BTreeSet::new();
     for component in components {
         component.validate()?;
-        if !names.insert(&component.name) || !provides.insert(component.interface()) {
+        if !names.insert(&component.name)
+            || component
+                .interfaces()
+                .into_iter()
+                .any(|name| !provides.insert(name))
+        {
             return Err(Error::Configuration("组件名称或提供接口重复".into()));
         }
     }
@@ -353,7 +416,7 @@ pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
     while !pending.is_empty() {
         let remaining = pending
             .iter()
-            .map(|component| component.interface())
+            .flat_map(|component| component.interfaces())
             .collect::<BTreeSet<_>>();
         let before = pending.len();
         pending.retain(|component| {
@@ -367,6 +430,56 @@ pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn collect_exports(
+    definition: &composition_compat::assembly::AssemblyDefinition,
+    names: &mut Vec<String>,
+) {
+    names.extend(
+        definition
+            .provides
+            .iter()
+            .map(|contract| contract.interface.key()),
+    );
+    for child in &definition.children {
+        collect_exports(&child.definition, names);
+    }
+}
+
+fn assembly_requests_privileged(
+    definition: &composition_compat::assembly::AssemblyDefinition,
+) -> bool {
+    definition
+        .requires
+        .iter()
+        .any(|contract| privileged(&contract.interface.key()))
+        || definition
+            .children
+            .iter()
+            .any(|child| assembly_requests_privileged(&child.definition))
+}
+
+fn collect_dependencies(
+    definition: &composition_compat::assembly::AssemblyDefinition,
+    names: &mut BTreeSet<String>,
+) {
+    names.insert(
+        composition_compat::language::identity(
+            &definition.factory.backend,
+            definition.factory.version,
+        )
+        .key(),
+    );
+    names.extend(
+        definition
+            .requires
+            .iter()
+            .map(|contract| contract.interface.key()),
+    );
+    for child in &definition.children {
+        collect_dependencies(&child.definition, names);
+    }
 }
 
 #[cfg(test)]

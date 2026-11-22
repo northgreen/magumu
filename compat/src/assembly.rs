@@ -3,7 +3,8 @@ use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 所有名称在prepare前已具体化；动态身份不能在激活时再次求值
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.definition", version = 1)]
 pub struct AssemblyDefinition {
     pub name: String,
@@ -16,21 +17,25 @@ pub struct AssemblyDefinition {
 }
 
 /// backend是开放身份，不使用业务target或语言枚举；options只包含后端配置数据
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.factory", version = 1)]
 pub struct AssemblyFactory {
     pub backend: String,
     pub version: u32,
     pub source: String,
+    #[serde(with = "data_json")]
     pub backend_options: Data,
     pub limits: language::Limits,
 }
 
 /// 子图的实例输入随定义冻结，所有权由真实core父子树管理
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.instance", version = 1)]
 pub struct AssemblyInstance {
     pub definition: Box<AssemblyDefinition>,
+    #[serde(with = "input_json")]
     pub inputs: Value,
 }
 
@@ -122,4 +127,51 @@ fn check_contracts(contracts: &[Contract]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// 配置只接受纯数据，Object/Handle必须由宿主授权后注入，不能从JSON伪造
+pub mod input_json {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+
+    pub fn serialize<S: serde::Serializer>(
+        value: &Value,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        Data::from_value(value.clone())
+            .and_then(Data::into_json)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Value, D::Error> {
+        Data::from_json(serde_json::Value::deserialize(deserializer)?)
+            .and_then(ComponentValue::into_value)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+mod data_json {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+
+    pub fn serialize<S: serde::Serializer>(
+        value: &Data,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        value
+            .clone()
+            .into_json()
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Data, D::Error> {
+        Data::from_json(serde_json::Value::deserialize(deserializer)?)
+            .map_err(serde::de::Error::custom)
+    }
 }
