@@ -6,7 +6,9 @@ use composition_compat::{
 };
 use crossterm::event::{KeyCode, KeyModifiers};
 use next_agent::{Application, Error, Result};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::{cell::RefCell, rc::Rc};
 pub const INTERFACE: &str = "ui.commands/v2";
 pub(super) const CONTROL: &str = "ui.command_control/v2";
 pub use super::builtin_commands::{CommandHandler, CommandHandlerClient};
@@ -190,21 +192,23 @@ mod contract_tests {
                 let (changes, _) = tokio::sync::watch::channel(0);
                 let registry = Registry {
                     desktop: RefCell::new(None),
-                    entries: RefCell::new(BTreeMap::from([(
-                        "/spoof".into(),
-                        Entry {
-                            spec: SlashCommand {
-                                name: "/spoof".into(),
-                                usage: String::new(),
-                                description: "untrusted".into(),
-                                shortcut: None,
-                                generation: 1,
+                    entries: crate::components::registrations::Registrations::from(BTreeMap::from(
+                        [(
+                            "/spoof".into(),
+                            Entry {
+                                spec: SlashCommand {
+                                    name: "/spoof".into(),
+                                    usage: String::new(),
+                                    description: "untrusted".into(),
+                                    shortcut: None,
+                                    generation: 1,
+                                },
+                                owner: owner.core_owner(),
+                                callback,
+                                trusted: false,
                             },
-                            owner: owner.core_owner(),
-                            callback,
-                            trusted: false,
-                        },
-                    )])),
+                        )],
+                    )),
                     next: std::cell::Cell::new(2),
                     runtime: app.runtime(),
                     changes,
@@ -263,21 +267,23 @@ mod contract_tests {
                 let (changes, _) = tokio::sync::watch::channel(0);
                 let registry = Rc::new(Registry {
                     desktop: RefCell::new(None),
-                    entries: RefCell::new(BTreeMap::from([(
-                        "/late".into(),
-                        Entry {
-                            spec: SlashCommand {
-                                name: "/late".into(),
-                                usage: String::new(),
-                                description: "迟到回调".into(),
-                                shortcut: None,
-                                generation: 1,
+                    entries: crate::components::registrations::Registrations::from(BTreeMap::from(
+                        [(
+                            "/late".into(),
+                            Entry {
+                                spec: SlashCommand {
+                                    name: "/late".into(),
+                                    usage: String::new(),
+                                    description: "迟到回调".into(),
+                                    shortcut: None,
+                                    generation: 1,
+                                },
+                                owner: owner.core_owner(),
+                                callback,
+                                trusted: false,
                             },
-                            owner: owner.core_owner(),
-                            callback,
-                            trusted: false,
-                        },
-                    )])),
+                        )],
+                    )),
                     next: std::cell::Cell::new(2),
                     runtime: app.runtime(),
                     changes,
@@ -329,6 +335,11 @@ struct Entry {
     callback: Object,
     trusted: bool,
 }
+impl super::registrations::OwnedRegistration for Entry {
+    fn identity(&self) -> composition_core::BindingId {
+        self.owner.identity()
+    }
+}
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
@@ -350,7 +361,7 @@ pub enum Execution {
 }
 struct Registry {
     desktop: RefCell<Option<super::control::ControlClient>>,
-    entries: RefCell<BTreeMap<String, Entry>>,
+    entries: super::registrations::Registrations<String, Entry>,
     next: std::cell::Cell<u64>,
     runtime: composition_core::Runtime,
     changes: tokio::sync::watch::Sender<u64>,
@@ -413,7 +424,7 @@ pub(super) async fn install(
         .map_err(bridge)?;
     let registry = Rc::new(Registry {
         desktop: RefCell::new(None),
-        entries: RefCell::new(BTreeMap::new()),
+        entries: Default::default(),
         next: std::cell::Cell::new(1),
         runtime: application.runtime(),
         changes,
@@ -487,6 +498,7 @@ impl Registry {
         let previous = self.entries.borrow().get(&spec.name).cloned();
         if let Some(previous) = previous
             && previous.owner.pin_live().await.is_ok()
+            && !self.entries.can_replace(&spec.name, &caller)
         {
             return Err(foreign("命令名已注册"));
         }
@@ -507,6 +519,9 @@ impl Registry {
                         .is_some_and(|fiber| {
                             !fiber.retired && fiber.epoch == entry.owner.identity().epoch
                         })
+                    && !caller.view().publication().is_some_and(|publication| {
+                        !publication.is_visible() && publication.replaces(entry.owner.identity())
+                    })
             }) {
                 return Err(foreign("扩展快捷键重复"));
             }
@@ -521,7 +536,7 @@ impl Registry {
         let desktop = self.desktop.borrow().clone();
         let name = spec.name.clone();
         let identity = caller.identity();
-        self.entries.borrow_mut().insert(
+        self.entries.insert(
             name.clone(),
             Entry {
                 spec,
@@ -529,7 +544,8 @@ impl Registry {
                 callback,
                 trusted,
             },
-        );
+            &caller,
+        )?;
         // 先发布再失效缓存；即使通知失败也必须返回注册回执供调用方清理
         let notification = if let Some(desktop) = desktop {
             desktop
@@ -545,11 +561,8 @@ impl Registry {
             Wire::Null,
             Box::new(move |context| {
                 Box::pin(async move {
-                    let remove = self.entries.borrow().get(&name).is_some_and(|entry| {
-                        entry.owner.identity() == identity && entry.spec.generation == generation
-                    });
+                    let remove = self.entries.remove_owned(&name, identity);
                     if remove {
-                        self.entries.borrow_mut().remove(&name);
                         super::desktop::touch(&self.changes);
                         let desktop = self.desktop.borrow().clone();
                         if let Some(desktop) = desktop {

@@ -66,6 +66,7 @@ struct ViewData {
     parent: Option<View>,
     realms: BTreeMap<ErasedKey, RealmId>,
     policies: RwLock<BTreeMap<ErasedKey, Policy>>,
+    publication: Option<crate::Publication>,
 }
 
 /// Derived resolution view. Realm mappings are immutable; policy updates are
@@ -78,6 +79,21 @@ impl Default for View {
     }
 }
 impl View {
+    /// 可信装配者为隔离候选建立附属目录发布屏障，子View继承同一屏障。
+    pub fn stage_publication(&self, replaces: Vec<crate::BindingId>) -> Self {
+        Self(Arc::new(ViewData {
+            parent: Some(self.clone()),
+            realms: BTreeMap::new(),
+            policies: RwLock::new(BTreeMap::new()),
+            publication: Some(crate::Publication::staged(replaces)),
+        }))
+    }
+    pub fn publication(&self) -> Option<crate::Publication> {
+        self.0
+            .publication
+            .clone()
+            .or_else(|| self.0.parent.as_ref().and_then(Self::publication))
+    }
     pub fn intercept_service<M: Metadata>(
         &self,
         key: crate::ServiceKey,
@@ -107,6 +123,7 @@ impl View {
             parent,
             realms,
             policies: RwLock::new(BTreeMap::new()),
+            publication: None,
         }))
     }
     pub fn isolate<S: Send + Sync + 'static>(&self, key: Key<S>, realm: RealmId) -> Self {

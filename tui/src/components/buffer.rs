@@ -285,7 +285,11 @@ impl BoundBuffer {
         )?)
     }
     fn temporary_windows(&self) -> Rc<RefCell<Vec<WindowId>>> {
-        super::desktop_service::temporary_windows(&self.registry, &self.key)
+        super::desktop_service::temporary_windows(
+            &self.registry,
+            &self.key,
+            self.authority.owner.identity(),
+        )
     }
 }
 fn parse_text(text: &str) -> Result<super::document::NativeDocument> {

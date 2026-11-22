@@ -61,6 +61,13 @@ impl ControlState {
         for (name, _) in &graph.providers {
             staging = staging.isolate_service(app.interfaces().service_key(name)?, realm);
         }
+        staging = staging.stage_publication(
+            graph
+                .providers
+                .iter()
+                .filter_map(|(_, expected)| *expected)
+                .collect(),
+        );
         let root = app.mount(definition, staging.clone()).await?;
         let mut lease = CandidateLease {
             runtime: runtime.clone(),

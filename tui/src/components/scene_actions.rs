@@ -14,7 +14,7 @@ pub(super) fn snapshot(directory: &Directory, owner: BindingId) -> Arc<Actions> 
     Arc::new(
         directory
             .entries
-            .borrow()
+            .owned_entries(owner)
             .iter()
             .filter(|(_, entry)| entry.owner.identity() == owner)
             .map(|(name, entry)| {
@@ -46,7 +46,7 @@ pub(super) fn validate(tree: &Tree, actions: &Actions) -> Result<()> {
     Ok(())
 }
 pub(super) fn unchanged(ui: &Ui, tree: &Tree, owner: BindingId, actions: &Actions) -> bool {
-    let entries = ui.action_directory.entries.borrow();
+    let entries = ui.action_directory.entries.owned_entries(owner);
     tree.nodes()
         .filter_map(|node| node.click.as_ref())
         .all(|action| {

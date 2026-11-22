@@ -50,7 +50,11 @@ async fn discovery_batch_checks_revision_epoch_and_switches_all_slots_without_fa
     let realm = RealmId::new();
     let staging = View::default()
         .isolate_service(LEFT.service(), realm)
-        .isolate_service(RIGHT.service(), realm);
+        .isolate_service(RIGHT.service(), realm)
+        .stage_publication(vec![old_binding]);
+    let publication = staging.publication().unwrap();
+    assert!(!publication.is_visible());
+    assert!(publication.replaces(old_binding));
     let candidate = runtime
         .insert(pair("candidate", new_calls.clone()), staging.clone())
         .await
@@ -94,9 +98,11 @@ async fn discovery_batch_checks_revision_epoch_and_switches_all_slots_without_fa
     );
     assert_eq!(old_calls.load(Ordering::SeqCst), 1);
     assert_eq!(new_calls.load(Ordering::SeqCst), 1);
+    assert!(!publication.is_visible(), "失败批次不能发布附属目录");
 
     // 单个core命令发布全部接口，观察者只能见到整套新绑定
     let committed = runtime.cutover(revision, batch).await.unwrap();
+    assert!(publication.is_visible(), "成功发现与附属目录共享发布边界");
     assert_eq!(committed.displaced, vec![old]);
     assert_eq!(
         runtime

@@ -48,11 +48,16 @@ pub(crate) struct Entry {
     pub owner: composition_core::ActivationOwner,
     pub handler: Object,
 }
+impl super::registrations::OwnedRegistration for Entry {
+    fn identity(&self) -> composition_core::BindingId {
+        self.owner.identity()
+    }
+}
 #[derive(Clone, Default)]
 pub(crate) struct Directory {
     pub commands: Rc<RefCell<Vec<crate::SlashCommand>>>,
     pub generation: Rc<Cell<u64>>,
-    pub entries: Rc<RefCell<BTreeMap<String, Entry>>>,
+    pub entries: Rc<super::registrations::Registrations<String, Entry>>,
     pub busy: Rc<RefCell<BTreeSet<String>>>,
     pub queued: Rc<RefCell<BTreeSet<String>>>,
     pub tasks: Rc<RefCell<BTreeMap<String, tokio::task::JoinHandle<()>>>>,
@@ -144,7 +149,7 @@ impl ActionRegistry {
         descriptor: Descriptor,
         handler: ObjectRef<RegisteredAction>,
     ) -> composition_compat::Result<TypedEffect<()>> {
-        validate_descriptor(&self.directory, &descriptor)?;
+        validate_descriptor(&self.directory, &descriptor, &caller)?;
         descriptor.argument_contract().validate()?;
         let id = descriptor.id.clone();
         let identity = caller.identity();
@@ -154,14 +159,15 @@ impl ActionRegistry {
             delegate,
         })
         .export(&self.executor, caller.clone())?;
-        self.directory.entries.borrow_mut().insert(
+        self.directory.entries.insert(
             id.clone(),
             Entry {
                 descriptor,
                 owner: caller.core_owner(),
                 handler,
             },
-        );
+            &caller,
+        )?;
         self.directory
             .generation
             .set(self.directory.generation.get().wrapping_add(1));
@@ -170,13 +176,7 @@ impl ActionRegistry {
             (),
             Box::new(move |_| {
                 Box::pin(async move {
-                    if directory
-                        .entries
-                        .borrow()
-                        .get(&id)
-                        .is_some_and(|entry| entry.owner.identity() == identity)
-                    {
-                        directory.entries.borrow_mut().remove(&id);
+                    if directory.entries.remove_owned(&id, identity) {
                         directory
                             .generation
                             .set(directory.generation.get().wrapping_add(1));
@@ -190,6 +190,7 @@ impl ActionRegistry {
 fn validate_descriptor(
     directory: &Directory,
     descriptor: &Descriptor,
+    caller: &GuestContext,
 ) -> composition_compat::Result<()> {
     if descriptor.id.is_empty()
         || descriptor.description.trim().is_empty()
@@ -213,7 +214,9 @@ fn validate_descriptor(
     if directory.entries.borrow().len() >= 256 {
         return Err(foreign("动作目录最多256项"));
     }
-    if directory.entries.borrow().contains_key(&descriptor.id) {
+    if directory.entries.borrow().contains_key(&descriptor.id)
+        && !directory.entries.can_replace(&descriptor.id, caller)
+    {
         return Err(foreign("Action已注册"));
     }
     Ok(())

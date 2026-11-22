@@ -28,6 +28,7 @@ mod events;
 mod input;
 mod input_data;
 mod providers;
+mod registrations;
 mod scene_actions;
 pub mod surface;
 mod terminal;

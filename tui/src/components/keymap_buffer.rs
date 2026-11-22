@@ -59,8 +59,7 @@ pub(super) fn bind(
             let own = state
                 .action_directory
                 .entries
-                .borrow()
-                .get(action)
+                .owned(action, owner)
                 .is_some_and(|entry| {
                     entry.owner.identity() == owner && entry.descriptor.version == binding.version
                 });

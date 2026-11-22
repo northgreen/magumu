@@ -44,6 +44,12 @@ impl Manager {
             staging = staging.isolate_service(key, realm);
             changes.push((key, expected));
         }
+        staging = staging.stage_publication(
+            changes
+                .iter()
+                .filter_map(|(_, expected)| *expected)
+                .collect(),
+        );
         let id = if let Some(parent) = parent {
             self.application
                 .mount_in_view(parent, prepared.component.clone(), staging.clone())
@@ -53,7 +59,7 @@ impl Manager {
                 .mount(prepared.component.clone(), staging.clone())
                 .await
         }
-        .map_err(bridge)?;
+        .map_err(|error| candidate_error(&staging, bridge(error)))?;
         let mut guard = CandidateGuard {
             runtime: runtime.clone(),
             root: Some(id),
@@ -111,5 +117,18 @@ impl Manager {
             id,
             authority_error,
         })
+    }
+}
+
+fn candidate_error(staging: &View, error: Error) -> Error {
+    if staging
+        .publication()
+        .is_some_and(|publication| publication.has_shared_effects())
+    {
+        Error::PartialEffects(format!(
+            "候选未发布；旧发现与注册保留，但UI初始化已修改共享内容：{error}"
+        ))
+    } else {
+        error
     }
 }

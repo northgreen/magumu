@@ -59,19 +59,21 @@ impl PresenterRegistry {
         let tool_owner = self.validate(&registration, &tool).await?;
         let key = (registration.tool, registration.generation);
         if self.directory.entries.borrow().len() >= 256
-            || self.directory.entries.borrow().contains_key(&key)
+            || (self.directory.entries.borrow().contains_key(&key)
+                && !self.directory.entries.can_replace(&key, &caller))
         {
             return Err(foreign("工具展示器已注册或目录已满"));
         }
         let identity = caller.identity();
-        self.directory.entries.borrow_mut().insert(
+        self.directory.entries.insert(
             key.clone(),
             Entry {
                 owner: caller.core_owner(),
                 tool: tool_owner,
                 handler: handler.object,
             },
-        );
+            &caller,
+        )?;
         changed(&self.state, &self.changes);
         let registry = self.clone();
         Ok(TypedEffect::new(
@@ -119,14 +121,8 @@ impl PresenterRegistry {
             .ok_or_else(|| foreign("原工具提供者不可用"))
     }
     fn remove(&self, key: (String, u64), identity: composition_core::BindingId) {
-        let remove = self
-            .directory
-            .entries
-            .borrow()
-            .get(&key)
-            .is_some_and(|entry| entry.owner.identity() == identity);
+        let remove = self.directory.entries.remove_owned(&key, identity);
         if remove {
-            self.directory.entries.borrow_mut().remove(&key);
             changed(&self.state, &self.changes);
         }
     }

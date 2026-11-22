@@ -16,20 +16,30 @@ use composition_compat::{
 };
 use composition_core::{ActivationOwner, BindingId};
 use composition_host::Application;
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
-pub(super) type Registry = Rc<RefCell<BTreeMap<String, Binding>>>;
+pub(super) type Registry = Rc<super::registrations::Registrations<String, Binding>>;
 #[derive(Clone)]
 pub(super) struct Binding {
     buffer: BufferId,
     owner: ActivationOwner,
     temporary: Rc<RefCell<Vec<WindowId>>>,
 }
+impl super::registrations::OwnedRegistration for Binding {
+    fn identity(&self) -> BindingId {
+        self.owner.identity()
+    }
+}
 /// 句柄可能在同一owner再次attach后继续使用，浮窗归当前附着清理，而不是旧句柄快照
-pub(super) fn temporary_windows(registry: &Registry, key: &str) -> Rc<RefCell<Vec<WindowId>>> {
+pub(super) fn temporary_windows(
+    registry: &Registry,
+    key: &str,
+    owner: BindingId,
+) -> Rc<RefCell<Vec<WindowId>>> {
     registry
-        .borrow()
-        .get(key)
+        .owned(&key.to_owned(), owner)
         .expect("调用前已校验内容绑定")
         .temporary
         .clone()
@@ -125,7 +135,7 @@ pub(super) async fn install(
     let authority_slot = Rc::new(RefCell::new(None));
     let desktop = DesktopService {
         state,
-        registry: Rc::new(RefCell::new(BTreeMap::new())),
+        registry: Rc::new(Default::default()),
         changes,
     };
     application
@@ -241,8 +251,8 @@ impl DesktopService {
         title: String,
     ) -> Result<Object> {
         validate_identity(&key, &title)?;
-        self.check_available(&key, caller.identity()).await?;
-        let binding = self.bind(&key, title, caller.core_owner())?;
+        self.check_available(&key, caller).await?;
+        let binding = self.bind(&key, title, caller)?;
         let cleanup = AttachmentCleanup {
             service: self.clone(),
             key: key.clone(),
@@ -258,7 +268,7 @@ impl DesktopService {
         touch(&self.changes);
         buffer.export(executor)
     }
-    async fn check_available(&self, key: &str, identity: BindingId) -> Result<()> {
+    async fn check_available(&self, key: &str, caller: &GuestContext) -> Result<()> {
         // 不让注册表借用跨越内核pin请求；旧内容提供者退役后允许复用Buffer身份
         let previous = self
             .registry
@@ -266,14 +276,21 @@ impl DesktopService {
             .get(key)
             .map(|binding| binding.owner.clone());
         if let Some(previous) = previous
-            && previous.identity() != identity
+            && previous.identity() != caller.identity()
             && previous.pin_live().await.is_ok()
+            && !self.registry.can_replace(&key.to_owned(), caller)
         {
             return Err(foreign("Buffer仍有活跃内容提供者"));
         }
         Ok(())
     }
-    fn bind(&self, key: &str, title: String, owner: ActivationOwner) -> Result<Binding> {
+    fn bind(&self, key: &str, title: String, caller: &GuestContext) -> Result<Binding> {
+        // TODO：将候选Buffer/Surface初始化写入独立草稿，再于cutover导入。
+        // 当前共享UI修改明确属于不可回滚初始化副作用，失败须报告PartialEffects。
+        if let Some(publication) = caller.view().publication() {
+            publication.record_shared_effect();
+        }
+        let owner = caller.core_owner();
         let existing = self
             .registry
             .borrow()
@@ -305,9 +322,7 @@ impl DesktopService {
             owner,
             temporary: Rc::new(RefCell::new(Vec::new())),
         };
-        self.registry
-            .borrow_mut()
-            .insert(key.into(), binding.clone());
+        self.registry.insert(key.into(), binding.clone(), caller)?;
         Ok(binding)
     }
     fn authority(&self, key: &str, binding: &Binding, code: ActivationOwner) -> Authority {
@@ -319,12 +334,7 @@ impl DesktopService {
             code,
             owner: binding.owner.clone(),
             changes: self.changes.clone(),
-            valid: Rc::new(move || {
-                registry
-                    .borrow()
-                    .get(&key)
-                    .is_some_and(|binding| binding.owner.identity() == identity)
-            }),
+            valid: Rc::new(move || registry.owned(&key, identity).is_some()),
         }
     }
 }
@@ -352,6 +362,7 @@ impl AttachmentCleanup {
         }
         self.remove_keymap(&mut ui);
         let identity = self.binding.owner.identity();
+        self.service.registry.discard_pending(&self.key, identity);
         let still_bound = self
             .service
             .registry

@@ -22,6 +22,9 @@
 - tool_presenters.rs/tool_presenters/：Registration/Request/Document/ToolSpec直接传值，Request.version=2；mode为Compact/Detail。绑定只describe，不授予execute。RAW完整记录只在最终详情预览格式化
 - data_tree.rs/action_data.rs/shape_data.rs：动态参数为严格JSON数据子集，直接递归映射Data/Value，不做文本或Serde DTO中转；固定字段保持名义Record/Variant。Schema显式逐分支映射，禁止能力伪装
 - terminal.rs/providers.rs/workspace.rs：方法形状未变化，保留v1；Terminal持有与恢复终端，draw只读准备好的Ui
+- registrations.rs保存有界附属注册候选；命令、动作、工具展示和Buffer绑定共享core发布屏障。候选仅可覆盖本批旧owner，候选自己可以验证待发布动作，全局目录在cutover前只见旧注册；失败清理与旧undo均不能删除新注册。提供者监视读取真实发现槽，不把隔离realm中Active实例当成已发布提供者
+
+Buffer/Surface初始化仍写入共享Ui，不具备完整草稿隔离；候选激活失败时宿主以PartialEffects指出可能已改变显示内容。旧发现和目录注册保持，不能宣称任意UI初始化副作用已经回滚。待补独立草稿导入，见desktop_service.rs中的TODO
 
 ## 权限与生命周期
 

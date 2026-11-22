@@ -133,7 +133,11 @@ impl Ui {
         });
     }
     pub(crate) fn sync_actions(&mut self) {
-        let generation = self.action_directory.generation.get();
+        let generation = self
+            .action_directory
+            .generation
+            .get()
+            .wrapping_add(self.action_directory.entries.revision());
         if generation == self.action_generation {
             return;
         }

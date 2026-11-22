@@ -81,7 +81,17 @@ def main():
                     raise AssertionError(
                         (label, process.returncode, visible(), output[-2000:])
                     )
-            raise AssertionError((label, visible(), output[-2000:]))
+            # 状态栏按列裁剪；失败时扩宽后读取同一VT，保留完整错误类型供定位。
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 1200, 0, 0))
+            screen.resize(lines=35, columns=1200)
+            os.kill(process.pid, signal.SIGWINCH)
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                pump()
+            raise AssertionError((label, "\n".join(
+                line.rstrip() for line in visible().splitlines()
+                if line.startswith("Protocol(") or line.startswith("PartialEffects(")
+            ), output[-2000:]))
 
         def send(text):
             os.write(master, text.encode())
@@ -92,7 +102,7 @@ def main():
             for line in reversed(journal.read_bytes().splitlines()):
                 try:
                     return json.loads(line)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     pass
             return {}
 
@@ -356,7 +366,7 @@ def main():
             native_manifest=directory/"scene-native.json"
             native_manifest.write_text(json.dumps({"name":"late-scene","backend":"native","path":str(native_scene),"target":{"kind":"service","interface":"late.panel/v1","ui":True},"requires":["ui.desktop/v2","ui.actions/v2","ui.highlights/v2"],"entry":"activate_scene"}))
             command("/component-load "+str(native_manifest),"NativeSceneOne")
-            until(lambda:any(cell.data=="N" and cell.fg=="76d7b4" for row in screen.buffer.values() for cell in row.values()),"native scene uses theme group")
+            until(lambda:any(cell.data=="N" and cell.fg=="b4befe" for row in screen.buffer.values() for cell in row.values()),"native scene uses Mocha title group")
             point=next((x,y) for y,row in screen.buffer.items() for x,cell in row.items() if cell.data=="N" and "".join(row[x+i].data for i in range(14))=="NativeSceneOne")
             send(f"\x1b[<0;{point[0]+1};{point[1]+1}M\x1b[<0;{point[0]+1};{point[1]+1}m")
             until(lambda:"NativeNodeClicked" in visible(),"unknown native node action")

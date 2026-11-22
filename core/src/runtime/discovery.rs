@@ -56,6 +56,14 @@ impl Driver {
                 return Err(Error::TargetChanged);
             }
         }
+        let publications = changes
+            .iter()
+            .filter_map(|change| {
+                self.state.fibers[&change.candidate.fiber]
+                    .view
+                    .publication()
+            })
+            .collect::<Vec<_>>();
         // 从这里开始没有失败点，也不执行任何工厂、方法或清理future
         for change in changes {
             self.state.reservations.insert(
@@ -71,6 +79,9 @@ impl Driver {
                 .retired = true;
         }
         self.state.revision += 1;
+        for publication in publications {
+            publication.publish();
+        }
         Ok(DiscoveryCommit {
             revision: self.state.revision,
             displaced: displaced.into_iter().collect(),

@@ -74,6 +74,7 @@ async fn watch_providers(
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut previous = vec![];
+    let mut presenter_revision = 0;
     loop {
         tokio::select! {
             biased;
@@ -134,6 +135,12 @@ async fn watch_providers(
         }
         ui.external_editor = editor != ui.native_editor;
         drop(ui);
+        // 只有展示目录真正发布才失效卡片，不能让普通UI装配重建未变正文。
+        let revision = state.borrow().tool_presenters.revision();
+        if revision != presenter_revision {
+            super::tool_presenters::changed(&state, &changes);
+            presenter_revision = revision;
+        }
         state.borrow_mut().commands_dirty = true;
         previous = current;
         // 提供者变化只请求重绘，不能污染用户输入revision

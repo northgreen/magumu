@@ -11,7 +11,9 @@ use composition_compat::{
 };
 use composition_host::Application;
 use next_agent::{Error, Result, ToolExecution};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio::sync::watch;
 pub const INTERFACE: &str = "ui.tool_presenters/v2";
 #[cfg(test)]
@@ -124,10 +126,13 @@ impl ToolPresenter {
 }
 #[derive(Clone, Default)]
 pub(crate) struct Directory {
-    entries: Rc<RefCell<BTreeMap<(String, u64), Entry>>>,
+    entries: Rc<super::registrations::Registrations<(String, u64), Entry>>,
     bindings: Rc<RefCell<std::collections::BTreeSet<String>>>,
 }
 impl Directory {
+    pub(super) fn revision(&self) -> u64 {
+        self.entries.revision()
+    }
     fn entry(&self, app: &Application, source: &ToolExecution) -> Option<Entry> {
         if source.tool_session.as_deref() != Some(app.instance_id()) {
             return None;
@@ -143,6 +148,11 @@ struct Entry {
     owner: composition_core::ActivationOwner,
     tool: composition_core::BindingId,
     handler: Object,
+}
+impl super::registrations::OwnedRegistration for Entry {
+    fn identity(&self) -> composition_core::BindingId {
+        self.owner.identity()
+    }
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -226,7 +236,7 @@ async fn catalog(app: &Application) -> Result<Vec<next_agent::ToolSpec>> {
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|result| cleanup.map(|_| result))
 }
-fn changed(state: &Rc<RefCell<crate::Ui>>, changes: &watch::Sender<u64>) {
+pub(super) fn changed(state: &Rc<RefCell<crate::Ui>>, changes: &watch::Sender<u64>) {
     let mut ui = state.borrow_mut();
     ui.tool_views.clear();
     ui.tool_details.clear();
