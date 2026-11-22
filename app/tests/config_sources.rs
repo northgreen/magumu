@@ -50,6 +50,50 @@ fn automatic_layers_replace_arrays_and_track_winners() {
 }
 
 #[test]
+fn theme_assignments_replace_atomically_across_trusted_layers() {
+    let temp = tempfile::tempdir().unwrap();
+    let selection = selection(temp.path());
+    write(
+        &selection.directories.config.join("config.json"),
+        r##"{
+        "theme": {"theme":"mocha", "color_mode":"16", "overrides": {
+            "palette":{"custom":"#123456"},
+            "groups":{"diagram.text":{
+                "kind":"style", "foreground":"custom", "add":["bold"]
+            }}
+        }}
+    }"##,
+    );
+    write(
+        &selection.project.join(".next-agents/config.json"),
+        r#"{
+        "theme":{"overrides":{"groups":{
+            "diagram.text":{"kind":"link","group":"ui.text"}
+        }}}
+    }"#,
+    );
+    let loaded = load_config(&selection).unwrap();
+    let theme = serde_json::to_value(loaded.config.theme).unwrap();
+    assert_eq!(theme["theme"], "mocha");
+    assert_eq!(theme["color_mode"], "16");
+    assert_eq!(theme["overrides"]["palette"]["custom"], "#123456");
+    assert_eq!(
+        theme["overrides"]["groups"]["diagram.text"],
+        json!({"kind":"link","group":"ui.text"})
+    );
+    assert!(
+        loaded.winners["/theme/overrides/groups/diagram.text"]
+            .ends_with(".next-agents/config.json")
+    );
+    assert!(
+        !loaded
+            .winners
+            .keys()
+            .any(|key| key.starts_with("/theme/overrides/groups/diagram.text/"))
+    );
+}
+
+#[test]
 fn intermediate_layers_check_shape_and_final_layer_checks_cross_field_invariants() {
     let temp = tempfile::tempdir().unwrap();
     let selection = selection(temp.path());

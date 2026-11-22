@@ -10,6 +10,14 @@ agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型�
 
 ## 离线启动
 
+先构建应用和Mermaid隔离worker：
+
+```sh
+cargo build -p next-agents -p next_tui --bins
+```
+
+两者须位于同一目录。`sh app/package.sh /path/to/install`构建并复制两者及推荐配置，默认release；`NEXT_AGENTS_PROFILE=dev`选择开发构建。worker缺失会明确错误并显示图表原文
+
 ```sh
 cargo run -p next-agents -- --demo --memory
 ```
@@ -100,6 +108,8 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 配置仅接受严格版本2 JSON，不支持旧根models/context_limit/output_reserve。未知字段、重复角色/Provider/模型或工具、缺失提示词、非法限额及不支持的Schema关键字均报错；模型预算在Provider内的Model定义中指定
 
+根`theme`字段采用严格结构`{"theme":"mocha","color_mode":"auto","overrides":{}}`，支持四Catppuccin flavor、provider与legacy。全局/可信项目分层保留来源，同名高亮assignment整体替换。颜色能力、palette/groups覆盖、实际命令与重载语义见[主题指南](../tui/THEMES.md)。默认Mocha；Mermaid图表由agent Markdown闭合围栏自动生成，支持mindmap等类型，失败保留明确错误与原文，见[图表指南](../tui/MERMAID.md)
+
 角色在 `system_prompt` 和 `system_prompt_file` 中选择一项。相对提示词路径以配置文件为基准；TUI `/role ROLE.json` 以角色文件为基准。工具列表是精确白名单，write、execute、manage 标志进一步限制能力
 
 命令行选项及参数标识：
@@ -156,7 +166,7 @@ PATH 表示路径，TEXT 表示任务文本。`keys.example.json` 演示语义�
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build -p next-agents
+cargo build -p next-agents -p next_tui --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_model_error.py
@@ -164,6 +174,15 @@ python3 app/tests/pty_long_output.py
 python3 app/tests/pty_sources.py
 cargo test -p next-agents --bin next-agents --test logging
 ```
+
+跨工作树共用target的展示验收（内嵌原生模块编译，只锁外层）：
+
+```sh
+rtk proxy flock /tmp/next-agents-integration-cargo.lock \
+  python3 app/tests/pty_presentation.py
+```
+
+可用`CARGO_TARGET_DIR`指定共享target。它实际发送两次本地HTTP请求，核对冻结指令来源、流式Mermaid/mindmap、主题覆盖和VT颜色、源码开关、窄窗口、错误回退，并在固定宿主运行后编译/替换/卸载renderer；不会连接付费服务
 
 冒烟 PTY 操作真实终端，覆盖双 agent、Unicode 括号粘贴、执行与验收、窗口缩放、取消，以及正常退出和 panic 后的终端标志与备用屏幕恢复
 

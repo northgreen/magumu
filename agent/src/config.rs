@@ -2,6 +2,7 @@ use crate::{Error, Permission, Result};
 mod components;
 mod document;
 mod providers;
+pub mod theme;
 pub use components::{ComponentBackend, ComponentConfig, ComponentTarget};
 pub use providers::{ModelConfig, ProviderConfig, RetryPolicy};
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,8 @@ impl Role {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub theme: theme::ThemeConfig,
     #[serde(default)]
     pub components: Vec<ComponentConfig>,
     pub version: u32,
@@ -165,6 +168,7 @@ impl Config {
         Ok(config)
     }
     pub fn validate(&self) -> Result<()> {
+        self.theme.validate()?;
         components::validate_list(&self.components)?;
         if self.version != 2
             || self.max_agents == 0
@@ -242,6 +246,7 @@ impl Config {
             "component.retire",
         ]);
         Self {
+            theme: theme::ThemeConfig::default(),
             components: vec![],
             version: 2,
             roles: vec![

@@ -2,6 +2,8 @@
 
 应用采用严格 version 2 JSON。本文描述 2026 年的当前格式；配置、会话状态和缓存是三个独立目录
 
+根`theme`字段支持严格的`theme/color_mode/overrides`结构，详细字段见[主题指南](../tui/THEMES.md)。分层时同名高亮assignment整体替换，其他对象仍递归合并；来源按`/theme/overrides/groups/组名`显示胜出文件，颜色与链接由展示装配一次完整编译
+
 ## 系统目录
 
 | 平台 | 配置 | 状态 | 缓存 |
@@ -51,7 +53,7 @@ cargo run -p next-agents -- --demo --memory --no-log
 
 无版本库时，以 agent.workspace 自身为边界。工具读取文件不会改变所有 agent 的活动目录；启动不会递归扫描子目录。应用适配器以各 agent.workspace 作为活动目录，额外活动目录可通过公开的结构化 `InstructionScope` 接口明确选择。新工作区只在第一次请求时发现自己的祖先链，随后使用冻结快照；已发现的全局规则沿用当前已发布版本
 
-system 顺序固定为：宿主协议 → 全局/项目规则 → role section → APPEND section。task/acceptance/mail/history 留在 user/data 中，规则文本不替代实时权限校验。每次请求保存来源 SHA-256 digest 和 generation；完整 system 会进入已有的 Journal RequestRecord，指令正文因此可能随会话落盘。诊断日志和默认来源视图不显示正文
+system顺序固定为：宿主协议 → 全局/项目规则 → role section → APPEND section，统一经PromptInstructions组装。task/acceptance/mail/history留在user/data中，规则文本不替代实时权限校验。Projection.workspace来自同次协调器Prepare的结构化工作区，不额外克隆Snapshot；恢复投影、精确expand/search、Historian和压缩取消共用原生上下文服务。每个Journal RequestRecord.instructions保存同次冻结的generation、SHA-256 digest及来源，完整system也进入已有RequestRecord，正文因此可能随会话落盘。诊断日志和默认来源视图不显示正文
 
 显式 `/instructions-reload` 重新读取全部已发现作用域，全部成功后原子发布下一 generation。任一文件失败保留所有旧快照；新请求用新版，在途请求和旧 RequestRecord 不变。首次读取失败不发模型请求。没有后台 watcher；修改磁盘不会自动改变已有快照。修改 Provider/角色等配置仍需重启，不把指令重载宣传成整个组件图事务
 

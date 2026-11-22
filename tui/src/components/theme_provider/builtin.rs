@@ -3,7 +3,7 @@ use super::{legacy_theme, style};
 use crate::scene::highlight::{Assignment, Effect, Theme};
 use std::collections::BTreeMap;
 
-pub const BUILTINS: &[&str] = &["mocha", "latte", "frappe", "macchiato", "legacy"];
+pub const BUILTINS: &[&str] = next_agent::theme::BUILTIN_THEMES;
 
 #[derive(serde::Deserialize)]
 struct Palette {
@@ -132,6 +132,7 @@ fn aliases(theme: &mut Theme) {
         ("tool.success", "diagnostic.success"),
         ("tool.running", "diagnostic.info"),
         ("diagram.text", "ui.text"),
+        ("diagram.source", "markdown.code"),
         ("diagram.border", "ui.border.unfocused"),
         ("diagram.edge", "ui.accent"),
         ("diagram.label", "ui.title"),

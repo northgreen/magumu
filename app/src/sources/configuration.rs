@@ -179,11 +179,20 @@ fn load_prompts(state: &mut ConfigSnapshot) -> SourceResult<()> {
     Ok(())
 }
 fn merge(base: &mut Value, layer: Value) {
+    merge_field(base, layer, "");
+}
+fn merge_field(base: &mut Value, layer: Value, path: &str) {
+    // 高亮assignment是不可分的声明；Style→Link不能遗留旧颜色或效果。
+    if path.starts_with("/theme/overrides/groups/") {
+        *base = layer;
+        return;
+    }
     if let (Some(base), Some(layer)) = (base.as_object_mut(), layer.as_object()) {
         for (key, value) in layer {
-            merge(
+            merge_field(
                 base.entry(key.clone()).or_insert(Value::Null),
                 value.clone(),
+                &format!("{path}/{key}"),
             );
         }
     } else {
@@ -191,6 +200,10 @@ fn merge(base: &mut Value, layer: Value) {
     }
 }
 fn record_winners(value: &Value, key: &str, path: &Path, winners: &mut BTreeMap<String, PathBuf>) {
+    if key.starts_with("/theme/overrides/groups/") {
+        winners.insert(key.into(), path.into());
+        return;
+    }
     // 数组整体替换，来源图也将整个数组视为一个值。
     if let Some(object) = value.as_object() {
         for (name, value) in object {

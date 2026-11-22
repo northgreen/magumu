@@ -9,11 +9,12 @@
 除了应用，还需构建并把隔离 worker 放在应用可执行文件旁边：
 
 ```sh
-cargo build -p next_tui --bin next-diagram-worker
-cargo build -p next-agents
+cargo build -p next-agents -p next_tui --bins
 ```
 
 开发构建两者均位于根 `target/debug/`。worker 缺失、失败、超时或平台未提供硬内存隔离时，保留源码；不悄悄切换到宿主内无限额计算
+
+分发使用 `sh app/package.sh /path/to/install`，同时安装应用、worker和推荐配置；可设置`NEXT_AGENTS_PROFILE=dev`使用开发构建。不能只复制next-agents而遗漏worker
 
 ````markdown
 ```mermaid
@@ -69,6 +70,7 @@ cargo test -p next_tui --lib diagram
 cargo clippy -p next_tui --all-targets -- -D warnings
 cargo build -p next_tui --example diagram_fixture
 python3 tui/tests/pty_diagram.py target/debug/examples/diagram_fixture
+python3 app/tests/pty_presentation.py
 ```
 
-PTY 需要 `pyte`，依赖与 `app/tests/requirements.txt` 相同；夹具使用临时目录、内存 Journal 和 ScriptedModel，不读取用户配置、不访问付费模型。它核验真实 VT 屏幕成图、源码双向切换、终端缩放与退出。7列网格和宽字素裁剪另由精确布局测试覆盖
+PTY需要pyte，依赖见app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖

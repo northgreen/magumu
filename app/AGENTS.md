@@ -1,5 +1,7 @@
 # 应用装配
 
+`presentation.rs`只将严格Config.theme转交Desktop唯一Appearance，不另建主题状态。根ThemeConfig与ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录整个assignment来源。构建/安装须同时包含同目录next-diagram-worker，package.sh提供双产物入口，锁覆盖构建和复制，并刷新当前agent/TUI/app入口mtime避免共享target复用其他工作树同包产物，不改内容或clean。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际运行安装后的双产物
+
 包名和二进制名 `next-agents`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
 
 `components/`提供同一Application中的可信模块清单与管理入口。模型/工具等非UI组件在任务前装配，UI组件在Desktop挂载后装配；headless跳过UI项。模块配置在agent/src/config/components.rs严格校验，路径相对声明文件；app.diagnostics/v2直接返回enabled/dropped/write_errors结构化计数，subscriber守卫仍覆盖整个应用关闭

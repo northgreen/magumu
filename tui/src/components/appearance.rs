@@ -15,6 +15,7 @@ use tokio::sync::watch;
 mod failure;
 mod management;
 pub use failure::ThemeFailure;
+mod configuration;
 mod source;
 pub use management::{GroupDiagnostic, ThemeSettings, ThemeStatus};
 pub use management::{MANAGEMENT, ThemeManager, ThemeManagerClient};

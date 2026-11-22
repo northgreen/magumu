@@ -20,7 +20,7 @@
 宿主通过 `DesktopSession::appearance()` 取得可信原生入口，并调用
 `Appearance::configure(expected_revision, ThemeSettings)`。配置和命令汇入同一个权威；配置成功后不会另建一份主题状态
 
-以下为 `ThemeSettings` 的 JSON 配置结构，供宿主配置解析使用：
+应用严格version2根配置的 `theme` 字段采用以下结构，经具名展示装配调用该入口：
 
 ```json
 {
@@ -40,9 +40,11 @@
 }
 ```
 
-这不是当前 app 根配置中可直接添加的字段。应用配置连接应解析此结构后调用上述宿主入口；主题库不自行读取用户文件或扫描工作区
+将上面的对象放入根配置的 `"theme": {...}`。`app/config.example.json`提供Mocha推荐配置；省略根字段时跟随provider，默认provider仍为Mocha。主题库不自行读取用户文件或扫描工作区
 
-省略字段默认 `theme=provider`、`color_mode=auto`、空 overrides。未知字段、未知颜色模式、重复配置字段和 palette/groups 内的重复键均拒绝；未知主题、颜色、缺失链接、循环链接和效果 add/remove 冲突在编译时拒绝
+省略字段默认 `theme=provider`、`color_mode=auto`、空 overrides。根Config拒绝未知字段、未知主题、未知颜色模式、不可空字段的null、重复配置字段和palette/groups内的重复键；颜色、缺失链接、循环链接和效果add/remove冲突由Appearance完整编译后拒绝。启动失败不发送模型请求。全局/可信项目分层中，同名group的assignment整体替换，来源按该assignment记录；CLI来源查询不输出配置值、指令正文或密钥
+
+配置在启动时应用；`/theme reload`只重新读取当前provider，保留启动配置中的overrides，不重新读配置文件。选择、重载或提供者更新失败时保留最后有效画面；`snapshot`显示最近尝试错误。修改磁盘主题配置后重启生效
 
 合成顺序为提供者或选中内置主题 → 用户 palette 覆盖 → 用户 group 覆盖 → 窗口视觉状态。相同 group 的 assignment 整体替换，不把 Link 与 Style 隐式混合；合成完成后统一校验所有链接。任何失败保留旧设置和旧有效画面，旧 revision 通过 `RevisionConflict` 拒绝覆盖
 
@@ -75,7 +77,7 @@ v3 提供者每次原子更新整份快照后必须递增 revision。编译前�
 
 内置主题包含 ui.text/surface/muted/accent/title、ui.border.focused/unfocused、ui.selected.focused/unfocused；diagnostic.error/warning/info/success；diff.add/delete/context/header；Markdown、syntax 捕获与工具状态组
 
-图表预声明 `diagram.text/border/edge/label/surface/error`。这些是配色用途，不表示主题模块实现 Mermaid 解析或图布局
+图表预声明 `diagram.text/border/edge/label/surface/source/error`。内置四flavor及legacy为正文、源码、错误组都赋值；图布局属于独立renderer
 
 四 flavor 的26色逐项来自官方 [palette v1.8.0](https://github.com/catppuccin/palette/tree/v1.8.0)，2026-11-22 核对。原始色表和 MIT 许可保存在 `themes/catppuccin/palette.json` 与 `themes/catppuccin/LICENSE`。应用的语义用途映射不是官方色表的一部分；选中背景直接使用 surface2/surface0，不把混色伪称官方色值
 
@@ -86,6 +88,7 @@ cargo test -p next_tui --test theme_palette
 cargo test -p next_tui --test theme_settings
 cargo test -p next_tui --test theme_runtime
 cargo test -p next_tui --test semantic_content
+python3 app/tests/pty_presentation.py
 ```
 
-运行本地内存宿主与真实 TestBackend 单元格，覆盖完整104色、能力降级、严格配置、共享窗口焦点、命令/结构化管理、动态 revision、坏链接、声明来源、卸载和仅 paint 计数；不读取真实配置或调用付费模型
+TestBackend覆盖完整104色、能力降级、严格配置、共享窗口焦点、命令/结构化管理、动态revision、坏链接、声明来源、卸载和仅paint计数。应用PTY使用本地HTTP的真实agent回复，核对配置覆盖颜色、换主题后实际VT颜色、源码/成图/错误回退、固定宿主动态renderer及无模型重放；构建与运行方法见应用README

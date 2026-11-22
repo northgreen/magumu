@@ -4,6 +4,7 @@ use next_agents::sources::{
 };
 mod components;
 mod logging;
+mod presentation;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
 #[tokio::main(flavor = "current_thread")]
@@ -185,6 +186,7 @@ async fn run() -> Result<()> {
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
         sources::context::install(&application).await?;
         let config = loaded.config;
+        let theme = config.theme.clone();
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models =
             BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
@@ -337,6 +339,7 @@ async fn run() -> Result<()> {
                     )
                     .await?;
                 manager.install_commands(&parent).await?;
+                presentation::configure(&ui, theme).await?;
                 sources::commands::install(&setup_application, &parent).await
             })
             .await
