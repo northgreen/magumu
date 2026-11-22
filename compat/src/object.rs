@@ -18,8 +18,7 @@ pub struct Object {
 struct ObjectInner {
     owner: composition_core::ActivationOwner,
     origin: composition_core::ActivationOwner,
-    contract: Arc<Contract>,
-    fingerprint: Arc<str>,
+    descriptor: crate::ContractDescriptor,
     endpoint: Endpoint,
 }
 impl std::fmt::Debug for Object {
@@ -27,7 +26,7 @@ impl std::fmt::Debug for Object {
         f.debug_struct("Object")
             .field("owner", &self.inner.owner.identity())
             .field("origin", &self.inner.origin.identity())
-            .field("contract", &self.inner.contract)
+            .field("contract", &self.inner.descriptor.contract())
             .field("identity", &self.identity())
             .finish()
     }
@@ -109,10 +108,10 @@ impl Object {
         self.inner.owner.identity()
     }
     pub fn contract(&self) -> &Contract {
-        &self.inner.contract
+        self.inner.descriptor.contract()
     }
     pub fn fingerprint(&self) -> &str {
-        &self.inner.fingerprint
+        self.inner.descriptor.fingerprint()
     }
     /// 持有创建者代次租约，输入先校验；输出转换失败仍保留逆操作
     pub fn export<F>(
@@ -135,14 +134,29 @@ impl Object {
     where
         F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
     {
-        let fingerprint: Arc<str> = contract.fingerprint()?.into();
+        Self::export_descriptor(
+            executor,
+            owner,
+            crate::ContractDescriptor::new(contract)?,
+            handler,
+        )
+    }
+    /// 描述可共享，owner与端点仍为本次导出独立创建，调用仍实时获取代码租约。
+    pub fn export_descriptor<F>(
+        executor: &LocalExecutor,
+        owner: composition_core::ActivationOwner,
+        descriptor: crate::ContractDescriptor,
+        handler: F,
+    ) -> Result<Self>
+    where
+        F: Fn(GuestContext, String, Vec<Value>) -> LocalFuture<Result<Effect>> + 'static,
+    {
         let object_owner = owner.clone();
-        let contract = Arc::new(contract);
-        let descriptor = contract.clone();
+        let dispatch_descriptor = descriptor.clone();
         let handler = std::rc::Rc::new(handler);
         let endpoint = executor.endpoint(move |context, value| {
             let owner = owner.clone();
-            let descriptor = descriptor.clone();
+            let descriptor = dispatch_descriptor.clone();
             let handler = handler.clone();
             Box::pin(dispatch_object(context, owner, descriptor, handler, value))
         })?;
@@ -150,8 +164,7 @@ impl Object {
             inner: Arc::new(ObjectInner {
                 origin: object_owner.clone(),
                 owner: object_owner,
-                contract,
-                fingerprint,
+                descriptor,
                 endpoint,
             }),
         })
@@ -163,7 +176,7 @@ impl Object {
         method: &str,
         arguments: Vec<Value>,
     ) -> Result<Value> {
-        self.inner.contract.check_arguments(method, &arguments)?;
+        self.inner.descriptor.check_arguments(method, &arguments)?;
         context
             .invoke(
                 self.inner.endpoint.clone(),
@@ -180,7 +193,7 @@ impl Object {
 async fn dispatch_object<F>(
     context: GuestContext,
     owner: composition_core::ActivationOwner,
-    descriptor: Arc<Contract>,
+    descriptor: crate::ContractDescriptor,
     handler: std::rc::Rc<F>,
     value: Value,
 ) -> Result<Effect>

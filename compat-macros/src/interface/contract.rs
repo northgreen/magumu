@@ -28,13 +28,38 @@ pub(super) fn declarations(
     // ObjectRef<T>::shape 仅查询 interface_id；若改为 T::contract 会无限展开自引用对象
     quote! {
         fn interface_id() -> ::composition_compat::InterfaceId { #root }
+        fn contract_descriptor() -> ::composition_compat::Result<::composition_compat::ContractDescriptor> {
+            static DESCRIPTOR: ::std::sync::OnceLock<::composition_compat::ContractDescriptor> = ::std::sync::OnceLock::new();
+            if let Some(value) = DESCRIPTOR.get() { return Ok(value.clone()); }
+            let descriptor = ::composition_compat::ContractDescriptor::new(Self::contract())?;
+            let _ = DESCRIPTOR.set(descriptor);
+            Ok(DESCRIPTOR.get().unwrap().clone())
+        }
+        fn contract_descriptor_at(interface: ::composition_compat::InterfaceId)
+            -> ::composition_compat::Result<::composition_compat::ContractDescriptor>
+        {
+            if interface == Self::interface_id() { return Self::contract_descriptor(); }
+            // 运行时身份必须各自验证完整指纹；有界缓存只保存描述，绝不保存能力。
+            static DESCRIPTIONS: ::std::sync::Mutex<Vec<(::composition_compat::InterfaceId,
+                ::composition_compat::ContractDescriptor)>> = ::std::sync::Mutex::new(Vec::new());
+            {
+                let cache = DESCRIPTIONS.lock().unwrap_or_else(|error| error.into_inner());
+                if let Some((_, value)) = cache.iter().find(|(id, _)| id == &interface) {
+                    return Ok(value.clone());
+                }
+            }
+            let value = ::composition_compat::ContractDescriptor::new(Self::contract_at(interface.clone()))?;
+            let mut cache = DESCRIPTIONS.lock().unwrap_or_else(|error| error.into_inner());
+            if cache.len() < 64 { cache.push((interface, value.clone())); }
+            Ok(value)
+        }
         fn contract_fingerprint() -> ::composition_compat::Result<::std::borrow::Cow<'static, str>> {
             // 每个生成的固定接口独占缓存；只发布成功结果，不缓存对象或权限
             static FINGERPRINT: ::std::sync::OnceLock<String> = ::std::sync::OnceLock::new();
             if let Some(value) = FINGERPRINT.get() {
                 return Ok(::std::borrow::Cow::Borrowed(value));
             }
-            let value = Self::contract().fingerprint()?;
+            let value = Self::contract_descriptor()?.fingerprint().to_owned();
             let _ = FINGERPRINT.set(value);
             Ok(::std::borrow::Cow::Borrowed(FINGERPRINT.get().unwrap()))
         }
@@ -46,9 +71,12 @@ pub(super) fn declarations(
 fn contract(name: TokenStream, root: &TokenStream, descriptions: &[TokenStream]) -> TokenStream {
     quote! {
         fn #name() -> ::composition_compat::Contract {
-            let mut types = ::std::collections::BTreeMap::new();
-            let methods = ::std::collections::BTreeMap::from([#(#descriptions),*]);
-            ::composition_compat::Contract { interface: #root, types, methods }
+            static DESCRIPTION: ::std::sync::OnceLock<::composition_compat::Contract> = ::std::sync::OnceLock::new();
+            DESCRIPTION.get_or_init(|| {
+                let mut types = ::std::collections::BTreeMap::new();
+                let methods = ::std::collections::BTreeMap::from([#(#descriptions),*]);
+                ::composition_compat::Contract { interface: #root, types, methods }
+            }).clone()
         }
     }
 }

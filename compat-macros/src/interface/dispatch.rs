@@ -102,8 +102,8 @@ pub(super) fn export() -> TokenStream {
             executor: &::composition_compat::LocalExecutor,
             owner: ::composition_compat::GuestContext
         ) -> ::composition_compat::Result<::composition_compat::Object> {
-            ::composition_compat::Object::export(
-                executor, owner, Self::contract(), move |context, method, arguments| {
+            ::composition_compat::Object::export_descriptor(
+                executor, owner.core_owner(), Self::contract_descriptor()?, move |context, method, arguments| {
                     let instance = self.clone();
                     Box::pin(async move {
                         ::composition_compat::ExportObject::dispatch(

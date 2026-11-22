@@ -3,6 +3,8 @@ extern crate self as composition_compat;
 mod binding;
 mod containers;
 mod contract;
+mod descriptor;
+pub use descriptor::ContractDescriptor;
 mod convert;
 mod data;
 pub use binding::{ClientBinding, Dependency};

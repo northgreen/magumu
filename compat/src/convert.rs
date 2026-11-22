@@ -57,6 +57,13 @@ pub trait ExportObject: Sized + 'static {
         arguments: Vec<Value>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Effect>> + '_>>;
     fn contract() -> Contract;
+    /// 仅共享不可变描述，不能共享对象或调用者的授权上下文。
+    fn contract_descriptor() -> Result<crate::ContractDescriptor> {
+        crate::ContractDescriptor::new(Self::contract())
+    }
+    fn contract_descriptor_at(interface: crate::InterfaceId) -> Result<crate::ContractDescriptor> {
+        crate::ContractDescriptor::new(Self::contract_at(interface))
+    }
     /// 固定接口可复用描述指纹；运行时身份仍须单独计算完整契约指纹
     fn contract_fingerprint() -> Result<std::borrow::Cow<'static, str>> {
         Self::contract().fingerprint().map(std::borrow::Cow::Owned)
@@ -75,10 +82,10 @@ pub trait ExportObject: Sized + 'static {
         owner: composition_core::ActivationOwner,
         interface: crate::InterfaceId,
     ) -> Result<Object> {
-        Object::export_owner(
+        Object::export_descriptor(
             executor,
             owner,
-            Self::contract_at(interface),
+            Self::contract_descriptor_at(interface)?,
             move |context, method, args| {
                 let instance = self.clone();
                 Box::pin(async move { instance.dispatch(context, method, args).await })

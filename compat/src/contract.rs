@@ -175,6 +175,9 @@ impl Contract {
     }
     pub fn check_arguments(&self, name: &str, values: &[Value]) -> Result<()> {
         self.validate()?;
+        self.check_arguments_validated(name, values)
+    }
+    pub(crate) fn check_arguments_validated(&self, name: &str, values: &[Value]) -> Result<()> {
         let method = self
             .methods
             .get(name)
@@ -197,6 +200,9 @@ impl Contract {
     }
     pub fn check_output(&self, name: &str, value: &Value) -> Result<()> {
         self.validate()?;
+        self.check_output_validated(name, value)
+    }
+    pub(crate) fn check_output_validated(&self, name: &str, value: &Value) -> Result<()> {
         let method = self
             .methods
             .get(name)

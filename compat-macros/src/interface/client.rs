@@ -57,8 +57,8 @@ fn constructors(ty: &Type) -> TokenStream {
             if interface == <#ty as ::composition_compat::ExportObject>::interface_id() {
                 return Self::new(object, context);
             }
-            let expected = <#ty as ::composition_compat::ExportObject>::contract_at(interface);
-            if object.fingerprint() != expected.fingerprint()? {
+            let expected = <#ty as ::composition_compat::ExportObject>::contract_descriptor_at(interface)?;
+            if object.fingerprint() != expected.fingerprint() {
                 return Err(::composition_compat::Error::ContractMismatch(
                     "typed client identity".into()
                 ));
