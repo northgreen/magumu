@@ -583,6 +583,8 @@ impl GuestContext {
     pub async fn invoke(&self, endpoint: Endpoint, value: Value) -> Result<Value> {
         if !self.is_cleanup() {
             self.interfaces.check_grants()?;
+            // 回调转交给其他主体后，仍须检查端点原授权，不能只查caller目录
+            endpoint.check_grants()?;
         }
         let context = self.clone();
         let span = tracing::Span::current();

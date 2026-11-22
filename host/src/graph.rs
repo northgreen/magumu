@@ -3,7 +3,7 @@
 //! 本协议提供主体授权、隔离候选和Runtime发现批次切换。
 //! prepare/mount发布前复核授权；撤销不等待Backend编译或组件初始化。
 //! 已接受的退役必须排空清理，撤权不撤销其资源回收责任。
-// TODO: authority状态迁移仍须显式export/import和quiesce/drain协议，
+// authority状态经显式export/import和quiesce/drain协议转交；
 // 发现原子切换不能代替业务状态迁移，也不能重激活旧工厂模拟回滚。
 use crate::{Application, InstalledComponent, portable_assembly::PreparedGraph};
 use composition_compat::{

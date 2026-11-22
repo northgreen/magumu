@@ -77,6 +77,13 @@ impl fmt::Debug for Endpoint {
     }
 }
 impl Endpoint {
+    /// 在进入core字符串错误边界前复核能力，保留撤权的类型化错误
+    pub(crate) fn check_grants(&self) -> Result<()> {
+        for grant in self.1.iter() {
+            grant.check()?;
+        }
+        Ok(())
+    }
     pub(crate) fn with_grants(mut self, grants: Vec<crate::CapabilityGrant>) -> Self {
         Arc::make_mut(&mut self.1).extend(grants);
         self
@@ -90,9 +97,7 @@ impl Endpoint {
         value: Value,
     ) -> Result<composition_core::Effect<Result<Value>>> {
         if !context.is_cleanup() {
-            for grant in self.1.iter() {
-                grant.check()?;
-            }
+            self.check_grants()?;
         }
         let (reply, rx) = oneshot::channel();
         self.0

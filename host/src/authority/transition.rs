@@ -14,6 +14,7 @@ pub struct Transition {
 }
 impl Transition {
     pub async fn discover(app: &Application, offered: &[String]) -> Result<Vec<Self>> {
+        require_migration_protocols(app, offered).await?;
         let mut transitions = Vec::new();
         for protocol in offered {
             let Some(name) = protocol
@@ -155,6 +156,34 @@ impl Transition {
         self.frozen = false;
         Ok(())
     }
+}
+
+/// 从旧组件的真实导出反查迁移协议，未知产品也不能靠省略sidecar绕过迁移
+async fn require_migration_protocols(app: &Application, offered: &[String]) -> Result<()> {
+    let snapshot = app.status().await?;
+    let interfaces = app.interfaces();
+    for service in offered {
+        let Some(binding) = app.provider(service).await? else {
+            continue;
+        };
+        let Some(owner) = snapshot.get(binding.fiber) else {
+            continue;
+        };
+        for key in &owner.provided {
+            let Some(protocol) = interfaces.name_for(*key) else {
+                continue;
+            };
+            if protocol.starts_with("composition.authority_")
+                && protocol.ends_with("/v1")
+                && !offered.contains(&protocol)
+            {
+                return Err(Error::InvalidDefinition(format!(
+                    "替换状态服务{service}必须同时提供迁移协议{protocol}"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 impl Drop for Transition {
     fn drop(&mut self) {

@@ -88,12 +88,17 @@ impl ControlState {
                 view: View::default(),
             });
         }
-        for transition in &mut transitions {
-            transition.transfer(staging.clone()).await?;
+        transfer_or_abort(&mut transitions, staging.clone()).await?;
+        let commit = async {
+            let revision = runtime.discovery_revision().await?;
+            self.check_revision(expected_revision)?;
+            runtime.cutover(revision, batch).await.map_err(Error::from)
         }
-        let revision = runtime.discovery_revision().await?;
-        self.check_revision(expected_revision)?;
-        let commit = runtime.cutover(revision, batch).await?;
+        .await;
+        let commit = match commit {
+            Ok(commit) => commit,
+            Err(error) => return Err(abort_transitions(&mut transitions, error).await),
+        };
         lease.root = None;
         let id = self.authority.next_id()?;
         {
@@ -128,5 +133,39 @@ impl ControlState {
             }
         }
         Ok(id)
+    }
+}
+
+/// 正常失败必须等旧权威恢复后再返回；Drop只负责调用者取消后的兜底回收
+async fn transfer_or_abort(
+    transitions: &mut [crate::authority::Transition],
+    staging: View,
+) -> Result<()> {
+    for index in 0..transitions.len() {
+        if let Err(error) = transitions[index].transfer(staging.clone()).await {
+            return Err(abort_transitions(transitions, error).await);
+        }
+    }
+    Ok(())
+}
+
+async fn abort_transitions(
+    transitions: &mut [crate::authority::Transition],
+    error: Error,
+) -> Error {
+    // 所有已冻结的权威都必须尝试恢复；一项失败不能跳过其他项的清理责任
+    let mut failures = Vec::new();
+    for transition in transitions {
+        if let Err(recovery) = transition.abort().await {
+            failures.push(format!("{}: {recovery}", transition.name));
+        }
+    }
+    if failures.is_empty() {
+        error
+    } else {
+        Error::Core(composition_core::Error::CleanupFailed(format!(
+            "候选未提交：{error}；旧权威恢复失败：{}",
+            failures.join("; ")
+        )))
     }
 }

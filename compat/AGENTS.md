@@ -2,6 +2,8 @@
 
 Interfaces.restricted复用明确授予接口的原服务槽，保留类型描述发现但不授予其他服务解析；with_interfaces保留调用方core身份和资源记账，只替换解析目录。脚本函数/回调沿用代码所有者目录，不能借调用方私有目录扩大能力
 
+GuestContext::invoke在进入core.effect前同时检查caller目录与Endpoint原授权链，保留已撤销回调的Error::CapabilityRevoked；Endpoint::call仍在实际分发前复核。不能把权限检查移到跨语言回调正文，也不能以字符串ActivationFailed冒充明确撤权类型。受内核监管的cleanup保持既有清理豁免，撤权不能切断逆操作责任
+
 包名 `composition_compat`，不依赖解释器
 
 - `interface.rs`：语言无关的 Definition/Backend/Loader、版本化接口身份、受管 GuestContext 和内核代理激活
