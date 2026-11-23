@@ -6,8 +6,8 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "foreign_keys", "ON")?;
     let version: u64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 2 {
-        return Err(Error::Invalid("知识库schema版本高于2".into()));
+    if version > 3 {
+        return Err(Error::Invalid("知识库schema版本高于3".into()));
     }
     db.execute_batch(SCHEMA)?;
     Ok(())
@@ -61,6 +61,13 @@ CREATE TABLE IF NOT EXISTS original_dependencies (
     source TEXT NOT NULL, dependency TEXT NOT NULL, reference TEXT NOT NULL,
     PRIMARY KEY(source,dependency)
 );
-PRAGMA user_version=2;
+CREATE TABLE IF NOT EXISTS condition_checks (
+    id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL, next_check INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_usage (
+    id INTEGER PRIMARY KEY, model TEXT NOT NULL, input_tokens INTEGER NOT NULL
+);
+PRAGMA user_version=3;
 COMMIT;
 "#;

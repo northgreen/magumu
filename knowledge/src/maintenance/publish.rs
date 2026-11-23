@@ -80,6 +80,20 @@ impl KnowledgeStore {
     ) -> Result<()> {
         match (kind, action) {
             (
+                JobKind::EvaluateNotes,
+                MaintenanceAction::ScheduleCondition {
+                    id,
+                    revision,
+                    next_check_ms,
+                },
+            ) => {
+                let entry = self.checked(tx, principal, *id, *revision)?;
+                if entry.state != EntryState::Pending || *next_check_ms > i64::MAX as u64 {
+                    return Err(Error::Conflict);
+                }
+                Ok(())
+            }
+            (
                 JobKind::Verify,
                 MaintenanceAction::Verify {
                     id,
@@ -175,6 +189,18 @@ impl KnowledgeStore {
         action: &MaintenanceAction,
     ) -> Result<()> {
         match action {
+            MaintenanceAction::ScheduleCondition {
+                id,
+                revision,
+                next_check_ms,
+            } => {
+                self.checked(tx, principal, *id, *revision)?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO condition_checks VALUES(?1,?2,?3)",
+                    rusqlite::params![id, revision, next_check_ms],
+                )?;
+                Ok(())
+            }
             MaintenanceAction::Verify {
                 id,
                 revision,
@@ -224,6 +250,7 @@ impl KnowledgeStore {
 fn action_sources(db: &rusqlite::Connection, action: &MaintenanceAction) -> Result<Vec<SourceRef>> {
     match action {
         MaintenanceAction::Verify { id, .. }
+        | MaintenanceAction::ScheduleCondition { id, .. }
         | MaintenanceAction::Expire { id, .. }
         | MaintenanceAction::Surface { id, .. } => Ok(crate::store::load(db, *id)?.sources),
         MaintenanceAction::Deduplicate { originals, draft } => {

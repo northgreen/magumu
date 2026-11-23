@@ -1,0 +1,66 @@
+{
+  "version": 2,
+  "roles": [{
+    "name": "reviewer",
+    "system_prompt": "先检索项目证据，再回答问题；来源不足时明确说明",
+    "tools": ["ctx_search", "ctx_expand", "ctx_memory", "ctx_note"],
+    "write": true,
+    "confirm_write": true
+  }],
+  "providers": [{
+    "name": "local",
+    "adapter": "openai",
+    "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+    "api_key_env": null,
+    "max_concurrent": 1,
+    "models": [{
+      "name": "chat",
+      "model": "configured-chat-model",
+      "context_length": 32768,
+      "max_output_tokens": 4096
+    }]
+  }],
+  "retrieval": {
+    "embedding": {
+      "provider": "local",
+      "endpoint": "http://127.0.0.1:8080/v1/embeddings",
+      "model": "configured-embedding-model",
+      "interface": "knowledge.semantic/v1",
+      "dimensions": 1536,
+      "generation": 1,
+      "timeout_ms": 30000,
+      "max_input_bytes": 4096,
+      "window_ms": 86400000,
+      "window_tokens": 65536,
+      "window_money_micros": 0,
+      "price_per_million_micros": 0
+    },
+    "rerank": {
+      "provider": "local",
+      "endpoint": "http://127.0.0.1:8080/v1/rerank",
+      "model": "configured-rerank-model",
+      "interface": "knowledge.semantic/v1",
+      "dimensions": 1,
+      "generation": 1,
+      "timeout_ms": 30000,
+      "max_input_bytes": 16384,
+      "window_ms": 86400000,
+      "window_tokens": 65536,
+      "window_money_micros": 0,
+      "price_per_million_micros": 0
+    },
+    "git": {
+      "limit": 100,
+      "before_unix_seconds": 1795392000,
+      "timeout_ms": 5000
+    },
+    "conditions": [{
+      "checker": "git_ref",
+      "interface": "builtin",
+      "tools": ["git.read"],
+      "http_origins": [],
+      "timeout_ms": 5000,
+      "interval_ms": 3600000
+    }]
+  }
+}

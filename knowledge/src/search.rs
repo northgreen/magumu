@@ -39,6 +39,45 @@ pub trait Reranker {
 }
 
 impl KnowledgeStore {
+    /// 每批最多100个尚未建立本模型索引的条目；不把全项目正文驻留内存。
+    pub fn vector_candidates(
+        &self,
+        principal: &str,
+        identity: &VectorIdentity,
+        note_scope: Option<&str>,
+    ) -> Result<Vec<Entry>> {
+        let db = self.db.borrow();
+        let mut statement = db.prepare(
+            "SELECT e.payload FROM entries e LEFT JOIN vectors v ON v.id=e.id AND v.revision=e.revision AND v.model=?1 AND v.dims=?2 AND v.generation=?3 WHERE v.id IS NULL ORDER BY e.id"
+        )?;
+        let rows = statement.query_map(
+            params![identity.model, identity.dimensions, identity.generation],
+            |row| row.get::<_, String>(0),
+        )?;
+        let mut entries = Vec::new();
+        for payload in rows {
+            let entry: Entry = serde_json::from_str(&payload?)?;
+            if !searchable(&entry.state)
+                || matches!(&entry.kind, EntryKind::Note {session, ..} if session.as_deref() != note_scope)
+                || self.authorize(&db, principal, &entry.sources).is_err()
+            {
+                continue;
+            }
+            entries.push(entry);
+            if entries.len() == 100 {
+                break;
+            }
+        }
+        Ok(entries)
+    }
+    /// 仅检查派生索引身份；调用者仍必须在读取正文及发布前实时授权。
+    pub fn has_vector(&self, id: u64, revision: u64, identity: &VectorIdentity) -> Result<bool> {
+        Ok(self.db.borrow().query_row(
+            "SELECT EXISTS(SELECT 1 FROM vectors WHERE id=?1 AND revision=?2 AND model=?3 AND dims=?4 AND generation=?5)",
+            params![id, revision, identity.model, identity.dimensions, identity.generation],
+            |row| row.get(0),
+        )?)
+    }
     pub fn index_vector(
         &self,
         principal: &str,
@@ -86,7 +125,12 @@ impl KnowledgeStore {
             self.semantic_scores(&query.text, embedding, &mut scores)?;
         }
         let visible: BTreeSet<_> = query.visible.iter().copied().collect();
-        let mut hits = self.authorized_hits(principal, scores, &visible)?;
+        let candidate_limit = if reranker.is_some() {
+            100
+        } else {
+            query.limit as usize
+        };
+        let mut hits = self.authorized_hits(principal, scores, &visible, candidate_limit)?;
         hits.sort_by(|a, b| {
             b.score
                 .total_cmp(&a.score)
@@ -111,7 +155,7 @@ impl KnowledgeStore {
         Ok(hits)
     }
 
-    fn lexical_scores(&self, text: &str) -> Result<BTreeMap<u64, f64>> {
+    pub(crate) fn lexical_scores(&self, text: &str) -> Result<BTreeMap<u64, f64>> {
         let db = self.db.borrow();
         let mut scores = BTreeMap::new();
         if let Ok(id) = text.trim().trim_start_matches('#').parse::<u64>() {
@@ -184,15 +228,20 @@ impl KnowledgeStore {
         Ok(())
     }
 
-    fn authorized_hits(
+    pub(crate) fn authorized_hits(
         &self,
         principal: &str,
         scores: BTreeMap<u64, f64>,
         visible: &BTreeSet<u64>,
+        limit: usize,
     ) -> Result<Vec<SearchHit>> {
         let db = self.db.borrow();
         let mut hits = Vec::new();
-        for (id, score) in scores {
+        // 先按融合分数排列ID，再逐个授权，只加载实际需要的正文。
+        // 未授权候选不占名额；排序器最多100条，不把所有命中常驻内存。
+        let mut ordered: Vec<_> = scores.into_iter().collect();
+        ordered.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        for (id, score) in ordered {
             if visible.contains(&id) {
                 continue;
             }
@@ -206,12 +255,15 @@ impl KnowledgeStore {
                 continue;
             }
             hits.push(SearchHit { entry, score });
+            if hits.len() >= limit {
+                break;
+            }
         }
         Ok(hits)
     }
 }
 
-fn validate_vector(identity: &VectorIdentity, vector: &[f32]) -> Result<()> {
+pub(crate) fn validate_vector(identity: &VectorIdentity, vector: &[f32]) -> Result<()> {
     if identity.model.is_empty()
         || identity.dimensions == 0
         || identity.dimensions > 65_536
@@ -223,7 +275,7 @@ fn validate_vector(identity: &VectorIdentity, vector: &[f32]) -> Result<()> {
     }
     Ok(())
 }
-fn cosine(a: &[f32], b: &[f32]) -> f64 {
+pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f64 {
     let dot: f64 = a
         .iter()
         .zip(b)

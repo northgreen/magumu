@@ -137,6 +137,6 @@ fn schema_one_migration_keeps_fact_identity_revision_and_original_indexes() {
     assert_eq!(
         raw.pragma_query_value(None, "user_version", |row| row.get::<_, u64>(0))
             .unwrap(),
-        2
+        3
     );
 }

@@ -4,8 +4,7 @@
 //! 首个已发布事件是不可重放边界；失败只能在此前按策略重试，退避不占并发许可
 use crate::*;
 use composition_compat::{ExportObject, GuestContext, Object, ObjectRef, component_interface};
-use std::{cell::Cell, rc::Rc, sync::Arc};
-use tokio::sync::Semaphore;
+use std::{cell::Cell, rc::Rc};
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 #[cfg(test)]
@@ -17,9 +16,89 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
 }
+async fn register_budget(application: &Application, provider: &ProviderConfig) -> Result<()> {
+    let scope = application
+        .scope(
+            "provider.budget.register",
+            vec!["agent.provider_budget/v1".into()],
+        )
+        .await
+        .map_err(bridge)?;
+    let result = async {
+        let object = scope
+            .require("agent.provider_budget/v1")
+            .await
+            .map_err(bridge)?;
+        let client = super::provider_budget::ProviderBudgetClient::new(object, scope.context())
+            .map_err(bridge)?;
+        client
+            .register(provider.name.clone(), provider.max_concurrent as u32)
+            .await
+            .map_err(bridge)
+    }
+    .await;
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and(cleanup)
+}
+pub(crate) struct ProviderPermit {
+    scope: Option<composition_host::Scope>,
+    stop: CancellationToken,
+}
+impl ProviderPermit {
+    pub(crate) async fn close(mut self) -> Result<()> {
+        self.stop.cancel();
+        self.scope.take().unwrap().close().await.map_err(bridge)
+    }
+}
+impl Drop for ProviderPermit {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+pub(crate) async fn acquire_budget(
+    application: &Application,
+    provider: &str,
+    observer: Object,
+) -> Result<ProviderPermit> {
+    let scope = application
+        .scope("provider.budget", vec!["agent.provider_budget/v1".into()])
+        .await
+        .map_err(bridge)?;
+    let stop = CancellationToken::new();
+    let observer = Rc::new(AttemptObserver {
+        observer,
+        published: Rc::new(Cell::new(false)),
+        stop: stop.clone(),
+    })
+    .export(&application.executor(), scope.context())
+    .map_err(bridge)?;
+    let permit = ProviderPermit {
+        scope: Some(scope.clone()),
+        stop,
+    };
+    let result = async {
+        let object = scope
+            .require("agent.provider_budget/v1")
+            .await
+            .map_err(bridge)?;
+        let client = super::provider_budget::ProviderBudgetClient::new(object, scope.context())
+            .map_err(bridge)?;
+        client
+            .acquire(provider.into(), ObjectRef::new(observer).map_err(bridge)?)
+            .await
+            .map_err(bridge)?
+    }
+    .await;
+    match result {
+        Ok(()) => Ok(permit),
+        Err(error) => {
+            permit.close().await?;
+            Err(error)
+        }
+    }
+}
 #[derive(Clone)]
 struct Policy {
-    budget: Arc<Semaphore>,
     retry: RetryPolicy,
 }
 struct ProviderModelService {
@@ -80,14 +159,30 @@ impl AttemptObserver {
 }
 
 pub async fn install(application: &Application, providers: &[ProviderConfig]) -> Result<Models> {
+    if !providers.is_empty()
+        && application
+            .provider("agent.provider_budget/v1")
+            .await
+            .map_err(bridge)?
+            .is_none()
+    {
+        application
+            .install::<super::provider_budget::ProviderBudget>(
+                super::provider_budget::ProviderBudgetInputs {
+                    slots: Default::default(),
+                },
+            )
+            .await
+            .map_err(bridge)?;
+    }
     let mut installed = vec![];
     let result = async {
         let mut models = Models::new();
         for provider in providers {
             provider.validate()?;
             validate_provider(application, provider).await?;
+            register_budget(application, provider).await?;
             let policy = Policy {
-                budget: Arc::new(Semaphore::new(provider.max_concurrent)),
                 retry: provider.retry.clone(),
             };
             for model in &provider.models {
@@ -259,10 +354,10 @@ async fn generate(
     let cancelled = observer_client.cancelled();
     tokio::pin!(cancelled);
     for attempt in 1..=policy.retry.max_attempts {
-        let permit = tokio::select! {
+        let budget = tokio::select! {
             biased;
             _ = &mut cancelled => return Err(Error::Cancelled),
-            permit = policy.budget.acquire() => permit.map_err(|_| Error::Cancelled)?,
+            scope = acquire_budget(&service.application, &service.provider, observer.clone()) => scope?,
         };
         tracing::debug!(
             event = "provider_attempt_started",
@@ -278,7 +373,7 @@ async fn generate(
             cancelled.as_mut(),
         )
         .await;
-        drop(permit);
+        budget.close().await?;
         if !retryable(&result, &policy.retry)
             || published.get()
             || attempt == policy.retry.max_attempts

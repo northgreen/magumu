@@ -221,7 +221,7 @@ fn smart_note_state_changes_and_chinese_exact_search() {
     let draft = Draft {
         kind: EntryKind::Note {
             session: Some("worktree-a".into()),
-            condition: Some("GitHub issue 12 closed".into()),
+            condition: Some(r#"{"checker":"issue_closed","arguments":{"id":"12"}}"#.into()),
         },
         content: "检查组件契约完成情况".into(),
         sources: vec![source()],
@@ -265,7 +265,7 @@ fn schema_future_version_and_invalid_drafts_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future");
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.pragma_update(None, "user_version", 3).unwrap();
+    raw.pragma_update(None, "user_version", 4).unwrap();
     drop(raw);
     assert!(matches!(
         KnowledgeStore::open(&path, project(), Rc::new(Authority(Cell::new(true)))),

@@ -261,11 +261,34 @@ impl MaintenanceRunner {
             else {
                 continue;
             };
-            if let Some(evidence) = checker.check(condition, cancel.clone()).await? {
+            if !self
+                .store
+                .condition_due(entry.id, entry.revision, self.clock.now_ms())?
+            {
+                continue;
+            }
+            let observation = checker
+                .check(Condition::parse(&condition)?, cancel.clone())
+                .await?;
+            if let Some(evidence) = observation.evidence {
                 actions.push(MaintenanceAction::Surface {
                     id: entry.id,
                     revision: entry.revision,
                     evidence,
+                });
+            } else {
+                if observation.next_check_ms <= self.clock.now_ms()
+                    || observation.next_check_ms
+                        > self.clock.now_ms().saturating_add(31_622_400_000)
+                {
+                    return Err(Error::Invalid(
+                        "condition next_check必须在未来一年内".into(),
+                    ));
+                }
+                actions.push(MaintenanceAction::ScheduleCondition {
+                    id: entry.id,
+                    revision: entry.revision,
+                    next_check_ms: observation.next_check_ms,
                 });
             }
         }

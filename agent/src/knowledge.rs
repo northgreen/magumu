@@ -1,7 +1,17 @@
 //! 可信宿主的项目知识装配。模型不能提供principal或获得全权服务门面。
 mod background;
+#[cfg(test)]
+mod condition_tests;
+pub mod conditions;
+pub mod git;
 mod model;
 mod search;
+pub mod semantic;
+mod semantic_protocol;
+mod semantic_search;
+#[cfg(test)]
+mod semantic_tests;
+pub use semantic_search::{ArchiveHit, SearchPage};
 pub(crate) mod tools;
 
 use crate::*;
@@ -43,6 +53,7 @@ impl knowledge::SourceAuthority for Authority {
 }
 #[derive(Clone)]
 pub struct KnowledgeRuntime {
+    semantic: Rc<RefCell<Option<semantic::SemanticRuntime>>>,
     maintenance_config: Rc<RefCell<knowledge::MaintenanceConfig>>,
     maintenance_error: Rc<RefCell<Option<Error>>>,
     pub store: knowledge::KnowledgeStore,
@@ -56,6 +67,7 @@ impl KnowledgeRuntime {
         let store = knowledge::KnowledgeStore::open(path, project.clone(), authority.clone())
             .map_err(bridge)?;
         let runtime = Self {
+            semantic: Default::default(),
             store,
             project,
             authority,
@@ -255,6 +267,14 @@ impl KnowledgeRuntime {
                 .any(|name| matches!(name.as_str(), "ctx_search" | "ctx_memory"))
             {
                 allowed.extend(shared.iter().cloned());
+                allowed.extend(
+                    self.authority
+                        .originals
+                        .borrow()
+                        .iter()
+                        .filter(|(_, original)| original.owner == "repository:git_commit")
+                        .map(|(key, _)| key.clone()),
+                );
             }
             grants.insert(principal(agent, task), allowed);
         }

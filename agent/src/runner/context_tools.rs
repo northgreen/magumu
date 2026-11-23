@@ -153,7 +153,9 @@ fn spec(name: &str) -> ToolSpec {
     let properties = if name == "ctx_search" {
         json!({
             "session": {"type": "integer", "minimum": 1},
-            "query": {"type": "string", "minLength": 1, "maxLength": 4096},
+                "query": {"type": "string", "minLength": 1, "maxLength": 4096},
+                "sources": {"type":"array", "items":{"type":"string",
+                    "enum":["memory","note","primer","message","git_commit"]}, "maxItems":5},
             "offset": {"type": "integer", "minimum": 0},
             "limit": {"type": "integer", "minimum": 1, "maximum": 50}
         })

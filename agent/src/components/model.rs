@@ -326,6 +326,43 @@ struct CancelOnDrop(
     CancellationToken,
     Rc<RefCell<Option<mpsc::Sender<ModelEvent>>>>,
 );
+/// 非聊天能力也通过真实Provider槽准入；观察者归请求Scope，取消后先唤醒再排空。
+pub(crate) async fn with_provider_budget<T>(
+    application: &Application,
+    provider: &str,
+    cancel: CancellationToken,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let scope = application
+        .scope("semantic.budget.observer", vec![])
+        .await
+        .map_err(bridge)?;
+    let child = cancel.child_token();
+    let sender = Rc::new(RefCell::new(None));
+    let guard = CancelOnDrop(child.clone(), sender.clone());
+    let observer = Rc::new(ModelObserver {
+        root_cancel: application.cancellation(),
+        cancel: child,
+        events: sender,
+    })
+    .export(&application.executor(), scope.context())
+    .map_err(bridge)?;
+    let result = async {
+        let budget = super::providers::acquire_budget(application, provider, observer).await?;
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(Error::Cancelled),
+            value = work => value,
+        };
+        guard.0.cancel();
+        let cleanup = budget.close().await;
+        result.and_then(|value| cleanup.map(|_| value))
+    }
+    .await;
+    guard.0.cancel();
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and_then(|value| cleanup.map(|_| value))
+}
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         self.0.cancel();

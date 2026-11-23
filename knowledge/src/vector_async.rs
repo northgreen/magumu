@@ -1,0 +1,111 @@
+//! 生产向量扫描以有界页复制到计算线程；LocalSet只做短SQLite读取和最终授权。
+use crate::search::{cosine, validate_vector};
+use crate::*;
+use rusqlite::params;
+use std::collections::{BTreeMap, BTreeSet};
+use tokio_util::sync::CancellationToken;
+
+impl KnowledgeStore {
+    pub async fn search_vector_async(
+        &self,
+        principal: &str,
+        query: SearchQuery,
+        identity: VectorIdentity,
+        vector: Vec<f32>,
+        cancel: CancellationToken,
+    ) -> Result<Vec<SearchHit>> {
+        if query.limit == 0 || query.limit > 100 || query.text.len() > 4096 {
+            return Err(Error::Invalid("搜索limit/query边界".into()));
+        }
+        validate_vector(&identity, &vector)?;
+        let mut best: Vec<(u64, u64, f64)> = Vec::new();
+        let mut after = 0;
+        loop {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let page = self.vector_page(&identity, after)?;
+            if page.is_empty() {
+                break;
+            }
+            after = page.last().unwrap().0;
+            let identity = identity.clone();
+            let vector = vector.clone();
+            let scoring = tokio::task::spawn_blocking(move || score_page(page, identity, vector));
+            let scored = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(Error::Cancelled),
+                scored = scoring => scored.map_err(|_| Error::Invalid("向量计算线程终止".into()))??,
+            };
+            best.extend(scored);
+            best.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+            best.truncate(500);
+            tokio::task::yield_now().await;
+        }
+        let mut scores = self.lexical_scores(&query.text)?;
+        let revisions: BTreeMap<_, _> = best
+            .iter()
+            .map(|(id, revision, _)| (*id, *revision))
+            .collect();
+        for (rank, (id, revision, _)) in best.into_iter().enumerate() {
+            if self
+                .get(principal, id)
+                .is_ok_and(|entry| entry.revision == revision)
+            {
+                *scores.entry(id).or_default() += 1.0 / (60.0 + rank as f64);
+            }
+        }
+        let visible: BTreeSet<_> = query.visible.into_iter().collect();
+        let mut hits = self.authorized_hits(principal, scores, &visible, query.limit as usize)?;
+        // SQLite页之间可发生更新/撤权；旧向量不能把新正文误当成原版本。
+        hits.retain(|hit| {
+            revisions
+                .get(&hit.entry.id)
+                .is_none_or(|revision| *revision == hit.entry.revision)
+        });
+        Ok(hits)
+    }
+    fn vector_page(&self, identity: &VectorIdentity, after: u64) -> Result<Vec<VectorRow>> {
+        let db = self.db.borrow();
+        let mut statement = db.prepare(
+            "SELECT v.id,v.revision,v.embedding FROM vectors v JOIN entries e ON e.id=v.id WHERE v.revision=e.revision AND v.model=?1 AND v.dims=?2 AND v.generation=?3 AND v.id>?4 ORDER BY v.id LIMIT 64"
+        )?;
+        let rows = statement.query_map(
+            params![
+                identity.model,
+                identity.dimensions,
+                identity.generation,
+                after
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?)),
+        )?;
+        let mut bytes = 0usize;
+        let mut page = Vec::new();
+        for row in rows {
+            let row = row?;
+            if row.2.len() > 2 * 1024 * 1024 {
+                return Err(Error::Invalid("单向量编码超过2MiB".into()));
+            }
+            if bytes.saturating_add(row.2.len()) > 2 * 1024 * 1024 {
+                break;
+            }
+            bytes += row.2.len();
+            page.push(row);
+        }
+        Ok(page)
+    }
+}
+type VectorRow = (u64, u64, String);
+fn score_page(
+    page: Vec<VectorRow>,
+    identity: VectorIdentity,
+    query: Vec<f32>,
+) -> Result<Vec<(u64, u64, f64)>> {
+    page.into_iter()
+        .map(|(id, revision, payload)| {
+            let vector: Vec<f32> = serde_json::from_str(&payload)?;
+            validate_vector(&identity, &vector)?;
+            Ok((id, revision, cosine(&query, &vector)))
+        })
+        .collect()
+}

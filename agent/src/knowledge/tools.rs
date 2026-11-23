@@ -80,7 +80,18 @@ fn execute(
     } else {
         knowledge::EntryKind::Note {
             session: Some(note_scope(agent)),
-            condition: args["condition"].as_str().map(str::to_owned),
+            condition: args
+                .get("condition")
+                .map(|value| {
+                    if let Some(text) = value.as_str() {
+                        knowledge::Condition::parse(text).map_err(bridge)?;
+                        return Ok(text.to_owned());
+                    }
+                    let text = serde_json::to_string(value)?;
+                    knowledge::Condition::parse(&text).map_err(bridge)?;
+                    Ok::<_, Error>(text)
+                })
+                .transpose()?,
         }
     };
     let sources = evidence(runtime, principal, agent, &args)?;
@@ -172,7 +183,10 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "revision":{"type":"integer","minimum":1},
                 "content":{"type":"string","maxLength":262144},
                 "category":{"type":"string","enum":["ProjectRules","Architecture","Constraints","ConfigValues","Naming"]},
-                "condition":{"type":"string","minLength":1},
+                "condition":{"type":"object",
+                    "properties":{"checker":{"type":"string","minLength":1},
+                        "arguments":{"type":"object","additionalProperties":true}},
+                    "required":["checker","arguments"],"additionalProperties":false},
                 "state":{"type":"string","enum":["active","pending","ready","dismissed","archived"]},
                 "sources":{"type":"array","items":{"type":"object"},"maxItems":256},
                 "originals":{"type":"array","items":{"type":"object", "properties":{

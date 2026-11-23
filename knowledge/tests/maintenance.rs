@@ -45,12 +45,15 @@ struct ExternalChecker;
 impl ConditionChecker for ExternalChecker {
     fn check(
         &self,
-        condition: String,
+        condition: Condition,
         _: CancellationToken,
-    ) -> LocalBoxFuture<'_, Result<Option<String>>> {
+    ) -> LocalBoxFuture<'_, Result<ConditionObservation>> {
         Box::pin(async move {
-            assert_eq!(condition, "local release exists");
-            Ok(Some("local fixture release manifest verified".into()))
+            assert_eq!(condition.checker, "release");
+            Ok(ConditionObservation {
+                evidence: Some("local fixture release manifest verified".into()),
+                next_check_ms: 200,
+            })
         })
     }
 }
@@ -119,7 +122,7 @@ async fn script_model_verifies_deduplicates_extracts_primer_and_surfaces_note() 
             Draft {
                 kind: EntryKind::Note {
                     session: None,
-                    condition: Some("local release exists".into()),
+                    condition: Some(r#"{"checker":"release","arguments":{}}"#.into()),
                 },
                 content: "检查发布".into(),
                 sources: vec![source()],

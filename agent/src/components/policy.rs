@@ -125,6 +125,7 @@ pub enum Answer {
     User { text: String },
     Approval { allowed: bool },
     PreparedLua,
+    Knowledge { page: crate::knowledge::SearchPage },
 }
 pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
     application

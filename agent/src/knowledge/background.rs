@@ -1,8 +1,7 @@
 //! 默认关闭的宿主维护生命周期；关闭先撤权、取消并等待模型作用域回收。
 use super::*;
 use next_knowledge::{
-    ClosedPrefix, ConditionChecker, JobKind, MaintenanceAction, MaintenanceRunner, Publication,
-    SystemClock,
+    ClosedPrefix, JobKind, MaintenanceAction, MaintenanceRunner, Publication, SystemClock,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -22,6 +21,39 @@ impl KnowledgeBackground {
     ) -> Result<Self> {
         // 等待Coordinator发布所有模型和唯一共享预算，再允许第一项后台请求。
         client.wait_ready().await?;
+        if config.retrieval.embedding.is_some() || config.retrieval.rerank.is_some() {
+            let application = client.application();
+            if [&config.retrieval.embedding, &config.retrieval.rerank]
+                .into_iter()
+                .flatten()
+                .any(|model| model.interface == "knowledge.semantic/v1")
+                && application
+                    .provider("knowledge.semantic/v1")
+                    .await
+                    .map_err(|e| Error::Protocol(e.to_string()))?
+                    .is_none()
+            {
+                application
+                    .install::<super::semantic::SemanticProvider>(
+                        super::semantic::SemanticProviderInputs {
+                            providers: config.providers.clone(),
+                        },
+                    )
+                    .await
+                    .map_err(|e| Error::Protocol(e.to_string()))?;
+            }
+            *runtime.semantic.borrow_mut() = Some(super::semantic::SemanticRuntime {
+                application,
+                config: config.retrieval.clone(),
+            });
+        }
+        if let Some(git) = &config.retrieval.git
+            && let Err(error) = runtime
+                .index_git(&workspace, git, client.application().cancellation())
+                .await
+        {
+            *runtime.maintenance_error.borrow_mut() = Some(error);
+        }
         let enabled = config.knowledge.enabled;
         if enabled
             && client
@@ -46,7 +78,11 @@ impl KnowledgeBackground {
                     application: client.application(),
                     config: config.clone(),
                 }),
-                Some(Rc::new(FileCondition { root: workspace })),
+                Some(Rc::new(super::conditions::Conditions {
+                    application: client.application(),
+                    root: workspace,
+                    bindings: config.retrieval.conditions.clone(),
+                })),
                 Rc::new(SystemClock),
                 config.knowledge.clone(),
             )
@@ -171,40 +207,6 @@ async fn deliver(client: &Client, publication: Publication) -> Result<()> {
         .map_err(|_| Error::Interrupted)?;
     response.await.map_err(|_| Error::Interrupted)?
 }
-struct FileCondition {
-    root: std::path::PathBuf,
-}
-impl ConditionChecker for FileCondition {
-    fn check(
-        &self,
-        condition: String,
-        cancel: CancellationToken,
-    ) -> futures_util::future::LocalBoxFuture<'_, knowledge::Result<Option<String>>> {
-        Box::pin(async move {
-            if cancel.is_cancelled() {
-                return Err(knowledge::Error::Cancelled);
-            }
-            let relative = condition
-                .strip_prefix("file_exists:")
-                .ok_or_else(|| knowledge::Error::Invalid("条件需file_exists:相对路径".into()))?;
-            let root = self
-                .root
-                .canonicalize()
-                .map_err(|_| knowledge::Error::Denied)?;
-            let path = self.root.join(relative);
-            let Ok(path) = path.canonicalize() else {
-                return Ok(None);
-            };
-            if !path.starts_with(root) {
-                return Err(knowledge::Error::Denied);
-            }
-            Ok(path
-                .is_file()
-                .then(|| format!("已观测项目文件存在：{relative}")))
-        })
-    }
-}
-
 impl crate::coordinator::Engine {
     pub(crate) fn consume_knowledge(&mut self, publication: Publication) -> Result<()> {
         let runtime = self

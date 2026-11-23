@@ -251,9 +251,8 @@ impl KnowledgeStore {
             condition: Some(condition),
             ..
         } = &draft.kind
-            && condition.trim().is_empty()
         {
-            return Err(Error::Invalid("空外部条件".into()));
+            crate::Condition::parse(condition)?;
         }
         self.authorize(db, principal, &draft.sources)
     }

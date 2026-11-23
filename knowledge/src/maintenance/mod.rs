@@ -2,10 +2,12 @@
 mod budget;
 pub use budget::SpendingStatus;
 mod component;
+mod condition;
 mod config;
 mod lease;
 mod publish;
 mod worker;
+pub use condition::*;
 
 use crate::*;
 pub use component::*;
@@ -66,6 +68,11 @@ pub struct Compartment {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.maintenance_action", version = 1)]
 pub enum MaintenanceAction {
+    ScheduleCondition {
+        id: u64,
+        revision: u64,
+        next_check_ms: u64,
+    },
     Verify {
         id: u64,
         revision: u64,
@@ -128,9 +135,9 @@ pub trait MaintenanceModel {
 pub trait ConditionChecker {
     fn check(
         &self,
-        condition: String,
+        condition: Condition,
         cancel: tokio_util::sync::CancellationToken,
-    ) -> LocalBoxFuture<'_, Result<Option<String>>>;
+    ) -> LocalBoxFuture<'_, Result<ConditionObservation>>;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]

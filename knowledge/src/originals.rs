@@ -191,18 +191,14 @@ impl KnowledgeStore {
              ORDER BY reference",
         )?;
         let literal = format!("\"{}\"", query.replace('"', "\"\""));
-        let refs = statement
-            .query_map(params![literal, query], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        drop(statement);
-        drop(db);
+        let refs = statement.query_map(params![literal, query], |row| row.get::<_, String>(0))?;
         let mut output = Vec::new();
         let visible = visible
             .iter()
             .map(crate::store::source_key)
             .collect::<Result<std::collections::BTreeSet<_>>>()?;
         for reference in refs {
-            let source = serde_json::from_str(&reference)?;
+            let source = serde_json::from_str(&reference?)?;
             if visible.contains(&crate::store::source_key(&source)?) {
                 continue;
             }

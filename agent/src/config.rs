@@ -2,6 +2,7 @@ use crate::{Error, Permission, Result};
 mod components;
 mod document;
 mod providers;
+pub mod retrieval;
 pub mod theme;
 pub use components::{ComponentBackend, ComponentConfig, ComponentTarget};
 pub use providers::{ModelConfig, ProviderConfig, RetryPolicy};
@@ -61,6 +62,8 @@ impl Role {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub retrieval: retrieval::RetrievalConfig,
     #[serde(default)]
     pub theme: theme::ThemeConfig,
     #[serde(default)]
@@ -171,6 +174,7 @@ impl Config {
     }
     pub fn validate(&self) -> Result<()> {
         self.theme.validate()?;
+        self.retrieval.validate(&self.providers)?;
         next_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.knowledge)?)
             .map_err(|error| Error::Configuration(error.to_string()))?;
         components::validate_list(&self.components)?;
@@ -258,6 +262,7 @@ impl Config {
             theme: theme::ThemeConfig::default(),
             components: vec![],
             knowledge: Default::default(),
+            retrieval: Default::default(),
             version: 2,
             roles: vec![
                 Role {

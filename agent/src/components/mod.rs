@@ -8,6 +8,7 @@ pub mod journal;
 pub mod model;
 pub mod model_budget;
 pub mod policy;
+pub mod provider_budget;
 pub mod providers;
 pub mod tool;
 pub mod workspace;

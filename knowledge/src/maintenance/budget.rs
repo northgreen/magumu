@@ -11,6 +11,16 @@ pub struct SpendingStatus {
     pub recorded_output_tokens: u64,
 }
 impl KnowledgeStore {
+    pub fn record_semantic_usage(&self, model: &str, input_tokens: u64) -> Result<()> {
+        if input_tokens > i64::MAX as u64 {
+            return Err(Error::Budget);
+        }
+        self.db.borrow().execute(
+            "INSERT INTO semantic_usage(model,input_tokens) VALUES(?1,?2)",
+            params![model, input_tokens],
+        )?;
+        Ok(())
+    }
     pub fn spending_status(&self, window_ms: u64, now_ms: u64) -> Result<SpendingStatus> {
         use rusqlite::OptionalExtension;
         if window_ms == 0 {
@@ -26,7 +36,7 @@ impl KnowledgeStore {
             .optional()?
             .unwrap_or((0, 0));
         let (recorded_input_tokens,recorded_output_tokens)=db.query_row(
-            "SELECT coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0) FROM maintenance_usage",[],
+            "SELECT coalesce(sum(input_tokens),0) + (SELECT coalesce(sum(input_tokens),0) FROM semantic_usage),coalesce(sum(output_tokens),0) FROM maintenance_usage",[],
             |row|Ok((row.get(0)?,row.get(1)?)),
         )?;
         Ok(SpendingStatus {
@@ -41,10 +51,17 @@ impl KnowledgeStore {
 impl MaintenanceRunner {
     /// 发起前做保守预留，取消、未知usage和崩溃都不退款，避免跨进程超卖
     pub(super) fn reserve(&self) -> Result<(u64, u64)> {
-        let tokens = self.config.max_request_tokens;
-        let money = reserve_money(&self.config)?;
-        let window = self.clock.now_ms() / self.config.window_ms;
-        let mut db = self.store.db.borrow_mut();
+        self.store.reserve_budget(&self.config, self.clock.now_ms())
+    }
+}
+impl KnowledgeStore {
+    /// 语义检索与维护复用同一持久化准入事务；必须在远端调用之前完成。
+    pub fn reserve_budget(&self, config: &MaintenanceConfig, now_ms: u64) -> Result<(u64, u64)> {
+        super::config::validate_config(config)?;
+        let tokens = config.max_request_tokens;
+        let money = reserve_money(config)?;
+        let window = now_ms / config.window_ms;
+        let mut db = self.db.borrow_mut();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT OR IGNORE INTO spending VALUES(?1,0,0)", [window])?;
         let (used_tokens, used_money): (u64, u64) = tx.query_row(
@@ -54,10 +71,9 @@ impl MaintenanceRunner {
         )?;
         let total_tokens = used_tokens.checked_add(tokens).ok_or(Error::Budget)?;
         let total_money = used_money.checked_add(money).ok_or(Error::Budget)?;
-        if total_tokens > self.config.window_tokens
+        if total_tokens > config.window_tokens
             || total_money > i64::MAX as u64
-            || self
-                .config
+            || config
                 .window_money_micros
                 .is_some_and(|limit| total_money > limit)
         {

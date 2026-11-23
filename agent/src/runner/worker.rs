@@ -577,6 +577,7 @@ impl Worker {
 /// 只有最终模型工具输出转换为JSON；内部准备完成信号保持名义枚举。
 fn prepared_output(answer: crate::components::policy::Answer) -> Result<Value> {
     match answer {
+        crate::components::policy::Answer::Knowledge { page } => Ok(serde_json::to_value(page)?),
         crate::components::policy::Answer::PreparedLua => Ok(json!({
             "registered": true,
             "visible_from": "next model request if allowed by role"

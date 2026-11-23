@@ -6,6 +6,7 @@ mod schema;
 mod search;
 mod store;
 mod types;
+mod vector_async;
 
 pub use component::*;
 pub use maintenance::*;

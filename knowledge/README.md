@@ -30,6 +30,8 @@
 
 可显式注入`Embedding`和`Reranker`。没有注入时没有embedding/rerank请求、下载或模型依赖。向量隔离model/dimensions/generation，必须有限、非零、维度一致；正文或状态变化同步失效旧向量。FTS与语义排名使用倒数排名融合。Reranker只接收已授权候选
 
+应用生产入口和可运行配置见[项目知识指南](../app/KNOWLEDGE.md)。`search_vector_async`将至多64行、2MiB编码的向量页复制到计算线程，LocalSet在页间让出执行；最多保留500项分数，不把整个向量索引常驻内存。最终再次核对正文revision和授权；同步`search`保留给离线小规模调用。正文候选先排序再逐项授权读取，不加载全部500个FTS候选
+
 `delete_source`是受权的物理逻辑删除：稳定来源墓碑覆盖未来revision，事务内删除依赖它的知识、历史修订、FTS、向量和维护发布。即使知识后来改了来源，旧修订仍可追溯删除；重新索引或重新write不能复活墓碑来源。archive只改变可检索状态，仍可显式get
 
 SQLite删除不承诺磁盘安全擦除：旧页、WAL、操作系统快照、外部备份可能保留旧字节。应用退出并关闭所有连接后，宿主可执行SQLite checkpoint/truncate及VACUUM；不能在仍有连接时直接删`-wal`或`-shm`。备份必须使用SQLite一致性备份API或停用并关闭所有连接后复制，不能只复制正在写入的主库文件。备份中的墓碑也需保留；恢复早于删除的备份会恢复旧知识，宿主必须重新应用删除清单。彻底移除项目应在停用所有使用者后删除数据库、WAL/SHM及其受控备份
@@ -46,6 +48,7 @@ SQLite删除不承诺磁盘安全擦除：旧页、WAL、操作系统快照、�
 - Deduplicate原子合并并supersede原事实
 - ExtractPrimer创建有原始证据的项目问答；派生知识保留实际输入的来源依赖
 - EvaluateNotes仅通过宿主注入的`ConditionChecker`读取显式允许的外部信号。条件成立且有非空证据才ready，不发模型请求；本次对话/将来agent动作不能当外部信号
+- 检查器接收`Condition { checker, arguments }`，返回`ConditionObservation { evidence, next_check_ms }`。`ConditionService`和取消观察接口可由Lua/native实现；未成立条件的下一检查时间按note id/revision持久化，修改条件立即失效旧调度。发布仍核对租约与CAS
 - Historian验证闭合前缀不变、P1—P4层号及来源完全一致。分层摘要和对应projection operation IDs在同一SQLite发布记录提交。失败不会产生半条发布
 
 SQLite租约使用holder/generation/expiry；心跳每lease_ms/3刷新。租约丢失、停用或取消会取消token并丢弃实际执行future；模型/检查器适配器必须在future丢弃时停止真实请求/回收子进程。调用future被丢弃也会释放租约。发布事务再次检查租约、来源授权和revision。同代同动作重试幂等，不同候选冲突

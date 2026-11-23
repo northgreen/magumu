@@ -52,6 +52,16 @@ impl Engine {
             .search_originals_excluding(&principal, query, offset + limit + 1, &visible)
             .map_err(bridge)?
         {
+            if original.source.session == "git_commit" {
+                let commit: super::git::GitCommit = serde_json::from_str(&original.payload)?;
+                originals.push(super::ArchiveHit {
+                    source: original.source,
+                    agent_source: None,
+                    kind: "git_commit".into(),
+                    preview: commit.text.chars().take(256).collect::<String>(),
+                });
+                continue;
+            }
             let source = runtime.agent_source(&original.source)?;
             if let Some(session) = self.snapshot.sessions.get(&source.session)
                 && session.recovery.project == source.project
@@ -61,10 +71,12 @@ impl Engine {
                 continue;
             }
             let message = checked_message(&original.payload, &source)?;
-            originals.push(json!({
-                "source": original.source, "agent_source": source,
-                "preview": message.content.chars().take(256).collect::<String>()
-            }));
+            originals.push(super::ArchiveHit {
+                source: original.source,
+                agent_source: Some(source),
+                kind: "message".into(),
+                preview: message.content.chars().take(256).collect::<String>(),
+            });
         }
         let more = originals.len() > offset.saturating_add(limit);
         let hits = originals
@@ -72,13 +84,44 @@ impl Engine {
             .skip(offset)
             .take(limit)
             .collect::<Vec<_>>();
-        Ok(Authorization::Special(json!({
-            "entries": facts.into_iter().map(|hit| hit.entry).filter(|entry|
-                !matches!(&entry.kind,knowledge::EntryKind::Note { session,.. }
-                    if session.as_ref()!=Some(&super::tools::note_scope(agent))))
+        let mut page = super::SearchPage {
+            entries: facts
+                .into_iter()
+                .map(|hit| hit.entry)
+                .filter(|entry| {
+                    !matches!(&entry.kind,knowledge::EntryKind::Note { session,.. }
+                    if session.as_ref()!=Some(&super::tools::note_scope(agent)))
+                })
                 .collect::<Vec<_>>(),
-            "hits": hits, "next_offset": more.then_some(offset + limit)
-        })))
+            hits,
+            next_offset: more.then_some((offset + limit) as u64),
+        };
+        let selected: Vec<String> = args["sources"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        page.filter_sources(&selected);
+        if runtime.semantic.borrow().is_some()
+            && (selected.is_empty()
+                || selected
+                    .iter()
+                    .any(|kind| ["memory", "note", "primer"].contains(&kind.as_str())))
+        {
+            return Ok(runtime.start_semantic(
+                principal,
+                query.into(),
+                limit as u32,
+                super::tools::note_scope(agent),
+                page,
+                selected,
+            ));
+        }
+        Ok(Authorization::Special(serde_json::to_value(page)?))
     }
     pub(crate) fn knowledge_expand(
         &mut self,
@@ -88,6 +131,22 @@ impl Engine {
     ) -> Result<Authorization> {
         let runtime = self.knowledge.as_ref().unwrap();
         let reference: knowledge::SourceRef = serde_json::from_value(args["source"].clone())?;
+        if reference.session == "git_commit" {
+            let original = runtime
+                .store
+                .original(&principal(agent, task), &reference)
+                .map_err(bridge)?;
+            let offset = page_number(&args, "offset", 0)?;
+            let limit = page_number(&args, "limit", 4096)?;
+            if limit == 0 || limit > 8192 {
+                return Err(Error::InvalidArguments("limit".into()));
+            }
+            let text: String = original.payload.chars().skip(offset).take(limit).collect();
+            return Ok(Authorization::Special(json!({"source": reference,
+                "text": text, "offset": offset,
+                "next_offset": (offset + limit < original.payload.chars().count()).then_some(offset + limit)
+            })));
+        }
         let anchor = runtime.agent_source(&reference)?;
         let offset = page_number(&args, "offset", 0)?;
         let limit = page_number(&args, "limit", 4096)?;

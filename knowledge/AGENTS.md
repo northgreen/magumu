@@ -5,10 +5,13 @@
 - `types.rs`定义ComponentValue身份/来源/事实/note/primer/错误；不得使用路径字符串当授权
 - `store.rs`在同步SQLite事务内维护CAS修订、证据、状态、历史与删除墓碑；不跨await持有RefCell或事务
 - `mutations.rs`复用事务内插入/合并和删除依赖清理，宿主工具与维护任务不能复制这些不变量
-- `schema.rs`维护唯一SQLite schema，user_version=1，未知更高版本拒绝。已有版本升级必须显式迁移，不降低版本
+- `schema.rs`维护唯一SQLite schema，user_version=3，未知更高版本拒绝。v1/v2显式补齐原文、condition_checks和semantic_usage表，不降低版本
 - `search.rs`提供FTS5、短字面量、可选embedding/rerank融合。任何preview在输出前实时授权；索引不拥有原文
+- `vector_async.rs`是生产向量评分路径：至多64行/2MiB编码页在线程上解析并计算，页间yield，分数只留前500；不得跨await持有SQLite借用。同步search只用于小规模离线路径
 - `component.rs`通过component_interface公开ctx_memory/ctx_note/ctx_search；principal为宿主授予，不能从模型参数获取
 - `maintenance/`分离配置、费用准入、租约、事务发布与模型/外部条件执行；默认off，不在构造或组件装配时spawn任务
+- `maintenance/condition.rs`公开Condition/ConditionObservation与可替换condition服务。SQLite note条件是持久化边缘，组件调用禁止JSON字符串wire；下一检查按id/revision持久化，外部返回不能绕过发布CAS
+- `reserve_budget`是语义与维护共同的发起前持久准入入口；取消不退款。semantic_usage保存真实输入usage，不存凭据或正文
 
 SQLite连接和能力为LocalSet内Rc资源；各进程使用独立连接。所有写事务BEGIN IMMEDIATE、CAS和向量失效同步；不要引入JSON业务分派，持久化payload/用户配置JSON例外。rusqlite启用bundled及fallible u64↔SQLite INTEGER转换，不靠as截断巨大输入
 

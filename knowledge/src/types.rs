@@ -94,6 +94,8 @@ pub trait SourceAuthority {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.error", version = 1)]
 pub enum Error {
+    Unsupported(String),
+    Timeout { operation: String, millis: u64 },
     Storage(String),
     Invalid(String),
     Conflict,
@@ -120,6 +122,8 @@ impl Error {
     /// 可见诊断只输出固定分类，不包含SQL、模型正文或来源文本。
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Unsupported(_) => "Unsupported",
+            Self::Timeout { .. } => "Timeout",
             Self::Storage(_) => "Storage",
             Self::Invalid(_) => "Invalid",
             Self::Conflict => "Conflict",

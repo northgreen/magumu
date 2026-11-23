@@ -38,10 +38,38 @@
 
 调度器启动后即检查任务，再按周期运行。每次请求前持久预留输入加输出的最坏额度，维护请求与前台共用宿主Model/Adapter及并发槽。响应必须包含实际usage；未知usage不发布结果。取消、崩溃不退款，保守预留不是供应商账单，也不表示未知价格免费。没有货币上限时可把两个货币字段设为null，仍受token窗口限制
 
-后台只读不可变闭合前缀，不获得前台管理工具。Historian生成一至四层摘要，由协调器核对来源revision/digest/generation后提交投影；SQLite发布记录不等于投影已提交。持久publication身份防止重启后重复消费。去重、核实、过期和primer使用有证据的事务发布；smart-note目前仅支持`file_exists:项目相对路径`，拒绝逃逸项目根的条件。关闭应用先撤销维护授权、取消请求并等待回收
+后台只读不可变闭合前缀，不获得前台管理工具。Historian生成一至四层摘要，由协调器核对来源revision/digest/generation后提交投影；SQLite发布记录不等于投影已提交。持久publication身份防止重启后重复消费。去重、核实、过期和primer使用有证据的事务发布。关闭应用先撤销维护授权、取消请求并等待回收
+
+## 显式语义检索与提交档案
+
+根`retrieval`缺省为`embedding: null`、`rerank: null`、`git: null`、`conditions: []`，不会装配语义HTTP服务或发起任何语义请求。这些开关独立于`knowledge.enabled`；语义模型只在显式搜索时工作，维护默认关闭不等于禁止用户显式检索
+
+完整格式见[本地配置示例](config.semantic.example.json)。每个模型明确填写`provider`、`endpoint`、`model`、`interface`、`dimensions`、`generation`、`timeout_ms`、`max_input_bytes`和窗口token/货币限额、报价。`endpoint`必须与所选Provider同origin；密钥只从该Provider的`api_key_env`读取，不接受内联密钥，不记录值，不跟随重定向。示例仅面向用户自行启动的回环服务，不会自动下载或启动模型
+
+内置`knowledge.semantic/v1`的embedding使用OpenAI embeddings HTTP格式：请求`model/input/dimensions/encoding_format`，响应`model/data[index,embedding]/usage.prompt_tokens`。rerank使用Jina式HTTP格式：请求`model/query/documents/return_documents`，响应`results[index]/usage.total_tokens`。不会调用Chat Completions冒充embedding或rerank；协议不匹配会明确报错。其他协议由自定义Lua/native组件提供相同版本化embed/rerank契约，`interface`选择其服务身份
+
+语义索引覆盖已授权的事实、primer和当前会话note；每次最多补建100条缺失向量，已有向量复用。会话与Git原文继续使用本地FTS。索引按Provider、模型、维度、用户generation及组件Binding隔离；切换模型或实现不复用旧索引。正文修改、归档、源删除与撤权后旧内容不能输出或重新发送给排序器。组件替换期间旧响应拒绝；取消关闭真实HTTP连接。超时返回带operation/millis的`Timeout`，不伪装成空结果
+
+请求发起前以`max_input_bytes`作为保守token上界，SQLite事务持久预留窗口token及微货币额度；`price_per_million_micros: 0`表示用户明确配置免费，未知报价不能隐含免费。语义请求与聊天请求共用Provider跨能力并发槽；实际usage单独记账并纳入知识状态。取消或未知usage不退款。语义/维护预算使用同一项目支出账本，建议统一`window_ms`并使用同一项目硬限额
+
+`retrieval.git`接受`limit`（1..1000）、`before_unix_seconds`（截止UTC秒）与`timeout_ms`（1..60000）。应用以独立参数调用`git log`，最多读取4MiB，不执行shell。提交OID、正文SHA256和ProjectIdentity构成稳定来源；重复摄取去重，不写入Memory。`ctx_search`可传`sources: ["git_commit"]`，也支持`memory/note/primer/message`；命中返回明确kind/source，`ctx_expand`分页读取原始提交档案。Git linked worktree共享项目库；无Git HEAD或不受支持的JJ工作区在状态中返回`Unsupported`，不终止应用。遗忘墓碑优先于再次摄取
+
+## Smart note条件组件
+
+`ctx_note`的`condition`接受严格对象，例如：
+
+```json
+{"checker":"file_exists","arguments":{"path":"dist/release.json"}}
+```
+
+默认仅授予项目根内`file_exists`的`fs.metadata`。其他内置检查器必须在`retrieval.conditions`显式登记：`git_ref`需要`git.read`，arguments为`reference/oid`；`http_status`需要`http.head`，arguments为`url/status`且origin必须列入`http_origins`。HTTP仅发HEAD、不跟随跳转、不带聊天密钥，不存在任意shell检查器
+
+绑定使用`checker/interface/tools/http_origins/timeout_ms/interval_ms`；内置interface为`builtin`。外置interface选择实现`knowledge.condition/v1`同结构契约的Lua/native组件。组件只接收类型化condition及取消观察句柄，实际文件/仓库/网络工具仍须经组件清单显式授予，字符串tools不是权限令牌
+
+返回`evidence: Option<String>`与绝对毫秒`next_check_ms`。证据成立才把note置Ready；未成立的下一检查时间和条件revision事务持久化，重启不会提前重复检查。调度继续使用租约、心跳、取消、超时和发布前revision/来源复核；旧条件响应不能使新条件Ready。不检查未来对话或模型主观判断
 
 ## 当前边界
 
-应用默认使用本地FTS检索；embedding/rerank的可注入实现位于知识库接口，尚无应用配置入口。Git提交检索、任意外部smart-note条件、跨项目画像与自动改文件均未接入，不能当作已经支持
+应用默认使用本地FTS。跨项目画像与自动改文件未接入；本地Linux竞争采样不能替代其他操作系统的运行验收
 
 SQLite删除不等于磁盘安全擦除，WAL与备份保留边界见[知识库指南](../knowledge/README.md)。所有自动测试使用临时库和本地回环模型，不访问真实用户知识、密钥或付费服务
