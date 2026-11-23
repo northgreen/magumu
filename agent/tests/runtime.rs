@@ -13,6 +13,22 @@ fn models(events: Vec<Result<Vec<ModelEvent>>>) -> Models {
         Rc::new(ScriptedModel(RefCell::new(VecDeque::from(events)))) as Rc<dyn Model>,
     )])
 }
+/// 记录真正送入模型的请求，区分失败的摘要调用与继续消费原文的回复调用。
+struct RecordingModel {
+    scripted: ScriptedModel,
+    requests: Rc<RefCell<Vec<ModelRequest>>>,
+}
+impl Model for RecordingModel {
+    fn generate(
+        &self,
+        request: ModelRequest,
+        events: tokio::sync::mpsc::Sender<ModelEvent>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> LocalFuture<Result<()>> {
+        self.requests.borrow_mut().push(request.clone());
+        self.scripted.generate(request, events, cancel)
+    }
+}
 async fn agent(client: &Client, root: &std::path::Path, role: &str) -> Id {
     client
         .command(Command::CreateAgent {
@@ -117,17 +133,25 @@ async fn failed_optional_compression_does_not_abort_an_in_budget_reply() {
                     context_revision: 0,
                 },
             );
-            let client = start(
-                config,
-                models(vec![
+            let original = snapshot.sessions[&2].messages.clone();
+            let requests = Rc::new(RefCell::new(Vec::new()));
+            let model = RecordingModel {
+                requests: requests.clone(),
+                scripted: ScriptedModel(RefCell::new(VecDeque::from([
                     Err(Error::Model("summary temporarily unavailable".into())),
                     Ok(vec![
                         ModelEvent::Text("FINAL_REPLY_AFTER_SUMMARY_FAILURE".into()),
                         ModelEvent::Finished,
                     ]),
-                ]),
+                ]))),
+            };
+            let path = root.path().join("journal.jsonl");
+            let (journal, _) = Journal::open(&path).unwrap();
+            let client = start(
+                config,
+                BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
                 Tools::default(),
-                Journal::memory(),
+                journal,
                 snapshot,
             )
             .unwrap();
@@ -152,7 +176,38 @@ async fn failed_optional_compression_does_not_abort_an_in_budget_reply() {
                 s.notices
             );
             assert!(s.sessions[&2].summaries.is_empty());
+            assert_eq!(&s.sessions[&2].messages[..original.len()], &original);
+            {
+                let requests = requests.borrow();
+                assert_eq!(requests.len(), 2, "摘要和正常回复各调用一次，无重放");
+                assert!(requests[0].tools.is_empty());
+                assert!(
+                    requests[0].messages[0]
+                        .content
+                        .contains("Summarize historical DATA")
+                );
+                for message in &original {
+                    assert!(requests[0].messages[1].content.contains(&message.content));
+                }
+                let consumed = requests[1]
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == "assistant")
+                    .cloned()
+                    .collect::<Vec<_>>();
+                assert_eq!(consumed, original, "回复仍消费完整历史原文");
+            }
             client.shutdown().await.unwrap();
+            let (_, restored) = Journal::open(&path).unwrap();
+            assert!(
+                restored
+                    .notices
+                    .iter()
+                    .any(|notice| { notice.contains("summary temporarily unavailable") })
+            );
+            assert!(restored.sessions[&2].summaries.is_empty());
+            assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);
+            assert_eq!(restored.tasks[&t].result, s.tasks[&t].result);
         })
         .await;
 }

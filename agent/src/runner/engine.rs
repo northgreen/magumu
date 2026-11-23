@@ -130,9 +130,10 @@ impl Engine {
                 | WorkerEvent::Knowledge { .. }
                 | WorkerEvent::Prepare { .. }
                 | WorkerEvent::Compartments { .. }
-                | WorkerEvent::Summary { .. }
+                | WorkerEvent::Summary { result: Ok(_), .. }
         ) && !self.commits.is_empty()
         {
+            // 只有摘要发布需要等待原文落盘；错误通知须先于后续回复和终态可见。
             self.deferred_workers.push(event);
             return;
         }
