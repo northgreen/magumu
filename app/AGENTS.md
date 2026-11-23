@@ -2,6 +2,8 @@
 
 Windows双产物打包入口`package.ps1`使用命名Mutex，路径按参数原样传递；Unix入口`package.sh`在有flock时使用共享文件锁，macOS缺flock时使用有界等待目录锁。两入口均须复制同版应用/worker/示例配置，不下载浏览器。worker平台实现及实测边界见`tui/MERMAID.md`
 
+`package.ps1`的相对Destination按调用目录解析，CARGO_TARGET_DIR按Cargo仓库根解析；两个exe和config.example.json直接写入安装根。`python3 app/tests/package_paths.py`以实际PowerShell和假cargo验证dev/release、相对/绝对路径、空格及元字符，不冒充Windows可执行程序运行验收
+
 `tests/packaged_diagram.sh`独立验收安装后的宿主/worker：含空格元字符目录、本地SSE、CJK flowchart/mindmap、终端恢复。它不运行动态模块替换，不能代替完整`packaged_presentation.sh`；两个脚本的验收结果须分开报告
 
 `presentation.rs`只将严格Config.theme转交Desktop唯一Appearance，不另建主题状态。根ThemeConfig与ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录整个assignment来源。构建/安装须同时包含同目录next-diagram-worker，package.sh提供双产物入口，锁覆盖构建和复制，并刷新当前agent/TUI/app入口mtime避免共享target复用其他工作树同包产物，不改内容或clean。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际运行安装后的双产物

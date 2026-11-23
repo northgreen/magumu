@@ -9,6 +9,9 @@ if ($Profile -notin @('dev', 'release')) {
     throw 'NEXT_AGENTS_PROFILE只接受dev或release'
 }
 $Artifact = if ($Profile -eq 'dev') { 'debug' } else { 'release' }
+# 安装目录相对调用者解析；后续切到仓库根只影响Cargo与相对target目录。
+$Destination = $ExecutionContext.SessionState.Path.
+    GetUnresolvedProviderPathFromPSPath($Destination)
 # 所有Windows工作树共享命名锁，覆盖构建与复制，避免复制时被其他构建覆盖
 $Mutex = [Threading.Mutex]::new($false, 'next-agents-integration-cargo')
 $Locked = $false

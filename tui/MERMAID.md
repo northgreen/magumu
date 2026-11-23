@@ -82,6 +82,6 @@ sh app/tests/packaged_diagram.sh
 
 PTY需要pyte，依赖见app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖
 
-平台验收边界（2026-11-22）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。macOS和Windows实现已提供，但本轮没有对应实机和目标标准库，未宣称通过这两个平台的目标编译或运行验收；Windows发布前需在本机执行上述构建和diagram测试并验证Job策略
+平台验收边界（2026-11-23）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。完整worker通过`x86_64-pc-windows-gnu`目标的`cargo check`，包括Windows Job实现，但未在Windows实机运行。`aarch64-apple-darwin`标准库已安装，Unix隔离模块通过独立最小清单的目标编译；完整worker的检查仍被TLS依赖ring所需Apple SDK头文件`TargetConditionals.h`阻断，未宣称完整macOS编译通过或实机运行。当前tui没有worker-only Cargo feature；检查worker仍会检查TUI的传递依赖。两平台发布前需在本机执行上述构建和diagram测试并验证限额策略
 
 `packaged_diagram.sh`是独立双产物冒烟，使用含空格/元字符的安装目录和隔离HOME，以本地HTTP真实回复核验CJK flowchart与mindmap，不依赖动态模块替换。完整动态renderer验收仍使用原`packaged_presentation.sh`，两项不能互相替代。已安装的`aarch64-unknown-linux-gnu`目标通过完整worker的离线`cargo check`；Android aarch64仅检查Unix平台隔离模块，未声明整个应用支持Android
