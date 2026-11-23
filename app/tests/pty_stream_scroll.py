@@ -136,7 +136,15 @@ def main():
             stream = pyte.ByteStream(screen)
 
             def visible():
-                return "\n".join(screen.display)
+                return "\n".join(display())
+
+            def display():
+                # pyte的display对宽字后的空stub做单字符索引，分批PTY更新时会
+                # 抛IndexError；按真实屏幕列读取，保留空stub及全部原有断言。
+                return [
+                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                    for y in range(screen.lines)
+                ]
 
             def pump():
                 ready, _, _ = select.select([master], [], [], 0.02)
@@ -155,9 +163,15 @@ def main():
             def anchors():
                 return [
                     line.split("STREAM_LINE_", 1)[1].split()[0]
-                    for line in screen.display
+                    for line in display()
                     if "STREAM_LINE_" in line
                 ]
+
+            def journal_snapshot():
+                # VT可先显示最终Delta；Journal的大快照可能仍在追加。
+                # 只读以换行提交的完整记录，仍等待最终正文实际落盘。
+                committed = journal.read_bytes().rsplit(b"\n", 1)[0]
+                return json.loads(committed.splitlines()[-1])
 
             try:
                 until(lambda: "NEXT / AGENTS" in visible())
@@ -189,7 +203,7 @@ def main():
                     started = time.monotonic()
                     # 测单个真实按键到输入窗口显示，避免把批量字符吞吐误当成单键延迟
                     os.write(master, "響".encode())
-                    until(lambda: any("響" in line for line in screen.display[-6:]))
+                    until(lambda: any("響" in line for line in display()[-6:]))
                     print(f"PTY CODE input_to_screen_ms={(time.monotonic()-started)*1000:.1f}")
                 until(half.is_set)
                 deadline = time.monotonic() + 0.3
@@ -201,7 +215,11 @@ def main():
                     os.write(master, b"\x1b[<65;60;12M")
                     pump()
                 until(lambda: "STREAM_FINAL_COMPLETE" in visible())
-                state = json.loads(journal.read_text().splitlines()[-1])
+                until(lambda: any(
+                    run["text"].endswith("STREAM_FINAL_COMPLETE")
+                    for run in journal_snapshot()["runs"].values()
+                ))
+                state = journal_snapshot()
                 reply = next(iter(state["runs"].values()))["text"]
                 assert all(f"LIVE_DELTA_{i:03}" in reply for i in range(25))
                 assert "STREAM_LINE_0000" in reply and reply.endswith(

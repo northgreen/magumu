@@ -48,35 +48,33 @@ fn validate_block_ranges(block: &NativeBlock) -> Result<()> {
     }
     Ok(())
 }
-/// 范围先按精确编码成本分组，再复制该范围进入原有严格校验，峰值不依赖历史长度
+/// 原生行的样式和对齐已由类型保证；借用原行计数，不能为校验复制整份历史。
+/// 范围只记录行数和精确编码成本，字符清理由原块统一完成一次。
 fn validate_lines<'a>(lines: impl Iterator<Item = &'a Line<'static>>) -> Result<()> {
-    let mut page = Vec::new();
-    let mut bytes = 128;
+    let overhead = sizing::projection_size(&Projection {
+        blocks: vec![NativeBlock::default()],
+        lines: vec![],
+        items: vec![],
+        pages: vec![],
+    });
+    let mut count = 0;
+    let mut bytes = overhead;
     for line in lines {
-        let cost = sizing::line_size(line) + 1;
-        if !page.is_empty() && (bytes + cost > RANGE_BYTES || page.len() >= RANGE_LINES) {
-            capture_lines(std::mem::take(&mut page))?;
-            bytes = 128;
-        }
+        let cost = sizing::line_size(line);
         // 无法分页的单行仍返回明确容量错误；绝不静默裁剪正文
-        if cost + 128 > 8_388_608 {
+        if cost + overhead > 8_388_608 {
             return Err(Error::InvalidOutput(
                 "历史单行超过8MiB；原文仍保存在会话记录中".into(),
             ));
         }
-        bytes += cost;
-        page.push(line.clone());
-    }
-    if !page.is_empty() {
-        capture_lines(page)?;
+        if count > 0 && (bytes + 1 + cost > RANGE_BYTES || count >= RANGE_LINES) {
+            count = 0;
+            bytes = overhead;
+        }
+        bytes += cost + usize::from(count > 0);
+        count += 1;
     }
     Ok(())
-}
-fn capture_lines(lines: Vec<Line<'static>>) -> Result<()> {
-    capture_range(vec![NativeBlock {
-        lines: lines.into(),
-        ..Default::default()
-    }])
 }
 fn capture_range(blocks: Vec<NativeBlock>) -> Result<()> {
     NativeDocument::capture(Projection {
@@ -117,7 +115,9 @@ mod tests {
         let encoded = sizing::projection_size(&projection);
         assert!(encoded > 8_388_608);
         assert!(NativeDocument::capture(history(40_800)).is_err());
+        let started = std::time::Instant::now();
         let result = NativeDocument::capture_history(projection).unwrap();
+        let elapsed = started.elapsed();
         assert!(std::sync::Arc::ptr_eq(&lines, &result.blocks[0].lines));
         assert_eq!(result.blocks[0].lines.len(), 80_000);
         assert_eq!(
@@ -125,7 +125,9 @@ mod tests {
             "HISTORY_79999 中文完整正文"
         );
         eprintln!(
-            "history lines=80000 original_encoded_bytes={encoded} range_target={RANGE_BYTES}"
+            "history lines=80000 original_encoded_bytes={encoded} \
+             range_target={RANGE_BYTES} capture_ms={}",
+            elapsed.as_millis()
         );
     }
     #[test]
@@ -137,5 +139,35 @@ mod tests {
             Err(Error::InvalidOutput(_))
         ));
         assert!(NativeDocument::capture_history(history(100)).is_ok());
+    }
+    #[test]
+    fn borrowed_ranges_keep_native_cleaning_styles_and_alignment() {
+        let mut projection = history(RANGE_LINES * 2 + 1);
+        let lines = std::sync::Arc::make_mut(&mut projection.blocks[0].lines);
+        // 控制字符恰在第二个范围起点，不能因避免复制而遗漏清理。
+        lines[RANGE_LINES] = Line::from(vec![Span::styled(
+            "中文\"\\\t\n\u{1b}[31m正文",
+            Style::group("ui.text"),
+        )])
+        .alignment(Alignment::Right);
+        let expected = NativeDocument::capture(Projection {
+            blocks: projection.blocks.clone(),
+            lines: vec![],
+            items: vec![],
+            pages: vec![],
+        })
+        .unwrap();
+        let actual = NativeDocument::capture_history(projection).unwrap();
+        assert_eq!(actual.blocks, expected.blocks);
+        assert_eq!(actual.blocks[0].lines.len(), RANGE_LINES * 2 + 1);
+        assert_eq!(
+            actual.blocks[0].lines[RANGE_LINES].alignment,
+            Some(Alignment::Right)
+        );
+        assert!(
+            !actual.blocks[0].lines[RANGE_LINES]
+                .to_string()
+                .contains('\u{1b}')
+        );
     }
 }
