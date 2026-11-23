@@ -125,7 +125,7 @@ def main():
             databases = list((root / "state/next-agents/knowledge").glob("*.sqlite3"))
             assert len(databases) == 1
             with sqlite3.connect(databases[0]) as db:
-                assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+                assert db.execute("PRAGMA user_version").fetchone()[0] == 3
                 entry = json.loads(db.execute("SELECT payload FROM entries").fetchone()[0])
                 assert entry["id"] == 1 and entry["content"] == "PTY_PERSISTED_FACT"
                 assert entry["sources"][0]["revision"] == 1
