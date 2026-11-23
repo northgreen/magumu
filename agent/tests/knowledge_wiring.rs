@@ -249,6 +249,85 @@ async fn boot(
 }
 
 #[tokio::test]
+async fn pending_knowledge_write_rechecks_live_role_before_mutation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for name in ["ctx_memory", "ctx_note"] {
+                let root = tempfile::tempdir().unwrap();
+                let knowledge = runtime(&root.path().join("knowledge.sqlite3"));
+                let journal_path = root.path().join("journal.jsonl");
+                let (journal, _) = Journal::open(&journal_path).unwrap();
+                let (url, requests, server) = endpoint(vec![
+                    (
+                        tool(name, json!({"action":"write", "content":"MUST_NOT_COMMIT"})),
+                        true,
+                    ),
+                    (json!({"content":"write was rejected"}), false),
+                    (tool(name, json!({"action":"read"})), true),
+                    (json!({"content":"nothing was committed"}), false),
+                ])
+                .await;
+                let mut configuration = config();
+                configuration.roles[0].confirm_write = true;
+                let client = boot(configuration, &url, knowledge, journal, seed(root.path())).await;
+                let task = assign(&client).await;
+                // 等真实人工批准进入队列，然后在批准前撤去写权限。
+                let interaction = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    let mut events = client.subscribe();
+                    loop {
+                        let snapshot = client.snapshot().await.unwrap();
+                        if let Some(interaction) = snapshot
+                            .interactions
+                            .values()
+                            .find(|item| item.answer.is_none() && !item.expired)
+                        {
+                            break interaction.id;
+                        }
+                        events.recv().await.unwrap();
+                    }
+                })
+                .await
+                .unwrap();
+                let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+                role.write = false;
+                client.command(Command::UpdateRole(role)).await.unwrap();
+                client
+                    .command(Command::Answer {
+                        interaction,
+                        answer: "allow".into(),
+                    })
+                    .await
+                    .unwrap();
+                let rejected = complete(&client, task).await;
+                assert!(rejected.tools.iter().any(|execution| {
+                    execution.name == name
+                        && execution.error == Some(Error::PermissionDenied(name.into()))
+                }));
+                // 读取仍可执行，实际SQLite中没有被批准等待竞态偷写的条目。
+                let task = assign(&client).await;
+                let result = complete(&client, task).await;
+                let read = result
+                    .tools
+                    .iter()
+                    .find(|execution| execution.arguments["action"] == "read")
+                    .unwrap();
+                assert!(read.error.is_none());
+                assert_eq!(read.output.as_ref().unwrap()["entries"], json!([]));
+                server.await.unwrap();
+                assert_eq!(requests.borrow().len(), 4);
+                client.shutdown().await.unwrap();
+                client.application().shutdown().await.unwrap();
+                drop(client);
+                let (_, restored) = Journal::open(&journal_path).unwrap();
+                assert!(restored.tools.iter().any(|execution| {
+                    execution.error == Some(Error::PermissionDenied(name.into()))
+                }));
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn consecutive_production_searches_exclude_frozen_visible_entry_ids() {
     production_visibility(false).await;
 }

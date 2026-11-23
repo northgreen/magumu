@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""隔离HOME的生产接线：Headless写库→进程重启→真实PTY检索及原文展开"""
+"""隔离HOME：进程重启后跨agent读事实拒绝原文，原agent精确展开"""
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -27,6 +27,7 @@ BINARY = Path(os.environ.get(
 class LocalModel(BaseHTTPRequestHandler):
     requests = []
     failure = None
+    source = None
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -59,10 +60,19 @@ class LocalModel(BaseHTTPRequestHandler):
                               if "entries" in result)
                 assert search["entries"][0]["content"] == "PTY_PERSISTED_FACT"
                 source = search["entries"][0]["sources"][0]
+                type(self).source = source
                 tool = name("按稳定message")
                 args = {"source": source, "offset": 0, "limit": 8192}
+            elif index == 5:
+                # 原agent仍有精确来源权限，不依赖已可见事实重复检索。
+                tool = name("按稳定message")
+                args = {"source": self.source, "offset": 0, "limit": 8192}
             else:
                 if index == 4:
+                    encoded = json.dumps(request, ensure_ascii=False)
+                    assert "Denied" in encoded, "跨agent展开必须显式拒绝"
+                    assert "SEED_USER_ORIGINAL" not in encoded, "共享事实不得泄露全文"
+                if index == 6:
                     assert "SEED_USER_ORIGINAL" in json.dumps(request, ensure_ascii=False)
                 tool = None
             if tool:
@@ -72,8 +82,8 @@ class LocalModel(BaseHTTPRequestHandler):
                 }]}
                 reason = "tool_calls"
             else:
-                delta = {"content": "HEADLESS_STORED" if index == 1
-                         else "PTY_KNOWLEDGE_RESTORED"}
+                marker = {1: "HEADLESS_STORED", 4: "PTY_SHARED_FACT_DENIED"}
+                delta = {"content": marker.get(index, "PTY_KNOWLEDGE_RESTORED")}
                 reason = "stop"
             frame = {"choices": [{"delta": delta, "finish_reason": reason}],
                      "usage": {"prompt_tokens": 90, "completion_tokens": 10}}
@@ -193,8 +203,20 @@ def main():
                 os.write(master, b"\x1b[1;3B")
                 until("KnowledgeReader · local/fixture")
                 os.write(master, b"\x1b[200~retrieve persistent project fact\x1b[201~\r")
+                until("PTY_SHARED_FACT_DENIED")
+                # 正反路径都验证；新reader不能借事实来源打开writer原文。
+                records = journal.read_bytes().split(b"\n")[:-1]
+                latest = json.loads(records[-1])
+                denied = [tool for tool in latest["tools"]
+                          if tool["name"] == "ctx_expand"]
+                assert denied[-1]["error"] == {
+                    "kind": "Knowledge", "detail": "Denied"
+                }, denied
+                os.write(master, b"\x1b[1;3A")
+                until("Builder · local/fixture")
+                os.write(master, b"\x1b[200~expand my persisted original\x1b[201~\r")
                 until("PTY_KNOWLEDGE_RESTORED")
-                assert len(LocalModel.requests) == 5, "默认关闭的后台不能产生额外HTTP"
+                assert len(LocalModel.requests) == 7, "默认关闭的后台不能产生额外HTTP"
                 assert LocalModel.failure is None
                 os.write(master, b"\x04")
                 deadline = time.monotonic() + 10
@@ -202,7 +224,8 @@ def main():
                     pump()
                 assert process.poll() == 0, visible()
                 assert termios.tcgetattr(slave) == original
-                print("知识PTY通过：独立state SQLite、重启、稳定事实ID、检索、精确原文、默认零后台HTTP")
+                print("知识PTY通过：独立SQLite、真实重启、稳定事实ID、跨agent事实读取、"
+                      "Knowledge(Denied)、原agent精确原文、7次HTTP且零后台请求")
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGKILL)
