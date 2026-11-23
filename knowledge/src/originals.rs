@@ -22,6 +22,37 @@ pub struct Original {
     pub task: Option<String>,
 }
 impl KnowledgeStore {
+    /// 增量同步不可变来源授权元数据，不驻留历史正文。
+    pub fn original_metadata_since(&self, cursor: u64) -> Result<(u64, Vec<Original>)> {
+        let db = self.db.borrow();
+        let mut query = db.prepare(
+            "SELECT sequence,reference,owner,task FROM original_events \
+             WHERE sequence>?1 ORDER BY sequence",
+        )?;
+        let rows = query.query_map([cursor], |row| {
+            Ok((
+                row.get::<_, u64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+        let mut next = cursor;
+        let mut originals = Vec::new();
+        for row in rows {
+            let (sequence, reference, owner, task) = row?;
+            next = sequence;
+            originals.push(Original {
+                source: serde_json::from_str(&reference)?,
+                owner,
+                task,
+                payload: String::new(),
+                search_text: String::new(),
+                dependencies: vec![],
+            });
+        }
+        Ok((next, originals))
+    }
     /// 宿主启动只加载授权元数据，不把历史正文整体驻留内存。
     pub fn original_metadata(&self) -> Result<Vec<Original>> {
         let db = self.db.borrow();
@@ -81,6 +112,12 @@ impl KnowledgeStore {
                 |row| row.get(0),
             )?;
             if deleted {
+                // 拒绝派生副本也留下身份墓碑，后续去掉依赖不能复活。
+                tx.execute("INSERT OR IGNORE INTO tombstones VALUES(?1)", [&key])?;
+                tx.execute("DELETE FROM originals WHERE source=?1", [&key])?;
+                tx.execute("DELETE FROM original_fts WHERE source=?1", [&key])?;
+                crate::mutations::delete_dependents(&tx, &key)?;
+                tx.commit()?;
                 return Err(Error::DeletedSource);
             }
             tx.execute(
@@ -107,6 +144,10 @@ impl KnowledgeStore {
         tx.execute(
             "INSERT INTO original_fts(source,content) VALUES(?1,?2)",
             params![key, original.search_text],
+        )?;
+        tx.execute(
+            "INSERT INTO original_events(source,reference,owner,task) VALUES(?1,?2,?3,?4)",
+            params![key, reference, original.owner, original.task],
         )?;
         tx.commit()?;
         Ok(())

@@ -191,13 +191,16 @@ async fn cycle(
     client: &Client,
     runner: &MaintenanceRunner,
 ) -> Result<()> {
-    let snapshot = client.durable_snapshot().await?;
+    let mut snapshot = client.durable_snapshot().await?;
     runtime.ingest(&snapshot)?;
     for publication in runtime.store.publications("maintenance").map_err(bridge)? {
         if runner.job_enabled(&JobKind::Historian) && publication.lease.job == "historian" {
             let _ = deliver(client, publication).await;
         }
     }
+    // receipt重放会提交Journal；计划必须来自重放后的持久快照。
+    snapshot = client.durable_snapshot().await?;
+    runtime.ingest(&snapshot)?;
     // 每job发布独立事务；一个失败不跳过其他job，也不重放失败写入。
     let mut first_error = runner.run_paid_due().await.err().map(bridge);
     if !runner.job_enabled(&JobKind::Historian) {
@@ -212,6 +215,18 @@ async fn cycle(
         frozen.messages.truncate(frozen.recovery.sources.len());
         let plan = HistorianPlan::closed(frozen.clone(), vec![2048, 1024]);
         if plan.validate().is_err() {
+            continue;
+        }
+        let sources = frozen.recovery.sources[..plan.end]
+            .iter()
+            .map(|entry| entry.reference.clone())
+            .collect::<Vec<_>>();
+        if frozen
+            .recovery
+            .compartments
+            .last()
+            .is_some_and(|layer| layer.sources == sources)
+        {
             continue;
         }
         let prefix = ClosedPrefix {

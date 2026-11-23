@@ -1,0 +1,14 @@
+# 生产知识接线
+
+本目录连接next_knowledge与Coordinator，模型不能获得Store或维护管理能力
+
+- knowledge.rs在已确认Journal边界增量同步original_events；存活reader通过新SQLite连接提交的来源元数据更新授权目录，不加载历史正文
+- 只有Agent.current指向的任务保留主体；无current时使用最新assigned任务。事实主体使用独立的fact_principal，共享事实证据不能扩大原文主体的全文权限。Git档案仍按显式仓库档案权限授权
+- tools.rs是JSON边缘，基础Read，policy按修改action提升为Write并实时复核。Note作用域包含工作树、agent、数字session及持久ProjectIdentity；默认证据只取当前Session最后确认来源并复核授权
+- search.rs与semantic_search.rs分开携带事实和原文主体；可见去重仍按显式Run冻结完整Entry版本；不得用Agent.current查询Run控件
+- model.rs的最终输出上限取请求余额、配置及上下文剩余预算的最小值，实际文本字节上限为最终token上限乘4；超限返回Budget并取消真实调用
+- background.rs保留独立付费/checker串行通道。publication重放后重新取得durable_snapshot；已有相同sources的compartment不重复生成。无输入付费job在runner内跳过，不改变周期戳、租约和免费checker公平调度
+
+maintenance_error是保留的最近一次通道失败，不会被另一条成功checker周期清除；jobs[].last_error反映对应job最近结果。这样挂起或失败的付费job不会因免费checker成功而从总状态消失
+
+SQLite publication是持久handoff，Coordinator原子确认receipt与投影；只有Journal确认的来源可被摄取。测试只使用临时SQLite/Journal、本地HTTP或脚本模型，不调用付费服务。真实重启测试位于agent/tests/knowledge_restart.rs

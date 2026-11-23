@@ -94,3 +94,16 @@ pub async fn install(application: &Application) -> Result<()> {
         .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instruction_adapter_keeps_complete_context_contract() {
+        assert_eq!(
+            InstructionContext::contract(),
+            next_agent::components::context::contract()
+        );
+    }
+}

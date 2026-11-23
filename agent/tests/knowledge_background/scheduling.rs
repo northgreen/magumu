@@ -56,6 +56,7 @@ async fn production_checker_rechecks_pending_without_waiting_for_hanging_model()
                 .unwrap();
 
             // 保持真实HTTP连接挂起，不提供任何模型响应。
+            seed_paid_jobs(&runtime);
             let (mut socket, _) =
                 tokio::time::timeout(std::time::Duration::from_secs(3), models.accept())
                     .await
@@ -322,6 +323,7 @@ async fn production_job_switches_skip_http_and_paid_failures_still_surface_notes
                 .await
                 .unwrap();
                 // start已授予maintenance目录，spawn的周期尚未被poll。
+                seed_paid_jobs(&runtime);
                 let note = runtime
                     .store
                     .write(

@@ -1,4 +1,6 @@
 //! 可信宿主的项目知识装配。模型不能提供principal或获得全权服务门面。
+#[cfg(test)]
+mod authority_tests;
 mod background;
 #[cfg(test)]
 mod condition_tests;
@@ -59,6 +61,7 @@ impl knowledge::SourceAuthority for Authority {
 }
 #[derive(Clone)]
 pub struct KnowledgeRuntime {
+    source_cursor: Rc<std::cell::Cell<u64>>,
     semantic: Rc<RefCell<Option<semantic::SemanticRuntime>>>,
     maintenance_config: Rc<RefCell<knowledge::MaintenanceConfig>>,
     maintenance_error: Rc<RefCell<Option<Error>>>,
@@ -74,6 +77,7 @@ impl KnowledgeRuntime {
         let store = knowledge::KnowledgeStore::open(path, project.clone(), authority.clone())
             .map_err(bridge)?;
         let runtime = Self {
+            source_cursor: Default::default(),
             semantic: Default::default(),
             store,
             project,
@@ -82,9 +86,7 @@ impl KnowledgeRuntime {
             maintenance_jobs: Default::default(),
             maintenance_config: Default::default(),
         };
-        for original in runtime.store.original_metadata().map_err(bridge)? {
-            runtime.register(original)?;
-        }
+        runtime.refresh_inventory()?;
         Ok(runtime)
     }
     pub fn maintenance_error(&self) -> Option<Error> {
@@ -109,6 +111,17 @@ impl KnowledgeRuntime {
         original.dependencies = Vec::new();
         let key = serde_json::to_string(&original.source)?;
         self.authority.originals.borrow_mut().insert(key, original);
+        Ok(())
+    }
+    fn refresh_inventory(&self) -> Result<()> {
+        let (cursor, originals) = self
+            .store
+            .original_metadata_since(self.source_cursor.get())
+            .map_err(bridge)?;
+        for original in originals {
+            self.register(original)?;
+        }
+        self.source_cursor.set(cursor);
         Ok(())
     }
     /// 可信用户的逻辑遗忘。墓碑同时阻断知识、原文预览、全文及未来重新摄取。
@@ -174,6 +187,7 @@ impl KnowledgeRuntime {
     }
     /// 只能在Journal确认边界调用；被删除的来源永远不重新摄取。
     pub(crate) fn ingest(&self, snapshot: &Snapshot) -> Result<()> {
+        self.refresh_inventory()?;
         for session in snapshot.sessions.values() {
             let Some(agent) = snapshot.agents.values().find(|a| a.session == session.id) else {
                 continue;
@@ -231,6 +245,7 @@ impl KnowledgeRuntime {
                 }
             }
         }
+        self.refresh_inventory()?;
         self.refresh(snapshot);
         Ok(())
     }
@@ -245,10 +260,27 @@ impl KnowledgeRuntime {
             .iter()
             .filter_map(|source| serde_json::to_string(source).ok())
             .collect();
+        let mut active = BTreeMap::new();
+        for task in snapshot.tasks.values() {
+            if let Some(agent) = task.assigned {
+                active
+                    .entry(agent)
+                    .and_modify(|id: &mut Id| *id = (*id).max(task.id))
+                    .or_insert(task.id);
+            }
+        }
+        for agent in snapshot.agents.values() {
+            if let Some(task) = agent.current {
+                active.insert(agent.id, task);
+            }
+        }
         for task in snapshot.tasks.values() {
             let Some(agent) = task.assigned.and_then(|id| snapshot.agents.get(&id)) else {
                 continue;
             };
+            if active.get(&agent.id) != Some(&task.id) {
+                continue;
+            }
             let Some(role) = snapshot.roles.get(&agent.role) else {
                 continue;
             };
@@ -270,13 +302,12 @@ impl KnowledgeRuntime {
                 .map(|(key, _)| key.clone())
                 .collect();
             let mut allowed: BTreeSet<String> = allowed;
-            // 仓库共享的是事实/primer的已公开证据，不是任意会话全文。
+            // Git档案仍遵循原仓库检索许可；共享事实证据只授予事实门面。
             if role
                 .tools
                 .iter()
                 .any(|name| matches!(name.as_str(), "ctx_search" | "ctx_memory"))
             {
-                allowed.extend(shared.iter().cloned());
                 allowed.extend(
                     self.authority
                         .originals
@@ -285,10 +316,14 @@ impl KnowledgeRuntime {
                         .filter(|(_, original)| original.owner == "repository:git_commit")
                         .map(|(key, _)| key.clone()),
                 );
+                let mut facts = allowed.clone();
+                facts.extend(shared.iter().cloned());
+                grants.insert(fact_principal(agent, task), facts);
             }
             grants.insert(principal(agent, task), allowed);
             if role.tools.iter().any(|tool| tool == "ctx_search") {
                 searchers.insert(principal(agent, task));
+                searchers.insert(fact_principal(agent, task));
             }
         }
         if self.authority.grants.borrow().contains_key("maintenance") {
@@ -316,6 +351,9 @@ fn owner(workspace: &Path, id: Id) -> String {
 }
 fn principal(agent: &Agent, task: &Task) -> String {
     format!("{}:{}", owner(&agent.workspace, agent.id), task.id)
+}
+fn fact_principal(agent: &Agent, task: &Task) -> String {
+    format!("{}:facts", principal(agent, task))
 }
 fn bridge(error: knowledge::Error) -> Error {
     Error::Knowledge(error)

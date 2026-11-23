@@ -23,6 +23,7 @@ impl KnowledgeRuntime {
     pub(super) fn start_semantic(
         &self,
         principal: String,
+        original_principal: String,
         search: knowledge::SearchQuery,
         mut page: SearchPage,
     ) -> crate::runner::Authorization {
@@ -31,8 +32,14 @@ impl KnowledgeRuntime {
         let (mut tx, rx) = tokio::sync::oneshot::channel();
         tokio::task::spawn_local(async move {
             let cancel = semantic.application.cancellation().child_token();
-            let work =
-                runtime.semantic_search(&semantic, &principal, search, &mut page, cancel.clone());
+            let work = runtime.semantic_search(
+                &semantic,
+                &principal,
+                &original_principal,
+                search,
+                &mut page,
+                cancel.clone(),
+            );
             let result = tokio::select! {
                 biased;
                 _ = tx.closed() => { cancel.cancel(); return; }
@@ -47,6 +54,7 @@ impl KnowledgeRuntime {
         &self,
         semantic: &semantic::SemanticRuntime,
         principal: &str,
+        original_principal: &str,
         query: knowledge::SearchQuery,
         page: &mut SearchPage,
         cancel: CancellationToken,
@@ -182,7 +190,7 @@ impl KnowledgeRuntime {
                 .is_ok_and(|now| now == *entry)
         });
         page.hits
-            .retain(|hit| self.store.original(principal, &hit.source).is_ok());
+            .retain(|hit| self.store.original(original_principal, &hit.source).is_ok());
         self.check_search(principal)?;
         Ok(())
     }

@@ -163,6 +163,83 @@ async fn until(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapsh
     .unwrap()
 }
 
+fn seed_paid_jobs(runtime: &KnowledgeRuntime) {
+    let source = runtime.store.original_metadata().unwrap()[0].source.clone();
+    for index in 0..2 {
+        runtime
+            .store
+            .write(
+                "maintenance",
+                next_knowledge::Draft {
+                    kind: next_knowledge::EntryKind::Memory(next_knowledge::Category::Architecture),
+                    content: format!("有输入的付费维护fixture {index}"),
+                    sources: vec![source.clone()],
+                },
+            )
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn maintenance_rejects_text_exceeding_the_requested_output_limit() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/chat", listener.local_addr().unwrap());
+            let server = tokio::task::spawn_local(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read(&mut socket).await;
+                assert_eq!(request["max_tokens"], 32);
+                // 完整且协议合法的响应；只因超过最终32*4字节上限而拒绝。
+                reply(
+                    &mut socket,
+                    json!({"summaries":["a".repeat(256)]}).to_string(),
+                )
+                .await;
+            });
+            let mut config = config(true);
+            config.output_reserve = 32;
+            let (client, runtime) = boot_with_config(root.path(), url, config.clone()).await;
+            let background = KnowledgeBackground::start(
+                runtime.clone(),
+                client.clone(),
+                config,
+                root.path().into(),
+            )
+            .await
+            .unwrap();
+            until(&client, |snapshot| {
+                runtime.maintenance_error().is_some()
+                    || !snapshot.sessions[&2].recovery.compartments.is_empty()
+            })
+            .await;
+            assert_eq!(
+                runtime.maintenance_error(),
+                Some(Error::Knowledge(next_knowledge::Error::Budget))
+            );
+            assert!(
+                runtime
+                    .store
+                    .publications("maintenance")
+                    .unwrap()
+                    .iter()
+                    .all(|publication| publication.lease.job != "historian")
+            );
+            assert!(
+                client.durable_snapshot().await.unwrap().sessions[&2]
+                    .recovery
+                    .compartments
+                    .is_empty()
+            );
+            server.await.unwrap();
+            background.shutdown().await.unwrap();
+            client.shutdown().await.unwrap();
+            client.application().shutdown().await.unwrap();
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn enabled_http_historian_consumes_projection_and_restarts_without_duplicate_receipt() {
     tokio::task::LocalSet::new()
@@ -353,8 +430,8 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
                         _ = cancel.cancelled() => return,
                         result = listener.accept() => result.unwrap(),
                     };
-                    observed.set(observed.get() + 1);
                     let _ = read(&mut socket).await;
+                    observed.set(observed.get() + 1);
                     // 后续请求故意不响应；shutdown必须关闭真实socket。
                     let mut byte = [0];
                     let n = tokio::time::timeout(
@@ -369,13 +446,14 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
             });
             let (client, runtime) = boot(root.path(), url, true).await;
             let background = KnowledgeBackground::start(
-                runtime,
+                runtime.clone(),
                 client.clone(),
                 config(true),
                 root.path().into(),
             )
             .await
             .unwrap();
+            seed_paid_jobs(&runtime);
             started.notified().await;
             let task = client
                 .command(Command::CreateTask {

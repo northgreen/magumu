@@ -73,3 +73,58 @@ fn jj_repository_pointer_shares_one_state_database_without_sharing_workspace_pat
     );
     drop((first_db, second_db));
 }
+
+#[test]
+fn real_git_linked_worktrees_resolve_one_common_repository_database() {
+    let temporary = tempfile::tempdir().unwrap();
+    let first = temporary.path().join("first");
+    let second = temporary.path().join("linked");
+    std::fs::create_dir(&first).unwrap();
+    fn git(root: &Path, args: &[&str]) {
+        let result = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    git(&first, &["init", "--quiet"]);
+    git(
+        &first,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+            "--quiet",
+        ],
+    );
+    git(
+        &first,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            second.to_str().unwrap(),
+        ],
+    );
+    let dirs = directories(temporary.path());
+    let first_db = knowledge::open(&dirs, &first, false).unwrap();
+    let linked_db = knowledge::open(&dirs, &second, false).unwrap();
+    assert_eq!(databases(temporary.path()).len(), 1);
+    assert_ne!(
+        next_agent::ProjectIdentity::workspace(&first),
+        next_agent::ProjectIdentity::workspace(&second)
+    );
+    drop((first_db, linked_db));
+}

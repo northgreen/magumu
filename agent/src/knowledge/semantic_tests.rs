@@ -186,6 +186,7 @@ async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
                 .collect();
             let crate::runner::Authorization::Pending(rx) = runtime.start_semantic(
                 "reader".into(),
+                "reader".into(),
                 query,
                 SearchPage {
                     entries,
@@ -475,6 +476,7 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
             });
             let authorization = runtime.start_semantic(
                 "reader".into(),
+                "reader".into(),
                 search_query("unmatched"),
                 SearchPage {
                     entries: vec![],
@@ -684,6 +686,7 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                     response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
                 });
                 let crate::runner::Authorization::Pending(answer) = runtime.start_semantic(
+                    "reader".into(),
                     "reader".into(),
                     search_query("unmatched"),
                     SearchPage {

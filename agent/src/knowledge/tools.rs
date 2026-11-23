@@ -2,6 +2,9 @@
 use super::*;
 use crate::{coordinator::Engine, runner::Authorization};
 use serde_json::{Value, json};
+#[cfg(test)]
+#[path = "tools_tests.rs"]
+mod tests;
 
 impl Engine {
     pub(crate) fn knowledge_tool(
@@ -16,24 +19,51 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| Error::Configuration("宿主未装配项目知识库".into()))?;
         runtime.ingest(&self.snapshot)?;
-        let principal = principal(agent, task);
-        let output = execute(runtime, &principal, agent, name, args)?;
+        let principal = if name == "ctx_memory" {
+            fact_principal(agent, task)
+        } else {
+            principal(agent, task)
+        };
+        let session = &self.snapshot.sessions[&agent.session];
+        let scope = note_scope(agent, session);
+        let fallback = fallback_source(runtime, session)?;
+        let output = execute(runtime, &principal, &scope, fallback, name, args)?;
         self.publish(EventKind::Changed);
         Ok(Authorization::Special(output))
     }
 }
+fn fallback_source(
+    runtime: &KnowledgeRuntime,
+    session: &Session,
+) -> Result<Option<knowledge::SourceRef>> {
+    session
+        .recovery
+        .sources
+        .last()
+        .map(|entry| runtime.source(&entry.reference))
+        .transpose()
+}
 fn execute(
     runtime: &KnowledgeRuntime,
     principal: &str,
-    agent: &Agent,
+    scope: &str,
+    fallback: Option<knowledge::SourceRef>,
     name: &str,
     args: Value,
 ) -> Result<Value> {
     let action = args["action"].as_str().unwrap_or("read");
     let id = args["id"].as_u64().unwrap_or(0);
+    if matches!(action, "get" | "update" | "archive" | "dismiss") && id == 0 {
+        return Err(Error::InvalidArguments("操作需要稳定id".into()));
+    }
+    if (name == "ctx_note" && matches!(action, "archive" | "merge"))
+        || (name == "ctx_memory" && action == "dismiss")
+    {
+        return Err(Error::InvalidArguments("操作不属于对应知识类型".into()));
+    }
     if action == "get" {
         let entry = runtime.store.get(principal, id).map_err(bridge)?;
-        check_kind(agent, name, &entry)?;
+        check_kind(scope, name, &entry)?;
         return Ok(json!({"entry":entry}));
     }
     if action == "read" {
@@ -43,7 +73,7 @@ fn execute(
             .list(principal)
             .map_err(bridge)?
             .into_iter()
-            .filter(|entry| check_kind(agent, name, entry).is_ok())
+            .filter(|entry| check_kind(scope, name, entry).is_ok())
             .filter(|entry| {
                 state.is_none_or(|state| format!("{:?}", entry.state).eq_ignore_ascii_case(state))
             })
@@ -52,8 +82,11 @@ fn execute(
     }
     let revision = args["revision"].as_u64().unwrap_or(0);
     if matches!(action, "update" | "archive" | "dismiss") {
+        if revision == 0 {
+            return Err(Error::InvalidArguments("操作需要预期revision".into()));
+        }
         let entry = runtime.store.get(principal, id).map_err(bridge)?;
-        check_kind(agent, name, &entry)?;
+        check_kind(scope, name, &entry)?;
     }
     if matches!(action, "archive" | "dismiss") {
         let state = if action == "archive" {
@@ -79,7 +112,7 @@ fn execute(
         knowledge::EntryKind::Memory(category)
     } else {
         knowledge::EntryKind::Note {
-            session: Some(note_scope(agent)),
+            session: Some(scope.into()),
             condition: args
                 .get("condition")
                 .map(|value| {
@@ -94,7 +127,7 @@ fn execute(
                 .transpose()?,
         }
     };
-    let sources = evidence(runtime, principal, agent, &args)?;
+    let sources = evidence(runtime, principal, fallback, &args)?;
     let draft = knowledge::Draft {
         kind,
         content: args["content"].as_str().unwrap_or("").into(),
@@ -126,14 +159,15 @@ fn execute(
     .map_err(bridge)?;
     Ok(json!({"entry": entry}))
 }
-pub(super) fn note_scope(agent: &Agent) -> String {
+pub(super) fn note_scope(agent: &Agent, session: &Session) -> String {
     format!(
-        "{}:session:{}",
+        "{}:session:{}:{}",
         owner(&agent.workspace, agent.id),
-        agent.session
+        agent.session,
+        session.recovery.project.id
     )
 }
-fn check_kind(agent: &Agent, name: &str, entry: &knowledge::Entry) -> Result<()> {
+fn check_kind(scope: &str, name: &str, entry: &knowledge::Entry) -> Result<()> {
     match (&entry.kind, name) {
         (knowledge::EntryKind::Memory(_), "ctx_memory") => Ok(()),
         (
@@ -142,14 +176,14 @@ fn check_kind(agent: &Agent, name: &str, entry: &knowledge::Entry) -> Result<()>
                 ..
             },
             "ctx_note",
-        ) if session == &note_scope(agent) => Ok(()),
+        ) if session == scope => Ok(()),
         _ => Err(Error::Knowledge(knowledge::Error::Denied)),
     }
 }
 fn evidence(
     runtime: &KnowledgeRuntime,
     principal: &str,
-    agent: &Agent,
+    fallback: Option<knowledge::SourceRef>,
     args: &Value,
 ) -> Result<Vec<knowledge::SourceRef>> {
     if let Some(sources) = args.get("sources") {
@@ -159,26 +193,32 @@ fn evidence(
         }
         return Ok(sources);
     }
-    let originals = runtime.authority.originals.borrow();
-    let source = originals
-        .values()
-        .filter(|original| original.owner == owner(&agent.workspace, agent.id))
-        .max_by_key(|original| {
-            runtime
-                .agent_source(&original.source)
-                .map(|source| source.message)
-                .unwrap_or(0)
-        })
-        .ok_or_else(|| Error::Unknown("无持久化证据来源".into()))?;
-    Ok(vec![source.source.clone()])
+    let source = fallback.ok_or_else(|| Error::Unknown("当前会话无持久化证据来源".into()))?;
+    runtime.store.original(principal, &source).map_err(bridge)?;
+    Ok(vec![source])
 }
 pub(crate) fn specs() -> Vec<ToolSpec> {
-    ["ctx_memory", "ctx_note"].into_iter().map(|name| ToolSpec {
+    ["ctx_memory", "ctx_note"].into_iter().map(spec).collect()
+}
+
+fn spec(name: &str) -> ToolSpec {
+    let actions = if name == "ctx_memory" {
+        vec!["write", "update", "archive", "merge", "get", "read"]
+    } else {
+        vec!["write", "update", "get", "read", "dismiss"]
+    };
+    // 只读是基础能力，实际修改由policy逐action提升为Write并实时复核。
+    ToolSpec {
         name: name.into(),
-        description: "独立项目知识库；write/update/merge需证据，revision为CAS；不接受principal。省略sources使用当前持久化消息".into(),
+        description: concat!(
+            "独立项目知识库；修改需写权限与证据，revision为CAS；",
+            "不接受principal。省略sources使用当前会话持久化消息"
+        )
+        .into(),
         input: json!({
-            "type":"object", "properties": {
-                "action":{"type":"string","enum":["write","update","archive","merge","get","read","dismiss"]},
+            "type":"object",
+            "properties": {
+                "action":{"type":"string","enum":actions},
                 "id":{"type":"integer","minimum":1},
                 "revision":{"type":"integer","minimum":1},
                 "content":{"type":"string","maxLength":262144},
@@ -190,11 +230,17 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "state":{"type":"string","enum":["active","pending","ready","dismissed","archived"]},
                 "sources":{"type":"array","items":{"type":"object"},"maxItems":256},
                 "originals":{"type":"array","items":{"type":"object", "properties":{
-                    "id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1}
-                },"required":["id","revision"],"additionalProperties":false},"minItems":2,"maxItems":100}
-            }, "required":["action"], "additionalProperties":false
+                    "id":{"type":"integer","minimum":1},
+                    "revision":{"type":"integer","minimum":1}
+                },"required":["id","revision"],"additionalProperties":false},
+                    "minItems":2,"maxItems":100}
+            },
+            "required":["action"],
+            "additionalProperties":false
         }),
-        output: json!({"type":"object"}), generation:0,
-        permission: Permission::Write, parallel:false,
-    }).collect()
+        output: json!({"type":"object"}),
+        generation: 0,
+        permission: Permission::Read,
+        parallel: false,
+    }
 }

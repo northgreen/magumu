@@ -42,10 +42,15 @@ impl Engine {
     pub(super) fn authorize(
         &mut self,
         run: Id,
-        spec: ToolSpec,
+        mut spec: ToolSpec,
         call: ToolCall,
         approved: bool,
     ) -> Result<Authorization> {
+        if matches!(spec.name.as_str(), "ctx_memory" | "ctx_note")
+            && !matches!(call.arguments["action"].as_str(), Some("get" | "read"))
+        {
+            spec.permission = Permission::Write;
+        }
         self.check_tool_authority(run, &spec)?;
         let agent = self.snapshot.runs[&run].agent;
         let role = &self.snapshot.roles[&self.snapshot.agents[&agent].role];
@@ -184,7 +189,9 @@ impl Engine {
                 return Ok(Authorization::Special(json!({"agent":id})));
             }
             "history.read" => return self.history(&a, &t, call.arguments),
-            "ctx_memory" | "ctx_note" if !approved && role.confirm_write => {
+            "ctx_memory" | "ctx_note"
+                if !approved && spec.permission == Permission::Write && role.confirm_write =>
+            {
                 return self.approval_interaction(run, spec, call);
             }
             "ctx_memory" | "ctx_note" => {

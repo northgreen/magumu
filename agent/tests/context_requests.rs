@@ -281,6 +281,55 @@ async fn deleted_source_is_absent_from_public_search_and_local_tool_without_know
 }
 
 #[tokio::test]
+async fn local_expand_and_reduce_report_typed_deleted_source_without_knowledge() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut snapshot = seed(root.path(), Snapshot::default());
+            let session = snapshot.sessions.get_mut(&2).unwrap();
+            synchronize(session).unwrap();
+            let deleted = session.recovery.sources[0].reference.message;
+            session.recovery.deleted_sources.push(deleted);
+            let responses = ["ctx_expand", "ctx_reduce"]
+                .into_iter()
+                .map(|name| {
+                    vec![
+                        ModelEvent::Call(ToolCall {
+                            id: name.into(),
+                            name: name.into(),
+                            arguments: json!({"message":deleted}),
+                        }),
+                        ModelEvent::Finished,
+                    ]
+                })
+                .chain([vec![
+                    ModelEvent::Text("checked".into()),
+                    ModelEvent::Finished,
+                ]])
+                .collect();
+            let (models, _) = model(responses);
+            let client = start(
+                config(),
+                models,
+                Tools::default(),
+                Journal::memory(),
+                snapshot,
+            )
+            .unwrap();
+            let snapshot = run_task(&client).await;
+            assert_eq!(snapshot.tools.len(), 2);
+            for tool in &snapshot.tools {
+                assert_eq!(
+                    tool.error,
+                    Some(Error::Knowledge(next_knowledge::Error::DeletedSource))
+                );
+            }
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn stamp_applies_at_request_boundary_and_restart_expands_without_replay() {
     tokio::task::LocalSet::new()
         .run_until(async {

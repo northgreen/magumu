@@ -94,11 +94,15 @@ impl HostModel {
                     .map(|model| model.context_length)
             })
             .unwrap_or(self.config.context_limit);
+        let measured_input = usize::try_from(input_tokens).map_err(|_| knowledge::Error::Budget)?;
         let remaining = context_length
-            .checked_sub(input_tokens as usize)
+            .checked_sub(measured_input)
             .filter(|remaining| *remaining > 0)
             .ok_or(knowledge::Error::Budget)?;
-        request.output_limit = Some((available as usize).min(configured).min(remaining));
+        let available = usize::try_from(available).unwrap_or(usize::MAX);
+        let output = available.min(configured).min(remaining);
+        request.output_limit = Some(output);
+        let output_bytes = output.saturating_mul(4);
         let model = crate::components::model::client(self.application.clone(), &input.model);
         let (tx, mut rx) = mpsc::channel(32);
         let child = cancel.child_token();
@@ -118,10 +122,10 @@ impl HostModel {
                     let Some(event) = event else { break; };
                     match event {
                         ModelEvent::Text(delta) => {
-                            text.push_str(&delta);
-                            if text.len() as u64 > available.saturating_mul(4) {
+                            if text.len().saturating_add(delta.len()) > output_bytes {
                                 return Err(knowledge::Error::Budget);
                             }
+                            text.push_str(&delta);
                         }
                         ModelEvent::Usage { input, output } => {
                             usage = Some(Usage { input_tokens:input, output_tokens:output });

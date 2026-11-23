@@ -10,6 +10,8 @@
 
 事实支持write/update/archive/merge/get；note支持记录、修改、查询和dismiss。检索覆盖项目条目和已持久化会话原文，排除当前可见消息；结果携带稳定来源锚点，`ctx_expand`按原文分页，不用摘要重构内容。撤权后不能继续取得预览或全文。源删除保留墓碑，重建索引不会复活被删除内容
 
+`ctx_memory`和`ctx_note`的read/get只要求读取能力，修改action另行实时要求写权限。省略sources时只绑定当前持久会话最后确认的来源；Note隔离包含持久会话代次，数字ID复用不继承旧意图。其他连接提交的新事实无需重启reader；共享事实的证据不自动授予原文全文权限
+
 `ctx_reduce`只排队投影操作，原文确认持久化后才应用；回收不删除Journal，也不重放工具。刚恢复的证据受保护，不能把排队成功描述成已经节省输入token
 
 ## 每工具投影保留策略
@@ -69,6 +71,8 @@ version2根配置接受`"tool_retention": {"fs.read": 2, "ctx_expand": 1}`。
 后台只读不可变闭合前缀，不获得前台管理工具。Historian生成一至四层摘要，由协调器核对来源revision/digest/generation后提交投影；SQLite发布记录不等于投影已提交。持久publication身份防止重启后重复消费。去重、核实、过期和primer使用有证据的事务发布。关闭应用先撤销维护授权、取消请求并等待回收
 
 免费条件检查与付费维护队列独立轮询，不预留模型额度。付费模型超时、协议失败或额度耗尽，不阻断该轮条件Ready发布及其他启用job；各job最近错误保存在知识状态的`jobs`中，整体最近错误仍保留首个失败。失败不自动重放写操作；Historian关闭时也不消费尚未交接的持久摘要
+
+整体last_error保留最近一次失败周期的首个错误，不会被另一条成功checker周期清除；各job成功后仅清除自身last_error。无事实输入不发起Verify/ExtractPrimer，少于两条活动事实不发起Deduplicate。相同闭合来源已发布摘要时，多tick和完整重启都不重复请求Historian
 
 ## 显式语义检索与提交档案
 

@@ -35,7 +35,7 @@ impl Engine {
                 .search(
                     &session.messages,
                     args["query"].as_str().unwrap_or(""),
-                    args["limit"].as_u64().unwrap_or(10) as usize,
+                    page_number(&args, "limit", 10)?,
                 )
                 .into_iter()
                 .filter(|hit| self.context_source_allowed(agent, task, session_id, hit.ordinal))
@@ -54,7 +54,7 @@ impl Engine {
         if !self.context_source_allowed(agent, task, session_id, entry.ordinal) {
             return Err(Error::PermissionDenied("context source".into()));
         }
-        let count = args["message_limit"].as_u64().unwrap_or(1) as usize;
+        let count = page_number(&args, "message_limit", 1)?;
         if name == "ctx_expand"
             && (entry.ordinal
                 ..entry
@@ -66,6 +66,9 @@ impl Engine {
             return Err(Error::PermissionDenied("context range".into()));
         }
         let mut source = entry.reference.clone();
+        if session.recovery.deleted_sources.contains(&source.message) {
+            return Err(Error::Knowledge(next_knowledge::Error::DeletedSource));
+        }
         if let Some(runtime) = &self.knowledge {
             let reference = runtime.source(&source)?;
             if runtime
@@ -73,14 +76,14 @@ impl Engine {
                 .source_deleted(&reference)
                 .map_err(|error| Error::Protocol(error.to_string()))?
             {
-                return Err(Error::Unknown("来源已删除".into()));
+                return Err(Error::Knowledge(next_knowledge::Error::DeletedSource));
             }
         }
         source.part = match args["part"].as_str().unwrap_or("message") {
             "content" => SourcePart::Content,
             "message" => SourcePart::Message,
             "call" => SourcePart::Call {
-                slot: args["slot"].as_u64().unwrap_or(0) as usize,
+                slot: page_number(&args, "slot", 0)?,
             },
             _ => return Err(Error::InvalidArguments("part".into())),
         };
@@ -103,8 +106,8 @@ impl Engine {
                     &session.messages,
                     &source,
                     count,
-                    args["offset"].as_u64().unwrap_or(0) as usize,
-                    args["limit"].as_u64().unwrap_or(4096) as usize,
+                    page_number(&args, "offset", 0)?,
+                    page_number(&args, "limit", 4096)?,
                 );
                 if let Ok(range) = &result {
                     for page in &range.pages {
@@ -141,6 +144,11 @@ impl Engine {
             .and_then(|run| self.snapshot.runs.get(&run))
             .is_some_and(|run| run.task == task.id)
     }
+}
+
+fn page_number(args: &Value, key: &str, default: u64) -> Result<usize> {
+    usize::try_from(args[key].as_u64().unwrap_or(default))
+        .map_err(|_| Error::InvalidArguments(format!("{key}超出平台范围")))
 }
 
 pub(super) fn specs() -> Vec<ToolSpec> {

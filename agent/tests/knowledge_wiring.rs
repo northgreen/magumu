@@ -6,6 +6,37 @@ use std::{cell::RefCell, collections::BTreeMap, path::Path, rc::Rc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 type Requests = Rc<RefCell<Vec<Value>>>;
+
+#[test]
+fn source_bridge_is_lossless_for_large_ids_unicode_parts_and_reused_calls() {
+    let runtime = runtime(Path::new(":memory:"));
+    let source = SourceRef {
+        project: ProjectIdentity {
+            id: "项目/worktree:稳定会话".into(),
+        },
+        session: u64::MAX,
+        message: u64::MAX - 1,
+        part: SourcePart::Call { slot: 2 },
+        call: Some(SourceCall {
+            owner: u64::MAX - 2,
+            slot: 2,
+            provider_id: "reused-call-id".into(),
+        }),
+        digest: u64::MAX,
+    };
+    let reference = runtime.source(&source).unwrap();
+    assert_eq!(runtime.agent_source(&reference).unwrap(), source);
+    let mut stale = reference;
+    stale.revision = 2;
+    assert!(matches!(
+        runtime.agent_source(&stale),
+        Err(Error::PermissionDenied(_))
+    ));
+    assert_ne!(
+        ProjectIdentity::session_workspace(Path::new("/tmp")),
+        ProjectIdentity::session_workspace(Path::new("/tmp"))
+    );
+}
 async fn read_request(socket: &mut tokio::net::TcpStream) -> Value {
     let mut bytes = Vec::new();
     let (end, length) = loop {
@@ -480,7 +511,8 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         recovered.agents.get_mut(&1).unwrap().session = 50;
         let peer = root.path().join("peer-worktree");
         std::fs::create_dir(&peer).unwrap();
-        recovered.agents.get_mut(&1).unwrap().workspace = peer.clone();
+        // 原文分页只在原工作区验证；共享事实不授予peer任意证据原文。
+        recovered.agents.get_mut(&1).unwrap().role = "reviewer".into();
         recovered.sessions.insert(
             50,
             Session {
@@ -524,10 +556,35 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
                 ),
                 true,
             ),
+            (
+                tool(
+                    "ctx_memory",
+                    json!({
+                        "action":"write", "content":"UNAUTHORIZED", "sources":[source]
+                    }),
+                ),
+                true,
+            ),
+            (
+                tool(
+                    "ctx_memory",
+                    json!({
+                        "action":"get", "id":1, "principal":"maintenance"
+                    }),
+                ),
+                true,
+            ),
             (json!({"content":"重启恢复完成"}), false),
         ])
         .await;
-        let client = boot(config(), &url, knowledge.clone(), journal, recovered).await;
+        let mut readonly = config();
+        let role = readonly
+            .roles
+            .iter_mut()
+            .find(|role| role.name == "reviewer")
+            .unwrap();
+        role.tools.extend(["ctx_memory".into(), "ctx_note".into()]);
+        let client = boot(readonly, &url, knowledge.clone(), journal, recovered).await;
         let task = assign(&client).await;
         let snapshot = complete(&client, task).await;
         let results = snapshot
@@ -572,28 +629,37 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
             snapshot
                 .tools
                 .iter()
-                .any(|tool| tool.arguments["message_limit"] == 2
-                    && tool.error == Some(Error::Knowledge(next_knowledge::Error::Denied)))
+                .any(|tool| { tool.arguments["message_limit"] == 2 && tool.error.is_none() })
         );
-        let principal = format!("{}:1:{task}", ProjectIdentity::workspace(&peer).id);
+        assert!(snapshot.tools.iter().any(|tool| {
+            tool.arguments["content"] == "UNAUTHORIZED"
+                && tool.error == Some(Error::PermissionDenied("ctx_memory".into()))
+        }));
+        assert!(snapshot.tools.iter().any(|tool| {
+            tool.arguments["principal"] == "maintenance"
+                && matches!(tool.error, Some(Error::InvalidArguments(_)))
+        }));
+        let peer_principal = format!("{}:1:{task}", ProjectIdentity::workspace(&peer).id);
         assert_eq!(
             knowledge
                 .store
-                .original(&principal, &private_source)
+                .original(&peer_principal, &private_source)
                 .unwrap_err(),
             next_knowledge::Error::Denied
         );
+        let principal = format!("{}:1:{task}", ProjectIdentity::workspace(root.path()).id);
+        let facts_principal = format!("{principal}:facts");
         assert_eq!(
-            knowledge.store.get(&principal, 1).unwrap().content,
+            knowledge.store.get(&facts_principal, 1).unwrap().content,
             "持久知识证据"
         );
         // 实时撤权同时阻断preview和全文；恢复角色后再次授权。
-        let mut role = snapshot.roles["implementer"].clone();
+        let mut role = snapshot.roles["reviewer"].clone();
         let granted = role.clone();
         role.tools.retain(|name| !name.starts_with("ctx_"));
         client.command(Command::UpdateRole(role)).await.unwrap();
         assert_eq!(
-            knowledge.store.get(&principal, 1),
+            knowledge.store.get(&facts_principal, 1),
             Err(next_knowledge::Error::Denied)
         );
         assert_eq!(
@@ -604,7 +670,7 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         assert!(knowledge.store.original(&principal, &source).is_ok());
         knowledge.forget_source(&source).unwrap();
         assert_eq!(
-            knowledge.store.get(&principal, 1),
+            knowledge.store.get(&facts_principal, 1),
             Err(next_knowledge::Error::NotFound)
         );
         assert_eq!(

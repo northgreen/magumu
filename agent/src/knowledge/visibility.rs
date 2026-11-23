@@ -116,7 +116,7 @@ impl Engine {
         let Some(control) = self.controls.get(&run) else {
             return vec![];
         };
-        runtime.visible_ids(&principal(agent, task), &control.knowledge_visible)
+        runtime.visible_ids(&fact_principal(agent, task), &control.knowledge_visible)
     }
 }
 impl KnowledgeRuntime {

@@ -216,6 +216,25 @@ impl MaintenanceRunner {
                 break;
             }
             if self.job_enabled(&kind) {
+                // 无输入不申请付费租约；每job重新读取以保留发布依赖顺序。
+                let entries = match self.store.list(&self.principal) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        results.push(Err(error));
+                        continue;
+                    }
+                };
+                let memories = entries
+                    .iter()
+                    .filter(|entry| {
+                        entry.state == EntryState::Active
+                            && matches!(entry.kind, EntryKind::Memory(_))
+                    })
+                    .count();
+                let minimum = if kind == JobKind::Deduplicate { 2 } else { 1 };
+                if memories < minimum {
+                    continue;
+                }
                 results.push(self.run(kind, None).await);
             }
         }

@@ -41,6 +41,12 @@ impl ConditionChecker for ReadyChecker {
     }
 }
 fn note(store: &KnowledgeStore) -> Entry {
+    // 公平调度测试需要真实付费输入，空库另有零请求回归。
+    for index in 0..2 {
+        store
+            .write("reader", memory(&format!("付费调度输入 {index}")))
+            .unwrap();
+    }
     store
         .write(
             "reader",
@@ -206,6 +212,32 @@ async fn each_disabled_job_is_skipped_without_blocking_enabled_jobs() {
 }
 
 struct PendingModel;
+
+#[tokio::test]
+async fn empty_paid_jobs_do_not_reserve_budget_or_call_a_model() {
+    let directory = tempfile::tempdir().unwrap();
+    let (store, _) = store(&directory.path().join("db"));
+    let model = Rc::new(FailingModel {
+        error: Error::Model("空输入不能调用".into()),
+        calls: RefCell::new(Vec::new()),
+    });
+    let worker = runner(
+        store.clone(),
+        model.clone(),
+        Rc::new(Cell::new(0)),
+        config(),
+    );
+    assert!(worker.run_paid_due().await.unwrap().is_empty());
+    assert!(model.calls.borrow().is_empty());
+    assert!(store.publications("reader").unwrap().is_empty());
+    assert_eq!(
+        store
+            .spending_status(config().window_ms, 100)
+            .unwrap()
+            .reserved_tokens,
+        0
+    );
+}
 impl MaintenanceModel for PendingModel {
     fn generate(
         &self,

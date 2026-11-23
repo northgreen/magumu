@@ -17,17 +17,18 @@ impl Engine {
             return Err(Error::InvalidArguments("空检索".into()));
         }
         let selected = selected_sources(&args);
-        let selection = search_selection(&selected, super::tools::note_scope(agent));
+        let scope = super::tools::note_scope(agent, &self.snapshot.sessions[&agent.session]);
+        let selection = search_selection(&selected, scope);
         let visible_entries = self.knowledge_visible(run, agent, task);
-        let limit = args["limit"].as_u64().unwrap_or(10) as usize;
-        let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+        let limit = page_number(&args, "limit", 10)?;
+        let offset = page_number(&args, "offset", 0)?;
         if offset > 10000 {
             return Err(Error::InvalidArguments("offset上限10000".into()));
         }
         let facts = runtime
             .store
             .search(
-                &principal,
+                &fact_principal(agent, task),
                 knowledge::SearchQuery {
                     text: query.into(),
                     limit: limit as u32,
@@ -115,6 +116,7 @@ impl Engine {
                     .any(|kind| ["memory", "note", "primer"].contains(&kind.as_str())))
         {
             return Ok(runtime.start_semantic(
+                fact_principal(agent, task),
                 principal,
                 knowledge::SearchQuery {
                     text: query.into(),

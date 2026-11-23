@@ -61,6 +61,13 @@ CREATE TABLE IF NOT EXISTS original_dependencies (
     source TEXT NOT NULL, dependency TEXT NOT NULL, reference TEXT NOT NULL,
     PRIMARY KEY(source,dependency)
 );
+CREATE TABLE IF NOT EXISTS original_events (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL UNIQUE, reference TEXT NOT NULL,
+    owner TEXT NOT NULL, task TEXT
+);
+INSERT OR IGNORE INTO original_events(source,reference,owner,task)
+    SELECT source,reference,owner,task FROM originals;
 CREATE TABLE IF NOT EXISTS condition_checks (
     id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL, next_check INTEGER NOT NULL
