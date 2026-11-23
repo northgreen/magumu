@@ -56,6 +56,7 @@ impl KnowledgeBackground {
         }
         let enabled = config.knowledge.enabled;
         if enabled
+            && config.knowledge.needs_model()
             && client
                 .application()
                 .interfaces()
@@ -88,7 +89,12 @@ impl KnowledgeBackground {
             )
             .map_err(bridge)?,
         );
+        // 独立checker启动前冻结已确认来源，授权不依赖付费周期先被poll。
+        if enabled {
+            runtime.ingest(&client.durable_snapshot().await?)?;
+        }
         runtime.maintenance_authority(enabled);
+        *runtime.maintenance_jobs.borrow_mut() = runner.job_statuses();
         let cancel = CancellationToken::new();
         let task = if enabled {
             Some(tokio::task::spawn_local(serve(
@@ -111,6 +117,7 @@ impl KnowledgeBackground {
     pub async fn shutdown(mut self) -> Result<()> {
         self.runtime.maintenance_authority(false);
         self.runner.set_enabled(false);
+        *self.runtime.maintenance_jobs.borrow_mut() = self.runner.job_statuses();
         self.cancel.cancel();
         if let Some(task) = self.task.take() {
             task.await
@@ -123,6 +130,7 @@ impl Drop for KnowledgeBackground {
     fn drop(&mut self) {
         self.runtime.maintenance_authority(false);
         self.runner.set_enabled(false);
+        *self.runtime.maintenance_jobs.borrow_mut() = self.runner.job_statuses();
         self.cancel.cancel();
     }
 }
@@ -133,25 +141,49 @@ async fn serve(
     cancel: CancellationToken,
     schedule_ms: u64,
 ) {
+    // 固定两条串行通道，共享取消与状态；checker不等待快照或付费模型。
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {},
+        _ = serve_paid(&runtime, &client, &runner, schedule_ms) => {},
+        _ = serve_notes(&runtime, &runner, schedule_ms) => {},
+    }
+}
+
+async fn serve_notes(runtime: &KnowledgeRuntime, runner: &MaintenanceRunner, schedule_ms: u64) {
     let mut timer = tokio::time::interval(std::time::Duration::from_millis(schedule_ms));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => break,
-            _ = timer.tick() => {
-                let job = cycle(&runtime, &client, &runner);
-                tokio::pin!(job);
-                let result = tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    result = &mut job => result,
-                };
-                if let Err(error) = result {
-                    *runtime.maintenance_error.borrow_mut() = Some(error.clone());
-                    tracing::warn!(event="knowledge_maintenance_failed",
-                        error_kind=error.kind(), "知识维护未发布，保留原文");
-                }
-            }
-        }
+        timer.tick().await;
+        let result = runner.run_notes_due().await.map(|_| ()).map_err(bridge);
+        record_cycle(runtime, runner, result);
+    }
+}
+
+async fn serve_paid(
+    runtime: &KnowledgeRuntime,
+    client: &Client,
+    runner: &MaintenanceRunner,
+    schedule_ms: u64,
+) {
+    let mut timer = tokio::time::interval(std::time::Duration::from_millis(schedule_ms));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        timer.tick().await;
+        let result = cycle(runtime, client, runner).await;
+        record_cycle(runtime, runner, result);
+    }
+}
+
+fn record_cycle(runtime: &KnowledgeRuntime, runner: &MaintenanceRunner, result: Result<()>) {
+    *runtime.maintenance_jobs.borrow_mut() = runner.job_statuses();
+    if let Err(error) = result {
+        *runtime.maintenance_error.borrow_mut() = Some(error.clone());
+        tracing::warn!(
+            event = "knowledge_maintenance_failed",
+            error_kind = error.kind(),
+            "知识维护未发布，保留原文"
+        );
     }
 }
 async fn cycle(
@@ -162,11 +194,15 @@ async fn cycle(
     let snapshot = client.durable_snapshot().await?;
     runtime.ingest(&snapshot)?;
     for publication in runtime.store.publications("maintenance").map_err(bridge)? {
-        if publication.lease.job == "historian" {
+        if runner.job_enabled(&JobKind::Historian) && publication.lease.job == "historian" {
             let _ = deliver(client, publication).await;
         }
     }
-    runner.run_due().await.map_err(bridge)?;
+    // 每job发布独立事务；一个失败不跳过其他job，也不重放失败写入。
+    let mut first_error = runner.run_paid_due().await.err().map(bridge);
+    if !runner.job_enabled(&JobKind::Historian) {
+        return first_error.map_or(Ok(()), Err);
+    }
     for session in snapshot.sessions.values() {
         if session.recovery.sources.is_empty() {
             continue;
@@ -188,13 +224,19 @@ async fn cycle(
             text: serde_json::to_string(&frozen.messages[..plan.end])?,
             projection_operations: vec![frozen.recovery.historian_generation.to_string()],
         };
-        let publication = runner
-            .run(JobKind::Historian, Some(prefix))
-            .await
-            .map_err(bridge)?;
-        deliver(client, publication).await?;
+        let result = async {
+            let publication = runner
+                .run(JobKind::Historian, Some(prefix))
+                .await
+                .map_err(bridge)?;
+            deliver(client, publication).await
+        }
+        .await;
+        if let Err(error) = result {
+            first_error.get_or_insert(error);
+        }
     }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 async fn deliver(client: &Client, publication: Publication) -> Result<()> {
     let (reply, response) = oneshot::channel();

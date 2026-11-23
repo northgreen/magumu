@@ -7,10 +7,13 @@
 - `mutations.rs`复用事务内插入/合并和删除依赖清理，宿主工具与维护任务不能复制这些不变量
 - `schema.rs`维护唯一SQLite schema，user_version=3，未知更高版本拒绝。v1/v2显式补齐原文、condition_checks和semantic_usage表，不降低版本
 - `search.rs`提供FTS5、短字面量、可选embedding/rerank融合。任何preview在输出前实时授权；索引不拥有原文
+- `SearchQuery`为v2，携带类型化SearchSelection与当前可见条目ID；来源类别和note作用域先于词法500条、向量500条、待索引100条和结果limit截断，排除来源不占候选名额
 - `vector_async.rs`是生产向量评分路径：至多64行/2MiB编码页在线程上解析并计算，页间yield，分数只留前500；不得跨await持有SQLite借用。同步search只用于小规模离线路径
 - `metrics.rs`只为可信宿主提供显式资源采样；sqlite3_db_status的FFI被同步连接借用包围，输出指针不逃逸，禁止跨await或暴露sqlite裸句柄
 - `component.rs`通过component_interface公开ctx_memory/ctx_note/ctx_search；principal为宿主授予，不能从模型参数获取
 - `maintenance/`分离配置、费用准入、租约、事务发布与模型/外部条件执行；默认off，不在构造或组件装配时spawn任务
+- `maintenance/config.rs`的jobs严格分项控制五种工作，总开关默认off；worker免费条件与付费队列独立轮询，失败逐job留存，禁止用首个模型失败短路其他工作或自动重放写入
+- `MaintenanceRunner::serve`与宿主background各驱动固定的付费/checker两条串行周期，分别复用run_paid_due/run_notes_due的周期戳和job租约；不得逐tick spawn或await整个run_due阻塞后续checker。两通道共用关闭取消，发布仍走同步SQLite事务
 - `maintenance/condition.rs`公开Condition/ConditionObservation与可替换condition服务。SQLite note条件是持久化边缘，组件调用禁止JSON字符串wire；下一检查按id/revision持久化，外部返回不能绕过发布CAS
 - `reserve_budget`是语义与维护共同的发起前持久准入入口；取消不退款。semantic_usage保存真实输入usage，不存凭据或正文
 

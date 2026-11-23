@@ -267,6 +267,7 @@ async fn observe_concurrency() {
                         text: "openness".into(),
                         limit: 5,
                         visible: vec![],
+                        selection: Default::default(),
                     })
                     .await
                     .unwrap()

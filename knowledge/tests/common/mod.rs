@@ -42,6 +42,7 @@ pub fn query(text: &str) -> SearchQuery {
         text: text.into(),
         limit: 20,
         visible: Vec::new(),
+        selection: SearchSelection::default(),
     }
 }
 pub struct TestClock(pub Cell<u64>);
@@ -53,6 +54,7 @@ impl Clock for TestClock {
 pub fn config() -> MaintenanceConfig {
     MaintenanceConfig {
         enabled: true,
+        jobs: MaintenanceJobs::default(),
         model: "script-only".into(),
         schedule_ms: 20,
         lease_ms: 30,

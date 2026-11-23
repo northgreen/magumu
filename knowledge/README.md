@@ -61,6 +61,12 @@ SQLite租约使用holder/generation/expiry；心跳每lease_ms/3刷新。租约�
 
 `MaintenanceConfig::default()`关闭后台。`parse_json`拒绝未知字段、重复字段、零/负数/小数时间和token值；schedule/window上限一年，lease最少3ms。配置没有隐式旧格式转换
 
+`jobs`严格接受bool字段`verify/deduplicate/extract_primer/evaluate_notes/historian`，省略的开关为true；总开关`enabled`仍默认false。关闭单项工作后不获取该job租约、不预留额度、不调用模型或checker，不阻断其他启用工作。仅启用`evaluate_notes`时`model`可为空
+
+每轮付费工作按核实、去重、primer顺序执行并分别记录错误，单项失败不跳过后续工作；免费条件检查与付费队列独立轮询，即使模型仍在等待也能发布Ready，预留token和货币均为0。`job_statuses()`保留各job最近错误，`run_due()`在本轮所有启用工作收尾后返回首个错误；成功发布不会因另一job失败回滚。`serve()`不会因单轮失败退出。失败调用不自动重放写操作
+
+`serve()`和应用后台保持固定两条串行周期，不为每个tick创建任务。checker首次返回Pending后，下一到期周期仍会检查外部条件，不等待在途模型；Ready仅按原note修订发布一次。独立宿主可并行驱动`run_paid_due()`和`run_notes_due()`，两者各自限制周期并使用原job租约。关闭同时取消两条通道，丢弃在途调用并释放租约
+
 发起模型前用`BEGIN IMMEDIATE`预留该请求最大token和已知货币费用。同项目库的多个进程共用窗口计数，取消、失败、崩溃不退款，避免超卖。Publication同时保留实际input/output token usage和最大预留额。费用字段单位为微货币，报价为每百万token的最高价，不把token当货币
 
 设置`window_money_micros`但没有`price_per_million_micros`会收到`UnknownPrice`，连第一次请求都不发送。没有货币限额且未知报价时，仅执行token限额；预留货币0表示没有货币预留，不表示模型免费，也不是实际账单。条件检查无模型费用，不占模型预留。外部checker必须自身遵守宿主授予的读取/费用边界，不能暗中请求付费模型

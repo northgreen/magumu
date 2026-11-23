@@ -1,4 +1,6 @@
 //! 开启维护后的真实HTTP、共享宿主并发槽、usage及原子投影验收。
+#[path = "knowledge_background/scheduling.rs"]
+mod scheduling;
 use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
 use next_agent::*;
 use serde_json::{Value, json};
@@ -48,6 +50,7 @@ fn config(enabled: bool) -> Config {
     config.max_per_model = 1;
     config.knowledge = next_knowledge::MaintenanceConfig {
         enabled,
+        jobs: next_knowledge::MaintenanceJobs::default(),
         model: "test".into(),
         schedule_ms: 60000,
         lease_ms: 60000,
@@ -104,6 +107,13 @@ fn seed(root: &std::path::Path) -> Snapshot {
     snapshot
 }
 async fn boot(root: &std::path::Path, url: String, enabled: bool) -> (Client, KnowledgeRuntime) {
+    boot_with_config(root, url, config(enabled)).await
+}
+async fn boot_with_config(
+    root: &std::path::Path,
+    url: String,
+    config: Config,
+) -> (Client, KnowledgeRuntime) {
     let runtime = KnowledgeRuntime::open(
         &root.join("knowledge.sqlite3"),
         next_knowledge::ProjectIdentity {
@@ -125,7 +135,7 @@ async fn boot(root: &std::path::Path, url: String, enabled: bool) -> (Client, Kn
     app.start().await.unwrap();
     let client = start_with_knowledge(
         app,
-        config(enabled),
+        config,
         BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
         Tools::default(),
         journal,

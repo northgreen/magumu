@@ -19,8 +19,24 @@ pub struct MaintenanceRunner {
     enabled: Cell<bool>,
     cancel: RefCell<CancellationToken>,
     last_run: Cell<Option<u64>>,
+    last_notes_run: Cell<Option<u64>>,
+    statuses: RefCell<Vec<JobStatus>>,
+}
+/// 每项工作保留最近一次结果；禁用任务不获取租约、不预留费用。
+#[derive(Clone, Debug, ComponentValue)]
+#[component_value(name = "knowledge.job_status", version = 1)]
+pub struct JobStatus {
+    pub kind: JobKind,
+    pub enabled: bool,
+    pub last_error: Option<Error>,
 }
 impl MaintenanceRunner {
+    pub fn job_statuses(&self) -> Vec<JobStatus> {
+        self.statuses.borrow().clone()
+    }
+    pub fn job_enabled(&self, kind: &JobKind) -> bool {
+        self.enabled.get() && self.config.jobs.enabled(kind)
+    }
     pub fn enabled(&self) -> bool {
         self.enabled.get()
     }
@@ -45,13 +61,33 @@ impl MaintenanceRunner {
             checker,
             clock,
             enabled: Cell::new(config.enabled),
-            config,
             cancel: RefCell::new(CancellationToken::new()),
             last_run: Cell::new(None),
+            last_notes_run: Cell::new(None),
+            statuses: RefCell::new(
+                [
+                    JobKind::Verify,
+                    JobKind::Deduplicate,
+                    JobKind::ExtractPrimer,
+                    JobKind::EvaluateNotes,
+                    JobKind::Historian,
+                ]
+                .into_iter()
+                .map(|kind| JobStatus {
+                    enabled: config.enabled && config.jobs.enabled(&kind),
+                    kind,
+                    last_error: None,
+                })
+                .collect(),
+            ),
+            config,
         })
     }
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.set(enabled);
+        for status in self.statuses.borrow_mut().iter_mut() {
+            status.enabled = enabled && self.config.jobs.enabled(&status.kind);
+        }
         if !enabled {
             self.cancel.borrow().cancel();
         }
@@ -61,21 +97,43 @@ impl MaintenanceRunner {
     }
     /// 显式宿主调用；不在构造、安装、查询或draw时自动创建定时器
     pub async fn serve(&self, shutdown: CancellationToken) -> Result<()> {
+        // 两条有界串行通道，模型在途不占用下一轮checker；不逐tick生成任务。
+        futures_util::future::join(
+            self.serve_lane(shutdown.clone(), false),
+            self.serve_lane(shutdown, true),
+        )
+        .await;
+        Ok(())
+    }
+
+    async fn serve_lane(&self, shutdown: CancellationToken, notes: bool) {
         let mut interval = tokio::time::interval(Duration::from_millis(self.config.schedule_ms));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
+                biased;
                 _ = shutdown.cancelled() => {
                     self.set_enabled(false);
-                    return Ok(());
+                    return;
                 }
                 _ = interval.tick() => {
                     if self.enabled.get() {
                         tokio::select! {
+                            biased;
                             _ = shutdown.cancelled() => {
                                 self.set_enabled(false);
-                                return Ok(());
+                                return;
                             }
-                            result = self.run_due() => { result?; }
+                            result = async {
+                                if notes {
+                                    self.run_notes_due().await
+                                } else {
+                                    self.run_paid_due().await
+                                }
+                            } => {
+                                // 单次失败已保存在逐job状态，不终止后续调度。
+                                let _ = result;
+                            }
                         }
                     }
                 }
@@ -83,42 +141,104 @@ impl MaintenanceRunner {
         }
     }
     pub async fn run_due(&self) -> Result<Vec<Publication>> {
-        let now = self.clock.now_ms();
-        if self
-            .last_run
-            .get()
-            .is_some_and(|last| now.saturating_sub(last) < self.config.schedule_ms)
-        {
+        let (paid, notes) =
+            futures_util::future::join(self.run_paid_due(), self.run_notes_due()).await;
+        let mut publications = paid?;
+        publications.extend(notes?);
+        Ok(publications)
+    }
+
+    /// 免费通道拥有独立的周期戳；宿主须与付费周期并行驱动。
+    pub async fn run_notes_due(&self) -> Result<Vec<Publication>> {
+        if !self.admit_due(&self.last_notes_run)? || !self.job_enabled(&JobKind::EvaluateNotes) {
             return Ok(Vec::new());
         }
+        self.run(JobKind::EvaluateNotes, None)
+            .await
+            .map(|publication| vec![publication])
+            .or_else(|error| match error {
+                Error::LeaseLost => Ok(Vec::new()),
+                error => Err(error),
+            })
+    }
+
+    fn admit_due(&self, last_run: &Cell<Option<u64>>) -> Result<bool> {
         if !self.enabled.get() {
             return Err(Error::Disabled);
         }
-        if self.config.model.is_empty() {
-            return Err(Error::Invalid("维护模型未指定".into()));
+        let now = self.clock.now_ms();
+        if last_run
+            .get()
+            .is_some_and(|last| now.saturating_sub(last) < self.config.schedule_ms)
+        {
+            return Ok(false);
         }
-        self.last_run.set(Some(now));
+        last_run.set(Some(now));
+        Ok(true)
+    }
+
+    /// 付费job保持发布依赖顺序，失败不短路后续工作。
+    pub async fn run_paid_due(&self) -> Result<Vec<Publication>> {
+        if !self.admit_due(&self.last_run)? {
+            return Ok(Vec::new());
+        }
+        let paid = self.run_paid_jobs().await;
+        let mut results = Vec::new();
+        let mut first_error = None;
+        for result in paid {
+            match result {
+                Ok(publication) => results.push(publication),
+                Err(Error::LeaseLost) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(results),
+        }
+    }
+
+    async fn run_paid_jobs(&self) -> Vec<Result<Publication>> {
         let mut results = Vec::new();
         for kind in [
             JobKind::Verify,
             JobKind::Deduplicate,
             JobKind::ExtractPrimer,
-            JobKind::EvaluateNotes,
         ] {
-            match self.run(kind, None).await {
-                Ok(publication) => results.push(publication),
-                Err(Error::LeaseLost) => continue,
-                Err(error) => return Err(error),
+            if !self.enabled.get() {
+                break;
+            }
+            if self.job_enabled(&kind) {
+                results.push(self.run(kind, None).await);
             }
         }
-        Ok(results)
+        results
     }
 
     pub async fn run(&self, kind: JobKind, prefix: Option<ClosedPrefix>) -> Result<Publication> {
-        if !self.enabled.get() {
+        if !self.job_enabled(&kind) {
             return Err(Error::Disabled);
         }
-        if self.config.model.is_empty() {
+        let result = self.run_enabled(kind.clone(), prefix).await;
+        if let Some(status) = self
+            .statuses
+            .borrow_mut()
+            .iter_mut()
+            .find(|s| s.kind == kind)
+        {
+            status.last_error = result.as_ref().err().cloned();
+        }
+        result
+    }
+
+    async fn run_enabled(
+        &self,
+        kind: JobKind,
+        prefix: Option<ClosedPrefix>,
+    ) -> Result<Publication> {
+        if kind != JobKind::EvaluateNotes && self.config.model.is_empty() {
             return Err(Error::Invalid("维护模型未指定".into()));
         }
         if (kind == JobKind::Historian) != prefix.is_some() {

@@ -35,6 +35,13 @@
   "lua_tools": [],
   "knowledge": {
     "enabled": false,
+    "jobs": {
+      "verify": true,
+      "deduplicate": true,
+      "extract_primer": true,
+      "evaluate_notes": true,
+      "historian": true
+    },
     "model": "",
     "schedule_ms": 3600000,
     "lease_ms": 120000,
