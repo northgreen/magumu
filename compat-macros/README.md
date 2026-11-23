@@ -24,7 +24,13 @@ impl Greeter {
 构造客户端时检查完整指纹；`in_context`只改变调用记账上下文，
 不重新查目录、不替换对象，也不授予代码owner的依赖权限
 
-GuestContext参数由运行时注入，不成为公开参数。宏另生成portable_contract和dispatch_portable，供 [原生动态模块SDK](../compat-native/README.md) 自动导出普通数据方法；涉及宿主能力或逆操作的方法使用SDK的显式能力及回执协议
+GuestContext参数由运行时注入，不成为公开参数。
+portable_contract和dispatch_portable排除GuestContext及TypedEffect方法，
+不按能力Shape过滤。[原生动态模块SDK](../compat-native/README.md)的
+from_export调用者须保证参数与结果为纯数据；能力值转换会失败，
+涉及能力或逆操作时使用SDK的显式能力及回执协议
+
+本页示例通过composition_compat的crate文档进入实际doctest
 
 `native_interface`为独立动态模块生成NativeExport，Host参数由SDK注入；
 Callback、对象和EffectValue同样自动转换及分派。

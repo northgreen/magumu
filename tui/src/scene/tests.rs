@@ -1,3 +1,4 @@
+//! 验证节点批次原子性、当前声明复核和不安全载荷拒绝
 use super::*;
 use highlight::*;
 use ratatui::style::{Color, Modifier};

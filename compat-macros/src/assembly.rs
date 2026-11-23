@@ -87,7 +87,12 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             if !matches!(attr.meta, syn::Meta::Path(_)) {
                 return Err(syn::Error::new_spanned(attr, "input不接受选项"));
             }
+            let docs = field
+                .attrs
+                .iter()
+                .filter(|attr| attr.path().is_ident("doc"));
             inputs.push(quote! {
+                #(#docs)*
                 /// 可信宿主输入；每次激活克隆，不经过跨语言序列化
                 pub #field_name: #ty
             });

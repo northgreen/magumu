@@ -394,7 +394,7 @@ pub struct Snapshot {
     pub approval: crate::ApprovalPolicy,
     /// 事件与持久检查点的单调序号
     pub sequence: u64,
-    /// 下一个业务 ID
+    /// 已分配业务 ID 的高水位；分配时先递增
     pub next_id: Id,
     /// Agent 身份与队列
     pub agents: BTreeMap<Id, Agent>,
@@ -546,7 +546,9 @@ pub enum Command {
         /// 目标 Agent ID
         agent: Id,
     },
-    /// 取消 agent 当前任务尝试并等待收尾
+    /// 请求取消 agent 当前任务尝试
+    ///
+    /// 命令确认不代表 Run 已收尾，须通过快照或事件观察结束状态
     CancelCurrent {
         /// 目标 Agent ID
         agent: Id,

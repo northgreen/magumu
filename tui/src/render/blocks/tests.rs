@@ -1,3 +1,4 @@
+//! 检查卡片及表格的真实行数、语义样式和字素边界
 use super::*;
 use crate::components::document::{
     Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle,

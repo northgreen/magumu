@@ -1,3 +1,4 @@
+//! 经真实二进制 codec 验证 SDK 回调、恢复及逆操作状态顺序
 use super::*;
 use composition_compat::InterfaceId;
 

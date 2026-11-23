@@ -160,7 +160,8 @@ impl AttemptObserver {
 
 /// 按 providers 校验 Adapter 描述并装配模型，返回共享配额的客户端集合
 ///
-/// 不发起生成；非法配置回收已建服务，不留下半套 Provider
+/// 不发起生成；失败回收本次已安装的模型组件，清理失败返回 Protocol。
+/// 应用级共享 Provider 配额服务及已登记的配额槽保留
 /// 客户端按 Adapter 代次绑定；尝试 Scope 先排空再归还许可，首事件后禁止重放
 pub async fn install(application: &Application, providers: &[ProviderConfig]) -> Result<Models> {
     if !providers.is_empty()

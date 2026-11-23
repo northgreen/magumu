@@ -1,7 +1,8 @@
 //! 可信合作式进程内组件的动态组合内核
 //!
 //! 单写者协调器拥有依赖、激活代次及回执，用户future在独立任务执行。
-//! 通过[`Runtime::retire`]或[`Runtime::shutdown`]显式等待资源回收；
+//! [`Runtime::retire`]只确认接受退役；通过[`Runtime::settle`]或
+//! [`Runtime::settle_timeout`]观察排空，[`Runtime::shutdown`]等待全部退役。
 //! 丢弃句柄不取消在途副作用。README说明恢复边界与可信适配器义务
 #![doc = include_str!("../README.md")]
 mod coeffect;

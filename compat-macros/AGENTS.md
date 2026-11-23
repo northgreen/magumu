@@ -43,7 +43,10 @@ native.rs中的native_interface生成composition_native::typed::NativeExport，�
 
 不支持的union、泛型方法、可变/消费self等应产生编译错误，不能默默跳过可见方法。私有方法不进入公开契约。类型化Client构造时比较完整契约指纹
 
-GuestContext参数由调用器注入，不出现在契约参数和类型化Client方法中。portable_contract/dispatch_portable只导出无GuestContext及非TypedEffect的数据方法，供原生SDK使用；不能公布不支持的方法或跨ABI搬运本地逆操作
+GuestContext参数由调用器注入，不出现在契约参数和类型化Client方法中。
+portable_contract/dispatch_portable只按无GuestContext及非TypedEffect筛选，
+不按能力Shape过滤；原生from_export调用者须保证参数和结果为纯数据，
+不能跨ABI搬运本地逆操作
 
 component_method(name="wire-name")只映射公开wire名称，宏展开时移除此辅助属性；
 重复名称、非法字符和零版本必须拒绝。
@@ -57,7 +60,8 @@ Value的ComponentValue仅对应明确Dynamic接口，已知对象优先ObjectRef
 wire名不得与该生成辅助方法冲突。独立测试必须使用真正不同的caller身份，
 并对照旧手写契约，不能用生成契约对比自身
 
-生成公开客户端和Inputs有中文文档，客户端方法保留原方法的doc属性并说明受管调用边界。
+生成公开客户端和Inputs有中文文档；客户端方法和Inputs字段保留原doc属性，
+并补充受管调用或宿主输入的边界说明。
 只传递doc属性，不能把wire辅助属性或其他业务属性复制到生成方法。
 公开文档用`RUSTDOCFLAGS='-D missing_docs -D rustdoc::broken_intra_doc_links'`
 配合四基础crate的`cargo doc --no-deps`验收，签名基线仍逐项核对原公开方法

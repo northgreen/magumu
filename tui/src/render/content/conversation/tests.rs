@@ -1,3 +1,4 @@
+//! 自定义工具正文不能掩盖宿主状态，各终态必须保持显式可见
 use super::*;
 fn source(state: &str) -> ToolExecution {
     ToolExecution {

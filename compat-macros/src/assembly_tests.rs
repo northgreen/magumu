@@ -46,3 +46,37 @@ fn accepts_explicit_inputs_dynamic_bindings_and_named_lifecycle_hooks() {
     assert!(output.contains("PreparedAssembly"));
     assert!(output.contains("resolve"));
 }
+
+#[test]
+fn inputs_preserve_domain_docs_without_helper_attributes() {
+    let input = parse_quote! {
+        struct Service {
+            /// 每轮允许的最大请求数，必须大于零
+            #[input]
+            quota: usize,
+            #[inject]
+            client: Client,
+        }
+    };
+    let output: syn::File = syn::parse2(expand(input).unwrap()).unwrap();
+    let inputs = output
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Struct(item) if item.ident == "ServiceInputs" => Some(item),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(inputs.fields.len(), 1);
+    let field = inputs.fields.iter().next().unwrap();
+    assert_eq!(field.ident.as_ref().unwrap(), "quota");
+    assert!(field.attrs.iter().all(|attr| attr.path().is_ident("doc")));
+    let docs = field
+        .attrs
+        .iter()
+        .map(|attr| quote::quote!(#attr).to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(docs.contains("每轮允许的最大请求数，必须大于零"));
+    assert!(docs.contains("每次激活克隆"));
+}

@@ -1,3 +1,4 @@
+//! 实际挂载 Lua 展示、主题和工具接口，检查契约、替换及关闭回收
 use super::*;
 #[tokio::test]
 async fn portable_scene_and_independent_theme_examples_use_the_same_surface_contract() {

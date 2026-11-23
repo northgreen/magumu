@@ -1,3 +1,4 @@
+//! 对照新布局与缓存重用，检查嵌套滚动、剪裁和实际单元格
 use super::*;
 use highlight::Theme;
 use layout::{Engine, Offset};

@@ -1,6 +1,7 @@
 //! 图替换必须保持全局槽身份，并按真实装配所有权回收无导出祖先
 use composition_compat::{
-    ComponentValue, Contract, Data, Effect, InterfaceId, Method, Object, Shape, Value,
+    ComponentValue, Contract, Data, Effect, GuestContext, InterfaceId, Method, Object, Shape,
+    Value,
     assembly::{AssemblyDefinition, AssemblyFactory, AssemblyInstance},
     language,
 };
@@ -69,58 +70,13 @@ async fn install_backend(app: &Application, resources: Resources) {
                     owner.clone(),
                     language::contract("ownership", 2),
                     move |_, method, args| {
-                        let (app, owner, resources) =
-                            (app.clone(), owner.clone(), resources.clone());
-                        Box::pin(async move {
-                            if method == "describe" {
-                                return Ok(Effect::read(
-                                    language::Description {
-                                        name: "ownership".into(),
-                                        limits: language::Limits::tool().required(),
-                                        options: language::OptionsSchema::Record(BTreeMap::new()),
-                                    }
-                                    .into_value()?,
-                                ));
-                            }
-                            let request = language::Prepare::from_value(args[0].clone())?;
-                            let factory = Object::export(
-                                &app.executor(),
-                                owner,
-                                language::factory_contract(),
-                                move |caller, _, _| {
-                                    let (app, resources, source) =
-                                        (app.clone(), resources.clone(), request.source.clone());
-                                    Box::pin(async move {
-                                        acquire(&app, &caller, resources).await?;
-                                        let objects = source
-                                            .split(',')
-                                            .filter(|name| !name.is_empty())
-                                            .map(|name| {
-                                                Object::export(
-                                                    &app.executor(),
-                                                    caller.clone(),
-                                                    contract(name),
-                                                    |_, _, _| {
-                                                        Box::pin(async {
-                                                            Ok(Effect::read(Value::String(
-                                                                "ok".into(),
-                                                            )))
-                                                        })
-                                                    },
-                                                )
-                                                .map(Value::Object)
-                                            })
-                                            .collect::<composition_compat::Result<Vec<_>>>()?;
-                                        Ok(Effect::read(if objects.is_empty() {
-                                            Value::Null
-                                        } else {
-                                            Value::List(objects)
-                                        }))
-                                    })
-                                },
-                            )?;
-                            Ok(Effect::read(Value::Object(factory)))
-                        })
+                        Box::pin(backend_call(
+                            app.clone(),
+                            owner.clone(),
+                            resources.clone(),
+                            method,
+                            args,
+                        ))
                     },
                 )
             })
@@ -128,6 +84,69 @@ async fn install_backend(app: &Application, resources: Resources) {
     )
     .await
     .unwrap();
+}
+
+/// 编译工厂保留后端 owner；实例资源仍记在实际 caller 的回执上
+async fn backend_call(
+    app: Application,
+    owner: GuestContext,
+    resources: Resources,
+    method: String,
+    args: Vec<Value>,
+) -> composition_compat::Result<Effect> {
+    if method == "describe" {
+        return Ok(Effect::read(
+            language::Description {
+                name: "ownership".into(),
+                limits: language::Limits::tool().required(),
+                options: language::OptionsSchema::Record(BTreeMap::new()),
+            }
+            .into_value()?,
+        ));
+    }
+    let request = language::Prepare::from_value(args[0].clone())?;
+    let factory = Object::export(
+        &app.executor(),
+        owner,
+        language::factory_contract(),
+        move |caller, _, _| {
+            Box::pin(instantiate_backend(
+                app.clone(),
+                caller,
+                resources.clone(),
+                request.source.clone(),
+            ))
+        },
+    )?;
+    Ok(Effect::read(Value::Object(factory)))
+}
+
+/// 先登记异步 undo，再导出每个服务；无服务的祖先也必须持有资源回执
+async fn instantiate_backend(
+    app: Application,
+    caller: GuestContext,
+    resources: Resources,
+    source: String,
+) -> composition_compat::Result<Effect> {
+    acquire(&app, &caller, resources).await?;
+    let objects = source
+        .split(',')
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            Object::export(
+                &app.executor(),
+                caller.clone(),
+                contract(name),
+                |_, _, _| Box::pin(async { Ok(Effect::read(Value::String("ok".into()))) }),
+            )
+            .map(Value::Object)
+        })
+        .collect::<composition_compat::Result<Vec<_>>>()?;
+    Ok(Effect::read(if objects.is_empty() {
+        Value::Null
+    } else {
+        Value::List(objects)
+    }))
 }
 async fn acquire(
     app: &Application,

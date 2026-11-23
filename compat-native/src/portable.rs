@@ -8,8 +8,10 @@ use std::rc::Rc;
 impl Module {
     /// 适配自动导出对象的纯数据方法，使用其 portable_contract 作为公开契约
     ///
-    /// 参数和结果都会校验契约；含能力、宿主 Context 或 TypedEffect 的方法
-    /// 不属于此适配范围，需使用 from_native 或低层 SDK。调用错误作为结果返回
+    /// portable_contract 只排除宿主 Context 和 TypedEffect 方法，
+    /// 不按能力 Shape 筛选。调用者须保证所选方法参数和结果为纯数据；
+    /// 能力值会在转换时失败，需使用 from_native 或低层 SDK 显式委托。
+    /// 参数和结果都会校验契约，调用错误作为结果返回
     pub fn from_export<T: ExportObject>(object: Rc<T>) -> Self {
         Self::new(T::portable_contract(), move |_, method, args| {
             let object = object.clone();

@@ -1,3 +1,4 @@
+//! 内置展示只投影已返回的工具数据，不读取磁盘或改写原调用
 use super::*;
 fn source(name: &str) -> ToolExecution {
     ToolExecution {

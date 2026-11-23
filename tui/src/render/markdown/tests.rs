@@ -1,3 +1,4 @@
+//! 验证 Markdown 可见内容、语法颜色及不可信 HTML 的安全显示
 use super::*;
 fn plain(lines: &[Line<'_>]) -> String {
     lines

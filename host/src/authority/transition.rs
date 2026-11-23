@@ -143,7 +143,10 @@ impl Transition {
         Ok(())
     }
 
-    /// 显式等待旧权威解除冻结及临时Scope清理，未冻结时幂等成功
+    /// 等待旧权威解除冻结及本次 abort 调用的 Scope 关闭
+    ///
+    /// 未冻结时幂等成功；prepare/candidate Scope 仍由 Transition 持有，
+    /// 释放 Transition 时才请求回收，不保证本方法返回时已全部排空
     pub async fn abort(&mut self) -> Result<()> {
         if !self.frozen {
             return Ok(());

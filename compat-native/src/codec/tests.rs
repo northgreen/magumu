@@ -1,3 +1,4 @@
+//! 固定黄金帧和整数边界，覆盖严格解码、能力方向与可选性能基线
 use super::*;
 use crate::{
     Capability, Wire,
