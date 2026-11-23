@@ -33,6 +33,13 @@ impl std::fmt::Debug for Object {
     }
 }
 impl Object {
+    /// 保留类型化撤权错误，供可信门面在建立新调用前恢复入口
+    pub fn check_grants(&self) -> Result<()> {
+        for grant in &self.inner.grants {
+            grant.check()?;
+        }
+        Ok(())
+    }
     /// 代理包装可改变endpoint身份，但不能改变原始签发者及Runtime
     pub fn shares_origin(&self, other: &Self) -> bool {
         self.inner.origin.same_owner(&other.inner.origin)

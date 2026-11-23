@@ -201,7 +201,7 @@ fn export_desktop(
     let public = instance.desktop.export(&owner, &executor)?;
     let private = control.export(owner.clone(), &executor)?;
     let snapshot = private.clone();
-    let authority = composition_host::authority::Authority::new(
+    let authority = composition_host::authority::Authority::new_typed::<super::DesktopSnapshot, _>(
         vec![public.clone(), private.clone()],
         move |caller| {
             let snapshot = snapshot.clone();

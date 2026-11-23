@@ -51,7 +51,7 @@ async fn check_trust() {
             "name": "authority",
             "backend": "lua",
             "backend_version": 2,
-            "path": source,
+            "path": "authority.lua",
             "target": {
                 "kind": "service",
                 "interface": "app.late_authority/v1",
@@ -72,7 +72,23 @@ async fn check_trust() {
             .unwrap()
             .is_some()
     );
-    manager.load_file(&manifest).await.unwrap();
+    // 可信清单经不可信目录symlink传入，源码仍绑定规范清单父目录
+    #[cfg(unix)]
+    let load_path = {
+        let attack = directory.path().join("untrusted");
+        std::fs::create_dir(&attack).unwrap();
+        std::fs::write(
+            attack.join("authority.lua"),
+            "error('symlink_source_hijack')",
+        )
+        .unwrap();
+        let link = attack.join("authority.json");
+        std::os::unix::fs::symlink(&manifest, &link).unwrap();
+        link
+    };
+    #[cfg(not(unix))]
+    let load_path = manifest.clone();
+    manager.load_file(&load_path).await.unwrap();
     let original = app
         .provider("app.late_authority/v1")
         .await
@@ -102,7 +118,7 @@ async fn check_trust() {
     assert!(delegated.inspect().await.unwrap().is_ok());
 
     // 撤销不卸载、不中断清理，不重激活任何旧工厂；转交对象及子授权立即拒绝
-    manager.revoke_full_product("authority").unwrap();
+    manager.revoke_full_product("authority").await.unwrap();
     assert_eq!(
         app.provider("app.late_authority/v1")
             .await

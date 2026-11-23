@@ -56,6 +56,7 @@ struct DesktopServices {
     scope: Scope,
     input: super::input::InputServiceClient,
     control: super::control::ControlClient,
+    control_object: composition_compat::Object,
     providers: (
         Option<composition_core::BindingId>,
         Option<composition_core::BindingId>,
@@ -169,6 +170,7 @@ impl DesktopSession {
             .require(super::control::INTERFACE)
             .await
             .map_err(bridge)?;
+        let control_object = control.clone();
         let control =
             super::control::ControlClient::new(control, scope.context()).map_err(bridge)?;
         Ok(Self {
@@ -178,6 +180,7 @@ impl DesktopSession {
                 scope,
                 input,
                 control,
+                control_object,
                 providers: (
                     application.provider(INPUT).await.map_err(bridge)?,
                     application
@@ -213,6 +216,15 @@ impl DesktopSession {
     }
     async fn refresh_services(&self) -> Result<()> {
         let app = self.application();
+        let revoked = matches!(
+            self.services.borrow().control_object.check_grants(),
+            Err(composition_compat::Error::CapabilityRevoked)
+        );
+        if revoked {
+            app.recover_revoked_authority("desktop", super::control::INTERFACE)
+                .await
+                .map_err(bridge)?;
+        }
         let providers = (
             app.provider(INPUT).await.map_err(bridge)?,
             app.provider(super::control::INTERFACE)
@@ -235,18 +247,17 @@ impl DesktopSession {
             scope.context(),
         )
         .map_err(bridge)?;
-        let control = super::control::ControlClient::new(
-            scope
-                .require(super::control::INTERFACE)
-                .await
-                .map_err(bridge)?,
-            scope.context(),
-        )
-        .map_err(bridge)?;
+        let control_object = scope
+            .require(super::control::INTERFACE)
+            .await
+            .map_err(bridge)?;
+        let control = super::control::ControlClient::new(control_object.clone(), scope.context())
+            .map_err(bridge)?;
         let old = self.services.replace(DesktopServices {
             scope,
             input,
             control,
+            control_object,
             providers,
         });
         old.scope.close().await.map_err(bridge)

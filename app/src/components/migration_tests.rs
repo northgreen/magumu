@@ -265,7 +265,7 @@ async fn check_migration() {
     );
     let after = desktop.inspect().await.unwrap();
     assert_eq!(
-        serde_json::to_value(after.windows).unwrap(),
+        serde_json::to_value(&after.windows).unwrap(),
         serde_json::to_value(layout.windows).unwrap()
     );
     assert_eq!(
@@ -276,6 +276,35 @@ async fn check_migration() {
     assert_eq!(calls.get(), 1);
     assert_eq!(client.snapshot().await.unwrap().runs.len(), 1);
     assert!(client.snapshot().await.unwrap().tools.is_empty());
+    // 撤权后可信宿主恢复同一状态的原生门面，任务和模型调用不能重放
+    manager
+        .revoke_full_product("desktop-authority")
+        .await
+        .unwrap();
+    let restored = desktop.inspect().await.unwrap();
+    assert_eq!(
+        serde_json::to_value(restored.windows).unwrap(),
+        serde_json::to_value(after.windows).unwrap()
+    );
+    desktop
+        .dispatch(next_tui::components::InputAction::Paste(
+            "AFTER_REVOKE".into(),
+        ))
+        .await
+        .unwrap();
+    trust::TrustStore::open(directory.path().join("trust.json"))
+        .unwrap()
+        .revoke("coordinator-authority")
+        .unwrap();
+    assert_eq!(
+        app.provider("agent.coordinator_engine/v2")
+            .await
+            .unwrap()
+            .unwrap(),
+        engine
+    );
+    assert_eq!(business(client.snapshot().await.unwrap()), business(before));
+    assert_eq!(calls.get(), 1);
     desktop.close().await.unwrap();
     client.shutdown().await.unwrap();
     app.shutdown().await.unwrap();

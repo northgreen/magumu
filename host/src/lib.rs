@@ -25,6 +25,7 @@ use std::{
 #[derive(Clone)]
 pub struct Application(Rc<Host>);
 struct Host {
+    authorities: authority::Registry,
     instance_id: String,
     cancellation: tokio_util::sync::CancellationToken,
     runtime: Runtime,
@@ -77,6 +78,7 @@ impl Application {
         let interfaces = Interfaces::default();
         let loader = Rc::new(Loader::new(executor.clone(), interfaces));
         Self(Rc::new(Host {
+            authorities: authority::Registry::default(),
             instance_id: format!("{}-{time:x}-{sequence:x}", std::process::id()),
             cancellation: tokio_util::sync::CancellationToken::new(),
             runtime: Runtime::new_local(),

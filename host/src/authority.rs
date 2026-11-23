@@ -10,7 +10,11 @@ use std::{
     rc::Rc,
 };
 use tokio::sync::Notify;
+mod recovery;
+#[cfg(test)]
+mod tests;
 mod transition;
+pub(crate) use recovery::Registry;
 pub use transition::Transition;
 
 #[derive(Clone, Debug, ComponentValue)]
@@ -37,6 +41,7 @@ type Snapshot = dyn Fn(GuestContext) -> LocalFuture<Result<Value>>;
 #[derive(Clone)]
 pub struct Authority(Rc<Store>);
 struct Store {
+    installation: RefCell<Option<recovery::Installation>>,
     identity: u64,
     revision: Cell<u64>,
     quiesced: Cell<bool>,
@@ -45,6 +50,7 @@ struct Store {
     idle: Notify,
     services: BTreeMap<String, Object>,
     snapshot: Rc<Snapshot>,
+    snapshot_schema: composition_compat::ContractDescriptor,
     continuity: RefCell<Option<(LocalExecutor, GuestContext, String)>>,
 }
 impl Authority {
@@ -52,6 +58,31 @@ impl Authority {
     where
         F: Fn(GuestContext) -> LocalFuture<Result<Value>> + 'static,
     {
+        Self::new_typed::<Value, F>(services, snapshot)
+    }
+
+    /// 快照结构由稳定状态所有者声明，导出和导入共享同一契约
+    pub fn new_typed<T: ComponentValue, F>(services: Vec<Object>, snapshot: F) -> Result<Self>
+    where
+        F: Fn(GuestContext) -> LocalFuture<Result<Value>> + 'static,
+    {
+        let mut types = BTreeMap::new();
+        let shape = T::shape(&mut types);
+        let snapshot_schema = composition_compat::ContractDescriptor::new(Contract {
+            interface: composition_compat::InterfaceId {
+                namespace: "composition".into(),
+                name: "authority_snapshot".into(),
+                major: 1,
+            },
+            types,
+            methods: BTreeMap::from([(
+                "state".into(),
+                composition_compat::Method {
+                    arguments: vec![shape],
+                    output: composition_compat::Shape::Null,
+                },
+            )]),
+        })?;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut bound = BTreeMap::new();
         for object in services {
@@ -64,6 +95,7 @@ impl Authority {
             return Err(Error::InvalidDefinition("状态权威没有服务".into()));
         }
         Ok(Self(Rc::new(Store {
+            installation: RefCell::new(None),
             identity: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             revision: Cell::new(0),
             quiesced: Cell::new(false),
@@ -72,6 +104,7 @@ impl Authority {
             imported: Cell::new(false),
             services: bound,
             snapshot: Rc::new(snapshot),
+            snapshot_schema,
             continuity: RefCell::new(None),
         })))
     }
@@ -116,19 +149,31 @@ impl Authority {
             .collect::<Vec<_>>();
         contracts.push(protocol);
         let authority = self.clone();
-        app.provide_bundle_in(stable, contracts, dependencies, move |owner, executor| {
-            let authority = authority.clone();
-            let control = control.clone();
-            Box::pin(async move {
-                let mut objects = Vec::new();
-                for source in authority.0.services.values() {
-                    objects.push(authority.facade(&executor, owner.clone(), source.clone())?);
-                }
-                objects.push(control.forward(&executor, owner)?);
-                Ok(objects)
-            })
-        })
+        app.provide_bundle_in(
+            stable,
+            contracts,
+            dependencies.clone(),
+            move |owner, executor| {
+                let authority = authority.clone();
+                let control = control.clone();
+                Box::pin(async move {
+                    let mut objects = Vec::new();
+                    for source in authority.0.services.values() {
+                        objects.push(authority.facade(&executor, owner.clone(), source.clone())?);
+                    }
+                    objects.push(control.forward(&executor, owner)?);
+                    Ok(objects)
+                })
+            },
+        )
         .await?;
+        *self.0.installation.borrow_mut() = Some(recovery::Installation {
+            application: app.clone(),
+            owner: stable.clone(),
+            name: name.into(),
+            dependencies,
+        });
+        app.0.authorities.register(name, self);
         Ok(())
     }
 
@@ -208,6 +253,10 @@ impl Transfer {
     pub async fn export_state(&self, caller: GuestContext) -> Result<AuthorityState> {
         self.check_drained()?;
         let snapshot = (self.authority.0.snapshot)(caller).await?;
+        self.authority
+            .0
+            .snapshot_schema
+            .check_arguments("state", std::slice::from_ref(&snapshot))?;
         self.check_drained()?;
         let (executor, owner, _) = self
             .authority
@@ -290,6 +339,10 @@ impl Transfer {
     }
     fn validate(&self, state: &AuthorityState) -> Result<()> {
         self.check_revision(state.revision)?;
+        self.authority
+            .0
+            .snapshot_schema
+            .check_arguments("state", std::slice::from_ref(&state.snapshot))?;
         if state.identity != self.authority.0.identity
             || state.services.len() != self.authority.0.services.len()
         {
@@ -304,6 +357,22 @@ impl Transfer {
             if !candidate.shares_origin(object) || candidate.fingerprint() != object.fingerprint() {
                 return Err(Error::ContractMismatch(name.clone()));
             }
+        }
+        let (executor, owner, name) = self
+            .authority
+            .0
+            .continuity
+            .borrow()
+            .clone()
+            .ok_or(Error::Closed)?;
+        let Value::Object(control) = &state.continuity else {
+            return Err(Error::InvalidDefinition("连续性控制面不是Object".into()));
+        };
+        let expected = self.authority.control(&executor, owner, &name)?;
+        if !control.shares_origin(&expected) || control.fingerprint() != expected.fingerprint() {
+            return Err(Error::ContractMismatch(
+                "连续性控制面签发者或契约不符".into(),
+            ));
         }
         Ok(())
     }

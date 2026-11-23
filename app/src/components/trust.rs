@@ -135,8 +135,48 @@ impl Manager {
         ))
     }
 
-    pub fn revoke_full_product(&self, name: &str) -> Result<String> {
+    pub async fn revoke_full_product(&self, name: &str) -> Result<String> {
         self.trust.borrow_mut().revoke(name)?;
+        self.restore_native_authorities(name).await?;
         Ok(format!("已撤销 {name} 的full_product权限；保留已挂载状态"))
+    }
+
+    /// 从完整导出反查状态权威，恢复完成后才回收已撤权门面的所有权根
+    async fn restore_native_authorities(&self, name: &str) -> Result<()> {
+        let recovery = self.records.borrow().get(name).map(|record| {
+            let authorities = record
+                .prepared
+                .config
+                .interfaces()
+                .into_iter()
+                .filter_map(|interface| {
+                    interface
+                        .strip_prefix("composition.authority_")
+                        .and_then(|name| name.strip_suffix("/v1"))
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>();
+            (record.id, authorities)
+        });
+        let Some((root, authorities)) = recovery else {
+            return Ok(());
+        };
+        if authorities.is_empty() {
+            return Ok(());
+        }
+        for authority in authorities {
+            self.application
+                .recover_authority(&authority)
+                .await
+                .map_err(|error| {
+                    Error::PartialEffects(format!(
+                        "权限已撤销，但原生{authority}门面恢复失败：{error}"
+                    ))
+                })?;
+        }
+        self.application
+            .runtime()
+            .request_dispose(root)
+            .map_err(|error| bridge(error.into()))
     }
 }

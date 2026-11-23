@@ -81,17 +81,18 @@ pub(crate) async fn install(
     let owner = owner_slot.borrow_mut().take().ok_or(Error::Interrupted)?;
     let source = export_coordinator(&application.executor(), owner.clone(), state_client.clone())
         .map_err(bridge)?;
-    let authority = composition_host::authority::Authority::new(vec![source], move |_| {
-        let client = state_client.clone();
-        Box::pin(async move {
-            use composition_compat::ComponentValue;
-            snapshot_with_catalog(&client)
-                .await
-                .map_err(foreign)?
-                .into_value()
+    let authority =
+        composition_host::authority::Authority::new_typed::<Snapshot, _>(vec![source], move |_| {
+            let client = state_client.clone();
+            Box::pin(async move {
+                use composition_compat::ComponentValue;
+                snapshot_with_catalog(&client)
+                    .await
+                    .map_err(foreign)?
+                    .into_value()
+            })
         })
-    })
-    .map_err(bridge)?;
+        .map_err(bridge)?;
     authority
         .install_facade(application, &owner, "coordinator", vec![ENGINE.into()])
         .await
@@ -247,12 +248,27 @@ where
 {
     client.wait_ready().await?;
     let application = client.application();
-    let scope = application
+    let mut scope = application
         .scope("coordinator.client", vec![INTERFACE.into()])
         .await
         .map_err(bridge)?;
+    let mut object = scope.require(INTERFACE).await.map_err(bridge)?;
+    if matches!(
+        object.check_grants(),
+        Err(composition_compat::Error::CapabilityRevoked)
+    ) {
+        scope.close().await.map_err(bridge)?;
+        application
+            .recover_revoked_authority("coordinator", INTERFACE)
+            .await
+            .map_err(bridge)?;
+        scope = application
+            .scope("coordinator.client.rebind", vec![INTERFACE.into()])
+            .await
+            .map_err(bridge)?;
+        object = scope.require(INTERFACE).await.map_err(bridge)?;
+    }
     let result = async {
-        let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let service = CoordinatorServiceClient::new(object, scope.context()).map_err(bridge)?;
         operation(service).await.map_err(bridge)?
     }
