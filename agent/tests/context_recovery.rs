@@ -2,6 +2,8 @@
 use composition_compat::ComponentValue;
 use next_agent::*;
 use serde_json::json;
+#[path = "context_recovery/tool_retention.rs"]
+mod tool_retention;
 
 fn session(messages: Vec<Message>) -> Session {
     let mut session = Session {
@@ -33,6 +35,13 @@ fn tool_pair(text: &str) -> Vec<Message> {
     let mut result = Message::text("tool", text);
     result.call_id = Some("reused-call".into());
     vec![call, result]
+}
+
+fn protection(recent_tokens: usize) -> ProjectionProtection {
+    ProjectionProtection {
+        recent_tokens,
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -116,28 +125,36 @@ fn pending_requires_rebuild_permission_durability_and_protection_release() {
     );
     session
         .recovery
-        .rebuild(&session.messages, 3, 1, false, "cache_kept");
+        .rebuild(&session.messages, 3, &protection(1), false, "cache_kept");
     assert_eq!(
         session.recovery.operations[0].status,
         ProjectionStatus::Pending
     );
     session
         .recovery
-        .rebuild(&session.messages, 0, 1, true, "not_durable");
+        .rebuild(&session.messages, 0, &protection(1), true, "not_durable");
     assert_eq!(
         session.recovery.operations[0].status,
         ProjectionStatus::Pending
     );
-    session
-        .recovery
-        .rebuild(&session.messages, 3, usize::MAX, true, "protected");
+    session.recovery.rebuild(
+        &session.messages,
+        3,
+        &protection(usize::MAX),
+        true,
+        "protected",
+    );
     assert_eq!(
         session.recovery.operations[0].status,
         ProjectionStatus::Pending
     );
-    session
-        .recovery
-        .rebuild(&session.messages, 3, 1, true, "explicit_boundary");
+    session.recovery.rebuild(
+        &session.messages,
+        3,
+        &protection(1),
+        true,
+        "explicit_boundary",
+    );
     assert!(matches!(
         session.recovery.operations[0].status,
         ProjectionStatus::Applied { .. }
@@ -176,7 +193,7 @@ fn pending_requires_rebuild_permission_durability_and_protection_release() {
     );
     session
         .recovery
-        .rebuild(&session.messages, 3, 1, true, "restored_hold");
+        .rebuild(&session.messages, 3, &protection(1), true, "restored_hold");
     assert!(!session.recovery.hidden(source.message));
 }
 
@@ -190,7 +207,7 @@ fn latest_tool_arc_stays_paired_and_cannot_be_recycled_before_consumption() {
         .unwrap();
     session
         .recovery
-        .rebuild(&session.messages, 4, 1, true, "request");
+        .rebuild(&session.messages, 4, &protection(1), true, "request");
     assert_eq!(
         session.recovery.operations[0].status,
         ProjectionStatus::Pending

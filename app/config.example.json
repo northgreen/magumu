@@ -32,6 +32,7 @@
   "max_agents": 4,
   "max_per_model": 4,
   "max_steps": 32,
+  "tool_retention": {"fs.read": 2, "ctx_expand": 1},
   "lua_tools": [],
   "knowledge": {
     "enabled": false,

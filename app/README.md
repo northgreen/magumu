@@ -110,6 +110,10 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 配置仅接受严格版本2 JSON，不支持旧根models/context_limit/output_reserve。未知字段、重复角色/Provider/模型或工具、缺失提示词、非法限额及不支持的Schema关键字均报错；模型预算在Provider内的Model定义中指定
 
+根`tool_retention`按精确工具名配置最近保留调用数，例如`{"fs.read":2,"ctx_expand":1}`。
+省略为空表，值只接受`0..1024`整数；Prepare与Historian共用策略，整批工具弧保护，
+不扩大硬预算。严格格式和pending/applied语义见[项目知识指南](KNOWLEDGE.md#每工具投影保留策略)
+
 根`theme`字段采用严格结构`{"theme":"mocha","color_mode":"auto","overrides":{}}`，支持四Catppuccin flavor、provider与legacy。全局/可信项目分层保留来源，同名高亮assignment整体替换。颜色能力、palette/groups覆盖、实际命令与重载语义见[主题指南](../tui/THEMES.md)。默认Mocha；Mermaid图表由agent Markdown闭合围栏自动生成，支持mindmap等类型，失败保留明确错误与原文，见[图表指南](../tui/MERMAID.md)
 
 角色在 `system_prompt` 和 `system_prompt_file` 中选择一项。相对提示词路径以配置文件为基准；TUI `/role ROLE.json` 以角色文件为基准。工具列表是精确白名单，write、execute、manage 标志进一步限制能力

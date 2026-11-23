@@ -3,10 +3,12 @@
 mod archive;
 mod historian;
 mod projection;
+mod protection;
 
 use crate::{Id, Message, Session};
 use composition_compat::ComponentValue;
 pub use historian::*;
+pub use protection::ProjectionProtection;
 use serde::{Deserialize, Serialize};
 
 /// 显式项目域，不以路径字符串自动扩大历史读取授权。

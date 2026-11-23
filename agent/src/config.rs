@@ -8,7 +8,7 @@ pub use components::{ComponentBackend, ComponentConfig, ComponentTarget};
 pub use providers::{ModelConfig, ProviderConfig, RetryPolicy};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -62,6 +62,9 @@ impl Role {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// 精确工具名到最近保留调用数；只保护投影回收，不扩大硬预算。
+    #[serde(default)]
+    pub tool_retention: BTreeMap<String, usize>,
     #[serde(default)]
     pub retrieval: retrieval::RetrievalConfig,
     #[serde(default)]
@@ -173,6 +176,17 @@ impl Config {
         Ok(config)
     }
     pub fn validate(&self) -> Result<()> {
+        for (name, count) in &self.tool_retention {
+            if name.is_empty()
+                || name.trim() != name
+                || name.chars().any(char::is_control)
+                || *count > 1024
+            {
+                return Err(Error::Configuration(
+                    "tool_retention requires exact nonempty tool names and counts 0..1024".into(),
+                ));
+            }
+        }
         self.theme.validate()?;
         self.retrieval.validate(&self.providers)?;
         self.retrieval.validate_project_budget(&self.knowledge)?;
@@ -260,6 +274,7 @@ impl Config {
             "component.retire",
         ]);
         Self {
+            tool_retention: BTreeMap::new(),
             theme: theme::ThemeConfig::default(),
             components: vec![],
             knowledge: Default::default(),

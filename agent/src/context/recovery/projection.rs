@@ -58,11 +58,11 @@ impl RecoveryState {
         &mut self,
         messages: &[Message],
         durable_messages: usize,
-        protected_tokens: usize,
+        protection: &ProjectionProtection,
         permitted: bool,
         reason: &str,
     ) {
-        let protected_start = protection_start(messages, protected_tokens);
+        let protected_messages = self.protected_messages(messages, protection);
         let mut stats = ProjectionStats {
             revision: self.revision,
             rebuild_reason: reason.into(),
@@ -70,14 +70,7 @@ impl RecoveryState {
             protected_tokens: messages
                 .iter()
                 .enumerate()
-                .filter(|(index, message)| {
-                    *index >= protected_start
-                        || message.role == "system"
-                        || self
-                            .sources
-                            .get(*index)
-                            .is_some_and(|entry| self.restored.contains(&entry.reference.message))
-                })
+                .filter(|(index, _)| protected_messages.contains(index))
                 .map(|(_, message)| mass(message))
                 .sum(),
             measured_input_tokens: self.stats.measured_input_tokens,
@@ -93,10 +86,7 @@ impl RecoveryState {
                     continue;
                 }
             };
-            let protected = ordinal >= protected_start
-                || ordinal >= durable_messages
-                || self.restored.contains(&source.message)
-                || messages[ordinal].role == "system";
+            let protected = protected_messages.contains(&ordinal) || ordinal >= durable_messages;
             if permitted
                 && !protected
                 && matches!(self.operations[index].status, ProjectionStatus::Pending)
@@ -195,7 +185,7 @@ fn mass(message: &Message) -> usize {
     message.content.len()
 }
 
-fn protection_start(messages: &[Message], tokens: usize) -> usize {
+pub(super) fn protection_start(messages: &[Message], tokens: usize) -> usize {
     let mut remaining = tokens;
     let mut start = messages.len();
     for (index, message) in messages.iter().enumerate().rev() {

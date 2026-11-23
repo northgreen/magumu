@@ -9,6 +9,8 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+#[path = "context_requests/tool_retention.rs"]
+mod tool_retention;
 
 struct CaptureModel {
     requests: Rc<RefCell<Vec<ModelRequest>>>,
@@ -163,9 +165,13 @@ async fn deleted_source_is_absent_from_public_search_and_local_tool_without_know
             // 仍可检索的回收原文不能被墓碑过滤一并丢弃。
             let safe = session.recovery.sources[1].reference.clone();
             session.recovery.reduce(&session.messages, safe, 0).unwrap();
-            session
-                .recovery
-                .rebuild(&session.messages, 3, 0, true, "test");
+            session.recovery.rebuild(
+                &session.messages,
+                3,
+                &ProjectionProtection::default(),
+                true,
+                "test",
+            );
             let application = Application::new();
             application.start().await.unwrap();
             application

@@ -633,11 +633,11 @@ impl Engine {
             .values()
             .find(|agent| agent.session == id)
             .ok_or(Error::Cancelled)?;
-        let protection = (self.builder(&agent.model).budget()? / 8).max(1024);
+        let protection = self.projection_protection(&agent.model)?;
         candidate.recovery.rebuild(
             &candidate.messages,
             candidate.messages.len(),
-            protection,
+            &protection,
             true,
             "historian_publication",
         );
@@ -666,7 +666,7 @@ impl Engine {
         let agent = &self.snapshot.agents[&self.snapshot.runs[&run].agent];
         let session = agent.session;
         let project = ProjectIdentity::session_workspace(&agent.workspace);
-        let protection = (self.builder(&agent.model).budget()? / 8).max(1024);
+        let protection = self.projection_protection(&agent.model)?;
         let session = self.snapshot.sessions.get_mut(&session).unwrap();
         if session.recovery.sources.is_empty() && session.recovery.project.id.is_empty() {
             session.recovery.project = project;
@@ -694,7 +694,7 @@ impl Engine {
         session.recovery.rebuild(
             &session.messages,
             session.messages.len(),
-            protection,
+            &protection,
             true,
             "request_boundary_after_journal_confirmation",
         );
@@ -703,6 +703,13 @@ impl Engine {
         }
         self.publish(EventKind::Changed);
         Ok(())
+    }
+    /// Prepare和Historian必须从同一配置及模型预算冻结保护策略。
+    fn projection_protection(&self, model: &str) -> Result<ProjectionProtection> {
+        Ok(ProjectionProtection {
+            recent_tokens: (self.builder(model).budget()? / 8).max(1024),
+            tool_retention: self.config.tool_retention.clone(),
+        })
     }
     fn finish(&mut self, run: Id, result: Result<()>) {
         let Some(control) = self.controls.remove(&run) else {

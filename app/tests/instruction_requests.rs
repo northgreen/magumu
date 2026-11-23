@@ -340,9 +340,16 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
         .recovery
         .reduce(&session.messages, source.clone(), 1)
         .unwrap();
-    session
-        .recovery
-        .rebuild(&session.messages, 3, 1, true, "adapter_test");
+    session.recovery.rebuild(
+        &session.messages,
+        3,
+        &next_agent::ProjectionProtection {
+            recent_tokens: 1,
+            ..Default::default()
+        },
+        true,
+        "adapter_test",
+    );
     let scope = app
         .scope("adapter_recovery", vec![INTERFACE.into()])
         .await

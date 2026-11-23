@@ -30,6 +30,7 @@
 - `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
 - `context/recovery*`：Project/Session/Message/Part/Call稳定来源、分页、pending/applied/rejected投影账本及原文校验；`context/historian.rs`提供有取消的多层生成，`instructions.rs`接收宿主冻结指令，不读取Config或磁盘
+- `context/recovery/protection.rs`：ProjectionProtection v1按预算窗口、精确工具名最近调用数与恢复来源生成去重保护集合；owner/slot定位调用，选中即保护整批弧。Config.tool_retention严格接受0..1024整数映射，默认空表；runner的projection_protection为Prepare/Historian共同来源，不扩大ContextBuilder硬预算，也不撤销已applied操作
 - `runner/context_tools.rs`：ctx工具的JSON边缘与逐消息实时归属检查；本地字面检索返回稳定HistoryHit供知识FTS接入
 - `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具。追加与压实均以有界缓冲合并JSON转义片段，显式flush成功后才sync并确认；不能逐片直写文件拖延长历史关闭。组件层将稳定存储权威与可替换Journal策略分离，迁移和最终落盘约束见components/AGENTS.md
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
