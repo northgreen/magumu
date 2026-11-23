@@ -67,7 +67,7 @@ impl InstructionLoader {
     ) -> SourceResult<InstructionSnapshot> {
         let mut draft = Draft::default();
         let global = self.global.join("AGENTS.md");
-        if !draft.copy_frozen(frozen, &global) {
+        if !draft.copy_frozen(frozen, &global)? {
             draft.optional(&global, &self.global, "global", true)?;
         }
         self.load_project_rules(&mut draft)?;
@@ -102,7 +102,7 @@ impl InstructionLoader {
         let loaded = draft.optional(&append, &self.project.root, "append", self.project.trusted)?;
         if !loaded {
             let append = self.global.join("APPEND_SYSTEM.md");
-            if !draft.copy_frozen(frozen, &append) {
+            if !draft.copy_frozen(frozen, &append)? {
                 draft.optional(&append, &self.global, "append", true)?;
             }
         }
@@ -137,13 +137,17 @@ impl Draft {
             sources: self.sources,
         }
     }
-    fn copy_frozen(&mut self, frozen: Option<&InstructionSnapshot>, path: &Path) -> bool {
+    fn copy_frozen(
+        &mut self,
+        frozen: Option<&InstructionSnapshot>,
+        path: &Path,
+    ) -> SourceResult<bool> {
         let Some(frozen) = frozen else {
-            return false;
+            return Ok(false);
         };
         let logical = path.display().to_string();
         let Some(source) = frozen.sources.iter().find(|s| s.path == logical) else {
-            return false;
+            return Ok(false);
         };
         self.sources.push(source.clone());
         // 读取边界明确拒绝不可表示的路径；内部去重不以 lossy 字符串替代身份。
@@ -151,10 +155,19 @@ impl Draft {
             self.seen.insert(PathBuf::from(canonical));
         }
         if let Some(section) = frozen.sections.iter().find(|s| s.source.path == logical) {
-            self.total += section.text.len();
+            self.reserve(section.text.len(), path)?;
             self.sections.push(section.clone());
         }
-        true
+        Ok(true)
+    }
+    /// 冻结复制与磁盘读取共用总预算；超限只丢弃草稿，不截断正文。
+    fn reserve(&mut self, bytes: usize, path: &Path) -> SourceResult<()> {
+        self.total = self
+            .total
+            .checked_add(bytes)
+            .filter(|total| *total <= TOTAL_LIMIT)
+            .ok_or_else(|| SourceError::new(SourceErrorKind::TooLarge, path))?;
+        Ok(())
     }
     fn optional(
         &mut self,
@@ -192,10 +205,7 @@ impl Draft {
             self.sources.push(source);
             return Ok(true);
         }
-        self.total += text.len();
-        if self.total > TOTAL_LIMIT {
-            return Err(SourceError::new(SourceErrorKind::TooLarge, path));
-        }
+        self.reserve(text.len(), path)?;
         source.status = "loaded".into();
         self.sources.push(source.clone());
         self.sections.push(InstructionSection { source, text });

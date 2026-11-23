@@ -151,10 +151,13 @@ impl RecoveryState {
         self.sources
             .iter()
             .filter_map(|entry| {
+                if !hidden.contains(&entry.reference.message) {
+                    return None;
+                }
+                // 与 expand 共用墓碑、身份与摘要值校验，再读取 preview 正文。
+                self.locate(&entry.reference, messages).ok()?;
                 let message = messages.get(entry.ordinal)?;
-                if !hidden.contains(&entry.reference.message)
-                    || !message.content.to_lowercase().contains(&query)
-                {
+                if !message.content.to_lowercase().contains(&query) {
                     return None;
                 }
                 Some(HistoryHit {

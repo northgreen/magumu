@@ -63,4 +63,6 @@ Lua工具是可信纯转换，只持有显式输入输出接口，不自动获�
 
 ctx工具须列入角色白名单，命名由宿主保留。Historian生成在Actor外等待，发布在单写者检查来源revision/generation/digest/闭合工具弧/预算，候选和对应pending操作原子提交；默认不启动付费后台。显式/rebuild清空派生投影并失效在途代次，但不改原文或稳定来源
 
+自动压缩与显式Historian在生成前共用compression_sources的连续闭合后缀：排除最后一个含墓碑的工具组及此前历史，剩余范围保留绝对ordinal与原始digest。空范围自动压缩返回None，显式计划返回SourceDeleted；不能只在发布阶段拒绝墓碑。本地search先用locate验证来源，与expand统一拒绝墓碑和变更来源，包含未装配knowledge的ctx_search路径
+
 运行 `cargo test -p next_agent`、工作区严格 Clippy 和 app PTY 测试。测试使用脚本模型及本地回环 HTTP，不在缺少明确用户配置时请求付费模型。保持配置严格，准确描述输出限制、合作式取消与恢复行为

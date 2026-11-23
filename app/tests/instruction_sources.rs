@@ -199,6 +199,60 @@ fn accumulated_budget_is_not_silently_truncated() {
     assert_eq!(loader.load(1).unwrap_err().kind, SourceErrorKind::TooLarge);
 }
 
+/// 冻结的全局 APPEND 与磁盘项目链共享同一个 8MiB 预算。
+#[test]
+fn frozen_append_budget_rejects_first_scope_and_reload_keeps_all_old_snapshots() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut loader = loader(temp.path(), true);
+    let child = loader.project.active.clone();
+    loader.project.active = loader.project.workspace.clone();
+    let full = "a".repeat(FILE_LIMIT);
+    for path in [
+        loader.global.join("AGENTS.md"),
+        loader.global.join("APPEND_SYSTEM.md"),
+        loader.project.root.join("AGENTS.md"),
+        loader.project.root.join("src/AGENTS.md"),
+        child.join("AGENTS.md"),
+    ] {
+        write(&path, &full);
+    }
+    let store = InstructionStore::open(loader.clone()).unwrap();
+    let primary = store.snapshot();
+    let first_error = store.snapshot_for(&child, &child).err().map(|e| e.kind);
+    assert!(Rc::ptr_eq(&primary, &store.snapshot()));
+
+    // 恰好 8MiB 可以发布；随后只增加 scoped 内容，primary 仍然合法。
+    write(&child.join("AGENTS.md"), "");
+    // 单独的 store 避免错误发布的候选影响 reload 路径复现。
+    let store = InstructionStore::open(loader.clone()).unwrap();
+    let primary = store.snapshot();
+    let scoped = store.snapshot_for(&child, &child).unwrap();
+    assert_eq!(
+        scoped.sections.iter().map(|s| s.text.len()).sum::<usize>(),
+        8 * 1024 * 1024
+    );
+    write(&child.join("AGENTS.md"), &full);
+    let reload_error = store.reload().err().map(|e| e.kind);
+    assert_eq!(
+        (first_error, reload_error),
+        (
+            Some(SourceErrorKind::TooLarge),
+            Some(SourceErrorKind::TooLarge)
+        ),
+        "initial scoped and reload budget"
+    );
+    assert!(Rc::ptr_eq(&primary, &store.snapshot()));
+    assert!(Rc::ptr_eq(
+        &scoped,
+        &store.snapshot_for(&child, &child).unwrap()
+    ));
+    assert_eq!(store.snapshot().generation, 1);
+
+    write(&child.join("AGENTS.md"), "");
+    assert_eq!(store.reload().unwrap().generation, 2);
+    assert_eq!(store.snapshot_for(&child, &child).unwrap().generation, 2);
+}
+
 #[test]
 fn reload_validates_every_cached_agent_scope_before_publishing_any() {
     let temp = tempfile::tempdir().unwrap();

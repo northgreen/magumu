@@ -30,6 +30,7 @@ impl Operation<Registry> for Register {
         })
     }
 }
+
 struct Fire;
 impl Operation<Registry> for Fire {
     type Output = usize;
@@ -70,6 +71,7 @@ impl Activation for Demo {
         })
     }
 }
+
 fn main_component(name: &str, demo: Demo) -> Component {
     let spec = if demo.listener.is_some() {
         ComponentSpec::new().inject(EVENTS)

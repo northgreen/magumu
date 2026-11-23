@@ -150,6 +150,131 @@ fn seed(root: &std::path::Path, mut snapshot: Snapshot) -> Snapshot {
 }
 
 #[tokio::test]
+async fn deleted_source_is_absent_from_public_search_and_local_tool_without_knowledge() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut snapshot = seed(root.path(), Snapshot::default());
+            let session = snapshot.sessions.get_mut(&2).unwrap();
+            session.messages.push(Message::text("user", "current"));
+            synchronize(session).unwrap();
+            let deleted = session.recovery.sources[0].reference.clone();
+            session.recovery.deleted_sources.push(deleted.message);
+            // 仍可检索的回收原文不能被墓碑过滤一并丢弃。
+            let safe = session.recovery.sources[1].reference.clone();
+            session.recovery.reduce(&session.messages, safe, 0).unwrap();
+            session
+                .recovery
+                .rebuild(&session.messages, 3, 0, true, "test");
+            let application = Application::new();
+            application.start().await.unwrap();
+            application
+                .install::<components::context::ContextService>(
+                    components::context::ContextServiceInputs {
+                        application: application.clone(),
+                    },
+                )
+                .await
+                .unwrap();
+            let scope = application
+                .scope("public-search", vec![components::context::INTERFACE.into()])
+                .await
+                .unwrap();
+            let service = components::context::ContextServiceClient::new(
+                scope.require(components::context::INTERFACE).await.unwrap(),
+                scope.context(),
+            )
+            .unwrap();
+            let hits = service
+                .search(components::context::HistorySearch {
+                    session: session.clone(),
+                    query: "ORIGINAL_SENTINEL".into(),
+                    limit: 10,
+                })
+                .await
+                .unwrap();
+            let public_leaked = !hits.is_empty();
+            assert_eq!(
+                service
+                    .expand(components::context::RecoveryRead {
+                        session: session.clone(),
+                        source: deleted,
+                        offset: 0,
+                        limit: 100,
+                    })
+                    .await
+                    .unwrap(),
+                Err(RecoveryError::SourceDeleted)
+            );
+            assert_eq!(
+                service
+                    .search(components::context::HistorySearch {
+                        session: session.clone(),
+                        query: "tail".into(),
+                        limit: 10,
+                    })
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+            scope.close().await.unwrap();
+            application.shutdown().await.unwrap();
+
+            let (models, requests) = model(vec![
+                vec![
+                    ModelEvent::Call(ToolCall {
+                        id: "search-deleted".into(),
+                        name: "ctx_search".into(),
+                        arguments: json!({"query": "ORIGINAL_SENTINEL"}),
+                    }),
+                    ModelEvent::Finished,
+                ],
+                vec![ModelEvent::Text("checked".into()), ModelEvent::Finished],
+            ]);
+            let client = start(
+                config(),
+                models,
+                Tools::default(),
+                Journal::memory(),
+                snapshot,
+            )
+            .unwrap();
+            let result = run_task(&client).await;
+            {
+                let requests = requests.borrow();
+                assert!(
+                    !requests[0]
+                        .messages
+                        .iter()
+                        .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
+                );
+                let tool = requests[1]
+                    .messages
+                    .iter()
+                    .find(|m| m.role == "tool")
+                    .unwrap();
+                assert!(
+                    !tool.content.contains("ORIGINAL_SENTINEL"),
+                    "{}",
+                    tool.content
+                );
+                assert!(!public_leaked, "public search leaked deleted preview");
+                let body: serde_json::Value =
+                    serde_json::from_str(&tool.content[tool.content.find('{').unwrap()..]).unwrap();
+                assert_eq!(body, json!({"ok": true, "result": {"hits": []}}));
+                assert!(
+                    result.sessions[&2].messages[0]
+                        .content
+                        .contains("ORIGINAL_SENTINEL")
+                );
+            }
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn stamp_applies_at_request_boundary_and_restart_expands_without_replay() {
     tokio::task::LocalSet::new()
         .run_until(async {

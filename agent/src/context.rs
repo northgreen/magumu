@@ -7,6 +7,8 @@ mod recovery;
 pub use recovery::*;
 mod historian;
 pub use historian::*;
+mod compression_sources;
+use compression_sources::available_range;
 mod instructions;
 pub use instructions::*;
 
@@ -56,7 +58,7 @@ impl ContextBuilder {
             .rev()
             .find(|s| s.active)
             .filter(|s| {
-                s.start == 0
+                s.start <= s.end
                     && s.end <= session.messages.len()
                     && s.source_digest == digest(&session.messages[s.start..s.end])
                     && !session
@@ -79,7 +81,7 @@ impl ContextBuilder {
                 session.messages[..start]
                     .iter()
                     .enumerate()
-                    .filter(|(_, m)| m.role == "user")
+                    .filter(|(index, m)| *index < summary.start || m.role == "user")
                     .map(|(index, message)| {
                         session
                             .recovery
@@ -245,10 +247,17 @@ impl ContextBuilder {
         if end == 0 {
             return Ok(None);
         }
-        let source = &session.messages[..end];
+        let range =
+            available_range(session, end).map_err(|error| Error::Protocol(format!("{error:?}")))?;
+        if range.is_empty() {
+            return Ok(None);
+        }
+        let start = range.start;
+        let source = &session.messages[range];
         let digest = digest(source);
         let chunks = source_chunks(
             source,
+            start,
             self.limit.saturating_sub(self.output_reserve + 1024),
             model.as_ref(),
         )?;
@@ -310,10 +319,10 @@ impl ContextBuilder {
         }
         // 来源身份由宿主固定，不用模型是否逐字复述英文章节名来判断有效性
         let text = format!(
-            "历史摘要；来源消息 [0, {end})，原文仍保留，可通过 history.read 分页恢复\n{text}"
+            "历史摘要；来源消息 [{start}, {end})，原文仍保留，可通过 history.read 分页恢复\n{text}"
         );
         Ok(Some(Summary {
-            start: 0,
+            start,
             end,
             source_digest: digest,
             text,
@@ -363,12 +372,18 @@ fn project_tool(source: &Message, index: usize, limit: usize) -> Result<String> 
     // 恢复说明放在宿主规则中只写一次，避免大量旧结果的占位本身耗尽预算
     Ok(serde_json::to_string(&projected)?)
 }
-fn source_chunks(messages: &[Message], budget: usize, model: &dyn Model) -> Result<Vec<String>> {
+fn source_chunks(
+    messages: &[Message],
+    start: usize,
+    budget: usize,
+    model: &dyn Model,
+) -> Result<Vec<String>> {
     let mut chunks = Vec::new();
     let mut chunk = String::new();
     let mut group = String::new();
     let mut open = std::collections::BTreeSet::new();
-    for (i, message) in messages.iter().enumerate() {
+    for (offset, message) in messages.iter().enumerate() {
+        let i = start + offset;
         group.push_str(&format!(
             "[message {i}] {}: {}\nCalls: {:?}\n",
             message.role, message.content, message.calls

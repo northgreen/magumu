@@ -36,6 +36,8 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 全局AGENTS.md与工作树根到agent.workspace/明确active祖先链累加，APPEND项目优先全局回退，不递归全库。InstructionStore保存Rc不可变快照，SHA-256/generation进入请求system；reload对全部已发现作用域成功后一次发布，错误保留旧版。在途请求及旧RequestRecord不改。每文件2MiB/每作用域8MiB，常规严格UTF-8/BOM、symlink根检查；来源查询不默认输出正文。用户合同见CONFIGURATION.md
 
+Draft的冻结来源复制与磁盘读取共用reserve总预算校验；全局APPEND也计入每作用域8MiB。初次scoped准备超限不缓存候选，reload任一作用域超限返回TooLarge并保留所有旧Rc、generation和digest，不截断指令
+
 `sources/context.rs`装饰完整agent.context/v2，复用ContextService的恢复、检索、Historian、模型计数与压缩取消。Projection.workspace来自Coordinator冻结Prepare，不读取额外全量Snapshot或从live猜路径。来源经PromptInstructions按固定顺序组装；Projected与RequestRecord.instructions保留同一次冻结的generation/digest/来源，不重新读盘
 
 默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory禁用磁盘持久化，两者互斥；配置变更需重启，/instructions-reload仅重载指令，不声称Provider或组件图已动态切换

@@ -40,9 +40,19 @@ impl HistorianPlan {
         {
             return Err(RecoveryError::InvalidSummary);
         }
-        // source_chunks同时拒绝未闭合的工具弧；预算错误由生成入口保留。
+        let range = available_range(&self.session, self.end)?;
+        if range.is_empty() {
+            return Err(RecoveryError::SourceDeleted);
+        }
+        // 先授权剩余来源，再生成；不能等发布时才拒绝墓碑或失效原文。
+        for source in &self.session.recovery.sources[range.clone()] {
+            self.session
+                .recovery
+                .locate(&source.reference, &self.session.messages)?;
+        }
         source_chunks(
-            &self.session.messages[..self.end],
+            &self.session.messages[range.clone()],
+            range.start,
             usize::MAX,
             &crate::DemoModel,
         )
@@ -70,8 +80,10 @@ pub async fn generate_compartments(
     {
         return Err(Error::ContextBudgetExceeded);
     }
-    let sources = &plan.session.messages[..plan.end];
-    let chunks = source_chunks(sources, builder.budget()?, model.as_ref())?;
+    let range = available_range(&plan.session, plan.end)
+        .map_err(|error| Error::Protocol(format!("{error:?}")))?;
+    let sources = &plan.session.messages[range.clone()];
+    let chunks = source_chunks(sources, range.start, builder.budget()?, model.as_ref())?;
     if chunks.len() != 1 {
         return Err(Error::ContextBudgetExceeded);
     }
@@ -88,7 +100,7 @@ pub async fn generate_compartments(
         .await?;
         output.push(Compartment {
             level: (index + 1) as u8,
-            sources: plan.session.recovery.sources[..plan.end]
+            sources: plan.session.recovery.sources[range.clone()]
                 .iter()
                 .map(|entry| {
                     let mut source = entry.reference.clone();

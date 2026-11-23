@@ -129,6 +129,8 @@ stamp返回操作结果，不承诺即时省token。队列保存在Journal，下
 
 显式压缩命令在Actor外运行两层Historian，无工具、共用模型配额，并沿应用取消。`HistorianPlan/generate_compartments` 支持1..4层和独立层预算，所有层直接引用原文范围。发布重新检查source revision、完整工具弧、digest、generation和预算；全部层、摘要来源和对应pending操作一起发布。失败/截断/取消不推进覆盖范围。不会自动启动付费后台定时维护
 
+自动压缩和显式Historian在发送模型请求前排除已删除来源：只压缩最后一个含删除来源的完整工具组之后的连续闭合历史，不拆开调用与结果，来源编号保持原始位置。没有剩余范围时自动压缩返回空候选，显式计划返回`SourceDeleted`。删除正文不会重新发送给摘要模型；Journal原文不改。本地`search`与`expand`共用来源有效性检查，已删除正文不返回preview；此约束也适用于未装配知识库的`ctx_search`
+
 宿主可以预设 `RecoveryState.project` 作为稳定项目域；默认新会话按规范化workspace生成worktree域。此域不是授权凭据，共享项目知识的范围由独立知识组件决定。`PromptInstructions` 接收已验证的指令快照，按宿主→全局→项目→角色→APPEND拼装，可将 `assemble()` 结果传入 `Projection.system`，文件发现和Config由宿主负责
 
 ## 模型适配器
