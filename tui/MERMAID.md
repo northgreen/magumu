@@ -16,6 +16,10 @@ cargo build -p next-agents -p next_tui --bins
 
 分发使用 `sh app/package.sh /path/to/install`，同时安装应用、worker和推荐配置；可设置`NEXT_AGENTS_PROFILE=dev`使用开发构建。不能只复制next-agents而遗漏worker
 
+Windows使用 `pwsh -File app/package.ps1 -Destination 'C:\Apps\next agents'`，同时复制两个`.exe`和示例配置。标准安装优先查找宿主邻接的worker；特殊部署可用`NEXT_AGENTS_DIAGRAM_WORKER`指定绝对可执行路径，拒绝相对路径。路径直接交给系统进程API，不经过shell；可包含空格、中文和shell元字符。此变量是可信程序路径配置，不能指向不可信文件
+
+宿主与worker使用`NEXT-DIAGRAM/1`版本前缀；版本不匹配、坏UTF-8或畸形回复均返回`Backend`并保留源码。更新安装时应同时替换两产物
+
 ````markdown
 ```mermaid
 flowchart LR
@@ -50,7 +54,9 @@ flowchart LR
 - 源码最多 8KiB、64 行/分号语句、512 空白词元；保守词法计数最多64个标识/文本词元，限制节点上界，箭头片段最多128。复杂标签也计入词元预算，可能比实际节点上限更早回退
 - 默认网格 256 列、256 行、32768 单元格；接口允许上限512列/512行/65536单元格。展开超过任一预算即回退，不裁掉内容后冒充完整图
 - 默认墙钟200ms，可显式设置1—1000ms。全宿主同时最多两个隔离 worker，满额返回 `QueueFull`
-- Linux worker 启动即将地址空间限制为192MiB、CPU限制为1秒；父进程限制管道输出512KiB，超时/取消后 kill 并 wait。其他平台尚无硬内存隔离，默认只显示源码
+- Linux和macOS等Unix worker启动时用`setrlimit`将地址空间限制为192MiB、CPU限制为1秒，限额设置失败时拒绝布局
+- Windows父进程在发送源码前将worker放入匿名Job Object，设置192MiB进程及整个Job提交内存限制和kill-on-close；worker收到输入后核验Job预算，拒绝无隔离独立执行。受外层Job策略限制而无法附加时明确回退源码
+- 父进程限制管道输出512KiB；墙钟/取消同时覆盖输入写入和输出读取，超时/取消后kill并wait，RAII关闭Windows Job。Unix虚拟地址空间和Windows提交内存是各自平台的预算语义，不当作相同RSS指标
 - 取消或新的文档代次拒绝旧结果。后台任务只持有拥有型 DTO，不持 UI 借用；调用未来被丢弃时取消令牌跟随释放
 - 组件图缓存最多16项/1MiB，键为源码、所有布局选项、后端实例代次。Markdown缓存仍按展开容量8MiB/256项和批次租约约束，同Run旧活跃版本淘汰；源码切换与提供者替换失效对应投影
 
@@ -71,6 +77,11 @@ cargo clippy -p next_tui --all-targets -- -D warnings
 cargo build -p next_tui --example diagram_fixture
 python3 tui/tests/pty_diagram.py target/debug/examples/diagram_fixture
 python3 app/tests/pty_presentation.py
+sh app/tests/packaged_diagram.sh
 ```
 
 PTY需要pyte，依赖见app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖
+
+平台验收边界（2026-11-22）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。macOS和Windows实现已提供，但本轮没有对应实机和目标标准库，未宣称通过这两个平台的目标编译或运行验收；Windows发布前需在本机执行上述构建和diagram测试并验证Job策略
+
+`packaged_diagram.sh`是独立双产物冒烟，使用含空格/元字符的安装目录和隔离HOME，以本地HTTP真实回复核验CJK flowchart与mindmap，不依赖动态模块替换。完整动态renderer验收仍使用原`packaged_presentation.sh`，两项不能互相替代。已安装的`aarch64-unknown-linux-gnu`目标通过完整worker的离线`cargo check`；Android aarch64仅检查Unix平台隔离模块，未声明整个应用支持Android

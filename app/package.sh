@@ -11,9 +11,31 @@ case "$PROFILE" in
     *) printf '%s\n' 'NEXT_AGENTS_PROFILE只接受dev或release' >&2; exit 2 ;;
 esac
 cd "$ROOT"
+# macOS基础系统不带flock；目录锁仅作该平台的同脚本构建互斥。
+with_build_lock() {
+    if command -v flock >/dev/null 2>&1; then
+        rtk proxy flock /tmp/next-agents-integration-cargo.lock "$@"
+        return
+    fi
+    LOCK=/tmp/next-agents-integration-cargo.lock.d
+    ATTEMPTS=0
+    until rtk proxy mkdir "$LOCK" 2>/dev/null; do
+        ATTEMPTS=$((ATTEMPTS + 1))
+        if [ "$ATTEMPTS" -ge 120 ]; then
+            printf '%s\n' '等待打包锁超时；请检查其他打包进程' >&2
+            return 1
+        fi
+        rtk proxy sleep 1
+    done
+    trap 'rtk proxy rmdir "$LOCK"' EXIT
+    trap 'exit 130' HUP INT TERM
+    "$@"
+    rtk proxy rmdir "$LOCK"
+    trap - EXIT HUP INT TERM
+}
 # 共享target时各工作树也使用此锁，禁止同时覆盖同名产物。
 # 锁同时覆盖构建与复制，避免其他工作树在两步之间覆盖同名二进制。
-rtk proxy flock /tmp/next-agents-integration-cargo.lock sh -eu -c '
+with_build_lock sh -eu -c '
     # 多jj工作树共享target时，同包指纹可能复用另一源码根的产物。
     # 仅刷新当前工作树入口mtime，不改内容、清缓存或新建target。
     rtk proxy touch agent/src/lib.rs tui/src/lib.rs \

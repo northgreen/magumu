@@ -1,0 +1,43 @@
+# Windows双产物打包；路径由PowerShell原样传递，不拼接shell命令
+param([Parameter(Mandatory = $true)][string]$Destination)
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path $PSScriptRoot -Parent
+$Profile = if ($env:NEXT_AGENTS_PROFILE) {
+    $env:NEXT_AGENTS_PROFILE
+} else { 'release' }
+if ($Profile -notin @('dev', 'release')) {
+    throw 'NEXT_AGENTS_PROFILE只接受dev或release'
+}
+$Artifact = if ($Profile -eq 'dev') { 'debug' } else { 'release' }
+# 所有Windows工作树共享命名锁，覆盖构建与复制，避免复制时被其他构建覆盖
+$Mutex = [Threading.Mutex]::new($false, 'next-agents-integration-cargo')
+$Locked = $false
+Push-Location $Root
+try {
+    try { $Locked = $Mutex.WaitOne() }
+    catch [Threading.AbandonedMutexException] {
+        # 异常表示前一持有者退出，本进程已经取得互斥锁
+        $Locked = $true
+    }
+    $Target = if ($env:CARGO_TARGET_DIR) {
+        $env:CARGO_TARGET_DIR
+    } else { Join-Path $Root 'target' }
+    foreach ($Entry in @('agent/src/lib.rs', 'tui/src/lib.rs',
+        'app/src/lib.rs', 'app/src/main.rs')) {
+        (Get-Item $Entry).LastWriteTimeUtc = [DateTime]::UtcNow
+    }
+    & cargo build --profile $Profile -p next-agents -p next_tui --bins
+    if ($LASTEXITCODE -ne 0) { throw '应用与图表worker构建失败' }
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    foreach ($Binary in @('next-agents.exe', 'next-diagram-worker.exe')) {
+        Copy-Item -LiteralPath (Join-Path $Target "$Artifact/$Binary") `
+            -Destination $Destination
+    }
+    Copy-Item -LiteralPath (Join-Path $Root 'app/config.example.json') `
+        -Destination $Destination
+} finally {
+    Pop-Location
+    if ($Locked) { $Mutex.ReleaseMutex() }
+    $Mutex.Dispose()
+}
+Write-Output "应用与worker已写入：$Destination"
