@@ -19,6 +19,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             "装配派生需要具名字段",
         ));
     };
+    // 先完整校验结构和选项组合，再生成任何阶段片段，避免半接受声明
     let mut initialize: Option<Expr> = None;
     let mut exports: Option<Expr> = None;
     let mut async_exports = false;
@@ -86,7 +87,10 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             if !matches!(attr.meta, syn::Meta::Path(_)) {
                 return Err(syn::Error::new_spanned(attr, "input不接受选项"));
             }
-            inputs.push(quote! {pub #field_name:#ty});
+            inputs.push(quote! {
+                /// 可信宿主输入；每次激活克隆，不经过跨语言序列化
+                pub #field_name: #ty
+            });
             construct.push(quote! {#field_name:inputs.#field_name.clone()});
             continue;
         }
@@ -105,6 +109,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             Some(expr) => quote! {::composition_compat::Dependency::<#ty>::at(#expr)?},
             None => quote! {::composition_compat::Dependency::<#ty>::new()?},
         };
+        // identity表达式仅在prepare求值，声明和后续resolve共用此绑定
         bindings.push(quote! {let #binding=#create;});
         clones.push(quote! {let #binding=#binding.clone();});
         dependency_contracts.push(quote! {#binding.contract().clone()});
@@ -118,8 +123,11 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     } else {
         quote! {vec![<Self as ::composition_compat::ExportObject>::contract()]}
     };
-    let initialize = initialize
-        .map(|path| quote! {let instance=(#path)(instance,owner.clone(),executor.clone()).await?;});
+    let initialize = initialize.map(|path| {
+        quote! {
+            let instance = (#path)(instance, owner.clone(), executor.clone()).await?;
+        }
+    });
     let export = if let Some(path) = exports {
         if async_exports {
             quote! {(#path)(::std::rc::Rc::new(instance),owner,executor).await}
@@ -127,30 +135,44 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             quote! {(#path)(::std::rc::Rc::new(instance),owner,executor)}
         }
     } else {
-        quote! {Ok(vec![::composition_compat::ExportObject::export_owned(
-            ::std::rc::Rc::new(instance),&executor,owner.core_owner(),provided[0].interface.clone()
-        )?])}
+        quote! {
+            Ok(vec![::composition_compat::ExportObject::export_owned(
+                ::std::rc::Rc::new(instance),
+                &executor,
+                owner.core_owner(),
+                provided[0].interface.clone(),
+            )?])
+        }
     };
     Ok(quote! {
+        /// 可信宿主装配输入；不保存本次激活状态，也不要求Send或Serialize
         #[derive(Clone)]
-        #visibility struct #inputs_name{#(#inputs,)*}
+        #visibility struct #inputs_name {
+            #(#inputs,)*
+        }
         impl ::composition_host::ComponentAssembly for #name {
-            type Inputs=#inputs_name;
-            fn prepare(inputs:Self::Inputs)->::composition_compat::Result<::composition_host::PreparedAssembly>{
+            type Inputs = #inputs_name;
+            fn prepare(
+                inputs: Self::Inputs,
+            ) -> ::composition_compat::Result<::composition_host::PreparedAssembly> {
                 #(#bindings)*
-                let provided=#contract_expr;
-                ::composition_host::PreparedAssembly::new(provided.clone(),vec![#(#dependency_contracts,)*],move|owner,executor|{
-                    let inputs=inputs.clone();
-                    #(#clones)*
-                    let provided=provided.clone();
-                    Box::pin(async move{
-                        let _=(&inputs,&provided);
-                        #(#resolve)*
-                        let instance=Self{#(#construct,)*};
-                        #initialize
-                        #export
-                    })
-                })
+                let provided = #contract_expr;
+                ::composition_host::PreparedAssembly::new(
+                    provided.clone(),
+                    vec![#(#dependency_contracts,)*],
+                    move |owner, executor| {
+                        let inputs = inputs.clone();
+                        #(#clones)*
+                        let provided = provided.clone();
+                        Box::pin(async move {
+                            let _ = (&inputs, &provided);
+                            #(#resolve)*
+                            let instance = Self { #(#construct,)* };
+                            #initialize
+                            #export
+                        })
+                    },
+                )
             }
         }
     })

@@ -1,3 +1,4 @@
+//! 共享根和Scope调用的实际资源记账；关闭后旧上下文必须显式失效
 use composition_compat::*;
 use composition_host::Application;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};

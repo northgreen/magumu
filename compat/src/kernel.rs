@@ -4,6 +4,7 @@ use composition_core::View;
 use std::{collections::BTreeMap, rc::Rc};
 mod reflection;
 
+/// 同一Loader/Executor上的受限内核对象工厂，不导出全局Runtime管理权
 #[derive(Clone)]
 pub struct Kernel {
     loader: Rc<Loader>,
@@ -44,9 +45,13 @@ fn callback(value: Value) -> Result<Endpoint> {
     }
 }
 impl Kernel {
+    /// 复用宿主的本地加载器和执行器，不创建第二个状态权威
     pub fn new(loader: Rc<Loader>, executor: LocalExecutor) -> Self {
         Self { loader, executor }
     }
+    /// 导出绑定owner的上下文能力；解析目录来自owner，资源仍归真实caller
+    ///
+    /// 返回对象受相同代次和契约检查；后端不能借此取得全局shutdown权限
     pub fn context(&self, owner: GuestContext) -> Result<Object> {
         let directory = owner.interfaces();
         let binding = owner.clone();

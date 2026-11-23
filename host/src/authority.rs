@@ -17,21 +17,31 @@ mod transition;
 pub(crate) use recovery::Registry;
 pub use transition::Transition;
 
+/// 稳定状态权威的冻结及调用排空观察值
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "composition.authority.status", version = 1)]
 pub struct AuthorityStatus {
+    /// 每次恢复或解除冻结推进的迁移修订
     pub revision: u64,
+    /// 是否已停止接收新的普通门面业务调用
     pub quiesced: bool,
+    /// 已进入稳定服务、尚未完成的调用数
     pub in_flight: u64,
 }
 
+/// 迁移连续性信封；快照是描述，services与continuity保留原签发者能力
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "composition.authority.state", version = 1)]
 pub struct AuthorityState {
+    /// 稳定状态主体身份，不用于独立授予权限
     pub identity: u64,
+    /// 导出时冻结的修订
     pub revision: u64,
+    /// 按稳定所有者声明的Schema校验的业务状态
     pub snapshot: Value,
+    /// 名称到原始稳定服务能力，不允许同形伪造对象替换
     pub services: BTreeMap<String, Value>,
+    /// 原始状态控制面，持有同一代码保活租约
     pub continuity: Value,
 }
 
@@ -54,6 +64,7 @@ struct Store {
     continuity: RefCell<Option<(LocalExecutor, GuestContext, String)>>,
 }
 impl Authority {
+    /// 建立Dynamic快照权威；服务集合须非空且不重复，不立即安装门面
     pub fn new<F>(services: Vec<Object>, snapshot: F) -> Result<Self>
     where
         F: Fn(GuestContext) -> LocalFuture<Result<Value>> + 'static,
@@ -109,6 +120,7 @@ impl Authority {
         })))
     }
 
+    /// 为领域名称生成迁移控制协议，实际导出时再校验名称和描述
     pub fn contract(name: &str) -> Contract {
         Transfer::contract_at(composition_compat::InterfaceId {
             namespace: "composition".into(),
@@ -132,6 +144,9 @@ impl Authority {
         Ok(object)
     }
 
+    /// 在stable下发布全部业务门面和迁移sidecar，并登记弱引用用于恢复
+    ///
+    /// 门面与稳定引擎分离；重建门面不重放Session或Run，挂载失败保留错误
     pub async fn install_facade(
         &self,
         app: &Application,
@@ -219,9 +234,11 @@ struct Transfer {
 }
 #[component_interface(namespace = "composition", name = "authority", version = 1)]
 impl Transfer {
+    /// 读取冻结状态和在途计数，不获取新的业务资源
     pub fn status(&self) -> Result<AuthorityStatus> {
         Ok(self.status_value())
     }
+    /// 从稳定owner重新导出同一主体的控制面，未安装时返回Closed
     pub fn continuity(&self) -> Result<Value> {
         let (executor, owner, name) = self
             .authority
@@ -234,12 +251,14 @@ impl Transfer {
             .control(&executor, owner, &name)
             .map(Value::Object)
     }
+    /// 校验修订后冻结普通业务入口；已进入调用继续排空
     pub fn quiesce(&self, revision: u64) -> Result<AuthorityStatus> {
         self.check_revision(revision)?;
         self.authority.0.quiesced.set(true);
         self.authority.0.imported.set(false);
         Ok(self.status_value())
     }
+    /// 等待所有已进入稳定服务的调用完成，不取消业务future
     pub async fn drain(&self) -> Result<AuthorityStatus> {
         while self.authority.0.in_flight.get() != 0 {
             let notified = self.authority.0.idle.notified();
@@ -250,6 +269,7 @@ impl Transfer {
         }
         Ok(self.status_value())
     }
+    /// 只在冻结排空时导出；await后再次校验边界，能力持有原owner租约
     pub async fn export_state(&self, caller: GuestContext) -> Result<AuthorityState> {
         self.check_drained()?;
         let snapshot = (self.authority.0.snapshot)(caller).await?;
@@ -285,10 +305,12 @@ impl Transfer {
             continuity: Value::Object(continuity.retain(&executor, owner, lease)?),
         })
     }
+    /// 核对主体、修订、快照Schema及全部能力origin和完整指纹
     pub fn validate_state(&self, state: AuthorityState) -> Result<AuthorityStatus> {
         self.validate(&state)?;
         Ok(self.status_value())
     }
+    /// 验证冻结信封并确认连续性，不复制或重建稳定业务引擎
     pub fn import_state(&self, state: AuthorityState) -> Result<AuthorityStatus> {
         self.check_drained()?;
         self.validate(&state)?;
@@ -296,6 +318,7 @@ impl Transfer {
         self.authority.0.imported.set(true);
         Ok(self.status_value())
     }
+    /// 只在成功导入后解除冻结并推进修订，否则返回InvalidOperation
     pub fn resume(&self, revision: u64) -> Result<AuthorityStatus> {
         if !self.authority.0.imported.get() {
             return Err(Error::InvalidOperation(
@@ -304,6 +327,7 @@ impl Transfer {
         }
         self.unfreeze(revision)
     }
+    /// 放弃迁移并解除旧权威冻结，不撤销已经发生的外部业务事实
     pub fn abort(&self, revision: u64) -> Result<AuthorityStatus> {
         self.unfreeze(revision)
     }

@@ -35,9 +35,11 @@ pub struct BackendInterface {
 }
 #[component_interface(namespace = "composition", name = "backend_template", version = 2)]
 impl BackendInterface {
+    /// 用真实caller转发自述请求；不复用代码owner的调用权限
     pub async fn describe(&self, caller: GuestContext) -> Result<Description> {
         self.delegate.in_context(caller).describe().await
     }
+    /// 转发结构化编译请求，返回绑定原工厂代次的类型化对象
     pub async fn prepare(
         &self,
         caller: GuestContext,
@@ -47,6 +49,7 @@ impl BackendInterface {
     }
 }
 impl BackendInterface {
+    /// 用指定动态身份核对对象完整指纹，失败返回ContractMismatch
     pub fn from_object(
         object: Object,
         context: GuestContext,
@@ -63,17 +66,20 @@ pub struct FactoryInterface {
 }
 #[component_interface(namespace = "composition", name = "language_factory", version = 2)]
 impl FactoryInterface {
+    /// 将显式Kernel及独立inputs交给工厂；返回值可保留Continue能力
     pub async fn instantiate(&self, caller: GuestContext, input: Instantiate) -> Result<Value> {
         self.delegate.in_context(caller).instantiate(input).await
     }
 }
 impl FactoryInterface {
+    /// 按固定工厂协议核对对象指纹并绑定caller记账上下文
     pub fn from_object(object: Object, context: GuestContext) -> Result<Self> {
         Ok(Self {
             delegate: FactoryInterfaceClient::new(object, context)?,
         })
     }
 }
+/// 将任意后端名按UTF-8字节编码为稳定根身份，避免名称转义歧义
 pub fn identity(name: &str, version: u32) -> InterfaceId {
     InterfaceId {
         namespace: "composition".into(),
@@ -87,9 +93,11 @@ pub fn identity(name: &str, version: u32) -> InterfaceId {
         major: version,
     }
 }
+/// 以动态后端身份生成完整describe/prepare契约；不会加载后端
 pub fn contract(name: &str, version: u32) -> Contract {
     BackendInterface::contract_at(identity(name, version))
 }
+/// 生成v2工厂instantiate契约，参数包括Kernel和独立实例输入
 pub fn factory_contract() -> Contract {
     FactoryInterface::contract()
 }

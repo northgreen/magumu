@@ -116,6 +116,7 @@ impl Object {
         )
         .map(|object| object.inherit_origin(self))
     }
+    /// 底层端点的进程内身份；包装会变化，不等于origin或权限令牌
     pub fn identity(&self) -> u64 {
         self.inner.endpoint.identity()
     }
@@ -123,9 +124,11 @@ impl Object {
     pub fn owner_identity(&self) -> composition_core::BindingId {
         self.inner.owner.identity()
     }
+    /// 借用已经校验冻结的完整描述
     pub fn contract(&self) -> &Contract {
         self.inner.descriptor.contract()
     }
+    /// 冻结描述的规范指纹，不缓存对象或调用者权限
     pub fn fingerprint(&self) -> &str {
         self.inner.descriptor.fingerprint()
     }
@@ -142,6 +145,7 @@ impl Object {
         Self::export_owner(executor, owner.core.owner(), contract, handler)
             .map(|object| owner.interfaces().guard_object(object))
     }
+    /// 以显式代码owner导出，不继承额外目录授权；描述非法时不登记端点
     pub fn export_owner<F>(
         executor: &LocalExecutor,
         owner: composition_core::ActivationOwner,

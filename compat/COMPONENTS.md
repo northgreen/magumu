@@ -7,6 +7,9 @@
 
 实际安装仍由 `Application` 发起，生命周期由 core 管理。宏不会创建第二套容器或运行时
 
+下文代码块是从完整例子中摘出的声明或调用片段，依赖例子中的类型与上下文，
+不作为独立编译单元；完整可执行版本以下面的example命令为准
+
 完整可运行例子：
 
 ```sh
@@ -17,7 +20,7 @@ cargo run -p example --bin components
 
 ## 1. 声明组件与接口
 
-```rust,ignore
+```text
 use composition_compat::{component_interface, GuestContext, Result};
 use composition_host::Component;
 
@@ -49,7 +52,7 @@ impl Greeter {
 
 ## 2. 组装
 
-```rust,ignore
+```text
 application.install::<Greeter>(GreeterInputs {
     prefix: "你好".into(),
 }).await?;
@@ -66,7 +69,7 @@ application.install::<Greeter>(GreeterInputs {
 
 安装到指定生命周期下：
 
-```rust,ignore
+```text
 application.install_in::<Greeter>(&parent, inputs).await?;
 ```
 
@@ -84,7 +87,7 @@ application.install_in::<Greeter>(&parent, inputs).await?;
 
 依赖使用配置选择的运行时接口：
 
-```rust,ignore
+```text
 #[inject(identity = inputs.settings.model_identity())]
 model: ModelServiceClient,
 ```
@@ -93,7 +96,7 @@ model: ModelServiceClient,
 
 默认单接口的提供身份也可以指定：
 
-```rust,ignore
+```text
 #[component(identity = inputs.settings.service_identity())]
 ```
 
@@ -101,7 +104,7 @@ model: ModelServiceClient,
 
 ## 5. 具名初始化
 
-```rust,ignore
+```text
 #[derive(Component)]
 #[component(initialize = initialize_greeter)]
 struct Greeter {
@@ -127,7 +130,7 @@ async fn initialize_greeter(
 
 Desktop 等单一状态权威可声明一组提供项：
 
-```rust,ignore
+```text
 #[derive(Component)]
 #[component(
     contracts = desktop_contracts(),
@@ -149,7 +152,7 @@ struct DesktopAssembly {
 
 生成客户端继续提供语义方法：
 
-```rust,ignore
+```text
 let name = Greeter::interface_id().key();
 let caller = application.scope("caller", vec![name.clone()]).await?;
 let greeter = GreeterClient::new(caller.require(&name).await?, caller.context())?;
@@ -212,7 +215,8 @@ revision覆盖本控制器，发现切换还校验旧provider epoch和完整导�
 无用候选通过`discard`释放编译工厂租约；方法不执行实例初始化或删除契约元数据
 
 客户端方法返回外层调用`Result`和内层`GraphReply<T>`，内层保留结构化
-`Revoked/RevisionConflict/ProviderConflict/Faulted/InvalidOperation/Assembly`分支，不能用错误文本识别撤权。
+`Committed/Revoked/RevisionConflict/ProviderConflict/Faulted/InvalidOperation/Assembly`
+分支，不能用错误文本识别撤权。Committed表示发现已提交但后续处理失败，不能按未提交重试。
 replace先在隔离realm激活完整候选，再原子切换整批发现和附属注册；失败不重跑旧工厂。
 状态权威必须同时声明`composition.authority_<name>/v1`，经quiesce/drain、领域版本校验、
 export/import、cutover/resume迁移；正常失败同步abort恢复旧权威。内置Coordinator、Desktop、
@@ -233,7 +237,7 @@ Journal策略保留稳定单写者；未知领域自行提供版本化状态合�
 | 动态清单 | `app/src/components/loading.rs` |
 
 接口格式和业务行为保持原约定：JSON Result 不改成桥接错误，已知对象使用 `ObjectRef`，回执使用 `TypedEffect`，输出转换失败不丢 `undo`。装配声明不会替代权限、取消、lease、generation 或 revision 检查
-# 紧凑字段值
+## 紧凑字段值
 
 `Value::Map`与`Value::Record.fields`使用`ValueMap`，字段按名称有序。
 可用`ValueMap::from([("name".into(), value)])`、迭代器`collect()`或

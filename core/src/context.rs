@@ -29,6 +29,7 @@ pub struct ActivationOwner {
     pub(crate) who: BindingId,
 }
 impl ActivationOwner {
+    /// 同时比较Runtime实例与激活代次；数值相同不能跨宿主互认
     pub fn same_owner(&self, other: &Self) -> bool {
         self.runtime.same_instance(&other.runtime) && self.who == other.who
     }
@@ -42,6 +43,7 @@ impl ActivationOwner {
             .request(|reply| Command::Pin(self.who, true, reply))
             .await
     }
+    /// 返回局部代次标识；此值本身不授予依赖访问权
     pub fn identity(&self) -> BindingId {
         self.who
     }
@@ -58,38 +60,45 @@ impl Drop for CallLease {
     }
 }
 impl Context {
+    /// 是否为运行时签发的清理上下文；清理使用已提交依赖
     pub fn is_cleanup(&self) -> bool {
         self.cleanup
     }
+    /// 核对上下文是否由指定Runtime签发
     pub fn belongs_to(&self, runtime: &Runtime) -> bool {
         self.runtime.same_instance(runtime)
     }
+    /// 请求所属子实例退役，不等待清理；拒绝过期代次或非直属子实例
     pub async fn retire_child(&self, child: FiberId) -> Result<()> {
         self.runtime
             .request(|reply| Command::RetireChild(self.who, child, self.cleanup, reply))
             .await
     }
+    /// 获取代码代次的租约签发者，不附带本上下文的依赖权限
     pub fn owner(&self) -> ActivationOwner {
         ActivationOwner {
             runtime: self.runtime.clone(),
             who: self.who,
         }
     }
+    /// 从已提交绑定查询真实提供者，依赖未声明或代次无效时返回错误
     pub async fn service_owner(&self, key: crate::ServiceKey) -> Result<ActivationOwner> {
         self.runtime
             .request(|reply| Command::ServiceOwner(self.who, key.0, self.cleanup, reply))
             .await
     }
 
+    /// 当前调用记账所属的实例与激活代次
     pub fn identity(&self) -> BindingId {
         self.who
     }
+    /// 克隆解析视图；其共享策略更新仍实时生效
     pub fn view(&self) -> View {
         self.view.clone()
     }
-    /// Validate an exported callable's owner without re-resolving dependencies.
-    /// Old providers remain installed during consumer cleanup, but an endpoint
-    /// from a completed or replaced activation must not run again.
+    /// 检查代次仍处于Loading、Active或Unloading，否则返回StaleActivation
+    ///
+    /// 只观察状态，不重新解析依赖，也不提供执行期间的租约保护
     pub async fn validate_installed(&self) -> Result<()> {
         let snapshot = self.runtime.status().await?;
         let valid = snapshot.get(self.who.fiber).is_some_and(|f| {
@@ -107,20 +116,27 @@ impl Context {
             Err(crate::Error::StaleActivation)
         }
     }
+    /// 钉住已安装代次，清理期仍可用；失效返回StaleActivation
+    ///
+    /// 租约随命令回复传递，未读取回复或取消等待同样会释放计数
     pub async fn pin_installed(&self) -> Result<CallLease> {
         self.runtime
             .request(|reply| Command::Pin(self.who, false, reply))
             .await
     }
 
+    /// 在本代次填充已声明服务槽；未声明、重复或过期时失败
+    ///
+    /// 激活阶段填充不立即发布，只有Active提供者的已填充槽才参与发现
     pub async fn provide<S: Send + Sync + 'static>(&self, key: Key<S>, service: S) -> Result<()> {
         self.runtime
             .request(|reply| Command::Provide(self.who, key.erased(), Arc::new(service), reply))
             .await
     }
 
-    /// Child ownership is itself tracked. Its inverse requests retirement;
-    /// dependency edges, not the ownership tree, govern resource drain order.
+    /// 在指定视图创建受管子实例，并立即登记请求子实例退役的逆操作
+    ///
+    /// 父代次失效则拒绝插入；所有权树不替代决定排空顺序的依赖图
     pub async fn spawn(&self, component: Component, view: View) -> Result<FiberId> {
         self.runtime
             .request(|reply| Command::Insert {
@@ -132,6 +148,10 @@ impl Context {
             .await
     }
 
+    /// 调用已声明服务，逐次合并元数据并在交付结果前登记Effect回执
+    ///
+    /// 访问、目标或类型校验失败返回对应Error。接受后即使取消等待，
+    /// 内核仍完成获取及回执登记，不将服务引用交给调用者
     pub async fn call<S, O>(&self, key: Key<S>, operation: O) -> Result<O::Output>
     where
         S: Send + Sync + 'static,
@@ -217,8 +237,9 @@ impl Context {
         take_output(value)
     }
 
-    /// Run an acquisition under runtime ownership. Once accepted, cancellation
-    /// of this caller cannot drop the acquisition before its inverse is stored.
+    /// 在运行时所有权下执行无服务键的资源获取，以label标记清理回执
+    ///
+    /// 接受后取消等待不会中止获取；获取返回Err必须不遗留未登记资源
     pub async fn effect<T, F, Fut>(&self, label: impl Into<String>, acquire: F) -> Result<T>
     where
         T: Send + Sync + 'static,

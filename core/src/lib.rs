@@ -1,8 +1,8 @@
-//! Dynamic composition for trusted, cooperative in-process components.
+//! 可信合作式进程内组件的动态组合内核
 //!
-//! Effects are reclaimed explicitly with [`Runtime::retire`] or
-//! [`Runtime::shutdown`]. Dropping a handle does not cancel an in-flight effect.
-//! See the crate README for the recovery boundary and service obligations.
+//! 单写者协调器拥有依赖、激活代次及回执，用户future在独立任务执行。
+//! 通过[`Runtime::retire`]或[`Runtime::shutdown`]显式等待资源回收；
+//! 丢弃句柄不取消在途副作用。README说明恢复边界与可信适配器义务
 #![doc = include_str!("../README.md")]
 mod coeffect;
 mod context;

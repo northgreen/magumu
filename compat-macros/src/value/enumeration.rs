@@ -20,7 +20,9 @@ pub(super) fn generate(name: &Ident, type_name: &TokenStream, data: &DataEnum) -
     }
     ValueFragments {
         shape: quote! {
-            ::composition_compat::Shape::Variant(::std::collections::BTreeMap::from([#(#shapes),*]))
+            ::composition_compat::Shape::Variant(
+                ::std::collections::BTreeMap::from([#(#shapes),*])
+            )
         },
         encode: quote!(match self { #(#encodes),* }),
         decode: decode_variant(name, type_name, &decodes),
@@ -88,7 +90,11 @@ fn decode_case(case: &str, pattern: &TokenStream, fields: &FieldSet<'_>) -> Toke
 
 fn decode_variant(name: &Ident, type_name: &TokenStream, decodes: &[TokenStream]) -> TokenStream {
     quote! {
-        let ::composition_compat::Value::Variant { type_name, case, value: payload } = value else {
+        let ::composition_compat::Value::Variant {
+            type_name,
+            case,
+            value: payload,
+        } = value else {
             return Err(::composition_compat::Error::ValueType(stringify!(#name)));
         };
         if type_name.as_str() != #type_name {

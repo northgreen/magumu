@@ -38,7 +38,11 @@ fn client_signatures_preserve_context_injection_effect_output_and_renaming() {
     let input = parse_quote! {
         impl Service {
             #[component_method(name = "wire-call")]
-            pub async fn call(&self, ctx: GuestContext, value: u64) -> Result<TypedEffect<String>> {
+            pub async fn call(
+                &self,
+                ctx: GuestContext,
+                value: u64,
+            ) -> Result<TypedEffect<String>> {
                 unreachable!()
             }
             pub fn read(&self, value: bool) -> Result<u32> { unreachable!() }
@@ -55,18 +59,37 @@ fn client_signatures_preserve_context_injection_effect_output_and_renaming() {
     assert_eq!(
         signatures(client),
         expected(vec![
-            parse_quote! { fn in_context(&self, context: ::composition_compat::GuestContext) -> Self },
             parse_quote! {
-                fn new_at(object: ::composition_compat::Object,
+                fn in_context(
+                    &self,
+                    context: ::composition_compat::GuestContext
+                ) -> Self
+            },
+            parse_quote! {
+                fn new_at(
+                    object: ::composition_compat::Object,
                     context: ::composition_compat::GuestContext,
-                    interface: ::composition_compat::InterfaceId) -> ::composition_compat::Result<Self>
+                    interface: ::composition_compat::InterfaceId
+                ) -> ::composition_compat::Result<Self>
             },
             parse_quote! {
-                fn new(object: ::composition_compat::Object,
-                    context: ::composition_compat::GuestContext) -> ::composition_compat::Result<Self>
+                fn new(
+                    object: ::composition_compat::Object,
+                    context: ::composition_compat::GuestContext
+                ) -> ::composition_compat::Result<Self>
             },
-            parse_quote! { async fn call(&self, argument_1: u64) -> ::composition_compat::Result<String> },
-            parse_quote! { async fn read(&self, argument_0: bool) -> ::composition_compat::Result<u32> },
+            parse_quote! {
+                async fn call(
+                    &self,
+                    argument_1: u64
+                ) -> ::composition_compat::Result<String>
+            },
+            parse_quote! {
+                async fn read(
+                    &self,
+                    argument_0: bool
+                ) -> ::composition_compat::Result<u32>
+            },
         ])
     );
     let original = implementation(&file, "Service", false);
@@ -106,11 +129,22 @@ fn generic_value_signature_preserves_where_clause_and_adds_only_value_bound() {
         signatures(item),
         expected(vec![
             parse_quote! {
-                fn shape(types: &mut ::std::collections::BTreeMap<String, ::composition_compat::Shape>)
-                    -> ::composition_compat::Shape
+                fn shape(
+                    types: &mut ::std::collections::BTreeMap<
+                        String,
+                        ::composition_compat::Shape
+                    >
+                ) -> ::composition_compat::Shape
             },
-            parse_quote! { fn into_value(self) -> ::composition_compat::Result<::composition_compat::Value> },
-            parse_quote! { fn from_value(value: ::composition_compat::Value) -> ::composition_compat::Result<Self> },
+            parse_quote! {
+                fn into_value(self)
+                    -> ::composition_compat::Result<::composition_compat::Value>
+            },
+            parse_quote! {
+                fn from_value(
+                    value: ::composition_compat::Value
+                ) -> ::composition_compat::Result<Self>
+            },
         ])
     );
 }

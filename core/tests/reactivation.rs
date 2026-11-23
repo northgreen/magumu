@@ -1,3 +1,4 @@
+//! 父代次重激活前回收旧子树和服务预留，防止新一代工厂碰到旧槽冲突
 mod support;
 use composition_core::*;
 use std::sync::{Arc, Mutex};

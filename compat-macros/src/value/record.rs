@@ -37,7 +37,10 @@ fn decode(name: &Ident, type_name: &TokenStream, fields: &FieldSet<'_>) -> Token
     let decode_fields = fields.decode();
     let construct = fields.construct(quote!(Self));
     quote! {
-        let ::composition_compat::Value::Record { type_name, mut fields } = value else {
+        let ::composition_compat::Value::Record {
+            type_name,
+            mut fields,
+        } = value else {
             return Err(::composition_compat::Error::ValueType(stringify!(#name)));
         };
         if type_name.as_str() != #type_name || fields.len() != #len {

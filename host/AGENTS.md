@@ -3,15 +3,43 @@
 包名composition_host；必须在Tokio LocalSet中创建，Application持有一个core Runtime、一个compat LocalExecutor和统一Interfaces目录。agent、TUI和宿主扩展共享同一个Application，不在子系统中私建Runtime
 
 - lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
-- assembly.rs：ComponentAssembly/PreparedAssembly/InstalledComponent；Component派生的inject字段生成同一Dependency描述及resolve，input只接收可信宿主参数。install/install_in复用core挂载；多接口检查返回集合，初始化部分失败保留原回执清理。动态清单用PreparedAssembly::native保留Continue/自发布和受限Interfaces，不另建容器
-- portable_assembly.rs：prepare_assembly校验并冻结全子图的编译工厂及inputs；PreparedGraph.assembly复用PreparedAssembly挂载，真实core父子所有权和逐阶段Continue，最终Object集合与提供声明精确一致。install_in等待整棵子图Active并回收失败的新子图，取消观察提交dispose；不能用全局settle等代码租约释放。各节点只解析自己的requires/provides；子图不在激活时重新发现Backend
-- graph.rs与graph/interface.rs：宿主显式approve_graph_control后才签发管理Object；普通Kernel不附带此能力。inspect/define/prepare/difference/mount/replace/retire及可撤销委托管理受管实例。replace在隔离realm激活，通过core批次切换发现；异步边界后复核授权和revision，GraphReply保留Revoked/RevisionConflict类型。app另行负责持久full_product批准，不把宿主签发入口暴露给普通Kernel
-- PreparedGraph.register_contracts在复制guarded目录前向Application唯一目录登记整树契约；prepare仍不修改应用目录。ownership.rs按真实子树计算替换覆盖：完整替换回收受管根及无导出中间节点，兄弟服务的部分替换保留祖先，最后一个剩余服务切走后回收旧根。替换服务祖先若遗漏存活子服务则在cutover前显式InvalidOperation拒绝，不能让core的祖先退役误删子服务。tests/graph_ownership.rs直接验证外部调用、异步undo、部分替换及多轮fiber/endpoint稳定
-- authority/transition.rs：迁移未知服务时从旧provider的真实导出反查authority协议，候选省略sidecar也必须拒绝。new_typed声明领域snapshot结构，导出、validate和import统一校验；宿主同时校验主体、revision、服务及continuity的原始签发者和完整契约。正常迁移/发现提交失败须等待所有已冻结权威abort后返回，Drop仅兜底调用者取消；不能一项恢复失败就跳过其余项
-- authority/recovery.rs：Application登记稳定状态的弱引用；撤权后在隔离realm装配可信原生门面，通过完整发现批次替换旧入口，再回收旧门面。不能提前retire旧绑定后用expected=None发布，core仍保留旧预约的完整导出校验。恢复不重建Coordinator/Desktop引擎，不重放Run
+- assembly.rs：ComponentAssembly/PreparedAssembly/InstalledComponent；Component派生的
+  inject字段生成同一Dependency描述及resolve，input只接收可信宿主参数。
+  install/install_in复用core挂载；多接口检查返回集合，初始化部分失败保留原回执清理。
+  动态清单用PreparedAssembly::native保留Continue/自发布和受限Interfaces，不另建容器
+- portable_assembly.rs：prepare_assembly校验并冻结全子图的编译工厂及inputs；
+  PreparedGraph.assembly复用PreparedAssembly挂载，真实core父子所有权和逐阶段Continue，
+  最终Object集合与提供声明精确一致。install_in等待整棵子图Active并回收失败的新子图，
+  取消观察提交dispose；不能用全局settle等代码租约释放。
+  各节点只解析自己的requires/provides；子图不在激活时重新发现Backend
+- graph.rs与graph/interface.rs：宿主显式approve_graph_control后才签发管理Object；
+  普通Kernel不附带此能力。
+  inspect/define/prepare/difference/mount/replace/retire及可撤销委托管理受管实例。
+  replace在隔离realm激活，通过core批次切换发现；异步边界后复核授权和revision，
+  GraphReply保留Revoked/RevisionConflict类型。app另行负责持久full_product批准，
+  不把宿主签发入口暴露给普通Kernel
+- PreparedGraph.register_contracts在复制guarded目录前向Application唯一目录登记整树契约；
+  prepare仍不修改应用目录。ownership.rs按真实子树计算替换覆盖：
+  完整替换回收受管根及无导出中间节点，兄弟服务的部分替换保留祖先，
+  最后一个剩余服务切走后回收旧根。替换服务祖先若遗漏存活子服务则在cutover前显式
+  InvalidOperation拒绝，不能让core的祖先退役误删子服务。
+  tests/graph_ownership.rs直接验证外部调用、异步undo、部分替换及多轮fiber/endpoint稳定
+- authority/transition.rs：迁移未知服务时从旧provider的真实导出反查authority协议，
+  候选省略sidecar也必须拒绝。new_typed声明领域snapshot结构，导出、validate和import统一校验；
+  宿主同时校验主体、revision、服务及continuity的原始签发者和完整契约。
+  正常迁移/发现提交失败须等待所有已冻结权威abort后返回，Drop仅兜底调用者取消；
+  不能一项恢复失败就跳过其余项
+- authority/recovery.rs：Application登记稳定状态的弱引用；撤权后在隔离realm装配可信原生门面，
+  通过完整发现批次替换旧入口，再回收旧门面。不能提前retire旧绑定后用expected=None发布，
+  core仍保留旧预约的完整导出校验。恢复不重建Coordinator/Desktop引擎，不重放Run
 - product.rs：显式批准的ProductControl按发现revision枚举真实服务，open为调用者创建受管Scope并返回继承撤权链的实际Object；目录描述不等于调用权限，已open的嵌套对象同样实时撤权
-- app/tests/openness.rs通过真实外部Lua与晚编译native验证产品契约和未知状态；openness_concurrency.rs在隔离SQLite上运行双进程维护、取消与四主体检索。端点归零须同时观察关闭前core树为空；仅executor.close返回成功不算scope/代码owner已清空
-- language.rs：prepare_language短暂解析Backend发现入口，Compiled固定原工厂；retain让代码generation Scope随派生工厂存活，discovery仅绑定可退役的入口。scope_root用于可信长寿命代码代次，不继承临时加载动作。实例最先登记Object.pin_owner租约，最后释放，根关闭时必须先完成VM清理再允许语言代次退役
+- app/tests/openness.rs通过真实外部Lua与晚编译native验证产品契约和未知状态；
+  openness_concurrency.rs在隔离SQLite上运行双进程维护、取消与四主体检索。
+  端点归零须同时观察关闭前core树为空；仅executor.close返回成功不算scope/代码owner已清空
+- language.rs：prepare_language短暂解析Backend发现入口，Compiled固定原工厂；
+  retain让代码generation Scope随派生工厂存活，discovery仅绑定可退役的入口。
+  scope_root用于可信长寿命代码代次，不继承临时加载动作。
+  实例最先登记Object.pin_owner租约，最后释放，根关闭时必须先完成VM清理再允许语言代次退役
 - 语言固定describe/prepare/instantiate通过compat::language生成Client调用；retain/discovery仍按传入对象契约转发事先未知的方法，不把任意业务对象降级成固定语言接口，也不复制契约或改变签发来源
 - 语言Backend/工厂契约均为v2；prepare_language直接接收Prepare并消费Description，Compiled保留结构化请求及原工厂代次，instantiate传Instantiate记录，不序列化JSON
 - Compiled.endpoint_with_inputs把实例输入与编译参数分开；endpoint旧入口显式传Null。跨ABI工厂须重编译以接受Instantiate.inputs，不提供旧开发协议兼容层
@@ -27,12 +55,24 @@ Service和Scope不在Drop中执行异步清理。Scope最后一个句柄丢弃�
 
 scope会继承compat::active_context中的真实调用者作为父作用域，但必须验证属于同一Runtime；跨服务派生的短作用域不能挂到代码提供者或另一应用下。provide/mount仍显式装配到应用根，避免共享服务随某个Run一起退役
 
-provide_with声明服务依赖；provide_in和scope_in显式绑定父作用域并继承其View，供UI等独立所有权子树使用。provide_bundle_in让同一状态权威发布多个契约并验证返回集合完全一致，不能为公开/受限门面复制状态权威。provider只读取当前可发现的提供者身份，不返回服务值或提供调用权限
+provide_with声明服务依赖；provide_in和scope_in显式绑定父作用域并继承其View，
+供UI等独立所有权子树使用。provide_bundle_in让同一状态权威发布多个契约，
+并验证返回集合完全一致，不能为公开/受限门面复制状态权威。
+provider只读取当前可发现的提供者身份，不返回服务值或提供调用权限
 
-业务组件优先derive(Component)和install/install_in，不再同时手写依赖字符串与require_object。prepare固化动态身份，激活只克隆绑定、解析原身份并创建对象；初始化/导出是显式具名函数。ClientBinding只生成契约/构造受检客户端，Dependency不会解析未声明服务或借装配时机扩大权限。既有provide接口保留为通用底层，不能让业务并存两份装配实现
+业务组件优先derive(Component)和install/install_in，
+不再同时手写依赖字符串与require_object。prepare固化动态身份，
+激活只克隆绑定、解析原身份并创建对象；初始化/导出是显式具名函数。
+ClientBinding只生成契约/构造受检客户端，
+Dependency不会解析未声明服务或借装配时机扩大权限。
+既有provide接口保留为通用底层，不能让业务并存两份装配实现
 
 tests/assembly.rs、assembly_bundle.rs覆盖依赖重绑定、动态身份只求值一次、初始化失败回收、重复依赖去重、缺失依赖错误、多接口单owner和跨Runtime父域拒绝；最终须连同所有动态模块和PTY运行，不能只验宏展开
 
 Application.cancellation提供根关闭信号，Run使用其子token；shutdown先触发协作取消，再退役树。core自动回收已移除子组件对应的父级退役回执，短作用域不会在长寿命应用根累积无效回执
 
 request_shutdown只发出根停止意图，不能替代shutdown。UI接收到明确的应用退出操作时先恢复终端，再请求根停止并排空提交；应用所有者最终shutdown通过Coordinator的逆操作绑定清理上下文并完成Journal检查点，不能在根已取消后先等待普通Stop而形成等待环
+
+公开文档使用`RUSTDOCFLAGS='-D missing_docs -D rustdoc::broken_intra_doc_links'`
+及`cargo doc -p composition_host --no-deps`验证；重点说明Scope与代码owner的区别，
+以及GraphReply内外层错误、候选取消和状态连续性的显式协议

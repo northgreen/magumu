@@ -8,14 +8,23 @@ use std::collections::BTreeMap;
 /// `Float` 可在 Rust 中暂时构造非法数值，但跨 Value/JSON 边界时必定拒绝。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Data {
+    /// 空值
     Null,
+    /// 布尔数据
     Bool(bool),
+    /// 有符号64位整数
     Integer(i64),
+    /// 无符号64位整数
     Unsigned(u64),
+    /// 边界转换时检查有限性的浮点数据
     Float(f64),
+    /// UTF-8文本
     String(String),
+    /// 二进制数据，无法隐式进入JSON
     Bytes(Vec<u8>),
+    /// 有序数据列表
     List(Vec<Data>),
+    /// 无协议标签解释的字符串键数据映射
     Map(BTreeMap<String, Data>),
 }
 

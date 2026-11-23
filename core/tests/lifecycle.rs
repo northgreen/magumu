@@ -1,3 +1,4 @@
+//! 服务发布、独立回收、LIFO及修订的真实生命周期验收，保留兄弟组件状态
 mod support;
 use composition_core::*;
 use std::sync::{Arc, Mutex, atomic::Ordering};

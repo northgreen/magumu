@@ -1,3 +1,4 @@
+//! 实际受管调用验证域隔离、元数据实时合并及继承依赖的排空顺序
 mod support;
 use composition_core::*;
 use std::sync::{Arc, Mutex};

@@ -309,11 +309,20 @@ async fn repeated_fields_share_a_dependency_slot_but_both_resolve() {
 }
 #[tokio::test]
 async fn missing_dependency_returns_an_error_and_reclaims_the_unstarted_component() {
-    tokio::task::LocalSet::new().run_until(async{
-        let app=Application::new();app.start().await.unwrap();
-        let result=app.install::<Consumer>(ConsumerInputs{suffix:"!".into()}).await;
-        assert!(matches!(result,Err(composition_compat::Error::InvalidDefinition(message))if message.contains("依赖未就绪")));
-        app.shutdown().await.unwrap();
-        assert_eq!(app.executor().live_endpoints(),0);
-    }).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = Application::new();
+            app.start().await.unwrap();
+            let result = app
+                .install::<Consumer>(ConsumerInputs { suffix: "!".into() })
+                .await;
+            assert!(matches!(
+                result,
+                Err(composition_compat::Error::InvalidDefinition(message))
+                    if message.contains("依赖未就绪")
+            ));
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
 }

@@ -1,3 +1,6 @@
+//! 协调器命令处理：同步校验身份和声明，再将用户工作交给独立任务
+//!
+//! 此处不能await用户逻辑；插入和提供成功后立即登记逆操作，取消回复不撤销责任
 use super::{
     driver::Driver,
     protocol::{Command, Event, Reply},
@@ -151,7 +154,7 @@ impl Driver {
                     runtime: self.runtime.clone(),
                     who,
                 });
-                // A dropped reply drops the lease and queues Unpin as well.
+                // 租约由回复拥有，接收方消失也会Drop并排队Unpin，避免取消泄漏计数
                 let _ = reply.send(result);
             }
             Command::Unpin(who) => self.unpin(who),
@@ -220,8 +223,8 @@ impl Driver {
         }
         if let Some(who) = parent {
             self.state.check(who, false)?;
-            // Inherited declarations become explicit effective dependencies so
-            // child cleanup cannot outlive the ancestor's committed capability.
+            // 将继承能力落实为子节点显式依赖，使子清理独立钉住原提供者，
+            // 不能仅靠父节点的依赖边推断子资源已经排空
             let inherited = self.state.fiber(who)?.component.spec.inject.clone();
             for (key, metadata) in inherited {
                 if !component.spec.provide.contains(&key) {

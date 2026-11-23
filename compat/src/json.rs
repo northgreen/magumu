@@ -1,5 +1,8 @@
 //! JSON数据编解码；不将能力、字节或名义类型隐式抹成JSON
 use crate::{Error, Result, Value};
+/// 解析不超过16MiB及64层的数据JSON，非法文本返回InvalidValue
+///
+/// 优先采用i64整数分支，再尝试u64；对象始终是Map，不能编码能力
 pub fn json_decode(input: &str) -> Result<Value> {
     if input.len() > 16_777_216 {
         return Err(Error::InvalidValue {
@@ -48,6 +51,7 @@ fn decode(value: serde_json::Value, depth: usize) -> Result<Value> {
         ),
     })
 }
+/// 消费纯数据Value输出最多16MiB的JSON；拒绝能力、字节、名义值和非有限数
 pub fn json_encode(value: Value) -> Result<String> {
     let data = encode(value, 0)?;
     let result = serde_json::to_string(&data).map_err(|_| Error::ValueType("JSON data"))?;

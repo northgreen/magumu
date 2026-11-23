@@ -1,3 +1,4 @@
+//! 有界无环依赖调度与纯参考模型对照；只在无失败且服务完整的假设下比较
 mod support;
 use composition_core::*;
 use proptest::prelude::*;

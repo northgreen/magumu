@@ -20,14 +20,19 @@ impl std::fmt::Display for ValuePath<'_> {
     }
 }
 
+/// 跨语言名义接口身份；根名称与非零主版本一起参与指纹
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceId {
+    /// 非空ASCII命名空间，允许字母数字及._-
     pub namespace: String,
+    /// 与命名空间使用相同字符规则的接口名
     pub name: String,
+    /// 非零协议主版本，不是实现版本
     pub major: u32,
 }
 impl InterfaceId {
+    /// 检查名称和版本，非法时返回InvalidContract
     pub fn validate(&self) -> Result<()> {
         let valid = |s: &str| {
             !s.is_empty()
@@ -41,40 +46,72 @@ impl InterfaceId {
         }
         Ok(())
     }
+    /// 生成namespace.name/vN目录键；调用者需先校验身份
     pub fn key(&self) -> String {
         format!("{}.{}/v{}", self.namespace, self.name, self.major)
     }
 }
+/// 严格协议形状；名义类型通过Ref指向Contract.types，递归值限制64层
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Shape {
+    /// 有限数值、有限深度的动态值，不跳过基础合法性检查
     Dynamic,
+    /// 空值
     Null,
+    /// 布尔值
     Bool,
-    Integer { signed: bool, bits: u8 },
-    Float { bits: u8 },
+    /// 有符号性与位宽均精确匹配的整数
+    Integer {
+        /// true使用有符号整数分支
+        signed: bool,
+        /// 只接受8、16、32、64
+        bits: u8,
+    },
+    /// 有限浮点值
+    Float {
+        /// 只接受32或64，32位额外检查可表示范围
+        bits: u8,
+    },
+    /// UTF-8字符串
     String,
+    /// 不隐式编码为字符串的二进制数据
     Bytes,
+    /// 同一元素形状的有序列表
     List(Box<Shape>),
+    /// 字符串键到同一值形状的映射
     Map(Box<Shape>),
+    /// 位置和长度均精确匹配的列表
     Tuple(Vec<Shape>),
+    /// 字段集合精确匹配的结构记录
     Record(BTreeMap<String, Shape>),
+    /// 分支名称到其负载形状的映射
     Variant(BTreeMap<String, Shape>),
+    /// 名义类型引用，必须存在且不能构成纯别名环
     Ref(String),
+    /// 显式委托的Endpoint能力
     Callable,
+    /// 指定根接口的Object能力；类型化客户端还会核对完整指纹
     Object(InterfaceId),
 }
+/// 一个方法的外部参数顺序与返回形状，不含宿主注入参数
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Method {
+    /// 按位置排列的外部参数
     pub arguments: Vec<Shape>,
+    /// 成功返回值形状
     pub output: Shape,
 }
+/// 可发现的完整接口描述；可变描述每次公开校验都重新验证类型图
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Contract {
+    /// 根名义接口身份
     pub interface: InterfaceId,
+    /// 名义DTO及递归引用图
     pub types: BTreeMap<String, Shape>,
+    /// 按wire名称索引的方法，不允许空集合或空名称
     pub methods: BTreeMap<String, Method>,
 }
 impl Contract {
@@ -102,6 +139,7 @@ impl Contract {
         }
         Ok(())
     }
+    /// 检查身份、引用、位宽、类型深度和纯别名环；失败返回InvalidContract
     pub fn validate(&self) -> Result<()> {
         self.interface.validate()?;
         if self.methods.is_empty() {
@@ -168,11 +206,15 @@ impl Contract {
         }
         Ok(())
     }
+    /// 完整校验后对排序序列化描述计算SHA-256；不包含对象或权限状态
     pub fn fingerprint(&self) -> Result<String> {
         self.validate()?;
         let bytes = serde_json::to_vec(self).map_err(|e| Error::InvalidContract(e.to_string()))?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
+    /// 重新验证描述并严格检查参数数量、字段和名义身份
+    ///
+    /// 未知方法返回UnknownMethod，值错误携带InvalidValue路径
     pub fn check_arguments(&self, name: &str, values: &[Value]) -> Result<()> {
         self.validate()?;
         self.check_arguments_validated(name, values)
@@ -198,6 +240,7 @@ impl Contract {
         }
         Ok(())
     }
+    /// 重新验证描述及返回值；获取资源后的错误仍须由调用方保留undo
     pub fn check_output(&self, name: &str, value: &Value) -> Result<()> {
         self.validate()?;
         self.check_output_validated(name, value)

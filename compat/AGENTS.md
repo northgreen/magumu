@@ -2,18 +2,29 @@
 
 Interfaces.restricted复用明确授予接口的原服务槽，保留类型描述发现但不授予其他服务解析；with_interfaces保留调用方core身份和资源记账，只替换解析目录。脚本函数/回调沿用代码所有者目录，不能借调用方私有目录扩大能力
 
-GuestContext::invoke在进入core.effect前同时检查caller目录与Endpoint原授权链，保留已撤销回调的Error::CapabilityRevoked；Endpoint::call仍在实际分发前复核。不能把权限检查移到跨语言回调正文，也不能以字符串ActivationFailed冒充明确撤权类型。受内核监管的cleanup保持既有清理豁免，撤权不能切断逆操作责任
+GuestContext::invoke在进入core.effect前同时检查caller目录与Endpoint原授权链，
+保留已撤销回调的Error::CapabilityRevoked；Endpoint::call仍在实际分发前复核。
+不能把权限检查移到跨语言回调正文，也不能以字符串ActivationFailed冒充明确撤权类型。
+受内核监管的cleanup保持既有清理豁免，撤权不能切断逆操作责任
 
 包名 `composition_compat`，不依赖解释器
 
 - `interface.rs`：语言无关的 Definition/Backend/Loader、版本化接口身份、受管 GuestContext 和内核代理激活
 - `executor.rs`：LocalSet 分发器、本地可调用对象与逆操作所有权；真实语言对象保持 !Send，只有句柄和结果跨越内核命令边界
 - `value.rs`：有所有权的跨语言值与可调用能力
-- `value/map.rs`：Map与Record的ValueMap使用排序连续字段，仅占实际值槽位；数组/迭代器collect与BTreeMap双向From保持排序及最后写入语义，支持insert/remove/get/索引/借用和拥有型迭代。ABI封包仍采用原有严格Wire映射，重复字段仍在解码边界拒绝。Object内部共享不可变描述与原owner/origin，克隆不改变授权或租约检查
+- `value/map.rs`：Map与Record的ValueMap使用排序连续字段，仅占实际值槽位；
+  数组/迭代器collect与BTreeMap双向From保持排序及最后写入语义，
+  支持insert/remove/get/索引/借用和拥有型迭代。
+  ABI封包仍采用原有严格Wire映射，重复字段仍在解码边界拒绝。
+  Object内部共享不可变描述与原owner/origin，克隆不改变授权或租约检查
 - `contract.rs`：可发现契约、版本身份、规范指纹和严格值校验
 
 值校验成功路径只借用地址段，错误时再生成完整InvalidValue.path；字段集合、名义身份和深度预算保持严格。生成接口通过ExportObject::contract_fingerprint复用固定身份的成功指纹，不缓存对象/owner/权限；new_at的不同运行时身份仍计算完整契约指纹，不能复用默认身份结果
-ContractDescriptor构造时完整校验并冻结类型图及规范指纹，调用只省略不可变描述的重复验证，实际值仍逐字段检查。生成接口复用固定DTO描述；动态身份各自生成完整描述，最多缓存64项。描述缓存不含Object、owner、caller、目录或CallLease；可变Contract的公开check方法仍每次验证描述
+ContractDescriptor构造时完整校验并冻结类型图及规范指纹，
+调用只省略不可变描述的重复验证，实际值仍逐字段检查。
+生成接口复用固定DTO描述；动态身份各自生成完整描述，最多缓存64项。
+描述缓存不含Object、owner、caller、目录或CallLease；
+可变Contract的公开check方法仍每次验证描述
 portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值没有自动卸载析构，避免描述图跨每次映像加载遗留。宿主本地固定接口的描述缓存与此边界区分
 - `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
@@ -21,10 +32,21 @@ portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值�
 - `containers.rs`：标准集合/定长数组/共享数据指针及平台整数转换；HashMap固定排序，Set拒绝重复，usize/isize以u64/i64描述并检查本机范围，Rc/Arc不保留跨语言指针身份
 - `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定
 - `language.rs`：开放Backend的describe/prepare与编译工厂instantiate契约、严格能力/执行限制及业务代次包装；language生成的对象/回调绑定业务owner，不能以运行时owner寿命延长业务调用权限
-- `language/types.rs`：语言v2稳定DTO；Description以Capability集合及OptionsSchema声明能力，Prepare.options是Data且要求Map根节点，Instantiate.kernel显式委托内核、inputs独立传实例值或明确能力。Limits的Serde仅用于外部配置，不用于Backend组件传输；旧Backend需重编译
-- `assembly.rs`：AssemblyDefinition/AssemblyFactory/AssemblyInstance结构化协议；输入Shape和名义types、requires/provides完整Contract、每节点backend_options及子图分别声明。验证限制16层/256节点并拒绝重复提供者，不执行工厂或把inputs塞入语言选项。Rust宿主资源输入仍保持独立类型，跨ABI不能传Rc
+- `language/types.rs`：语言v2稳定DTO；Description以Capability集合及OptionsSchema
+  声明能力，Prepare.options是Data且要求Map根节点，Instantiate.kernel显式委托内核、
+  inputs独立传实例值或明确能力。Limits的Serde仅用于外部配置，
+  不用于Backend组件传输；旧Backend需重编译
+- `assembly.rs`：AssemblyDefinition/AssemblyFactory/AssemblyInstance结构化协议；
+  输入Shape和名义types、requires/provides完整Contract、每节点backend_options及子图
+  分别声明。验证限制16层/256节点并拒绝重复提供者，不执行工厂或把inputs塞入语言选项。
+  Rust宿主资源输入仍保持独立类型，跨ABI不能传Rc
 
-Object.owner是当前调用保护的所属代次，origin是最初签发对象的owner。language::bind_value增加业务保护时必须保留origin，不能把宿主授予的真实对象变成身份不明的假代理；相同契约的自建对象仍有自己的origin。核对能力签发者用Object.originates_from(Runtime, BindingId)，同时检查Runtime实例；BindingId数值不是全局唯一，也不是权限令牌。新注册可用pin_live_owner拒绝退役代理；这些API均不授予目录解析或全局Runtime控制权限
+Object.owner是当前调用保护的所属代次，origin是最初签发对象的owner。
+language::bind_value增加业务保护时必须保留origin，
+不能把宿主授予的真实对象变成身份不明的假代理；相同契约的自建对象仍有自己的origin。
+核对能力签发者用Object.originates_from(Runtime, BindingId)，同时检查Runtime实例；
+BindingId数值不是全局唯一，也不是权限令牌。
+新注册可用pin_live_owner拒绝退役代理；这些API均不授予目录解析或全局Runtime控制权限
 - `resources.rs`：本地 TaskHandle 和有界 StreamHandle、合作式取消、关闭优先级
 - `tests/local.rs`：非 Send 资源获取、等待者取消、精确线程归属和动态接口身份回归
 
@@ -34,9 +56,15 @@ Object.owner是当前调用保护的所属代次，origin是最初签发对象�
 
 服务处理器接收调用者 Context，句柄调用代表显式能力委托。接口名是版本化名义契约，不是结构模式；动态名称映射到唯一内核键，不泄漏静态字符串
 
-对象接口通过declare_contract/provide_object/require_object共享一个服务槽。完整契约指纹用于注册和类型化引用匹配，不能用Rust TypeId跨语言或跨动态库判断身份。Record/Variant保留名义类型名，字段必须精确匹配；拒绝未知引用、非法位宽和纯别名循环。对象方法输出校验必须发生在保留Effect.undo的路径上
+对象接口通过declare_contract/provide_object/require_object共享一个服务槽。
+完整契约指纹用于注册和类型化引用匹配，不能用Rust TypeId跨语言或跨动态库判断身份。
+Record/Variant保留名义类型名，字段必须精确匹配；拒绝未知引用、非法位宽和纯别名循环。
+对象方法输出校验必须发生在保留Effect.undo的路径上
 
-旧Key<S>通过bind_native/bind_native_with复用原服务槽。自动导出S的dispatch在LocalDispatcher所属线程执行，M沿用原生Metadata::merge；Context参数由宿主注入。原生代理每次核对提供者BindingId，拒绝跨域或新提供者错配。注册更新前检查重复，不能在declare传统名称时覆盖native目录
+旧Key<S>通过bind_native/bind_native_with复用原服务槽。
+自动导出S的dispatch在LocalDispatcher所属线程执行，M沿用原生Metadata::merge；
+Context参数由宿主注入。原生代理每次核对提供者BindingId，拒绝跨域或新提供者错配。
+注册更新前检查重复，不能在declare传统名称时覆盖native目录
 
 Kernel只授予受管能力，不暴露全局Runtime管理员权限；子组件retire需校验父代次。任务/流用Object表示，引用不等于无限延长owner激活；逆操作关闭或取消资源，仍按内核规则等待已接受工作。动态契约的Dynamic表示有界动态值，不放弃有限数值/深度检查
 
@@ -45,3 +73,7 @@ ForeignActivation读取continue分支后保存下一Endpoint并返回Step::Conti
 导出脚本函数通过 GuestContext::pin_installed 钉住创建自己的激活，不是钉住调用者。CallLease 必须随内核回复传递，避免取消泄漏计数；Drop 通过命令释放。拒绝已结束代次的句柄。提供者租约保护在途执行，不保证未来任意外部副作用
 
 运行 `cargo test -p composition_compat` 和工作区 Clippy。先 shutdown 运行时，再 executor.close。close 必须拒绝待执行或失败逆操作，不能仅因丢弃可调用引用就宣称资源已清理
+
+公开文档使用`RUSTDOCFLAGS='-D missing_docs -D rustdoc::broken_intra_doc_links'`
+及`cargo doc -p composition_compat --no-deps`验证；README的完整Rust例子纳入文档测试。
+COMPONENTS中的摘录明确标记text并链接可执行example，不用ignore隐藏未定义上下文

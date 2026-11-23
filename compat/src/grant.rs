@@ -5,6 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// 可撤销、可再委托的能力令牌；克隆共享失效状态，重新批准不复活旧令牌
 #[derive(Clone)]
 pub struct CapabilityGrant {
     live: Arc<AtomicBool>,
@@ -44,6 +45,7 @@ impl CapabilityGrant {
         grant.check()?;
         Ok(grant)
     }
+    /// 同步检查本令牌、全部祖先及外部授权源；失败永久关闭当前令牌
     pub fn check(&self) -> Result<()> {
         if !self.live.load(Ordering::Acquire) {
             return Err(Error::CapabilityRevoked);
@@ -65,6 +67,7 @@ impl CapabilityGrant {
         self.live.store(false, Ordering::Release);
     }
 
+    /// 仅从当前有效令牌创建子委托；子令牌撤销不影响父，祖先撤销影响全部子孙
     pub fn delegate(&self) -> Result<Self> {
         self.check()?;
         Ok(Self {

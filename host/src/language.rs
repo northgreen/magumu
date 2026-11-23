@@ -61,6 +61,7 @@ impl Application {
     }
 }
 impl Compiled {
+    /// 创建以Null为实例输入的激活端点，仍绑定原编译工厂代次
     pub fn endpoint(&self, application: &Application, interfaces: Interfaces) -> Result<Endpoint> {
         self.endpoint_with_inputs(application, interfaces, Value::Null)
     }
@@ -126,6 +127,7 @@ impl Compiled {
             })
         })
     }
+    /// 用已准备工厂建立core定义，声明依赖但不重新发现Backend或立即激活
     pub fn component(
         &self,
         application: &Application,
@@ -174,6 +176,7 @@ pub fn retain(
 ) -> Result<Object> {
     object.retain(&executor, scope.context(), scope)
 }
+/// 创建可退役的发现代理；仅工厂/派生能力持有代码Scope，入口不延长业务owner
 pub fn discovery(
     executor: &composition_compat::LocalExecutor,
     owner: composition_compat::GuestContext,

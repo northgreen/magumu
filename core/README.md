@@ -97,7 +97,11 @@ runtime.shutdown().await?;
 
 父实例开启下一次激活前，上一代已退役且清理完毕的子实例按子节点优先顺序移除，释放服务预留，以便新一代重新创建
 
-实例存在期间，`retire(id)` 单调且幂等。`remove(id)` 要求实例已退役、已清理且无子节点；`remove_tree(id)` 按子节点优先顺序移除清理完毕的子树。`revise(id, component, view)` 先退役并移除旧子树，再插入新实例，尽可能保留父级归属。修订等待全局静止；运行时存在清理故障时返回错误
+实例存在期间，`retire(id)`单调且幂等。
+`remove(id)`要求实例已退役、已清理且无子节点；
+`remove_tree(id)`按子节点优先顺序移除清理完毕的子树。
+`revise(id, component, view)`先退役并移除旧子树，再插入新实例，
+尽可能保留父级归属。修订等待全局静止；运行时存在清理故障时返回错误
 
 ## 失败与恢复边界
 
@@ -109,7 +113,12 @@ runtime.shutdown().await?;
 
 停止外层 Tokio 运行时前，必须调用并等待 `shutdown()`。丢弃 Runtime/Context 不会执行异步清理；直接关闭 Tokio 仍可能中止其任务
 
-线程绑定的嵌入语言应在 Tokio `LocalSet` 中使用 `Runtime::new_local()`，内核通过 `spawn_local` 留在所属线程。内核代理仍满足 Send，真实的非 Send 解释器对象、工厂与逆操作由 [`composition_compat`](../compat/README.md) 本地注册表保存。[LuaJIT 后端](../compat-lua/README.md) 和 `cargo run -p example --bin lua` 展示该路径
+线程绑定的嵌入语言应在Tokio `LocalSet`中使用`Runtime::new_local()`，
+内核通过`spawn_local`留在所属线程。内核代理仍满足Send，
+真实的非Send解释器对象、工厂与逆操作由
+[`composition_compat`](../compat/README.md)本地注册表保存。
+[LuaJIT后端](../compat-lua/README.md)和
+`cargo run -p example --bin lua`展示该路径
 
 本运行时不是沙箱或原生代码热加载器，不会回滚已发消息、已提交事务或任意全局写入。任意 Rust 回调都可能绕过 Context；保证仅适用于具备有效逆操作、满足跨组件独立性要求的合作式操作。panic 恢复只能处理已知副作用，不能恢复未跟踪的外部修改
 

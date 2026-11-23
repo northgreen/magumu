@@ -57,6 +57,7 @@ fn prepare_node(
 }
 
 impl PreparedGraph {
+    /// 借用准备时冻结的全树定义；不暴露编译工厂内部状态
     pub fn definition(&self) -> &AssemblyDefinition {
         &self.definition
     }

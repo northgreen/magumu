@@ -1,3 +1,4 @@
+//! !Send工厂与逆操作始终留在所属线程；取消等待不取消core已接受工作
 use composition_compat::*;
 use composition_core::{Runtime, View};
 use std::{

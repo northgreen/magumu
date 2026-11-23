@@ -1,3 +1,4 @@
+//! 用真实Runtime对照原生槽、动态对象和生成客户端，验证同一身份与资源路径
 use composition_compat::*;
 use composition_core::{Runtime, View};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};

@@ -35,32 +35,41 @@ use std::{collections::BTreeMap, rc::Rc};
 /// }
 /// ```
 pub trait ComponentValue: Sized {
+    /// 将所需名义类型登记到types并返回根Shape；递归实现须先占位
     fn shape(types: &mut BTreeMap<String, Shape>) -> Shape;
+    /// 消费Rust值生成协议值；非法数值或嵌套转换错误原样返回
     fn into_value(self) -> Result<Value>;
+    /// 消费协议值，严格检查分支、字段及范围，不隐式经JSON降级
     fn from_value(value: Value) -> Result<Self>;
 }
+/// 可导出的对象协议；代码owner、调用者记账和完整契约相互独立
 pub trait ExportObject: Sized + 'static {
     /// 对象引用的Shape只需要身份；生成实现不递归展开整个对象契约
     fn interface_id() -> crate::InterfaceId {
         Self::contract().interface
     }
+    /// 不包含GuestContext注入或本地TypedEffect的方法子集，供可移植边界使用
     fn portable_contract() -> Contract;
+    /// 分派可移植纯数据方法；不支持方法或参数转换失败返回错误
     fn dispatch_portable(
         &self,
         method: String,
         arguments: Vec<Value>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + '_>>;
+    /// 注入真实调用者并返回保留清理责任的Effect；不跨await持本地借用
     fn dispatch(
         &self,
         context: GuestContext,
         method: String,
         arguments: Vec<Value>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Effect>> + '_>>;
+    /// 完整版本化方法和DTO描述；仅描述类型，不包含对象或授权状态
     fn contract() -> Contract;
     /// 仅共享不可变描述，不能共享对象或调用者的授权上下文。
     fn contract_descriptor() -> Result<crate::ContractDescriptor> {
         crate::ContractDescriptor::new(Self::contract())
     }
+    /// 为动态根身份冻结完整描述；不能借用默认根身份的指纹
     fn contract_descriptor_at(interface: crate::InterfaceId) -> Result<crate::ContractDescriptor> {
         crate::ContractDescriptor::new(Self::contract_at(interface))
     }
@@ -68,6 +77,7 @@ pub trait ExportObject: Sized + 'static {
     fn contract_fingerprint() -> Result<std::borrow::Cow<'static, str>> {
         Self::contract().fingerprint().map(std::borrow::Cow::Owned)
     }
+    /// 在本地执行器导出并绑定代码owner；非法描述或关闭执行器返回错误
     fn export(self: Rc<Self>, executor: &LocalExecutor, owner: GuestContext) -> Result<Object>;
     /// 固定方法集合可使用运行时服务身份，不放宽任何方法或参数约束
     fn contract_at(interface: crate::InterfaceId) -> Contract {
@@ -107,6 +117,7 @@ impl ComponentValue for Value {
 }
 /// 类型化 Rust 对象引用，与动态 Object 共享同一身份和调用路径
 pub struct ObjectRef<T: ExportObject> {
+    /// 共享同一对象及授权链，不重新签发能力
     pub object: Object,
     marker: std::marker::PhantomData<fn() -> T>,
 }
@@ -119,6 +130,7 @@ impl<T: ExportObject> Clone for ObjectRef<T> {
     }
 }
 impl<T: ExportObject> ObjectRef<T> {
+    /// 核对完整契约指纹后包装，否则返回ContractMismatch
     pub fn new(object: Object) -> Result<Self> {
         if object.fingerprint() != T::contract_fingerprint()?.as_ref() {
             return Err(Error::ContractMismatch("object reference".into()));
@@ -159,22 +171,27 @@ impl ComponentValue for crate::Endpoint {
 }
 /// 有副作用的方法通过该类型返回逆操作；转换失败不丢弃清理责任
 pub struct TypedEffect<T> {
+    /// 方法结果或转换前错误，不能与释放责任分离
     pub value: Result<T>,
+    /// 已成功获取资源的本地逆操作
     pub undo: Option<LocalUndo>,
 }
 impl<T: ComponentValue> TypedEffect<T> {
+    /// 不含副作用的类型化结果
     pub fn read(value: T) -> Self {
         Self {
             value: Ok(value),
             undo: None,
         }
     }
+    /// 绑定结果与一次性释放责任
     pub fn new(value: T, undo: LocalUndo) -> Self {
         Self {
             value: Ok(value),
             undo: Some(undo),
         }
     }
+    /// 转换结果为Value，转换失败也保留原undo供内核登记
     pub fn erase(self) -> Effect {
         Effect {
             value: self.value.and_then(ComponentValue::into_value),

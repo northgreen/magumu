@@ -5,7 +5,7 @@ use syn::{Ident, Type};
 
 use super::method::Method;
 
-pub(super) fn method(method: &Method<'_>) -> TokenStream {
+pub(super) fn method(method: &Method<'_>, docs: &[&syn::Attribute]) -> TokenStream {
     let Method {
         name,
         label,
@@ -15,7 +15,14 @@ pub(super) fn method(method: &Method<'_>) -> TokenStream {
         ..
     } = method;
     quote! {
-        pub async fn #name(&self, #(#bindings: #types),*) -> ::composition_compat::Result<#output> {
+        #(#docs)*
+        #[doc = concat!("受管调用wire方法`", #label, "`，参数和结果严格转换")]
+        ///
+        /// 使用当前context记账，保留撤权、契约和业务错误；取消观察不取消已接受工作
+        pub async fn #name(
+            &self,
+            #(#bindings: #types),*
+        ) -> ::composition_compat::Result<#output> {
             let output = self.object.invoke(
                 &self.context,
                 #label,
@@ -30,6 +37,7 @@ pub(super) fn declaration(client: &Ident, ty: &Type, methods: &[TokenStream]) ->
     let constructors = constructors(ty);
     let binding = binding(client, ty);
     quote! {
+        /// 已核对完整指纹的对象客户端；克隆共享同一对象，不重新发现服务
         #[derive(Clone)]
         pub struct #client {
             object: ::composition_compat::Object,
@@ -49,6 +57,7 @@ pub(super) fn declaration(client: &Ident, ty: &Type, methods: &[TokenStream]) ->
 
 fn constructors(ty: &Type) -> TokenStream {
     quote! {
+        /// 以动态根身份核对完整契约指纹，不匹配返回ContractMismatch
         pub fn new_at(
             object: ::composition_compat::Object,
             context: ::composition_compat::GuestContext,
@@ -57,7 +66,10 @@ fn constructors(ty: &Type) -> TokenStream {
             if interface == <#ty as ::composition_compat::ExportObject>::interface_id() {
                 return Self::new(object, context);
             }
-            let expected = <#ty as ::composition_compat::ExportObject>::contract_descriptor_at(interface)?;
+            let expected =
+                <#ty as ::composition_compat::ExportObject>::contract_descriptor_at(
+                    interface,
+                )?;
             if object.fingerprint() != expected.fingerprint() {
                 return Err(::composition_compat::Error::ContractMismatch(
                     "typed client identity".into()
@@ -65,6 +77,7 @@ fn constructors(ty: &Type) -> TokenStream {
             }
             Ok(Self { object, context })
         }
+        /// 按默认根身份核对完整契约指纹，context只决定调用记账
         pub fn new(
             object: ::composition_compat::Object,
             context: ::composition_compat::GuestContext
@@ -83,7 +96,9 @@ fn constructors(ty: &Type) -> TokenStream {
 fn binding(client: &Ident, ty: &Type) -> TokenStream {
     quote! {
         impl ::composition_compat::ClientBinding for #client {
-            fn contract_at(interface: ::composition_compat::InterfaceId) -> ::composition_compat::Contract {
+            fn contract_at(
+                interface: ::composition_compat::InterfaceId,
+            ) -> ::composition_compat::Contract {
                 <#ty as ::composition_compat::ExportObject>::contract_at(interface)
             }
             fn interface_id() -> ::composition_compat::InterfaceId {

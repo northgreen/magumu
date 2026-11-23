@@ -59,11 +59,14 @@ impl Drop for ScopeLease {
 /// 已挂载服务的管理句柄；组件身份与接口名字分别用于退役和发现
 #[derive(Clone)]
 pub struct Service {
+    /// 已登记契约的版本化名称
     pub interface: String,
+    /// 提供者真实core实例，用于所有权退役
     pub component: FiberId,
     application: Application,
 }
 impl Application {
+    /// 判断是否共享同一应用组合根，不比较可伪造的字符串标签
     pub fn same_instance(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -94,9 +97,11 @@ impl Application {
     pub fn instance_id(&self) -> &str {
         &self.0.instance_id
     }
+    /// 可信宿主的同一core管理句柄；普通Kernel不暴露此入口
     pub fn runtime(&self) -> Runtime {
         self.0.runtime.clone()
     }
+    /// 根停止信号；业务Run应派生子token，取消不等于已清理
     pub fn cancellation(&self) -> tokio_util::sync::CancellationToken {
         self.0.cancellation.clone()
     }
@@ -104,17 +109,21 @@ impl Application {
     pub fn request_shutdown(&self) {
         self.0.cancellation.cancel();
     }
+    /// 克隆本应用唯一的本地执行器，不创建新线程或解释器
     pub fn executor(&self) -> LocalExecutor {
         self.0.executor.clone()
     }
+    /// 克隆应用唯一服务目录，登记仍共享原槽身份
     pub fn interfaces(&self) -> Interfaces {
         self.0.loader.interfaces()
     }
+    /// 借用同一本地加载器的共享所有权
     pub fn loader(&self) -> Rc<Loader> {
         self.0.loader.clone()
     }
     /// 并发安全的幂等启动；关闭后的宿主不能再次启动
     pub async fn start(&self) -> Result<()> {
+        // 只用异步锁串行根创建；root的RefCell借用不会跨越挂载或等待
         let _guard = self.0.startup.lock().await;
         if self.0.closing.get() {
             return Err(Error::Closed);
@@ -152,6 +161,7 @@ impl Application {
             .map(|(_, ctx)| ctx.clone())
             .ok_or(Error::Closed)
     }
+    /// 在应用根下按view挂载定义并等待Active；取消观察会请求回收新树
     pub async fn mount(
         &self,
         component: composition_core::Component,
@@ -159,6 +169,7 @@ impl Application {
     ) -> Result<FiberId> {
         self.mount_under(self.root()?, component, view).await
     }
+    /// 继承同一Runtime父作用域的视图挂载并等待Active，跨宿主父域拒绝
     pub async fn mount_in(
         &self,
         parent: &GuestContext,
@@ -261,13 +272,20 @@ impl Application {
         let id = self
             .mount_under(parent.clone(), component, parent.view())
             .await?;
-        tracing::info!(event="service_mounted",interface=%name,"服务组件已挂载");
+        tracing::info!(
+            event = "service_mounted",
+            interface = %name,
+            "服务组件已挂载"
+        );
         Ok(Service {
             interface,
             component: id,
             application: self.clone(),
         })
     }
+    /// 以真实受管调用者为父创建依赖作用域，无同宿主调用者时挂到根
+    ///
+    /// 等待激活失败或超时返回错误；最后句柄Drop仅提交自动dispose
     pub async fn scope(&self, name: impl Into<String>, dependencies: Vec<String>) -> Result<Scope> {
         let parent = composition_compat::active_context()
             .filter(|context| context.belongs_to(&self.runtime()))
@@ -335,6 +353,7 @@ impl Application {
         self.mount_under(parent.clone(), component, parent.view())
             .await
     }
+    /// 在指定同宿主父代次下创建作用域，继承视图并等待所声明依赖就绪
     pub async fn scope_in(
         &self,
         parent: &GuestContext,
@@ -354,6 +373,9 @@ impl Application {
         self.scope_in_view(&self.root()?, name, dependencies, view)
             .await
     }
+    /// 以明确父代次和独立view创建调用作用域，不改变父视图
+    ///
+    /// 跨Runtime拒绝；激活超时只结束观察，回收仍由core排空已接受工作
     pub async fn scope_in_view(
         &self,
         parent: &GuestContext,
@@ -413,6 +435,9 @@ impl Application {
         .await
         .map_err(|_| Error::InvalidDefinition("组件依赖未就绪或激活超过5秒".into()))?
     }
+    /// 请求退役并等待局部树排空和移除；已移除幂等成功，故障保留为错误
+    ///
+    /// 五秒限制观察，不中止逆操作；不调用全局settle阻塞无关请求
     pub async fn retire(&self, id: FiberId) -> Result<()> {
         match self.0.runtime.retire(id).await {
             Ok(()) => {}
@@ -437,6 +462,8 @@ impl Application {
                     && matches!(status.state, FiberState::Inactive | FiberState::Failed)
                     && status.pending_effects == 0
                 {
+                    // 快照与移除不是同一命令，子节点可能在其间继续推进；
+                    // 只重试生命周期竞争，不能把Inactive直接当作可删除
                     match self.0.runtime.remove_tree(id).await {
                         Ok(()) => return Ok(()),
                         Err(
@@ -453,9 +480,11 @@ impl Application {
         .map_err(|_| Error::InvalidDefinition("组件退役仍有在途调用或依赖".into()))??;
         Ok(())
     }
+    /// 获取同一core的真实状态快照，不维护第二份生命周期投影
     pub async fn status(&self) -> Result<Snapshot> {
         self.0.runtime.status().await.map_err(Error::from)
     }
+    /// 查询默认视图的可发现身份；未知接口或无Active提供者返回None
     pub async fn provider(&self, interface: &str) -> Result<Option<composition_core::BindingId>> {
         let key = match self.interfaces().service_key(interface) {
             Ok(key) => key,
@@ -467,6 +496,9 @@ impl Application {
             .await
             .map_err(Error::from)
     }
+    /// 取消业务后依次移除根树、关闭Runtime、关闭Executor
+    ///
+    /// 清理故障立即保留错误，不能强行清空；须在退出LocalSet前显式等待
     pub async fn shutdown(&self) -> Result<()> {
         self.0.cancellation.cancel();
         self.0.closing.set(true);
@@ -478,6 +510,7 @@ impl Application {
         {
             self.retire(root.id).await?;
         }
+        // 工厂可捕获Application；先移除树才能打断Rc环，之后才能关闭命令通道
         self.0.runtime.shutdown().await?;
         self.0.root.borrow_mut().take();
         self.0.executor.close().await?;
@@ -491,21 +524,27 @@ impl Default for Application {
     }
 }
 impl Scope {
+    /// 克隆所属应用，不创建新的组合根
     pub fn application(&self) -> Application {
         self.application.clone()
     }
+    /// 作用域对应的真实core实例身份
     pub fn id(&self) -> FiberId {
         self.id
     }
+    /// 克隆调用上下文；上下文本身不延长已关闭代次的有效期
     pub fn context(&self) -> GuestContext {
         self.context.clone()
     }
+    /// 解析本作用域声明的依赖，保留撤权、指纹和core访问错误
     pub async fn require(&self, interface: &str) -> Result<Object> {
         self.context.require_object(interface).await
     }
+    /// 通过Object受管调用；回执记在本作用域，取消等待不中止已接受操作
     pub async fn call(&self, object: &Object, method: &str, args: Vec<Value>) -> Result<Value> {
         object.invoke(&self.context, method, args).await
     }
+    /// 等待真实退役和资源清理，成功后使同一作用域的所有克隆代次失效
     pub async fn close(self) -> Result<()> {
         self.application.retire(self.id).await?;
         self.lease.released.set(true);
@@ -513,12 +552,14 @@ impl Scope {
     }
 }
 impl Service {
+    /// 同步提交dispose，后续由core排空并移除；返回不证明清理完成
     pub fn request_retire(&self) -> Result<()> {
         self.application
             .runtime()
             .request_dispose(self.component)
             .map_err(Error::from)
     }
+    /// 尝试移除已排空树；尚不可移除返回false，不等待无关长调用
     pub async fn try_reap(&self) -> Result<bool> {
         match self.application.runtime().remove_tree(self.component).await {
             Ok(()) | Err(composition_core::Error::UnknownFiber(_)) => Ok(true),
@@ -526,6 +567,7 @@ impl Service {
             Err(error) => Err(Error::Core(error)),
         }
     }
+    /// 显式等待该服务树退役；仅丢弃Service不会启动异步清理
     pub async fn retire(self) -> Result<()> {
         self.application.retire(self.component).await
     }

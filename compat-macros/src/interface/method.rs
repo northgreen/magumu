@@ -89,7 +89,12 @@ impl<'a> Method<'a> {
 }
 
 fn is_context(ty: &Type) -> bool {
-    matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "GuestContext"))
+    matches!(
+        ty,
+        Type::Path(path)
+            if path.path.segments.last()
+                .is_some_and(|segment| segment.ident == "GuestContext")
+    )
 }
 
 fn result_output(signature: &Signature) -> syn::Result<(&Type, bool)> {

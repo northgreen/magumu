@@ -1,3 +1,4 @@
+//! 非法声明与访问的结构化错误，以及目标变化时逐步骤停止和局部进展
 mod support;
 use composition_core::*;
 use std::sync::{

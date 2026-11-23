@@ -1,3 +1,4 @@
+//! 长寿命只读查询不积累空回执，最终关闭仍回收真实服务和作用域
 use composition_compat::*;
 use composition_host::Application;
 use std::collections::BTreeMap;

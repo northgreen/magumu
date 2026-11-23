@@ -7,12 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.definition", version = 1)]
 pub struct AssemblyDefinition {
+    /// 组件诊断名称
     pub name: String,
+    /// 开放后端与编译请求，不含实例输入
     pub factory: AssemblyFactory,
+    /// 本节点实例输入的根形状
     pub input: Shape,
+    /// 输入引用的完整名义类型图
     pub types: BTreeMap<String, Shape>,
+    /// 激活前必须满足的完整依赖契约
     pub requires: Vec<Contract>,
+    /// 工厂必须精确返回的完整导出契约
     pub provides: Vec<Contract>,
+    /// 固定的子装配及其独立输入
     pub children: Vec<AssemblyInstance>,
 }
 
@@ -21,11 +28,16 @@ pub struct AssemblyDefinition {
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.factory", version = 1)]
 pub struct AssemblyFactory {
+    /// 后端开放名称，不是语言枚举
     pub backend: String,
+    /// 后端协议主版本，必须非零
     pub version: u32,
+    /// 交给该后端编译的源码
     pub source: String,
+    /// Map根纯数据配置，不能包含对象或实例能力
     #[serde(with = "data_json")]
     pub backend_options: Data,
+    /// 后端必须明确支持的执行限制
     pub limits: language::Limits,
 }
 
@@ -34,12 +46,15 @@ pub struct AssemblyFactory {
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.instance", version = 1)]
 pub struct AssemblyInstance {
+    /// 子节点的完整定义
     pub definition: Box<AssemblyDefinition>,
+    /// 按子节点input校验的实例值；能力只允许宿主显式注入
     #[serde(with = "input_json")]
     pub inputs: Value,
 }
 
 impl AssemblyDefinition {
+    /// 检查输入、契约、全树唯一提供者及16层/256节点预算，不执行任何工厂
     pub fn validate(&self, inputs: &Value) -> Result<()> {
         let mut remaining = 256;
         self.validate_tree(inputs, 0, &mut remaining, &mut BTreeSet::new())
@@ -97,6 +112,7 @@ impl AssemblyDefinition {
         }
     }
 
+    /// 生成独立编译请求，不将实例inputs混入backend_options
     pub fn request(&self) -> language::Prepare {
         language::Prepare {
             name: self.name.clone(),
@@ -134,6 +150,7 @@ pub mod input_json {
     use super::*;
     use serde::{Deserialize, Serialize};
 
+    /// 只序列化可表示为JSON的纯数据；能力和Bytes返回serde错误
     pub fn serialize<S: serde::Serializer>(
         value: &Value,
         serializer: S,
@@ -144,6 +161,7 @@ pub mod input_json {
             .serialize(serializer)
     }
 
+    /// 从JSON建立有界纯数据Value，不能由配置伪造Object或Handle
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Value, D::Error> {

@@ -12,27 +12,34 @@ use std::{
 pub struct ValueMap(Vec<(String, Value)>);
 
 impl ValueMap {
+    /// 创建不分配字段空间的空映射
     pub const fn new() -> Self {
         Self(Vec::new())
     }
+    /// 实际字段数
     pub fn len(&self) -> usize {
         self.0.len()
     }
+    /// 是否没有字段
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
     fn position(&self, key: &str) -> Result<usize, usize> {
         self.0.binary_search_by(|(name, _)| name.as_str().cmp(key))
     }
+    /// 二分借用字段，不存在返回None
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.position(key).ok().map(|i| &self.0[i].1)
     }
+    /// 可变借用已有值，不改变键顺序
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
         self.position(key).ok().map(|i| &mut self.0[i].1)
     }
+    /// 检查键是否已存在
     pub fn contains_key(&self, key: &str) -> bool {
         self.position(key).is_ok()
     }
+    /// 排序插入或替换，返回被替换的值；保留最后写入语义
     pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
         match self.position(&key) {
             Ok(i) => Some(std::mem::replace(&mut self.0[i].1, value)),
@@ -42,15 +49,19 @@ impl ValueMap {
             }
         }
     }
+    /// 移除并交还拥有型值，不存在返回None
     pub fn remove(&mut self, key: &str) -> Option<Value> {
         self.position(key).ok().map(|i| self.0.remove(i).1)
     }
+    /// 按字段名字典序借用键和值
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&String, &Value)> {
         self.0.iter().map(|(key, value)| (key, value))
     }
+    /// 按字典序借用键
     pub fn keys(&self) -> impl ExactSizeIterator<Item = &String> {
         self.0.iter().map(|(key, _)| key)
     }
+    /// 按对应键的字典序借用值
     pub fn values(&self) -> impl ExactSizeIterator<Item = &Value> {
         self.0.iter().map(|(_, value)| value)
     }

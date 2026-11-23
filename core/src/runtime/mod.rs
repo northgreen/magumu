@@ -1,3 +1,6 @@
+//! 单写者运行时的命令门面；驱动器拥有已接受工作，调用者只拥有等待
+//!
+//! 声明插入后由driver解析目标、执行激活并发布；关闭须显式排空回执
 mod commands;
 mod discovery;
 mod driver;
@@ -12,26 +15,33 @@ use tokio::sync::{mpsc, oneshot};
 /// 已隔离激活的候选服务；expected精确绑定旧提供者身份及代次
 #[derive(Clone)]
 pub struct DiscoveryChange {
+    /// 需要切换的原服务槽
     pub key: crate::ServiceKey,
+    /// 对外发现所使用的目标域
     pub view: View,
+    /// 准备时冻结的旧提供者，None表示预期空槽
     pub expected: Option<crate::BindingId>,
+    /// 已在隔离域激活的候选代次
     pub candidate: crate::BindingId,
 }
 
+/// 原子切换发现后的确认；不表示旧实例的异步清理已经完成
 #[derive(Clone, Debug)]
 pub struct DiscoveryCommit {
+    /// 切换完成后的发现修订
     pub revision: u64,
+    /// 本批次触发退役的旧提供者实例
     pub displaced: Vec<FiberId>,
 }
 
-/// Cloneable command handle. The driver owns accepted work independently of
-/// callers. Call shutdown explicitly before dropping the enclosing Tokio runtime.
+/// 可克隆命令句柄；丢弃句柄不替代shutdown，也不取消已接受工作
 #[derive(Clone)]
 pub struct Runtime {
     pub(crate) tx: mpsc::UnboundedSender<Command>,
     local: bool,
 }
 impl Runtime {
+    /// 查询注册及退役变化修订，供候选准备后乐观提交使用
     pub async fn discovery_revision(&self) -> Result<u64> {
         self.request(Command::DiscoveryRevision).await
     }
@@ -53,15 +63,15 @@ impl Runtime {
         self.request(|reply| Command::Cutover(revision, changes, reply))
             .await
     }
+    /// 判断两个句柄是否连接同一协调器
     pub fn same_instance(&self, other: &Self) -> bool {
         self.tx.same_channel(&other.tx)
     }
-    /// Must be called inside a Tokio runtime.
+    /// 在当前Tokio运行时创建协调器；缺少运行时会panic
     pub fn new() -> Self {
         Self::create(false)
     }
-    /// Bind all kernel tasks to the current LocalSet. Must be created and used
-    /// inside that LocalSet; no worker thread executes component operations.
+    /// 将全部内核任务绑定当前LocalSet；必须在该LocalSet内创建和使用
     pub fn new_local() -> Self {
         Self::create(true)
     }
@@ -92,6 +102,9 @@ impl Runtime {
             .map_err(|_| Error::RuntimeClosed)?;
         response.await.map_err(|_| Error::RuntimeClosed)?
     }
+    /// 注册顶层定义并预留输出槽，返回身份而不等待激活
+    ///
+    /// 冲突返回ProviderConflict；接受后取消观察不撤销注册
     pub async fn insert(&self, component: Component, view: View) -> Result<FiberId> {
         self.request(|reply| Command::Insert {
             component,
@@ -101,7 +114,7 @@ impl Runtime {
         })
         .await
     }
-    /// Monotone retirement request. Completion is observed via settle.
+    /// 单调请求退役；返回只确认接受，清理完成通过settle观察
     pub async fn retire(&self, id: FiberId) -> Result<()> {
         self.request(|reply| Command::Retire(id, reply)).await
     }
@@ -118,7 +131,9 @@ impl Runtime {
             .send(Command::Discard(id))
             .map_err(|_| Error::RuntimeClosed)
     }
-    /// Revisions get a fresh identity. The old instance must be fully drained.
+    /// 退役并排空旧树后插入新定义，分配新身份，不迁移业务状态
+    ///
+    /// 旧树清理或移除失败时返回错误，不运行新工厂
     pub async fn revise(&self, id: FiberId, component: Component, view: View) -> Result<FiberId> {
         let before = self.status().await?;
         let old = before.get(id).ok_or(Error::UnknownFiber(id))?;
@@ -140,11 +155,11 @@ impl Runtime {
         })
         .await
     }
-    /// Remove only a retired, empty instance with no children.
+    /// 只移除已退役、排空且无子节点的实例，否则返回NotRemovable
     pub async fn remove(&self, id: FiberId) -> Result<()> {
         self.request(|reply| Command::Remove(id, reply)).await
     }
-    /// Remove a drained ownership subtree, children before parents.
+    /// 按子节点优先移除已排空树；不是原子操作，途中失败保留剩余节点
     pub async fn remove_tree(&self, id: FiberId) -> Result<()> {
         fn visit(id: FiberId, snapshot: &Snapshot, out: &mut Vec<FiberId>) {
             for child in snapshot.fibers.iter().filter(|f| f.parent == Some(id)) {
@@ -163,6 +178,7 @@ impl Runtime {
         }
         Ok(())
     }
+    /// 单命令读取全树快照；关闭后返回RuntimeClosed
     pub async fn status(&self) -> Result<Snapshot> {
         self.request(Command::Snapshot).await
     }
@@ -175,18 +191,18 @@ impl Runtime {
         self.request(|reply| Command::Provider(key.0, view, reply))
             .await
     }
-    /// Missing/cyclic dependencies are quiet inactive states, not a wait for
-    /// impossible activation. Faulted cleanup returns a structured error.
+    /// 等待当前过渡安静；缺失或循环依赖可安静为Inactive，故障返回Faulted
     pub async fn settle(&self) -> Result<Snapshot> {
         self.request(Command::Settle).await
     }
-    /// Only times out observation. Accepted effects and inverses keep running.
+    /// 仅限制观察时间，超时返回带快照的TransitionStalled，不中止资源工作
     pub async fn settle_timeout(&self, duration: Duration) -> Result<Snapshot> {
         match tokio::time::timeout(duration, self.settle()).await {
             Ok(result) => result,
             Err(_) => Err(Error::TransitionStalled(self.status().await?)),
         }
     }
+    /// 请求全部实例退役并排空，成功关闭命令循环；Faulted不能报告干净关闭
     pub async fn shutdown(&self) -> Result<Snapshot> {
         self.request(Command::Shutdown).await
     }

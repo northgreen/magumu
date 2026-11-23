@@ -50,6 +50,7 @@ impl Application {
         self.runtime().request_dispose(previous.fiber)?;
         Ok(true)
     }
+    /// 可信宿主读取原稳定控制面；弱引用失效或未安装返回明确错误
     pub fn authority_source(&self, name: &str) -> Result<Object> {
         let authority = self.0.authorities.get(name)?;
         let (executor, owner, _) = authority
@@ -60,6 +61,7 @@ impl Application {
             .ok_or(Error::Closed)?;
         authority.control(&executor, owner, name)
     }
+    /// 串行重装可信原生门面并原子切换发现，不重建稳定状态或重放Run
     pub async fn recover_authority(&self, name: &str) -> Result<AuthorityStatus> {
         let _operation = self.0.authorities.operation.lock().await;
         self.0.authorities.get(name)?.recover().await

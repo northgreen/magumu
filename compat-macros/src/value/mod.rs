@@ -56,7 +56,9 @@ fn implementation(
             fn into_value(self) -> ::composition_compat::Result<::composition_compat::Value> {
                 #encode
             }
-            fn from_value(value: ::composition_compat::Value) -> ::composition_compat::Result<Self> {
+            fn from_value(
+                value: ::composition_compat::Value
+            ) -> ::composition_compat::Result<Self> {
                 #decode
             }
         }

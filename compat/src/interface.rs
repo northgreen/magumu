@@ -92,6 +92,7 @@ impl Interfaces {
             .push(grant);
         Ok(restricted)
     }
+    /// 同步复核全部撤销链，任一撤权保留CapabilityRevoked错误
     pub fn check_grants(&self) -> Result<()> {
         for grant in &self.0.read().expect("interface lock").grants {
             grant.check()?;
@@ -118,6 +119,7 @@ impl Interfaces {
             .insert(name, object);
         Ok(())
     }
+    /// 读取显式管理能力并附加本目录撤销链；不存在返回UnknownInterface
     pub fn capability(&self, name: &str) -> Result<crate::Object> {
         self.check_grants()?;
         let object = self
@@ -149,6 +151,7 @@ impl Interfaces {
                     .map(|(name, _)| name.clone())
             })
     }
+    /// 将获准解析的名称映射到原服务槽；仅知道描述不能取得该键
     pub fn service_key(&self, name: &str) -> Result<composition_core::ServiceKey> {
         if let Some(native) = self.0.read().expect("interface lock").native.get(name) {
             return Ok(native.key);
@@ -162,6 +165,9 @@ impl Interfaces {
     {
         self.bind_native_with::<S, ()>(key, dispatcher)
     }
+    /// 绑定原生槽及可传输元数据M，返回契约名称；重复或非法契约拒绝注册
+    ///
+    /// 分派留在dispatcher所属LocalSet，每次调用核对原提供者代次
     pub fn bind_native_with<S, M>(
         &self,
         key: Key<S>,
@@ -223,7 +229,7 @@ impl Interfaces {
         );
         Ok(name)
     }
-    /// Register a versioned interface identity, e.g. "demo.events/v1".
+    /// 登记版本化名称，例如demo.events/v1；空名、无版本路径或重复均拒绝
     pub fn declare(&self, name: &str) -> Result<()> {
         if name.trim().is_empty() || !name.contains('/') {
             return Err(Error::InvalidDefinition(
@@ -265,6 +271,7 @@ impl Interfaces {
         registry.contracts.insert(name.clone(), contract);
         Ok(name)
     }
+    /// 克隆已登记描述；不存在返回UnknownInterface，不授予解析或调用能力
     pub fn describe(&self, name: &str) -> Result<crate::Contract> {
         self.0
             .read()
@@ -274,6 +281,7 @@ impl Interfaces {
             .cloned()
             .ok_or_else(|| Error::UnknownInterface(name.into()))
     }
+    /// 读取原生策略的值描述；没有元数据适配器时返回UnknownInterface
     pub fn describe_metadata(&self, name: &str) -> Result<crate::Contract> {
         self.0
             .read()
@@ -366,15 +374,19 @@ where
     Ok(Effect { value, undo: None })
 }
 
-/// Owned language-neutral contract. Source and backend are implementation
-/// details; every activation gets a fresh language object from its factory.
+/// 拥有型组件定义；每次激活由backend工厂创建全新实例，不自动迁移状态
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
+    /// 组件诊断名称，不能为空
     pub name: String,
+    /// 已注册后端的名称
     pub backend: String,
+    /// 由后端解释的源码或实现定位信息
     pub source: String,
+    /// 明确声明的版本化依赖名称，不允许重复
     pub inject: Vec<String>,
+    /// 需要预留的完整导出名称，不允许重复
     pub provide: Vec<String>,
 }
 impl Definition {
@@ -402,12 +414,13 @@ impl Definition {
         Ok(spec)
     }
 }
-/// A backend loads a factory endpoint. Calling that endpoint instantiates and
-/// activates a fresh component; returned undo owns its language resources.
+/// 本地后端加载工厂端点；实例化返回的逆操作负责语言资源清理
 pub trait Backend {
+    /// 准备定义而不激活实例；解析、编译或资源准备失败返回对应错误
     fn load(&self, executor: &LocalExecutor, definition: &Definition) -> Result<Endpoint>;
 }
 
+/// 保留core调用者身份的语言无关门面；目录约束解析，回执仍归真实调用者
 #[derive(Clone)]
 pub struct GuestContext {
     pub(crate) core: Context,
@@ -415,6 +428,7 @@ pub struct GuestContext {
     metadata: Option<Value>,
 }
 impl GuestContext {
+    /// 查询已声明依赖的真实提供者owner；未知名称或无效依赖返回错误
     pub async fn provider_owner(
         &self,
         interface: &str,
@@ -422,15 +436,19 @@ impl GuestContext {
         let key = self.interfaces.service_key(interface)?;
         self.core.service_owner(key).await.map_err(Error::from)
     }
+    /// 是否为内核清理路径；撤权不得切断已有释放责任
     pub fn is_cleanup(&self) -> bool {
         self.core.is_cleanup()
     }
+    /// 核对原始调用者是否属于指定Runtime
     pub fn belongs_to(&self, runtime: &composition_core::Runtime) -> bool {
         self.core.belongs_to(runtime)
     }
+    /// 借用本次原生适配调用合并后的策略值，普通调用可能没有策略
     pub fn metadata(&self) -> Option<&Value> {
         self.metadata.as_ref()
     }
+    /// 校验动态策略后派生View；未知接口或策略值不匹配时失败
     pub fn intercept(
         &self,
         view: &composition_core::View,
@@ -448,6 +466,7 @@ impl GuestContext {
             .ok_or_else(|| Error::UnknownInterface(interface.into()))?;
         adapter(view, metadata, false)
     }
+    /// 实时更新View当前层策略；校验失败不替换旧值
     pub fn update_intercept(
         &self,
         view: &composition_core::View,
@@ -466,12 +485,15 @@ impl GuestContext {
         adapter(view, metadata, true)?;
         Ok(())
     }
+    /// 返回可签发代码租约的owner，不传递调用者的依赖权限
     pub fn core_owner(&self) -> composition_core::ActivationOwner {
         self.core.owner()
     }
+    /// 提交直属子实例退役；由core校验父代次和归属，不等待排空
     pub async fn retire_child(&self, child: composition_core::FiberId) -> Result<()> {
         self.core.retire_child(child).await.map_err(Error::from)
     }
+    /// 克隆当前解析目录，保留原槽身份和实时撤销链
     pub fn interfaces(&self) -> Interfaces {
         self.interfaces.clone()
     }
@@ -483,9 +505,11 @@ impl GuestContext {
             metadata: self.metadata.clone(),
         }
     }
+    /// 返回当前调用者的解析视图，不读取提供者私有目录
     pub fn view(&self) -> composition_core::View {
         self.core.view()
     }
+    /// 检查撤权后在本代次下创建子实例，core同步接管子退役回执
     pub async fn spawn(
         &self,
         component: Component,
@@ -494,6 +518,7 @@ impl GuestContext {
         self.interfaces.check_grants()?;
         self.core.spawn(component, view).await.map_err(Error::from)
     }
+    /// 将获准解析的接口映射到隔离域；未知名称返回UnknownInterface
     pub fn isolate(
         &self,
         view: &composition_core::View,
@@ -502,6 +527,7 @@ impl GuestContext {
     ) -> Result<composition_core::View> {
         Ok(view.isolate_service(self.interfaces.service_key(interface)?, realm))
     }
+    /// 由可信适配器组合core身份与目录，不重新签发代次
     pub fn new(core: Context, interfaces: Interfaces) -> Self {
         Self {
             core,
@@ -512,15 +538,21 @@ impl GuestContext {
     pub(crate) fn cleanup(&self, core: Context) -> Self {
         Self::new(core, self.interfaces.clone())
     }
+    /// 本次操作记账的实例与代次，跨Runtime不可只比较此数值
     pub fn identity(&self) -> composition_core::BindingId {
         self.core.identity()
     }
+    /// 观察原代次是否仍安装；不代替执行期间的pin_installed租约
     pub async fn validate_installed(&self) -> Result<()> {
         self.core.validate_installed().await.map_err(Error::from)
     }
+    /// 获取包含清理期在内的代码租约；取消等待同样释放未读回复中的租约
     pub async fn pin_installed(&self) -> Result<composition_core::CallLease> {
         self.core.pin_installed().await.map_err(Error::from)
     }
+    /// 经原服务槽调用端点，交付结果前登记逆操作
+    ///
+    /// 普通路径同步复核撤权；清理沿已提交绑定继续。等待取消不中止已接受获取
     pub async fn call(&self, interface: &str, value: Value) -> Result<Value> {
         if !self.is_cleanup() {
             self.interfaces.check_grants()?;
@@ -537,15 +569,18 @@ impl GuestContext {
             .await
             .map_err(Error::from)?
     }
+    /// 填充本代次已声明的端点服务；core在激活完成后统一发布
     pub async fn provide(&self, interface: &str, endpoint: Endpoint) -> Result<()> {
         self.core
             .provide(self.interfaces.key(interface)?, Service(endpoint))
             .await
             .map_err(Error::from)
     }
+    /// 读取目录描述；UnknownInterface表示没有该契约，不执行服务发现
     pub fn describe(&self, interface: &str) -> Result<crate::Contract> {
         self.interfaces.describe(interface)
     }
+    /// 完整指纹匹配后将Object发布到同一端点槽；不改变对象owner或origin
     pub async fn provide_object(
         &self,
         executor: &LocalExecutor,
@@ -565,6 +600,9 @@ impl GuestContext {
         )
         .await
     }
+    /// 实时复核撤权并解析已声明依赖，返回附带原授权链的真实Object
+    ///
+    /// 动态对象核对完整指纹；原生对象复用原槽和owner，均不暴露裸实现
     pub async fn require_object(&self, interface: &str) -> Result<crate::Object> {
         self.interfaces.check_grants()?;
         let native = self
@@ -589,7 +627,9 @@ impl GuestContext {
         }
         Ok(self.interfaces.guard_object(object))
     }
-    /// Invoke a callback under this component's resource accounting.
+    /// 在本调用者记账范围内调用回调，先复核目录与端点原授权
+    ///
+    /// 接受后由core持有future，取消观察不会丢失回执；撤权保留明确错误类型
     pub async fn invoke(&self, endpoint: Endpoint, value: Value) -> Result<Value> {
         if !self.is_cleanup() {
             self.interfaces.check_grants()?;
@@ -629,21 +669,23 @@ impl Operation<Service> for Invoke {
     }
 }
 
-/// Loader and backends are thread-bound. Register definitions at any time
-/// without restarting or recompiling the host.
+/// 线程绑定的定义加载器；工厂存入本地执行器，不把真实语言对象变成Send
 pub struct Loader {
     executor: LocalExecutor,
     interfaces: Interfaces,
     backends: BTreeMap<String, Rc<dyn Backend>>,
 }
 impl Loader {
+    /// 用已有工厂端点构造定义，校验依赖声明但不立即激活
     pub fn from_factory(&self, definition: Definition, endpoint: Endpoint) -> Result<Component> {
         let spec = definition.spec(&self.interfaces)?;
         Ok(self.component(&definition.name, spec, endpoint))
     }
+    /// 克隆加载器的统一接口目录
     pub fn interfaces(&self) -> Interfaces {
         self.interfaces.clone()
     }
+    /// 使用同一LocalSet的执行器及目录创建空后端集合
     pub fn new(executor: LocalExecutor, interfaces: Interfaces) -> Self {
         Self {
             executor,
@@ -651,6 +693,7 @@ impl Loader {
             backends: BTreeMap::new(),
         }
     }
+    /// 登记本地后端；同名返回Duplicate，不覆盖原后端
     pub fn backend(&mut self, name: &str, backend: impl Backend + 'static) -> Result<()> {
         if self.backends.contains_key(name) {
             return Err(Error::Duplicate(name.into()));
@@ -658,6 +701,7 @@ impl Loader {
         self.backends.insert(name.into(), Rc::new(backend));
         Ok(())
     }
+    /// 校验定义并准备对应后端工厂，未知后端返回UnknownBackend
     pub fn load(&self, definition: Definition) -> Result<Component> {
         let spec = definition.spec(&self.interfaces)?;
         let backend = self
@@ -667,7 +711,7 @@ impl Loader {
         let endpoint = backend.load(&self.executor, &definition)?;
         Ok(self.component(&definition.name, spec, endpoint))
     }
-    /// Register a native local factory, using the same contract as scripts.
+    /// 用本地Rust工厂创建相同协议的定义；副作用必须通过Effect交还core
     pub fn native<F>(&self, definition: Definition, factory: F) -> Result<Component>
     where
         F: Fn(GuestContext, Value) -> crate::LocalFuture<Result<Effect>> + 'static,
@@ -713,6 +757,8 @@ impl Activation for ForeignActivation {
                 let Value::Handle(endpoint) = *value else {
                     return Err(core_error(Error::ValueType("continuation")));
                 };
+                // 每次只交出一个Continue边界，使core先记录本阶段资源，
+                // 再决定继续还是因目标变化进入清理，不能在此循环所有阶段
                 self.continuation = Some(endpoint);
                 return Ok(Step::Continue(composition_core::Undo::noop()));
             }

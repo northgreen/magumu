@@ -32,33 +32,52 @@ pub(super) fn declarations(
     );
     // ObjectRef<T>::shape 仅查询 interface_id；若改为 T::contract 会无限展开自引用对象
     quote! {
-        fn interface_id() -> ::composition_compat::InterfaceId { #root }
-        fn contract_descriptor() -> ::composition_compat::Result<::composition_compat::ContractDescriptor> {
-            static DESCRIPTOR: ::std::sync::OnceLock<::composition_compat::ContractDescriptor> = ::std::sync::OnceLock::new();
-            if let Some(value) = DESCRIPTOR.get() { return Ok(value.clone()); }
-            let descriptor = ::composition_compat::ContractDescriptor::new(Self::contract())?;
+        fn interface_id() -> ::composition_compat::InterfaceId {
+            #root
+        }
+        fn contract_descriptor()
+            -> ::composition_compat::Result<::composition_compat::ContractDescriptor>
+        {
+            static DESCRIPTOR:
+                ::std::sync::OnceLock<::composition_compat::ContractDescriptor> =
+                ::std::sync::OnceLock::new();
+            if let Some(value) = DESCRIPTOR.get() {
+                return Ok(value.clone());
+            }
+            let descriptor =
+                ::composition_compat::ContractDescriptor::new(Self::contract())?;
             let _ = DESCRIPTOR.set(descriptor);
             Ok(DESCRIPTOR.get().unwrap().clone())
         }
         fn contract_descriptor_at(interface: ::composition_compat::InterfaceId)
             -> ::composition_compat::Result<::composition_compat::ContractDescriptor>
         {
-            if interface == Self::interface_id() { return Self::contract_descriptor(); }
+            if interface == Self::interface_id() {
+                return Self::contract_descriptor();
+            }
             // 运行时身份必须各自验证完整指纹；有界缓存只保存描述，绝不保存能力。
-            static DESCRIPTIONS: ::std::sync::Mutex<Vec<(::composition_compat::InterfaceId,
-                ::composition_compat::ContractDescriptor)>> = ::std::sync::Mutex::new(Vec::new());
+            static DESCRIPTIONS: ::std::sync::Mutex<Vec<(
+                ::composition_compat::InterfaceId,
+                ::composition_compat::ContractDescriptor,
+            )>> = ::std::sync::Mutex::new(Vec::new());
             {
                 let cache = DESCRIPTIONS.lock().unwrap_or_else(|error| error.into_inner());
                 if let Some((_, value)) = cache.iter().find(|(id, _)| id == &interface) {
                     return Ok(value.clone());
                 }
             }
-            let value = ::composition_compat::ContractDescriptor::new(Self::contract_at(interface.clone()))?;
+            let value = ::composition_compat::ContractDescriptor::new(
+                Self::contract_at(interface.clone()),
+            )?;
             let mut cache = DESCRIPTIONS.lock().unwrap_or_else(|error| error.into_inner());
-            if cache.len() < 64 { cache.push((interface, value.clone())); }
+            if cache.len() < 64 {
+                cache.push((interface, value.clone()));
+            }
             Ok(value)
         }
-        fn contract_fingerprint() -> ::composition_compat::Result<::std::borrow::Cow<'static, str>> {
+        fn contract_fingerprint()
+            -> ::composition_compat::Result<::std::borrow::Cow<'static, str>>
+        {
             // 每个生成的固定接口独占缓存；只发布成功结果，不缓存对象或权限
             static FINGERPRINT: ::std::sync::OnceLock<String> = ::std::sync::OnceLock::new();
             if let Some(value) = FINGERPRINT.get() {
@@ -90,7 +109,9 @@ fn contract(
     }
     quote! {
         fn #name() -> ::composition_compat::Contract {
-            static DESCRIPTION: ::std::sync::OnceLock<::composition_compat::Contract> = ::std::sync::OnceLock::new();
+            static DESCRIPTION:
+                ::std::sync::OnceLock<::composition_compat::Contract> =
+                ::std::sync::OnceLock::new();
             DESCRIPTION.get_or_init(|| {
                 #build
             }).clone()

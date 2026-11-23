@@ -1,3 +1,4 @@
+//! 受限目录共享明确授予的原槽；重新声明契约不能获得环境中的其他服务权限
 use composition_compat::*;
 use composition_core::{FiberState, Runtime, View};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc};

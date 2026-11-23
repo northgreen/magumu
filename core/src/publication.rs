@@ -6,6 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// 多个候选附属目录共用的发布屏障；仅成功cutover才能打开
 #[derive(Clone)]
 pub struct Publication(Arc<State>);
 /// 附属状态的稳定提交身份；同一批次必须合并同一资源的全部编辑。
@@ -42,6 +43,7 @@ impl Publication {
             self.0.effects.store(true, Ordering::Release);
         }
     }
+    /// 候选准备是否记录过无法宣称完全回滚的共享状态副作用
     pub fn has_shared_effects(&self) -> bool {
         self.0.effects.load(Ordering::Acquire)
     }

@@ -139,8 +139,7 @@ impl Driver {
         }
     }
     fn flush_waiters(&mut self) {
-        // A fault can pin a provider in Unloading indefinitely: return its
-        // wait graph immediately rather than hiding it behind settle().
+        // Faulted可能无限钉住Unloading提供者，立即交出等待图以免settle掩盖故障
         let fault = self
             .state
             .fibers
@@ -236,8 +235,7 @@ impl Driver {
         f.state = FiberState::Loading;
         self.next(id);
     }
-    // Retired children belong to the preceding activation episode. Their
-    // reservations must be released before the factory can recreate them.
+    // 旧子节点属于上一代激活；先释放其预留，工厂才能用相同服务键重建新一代
     fn reap_children(&mut self, id: FiberId) -> bool {
         let children = self
             .state

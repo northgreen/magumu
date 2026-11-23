@@ -1,3 +1,4 @@
+//! 稳定名义DTO与受限Data的边界：数值、深度、能力拒绝及输出失败清理
 use composition_compat::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -199,9 +200,11 @@ fn nominal_enums_options_and_business_results_keep_layers() {
     };
     let outcome: std::result::Result<Option<Response>, Response> = Err(failure);
     let wire = outcome.into_value().unwrap();
-    assert!(
-        matches!(&wire, Value::Variant { type_name, case, .. } if type_name == "Result" && case == "error")
-    );
+    assert!(matches!(
+        &wire,
+        Value::Variant { type_name, case, .. }
+            if type_name == "Result" && case == "error"
+    ));
     let decoded = <std::result::Result<Option<Response>, Response>>::from_value(wire).unwrap();
     assert!(matches!(
         decoded,

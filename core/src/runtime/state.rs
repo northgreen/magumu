@@ -1,3 +1,6 @@
+//! 目标解析、已提交依赖访问及快照投影；所有数据仅由Driver写入
+//!
+//! 预留决定服务唯一性，Active绑定决定可用性；清理查committed而非重新发现
 use crate::{
     BindingId, Blocker, Error, FiberId, FiberState, Result, Snapshot, Status,
     coeffect::{Policy, Slot, Value},
@@ -40,6 +43,7 @@ impl State {
         }
         Ok(fiber)
     }
+    /// 清理允许使用原Unloading代次；普通调用须同时满足当前目标与退役检查
     pub fn check(&self, who: BindingId, cleanup: bool) -> Result<()> {
         let f = self.fiber(who)?;
         if cleanup && f.state == FiberState::Unloading {
@@ -117,6 +121,7 @@ impl State {
             target.len() == fiber.component.spec.inject.len() && resolved == target.len()
         })
     }
+    /// Faulted仍算已安装使用者，不能因其无在途工作就提前释放提供者
     pub fn relied(&self, id: FiberId) -> Vec<FiberId> {
         self.fibers
             .iter()
@@ -198,7 +203,7 @@ impl State {
         }
         seen
     }
-    /// The mutually reachable subset is the SCC containing this fiber.
+    /// 相互可达节点恰为此实例所在强连通分量，仅用于阻塞诊断
     pub fn cycle(&self, id: FiberId) -> Vec<FiberId> {
         let reachable = self.reachable(id);
         if !reachable.contains(&id) {

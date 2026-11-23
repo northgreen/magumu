@@ -1,3 +1,6 @@
+//! 协调器独占的实例状态，以及不暴露服务值的生命周期快照
+//!
+//! target是下一目标，committed在卸载期间仍钉住原依赖；回执数不是调用数
 use crate::{
     BindingId, Error, FiberId, View,
     coeffect::{Slot, Value},
@@ -7,47 +10,81 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// 单个实例的激活和清理状态；退役标记独立且单调
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FiberState {
+    /// 无已安装代次，等待依赖或保持退役
     Inactive,
+    /// 固定依赖后逐步获取资源，尚未对外发现
     Loading,
+    /// 激活完成，未退役时可被发现
     Active,
+    /// 停止发现，等待调用和使用者排空后逆序释放
     Unloading,
+    /// 激活失败且已回滚已知资源，等待显式修订
     Failed,
+    /// 清理失败，保留依赖和剩余回执以防不安全释放
     Faulted,
 }
+/// 解释尚未激活或无法排空的原因，不据此推断工作已经取消
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Blocker {
+    /// 缺失的服务诊断标签
     MissingDependencies(Vec<&'static str>),
+    /// 检测到的依赖环实例
     DependencyCycle(Vec<FiberId>),
+    /// 卸载前仍须等待的已提交使用者
     WaitingFor(Vec<FiberId>),
-    InFlight { effect: String },
+    /// 仍在执行的激活步骤、调用或逆操作
+    InFlight {
+        /// 在途操作的诊断标签
+        effect: String,
+    },
 }
+/// 一个协调器观察点上的实例信息；身份和代次必须一起解释
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
+    /// 有效依赖声明，包含继承依赖
     pub required: Vec<crate::ServiceKey>,
+    /// 该实例声明的完整服务导出集合
     pub provided: Vec<crate::ServiceKey>,
+    /// 已提交服务键与真实提供者代次
     pub dependencies: Vec<(crate::ServiceKey, BindingId)>,
+    /// 注册身份
     pub id: FiberId,
+    /// 组件的诊断名称
     pub name: String,
+    /// 当前生命周期状态
     pub state: FiberState,
+    /// 最近一次开始激活的代次
     pub epoch: u64,
+    /// 是否已单调请求退役
     pub retired: bool,
+    /// 所有权父节点，与服务依赖图不同
     pub parent: Option<FiberId>,
+    /// 已提交依赖的诊断标签投影
     pub committed: Vec<(&'static str, BindingId)>,
+    /// 尚未释放的已登记资源回执数，不是在途调用数
     pub pending_effects: usize,
+    /// 失败逆操作的标签；该FnOnce回执不会自动重试
     pub failed_effect: Option<String>,
+    /// 最近的受管工作或清理错误
     pub error: Option<Box<Error>>,
+    /// 当前无法推进的具体原因
     pub blockers: Vec<Blocker>,
 }
+/// 单次命令读取的全注册表快照，不携带服务访问能力
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
+    /// 仍在注册表中的实例，包含已退役及故障实例
     pub fibers: Vec<Status>,
 }
 impl Snapshot {
+    /// 按注册身份借用实例状态；已移除时返回None
     pub fn get(&self, id: FiberId) -> Option<&Status> {
         self.fibers.iter().find(|f| f.id == id)
     }
+    /// 是否没有Loading、Unloading或Faulted；不表示所有依赖都能满足
     pub fn is_quiet(&self) -> bool {
         self.fibers.iter().all(|f| {
             matches!(

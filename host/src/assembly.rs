@@ -7,8 +7,11 @@ use composition_compat::{
 use composition_core::FiberId;
 use std::{collections::BTreeMap, rc::Rc};
 
+/// 准备阶段的组件装配协议；不在prepare执行激活或业务任务
 pub trait ComponentAssembly: Sized + 'static {
+    /// 可信宿主输入，允许Rc，不要求Send或序列化
     type Inputs: Clone + 'static;
+    /// 固定依赖身份和导出契约；定义非法返回错误，不挂载组件
     fn prepare(inputs: Self::Inputs) -> Result<PreparedAssembly>;
 }
 type Factory = dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>>;
@@ -21,6 +24,7 @@ enum ActivationFactory {
         factory: Rc<NativeFactory>,
     },
 }
+/// 已校验声明和可重复激活的工厂；不持有当前代次的业务实例
 #[derive(Clone)]
 pub struct PreparedAssembly {
     contracts: Vec<Contract>,
@@ -28,6 +32,9 @@ pub struct PreparedAssembly {
     factory: ActivationFactory,
 }
 impl PreparedAssembly {
+    /// 检查非空导出、唯一身份并去重相同依赖；冲突指纹返回错误
+    ///
+    /// factory仅在激活时执行；部分初始化成功的资源仍须受管登记
     pub fn new<F>(contracts: Vec<Contract>, dependencies: Vec<Contract>, factory: F) -> Result<Self>
     where
         F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>> + 'static,
@@ -59,9 +66,11 @@ impl PreparedAssembly {
             factory: ActivationFactory::Objects(Rc::new(factory)),
         })
     }
+    /// 准备时固定的完整导出集合
     pub fn contracts(&self) -> &[Contract] {
         &self.contracts
     }
+    /// 去重并核对指纹后的依赖契约
     pub fn dependencies(&self) -> &[Contract] {
         &self.dependencies
     }
@@ -95,6 +104,7 @@ impl PreparedAssembly {
             },
         })
     }
+    /// 向指定目录登记契约并建立core定义，不激活；目录冲突返回错误
     pub fn component(
         &self,
         executor: LocalExecutor,
@@ -158,9 +168,12 @@ impl PreparedAssembly {
         }
     }
 }
+/// 已安装的真实组件管理句柄；多接口共享一个owner，Drop不替代显式退役
 #[derive(Clone)]
 pub struct InstalledComponent {
+    /// core所有权实例身份
     pub component: FiberId,
+    /// 该实例声明的版本化导出名称
     pub interfaces: Vec<String>,
     application: Application,
 }
@@ -189,11 +202,13 @@ impl InstalledComponent {
             application: self.application,
         })
     }
+    /// 等待该组件及所有后代排空并移除；清理故障保留原资源
     pub async fn retire(&self) -> Result<()> {
         self.application.retire(self.component).await
     }
 }
 impl Application {
+    /// 在应用根准备并安装类型化组件，返回前等待Active
     pub async fn install<T: ComponentAssembly>(
         &self,
         inputs: T::Inputs,
@@ -201,6 +216,7 @@ impl Application {
         self.install_prepared_in(&self.root()?, T::prepare(inputs)?)
             .await
     }
+    /// 在同一Runtime父作用域安装组件，依赖解析沿父视图进行
     pub async fn install_in<T: ComponentAssembly>(
         &self,
         parent: &GuestContext,
@@ -208,6 +224,7 @@ impl Application {
     ) -> Result<InstalledComponent> {
         self.install_prepared_in(parent, T::prepare(inputs)?).await
     }
+    /// 先核对应用目录契约再挂载，取消等待会请求回收未完成的新树
     pub async fn install_prepared_in(
         &self,
         parent: &GuestContext,

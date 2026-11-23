@@ -17,7 +17,9 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
+/// 只在所属LocalSet执行的拥有型future，不要求Send
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
+/// 一次性本地逆操作，接收内核签发的清理上下文
 pub type LocalUndo = Box<dyn FnOnce(GuestContext) -> LocalFuture<Result<()>>>;
 type Handler = Rc<dyn Fn(GuestContext, Value) -> LocalFuture<Result<Effect>>>;
 tokio::task_local! {static ACTIVE_CONTEXT:GuestContext;}
@@ -25,6 +27,7 @@ tokio::task_local! {static ACTIVE_CONTEXT:GuestContext;}
 pub fn active_context() -> Option<GuestContext> {
     ACTIVE_CONTEXT.try_with(Clone::clone).ok()
 }
+/// 在future执行期间传播真实调用者，仅影响作用域派生而不扩大目录权限
 pub async fn in_context<F: Future>(context: GuestContext, future: F) -> F::Output {
     ACTIVE_CONTEXT.scope(context, future).await
 }
@@ -34,23 +37,27 @@ pub async fn in_context<F: Future>(context: GuestContext, future: F) -> F::Outpu
 /// value允许失败而undo仍存在，例如资源获取成功后输出转换失败。
 /// 调用者必须让内核接管整个Effect，不能仅取value而丢弃回执
 pub struct Effect {
+    /// 结果或转换错误；即使失败也必须保留undo
     pub value: Result<Value>,
+    /// 已成功获取资源的释放责任，None表示无副作用
     pub undo: Option<LocalUndo>,
 }
 impl Effect {
+    /// 没有释放责任的只读结果
     pub fn read(value: Value) -> Self {
         Self {
             value: Ok(value),
             undo: None,
         }
     }
+    /// 绑定成功结果与本地释放回执，由受管调用统一接管
     pub fn new(value: Value, undo: LocalUndo) -> Self {
         Self {
             value: Ok(value),
             undo: Some(undo),
         }
     }
-    /// Record the inverse before delivering a result-conversion error.
+    /// 结果转换失败仍携带已有回执，确保内核先登记再交付错误
     pub fn failed(error: Error, undo: Option<LocalUndo>) -> Self {
         Self {
             value: Err(error),
@@ -68,7 +75,7 @@ impl Drop for Lease {
         let _ = self.tx.send(Command::Release(self.id));
     }
 }
-/// Sendable identity only. The target closure never leaves its owning thread.
+/// 可发送的端点身份；真实闭包不离开所属线程，Drop仅排队释放本地登记
 #[derive(Clone)]
 pub struct Endpoint(Arc<Lease>, Arc<Vec<crate::CapabilityGrant>>);
 impl fmt::Debug for Endpoint {
@@ -88,6 +95,7 @@ impl Endpoint {
         Arc::make_mut(&mut self.1).extend(grants);
         self
     }
+    /// 端点的进程内诊断身份，不是可兑换权限的令牌
     pub fn identity(&self) -> u64 {
         self.0.identity
     }
@@ -151,8 +159,7 @@ impl State {
         id
     }
 }
-/// Create inside a LocalSet and shut down the composition runtime before close.
-/// This Rc-owned executor is deliberately !Send, even on a multithreaded runtime.
+/// LocalSet内的Rc执行器；先关闭组合Runtime，再close以确认没有残余回执
 #[derive(Clone)]
 pub struct LocalExecutor {
     state: Rc<State>,
@@ -164,6 +171,9 @@ pub struct LocalDispatcher {
     tx: mpsc::UnboundedSender<Command>,
 }
 impl LocalDispatcher {
+    /// 把Send工厂交给所属LocalSet创建future，返回可由core接管的回执
+    ///
+    /// 此底层接口应在受管操作内使用；Closed或panic分别保留明确错误
     pub async fn execute(
         &self,
         context: GuestContext,
@@ -182,11 +192,13 @@ impl LocalDispatcher {
     }
 }
 impl LocalExecutor {
+    /// 获取仅发送工厂的代理；真实执行器与future仍留在原线程
     pub fn dispatcher(&self) -> LocalDispatcher {
         LocalDispatcher {
             tx: self.tx.clone(),
         }
     }
+    /// 在当前LocalSet启动分发循环；缺少LocalSet会panic
     pub fn new() -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let state = Rc::new(State {
@@ -255,9 +267,11 @@ impl LocalExecutor {
         });
         executor
     }
+    /// 创建执行器时的线程身份，供检查语言资源归属
     pub fn owner_thread(&self) -> ThreadId {
         self.state.owner
     }
+    /// 登记可克隆调用的本地处理器；关闭后返回Closed
     pub fn endpoint<F>(&self, handler: F) -> Result<Endpoint>
     where
         F: Fn(GuestContext, Value) -> LocalFuture<Result<Effect>> + 'static,
@@ -288,9 +302,11 @@ impl LocalExecutor {
             Arc::new(Vec::new()),
         ))
     }
+    /// 当前已登记处理器数；最后句柄Drop的释放命令可能尚在队列中
     pub fn live_endpoints(&self) -> usize {
         self.state.handlers.borrow().len()
     }
+    /// 无在途工作、待执行或失败逆操作时才关闭，否则返回ResidualEffects
     pub async fn close(&self) -> Result<()> {
         let (reply, rx) = oneshot::channel();
         self.tx
@@ -313,6 +329,7 @@ fn dispatch(
     value: Value,
     reply: Reply<composition_core::Effect<Result<Value>>>,
 ) {
+    // 只在同步查表时借用RefCell；用户future与逆操作执行不能跨await持借用
     let Some(handler) = state.handlers.borrow().get(&id).cloned() else {
         let _ = reply.send(Err(Error::Closed));
         return;
@@ -366,8 +383,7 @@ fn dispatch_future(
             composition_core::Effect::new(effect.value, undo)
         });
         state.active.set(state.active.get() - 1);
-        // Endpoint calls originate only in core-owned inertial operations;
-        // cancelling a guest waiter cannot cancel this receiver.
+        // 端点只从core持有的惯性操作进入，guest取消等待不能取消此接收方
         let _ = reply.send(result);
     });
 }

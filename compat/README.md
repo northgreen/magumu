@@ -25,11 +25,18 @@
 
 传统 Endpoint 接口仍采用显式版本名称。自描述对象接口使用 `Contract`：命名空间、名称、非零主版本、类型表和方法签名，提供规范化 JSON 的 SHA-256 指纹。`Interfaces::declare_contract` 为它注册唯一服务槽，同名不同指纹直接报错，不覆盖已有提供者
 
-`GuestContext::provide_object/require_object` 复用相同的内核依赖和提供流程；Rust 类型化客户端和脚本动态客户端取得同一个对象，没有为目标语言另注册一份服务。已有原生 `Key<S>` 可通过 `Interfaces::bind_native(key, executor.dispatcher())` 导出，S 使用通用接口宏即可；动态依赖指向原始 Key 的同一个服务槽，不复制提供者。跨不同提供者或解析域传入旧代理时会拒绝身份错配，不静默转发
+`GuestContext::provide_object/require_object`复用相同的内核依赖和提供流程；
+Rust类型化客户端和脚本动态客户端取得同一个对象，没有为目标语言另注册一份服务。
+已有原生`Key<S>`可通过`Interfaces::bind_native(key, executor.dispatcher())`
+导出，S使用通用接口宏即可；动态依赖指向原始Key的同一个服务槽，不复制提供者。
+跨不同提供者或解析域传入旧代理时会拒绝身份错配，不静默转发
 
 ## 值与句柄
 
-`Value` 支持 Null、Bool、Integer(i64)、Unsigned(u64)、Float(f64)、String、Bytes、List、字符串键 Map、名义 Record/Variant、可调用 Handle 和 Object。进程内传递有所有权的值与句柄，不传语言对象指针；JSON 用于描述发现，不是进程内值传递的强制编码
+`Value`支持Null、Bool、Integer(i64)、Unsigned(u64)、Float(f64)、String、
+Bytes、List、字符串键Map、名义Record/Variant、可调用Handle和Object。
+进程内传递有所有权的值与句柄，不传语言对象指针；
+JSON用于描述发现，不是进程内值传递的强制编码
 
 ## 自描述对象与自动导出
 
@@ -72,7 +79,7 @@ usize/isize 固定按 u64/i64 描述，解码时检查本机范围
 
 业务装配使用composition_host重导出的derive(Component)：inject字段经ClientBinding生成唯一Dependency描述，install时自动声明并解析；input字段只接收宿主参数。接口宏仍只描述方法，不把依赖/安装/生命周期隐式混进对象调用协议
 
-```rust,ignore
+```rust
 use composition_compat::{ComponentValue, component_interface, Result};
 
 #[derive(ComponentValue)]
@@ -93,19 +100,33 @@ impl Service {
 
 `ComponentValue` 自动生成结构体、枚举和具体泛型实例的值转换及类型描述，支持递归类型引用；集合、Option、Box、整数、字符串等使用通用实现。接口宏处理公开的 `&self` 同步或异步方法，生成契约、受检分派及 `ServiceClient` 类型化客户端。不为 Lua 等目标语言生成业务专属绑定
 
-通过 `Rc<Service>::export(executor, owner)` 创建对象；先注册 `Service::contract()`，组件再在声明的提供接口上发布它。`Object::invoke` 或生成客户端调用均经过内核记账。输入的参数个数、整数范围、字段集合和类型引用在调用前校验，输出也校验；错误分别使用 UnknownMethod、InvalidContract、InvalidValue、ContractMismatch
+通过`Rc<Service>::export(executor, owner)`创建对象；
+先注册`Service::contract()`，组件再在声明的提供接口上发布它。
+`Object::invoke`或生成客户端调用均经过内核记账。
+输入的参数个数、整数范围、字段集合和类型引用在调用前校验，输出也校验；
+错误分别使用UnknownMethod、InvalidContract、InvalidValue、ContractMismatch
 
 有副作用的方法返回 `Result<TypedEffect<T>>`，使用 `TypedEffect::new(value, undo)` 携带逆操作。普通 `Result<T>` 方法必须是无资源获取的操作，或通过受管子调用登记副作用。输出转换或校验失败不会丢弃 TypedEffect 中的逆操作
 
 `ObjectRef<T>` 是同一对象的类型化 Rust 引用；构造时比较完整指纹。对象方法的动态签名按接口身份匹配，类型化引用转换再校验契约指纹。对象和回调是能力，不是裸地址；Object 在调用期间钉住所属激活，旧代次拒绝新调用
 
-当前自动导出支持具体类型的固有 impl、公开 `&self` 方法及显式 Result 返回类型；泛型方法、裸引用参数、union 和可变 self 不会隐式抹除为不安全动态对象。新 Rust 实现仍需编译自己的模块，但无需重新编译宿主，原生动态库使用 [composition_native](../compat-native/README.md) 的稳定 C ABI
+当前自动导出支持具体类型的固有impl、公开`&self`方法及显式Result返回类型；
+泛型方法、裸引用参数、union和可变self不会隐式抹除为不安全动态对象。
+新Rust实现仍需编译自己的模块，但无需重新编译宿主，
+原生动态库使用[composition_native](../compat-native/README.md)的稳定C ABI
 
-运行时服务名使用 `contract_at`、`export_owned` 和生成客户端的 `new_at`，只改变根接口身份。`#[component_method(name = "wire-name")]` 保留协议名称映射；客户端 `in_context` 保留原对象和身份，只重绑定本次实际调用上下文。已知对象参数使用 `ObjectRef<T>`，明确的 Dynamic 边界才使用 `Value`
+运行时服务名使用`contract_at`、`export_owned`和生成客户端的`new_at`，
+只改变根接口身份。`#[component_method(name = "wire-name")]`保留协议名称映射；
+客户端`in_context`保留原对象和身份，只重绑定本次实际调用上下文。
+已知对象参数使用`ObjectRef<T>`，明确的Dynamic边界才使用`Value`
 
 ## 原生策略与内核对象
 
-`bind_native_with::<S, M>` 使用原生 `Metadata::merge` 合并 M，M 通过 ComponentValue 提供运行时描述和值转换。`GuestContext::intercept/update_intercept` 为原生服务派生或实时更新 View；它们不会把业务合并语义替换成通用 Map 合并。`describe_metadata` 提供元数据契约，非法字段或类型在更新前被拒绝
+`bind_native_with::<S, M>`使用原生`Metadata::merge`合并M，
+M通过ComponentValue提供运行时描述和值转换。
+`GuestContext::intercept/update_intercept`为原生服务派生或实时更新View；
+它们不会把业务合并语义替换成通用Map合并。
+`describe_metadata`提供元数据契约，非法字段或类型在更新前被拒绝
 
 接口宏的参数中可包含 `GuestContext`，它由调用器注入，不成为模型/脚本可伪造的参数；方法可通过 `ctx.metadata()` 读取本轮实际合并值。生成的类型化客户端同样无需传入该参数
 
@@ -119,9 +140,16 @@ impl Service {
 | task | result、cancel |
 | stream | send、next、close |
 
-宿主决定是否授予 Kernel 对象及Loader中哪些后端可用。spawn接收严格Definition JSON，依赖与提供接口仍经过内核校验。View隔离、原生策略、子实例归属和LIFO清理不因调用语言变化。流容量1～65536，结果用item/end分支区分结束与Null；任务结果可重复观察，取消不撤销已经被内核接受的副作用
+宿主决定是否授予Kernel对象及Loader中哪些后端可用。
+spawn接收带名义身份的`Definition`协议值，不通过JSON传输组件载荷；
+依赖与提供接口仍经过内核校验。View隔离、原生策略、子实例归属和LIFO清理
+不因调用语言变化。流容量1～65536，结果用item/end分支区分结束与Null；
+任务结果可重复观察，取消不撤销已经被内核接受的副作用
 
-跨语言激活支持迭代边界：工厂返回 `Variant { type_name: "composition.activation", case: "continue", value: Handle(next) }` 时，下一步通过内核Step::Continue调度。每步逆操作先由内核记账，再检查下一边界，最后按LIFO清理
+跨语言激活支持迭代边界：工厂返回type_name为`composition.activation`、
+case为`continue`且value为`Handle(next)`的Variant时，
+下一步通过内核Step::Continue调度。每步逆操作先由内核记账，
+再检查下一边界，最后按LIFO清理
 
 Endpoint 是引用计数的不透明能力，闭包留在所属执行器表中。最后一个句柄释放时排队回收；在途调用保留闭包直到完成。只能通过 GuestContext 调用 Endpoint，使内核接管已接受的资源获取，并在返回结果前登记逆操作
 

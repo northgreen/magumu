@@ -3,8 +3,8 @@
 //! 本协议提供主体授权、隔离候选和Runtime发现批次切换。
 //! prepare/mount发布前复核授权；撤销不等待Backend编译或组件初始化。
 //! 已接受的退役必须排空清理，撤权不撤销其资源回收责任。
-// authority状态经显式export/import和quiesce/drain协议转交；
-// 发现原子切换不能代替业务状态迁移，也不能重激活旧工厂模拟回滚。
+//! authority状态经显式export/import和quiesce/drain协议转交；
+//! 发现原子切换不能代替业务状态迁移，也不能重激活旧工厂模拟回滚
 use crate::{Application, InstalledComponent, portable_assembly::PreparedGraph};
 use composition_compat::{
     ComponentValue, Error, ExportObject, GuestContext, ObjectRef, Result, Value,
@@ -17,31 +17,45 @@ mod replacement;
 use difference::definition_names;
 pub use interface::GraphControlClient;
 
+/// 图控制器局部状态，不是core全树的生命周期快照
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "composition.graph.snapshot", version = 1)]
 pub struct GraphSnapshot {
     /// 本控制器的定义/挂载/授权revision，不冒充整个Runtime的全局事务版本
     pub revision: u64,
+    /// 可用于prepare的已定义名称
     pub definitions: Vec<String>,
+    /// 已准备但尚未挂载的候选身份
     pub candidates: Vec<u64>,
+    /// 控制器跟踪的已安装实例身份，不等于FiberId数值
     pub instances: Vec<u64>,
 }
 
+/// 候选声明与当前提供者的差异观察，不代表提交授权或资源预留
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "composition.graph.difference", version = 1)]
 pub struct CandidateDifference {
+    /// 准备候选时冻结的core发现修订
     pub runtime_revision: u64,
+    /// 候选绑定的图控制器修订
     pub revision: u64,
+    /// 未挂载候选身份
     pub candidate: u64,
+    /// 全子图导出名称
     pub provides: Vec<String>,
+    /// 全子图依赖名称
     pub requires: Vec<String>,
+    /// 当前已有可发现提供者的导出名称
     pub existing_providers: Vec<String>,
 }
 
+/// 显式签发的可再委托管理能力，控制对象保留实时撤销链
 #[derive(ComponentValue)]
 #[component_value(name = "composition.graph.grant", version = 1)]
 pub struct GraphGrant {
+    /// 供撤销和授权树归属检查的局部身份
     pub id: u64,
+    /// 带完整协议校验的管理对象
     pub control: ObjectRef<GraphControl>,
 }
 
@@ -49,14 +63,44 @@ pub struct GraphGrant {
 #[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
 #[component_value(name = "composition.graph.failure", version = 1)]
 pub enum GraphFailure {
-    Committed { instance: u64, detail: String },
+    /// 发现已提交但清理失败，不能按未提交重试
+    Committed {
+        /// 已提交实例
+        instance: u64,
+        /// 后续故障说明
+        detail: String,
+    },
+    /// 此能力或祖先授权已撤销
     Revoked,
-    RevisionConflict { expected: u64, actual: u64 },
-    ProviderConflict { service_label: String },
-    Faulted { detail: String },
-    InvalidOperation { message: String },
-    Assembly { message: String },
+    /// 准备和提交间发现或控制器修订发生变化
+    RevisionConflict {
+        /// 冻结修订
+        expected: u64,
+        /// 当前修订
+        actual: u64,
+    },
+    /// 已有服务槽无法被本操作安全占用
+    ProviderConflict {
+        /// 服务诊断标签
+        service_label: String,
+    },
+    /// 清理失败，原资源保持安装
+    Faulted {
+        /// 故障快照或逆操作说明
+        detail: String,
+    },
+    /// 非法身份、归属或操作边界
+    InvalidOperation {
+        /// 具体限制
+        message: String,
+    },
+    /// 准备、契约或激活失败
+    Assembly {
+        /// 原始装配错误说明
+        message: String,
+    },
 }
+/// 协议内的业务结果，与外层受管调用失败分开传递
 pub type GraphReply<T> = std::result::Result<T, GraphFailure>;
 impl From<Error> for GraphFailure {
     fn from(error: Error) -> Self {
@@ -118,6 +162,7 @@ struct Grant {
 }
 
 impl GraphAuthority {
+    /// 可信宿主为同一Application创建控制器；尚未向任何组件签发权限
     pub fn new(application: Application) -> Self {
         Self(Rc::new(Authority {
             application,
@@ -205,6 +250,7 @@ impl GraphAuthority {
     }
 }
 
+/// 显式签发给组件的图管理对象，所有方法实时检查原授权树
 pub struct GraphControl {
     control: ControlState,
 }

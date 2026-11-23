@@ -1,3 +1,6 @@
+//! Runtime门面与单写者之间的内部消息；Event只报告已经发生的异步事实
+//!
+//! 接受的Command拥有工作和回复；租约等所有权必须随回复传递以覆盖等待取消
 use crate::{
     BindingId, Component, Context, Effect, FiberId, Result, Snapshot, Step, View,
     coeffect::{Policy, Value},

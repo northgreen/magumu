@@ -2,9 +2,12 @@
 use super::*;
 use crate::Scope;
 
+/// 单个稳定权威的迁移责任；正常路径显式finish/abort，Drop只兜底取消观察
 pub struct Transition {
     application: Application,
+    /// 领域权威名称
     pub name: String,
+    /// 与业务服务同时替换的完整迁移协议名称
     pub protocol: String,
     source: Object,
     old_scope: Scope,
@@ -13,6 +16,7 @@ pub struct Transition {
     revision: u64,
 }
 impl Transition {
+    /// 从真实旧提供者导出检查全部必需sidecar，创建持有旧协议的短Scope
     pub async fn discover(app: &Application, offered: &[String]) -> Result<Vec<Self>> {
         require_migration_protocols(app, offered).await?;
         let mut transitions = Vec::new();
@@ -57,10 +61,14 @@ impl Transition {
         Ok(transitions)
     }
 
+    /// 返回候选准备时显式注入的原连续性能力，不重签发owner
     pub fn capability(&self) -> (String, Object) {
         (format!("authority:{}", self.name), self.source.clone())
     }
 
+    /// 在候选view解析新门面，依次冻结、排空、导出、验证、导入
+    ///
+    /// 任何阶段失败仍保留解除旧冻结责任；调用方须等待abort再返回普通失败
     pub async fn transfer(&mut self, view: composition_core::View) -> Result<()> {
         let scope = self
             .application
@@ -111,6 +119,7 @@ impl Transition {
         Ok(())
     }
 
+    /// 发现提交成功后恢复新门面，核对修订精确推进一次再释放冻结责任
     pub async fn finish(&mut self) -> Result<()> {
         let (scope, candidate) = self
             .staged
@@ -134,6 +143,7 @@ impl Transition {
         Ok(())
     }
 
+    /// 显式等待旧权威解除冻结及临时Scope清理，未冻结时幂等成功
     pub async fn abort(&mut self) -> Result<()> {
         if !self.frozen {
             return Ok(());

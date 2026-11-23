@@ -1,3 +1,4 @@
+//! 自描述对象严格值校验、错误结果保留undo及旧owner拒绝调用的运行时验收
 use composition_compat::*;
 use composition_core::{Runtime, View};
 use std::{

@@ -1,3 +1,6 @@
+//! 原生SDK分派生成：外部数据走NativeValue，Host注入与EffectValue回执分开处理
+//!
+//! 不生成裸指针操作或语言绑定，ABI内存与代码租约由compat-native负责
 use quote::{format_ident, quote};
 use syn::{FnArg, GenericArgument, ItemImpl, PathArguments, ReturnType, Type};
 pub(crate) fn expand(
@@ -56,8 +59,11 @@ pub(crate) fn expand(
             let FnArg::Typed(arg) = arg else {
                 unreachable!()
             };
-            if matches!(arg.ty.as_ref(),Type::Path(p) if p.path.segments.last().is_some_and(|s|s.ident=="Host"))
-            {
+            if matches!(
+                arg.ty.as_ref(),
+                Type::Path(p)
+                    if p.path.segments.last().is_some_and(|s| s.ident == "Host")
+            ) {
                 call_args.push(quote!(host.clone()));
                 continue;
             }
@@ -70,7 +76,11 @@ pub(crate) fn expand(
             return Err(syn::Error::new_spanned(sig, "需要NativeResult<T>"));
         };
         let mut output = first_type(ret)?;
-        let effect = matches!(output,Type::Path(p) if p.path.segments.last().is_some_and(|s|s.ident=="EffectValue"));
+        let effect = matches!(
+            output,
+            Type::Path(p)
+                if p.path.segments.last().is_some_and(|s| s.ident == "EffectValue")
+        );
         if effect {
             output = first_type(output)?;
         }
@@ -83,7 +93,10 @@ pub(crate) fn expand(
                     arguments: vec![#(
                         <#types as ::composition_native::typed::NativeValue>::shape(&mut types)
                     ),*],
-                    output: <#output as ::composition_native::typed::NativeValue>::shape(&mut types),
+                    output:
+                        <#output as ::composition_native::typed::NativeValue>::shape(
+                            &mut types,
+                        ),
                 },
             )
         });

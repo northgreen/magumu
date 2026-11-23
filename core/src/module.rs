@@ -8,28 +8,33 @@ use std::{
     sync::Arc,
 };
 
-/// Immutable interface of a component instance.
+/// 插入后不可变的依赖和导出声明；声明本身不创建或发布服务
 #[derive(Clone, Default)]
 pub struct ComponentSpec {
     pub(crate) inject: BTreeMap<ErasedKey, Option<Policy>>,
     pub(crate) provide: BTreeSet<ErasedKey>,
 }
 impl ComponentSpec {
+    /// 声明不透明服务依赖，复用原服务槽
     pub fn inject_service(mut self, key: crate::ServiceKey) -> Self {
         self.inject.insert(key.0, None);
         self
     }
+    /// 声明不透明服务导出；唯一性由插入时的键和域共同检查
     pub fn provide_service(mut self, key: crate::ServiceKey) -> Self {
         self.provide.insert(key.0);
         self
     }
+    /// 创建不含依赖或导出的声明
     pub fn new() -> Self {
         Self::default()
     }
+    /// 声明类型化依赖，使用默认元数据
     pub fn inject<S: Send + Sync + 'static>(mut self, key: Key<S>) -> Self {
         self.inject.insert(key.erased(), None);
         self
     }
+    /// 声明依赖及组件自身策略；调用时再与View中的外层策略合并
     pub fn inject_with<S: Send + Sync + 'static, M: Metadata>(
         mut self,
         key: Key<S>,
@@ -39,19 +44,20 @@ impl ComponentSpec {
             .insert(key.erased(), Some(Policy::new(metadata)));
         self
     }
+    /// 预留类型化服务输出，激活时必须通过Context::provide填充
     pub fn provide<S: Send + Sync + 'static>(mut self, key: Key<S>) -> Self {
         self.provide.insert(key.erased());
         self
     }
 }
 
-/// Each next call is an inertial step. Errors must leave no untracked effects.
+/// 每次next只推进一个惯性步骤；错误不能留下未追踪的副作用
 pub trait Activation: Send + 'static {
     /// 推进一个受管步骤；成功资源必须随Step携带逆操作，不能留到后续步骤才登记
     fn next(&mut self, context: Context) -> BoxFuture<'_, Result<Step>>;
 }
 
-/// Reusable definition. Bind configuration by capturing it in the factory.
+/// 可复用定义；工厂捕获配置，每次激活创建新状态，不隐式迁移旧状态
 #[derive(Clone)]
 pub struct Component {
     pub(crate) name: String,

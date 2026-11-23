@@ -59,14 +59,20 @@ fn methods(item: &mut ItemImpl) -> syn::Result<Methods> {
             continue;
         }
         let label = parse::method_label(method, &mut labels)?;
+        // 公共方法说明同时属于源码实现与生成客户端，不只给客户端留通用转发说明
+        let docs = method
+            .attrs
+            .iter()
+            .filter(|attribute| attribute.path().is_ident("doc"))
+            .collect::<Vec<_>>();
         let method = Method::parse(&method.sig, label)?;
-        methods.push(&method);
+        methods.push(&method, &docs);
     }
     Ok(methods)
 }
 
 impl Methods {
-    fn push(&mut self, method: &Method<'_>) {
+    fn push(&mut self, method: &Method<'_>, docs: &[&syn::Attribute]) {
         let description = method.description();
         if method.portable() {
             self.portable_descriptions.push(description.clone());
@@ -74,6 +80,6 @@ impl Methods {
         }
         self.descriptions.push(description);
         self.arms.push(dispatch::local_arm(method));
-        self.clients.push(client::method(method));
+        self.clients.push(client::method(method, docs));
     }
 }
