@@ -1,28 +1,58 @@
-//! Journal写入是独立受管服务；业务确认只能在checkpoint完成后发出
+//! 文件与独占锁属于稳定存储权威；agent.journal是可替换的检查点策略门面
 use crate::*;
-use composition_compat::{Contract, ExportObject, component_interface};
+use composition_compat::{
+    ComponentValue, Contract, ExportObject, GuestContext, component_interface,
+};
 use std::sync::{Arc, Mutex};
+use std::{cell::RefCell, rc::Rc};
 pub const INTERFACE: &str = "agent.journal/v2";
+pub(crate) const STORAGE: &str = "agent.journal_storage/v2";
 pub fn contract() -> Contract {
     JournalService::contract()
+}
+fn storage_contract() -> Contract {
+    JournalService::contract_at(storage_identity())
+}
+pub(crate) fn storage_identity() -> composition_compat::InterfaceId {
+    composition_compat::InterfaceId {
+        namespace: "agent".into(),
+        name: "journal_storage".into(),
+        major: 2,
+    }
+}
+/// 迁移只转交连续性能力：文件、独占锁和最后成功序号仍由原owner持有
+#[derive(Clone, ComponentValue)]
+#[component_value(name = "agent.journal_state", version = 1)]
+struct JournalState {
+    version: String,
+    sequence: u64,
+}
+struct Storage {
+    journal: Journal,
+    sequence: u64,
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("Journal组件调用失败：{error}"))
 }
 #[derive(composition_host::Component)]
+#[component(contracts=vec![storage_contract()],initialize=initialize_storage,exports=export_storage)]
 struct JournalService {
     #[input]
-    journal: Arc<Mutex<Journal>>,
+    journal: Arc<Mutex<Storage>>,
+    #[input]
+    owner_slot: Rc<RefCell<Option<GuestContext>>>,
 }
 #[component_interface(namespace = "agent", name = "journal", version = 2)]
 impl JournalService {
     pub async fn append(&self, snapshot: Snapshot) -> composition_compat::Result<Result<()>> {
         let journal = self.journal.clone();
         let result = tokio::task::spawn_blocking(move || {
-            journal
+            let mut storage = journal
                 .lock()
-                .map_err(|_| Error::Io("Journal写入锁损坏".into()))?
-                .append(&snapshot)
+                .map_err(|_| Error::Io("Journal写入锁损坏".into()))?;
+            storage.journal.append(&snapshot)?;
+            storage.sequence = snapshot.sequence;
+            Ok(())
         })
         .await
         .map_err(|error| Error::Io(error.to_string()))
@@ -30,21 +60,75 @@ impl JournalService {
         Ok(result)
     }
 }
+async fn initialize_storage(
+    instance: JournalService,
+    owner: GuestContext,
+    _: composition_compat::LocalExecutor,
+) -> composition_compat::Result<JournalService> {
+    *instance.owner_slot.borrow_mut() = Some(owner);
+    Ok(instance)
+}
+fn export_storage(
+    instance: Rc<JournalService>,
+    owner: GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<composition_compat::Object>> {
+    Ok(vec![instance.export_owned(
+        &executor,
+        owner.core_owner(),
+        storage_contract().interface,
+    )?])
+}
 pub(crate) async fn install(application: &Application, journal: Journal) -> Result<JournalClient> {
-    if let Ok(previous) = application.interfaces().describe(INTERFACE) {
-        if previous.fingerprint().map_err(bridge)? != contract().fingerprint().map_err(bridge)? {
-            return Err(Error::Configuration("Journal契约不匹配".into()));
-        }
-        return Ok(JournalClient {
-            application: application.clone(),
-            context: tokio::sync::watch::channel(None).0,
-        });
+    let previous = application.interfaces().describe(INTERFACE).ok();
+    if let Some(previous) = &previous
+        && previous.fingerprint().map_err(bridge)? != contract().fingerprint().map_err(bridge)?
+    {
+        return Err(Error::Configuration("Journal契约不匹配".into()));
     }
-    let journal = Arc::new(Mutex::new(journal));
+    let journal = Arc::new(Mutex::new(Storage {
+        journal,
+        sequence: 0,
+    }));
+    let owner_slot = Rc::new(RefCell::new(None));
     application
-        .install::<JournalService>(JournalServiceInputs { journal })
+        .install::<JournalService>(JournalServiceInputs {
+            journal: journal.clone(),
+            owner_slot: owner_slot.clone(),
+        })
         .await
         .map_err(bridge)?;
+    let owner = owner_slot.borrow_mut().take().ok_or(Error::Interrupted)?;
+    if previous.is_none() {
+        let source = Rc::new(JournalService {
+            journal: journal.clone(),
+            owner_slot,
+        })
+        .export(&application.executor(), owner.clone())
+        .map_err(bridge)?;
+        let authority = composition_host::authority::Authority::new(vec![source], move |_| {
+            let journal = journal.clone();
+            Box::pin(async move {
+                // drain已等完append；这里只读取元数据，不在本地执行文件IO
+                let sequence = journal
+                    .lock()
+                    .map_err(|_| {
+                        composition_compat::Error::InvalidOperation("Journal写入锁损坏".into())
+                    })?
+                    .sequence;
+                JournalState {
+                    version: "journal-v2026".into(),
+                    sequence,
+                }
+                .into_value()
+            })
+        })
+        .map_err(bridge)?;
+        authority
+            .install_facade(application, &owner, "journal", vec![STORAGE.into()])
+            .await
+            .map_err(bridge)?;
+    }
     Ok(JournalClient {
         application: application.clone(),
         context: tokio::sync::watch::channel(None).0,
@@ -71,22 +155,62 @@ impl JournalClient {
             changes.changed().await.map_err(|_| Error::Interrupted)?;
         }
         let bound = self.context.borrow().clone();
-        if let Some(context) = bound {
-            return append_in(&context, snapshot).await;
+        if let Some(context) = bound.filter(|context| context.is_cleanup()) {
+            // 根退役时门面可能已撤下；Actor仍持有稳定存储依赖和清理权限
+            return append_in(&context, STORAGE, snapshot).await;
         }
+        // 发现Scope只用于取得本次策略及代码租约，不让cutover使写入caller失效。
+        // 已选择的策略可以排空；不能重放可能已经产生副作用的append。
+        let binding = self.application.provider(INTERFACE).await.map_err(bridge)?;
+        let selected = select_policy(&self.application).await;
+        let (object, lease) = match selected {
+            Err(_)
+                if !self.application.cancellation().is_cancelled()
+                    && self.application.provider(INTERFACE).await.map_err(bridge)? != binding =>
+            {
+                // 只在发现确实换代时重取一次能力；此时从未调用append。
+                select_policy(&self.application).await.map_err(bridge)?
+            }
+            result => result.map_err(bridge)?,
+        };
         let scope = self
             .application
-            .scope("journal.checkpoint", vec![INTERFACE.into()])
+            .scope("journal.append", vec![])
             .await
             .map_err(bridge)?;
-        let result = append_in(&scope.context(), snapshot).await;
+        let client = JournalServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let result = client.append(snapshot.clone()).await.map_err(bridge);
         let cleanup = scope.close().await.map_err(bridge);
-        result.and(cleanup)
+        drop(client);
+        drop(lease);
+        result?.and(cleanup)
     }
 }
-async fn append_in(context: &composition_compat::GuestContext, snapshot: &Snapshot) -> Result<()> {
-    let object = context.require_object(INTERFACE).await.map_err(bridge)?;
-    let client = JournalServiceClient::new(object, context.clone()).map_err(bridge)?;
+async fn select_policy(
+    application: &Application,
+) -> composition_compat::Result<(composition_compat::Object, composition_core::CallLease)> {
+    let discovery = application
+        .scope("journal.checkpoint", vec![INTERFACE.into()])
+        .await?;
+    let selected: composition_compat::Result<_> = async {
+        let object = discovery.context().require_object(INTERFACE).await?;
+        let lease = object.pin_owner().await?;
+        Ok((object, lease))
+    }
+    .await;
+    let cleanup = discovery.close().await;
+    let selected = selected?;
+    cleanup?;
+    Ok(selected)
+}
+async fn append_in(context: &GuestContext, interface: &str, snapshot: &Snapshot) -> Result<()> {
+    let object = context.require_object(interface).await.map_err(bridge)?;
+    let identity = if interface == STORAGE {
+        storage_identity()
+    } else {
+        contract().interface
+    };
+    let client = JournalServiceClient::new_at(object, context.clone(), identity).map_err(bridge)?;
     client.append(snapshot.clone()).await.map_err(bridge)?
 }
 

@@ -36,10 +36,21 @@ pub async fn check_native_persistence() {
             .unwrap()
     );
     let temporary = tempfile::tempdir().unwrap();
+    // Cargo锁只覆盖单个命令，不覆盖build→dlopen→clean；跨测试进程串行整段租约
+    let target = target_directory();
+    std::fs::create_dir_all(&target).unwrap();
+    let build_lease = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(target.join("openness-native-build.lock"))
+        .unwrap();
+    build_lease.lock().unwrap();
     // 先固定运行宿主，再构建宿主完全未知的后端；只编译独立cdylib
     let executable = std::env::current_exe().unwrap();
     let fixed_host = Sha256::digest(std::fs::read(&executable).unwrap());
-    let artifact = build_backend(temporary.path());
+    let artifact = build_backend(temporary.path(), &target);
     assert_eq!(
         Sha256::digest(std::fs::read(executable).unwrap()),
         fixed_host
@@ -126,6 +137,8 @@ pub async fn check_native_persistence() {
     let output = std::process::Command::new("cargo")
         .args(["clean", "-p", "openness_late_native", "--manifest-path"])
         .arg(temporary.path().join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
         .output()
         .unwrap();
     assert!(
@@ -146,7 +159,7 @@ async fn append(context: &GuestContext, sequence: u64) -> Result<()> {
     <next_agent::Result<()>>::from_value(reply)?
         .map_err(|error| composition_compat::Error::Script(error.to_string()))
 }
-fn build_backend(directory: &Path) -> std::path::PathBuf {
+fn build_backend(directory: &Path, target: &Path) -> std::path::PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let manifest = format!(
         "[package]\nname='openness_late_native'\nversion='0.1.0'\nedition='2024'\n\
@@ -162,6 +175,8 @@ fn build_backend(directory: &Path) -> std::path::PathBuf {
     let output = std::process::Command::new("cargo")
         .args(["build", "--offline", "--manifest-path"])
         .arg(directory.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(target)
         .output()
         .unwrap();
     assert!(
@@ -169,12 +184,24 @@ fn build_backend(directory: &Path) -> std::path::PathBuf {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target"));
-    target.join("debug").join(format!(
+    let artifact = target.join("debug").join(format!(
         "{}openness_late_native{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
-    ))
+    ));
+    // 文件随本测试目录回收，不再在dlopen前依赖共享产物仍然存在
+    let retained = directory.join(artifact.file_name().unwrap());
+    std::fs::copy(artifact, &retained).unwrap();
+    retained
+}
+fn target_directory() -> std::path::PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    if target.is_absolute() {
+        target
+    } else {
+        std::env::current_dir().unwrap().join(target)
+    }
 }

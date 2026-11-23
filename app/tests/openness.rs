@@ -1,4 +1,6 @@
 //! 2026：未知状态权威经生产Graph和真实外部Lua迁移，不注册宿主产品白名单
+#[path = "fixtures/openness_journal_gate.rs"]
+mod openness_journal_gate;
 #[path = "fixtures/openness_native_test.rs"]
 mod openness_native_test;
 #[path = "fixtures/openness_support.rs"]
@@ -241,4 +243,443 @@ async fn native_journal_strategy_persists_and_revokes_without_host_rebuild() {
     tokio::task::LocalSet::new()
         .run_until(openness_native_test::check_native_persistence())
         .await;
+}
+
+#[tokio::test]
+async fn live_journal_replacement_preserves_actor_storage_and_cleanup() {
+    tokio::task::LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            check_live_journal(),
+        ))
+        .await
+        .expect("Journal迁移、Actor命令与根清理必须全部完成");
+}
+
+async fn check_live_journal() {
+    use next_agent::{Config, Journal, Tools};
+    use std::collections::BTreeMap;
+
+    let app = Application::new();
+    test_language::install(&app).await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("live-journal.jsonl");
+    let (journal, snapshot) = Journal::open(&path).unwrap();
+    let client = next_agent::start_in_application(
+        app.clone(),
+        Config::demo(),
+        BTreeMap::from([(
+            "demo".into(),
+            Rc::new(next_agent::DemoModel) as Rc<dyn next_agent::Model>,
+        )]),
+        Tools::in_application(app.clone()),
+        journal,
+        snapshot,
+    )
+    .unwrap();
+    let first = create_journal_agent(&client, directory.path(), "before").await;
+    let before = client.snapshot().await.unwrap();
+    let engine = app.provider("agent.coordinator_engine/v2").await.unwrap();
+    let storage = app.provider("agent.journal_storage/v2").await.unwrap();
+    let old = app.provider("agent.journal/v2").await.unwrap();
+    let stable = app
+        .scope_root("journal-migration-subject", vec![])
+        .await
+        .unwrap();
+    let issuer = GraphAuthority::new(app.clone());
+    let grant = issuer.approve_graph_control(stable.context()).unwrap();
+    let graph = GraphControlClient::new(grant.control.object, stable.context()).unwrap();
+    let protocol = Authority::contract("journal");
+    let definition = openness_support::definition(
+        "live-journal",
+        include_str!("fixtures/openness_facade.lua"),
+        vec![next_agent::components::journal::contract(), protocol],
+    );
+    let revision = graph.define(0, definition).await.unwrap().unwrap();
+
+    // 校验失败和import失败都须同步恢复旧权威，Actor不能收到shutdown
+    for (version, fail_import) in [("wrong-v2026", false), ("journal-v2026", true)] {
+        let candidate = graph
+            .prepare(
+                revision,
+                "live-journal".into(),
+                journal_inputs(version, fail_import),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(graph.replace(revision, candidate).await.unwrap().is_err());
+        assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
+        assert_eq!(
+            app.provider("agent.coordinator_engine/v2").await.unwrap(),
+            engine
+        );
+        let state = client.snapshot().await.unwrap();
+        assert!(state.agents.contains_key(&first));
+        create_journal_agent(&client, directory.path(), version).await;
+        assert!(graph.discard(candidate).await.unwrap().unwrap());
+    }
+    let candidate = graph
+        .prepare(
+            revision,
+            "live-journal".into(),
+            journal_inputs("journal-v2026", false),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let instance = graph.replace(revision, candidate).await.unwrap().unwrap();
+    assert_ne!(app.provider("agent.journal/v2").await.unwrap(), old);
+    assert_eq!(
+        app.provider("agent.coordinator_engine/v2").await.unwrap(),
+        engine
+    );
+    assert_eq!(
+        app.provider("agent.journal_storage/v2").await.unwrap(),
+        storage
+    );
+    let second = create_journal_agent(&client, directory.path(), "after").await;
+    let after = client.snapshot().await.unwrap();
+    assert!(after.sequence > before.sequence);
+    assert!(after.agents.contains_key(&first));
+    assert!(after.agents.contains_key(&second));
+    assert_eq!(after.runs.len(), before.runs.len(), "迁移不能重放Run");
+    let persisted = last_journal_snapshot(&path);
+    assert!(
+        persisted.agents.contains_key(&second),
+        "命令确认必须已真实落盘"
+    );
+
+    // 对已经取得的真实策略对象撤权，错误类型和未写入均可观察
+    let caller = app
+        .scope_root("journal-revocation-probe", vec!["agent.journal/v2".into()])
+        .await
+        .unwrap();
+    let held = caller.require("agent.journal/v2").await.unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    issuer.revoke(grant.id).unwrap();
+    assert!(matches!(
+        held.invoke(
+            &caller.context(),
+            "append",
+            vec![after.into_value().unwrap()]
+        )
+        .await,
+        Err(composition_compat::Error::CapabilityRevoked)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    drop(held);
+    caller.close().await.unwrap();
+    drop(graph);
+    drop(issuer);
+
+    // 根清理沿稳定存储依赖落盘，即使策略授权已撤回也不丢最终检查点
+    openness_support::assert_drained(&app, instance).await;
+    let final_snapshot = last_journal_snapshot(&path);
+    assert!(final_snapshot.agents.contains_key(&second));
+    assert!(final_snapshot.sequence >= persisted.sequence);
+    assert!(client.snapshot().await.is_err(), "最终才关闭Actor");
+    let (_journal, restored) = Journal::open(&path).unwrap();
+    assert!(
+        restored.agents.contains_key(&second),
+        "存储锁必须已回收且可恢复"
+    );
+}
+
+fn journal_inputs(version: &str, fail_import: bool) -> composition_compat::Value {
+    use composition_compat::Value;
+    Value::Map(
+        std::collections::BTreeMap::from([
+            ("authority".into(), Value::String("journal".into())),
+            ("version".into(), Value::String(version.into())),
+            ("fail_import".into(), Value::Bool(fail_import)),
+            (
+                "services".into(),
+                Value::List(vec![Value::String("agent.journal/v2".into())]),
+            ),
+        ])
+        .into(),
+    )
+}
+
+async fn create_journal_agent(
+    client: &next_agent::Client,
+    path: &std::path::Path,
+    name: &str,
+) -> u64 {
+    client
+        .command(next_agent::Command::CreateAgent {
+            name: name.into(),
+            role: "reviewer".into(),
+            model: "demo".into(),
+            workspace: path.into(),
+        })
+        .await
+        .unwrap()
+}
+
+fn last_journal_snapshot(path: &std::path::Path) -> next_agent::Snapshot {
+    let text = std::fs::read_to_string(path).unwrap();
+    serde_json::from_str(text.lines().last().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn journal_inflight_append_drains_before_cutover_and_queued_actor_write_survives() {
+    check_gated_journal_with_deadline(false).await;
+}
+
+#[tokio::test]
+async fn journal_inflight_import_failure_unfreezes_old_policy_and_preserves_actor() {
+    check_gated_journal_with_deadline(true).await;
+}
+
+async fn check_gated_journal_with_deadline(fail_import: bool) {
+    tokio::task::LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            check_gated_journal(fail_import),
+        ))
+        .await
+        .expect("append、import两道显式门及根清理必须完成");
+}
+
+async fn check_gated_journal(fail_import: bool) {
+    use openness_journal_gate::{Gate, GateControl, GateControlClient};
+    use std::collections::BTreeMap;
+
+    // 准备：门面使用生产Authority，受控服务仍转交生产storage落盘。
+    let app = Application::new();
+    test_language::install(&app).await;
+    let owner = app.scope_root("journal-gate-owner", vec![]).await.unwrap();
+    let (authority, transfer) =
+        openness_journal_gate::install(&app, owner.context(), Gate::new()).await;
+    let observer = app
+        .scope_root(
+            "journal-gate-observer",
+            vec![GateControl::interface_id().key()],
+        )
+        .await
+        .unwrap();
+    let gate = GateControlClient::new(
+        observer
+            .require(&GateControl::interface_id().key())
+            .await
+            .unwrap(),
+        observer.context(),
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("gated.jsonl");
+    let (journal, snapshot) = next_agent::Journal::open(&path).unwrap();
+    // open直接写入恢复快照，不经过随后安装的策略append。
+    let initial_sequence = snapshot.sequence;
+    let initial_text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(initial_text.lines().count(), 1);
+    assert_eq!(last_journal_snapshot(&path).sequence, initial_sequence);
+    let client = next_agent::start_in_application(
+        app.clone(),
+        next_agent::Config::demo(),
+        BTreeMap::from([(
+            "demo".into(),
+            Rc::new(next_agent::DemoModel) as Rc<dyn next_agent::Model>,
+        )]),
+        next_agent::Tools::in_application(app.clone()),
+        journal,
+        snapshot,
+    )
+    .unwrap();
+    let baseline = create_journal_agent(&client, directory.path(), "baseline").await;
+    let before = client.snapshot().await.unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let old = app.provider("agent.journal/v2").await.unwrap();
+    let engine = app.provider("agent.coordinator_engine/v2").await.unwrap();
+    let storage = app.provider("agent.journal_storage/v2").await.unwrap();
+    let issuer = GraphAuthority::new(app.clone());
+    let grant = issuer.approve_graph_control(owner.context()).unwrap();
+    let graph = Rc::new(GraphControlClient::new(grant.control.object, owner.context()).unwrap());
+    let mut definition = openness_support::definition(
+        "gated-journal",
+        openness_journal_gate::source(),
+        vec![
+            next_agent::components::journal::contract(),
+            Authority::contract("journal"),
+        ],
+    );
+    definition.requires = vec![GateControl::contract()];
+    let revision = graph.define(0, definition).await.unwrap().unwrap();
+    let candidate = graph
+        .prepare(
+            revision,
+            "gated-journal".into(),
+            journal_inputs("journal-v2026", fail_import),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    // 触发：第一条命令已进入真实Authority，但尚未碰生产文件。
+    gate.arm().await.unwrap();
+    let first = spawn_journal_agent(&client, directory.path(), "in-flight");
+    let sequence = gate.entered().await.unwrap();
+    assert!(sequence > before.sequence);
+    let replacing = {
+        let graph = graph.clone();
+        tokio::task::spawn_local(async move { graph.replace(revision, candidate).await.unwrap() })
+    };
+    openness_journal_gate::wait_quiesced(&transfer, &observer.context()).await;
+    assert!(!first.is_finished(), "落盘前不能确认Actor命令");
+    assert!(!replacing.is_finished(), "drain不能越过在途append");
+    assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let observation = gate.observation().await.unwrap();
+    assert!(observation.exported.is_empty());
+    assert!(observation.imported.is_empty());
+
+    // Actor继续接收第二条命令；有序提交泵不得把它越过第一条写入。
+    let second = spawn_journal_agent(&client, directory.path(), "queued");
+    let queued = wait_journal_agent(&client, "queued").await;
+    assert!(!second.is_finished());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    gate.release().await.unwrap();
+    assert_eq!(gate.importing().await.unwrap(), sequence);
+    let first = first.await.unwrap();
+    let persisted = last_journal_snapshot(&path);
+    assert_eq!(persisted.sequence, sequence);
+    assert!(persisted.agents.contains_key(&first));
+    assert!(!persisted.agents.contains_key(&queued));
+
+    // import门让第二次append确定进入旧策略冻结窗口，随后才允许cutover。
+    wait_journal_append_scope(&app).await;
+    assert!(!second.is_finished());
+    assert!(!replacing.is_finished());
+    assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
+    let frozen = openness_journal_gate::status(&transfer, &observer.context()).await;
+    assert!(frozen.quiesced);
+    assert_eq!(frozen.in_flight, 0);
+    assert_eq!(gate.observation().await.unwrap().exported, vec![sequence]);
+    gate.release_import().await.unwrap();
+    let replaced = replacing.await.unwrap();
+    let instance = if fail_import {
+        let error = replaced.unwrap_err();
+        assert!(
+            matches!(error,
+                composition_host::graph::GraphFailure::Assembly { ref message }
+                if message.contains("journal_gate_import_rejected")
+            ),
+            "导入失败须保留结构化Assembly错误：{error:?}"
+        );
+        assert_eq!(app.provider("agent.journal/v2").await.unwrap(), old);
+        let resumed = openness_journal_gate::status(&transfer, &observer.context()).await;
+        assert!(!resumed.quiesced, "失败返回前已恢复旧权威");
+        assert!(graph.discard(candidate).await.unwrap().unwrap());
+        0
+    } else {
+        let instance = replaced.unwrap();
+        assert_ne!(app.provider("agent.journal/v2").await.unwrap(), old);
+        instance
+    };
+    assert_eq!(second.await.unwrap(), queued);
+    assert_eq!(
+        app.provider("agent.coordinator_engine/v2").await.unwrap(),
+        engine
+    );
+    assert_eq!(
+        app.provider("agent.journal_storage/v2").await.unwrap(),
+        storage
+    );
+
+    // 新命令必须经过当前策略；状态、严格递增序号和真实JSONL一并核对。
+    let after = create_journal_agent(&client, directory.path(), "after-gate").await;
+    let state = client.snapshot().await.unwrap();
+    for id in [baseline, first, queued, after] {
+        assert!(state.agents.contains_key(&id));
+    }
+    assert_eq!(state.runs.len(), before.runs.len(), "没有重放Run");
+    let persisted = last_journal_snapshot(&path);
+    assert_eq!(persisted.sequence, state.sequence);
+    assert!(persisted.agents.contains_key(&after));
+    let observation = gate.observation().await.unwrap();
+    assert_eq!(observation.imported, vec![sequence]);
+    assert!(
+        observation
+            .completed
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+    );
+    assert_eq!(observation.completed.last(), Some(&state.sequence));
+    if fail_import {
+        assert!(observation.policy.is_empty());
+    } else {
+        assert!(observation.policy.contains(&state.sequence));
+    }
+    let text = std::fs::read_to_string(&path).unwrap();
+    let disk_sequences = text
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<next_agent::Snapshot>(line)
+                .unwrap()
+                .sequence
+        })
+        .collect::<Vec<_>>();
+    assert!(disk_sequences.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(
+        disk_sequences,
+        std::iter::once(initial_sequence)
+            .chain(observation.completed.iter().copied())
+            .collect::<Vec<_>>(),
+        "恢复快照之后每次策略append恰好写入一次"
+    );
+
+    // 回收：既检查Actor最终落盘，也确认独占锁和所有受管端点释放。
+    drop(gate);
+    drop(transfer);
+    drop(graph);
+    drop(issuer);
+    drop(authority);
+    observer.close().await.unwrap();
+    openness_support::assert_drained(&app, instance).await;
+    assert!(client.snapshot().await.is_err());
+    let (_journal, restored) = next_agent::Journal::open(&path).unwrap();
+    for id in [baseline, first, queued, after] {
+        assert!(restored.agents.contains_key(&id));
+    }
+}
+
+fn spawn_journal_agent(
+    client: &next_agent::Client,
+    path: &std::path::Path,
+    name: &str,
+) -> tokio::task::JoinHandle<u64> {
+    let client = client.clone();
+    let path = path.to_owned();
+    let name = name.to_owned();
+    tokio::task::spawn_local(async move { create_journal_agent(&client, &path, &name).await })
+}
+
+async fn wait_journal_agent(client: &next_agent::Client, name: &str) -> u64 {
+    loop {
+        let snapshot = client.snapshot().await.unwrap();
+        if let Some(agent) = snapshot.agents.values().find(|agent| agent.name == name) {
+            return agent.id;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn wait_journal_append_scope(app: &Application) {
+    loop {
+        let snapshot = app.status().await.unwrap();
+        // pending_effects是已登记的资源回执数；只读append没有undo回执。
+        // 冻结中的实际调用须观察InFlight，不能把回执数当在途调用数。
+        if snapshot.fibers.iter().any(|fiber| {
+            fiber.name == "journal.append"
+                && fiber
+                    .blockers
+                    .iter()
+                    .any(|blocker| matches!(blocker, composition_core::Blocker::InFlight { .. }))
+        }) {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
 }

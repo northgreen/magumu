@@ -29,7 +29,7 @@
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
 - `context/recovery*`：Project/Session/Message/Part/Call稳定来源、分页、pending/applied/rejected投影账本及原文校验；`context/historian.rs`提供有取消的多层生成，`instructions.rs`接收宿主冻结指令，不读取Config或磁盘
 - `runner/context_tools.rs`：ctx工具的JSON边缘与逐消息实时归属检查；本地字面检索返回稳定HistoryHit供知识FTS接入
-- `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具
+- `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具。组件层将稳定存储权威与可替换Journal策略分离，迁移和最终落盘约束见components/AGENTS.md
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
 - `lua.rs`：通过共享Application解析已装配的Lua Backend，异步准备受限工厂；不依赖mlua或静态LuaJit。每次工具调用新状态、调用级清理；缺失Backend明确报错，不隐式安装解释器
 

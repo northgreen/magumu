@@ -147,7 +147,9 @@ async fn failed_optional_compression_does_not_abort_an_in_budget_reply() {
             assert!(
                 s.notices
                     .iter()
-                    .any(|n| n.contains("summary temporarily unavailable"))
+                    .any(|n| n.contains("summary temporarily unavailable")),
+                "压缩失败应保留具体错误：{:?}",
+                s.notices
             );
             assert!(s.sessions[&2].summaries.is_empty());
             client.shutdown().await.unwrap();

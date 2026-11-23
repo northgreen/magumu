@@ -101,7 +101,7 @@ pub(crate) async fn install(
 #[derive(composition_host::Component)]
 #[component(contracts=vec![engine_contract()],initialize=initialize_coordinator,exports=export_assembly)]
 struct CoordinatorAssembly {
-    #[inject]
+    #[inject(identity=super::journal::storage_identity())]
     _journal: super::journal::JournalServiceClient,
     #[inject]
     _workspace: super::workspace::WorkspaceServiceClient,
