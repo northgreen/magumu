@@ -8,6 +8,7 @@
 - `schema.rs`维护唯一SQLite schema，user_version=3，未知更高版本拒绝。v1/v2显式补齐原文、condition_checks和semantic_usage表，不降低版本
 - `search.rs`提供FTS5、短字面量、可选embedding/rerank融合。任何preview在输出前实时授权；索引不拥有原文
 - `vector_async.rs`是生产向量评分路径：至多64行/2MiB编码页在线程上解析并计算，页间yield，分数只留前500；不得跨await持有SQLite借用。同步search只用于小规模离线路径
+- `metrics.rs`只为可信宿主提供显式资源采样；sqlite3_db_status的FFI被同步连接借用包围，输出指针不逃逸，禁止跨await或暴露sqlite裸句柄
 - `component.rs`通过component_interface公开ctx_memory/ctx_note/ctx_search；principal为宿主授予，不能从模型参数获取
 - `maintenance/`分离配置、费用准入、租约、事务发布与模型/外部条件执行；默认off，不在构造或组件装配时spawn任务
 - `maintenance/condition.rs`公开Condition/ConditionObservation与可替换condition服务。SQLite note条件是持久化边缘，组件调用禁止JSON字符串wire；下一检查按id/revision持久化，外部返回不能绕过发布CAS

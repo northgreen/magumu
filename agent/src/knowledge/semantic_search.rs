@@ -83,6 +83,7 @@ impl KnowledgeRuntime {
         page: &mut SearchPage,
         cancel: CancellationToken,
     ) -> Result<()> {
+        self.check_search(principal)?;
         if let Some(config) = &semantic.config.embedding {
             let binding = semantic
                 .application
@@ -129,18 +130,28 @@ impl KnowledgeRuntime {
                         config,
                         entry.content.clone(),
                         cancel.clone(),
-                        || self.check_entry(principal, &entry),
+                        || {
+                            self.check_search(principal)?;
+                            self.check_entry(principal, &entry)
+                        },
                     )
                     .await?;
                 self.same_provider(semantic, &config.interface, binding)
                     .await?;
+                self.check_search(principal)?;
                 let vector: Vec<_> = reply.vector.into_iter().map(|value| value as f32).collect();
                 self.store
                     .index_vector(principal, entry.id, entry.revision, &identity, &vector)
                     .map_err(bridge)?;
             }
             let reply = semantic
-                .embed(&self.store, config, query.text.clone(), cancel.clone())
+                .embed_checked(
+                    &self.store,
+                    config,
+                    query.text.clone(),
+                    cancel.clone(),
+                    || self.check_search(principal),
+                )
                 .await?;
             self.same_provider(semantic, &config.interface, binding)
                 .await?;
@@ -180,6 +191,7 @@ impl KnowledgeRuntime {
                 .collect();
             let reply = semantic
                 .rerank_checked(&self.store, config, query.text, documents, cancel, || {
+                    self.check_search(principal)?;
                     for entry in &page.entries {
                         self.check_entry(principal, entry)?;
                     }
@@ -201,6 +213,7 @@ impl KnowledgeRuntime {
         });
         page.hits
             .retain(|hit| self.store.original(principal, &hit.source).is_ok());
+        self.check_search(principal)?;
         Ok(())
     }
     async fn same_provider(
@@ -224,6 +237,14 @@ impl KnowledgeRuntime {
         let current = self.store.get(principal, entry.id).map_err(bridge)?;
         if current != *entry {
             return Err(Error::Knowledge(knowledge::Error::Conflict));
+        }
+        Ok(())
+    }
+    fn check_search(&self, principal: &str) -> Result<()> {
+        if !self.authority.searchers.borrow().contains(principal)
+            || !self.authority.grants.borrow().contains_key(principal)
+        {
+            return Err(Error::Knowledge(knowledge::Error::Denied));
         }
         Ok(())
     }

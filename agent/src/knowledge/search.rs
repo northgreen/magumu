@@ -12,6 +12,10 @@ impl Engine {
         let runtime = self.knowledge.as_ref().unwrap();
         let principal = principal(agent, task);
         let query = args["query"].as_str().unwrap_or("");
+        if query.trim().is_empty() {
+            return Err(Error::InvalidArguments("空检索".into()));
+        }
+        let selected = selected_sources(&args);
         let limit = args["limit"].as_u64().unwrap_or(10) as usize;
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
         if offset > 10000 {
@@ -47,11 +51,22 @@ impl Engine {
             })
             .transpose()?
             .unwrap_or_default();
-        for original in runtime
-            .store
-            .search_originals_excluding(&principal, query, offset + limit + 1, &visible)
-            .map_err(bridge)?
-        {
+        let messages = selected.is_empty() || selected.iter().any(|kind| kind == "message");
+        let commits = selected.is_empty() || selected.iter().any(|kind| kind == "git_commit");
+        let kind = match (messages, commits) {
+            (true, false) => Some(knowledge::ArchiveKind::Message),
+            (false, true) => Some(knowledge::ArchiveKind::GitCommit),
+            _ => None,
+        };
+        let archives = if messages || commits {
+            runtime
+                .store
+                .search_originals_selected(&principal, query, offset + limit + 1, &visible, kind)
+                .map_err(bridge)?
+        } else {
+            vec![]
+        };
+        for original in archives {
             if original.source.session == "git_commit" {
                 let commit: super::git::GitCommit = serde_json::from_str(&original.payload)?;
                 originals.push(super::ArchiveHit {
@@ -96,15 +111,6 @@ impl Engine {
             hits,
             next_offset: more.then_some((offset + limit) as u64),
         };
-        let selected: Vec<String> = args["sources"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
         page.filter_sources(&selected);
         if runtime.semantic.borrow().is_some()
             && (selected.is_empty()
@@ -141,10 +147,24 @@ impl Engine {
             if limit == 0 || limit > 8192 {
                 return Err(Error::InvalidArguments("limit".into()));
             }
-            let text: String = original.payload.chars().skip(offset).take(limit).collect();
-            return Ok(Authorization::Special(json!({"source": reference,
-                "text": text, "offset": offset,
-                "next_offset": (offset + limit < original.payload.chars().count()).then_some(offset + limit)
+            if page_number(&args, "message_limit", 1)? != 1 {
+                return Err(Error::InvalidArguments("Git来源只支持单提交分页".into()));
+            }
+            let payload = match args["part"].as_str().unwrap_or("message") {
+                "message" => original.payload,
+                "content" => serde_json::from_str::<super::git::GitCommit>(&original.payload)?.text,
+                _ => return Err(Error::InvalidArguments("Git来源不包含call部分".into())),
+            };
+            let total = payload.chars().count();
+            if offset > total {
+                return Err(Error::InvalidArguments("offset超出原文".into()));
+            }
+            let text: String = payload.chars().skip(offset).take(limit).collect();
+            return Ok(Authorization::Special(json!({
+                "source": reference,
+                "text": text,
+                "offset": offset,
+                "next_offset": (offset + limit < total).then_some(offset + limit),
             })));
         }
         let anchor = runtime.agent_source(&reference)?;
@@ -252,6 +272,17 @@ impl Engine {
             "offset":offset,"next_source":next_source,"next_offset":next_offset}),
         ))
     }
+}
+fn selected_sources(args: &Value) -> Vec<String> {
+    args["sources"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 fn checked_message(payload: &str, source: &SourceRef) -> Result<Message> {
     let message: Message = serde_json::from_str(payload)?;

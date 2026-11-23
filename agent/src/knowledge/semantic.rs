@@ -4,6 +4,7 @@ use super::*;
 use crate::config::retrieval::SemanticModel;
 use composition_compat::{GuestContext, ObjectRef, component_interface};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 #[derive(composition_host::Component)]
@@ -88,8 +89,12 @@ impl SemanticProvider {
         }
         let request = self
             .connection(&input.provider, &input.endpoint)?
-            .json(&serde_json::json!({"model":input.model,"input":input.text,
-                "dimensions":input.dimensions,"encoding_format":"float"}));
+            .json(&serde_json::json!({
+                "model": input.model,
+                "input": input.text,
+                "dimensions": input.dimensions,
+                "encoding_format": "float",
+            }));
         let response: Response = bounded_response(request).await?;
         let [item]: [Item; 1] = response
             .data
@@ -122,8 +127,12 @@ impl SemanticProvider {
         // 明确的rerank端点，不向Chat Completions伪装排序请求。
         let request = self
             .connection(&input.provider, &input.endpoint)?
-            .json(&serde_json::json!({"model":input.model,"query":input.query,
-                "documents":input.documents,"return_documents":false}));
+            .json(&serde_json::json!({
+                "model": input.model,
+                "query": input.query,
+                "documents": input.documents,
+                "return_documents": false,
+            }));
         let response: Response = bounded_response(request).await?;
         Ok(RerankReply {
             model: input.model,
@@ -170,6 +179,7 @@ pub(super) struct SemanticRuntime {
     pub config: crate::config::retrieval::RetrievalConfig,
 }
 impl SemanticRuntime {
+    #[cfg(test)]
     pub async fn embed(
         &self,
         store: &knowledge::KnowledgeStore,
@@ -241,9 +251,11 @@ impl SemanticRuntime {
                 .map_err(bridge)?;
             Ok(reply)
         };
+        let budget_key = model_budget_key(config);
         let work = crate::components::model::with_provider_budget(
             &self.application,
             &config.provider,
+            &budget_key,
             cancel.clone(),
             work,
         );
@@ -319,9 +331,11 @@ impl SemanticRuntime {
                 .map_err(bridge)?;
             Ok(reply)
         };
+        let budget_key = model_budget_key(config);
         let work = crate::components::model::with_provider_budget(
             &self.application,
             &config.provider,
+            &budget_key,
             cancel.clone(),
             work,
         );
@@ -330,6 +344,11 @@ impl SemanticRuntime {
         let cleanup = scope.close().await.map_err(component_error);
         result.and_then(|value| cleanup.map(|_| value))
     }
+}
+fn model_budget_key(model: &SemanticModel) -> String {
+    // 固定长度身份避免远端模型长名称超过宿主配额键预算，同模型跨会话共用槽。
+    let name = format!("{}/{}", model.provider, model.model);
+    format!("semantic:{:x}", Sha256::digest(name.as_bytes()))
 }
 fn reserve(store: &knowledge::KnowledgeStore, model: &SemanticModel, bytes: usize) -> Result<()> {
     if bytes == 0 || bytes > model.max_input_bytes as usize {

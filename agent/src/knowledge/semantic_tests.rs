@@ -68,7 +68,25 @@ async fn request(socket: &mut TcpStream) -> serde_json::Value {
 }
 async fn response(socket: &mut TcpStream, value: serde_json::Value) {
     let body = value.to_string();
-    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    let header = format!(
+        concat!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n",
+            "Content-Length: {}\r\nConnection: close\r\n\r\n"
+        ),
+        body.len()
+    );
+    socket.write_all(header.as_bytes()).await.unwrap();
+    socket.write_all(body.as_bytes()).await.unwrap();
+}
+fn embedding_reply(vector: &[f64]) -> serde_json::Value {
+    serde_json::json!({
+        "model": "embedding-local",
+        "data": [{
+            "index": 0,
+            "embedding": vector,
+        }],
+        "usage": {"prompt_tokens": 5},
+    })
 }
 fn model(url: &str) -> SemanticModel {
     SemanticModel {
@@ -97,9 +115,16 @@ async fn setup(url: &str) -> (KnowledgeRuntime, SemanticRuntime) {
     .unwrap();
     let application = Application::new();
     application.start().await.unwrap();
+    crate::components::model_budget::install(&application, 1)
+        .await
+        .unwrap();
     let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
-        "name":"local", "adapter":"openai", "endpoint":url, "api_key_env":null,
-        "max_concurrent":1,"models":[]
+        "name": "local",
+        "adapter": crate::components::adapter::OPENAI,
+        "endpoint": url,
+        "api_key_env": null,
+        "max_concurrent": 1,
+        "models": [],
     }))
     .unwrap();
     application
@@ -129,6 +154,11 @@ async fn setup(url: &str) -> (KnowledgeRuntime, SemanticRuntime) {
     (runtime, semantic)
 }
 fn evidence(runtime: &KnowledgeRuntime) -> knowledge::SourceRef {
+    runtime
+        .authority
+        .searchers
+        .borrow_mut()
+        .insert("reader".into());
     let source = knowledge::SourceRef {
         project: runtime.project.clone(),
         session: "test".into(),
@@ -189,19 +219,16 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
                         assert_eq!(body["documents"].as_array().unwrap().len(), 2);
                         response(
                             &mut socket,
-                            serde_json::json!({"results":[{"index":1},{"index":0}],
-                        "usage":{"total_tokens":10}}),
+                            serde_json::json!({
+                                "results": [{"index": 1}, {"index": 0}],
+                                "usage": {"total_tokens": 10},
+                            }),
                         )
                         .await;
                     } else {
                         assert_eq!(body["model"], "embedding-local");
                         assert_eq!(body["dimensions"], 2);
-                        response(
-                            &mut socket,
-                            serde_json::json!({"model":"embedding-local",
-                        "data":[{"index":0,"embedding":[1.0,0.1]}],"usage":{"prompt_tokens":5}}),
-                        )
-                        .await;
+                        response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
                     }
                 }
             });
@@ -250,12 +277,7 @@ async fn embedding_dimension_timeout_cancel_and_budget_errors_are_observable() {
             let server = tokio::task::spawn_local(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 request(&mut socket).await;
-                response(
-                    &mut socket,
-                    serde_json::json!({"model":"embedding-local",
-                "data":[{"index":0,"embedding":[1.0]}],"usage":{"prompt_tokens":5}}),
-                )
-                .await;
+                response(&mut socket, embedding_reply(&[1.0])).await;
                 for _ in 0..2 {
                     let (mut socket, _) = listener.accept().await.unwrap();
                     request(&mut socket).await;
@@ -351,6 +373,7 @@ async fn queued_semantic_request_rechecks_authority_before_sending_any_text() {
                 crate::components::model::with_provider_budget(
                     &app,
                     "local",
+                    "chat-model",
                     CancellationToken::new(),
                     async {
                         started.send(()).unwrap();
@@ -392,6 +415,78 @@ async fn queued_semantic_request_rechecks_authority_before_sending_any_text() {
             holder.await.unwrap();
             semantic.application.shutdown().await.unwrap();
             assert_eq!(semantic.application.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revocation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for action in ["update", "delete", "revoke", "search_only"] {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
+                let (runtime, semantic) = setup(&url).await;
+                let source = evidence(&runtime);
+                let draft = knowledge::Draft {
+                    kind: knowledge::EntryKind::Memory(knowledge::Category::Architecture),
+                    content: "old revision".into(),
+                    sources: vec![source.clone()],
+                };
+                let entry = runtime.store.write("reader", draft.clone()).unwrap();
+                *runtime.semantic.borrow_mut() = Some(semantic.clone());
+                let (observed, started) = tokio::sync::oneshot::channel();
+                let (release, resume) = tokio::sync::oneshot::channel();
+                let server = tokio::task::spawn_local(async move {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let body = request(&mut socket).await;
+                    assert_eq!(body["input"], "old revision");
+                    observed.send(()).unwrap();
+                    resume.await.unwrap();
+                    response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
+                });
+                let crate::runner::Authorization::Pending(answer) = runtime.start_semantic(
+                    "reader".into(),
+                    "unmatched".into(),
+                    10,
+                    "scope".into(),
+                    SearchPage {
+                        entries: vec![],
+                        hits: vec![],
+                        next_offset: None,
+                    },
+                    vec![],
+                ) else {
+                    panic!()
+                };
+                started.await.unwrap();
+                match action {
+                    "update" => {
+                        runtime
+                            .store
+                            .update("reader", entry.id, entry.revision, draft)
+                            .unwrap();
+                    }
+                    "delete" => {
+                        runtime.forget_source(&source).unwrap();
+                    }
+                    "revoke" => {
+                        runtime.authority.grants.borrow_mut().remove("reader");
+                    }
+                    "search_only" => {
+                        runtime.authority.searchers.borrow_mut().remove("reader");
+                    }
+                    _ => unreachable!(),
+                }
+                release.send(()).unwrap();
+                assert!(
+                    matches!(answer.await.unwrap(), Err(Error::Knowledge(_))),
+                    "{action}"
+                );
+                server.await.unwrap();
+                semantic.application.shutdown().await.unwrap();
+                assert_eq!(semantic.application.executor().live_endpoints(), 0);
+            }
         })
         .await;
 }

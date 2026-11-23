@@ -46,11 +46,18 @@ pub struct GitConfig {
 }
 impl RetrievalConfig {
     pub fn validate(&self, providers: &[super::ProviderConfig]) -> Result<()> {
+        if self.conditions.len() > 64 {
+            return Err(Error::Configuration("最多64个条件检查器".into()));
+        }
         let mut names = std::collections::BTreeSet::new();
         for binding in &self.conditions {
             if binding.checker.is_empty()
+                || binding.checker.len() > 128
                 || !names.insert(&binding.checker)
                 || binding.interface.is_empty()
+                || binding.interface.len() > 256
+                || binding.tools.len() > 3
+                || binding.http_origins.len() > 32
                 || !(1..=60_000).contains(&binding.timeout_ms)
                 || !(1..=31_622_400_000).contains(&binding.interval_ms)
                 || binding
@@ -100,7 +107,9 @@ impl RetrievalConfig {
                 .any(|provider| provider.name == model.provider)
                 || model.model.is_empty()
                 || model.model.len() > 256
+                || model.endpoint.len() > 4096
                 || model.interface.is_empty()
+                || model.interface.len() > 256
                 || !(1..=65536).contains(&model.dimensions)
                 || model.generation == 0
                 || model.generation > i64::MAX as u64

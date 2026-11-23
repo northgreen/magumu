@@ -3,6 +3,13 @@ use crate::*;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, composition_compat::ComponentValue)]
+#[component_value(name = "knowledge.archive_kind", version = 1)]
+pub enum ArchiveKind {
+    Message,
+    GitCommit,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Original {
     #[serde(default)]
@@ -179,19 +186,39 @@ impl KnowledgeStore {
         limit: usize,
         visible: &[SourceRef],
     ) -> Result<Vec<Original>> {
-        if query.trim().is_empty() {
-            return Err(Error::Invalid("空检索".into()));
+        self.search_originals_selected(principal, query, limit, visible, None)
+    }
+    pub fn search_originals_selected(
+        &self,
+        principal: &str,
+        query: &str,
+        limit: usize,
+        visible: &[SourceRef],
+        kind: Option<ArchiveKind>,
+    ) -> Result<Vec<Original>> {
+        if query.trim().is_empty() || query.len() > 4096 || !(1..=10051).contains(&limit) {
+            return Err(Error::Invalid("档案query/limit边界".into()));
         }
         let db = self.db.borrow();
         let mut statement = db.prepare(
             "SELECT o.reference FROM originals o JOIN original_fts f \
              ON o.source=f.source WHERE original_fts MATCH ?1 \
+             AND (?3=0 OR (?3=1 AND json_extract(o.reference,'$.session')!='git_commit') \
+                 OR (?3=2 AND json_extract(o.reference,'$.session')='git_commit')) \
              UNION SELECT o.reference FROM originals o JOIN original_fts f \
              ON o.source=f.source WHERE instr(lower(f.content),lower(?2))>0 \
+             AND (?3=0 OR (?3=1 AND json_extract(o.reference,'$.session')!='git_commit') \
+                 OR (?3=2 AND json_extract(o.reference,'$.session')='git_commit')) \
              ORDER BY reference",
         )?;
         let literal = format!("\"{}\"", query.replace('"', "\"\""));
-        let refs = statement.query_map(params![literal, query], |row| row.get::<_, String>(0))?;
+        let kind = match kind {
+            None => 0,
+            Some(ArchiveKind::Message) => 1,
+            Some(ArchiveKind::GitCommit) => 2,
+        };
+        let refs =
+            statement.query_map(params![literal, query, kind], |row| row.get::<_, String>(0))?;
         let mut output = Vec::new();
         let visible = visible
             .iter()

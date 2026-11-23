@@ -14,6 +14,9 @@ impl Condition {
     /// String仅是已有SQLite payload边缘；调用组件时始终使用类型化Condition。
     pub fn parse(text: &str) -> Result<Self> {
         if let Some(path) = text.strip_prefix("file_exists:") {
+            if path.is_empty() || path.len() > 4096 {
+                return Err(Error::Invalid("file_exists路径边界".into()));
+            }
             return Ok(Self {
                 checker: "file_exists".into(),
                 arguments: BTreeMap::from([("path".into(), path.into())]),
@@ -22,6 +25,8 @@ impl Condition {
         let condition: Self = serde_json::from_str(text)
             .map_err(|_| Error::Invalid("condition需结构化checker/arguments".into()))?;
         if condition.checker.is_empty()
+            || condition.checker.len() > 128
+            || condition.checker.chars().any(char::is_control)
             || condition.arguments.len() > 16
             || condition
                 .arguments

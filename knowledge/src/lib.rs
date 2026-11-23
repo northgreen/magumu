@@ -1,12 +1,14 @@
 //! 独立项目知识、授权检索与显式启用的后台维护；不拥有原始会话
 mod component;
 mod maintenance;
+mod metrics;
 mod mutations;
 mod schema;
 mod search;
 mod store;
 mod types;
 mod vector_async;
+pub use metrics::StorageMetrics;
 
 pub use component::*;
 pub use maintenance::*;

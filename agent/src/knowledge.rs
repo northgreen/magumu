@@ -35,6 +35,7 @@ use std::{
 
 #[derive(Default)]
 struct Authority {
+    searchers: RefCell<BTreeSet<String>>,
     originals: RefCell<BTreeMap<String, knowledge::Original>>,
     grants: RefCell<BTreeMap<String, BTreeSet<String>>>,
 }
@@ -228,6 +229,7 @@ impl KnowledgeRuntime {
     /// 每个业务发布同步重算许可，撤销不等待下次模型请求或后台tick。
     pub(crate) fn refresh(&self, snapshot: &Snapshot) {
         let mut grants = BTreeMap::new();
+        let mut searchers = BTreeSet::new();
         let shared: BTreeSet<_> = self
             .store
             .project_evidence()
@@ -277,6 +279,9 @@ impl KnowledgeRuntime {
                 );
             }
             grants.insert(principal(agent, task), allowed);
+            if role.tools.iter().any(|tool| tool == "ctx_search") {
+                searchers.insert(principal(agent, task));
+            }
         }
         if self.authority.grants.borrow().contains_key("maintenance") {
             grants.insert(
@@ -285,6 +290,7 @@ impl KnowledgeRuntime {
             );
         }
         *self.authority.grants.borrow_mut() = grants;
+        *self.authority.searchers.borrow_mut() = searchers;
     }
     pub(crate) fn maintenance_authority(&self, enabled: bool) {
         if enabled {

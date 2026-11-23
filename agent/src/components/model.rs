@@ -330,11 +330,15 @@ struct CancelOnDrop(
 pub(crate) async fn with_provider_budget<T>(
     application: &Application,
     provider: &str,
+    model: &str,
     cancel: CancellationToken,
     work: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
     let scope = application
-        .scope("semantic.budget.observer", vec![])
+        .scope(
+            "semantic.budget.observer",
+            vec![super::model_budget::INTERFACE.into()],
+        )
         .await
         .map_err(bridge)?;
     let child = cancel.child_token();
@@ -348,6 +352,19 @@ pub(crate) async fn with_provider_budget<T>(
     .export(&application.executor(), scope.context())
     .map_err(bridge)?;
     let result = async {
+        let object = scope
+            .require(super::model_budget::INTERFACE)
+            .await
+            .map_err(bridge)?;
+        let model_budget =
+            super::model_budget::ModelBudgetClient::new(object, scope.context()).map_err(bridge)?;
+        model_budget
+            .acquire(
+                model.into(),
+                ObjectRef::new(observer.clone()).map_err(bridge)?,
+            )
+            .await
+            .map_err(bridge)??;
         let budget = super::providers::acquire_budget(application, provider, observer).await?;
         let result = tokio::select! {
             biased;

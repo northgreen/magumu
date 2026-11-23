@@ -42,6 +42,13 @@ async fn bounded_vector_pages_yield_to_input_and_reject_old_model_revocation_and
         }
     };
     assert_eq!(hits.len(), 20);
+    let metrics = store.storage_metrics().unwrap();
+    assert!(metrics.vector_encoded_bytes > 0);
+    assert!(metrics.sqlite_cache_bytes > 0);
+    eprintln!(
+        "vector encoded={}B active SQLite cache={}B database={}B",
+        metrics.vector_encoded_bytes, metrics.sqlite_cache_bytes, metrics.database_allocated_bytes
+    );
     assert!(
         samples.len() > 1,
         "计算线程运行期间真实收键timer必须继续推进"

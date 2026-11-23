@@ -66,6 +66,8 @@ fn two_process_maintenance_and_two_session_search_tail_latency() {
     let cache: i64 = db
         .pragma_query_value(None, "cache_size", |row| row.get(0))
         .unwrap();
+    let metrics = first.storage_metrics().unwrap();
+    assert!(metrics.sqlite_cache_bytes > 0);
     #[cfg(target_os = "linux")]
     let rss = std::fs::read_to_string("/proc/self/status")
         .unwrap()
@@ -84,6 +86,13 @@ fn two_process_maintenance_and_two_session_search_tail_latency() {
         pages * page_size,
         cache,
         rss
+    );
+    eprintln!(
+        "active SQLite cache={}B schema={}B statements={}B vectors={}B",
+        metrics.sqlite_cache_bytes,
+        metrics.sqlite_schema_bytes,
+        metrics.sqlite_statement_bytes,
+        metrics.vector_encoded_bytes
     );
     assert_eq!(first.list("reader").unwrap().len(), 512);
     // 小规模回归上限用于发现意外秒级阻塞，不当作生产P99保证。

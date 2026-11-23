@@ -50,7 +50,7 @@
 
 语义索引覆盖已授权的事实、primer和当前会话note；每次最多补建100条缺失向量，已有向量复用。会话与Git原文继续使用本地FTS。索引按Provider、模型、维度、用户generation及组件Binding隔离；切换模型或实现不复用旧索引。正文修改、归档、源删除与撤权后旧内容不能输出或重新发送给排序器。组件替换期间旧响应拒绝；取消关闭真实HTTP连接。超时返回带operation/millis的`Timeout`，不伪装成空结果
 
-请求发起前以`max_input_bytes`作为保守token上界，SQLite事务持久预留窗口token及微货币额度；`price_per_million_micros: 0`表示用户明确配置免费，未知报价不能隐含免费。语义请求与聊天请求共用Provider跨能力并发槽；实际usage单独记账并纳入知识状态。取消或未知usage不退款。语义/维护预算使用同一项目支出账本，建议统一`window_ms`并使用同一项目硬限额
+请求发起前以`max_input_bytes`作为保守token上界，SQLite事务持久预留窗口token及微货币额度；`price_per_million_micros: 0`表示用户明确配置免费，未知报价不能隐含免费。语义模型复用宿主`max_per_model`槽，并与聊天共用Provider跨能力并发槽；实际usage单独记账并纳入知识状态。取消或未知usage不退款。语义/维护预算使用同一项目支出账本，建议统一`window_ms`并使用同一项目硬限额
 
 `retrieval.git`接受`limit`（1..1000）、`before_unix_seconds`（截止UTC秒）与`timeout_ms`（1..60000）。应用以独立参数调用`git log`，最多读取4MiB，不执行shell。提交OID、正文SHA256和ProjectIdentity构成稳定来源；重复摄取去重，不写入Memory。`ctx_search`可传`sources: ["git_commit"]`，也支持`memory/note/primer/message`；命中返回明确kind/source，`ctx_expand`分页读取原始提交档案。Git linked worktree共享项目库；无Git HEAD或不受支持的JJ工作区在状态中返回`Unsupported`，不终止应用。遗忘墓碑优先于再次摄取
 

@@ -35,6 +35,43 @@ fn original(message: u64, dependencies: Vec<SourceRef>) -> Original {
     }
 }
 #[test]
+fn archive_source_selection_precedes_pagination_and_does_not_leak_revoked_commits() {
+    let authority = Rc::new(Authority(Cell::new(true)));
+    let store = KnowledgeStore::open(
+        std::path::Path::new(":memory:"),
+        project(),
+        authority.clone(),
+    )
+    .unwrap();
+    for n in 1..40 {
+        store.index_original(&original(n, vec![])).unwrap();
+    }
+    let mut commit = original(100, vec![]);
+    commit.source.session = "git_commit".into();
+    store.index_original(&commit).unwrap();
+    let hits = store
+        .search_originals_selected("reader", "子字符串", 1, &[], Some(ArchiveKind::GitCommit))
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, commit.source);
+    let messages = store
+        .search_originals_selected("reader", "子字符串", 3, &[], Some(ArchiveKind::Message))
+        .unwrap();
+    assert_eq!(messages.len(), 3);
+    assert!(
+        messages
+            .iter()
+            .all(|hit| hit.source.session != "git_commit")
+    );
+    authority.0.set(false);
+    assert!(
+        store
+            .search_originals_selected("reader", "子字符串", 1, &[], Some(ArchiveKind::GitCommit))
+            .unwrap()
+            .is_empty()
+    );
+}
+#[test]
 fn source_descendants_are_tombstoned_atomically_and_cannot_reindex_after_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("knowledge.sqlite3");
