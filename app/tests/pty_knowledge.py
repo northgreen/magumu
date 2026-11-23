@@ -165,7 +165,34 @@ def main():
 
             try:
                 until("Builder")
-                os.write(master, b"retrieve persistent project fact\r")
+                # 重启保留writer的可见历史；真实新reader检索尚未见的共享事实。
+                os.write(master, b"/agent KnowledgeReader writer\r")
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    pump()
+                    records = journal.read_bytes().splitlines()
+                    latest = None
+                    for record in reversed(records):
+                        try:
+                            latest = json.loads(record)
+                            break
+                        except (json.JSONDecodeError, UnicodeDecodeError):
+                            continue
+                    if latest is not None and len(latest["agents"]) == 2:
+                        sessions = {agent["session"]
+                                    for agent in latest["agents"].values()}
+                        assert len(sessions) == 2
+                        reader_id = next(agent["id"]
+                                         for agent in latest["agents"].values()
+                                         if agent["name"] == "KnowledgeReader")
+                        break
+                else:
+                    raise AssertionError(("独立reader未创建", visible()))
+                # 磁盘确认可能早于UI Snapshot；先等新agent行，再等切换后的输入标题。
+                until(f"{reader_id} KnowledgeReader")
+                os.write(master, b"\x1b[1;3B")
+                until("KnowledgeReader · local/fixture")
+                os.write(master, b"\x1b[200~retrieve persistent project fact\x1b[201~\r")
                 until("PTY_KNOWLEDGE_RESTORED")
                 assert len(LocalModel.requests) == 5, "默认关闭的后台不能产生额外HTTP"
                 assert LocalModel.failure is None

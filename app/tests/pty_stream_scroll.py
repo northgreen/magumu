@@ -228,7 +228,13 @@ def main():
                 assert reply.count("STREAM_LINE_") == lines, "原文不能因显示预算而截断"
                 os.write(master, b"\x04")
                 process.wait(timeout=8)
-                assert process.returncode == 0
+                pump()
+                diagnostics = root / "logs/diagnostic.jsonl"
+                assert process.returncode == 0, (
+                    process.returncode,
+                    visible(),
+                    diagnostics.read_text()[-20000:] if diagnostics.exists() else "",
+                )
                 assert termios.tcgetattr(slave) == original
                 print(
                     f"PTY PASS: {lines} lines continuous SSE -> mouse scroll keeps historical anchor -> all deltas and final text intact -> terminal restored"
