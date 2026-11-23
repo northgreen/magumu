@@ -1,11 +1,10 @@
 //! Desktop子能力绑定代码所有者和内容所有者，清理不能冒用新提供者
-use crate::Ui;
 use composition_compat::{Error, GuestContext, Result};
 use composition_core::{ActivationOwner, CallLease};
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 #[derive(Clone)]
 pub(super) struct Authority {
-    pub state: Rc<RefCell<Ui>>,
+    pub state: super::ui_draft::Access,
     pub code: ActivationOwner,
     pub owner: ActivationOwner,
     pub changes: tokio::sync::watch::Sender<u64>,
@@ -24,6 +23,8 @@ impl Authority {
         Ok(pin)
     }
     pub fn touch(&self) {
-        super::desktop::touch(&self.changes);
+        if !self.state.is_staged() {
+            super::desktop::touch(&self.changes);
+        }
     }
 }

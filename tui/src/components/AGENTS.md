@@ -24,7 +24,7 @@
 - terminal.rs/providers.rs/workspace.rs：方法形状未变化，保留v1；Terminal持有与恢复终端，draw只读准备好的Ui
 - registrations.rs保存有界附属注册候选；命令、动作、工具展示和Buffer绑定共享core发布屏障。候选仅可覆盖本批旧owner，候选自己可以验证待发布动作，全局目录在cutover前只见旧注册；失败清理与旧undo均不能删除新注册。提供者监视读取真实发现槽，不把隔离realm中Active实例当成已发布提供者
 
-Buffer/Surface初始化仍写入共享Ui，不具备完整草稿隔离；候选激活失败时宿主以PartialEffects指出可能已改变显示内容。旧发现和目录注册保持，不能宣称任意UI初始化副作用已经回滚。待补独立草稿导入，见desktop_service.rs中的TODO
+ui_draft.rs为每个Publication创建一次私有Desktop草稿，Buffer/Surface/Window和局部键位统一经Access路由；提交前的候选更新不通知可见Prepare，旧消费者始终读写原Ui。同owner重复attach复用草稿Buffer与临时浮窗集合。cutover的LocalSet同步参与者复核窗口/焦点/视口/身份分配游标、键位generation及每个获授Buffer的revision/owner，再一次导入几何与选定扩展Buffer，发布后句柄自动转回原Ui。只在候选初始化复制，不在每次按键复制；导入立即释放复制正文。未授予的业务Buffer、用户配置、持久历史和Snapshot不从候选导入。冲突或初始化失败仅丢弃草稿，旧undo不能删除新画面；文件/网络等外部初始化副作用仍不宣称可回滚
 
 ## 权限与生命周期
 
@@ -61,3 +61,5 @@ Surface后台准备前后复核Authority、Buffer revision与原Tree revision；
 Document最多8层、4096块、65536源行，工具嵌套预留宿主一层；表格最多32列/4096行。样式只引用语义组；foreground/background任意非空值均拒绝，不能利用命名色绕过主题。add仅转为text.*语义效果，非零remove拒绝。旧原生颜色适配只转用途组，不发布legacy颜色名组
 
 cargo test -p next_tui验证公开Rust客户端、Lua DTO夹具、未知原生展示器、Authority/来源/退役、共享编辑、候选、独立视口、模态、主题仅paint与阅读锚点。tests/fixtures/protocol.lua只是测试期按公开Shape构造协议值的工具，不进入生产调用链；不得用它放宽生产缺字段或未知分支的拒绝规则。真实app/PTY验收由应用宿主完成
+
+tests/ui_candidate.rs使用真实Lua验证update/edit/Surface/open后失败保旧、提交前不可见、一次成功切换和候选期间用户编辑冲突；app/tests/pty_ui_candidate.py观察真实VT文本与W/B身份并断言零Run。共享target验收前刷新本工作树依赖根源码mtime，app/src/lib.rs与main.rs都要刷新；固定宿主可通过NEXT_AGENTS_PTY_BINARY指向预先复制的映像，避免其他工作树重新链接污染验收

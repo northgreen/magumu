@@ -134,6 +134,24 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
         }
         Ok(())
     }
+    /// 同一owner重新附着资源保持目录位置；不能越过另一owner的候选或已发布注册。
+    pub fn replace_owned(&self, key: &K, entry: E) -> bool {
+        self.publish_ready();
+        if let Some((_, previous)) = self.pending.borrow_mut().get_mut(key)
+            && previous.identity() == entry.identity()
+        {
+            *previous = entry;
+            return true;
+        }
+        if let Some(previous) = self.entries.borrow_mut().get_mut(key)
+            && previous.identity() == entry.identity()
+        {
+            *previous = entry;
+            self.revision.set(self.revision.get().wrapping_add(1));
+            return true;
+        }
+        false
+    }
     pub fn remove_owned(&self, key: &K, owner: BindingId) -> bool {
         // 先发布后比较：旧undo不能抹掉刚切换的新注册。
         self.publish_ready();

@@ -9,7 +9,7 @@ pub enum View {
     Inbox,
     Components,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Pane {
     // 编辑器是当前焦点窗口的操作缓存；持久视口/光标位于 Window.viewport
     pub editor: Editor,

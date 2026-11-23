@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone)]
 pub struct Desktop<B> {
     next: u64,
     buffers: BTreeMap<BufferId, Buffer<B>>,
@@ -22,6 +23,22 @@ impl<B> Default for Desktop<B> {
     }
 }
 impl<B> Desktop<B> {
+    pub(crate) fn identity_cursor(&self) -> u64 {
+        self.next
+    }
+    /// 已校验的候选导入几何和选定内容，不覆盖未授予候选的业务Buffer。
+    pub(crate) fn adopt_candidate(&mut self, candidate: &mut Self, buffers: &[BufferId]) {
+        for id in buffers {
+            if let Some(buffer) = candidate.buffers.remove(id) {
+                self.buffers.insert(*id, buffer);
+            }
+        }
+        self.next = self.next.max(candidate.next);
+        self.windows = std::mem::take(&mut candidate.windows);
+        self.tabs = std::mem::take(&mut candidate.tabs);
+        self.active = candidate.active;
+        self.invalidated.extend(self.windows.keys().copied());
+    }
     fn id(&mut self) -> u64 {
         self.next += 1;
         self.next

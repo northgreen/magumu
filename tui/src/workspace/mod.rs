@@ -52,6 +52,7 @@ impl BufferKind {
         }
     }
 }
+#[derive(Clone)]
 pub struct AppBuffer {
     pub(crate) scene: Option<crate::components::surface::Content>,
     pub(crate) blocks: Vec<crate::components::document::NativeBlock>,

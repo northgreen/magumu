@@ -56,6 +56,7 @@ pub struct WindowId(pub u64);
 pub struct TabId(pub u64);
 
 /// 稳定身份的共享内容；revision用于拒绝迟到更新及失效排版缓存
+#[derive(Clone)]
 pub struct Buffer<B> {
     pub id: BufferId,
     pub title: String,
@@ -63,7 +64,7 @@ pub struct Buffer<B> {
     pub content: B,
 }
 /// 单个窗口的视图状态，同一Buffer的其他窗口不受其滚动和选择影响
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.window.viewport", version = 2)]
@@ -86,12 +87,12 @@ impl Default for Viewport {
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowMode {
     Tiled,
     Floating(FloatPlacement),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {
     pub id: WindowId,
     pub tab: TabId,
@@ -106,7 +107,7 @@ pub struct Window {
     pub(crate) return_focus: Option<WindowId>,
     pub(crate) dock_layout: Option<Tile>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tab {
     pub id: TabId,
     pub name: String,
@@ -171,7 +172,7 @@ impl Dimension {
         }
     }
 }
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.window.placement", version = 2)]

@@ -69,7 +69,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 全产品profile允许管理产品服务、策略及图，不固定禁止agent./app./ui.命名空间；仍检查ABI、契约、输入、代次和代码租约。可信脚本可用`ctx:capability('graph')`取得主体专属GraphControl，普通Kernel无此能力
 
-替换先在隔离realm激活完整候选，提交时检查graph revision与旧/新提供者epoch，单个core批次切换全部发现。命令、动作、展示器及Buffer绑定在提交前保留旧注册，失败不重新运行旧工厂。Buffer/Surface初始化尚无完整草稿隔离，可能在提交前改变共享显示内容；激活失败会报告PartialEffects，不能据此声称任意初始化副作用已回滚
+替换先在隔离realm激活完整候选，提交时检查graph revision与旧/新提供者epoch，单个core批次切换全部发现。命令、动作、展示器及Buffer绑定在提交前保留旧注册，失败不重新运行旧工厂。Buffer、Surface、扩展草稿、局部键位及候选窗口在私有UI草稿中初始化，旧画面保持可用；提交同步复核内容revision、原owner、窗口/焦点/视口和键位版本，再一次导入。用户在候选期间编辑或改变窗口会明确产生冲突，保留用户修改和旧提供者。初始化报错只丢弃候选UI，不误报UI已被修改；文件、网络等外部副作用仍须由组件自己的事务或清理契约处理
 
 Coordinator与Desktop替换的是控制门面，稳定状态仍由原单写者持有。候选须导出对应`composition.authority_<name>/v1`协议并使用宿主授予的`authority:<name>`连续性能力：quiesce/drain→export_state→validate_state/import_state→发现cutover→resume。状态通过结构化DTO和受管Object转交，不导出Rc或裸内存，不重建Session、Run、Buffer或工具事实；导入失败解除旧权威冻结，发现不切换。发现提交后resume失败明确报告PartialEffects，不假称已回滚
 

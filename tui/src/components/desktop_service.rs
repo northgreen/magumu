@@ -1,4 +1,5 @@
 //! Desktop能力装配与内容绑定生命周期。业务状态只在Ui中，注册表仅保存能力归属
+mod cleanup;
 use super::{
     authority::Authority,
     buffer::BoundBuffer,
@@ -10,9 +11,10 @@ use crate::{
     framework::{BufferId, WindowId},
     workspace::AppBuffer,
 };
+use cleanup::{AttachmentCleanup, register_cleanup};
 use composition_compat::{
     Contract, Effect, Error, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Result,
-    Value as Wire, component_interface,
+    component_interface,
 };
 use composition_core::{ActivationOwner, BindingId};
 use composition_host::Application;
@@ -26,6 +28,7 @@ pub(super) struct Binding {
     buffer: BufferId,
     owner: ActivationOwner,
     temporary: Rc<RefCell<Vec<WindowId>>>,
+    access: super::ui_draft::Access,
 }
 impl super::registrations::OwnedRegistration for Binding {
     fn identity(&self) -> BindingId {
@@ -49,6 +52,8 @@ struct DesktopService {
     state: Rc<RefCell<Ui>>,
     registry: Registry,
     changes: watch::Sender<u64>,
+    drafts: Rc<RefCell<Vec<std::rc::Weak<super::ui_draft::Draft>>>>,
+    resource: composition_core::PublicationResource,
 }
 pub struct DesktopApi {
     service: DesktopService,
@@ -137,6 +142,8 @@ pub(super) async fn install(
         state,
         registry: Rc::new(Default::default()),
         changes,
+        drafts: Rc::new(RefCell::new(Vec::new())),
+        resource: Default::default(),
     };
     application
         .install_in::<DesktopAssembly>(
@@ -230,17 +237,17 @@ impl DesktopService {
     }
 
     fn detach(&self, identity: BindingId) {
-        let mut ui = self.state.borrow_mut();
-        let buffers = ui
-            .desktop
-            .buffers()
-            .filter(|buffer| buffer.content.provider == Some(identity))
-            .map(|buffer| buffer.id)
-            .collect::<Vec<_>>();
-        for id in buffers {
-            ui.desktop.buffer_mut(id).unwrap().content.offline = true;
+        let mut published = false;
+        for binding in self.registry.owned_entries(identity).values() {
+            let mut ui = binding.access.borrow_mut();
+            if let Some(buffer) = ui.desktop.buffer_mut(binding.buffer) {
+                buffer.content.offline = true;
+            }
+            published |= !binding.access.is_staged();
         }
-        touch(&self.changes);
+        if published {
+            touch(&self.changes);
+        }
     }
     async fn attach(
         &self,
@@ -258,14 +265,20 @@ impl DesktopService {
             key: key.clone(),
             binding: binding.clone(),
         };
-        register_cleanup(caller, executor, cleanup).await?;
+        if let Err(error) = register_cleanup(caller, executor, cleanup.clone()).await {
+            // 未获得受管回执时由本地收回候选，不能留下无owner清理的私有草稿。
+            cleanup.release()?;
+            return Err(error);
+        }
         let buffer = BoundBuffer {
             authority: self.authority(&key, &binding, code),
             key,
             id: binding.buffer,
             registry: self.registry.clone(),
         };
-        touch(&self.changes);
+        if !binding.access.is_staged() {
+            touch(&self.changes);
+        }
         buffer.export(executor)
     }
     async fn check_available(&self, key: &str, caller: &GuestContext) -> Result<()> {
@@ -285,18 +298,16 @@ impl DesktopService {
         Ok(())
     }
     fn bind(&self, key: &str, title: String, caller: &GuestContext) -> Result<Binding> {
-        // TODO：将候选Buffer/Surface初始化写入独立草稿，再于cutover导入。
-        // 当前共享UI修改明确属于不可回滚初始化副作用，失败须报告PartialEffects。
-        if let Some(publication) = caller.view().publication() {
-            publication.record_shared_effect();
-        }
+        let access = self.access(caller)?;
         let owner = caller.core_owner();
+        let attached = self.registry.owned(&key.to_owned(), caller.identity());
         let existing = self
             .registry
             .borrow()
             .get(key)
-            .map(|binding| binding.buffer);
-        let mut ui = self.state.borrow_mut();
+            .map(|binding| binding.buffer)
+            .or_else(|| attached.as_ref().map(|binding| binding.buffer));
+        let mut ui = access.borrow_mut();
         if existing.is_none()
             && ui.desktop.buffers().any(|buffer| {
                 super::content::buffer_key(buffer.content.kind, buffer.content.agent) == key
@@ -320,9 +331,19 @@ impl DesktopService {
         let binding = Binding {
             buffer: id,
             owner,
-            temporary: Rc::new(RefCell::new(Vec::new())),
+            temporary: attached.map_or_else(
+                || Rc::new(RefCell::new(Vec::new())),
+                |binding| binding.temporary,
+            ),
+            access: access.clone(),
         };
-        self.registry.insert(key.into(), binding.clone(), caller)?;
+        self.track(caller, id, key);
+        if !self
+            .registry
+            .replace_owned(&key.to_owned(), binding.clone())
+        {
+            self.registry.insert(key.into(), binding.clone(), caller)?;
+        }
         Ok(binding)
     }
     fn authority(&self, key: &str, binding: &Binding, code: ActivationOwner) -> Authority {
@@ -330,76 +351,55 @@ impl DesktopService {
         let key = key.to_owned();
         let identity = binding.owner.identity();
         Authority {
-            state: self.state.clone(),
+            state: binding.access.clone(),
             code,
             owner: binding.owner.clone(),
             changes: self.changes.clone(),
             valid: Rc::new(move || registry.owned(&key, identity).is_some()),
         }
     }
-}
-/// 清理固定原绑定，不查找同名新提供者的资源；用户窗口和Buffer最后内容保留
-#[derive(Clone)]
-struct AttachmentCleanup {
-    service: DesktopService,
-    key: String,
-    binding: Binding,
-}
-impl AttachmentCleanup {
-    fn effect(self) -> Effect {
-        Effect::new(
-            Wire::Null,
-            Box::new(move |_| Box::pin(async move { self.release() })),
-        )
+    fn access(&self, caller: &GuestContext) -> Result<super::ui_draft::Access> {
+        let Some(publication) = caller.view().publication().filter(|p| !p.is_visible()) else {
+            return Ok(super::ui_draft::Access::live(self.state.clone()));
+        };
+        self.drafts
+            .borrow_mut()
+            .retain(|draft| draft.strong_count() > 0);
+        let existing = self
+            .drafts
+            .borrow()
+            .iter()
+            .filter_map(std::rc::Weak::upgrade)
+            .find(|draft| draft.publication.same_batch(&publication));
+        let draft = if let Some(draft) = existing {
+            draft
+        } else {
+            let draft = super::ui_draft::Draft::create(
+                &self.state,
+                publication,
+                self.changes.clone(),
+                &self.resource,
+            )?;
+            self.drafts.borrow_mut().push(Rc::downgrade(&draft));
+            draft
+        };
+        Ok(super::ui_draft::Access::staged(self.state.clone(), draft))
     }
-    fn release(self) -> Result<()> {
-        let windows = std::mem::take(&mut *self.binding.temporary.borrow_mut());
-        let mut ui = self.service.state.borrow_mut();
-        for window in windows {
-            if ui.desktop.window(window).is_some() {
-                ui.close_window(window).map_err(foreign)?;
+    fn track(&self, caller: &GuestContext, id: BufferId, key: &str) {
+        let Some(publication) = caller.view().publication().filter(|p| !p.is_visible()) else {
+            return;
+        };
+        for draft in self
+            .drafts
+            .borrow()
+            .iter()
+            .filter_map(std::rc::Weak::upgrade)
+        {
+            if draft.publication.same_batch(&publication) {
+                draft.track(id, key, caller.identity());
             }
         }
-        self.remove_keymap(&mut ui);
-        let identity = self.binding.owner.identity();
-        self.service.registry.discard_pending(&self.key, identity);
-        let still_bound = self
-            .service
-            .registry
-            .borrow()
-            .get(&self.key)
-            .is_some_and(|binding| binding.owner.identity() == identity);
-        if still_bound && let Some(buffer) = ui.desktop.buffer_mut(self.binding.buffer) {
-            buffer.content.offline = true;
-        }
-        touch(&self.service.changes);
-        Ok(())
     }
-    fn remove_keymap(&self, ui: &mut Ui) {
-        let identity = self.binding.owner.identity();
-        let remove = ui
-            .keymap_directory
-            .borrow()
-            .local
-            .get(&self.key)
-            .is_some_and(|(owner, _)| *owner == identity);
-        if remove {
-            ui.keymap_directory.borrow_mut().local.remove(&self.key);
-            ui.compile_keymaps();
-        }
-    }
-}
-async fn register_cleanup(
-    caller: &GuestContext,
-    executor: &LocalExecutor,
-    cleanup: AttachmentCleanup,
-) -> Result<()> {
-    let endpoint = executor.endpoint(move |_, _| {
-        let cleanup = cleanup.clone();
-        Box::pin(async move { Ok(cleanup.effect()) })
-    })?;
-    caller.invoke(endpoint, Wire::Null).await?;
-    Ok(())
 }
 fn validate_identity(key: &str, title: &str) -> Result<()> {
     if key.is_empty() || key.len() > 128 || title.len() > 256 {

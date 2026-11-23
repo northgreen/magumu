@@ -13,6 +13,7 @@ pub mod keymap;
 mod keymap_buffer;
 mod shape_data;
 mod snapshot;
+mod ui_draft;
 pub use document::{
     Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
 };
