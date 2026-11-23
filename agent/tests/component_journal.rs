@@ -167,3 +167,100 @@ async fn stalled_checkpoint_keeps_cancel_and_snapshot_responsive_without_early_s
         })
         .await;
 }
+
+#[tokio::test]
+async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for round in 0..16 {
+                // 准备：文件Journal与真实Coordinator，共享根退役流程。
+                let application = Application::new();
+                let directory = tempfile::tempdir().unwrap();
+                let path = directory.path().join("shutdown.jsonl");
+                let (journal, snapshot) = Journal::open(&path).unwrap();
+                let client = start_in_application(
+                    application.clone(),
+                    Config::demo(),
+                    BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                    Tools::in_application(application.clone()),
+                    journal,
+                    snapshot,
+                )
+                .unwrap();
+                client.snapshot().await.unwrap();
+                // 排空启动检查点，后面观察到的短Scope必须属于本次命令。
+                client
+                    .command(Command::CreateTask {
+                        title: "startup barrier".into(),
+                        acceptance: "confirmed".into(),
+                        parent: None,
+                        dependencies: vec![],
+                    })
+                    .await
+                    .unwrap();
+                let mut events = client.subscribe();
+                let control = client.clone();
+                let pending = tokio::task::spawn_local(async move {
+                    control
+                        .command(Command::CreateTask {
+                            title: "accepted before shutdown".into(),
+                            acceptance: "must reach disk".into(),
+                            parent: None,
+                            dependencies: vec![],
+                        })
+                        .await
+                });
+
+                // 触发：在泵创建短Scope时关闭根，不能等命令确认后才关闭。
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    loop {
+                        let status = application.status().await.unwrap();
+                        if status.fibers.iter().any(|fiber| {
+                            fiber.name == "journal.checkpoint" || fiber.name == "journal.append"
+                        }) {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("必须观察到真实检查点短Scope");
+                tokio::time::timeout(Duration::from_secs(5), application.shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap_or_else(|error| panic!("round {round}: {error}"));
+                let _ = pending.await.unwrap();
+
+                // 断言：Closed事件有持久化回执，最终序号与文件一致且能重新加锁。
+                let mut closed_sequence = None;
+                while let Ok(event) = events.try_recv() {
+                    if matches!(event.kind, EventKind::Closed) {
+                        closed_sequence = Some(event.sequence);
+                    }
+                }
+                let bytes = std::fs::read_to_string(&path).unwrap();
+                let snapshots: Vec<Snapshot> = bytes
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                let final_snapshot = snapshots.last().unwrap();
+                assert_eq!(Some(final_snapshot.sequence), closed_sequence);
+                assert!(
+                    final_snapshot
+                        .tasks
+                        .values()
+                        .any(|task| { task.title == "accepted before shutdown" })
+                );
+                assert!(
+                    snapshots
+                        .windows(2)
+                        .all(|pair| { pair[0].sequence < pair[1].sequence })
+                );
+                assert_eq!(application.executor().live_endpoints(), 0);
+                let (reopened, recovered) = Journal::open(&path).unwrap();
+                assert_eq!(recovered.sequence, final_snapshot.sequence);
+                drop(reopened);
+            }
+        })
+        .await;
+}

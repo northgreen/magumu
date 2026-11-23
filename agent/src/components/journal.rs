@@ -150,15 +150,52 @@ impl JournalClient {
             .is_some_and(|context| context.is_cleanup())
     }
     pub async fn append(&self, snapshot: &Snapshot) -> Result<()> {
+        if self.is_cleanup() {
+            return self.append_cleanup(snapshot).await;
+        }
+        let cancellation = self.application.cancellation();
+        // 取消必须覆盖整个发现/建Scope阶段，不能只在第一个await之前检查。
+        // 此阶段尚未调用策略，可以安全地把同一检查点交给清理上下文。
+        let prepared = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => None,
+            result = self.prepare_append() => Some(result),
+        };
+        let prepared = match prepared {
+            Some(Ok(prepared)) if !cancellation.is_cancelled() => prepared,
+            Some(Err(error)) if !cancellation.is_cancelled() => return Err(error),
+            other => {
+                if let Some(Ok((_, _, scope))) = other {
+                    scope.close().await.map_err(bridge)?;
+                }
+                return self.append_cleanup(snapshot).await;
+            }
+        };
+        let (object, lease, scope) = prepared;
+        let client = JournalServiceClient::new(object, scope.context()).map_err(bridge)?;
+        // 从这里起append已提交给core；即使根取消也必须排空原调用，禁止重放。
+        let result = client.append(snapshot.clone()).await.map_err(bridge);
+        let cleanup = scope.close().await.map_err(bridge);
+        drop(client);
+        drop(lease);
+        result?.and(cleanup)
+    }
+    async fn append_cleanup(&self, snapshot: &Snapshot) -> Result<()> {
         let mut changes = self.context.subscribe();
-        while self.application.cancellation().is_cancelled() && !self.is_cleanup() {
+        while !self.is_cleanup() {
             changes.changed().await.map_err(|_| Error::Interrupted)?;
         }
-        let bound = self.context.borrow().clone();
-        if let Some(context) = bound.filter(|context| context.is_cleanup()) {
-            // 根退役时门面可能已撤下；Actor仍持有稳定存储依赖和清理权限
-            return append_in(&context, STORAGE, snapshot).await;
-        }
+        let context = self.context.borrow().clone().ok_or(Error::Interrupted)?;
+        // 根退役时门面可能已撤下；Actor仍持有稳定存储依赖和清理权限。
+        append_in(&context, STORAGE, snapshot).await
+    }
+    async fn prepare_append(
+        &self,
+    ) -> Result<(
+        composition_compat::Object,
+        composition_core::CallLease,
+        composition_host::Scope,
+    )> {
         // 发现Scope只用于取得本次策略及代码租约，不让cutover使写入caller失效。
         // 已选择的策略可以排空；不能重放可能已经产生副作用的append。
         let binding = self.application.provider(INTERFACE).await.map_err(bridge)?;
@@ -178,12 +215,7 @@ impl JournalClient {
             .scope("journal.append", vec![])
             .await
             .map_err(bridge)?;
-        let client = JournalServiceClient::new(object, scope.context()).map_err(bridge)?;
-        let result = client.append(snapshot.clone()).await.map_err(bridge);
-        let cleanup = scope.close().await.map_err(bridge);
-        drop(client);
-        drop(lease);
-        result?.and(cleanup)
+        Ok((object, lease, scope))
     }
 }
 async fn select_policy(
@@ -219,6 +251,170 @@ mod tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
+    #[tokio::test]
+    async fn cancellation_after_dispatch_preserves_closed_and_business_errors_without_replay() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for closed in [true, false] {
+                    // 准备：策略确认已进入append后才允许取消。
+                    let application = Application::new();
+                    application.start().await.unwrap();
+                    let entered = Rc::new(tokio::sync::Notify::new());
+                    let release = tokio_util::sync::CancellationToken::new();
+                    let calls = Rc::new(std::cell::Cell::new(0));
+                    let observed = (entered.clone(), release.clone(), calls.clone());
+                    application
+                        .provide(contract(), move |owner, executor| {
+                            let (entered, release, calls) = observed.clone();
+                            Box::pin(async move {
+                                composition_compat::Object::export(
+                                    &executor,
+                                    owner,
+                                    contract(),
+                                    move |_, _, _| {
+                                        let (entered, release, calls) =
+                                            (entered.clone(), release.clone(), calls.clone());
+                                        Box::pin(async move {
+                                            calls.set(calls.get() + 1);
+                                            entered.notify_one();
+                                            release.cancelled().await;
+                                            if closed {
+                                                return Err(composition_compat::Error::Closed);
+                                            }
+                                            Ok(composition_compat::Effect::read(
+                                                Err::<(), Error>(Error::Io("write failed".into()))
+                                                    .into_value()?,
+                                            ))
+                                        })
+                                    },
+                                )
+                            })
+                        })
+                        .await
+                        .unwrap();
+                    let directory = tempfile::tempdir().unwrap();
+                    let path = directory.path().join("not-replayed.jsonl");
+                    let (storage, snapshot) = Journal::open(&path).unwrap();
+                    let journal = install(&application, storage).await.unwrap();
+                    let append =
+                        tokio::task::spawn_local(async move { journal.append(&snapshot).await });
+
+                    // 触发：根取消不允许丢弃已调用策略的结果，更不能改走storage。
+                    tokio::time::timeout(std::time::Duration::from_secs(3), entered.notified())
+                        .await
+                        .unwrap();
+                    application.request_shutdown();
+                    release.cancel();
+                    let result = tokio::time::timeout(std::time::Duration::from_secs(3), append)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    if closed {
+                        assert_eq!(
+                            result,
+                            Err(bridge(composition_compat::Error::Core(
+                                composition_core::Error::ActivationFailed("Closed".into()),
+                            ))),
+                        );
+                    } else {
+                        assert_eq!(result, Err(Error::Io("write failed".into())));
+                    }
+                    assert_eq!(calls.get(), 1);
+                    assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+
+                    // 回收：失败没有留下在途调用或锁。
+                    application.shutdown().await.unwrap();
+                    assert_eq!(application.executor().live_endpoints(), 0);
+                    drop(Journal::open(&path).unwrap());
+                }
+            })
+            .await;
+    }
+    #[tokio::test]
+    async fn cancellation_between_discovery_polls_hands_off_the_unsubmitted_write() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                // 准备：稳定storage依赖和清理回执，与Coordinator的关闭约束相同。
+                let application = Application::new();
+                application.start().await.unwrap();
+                let directory = tempfile::tempdir().unwrap();
+                let path = directory.path().join("checkpoint.jsonl");
+                let (storage, mut snapshot) = Journal::open(&path).unwrap();
+                snapshot.sequence = 1;
+                let journal = install(&application, storage).await.unwrap();
+                let owner = application
+                    .scope_root("checkpoint.owner", vec![STORAGE.into()])
+                    .await
+                    .unwrap();
+                journal.bind(owner.context());
+                let (written, result) = tokio::sync::oneshot::channel::<Result<()>>();
+                let result = Rc::new(RefCell::new(Some(result)));
+                let cleanup_journal = journal.clone();
+                let endpoint = application
+                    .executor()
+                    .endpoint(move |_, _| {
+                        let result = result.borrow_mut().take().unwrap();
+                        let journal = cleanup_journal.clone();
+                        Box::pin(async move {
+                            Ok(composition_compat::Effect::new(
+                                composition_compat::Value::Null,
+                                Box::new(move |context| {
+                                    Box::pin(async move {
+                                        journal.bind(context);
+                                        result
+                                            .await
+                                            .map_err(|_| composition_compat::Error::Closed)?
+                                            .map_err(|error| {
+                                                composition_compat::Error::Script(error.to_string())
+                                            })
+                                    })
+                                }),
+                            ))
+                        })
+                    })
+                    .unwrap();
+                owner
+                    .context()
+                    .invoke(endpoint, composition_compat::Value::Null)
+                    .await
+                    .unwrap();
+
+                // 触发：精确停在首次策略发现的await之后，再取消根。
+                let mut append = std::pin::pin!(journal.append(&snapshot));
+                std::future::poll_fn(|cx| {
+                    assert!(std::future::Future::poll(append.as_mut(), cx).is_pending());
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                application.request_shutdown();
+                let flush = async {
+                    let _ = written.send(append.await);
+                };
+                let close = async {
+                    application.shutdown().await.unwrap();
+                };
+                tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                    tokio::join!(flush, close);
+                })
+                .await
+                .unwrap();
+
+                // 断言：一次初始恢复记录加一次真实写入，未吞错误或重放append。
+                drop(owner);
+                let bytes = std::fs::read_to_string(&path).unwrap();
+                let records: Vec<Snapshot> = bytes
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert_eq!(records.len(), 2);
+                assert_eq!(records[1].sequence, 1);
+                assert_eq!(application.executor().live_endpoints(), 0);
+                let (journal, recovered) = Journal::open(&path).unwrap();
+                assert_eq!(recovered.sequence, 1);
+                drop(journal);
+            })
+            .await;
+    }
     #[test]
     fn generated_journal_rejects_previous_wire_contract() {
         let previous = Contract {
