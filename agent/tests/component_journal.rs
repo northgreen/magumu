@@ -264,3 +264,68 @@ async fn root_shutdown_during_checkpoint_preparation_flushes_the_final_snapshot(
         })
         .await;
 }
+
+#[tokio::test]
+async fn long_snapshot_root_retire_flushes_closed_and_releases_storage() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            // 准备：文件Journal与完整长历史，写入仍经真实组件及有序泵。
+            let application = Application::new();
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("long-shutdown.jsonl");
+            let (journal, mut snapshot) = Journal::open(&path).unwrap();
+            let content = "let value = \"中文历史\";\n".repeat(48_800);
+            snapshot.sessions.insert(
+                1,
+                Session {
+                    id: 1,
+                    messages: vec![Message::text("assistant", content.clone())],
+                    summaries: vec![],
+                    context_tokens: 0,
+                    context_revision: 0,
+                    recovery: RecoveryState::default(),
+                },
+            );
+            let client = start_in_application(
+                application.clone(),
+                Config::demo(),
+                BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                Tools::in_application(application.clone()),
+                journal,
+                snapshot,
+            )
+            .unwrap();
+            client
+                .command(Command::CreateTask {
+                    title: "long history barrier".into(),
+                    acceptance: "durable".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await
+                .unwrap();
+            let mut events = client.subscribe();
+
+            // 触发：与TUI退出相同，根取消后退役，不能靠延长5秒退役窗口。
+            application.request_shutdown();
+            application.shutdown().await.unwrap();
+
+            // 断言：Closed落盘确认、原文完整、序号唯一、文件锁与端点释放。
+            let closed = std::iter::from_fn(|| events.try_recv().ok())
+                .find(|event| matches!(event.kind, EventKind::Closed))
+                .expect("关闭事件须在落盘后发布");
+            let bytes = std::fs::read_to_string(&path).unwrap();
+            let records: Vec<Snapshot> = bytes
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert!(records.windows(2).all(|p| p[0].sequence < p[1].sequence));
+            assert_eq!(records.last().unwrap().sequence, closed.sequence);
+            let (reopened, recovered) = Journal::open(&path).unwrap();
+            assert_eq!(recovered.sequence, closed.sequence);
+            assert_eq!(recovered.sessions[&1].messages[0].content, content);
+            assert_eq!(application.executor().live_endpoints(), 0);
+            drop(reopened);
+        })
+        .await;
+}

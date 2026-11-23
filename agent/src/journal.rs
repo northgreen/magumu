@@ -5,7 +5,7 @@
 use crate::{Result, RunState, Snapshot, TaskState};
 use std::{
     fs::{File, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
 };
 
@@ -130,8 +130,7 @@ impl Journal {
         });
         let snapshot = persisted.as_ref().unwrap_or(snapshot);
         if let Some(file) = &mut self.file {
-            serde_json::to_writer(&mut *file, snapshot)?;
-            file.write_all(b"\n")?;
+            write_snapshot(&mut *file, snapshot)?;
             file.sync_data()?;
         }
         if self.file.as_ref().is_some_and(|f| {
@@ -154,8 +153,7 @@ impl Journal {
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;
-        serde_json::to_writer(&mut file, snapshot)?;
-        file.write_all(b"\n")?;
+        write_snapshot(&mut file, snapshot)?;
         file.sync_all()?;
         drop(file);
         self.file.take();
@@ -168,9 +166,66 @@ impl Journal {
     }
 }
 
+/// JSON转义会把长正文切成大量小片段；合并写入，避免每个换行一次系统调用。
+/// 显式flush后调用者才能sync文件并确认检查点，不能依赖Drop忽略写入错误。
+fn write_snapshot(writer: impl Write, snapshot: &Snapshot) -> Result<()> {
+    let mut writer = BufWriter::new(writer);
+    serde_json::to_writer(&mut writer, snapshot)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(Default)]
+    struct ObservedWriter {
+        bytes: Vec<u8>,
+        writes: usize,
+        fail_flush: bool,
+    }
+    impl Write for ObservedWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.writes += 1;
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.fail_flush {
+                return Err(std::io::Error::other("flush failed"));
+            }
+            Ok(())
+        }
+    }
+    #[test]
+    fn long_escaped_snapshot_batches_writes_and_preserves_the_complete_record() {
+        // 准备：真实长代码正文含换行、引号和非ASCII字符。
+        let content = "let value = \"中文历史\";\n".repeat(48_800);
+        let mut snapshot = Snapshot::default();
+        snapshot.notices.push(content);
+        let mut writer = ObservedWriter::default();
+
+        // 触发：使用与追加及压实相同的写入路径。
+        write_snapshot(&mut writer, &snapshot).unwrap();
+
+        // 断言：小转义片段不得逐一触发底层写入，JSONL原文与换行完整。
+        assert!(writer.writes <= writer.bytes.len() / 4096 + 1);
+        assert_eq!(writer.bytes.last(), Some(&b'\n'));
+        let recovered: Snapshot = serde_json::from_slice(&writer.bytes).unwrap();
+        assert_eq!(recovered.notices, snapshot.notices);
+    }
+    #[test]
+    fn checkpoint_flush_failure_is_not_a_successful_write() {
+        let mut writer = ObservedWriter {
+            fail_flush: true,
+            ..ObservedWriter::default()
+        };
+        assert!(matches!(
+            write_snapshot(&mut writer, &Snapshot::default()),
+            Err(crate::Error::Io(_))
+        ));
+    }
     #[test]
     fn checkpoint_retains_original_business_history_and_recovery_pauses_queues() {
         let dir = tempfile::tempdir().unwrap();
