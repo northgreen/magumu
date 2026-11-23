@@ -1,21 +1,33 @@
+//! 业务Snapshot的UI副本与本地调度状态；权威业务提交仍属于agent协调器
+//!
+//! Desktop拥有Buffer与视口。排版/正文缓存只保存派生结果，异步工作须携带
+//! generation并在提交时复核；Ui不跨await或计算池传递RefCell借用
 use crate::editor::Editor;
 use next_agent::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 四种默认业务视图，不等同于框架中可自由创建的Tab
 pub enum View {
+    /// agent会话
     Agents,
+    /// 任务目录
     Tasks,
+    /// 授权和提问收件箱
     Inbox,
+    /// 运行时组件状态
     Components,
 }
 #[derive(Clone, Default)]
+/// 共享编辑内容；编辑器cursor是焦点窗口的操作缓存，持久光标在Window.viewport
 pub struct Pane {
-    // 编辑器是当前焦点窗口的操作缓存；持久视口/光标位于 Window.viewport
+    /// 草稿和提交历史；切焦点前后保存/恢复独立光标
     pub editor: Editor,
+    /// 当前内容未读计数
     pub unread: usize,
     pub(crate) completion: crate::commands::Completion,
 }
+/// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
     pub(crate) scene_views: BTreeMap<
         (crate::framework::WindowId, crate::framework::BufferId),
@@ -58,6 +70,7 @@ pub struct Ui {
     >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
     pub(crate) commands: Vec<crate::commands::SlashCommand>,
+    /// 最近同步的业务权威副本，布局操作不创建业务Run
     pub snapshot: Snapshot,
     pub(crate) tool_presenters: crate::components::tool_presenters::Directory,
     pub(crate) tool_views: BTreeMap<(Id, String), crate::components::tool_presenters::View>,
@@ -67,10 +80,15 @@ pub struct Ui {
     pub(crate) tool_cards: std::cell::RefCell<
         BTreeMap<crate::components::document::ToolRef, crate::components::document::NativeBlock>,
     >,
+    /// agent目录中的零起点选择索引
     pub selected_agent: usize,
+    /// 任务目录中的零起点选择索引
     pub selected_task: usize,
+    /// 交互目录中的零起点选择索引
     pub selected_interaction: usize,
+    /// 当前默认业务视图
     pub view: View,
+    /// 共享内容、窗口独立视口和Tab拓扑的唯一权威
     pub desktop: crate::framework::Desktop<crate::workspace::AppBuffer>,
     pub(crate) agent_buffers: BTreeMap<Id, crate::workspace::AgentBuffers>,
     pub(crate) shared_buffers: BTreeMap<u8, crate::framework::BufferId>,
@@ -85,8 +103,11 @@ pub struct Ui {
         (crate::framework::WindowId, crate::framework::BufferId),
         crate::commands::Completion,
     >,
+    /// 状态提示，不代表命令已提交成功
     pub message: String,
+    /// UI退出请求标记
     pub quitting: bool,
+    /// 宿主是否启用自动任务分配
     pub auto_assign: bool,
 }
 impl Ui {
@@ -244,6 +265,7 @@ impl Ui {
             .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
         Ok(())
     }
+    /// 按焦点Buffer类别和视图模式覆盖返回主模式，无焦点时browse
     pub fn active_mode(&self) -> String {
         let Some(window) = self
             .desktop
@@ -278,6 +300,7 @@ impl Ui {
         };
         self.keymaps.mode(&self.input_state, &ctx)
     }
+    /// 合并默认规则、校验并编译后原子发布；失败保留原键位，错误为Configuration
     pub fn configure_keymap(&mut self, mut config: crate::keymap::Config) -> Result<()> {
         config.tag("user");
         config.normalize_contribution()?;
@@ -348,6 +371,7 @@ impl Ui {
         self.sync_actions();
         Ok(())
     }
+    /// 从业务快照构建默认工作区，不发模型请求或读取用户配置
     pub fn new(snapshot: Snapshot) -> Self {
         let mut ui = Self::empty(snapshot);
         ui.commands = crate::commands::builtins();
@@ -445,13 +469,16 @@ impl Ui {
             self.input_state.cancel();
         }
     }
+    /// 按当前选择索引读取agent；空目录或越界返回None
     pub fn agent(&self) -> Option<&Agent> {
         self.focused_agent()
             .and_then(|id| self.snapshot.agents.get(&id))
     }
+    /// 按当前选择索引读取任务；空目录或越界返回None
     pub fn task(&self) -> Option<&Task> {
         self.snapshot.tasks.values().nth(self.selected_task)
     }
+    /// 读取当前可展示交互；不存在返回None
     pub fn interaction(&self) -> Option<&Interaction> {
         self.snapshot
             .interactions
@@ -459,6 +486,7 @@ impl Ui {
             .filter(|i| !i.expired && i.answer.is_none())
             .nth(self.selected_interaction)
     }
+    /// 应用完整权威快照并失效派生投影；同sequence仍允许正文被权威替换
     pub fn update(&mut self, snapshot: Snapshot) {
         self.content_generation = self.content_generation.wrapping_add(1);
         let focused = self.agent().map(|a| a.id);
@@ -533,6 +561,7 @@ impl Ui {
             view.selection = view.selection.min(len.saturating_sub(1));
         }
     }
+    /// 在当前业务视图中移动选择，保持在有效记录范围
     pub fn navigate(&mut self, delta: isize) {
         if self.view == View::Agents || self.view == View::Components {
             self.navigate_agent(delta);
@@ -558,6 +587,7 @@ impl Ui {
             view.selection = selection;
         }
     }
+    /// 将明确提交文本解析为布局操作或待协调器确认的Command；不在此执行模型
     pub fn command(&mut self, text: String) -> Result<Option<Command>> {
         if text.trim().is_empty() {
             return Ok(None);

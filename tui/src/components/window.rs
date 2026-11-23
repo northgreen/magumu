@@ -15,10 +15,14 @@ fn error(error: impl std::fmt::Display) -> Error {
 #[derive(serde::Deserialize, composition_compat::ComponentValue)]
 #[component_value(name = "ui.window.split", version = 2)]
 #[serde(deny_unknown_fields)]
+/// 分割请求；尺寸单位和方向由框架统一解释
 pub struct Split {
+    /// 左右或上下排列
     pub axis: Axis,
+    /// 主轴的百分比或固定单元格策略
     pub size: SplitSize,
 }
+/// 固定Window/Buffer绑定的窗口能力；重绑后旧句柄返回StaleActivation
 pub struct WindowService {
     authority: Authority,
     window: WindowId,
@@ -44,11 +48,13 @@ impl WindowService {
 }
 #[component_interface(namespace = "ui", name = "window", version = 2)]
 impl WindowService {
+    /// pin原owner并复核绑定后读取本窗口视口
     pub async fn viewport(&self, caller: GuestContext) -> Result<Viewport> {
         let _lease = self.pin(&caller).await?;
         let state = self.authority.state.borrow();
         Ok(state.desktop.window(self.window).unwrap().viewport.clone())
     }
+    /// 关闭视图与锚定子浮窗，恢复合法焦点，保留共享Buffer
     pub async fn close(&self, caller: GuestContext) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         self.authority
@@ -59,6 +65,7 @@ impl WindowService {
         self.authority.touch();
         Ok(())
     }
+    /// 聚焦原视图；清理期间禁止抢焦点，模态/活动页错误转InvalidOperation
     pub async fn focus(&self, caller: GuestContext) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         if caller.is_cleanup() {
@@ -72,6 +79,7 @@ impl WindowService {
         self.authority.touch();
         Ok(())
     }
+    /// 将原浮窗转回平铺，保留Window身份与独立视口
     pub async fn dock(&self, caller: GuestContext) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         self.authority
@@ -83,6 +91,7 @@ impl WindowService {
         self.authority.touch();
         Ok(())
     }
+    /// 原子验证锚点后转换/移动浮窗；清理期间拒绝创建浮层
     pub async fn float(&self, caller: GuestContext, placement: FloatPlacement) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         if caller.is_cleanup() {
@@ -97,6 +106,7 @@ impl WindowService {
         self.authority.touch();
         Ok(())
     }
+    /// 更新独立视口；编辑光标须为合法UTF-8字节边界，否则InvalidOperation
     pub async fn set_viewport(&self, caller: GuestContext, view: Viewport) -> Result<()> {
         let _lease = self.pin(&caller).await?;
         let mut state = self.authority.state.borrow_mut();
@@ -115,6 +125,7 @@ impl WindowService {
         self.authority.touch();
         Ok(())
     }
+    /// 平铺分割并返回同Buffer的新窗口能力；清理期间拒绝创建窗口
     pub async fn split(
         &self,
         caller: GuestContext,

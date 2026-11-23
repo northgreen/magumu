@@ -1,3 +1,4 @@
+//! 编辑传播、鼠标和候选浮层生命周期；以UTF-8边界重定位共享内容的其他视图
 use super::*;
 
 impl Ui {
@@ -119,6 +120,7 @@ impl Ui {
         }
         self.save_cursor();
     }
+    /// 仅在焦点可编辑时插入原文，随后同步其他视图字节光标；只读窗口无操作
     pub fn insert_text(&mut self, text: &str) {
         if self
             .desktop
@@ -133,6 +135,7 @@ impl Ui {
         self.pane().editor.insert(text);
         self.edit_after(before);
     }
+    /// 按最近布局处理终端列x/行y点击；候选只填词，工具只选原历史身份
     pub fn click(&mut self, x: u16, y: u16) -> Result<()> {
         let Some(id) = self.desktop.hit_test(self.last_area, x, y) else {
             return Ok(());
@@ -188,6 +191,7 @@ impl Ui {
         }
         Ok(())
     }
+    /// 滚动命中窗口最内层Scroll或列表选择；delta为有符号行/条目增量
     pub fn scroll_at(&mut self, x: u16, y: u16, delta: i32) {
         if let Some(id) = self.desktop.hit_test(self.last_area, x, y) {
             if super::scene::scroll(self, id, Some((x, y)), delta) {

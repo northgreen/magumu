@@ -158,7 +158,8 @@ async fn verify_native_replacement() {
     fixture.shutdown().await;
 }
 async fn verify_native_version(fixture: &Fixture, path: &Path, version: &str) {
-    // 仅加载本测试刚编译的可信模块，仍经正常ABI加载和代码租约路径
+    // SAFETY: path位于本测试独占的TempDir，产物由本仓库ABI夹具刚编译生成；
+    // 库句柄/对象持有代码租约，下方先关闭实例并释放对象后才尝试卸载。
     let library = unsafe { composition_native::NativeLibrary::open_versioned(path) }.unwrap();
     let scope = fixture.presenter_scope("late.native-presenter").await;
     let object = library

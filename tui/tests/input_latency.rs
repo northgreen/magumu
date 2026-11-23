@@ -51,8 +51,10 @@ async fn typing_and_prepare_latency() {
                 .unwrap();
             let mut keys = vec![];
             let mut frames = vec![];
-            let mut draws=vec![];
-            let mut terminal=ratatui::Terminal::new(ratatui::backend::TestBackend::new(120,35)).unwrap();
+            let mut draws = vec![];
+            let mut terminal = ratatui::Terminal::new(
+                ratatui::backend::TestBackend::new(120, 35),
+            ).unwrap();
             for _ in 0..100 {
                 let start = Instant::now();
                 desktop
@@ -72,7 +74,9 @@ async fn typing_and_prepare_latency() {
                     .await
                     .unwrap();
                 frames.push(start.elapsed().as_micros());
-                let start=Instant::now();terminal.draw(|frame|desktop.draw(frame)).unwrap();draws.push(start.elapsed().as_micros());
+                let start = Instant::now();
+                terminal.draw(|frame| desktop.draw(frame)).unwrap();
+                draws.push(start.elapsed().as_micros());
             }
             keys.sort_unstable();
             frames.sort_unstable();

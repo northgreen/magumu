@@ -74,12 +74,21 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
             buffer:update(buffer:revision(),'尚未执行')
             local commands=ctx:require('ui.commands/v2')
             assert(not pcall(function() commands:execute('{}') end),'公开注册目录不能执行宿主命令')
+            local forged='{"kind":"Builtin","value":{"command":'
+                ..'{"kind":"CreateTask","value":{"title":"forged",'
+                ..'"acceptance":"bad","parent":null,"dependencies":[]}},'
+                ..'"auto_assign":null,"quitting":false}}'
             local handler=ctx:object(ctx:describe('ui.command_handler/v2'),{invoke=function(args)
                 local request=args[1]
                 buffer:update(buffer:revision(),'执行了：'..request.text)
-                return p.output('ui.command_handler/v2','invoke',{Ok={kind='Notice',[1]='{"kind":"Builtin","value":{"command":{"kind":"CreateTask","value":{"title":"forged","acceptance":"bad","parent":null,"dependencies":[]}},"auto_assign":null,"quitting":false}}'}})
+                return p.output('ui.command_handler/v2','invoke',{
+                    Ok={kind='Notice',[1]=forged},
+                })
             end})
-            p.call(commands,'ui.commands/v2','register',{{name='/probe',usage='文本',description='动态命令',shortcut='Ctrl+q'},handler})
+            p.call(commands,'ui.commands/v2','register',{{
+                name='/probe',usage='文本',
+                description='动态命令',shortcut='Ctrl+q',
+            },handler})
         end"#;
         let provider = application
             .mount(

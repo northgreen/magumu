@@ -5,6 +5,7 @@ use composition_compat::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Application, Error, Result};
+/// 外部语义编辑策略接口；本地编辑不逐键创建RPC
 pub const INTERFACE: &str = "ui.editor/v2";
 #[cfg(test)]
 mod contract_tests {
@@ -183,24 +184,34 @@ pub(super) fn semantic_event(
     };
     Ok(KeyEvent::new(code, KeyModifiers::NONE))
 }
+/// 返回语义编辑请求/回复的固定契约
 pub fn contract() -> Contract {
     EditorPolicy::contract()
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 可替换编辑策略的拥有型输入，不携带Ui借用
 pub struct EditorRequest {
+    /// 捕获时的完整编辑快照
     pub editor: Editor,
+    /// 由动作映射的规范语义事件，不是用户物理重绑定结果
     pub key: KeyEvent,
+    /// 文件补全根目录，不授予任意工作区操作
     pub workspace: Option<std::path::PathBuf>,
+    /// Enter是否提交；false时插入换行
     pub submit_on_enter: bool,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.editor.reply", version = 2)]
+/// 候选编辑结果；Desktop复核原Window/Buffer/revision/光标后才提交
 pub struct EditorReply {
+    /// 候选草稿，历史不可改写
     pub editor: Editor,
+    /// 仅明确Enter允许的原文提交
     pub submit: Option<String>,
+    /// 垂直滚动增量，单位为屏幕行，负值向上
     pub scroll: i16,
 }
 fn bridge(error: composition_compat::Error) -> Error {
@@ -217,6 +228,7 @@ pub(super) async fn install(
         .map_err(bridge)?;
     Ok(())
 }
+/// 检查UTF-8字节光标与历史索引；非法策略输出返回InvalidOutput
 pub fn validate(editor: &Editor) -> Result<()> {
     if editor.cursor > editor.text.len()
         || !editor.text.is_char_boundary(editor.cursor)

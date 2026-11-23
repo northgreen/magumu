@@ -28,6 +28,7 @@ struct Cache {
     backend: String,
     generation: u64,
 }
+/// 保活整个投影批次所需结果；Drop释放超预算项，淘汰不能改变历史持有的Arc
 pub(crate) struct Prepared {
     _entries: Vec<Arc<Entry>>,
 }

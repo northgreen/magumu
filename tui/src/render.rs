@@ -1,3 +1,7 @@
+//! 内容准备与只读绘制的分界；缓存是派生画面，Desktop才是视口和布局权威
+//!
+//! 生产长内容经layout_jobs/scene_jobs计算池准备，paint只复制可见单元格。
+//! 主题/焦点只改变paint键；迟到布局不得覆盖用户最新滚动或丢失旧阅读锚点
 use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
 pub(crate) mod blocks;
 mod completion;
@@ -110,6 +114,9 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
     }
 }
 
+/// 同步准备入口，供直接Ui使用者/测试；area单位为终端单元格
+///
+/// 生产DesktopSession采用异步计算池入口；本方法刷新内容与索引但不绘制终端
 pub fn prepare(ui: &mut Ui, area: Rect) {
     begin_prepare(ui, area);
     refresh_buffers(ui);

@@ -1,3 +1,4 @@
+//! 切焦点前保存窗口光标，切换后恢复操作缓存；共享草稿不随焦点复制
 use super::*;
 impl Ui {
     pub(crate) fn save_cursor(&mut self) {
@@ -60,6 +61,7 @@ impl Ui {
             self.selected_agent = index;
         }
     }
+    /// 聚焦指定窗口并同步业务选择；框架错误转InvalidTransition，不记录正文
     pub fn focus_window(&mut self, id: WindowId) -> Result<()> {
         self.save_cursor();
         self.desktop.focus(id).map_err(framework_error)?;
@@ -75,12 +77,14 @@ impl Ui {
         }
         Ok(())
     }
+    /// 在模态允许范围环绕切焦点，保存/恢复各视图的编辑缓存
     pub fn cycle_focus(&mut self, delta: isize) -> Result<()> {
         self.save_cursor();
         self.desktop.cycle_focus(delta).map_err(framework_error)?;
         self.sync_focus();
         Ok(())
     }
+    /// 选择默认业务Tab并聚焦其输入或主窗口；模态阻止时保留当前页
     pub fn select_view(&mut self, view: View) -> Result<()> {
         self.save_cursor();
         let index = match view {
@@ -110,6 +114,7 @@ impl Ui {
         );
         Ok(())
     }
+    /// 在有效agent索引内移动，重绑相关输入/会话视图并恢复其独立视口
     pub fn navigate_agent(&mut self, delta: isize) {
         if self.snapshot.agents.is_empty() {
             return;
@@ -216,6 +221,7 @@ impl Ui {
         }
         self.sync_focus();
     }
+    /// 聚焦当前agent输入；模态内新建更高层输入浮窗，无活动Tab返回InvalidTransition
     pub fn focus_editor(&mut self) -> Result<()> {
         let Some(tab) = self.desktop.active_tab() else {
             return Err(Error::InvalidTransition("没有活动 Tab".into()));

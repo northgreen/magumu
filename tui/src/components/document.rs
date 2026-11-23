@@ -13,10 +13,15 @@ use ratatui::{layout::Alignment, style::Modifier};
 )]
 #[component_value(name = "ui.document", version = 2)]
 #[serde(default, deny_unknown_fields)]
+/// 严格拥有型内容协议；blocks与lines/items/pages互斥，总载荷最多8MiB
 pub struct Document {
+    /// 文本、卡片和表格块；最多4096块、8层、65536源行
     pub blocks: Vec<DocumentBlock>,
+    /// 无块模式的逻辑正文行
     pub lines: Vec<DocumentLine>,
+    /// 可选列表条目，最多4096项
     pub items: Vec<DocumentItem>,
+    /// 可选分页，最多256页；每页最多65536源行
     pub pages: Vec<Vec<DocumentLine>>,
 }
 #[derive(
@@ -24,12 +29,18 @@ pub struct Document {
 )]
 #[component_value(name = "ui.document.style", version = 2)]
 #[serde(default, deny_unknown_fields)]
+/// 语义样式输入；内容不能携带具体颜色，实际样式由独立主题解析
 pub struct DocumentStyle {
+    /// 按顺序组合的语义高亮组，最多16个
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
+    /// 保留字段，任何Some值均拒绝，不接受命名色绕过主题
     pub foreground: Option<String>,
+    /// 保留字段，必须为None
     pub background: Option<String>,
+    /// 支持的文字效果位，转换为text.*语义组
     pub add: u16,
+    /// 必须为零；移除效果由主题赋值控制
     pub remove: u16,
 }
 #[derive(
@@ -37,8 +48,11 @@ pub struct DocumentStyle {
 )]
 #[component_value(name = "ui.document.span", version = 2)]
 #[serde(default, deny_unknown_fields)]
+/// 一段原文及其语义样式；转换时清理终端控制字符
 pub struct DocumentSpan {
+    /// 原始UTF-8文本
     pub text: String,
+    /// 片段样式，覆盖行基础样式
     pub style: DocumentStyle,
 }
 #[derive(
@@ -46,9 +60,13 @@ pub struct DocumentSpan {
 )]
 #[component_value(name = "ui.document.line", version = 2)]
 #[serde(default, deny_unknown_fields)]
+/// 逻辑源行，不包含窗口宽度或折行后坐标
 pub struct DocumentLine {
+    /// 按原文顺序排列的片段
     pub spans: Vec<DocumentSpan>,
+    /// 整行基础样式
     pub style: DocumentStyle,
+    /// None或left/center/right，其他值拒绝
     pub alignment: Option<String>,
 }
 #[derive(
@@ -56,8 +74,11 @@ pub struct DocumentLine {
 )]
 #[component_value(name = "ui.document.item", version = 2)]
 #[serde(default, deny_unknown_fields)]
+/// 列表中的只读显示条目，不携带可执行回调
 pub struct DocumentItem {
+    /// 条目原文
     pub text: String,
+    /// 条目语义样式
     pub style: DocumentStyle,
 }
 pub(crate) struct NativeDocument {
@@ -323,6 +344,7 @@ impl Document {
         }
         Ok(())
     }
+    /// 按str::lines构造无样式正文，不在此执行预算校验或控制字符清理
     pub fn text(text: &str) -> Self {
         Self {
             lines: text

@@ -1,5 +1,7 @@
+//! UI窗口和Tab操作，不向agent提交任务；关闭视图只清理局部缓存并保留Buffer
 use super::*;
 impl Ui {
+    /// 在当前Tab打开详情浮窗；工具详情固定原Run/call，不随后来同名工具改变
     pub fn open_detail(&mut self, kind: BufferKind, modal: bool) -> Result<WindowId> {
         self.open_detail_for(kind, modal, None)
     }
@@ -100,6 +102,7 @@ impl Ui {
         );
         Ok(id)
     }
+    /// 关闭焦点视图及附属浮层并保留共享内容；无焦点返回InvalidTransition
     pub fn close_focused(&mut self) -> Result<()> {
         let id = self
             .desktop
@@ -134,6 +137,7 @@ impl Ui {
         );
         Ok(())
     }
+    /// 等分当前平铺窗口并聚焦新视图，复制初始光标/候选后各自独立
     pub fn split_focused(&mut self, axis: Axis) -> Result<WindowId> {
         self.save_cursor();
         let id = self
@@ -149,9 +153,17 @@ impl Ui {
             self.completion_views.insert((new, buffer), completion);
         }
         self.focus_window(new)?;
-        tracing::info!(event="tui_window_split",source=id.0,window=new.0,buffer=self.desktop.window(new).unwrap().buffer.0,axis=?axis,"窗口分割完成");
+        tracing::info!(
+            event = "tui_window_split",
+            source = id.0,
+            window = new.0,
+            buffer = self.desktop.window(new).unwrap().buffer.0,
+            axis = ?axis,
+            "窗口分割完成"
+        );
         Ok(new)
     }
+    /// 保持Window/Buffer身份切换平铺和浮动，恢复当前视图操作缓存
     pub fn toggle_float(&mut self) -> Result<()> {
         self.save_cursor();
         let id = self
@@ -178,6 +190,7 @@ impl Ui {
         );
         Ok(())
     }
+    /// 新页引用当前Buffer并共享概览/状态栏；模态时拒绝，不新建业务agent
     pub fn new_tab(&mut self) -> Result<()> {
         if self.desktop.modal().is_some() {
             return Err(framework_error(FrameworkError::ModalBlocked));
@@ -236,6 +249,7 @@ impl Ui {
         );
         Ok(())
     }
+    /// 环绕切页并恢复焦点缓存；delta为页数，负数向前
     pub fn cycle_tab(&mut self, delta: isize) -> Result<()> {
         self.save_cursor();
         self.desktop.cycle_tab(delta).map_err(framework_error)?;

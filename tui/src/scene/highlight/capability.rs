@@ -14,25 +14,35 @@ use ratatui::style::{Color, Style};
 )]
 #[component_value(name = "ui.theme.color_mode", version = 1)]
 #[serde(rename_all = "snake_case")]
+/// 主题着色模式；只影响paint，不参与内容或几何缓存键
 pub enum ColorMode {
+    /// 按一次捕获的终端能力选择
     #[default]
     Auto,
+    /// 24位RGB
     Truecolor,
+    /// xterm 256色近似
     #[serde(rename = "256")]
     Ansi256,
+    /// 标准ANSI 16色近似，实际颜色由终端调色板决定
     #[serde(rename = "16")]
     Ansi16,
+    /// 无颜色，选择/诊断仍可使用文字效果
     Mono,
 }
 
 /// 宿主捕获一次环境；测试可显式注入，不修改进程全局环境
 #[derive(Clone, Debug, Default)]
 pub struct TerminalColors {
+    /// 捕获时是否存在NO_COLOR环境变量
     pub no_color: bool,
+    /// 捕获的COLORTERM值
     pub color_term: String,
+    /// 捕获的TERM值
     pub term: String,
 }
 impl TerminalColors {
+    /// 只读捕获当前环境，不修改全局环境
     pub fn from_env() -> Self {
         Self {
             no_color: std::env::var_os("NO_COLOR").is_some(),
@@ -40,6 +50,7 @@ impl TerminalColors {
             term: std::env::var("TERM").unwrap_or_default(),
         }
     }
+    /// 显式模式直接使用；Auto按NO_COLOR/dumb、真彩、256色、16色顺序选择
     pub fn resolve(&self, requested: ColorMode) -> ColorMode {
         if requested != ColorMode::Auto {
             return requested;

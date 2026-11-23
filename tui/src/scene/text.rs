@@ -4,11 +4,14 @@ use ratatui::{layout::Alignment, style::Modifier};
 use std::{borrow::Cow, fmt, sync::Arc};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// 有序语义组引用，颜色仅在resolve时从主题取得
 pub struct Style {
+    /// 按先后顺序叠加的组名；不可变共享以复用解析结果
     pub groups: Arc<Vec<String>>,
 }
 impl Style {
     #[cfg(test)]
+    /// 以默认主题解析测试期样式，不用于生产排版
     pub fn test_style(&self) -> ratatui::style::Style {
         self.resolve(
             &crate::components::theme_provider::default_theme()
@@ -16,11 +19,13 @@ impl Style {
                 .unwrap(),
         )
     }
+    /// 建立单组引用，不在此校验组是否已声明
     pub fn group(name: impl Into<String>) -> Self {
         Self {
             groups: Arc::new(vec![name.into()]),
         }
     }
+    /// 将other置于更高优先级；重复组移动到末尾，共享相同Arc时不复制
     pub fn patch(mut self, other: Self) -> Self {
         if self.groups.is_empty() {
             return other;
@@ -37,6 +42,7 @@ impl Style {
         }
         self
     }
+    /// 将支持的终端文字效果转为text.*语义组，不存储具体颜色
     pub fn add_modifier(self, modifiers: Modifier) -> Self {
         let mut result = self;
         for (flag, name) in [
@@ -53,6 +59,7 @@ impl Style {
         }
         result
     }
+    /// 按组顺序从当前主题合并单元格样式；缺失组贡献空样式
     pub fn resolve(&self, theme: &ResolvedTheme) -> ratatui::style::Style {
         self.groups
             .iter()
@@ -62,17 +69,22 @@ impl Style {
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// 可借用或拥有原文的语义片段；本类型不做控制字符清理
 pub struct Span<'a> {
+    /// 原始文本，不含布局补空格
     pub content: Cow<'a, str>,
+    /// 片段级语义组
     pub style: Style,
 }
 impl<'a> Span<'a> {
+    /// 建立没有附加样式的片段
     pub fn raw(text: impl Into<Cow<'a, str>>) -> Self {
         Self {
             content: text.into(),
             style: Style::default(),
         }
     }
+    /// 建立保留原文所有权形式的语义片段
     pub fn styled(text: impl Into<Cow<'a, str>>, style: Style) -> Self {
         Self {
             content: text.into(),
@@ -81,10 +93,15 @@ impl<'a> Span<'a> {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 一条逻辑源行；折行由场景布局完成，不修改spans
 pub struct Line<'a> {
+    /// 按源码顺序排列的片段
     pub spans: Vec<Span<'a>>,
+    /// 行基础语义样式
     pub style: Style,
+    /// 可选水平对齐，None沿用上层策略
     pub alignment: Option<Alignment>,
+    /// 宽度不足时的处理，默认按词折行
     pub overflow: super::Overflow,
 }
 impl Default for Line<'_> {
@@ -98,20 +115,25 @@ impl Default for Line<'_> {
     }
 }
 impl<'a> Line<'a> {
+    /// 建立单个无样式片段的逻辑行
     pub fn raw(text: impl Into<Cow<'a, str>>) -> Self {
         Self::from(vec![Span::raw(text)])
     }
+    /// 建立具有行基础样式的逻辑行
     pub fn styled(text: impl Into<Cow<'a, str>>, style: Style) -> Self {
         Self::raw(text).style(style)
     }
+    /// 替换行基础样式，保留片段样式
     pub fn style(mut self, style: Style) -> Self {
         self.style = style;
         self
     }
+    /// 设置行对齐，返回更新后的拥有型逻辑行
     pub fn alignment(mut self, alignment: Alignment) -> Self {
         self.alignment = Some(alignment);
         self
     }
+    /// 累加各片段的终端显示宽度；不是跨片段字素排版后的屏幕行数
     pub fn width(&self) -> usize {
         use unicode_width::UnicodeWidthStr;
         self.spans.iter().map(|span| span.content.width()).sum()

@@ -1,3 +1,7 @@
+//! 场景树和批次提交权威；节点只携带数据，布局、主题和交互权限另行处理
+//!
+//! 克隆保留场景身份并共享不可变节点。局部校验缓存可共享，但每次提交仍复核
+//! 当前高亮声明与整图结构；失败候选不推进可见revision或复用已退役节点身份
 use super::{invalid, valid_name};
 use next_agent::Result;
 use serde::{Deserialize, Serialize};
@@ -5,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+/// 场景内非零、单调分配的节点身份；Clear也不重置高水位
 pub type NodeId = u64;
 /// 尺寸以终端单元格计；Auto由内容测量，Flex参与父容器剩余空间分配
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,12 +17,17 @@ pub type NodeId = u64;
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.size", version = 2)]
 pub enum Size {
+    /// 按内容及可用空间测量
     #[default]
     Auto,
+    /// 固定终端单元格数
     Cells {
+        /// 列数或行数
         value: u16,
     },
+    /// 按非零权重分配父容器剩余空间
     Flex {
+        /// 相对权重，零在提交时拒绝
         weight: u16,
     },
 }
@@ -25,30 +35,43 @@ pub enum Size {
 #[serde(rename_all = "snake_case")]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.align", version = 2)]
+/// 节点在可分配空间内的对齐策略
 pub enum Align {
+    /// 起点对齐
     #[default]
     Start,
+    /// 居中
     Center,
+    /// 终点对齐
     End,
+    /// 占用可分配空间
     Stretch,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.geometry", version = 2)]
+/// 不含主题的单元格尺寸约束；最小尺寸不得超过显式最大尺寸
 pub struct Geometry {
+    /// 横向尺寸策略
     #[serde(default)]
     pub width: Size,
+    /// 纵向尺寸策略
     #[serde(default)]
     pub height: Size,
+    /// 最小列数
     #[serde(default)]
     pub min_width: u16,
+    /// 最小行数
     #[serde(default)]
     pub min_height: u16,
+    /// 最大列数；None不施加此上限
     #[serde(default)]
     pub max_width: Option<u16>,
+    /// 最大行数；None不施加此上限
     #[serde(default)]
     pub max_height: Option<u16>,
+    /// 内容对齐，不改变源字符串
     #[serde(default)]
     pub align: Align,
 }
@@ -56,10 +79,14 @@ pub struct Geometry {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.run", version = 2)]
+/// 同一语义样式的原文片段；字素测量可跨片段边界拼接
 pub struct Run {
+    /// 原始UTF-8文本，提交时拒绝非换行/制表终端控制字符
     pub text: String,
+    /// 首先应用的单一语义组
     #[serde(default)]
     pub highlight: Option<String>,
+    /// 按顺序覆盖的附加语义组，最多16项
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<String>,
 }
@@ -67,44 +94,67 @@ pub struct Run {
 #[serde(rename_all = "snake_case")]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.overflow", version = 2)]
+/// 文本超出排版宽度时的处理，不修改源文本
 pub enum Overflow {
+    /// 按字素硬折行
     #[default]
     Wrap,
+    /// 优先按词边界折行
     WordWrap,
+    /// 截去可见区域之外的单元格
     Clip,
+    /// 末尾以省略号指示截断
     Ellipsis,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.content", version = 2)]
+/// 节点内容及子节点引用；一棵已提交树中每个子节点只能有一个父节点
 pub enum Content {
+    /// 文本叶，片段间连续测量
     Text {
+        /// 按源码顺序排列的片段
         runs: Vec<Run>,
+        /// 宽度不足时的显示策略
         #[serde(default)]
         overflow: Overflow,
     },
+    /// 水平排列的子节点
     Row {
+        /// 从左到右的节点身份
         children: Vec<NodeId>,
+        /// 相邻子节点间的空列数
         #[serde(default)]
         gap: u16,
     },
+    /// 垂直排列的子节点
     Column {
+        /// 从上到下的节点身份
         children: Vec<NodeId>,
+        /// 相邻子节点间的空行数
         #[serde(default)]
         gap: u16,
     },
+    /// 单子节点的边框和内边距容器
     Box {
+        /// 唯一子节点身份
         child: NodeId,
+        /// 四边内边距，最多64单元格
         #[serde(default)]
         padding: u16,
+        /// 是否绘制边框
         #[serde(default)]
         border: bool,
     },
     /// 这里只描述可滚动区域；offset/follow属于每个Window，不能写进共享树
-    Scroll { child: NodeId },
+    Scroll {
+        /// 被窗口局部offset裁剪的子节点
+        child: NodeId,
+    },
 }
 impl Content {
+    /// 借用直接子节点身份；文本返回空切片，不递归遍历
     pub fn children(&self) -> &[NodeId] {
         match self {
             Self::Text { .. } => &[],
@@ -117,22 +167,31 @@ impl Content {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.node", version = 2)]
+/// 不可变场景节点；更新通过Tree::apply批量验证后发布
 pub struct Node {
+    /// 场景内稳定身份
     pub id: NodeId,
+    /// 点击时引用的动作数据，不授予执行能力
     #[serde(default)]
     pub click: Option<Action>,
+    /// 本节点继承给后代的语义组
     #[serde(default)]
     pub highlight: Option<String>,
+    /// 尺寸和对齐约束
     #[serde(default)]
     pub geometry: Geometry,
+    /// 文本或容器载荷
     pub content: Content,
 }
 /// 节点只声明语义动作，不携带回调或宿主控制能力；权限在Surface提交和实际点击时复核
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
+    /// 原内容owner注册的动作名称
     pub id: String,
+    /// 动作公开版本，必须非零
     pub version: u32,
+    /// 无能力JSON数据，提交和派发时校验Schema，最多64KiB
     pub arguments: serde_json::Value,
 }
 #[derive(composition_compat::ComponentValue)]
@@ -167,18 +226,35 @@ impl composition_compat::ComponentValue for Action {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.edit", version = 2)]
+/// 候选树内按顺序应用的编辑；只有整批验证成功才对外可见
 pub enum Edit {
-    Put { node: Node },
-    Remove { id: NodeId },
-    Root { id: NodeId },
+    /// 插入新节点或替换当前节点的完整载荷
+    Put {
+        /// 完整候选节点
+        node: Node,
+    },
+    /// 删除节点；引用关系必须在同批内修复
+    Remove {
+        /// 要删除的现存节点
+        id: NodeId,
+    },
+    /// 更换根节点
+    Root {
+        /// 候选图中的新根身份
+        id: NodeId,
+    },
+    /// 清空内容但保留场景身份和节点高水位
     Clear,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.batch", version = 2)]
+/// 乐观并发批次；revision必须等于当前树版本
 pub struct Batch {
+    /// 调用者观察到的提交前版本
     pub revision: u64,
+    /// 顺序编辑，公开Surface最多8192项
     pub edits: Vec<Edit>,
 }
 impl Batch {
@@ -256,8 +332,11 @@ impl NodeCheck {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 一次成功批次的版本和布局失效范围
 pub struct Commit {
+    /// 新版本，即原版本加一
     pub revision: u64,
+    /// 直接修改节点及旧/新路径上的祖先，包含已删除身份
     pub dirty: BTreeSet<NodeId>,
 }
 impl Tree {
@@ -274,31 +353,42 @@ impl Tree {
         }
         lines.join("\n")
     }
+    /// 当前成功提交次数；失败批次保持原值
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// 节点最近布局失效版本；不存在返回None，未改变子树可复用旧测量
     pub fn layout_version(&self, id: NodeId) -> Option<u64> {
         self.versions.get(&id).copied()
     }
+    /// 根身份；空树返回None
     pub fn root(&self) -> Option<NodeId> {
         self.root
     }
+    /// 借用不可变节点；Arc身份用于局部校验缓存，不代表当前权限仍有效
     pub fn node(&self, id: NodeId) -> Option<&Arc<Node>> {
         self.nodes.get(&id)
     }
+    /// 按身份顺序遍历全部节点，不是绘制顺序
     pub fn nodes(&self) -> impl Iterator<Item = &Arc<Node>> {
         self.nodes.values()
     }
+    /// 返回直接父身份；根或不存在节点返回None
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.parents.get(&id).copied()
     }
+    /// 当前保留节点数，不含已退役身份
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
+    /// 当前是否没有节点
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
     /// 在候选快照上校验整批操作；失败既不改节点，也不推进revision
+    ///
+    /// groups是本次有效声明集合。版本、身份、图结构、样式引用或8MiB载荷预算
+    /// 不合法时返回InvalidOutput；最多4096节点、64层，不执行异步工作
     pub fn apply(&mut self, batch: Batch, groups: &BTreeSet<String>) -> Result<Commit> {
         self.apply_limited(batch, groups, 4096, 8192)
     }

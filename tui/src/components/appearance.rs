@@ -19,21 +19,30 @@ mod configuration;
 mod source;
 pub use management::{GroupDiagnostic, ThemeSettings, ThemeStatus};
 pub use management::{MANAGEMENT, ThemeManager, ThemeManagerClient};
+/// 内容组件可持有的高亮用途声明接口
 pub const HIGHLIGHTS: &str = "ui.highlights/v2";
+/// 只读主题快照接口
 pub const THEME: &str = "ui.theme/v2";
+/// 受限主题替换接口，不能由普通内容清单授予
 pub const CONTROL: &str = "ui.theme_control/v2";
 
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.highlights.snapshot", version = 2)]
+/// 当前所有owner的声明和缺失赋值诊断
 pub struct HighlightsSnapshot {
+    /// 有效用途声明，允许不同owner声明同一组名
     pub groups: Vec<Declaration>,
+    /// 去重、排序后的未赋值组名
     pub unassigned: Vec<String>,
 }
 
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.theme.snapshot", version = 2)]
+/// 一次原子读取的主题定义及有效版本
 pub struct ThemeSnapshot {
+    /// 最后有效主题版本
     pub revision: u64,
+    /// 已应用provider/用户覆盖后的定义
     pub theme: Theme,
 }
 #[cfg(test)]
@@ -91,6 +100,7 @@ mod contract_tests {
         );
     }
 }
+/// 按调用owner管理用途声明，撤销回执不影响其他owner
 #[derive(composition_host::Component)]
 pub struct HighlightsService {
     #[input]
@@ -98,6 +108,7 @@ pub struct HighlightsService {
 }
 #[component_interface(namespace = "ui", name = "highlights", version = 2)]
 impl HighlightsService {
+    /// pin活跃调用者，验证有界声明并返回精确清理回执；不接受颜色或链接
     pub async fn declare(
         &self,
         caller: GuestContext,
@@ -106,6 +117,7 @@ impl HighlightsService {
         let _lease = caller.core_owner().pin_live().await?;
         self.appearance.declare(caller.identity(), groups)
     }
+    /// 同步读取声明与当前主题缺失赋值，不改变内容或主题版本
     pub fn snapshot(&self) -> Result<HighlightsSnapshot> {
         let state = self.appearance.state.borrow();
         let groups = state
@@ -118,11 +130,13 @@ impl HighlightsService {
         Ok(HighlightsSnapshot { groups, unassigned })
     }
 }
+/// 不含写入权限的主题只读门面
 pub struct ThemeViewService {
     appearance: Appearance,
 }
 #[component_interface(namespace = "ui", name = "theme", version = 2)]
 impl ThemeViewService {
+    /// 原子克隆最后有效定义和版本，不触发provider读取
     pub fn snapshot(&self) -> Result<ThemeSnapshot> {
         let state = self.appearance.state.borrow();
         Ok(ThemeSnapshot {
@@ -131,11 +145,13 @@ impl ThemeViewService {
         })
     }
 }
+/// 受限v2主题控制门面，与Appearance共享同一主题权威
 pub struct ThemeControlService {
     appearance: Appearance,
 }
 #[component_interface(namespace = "ui", name = "theme_control", version = 2)]
 impl ThemeControlService {
+    /// 先在计算池完整编译再按expected提交；冲突返回RevisionConflict并保留旧主题
     pub async fn replace(&self, expected: u64, input: Theme) -> Result<u64> {
         self.appearance.replace(expected, input).await
     }
@@ -166,6 +182,7 @@ pub struct Appearance {
     terminal: crate::scene::highlight::TerminalColors,
 }
 impl Appearance {
+    /// 返回原owner当前有效的用途组集合，用于候选树提交校验
     pub fn groups(&self, owner: BindingId) -> BTreeSet<String> {
         self.state
             .borrow()
@@ -175,6 +192,7 @@ impl Appearance {
             .flat_map(|(_, groups)| groups.iter().map(|group| group.name.clone()))
             .collect()
     }
+    /// 共享最后有效编译主题，不请求provider或推进内容版本
     pub fn theme(&self) -> Arc<ResolvedTheme> {
         self.state.borrow().resolved.clone()
     }
@@ -312,15 +330,19 @@ fn contract(
             .collect(),
     }
 }
+/// 用途声明服务契约
 pub fn highlights_contract() -> Contract {
     HighlightsService::contract()
 }
+/// 只读主题服务契约
 pub fn theme_contract() -> Contract {
     ThemeViewService::contract()
 }
+/// 受限v2替换服务契约
 pub fn control_contract() -> Contract {
     ThemeControlService::contract()
 }
+/// 在宿主父作用域下装配统一Appearance和各权限门面；错误保留组件错误类型
 pub async fn install(
     application: &Application,
     parent: &GuestContext,

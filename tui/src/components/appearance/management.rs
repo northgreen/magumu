@@ -16,8 +16,11 @@ use crate::scene::highlight::ColorMode;
 #[component_value(name = "ui.theme.settings", version = 1)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeSettings {
+    /// provider或内置flavor名称
     pub theme: String,
+    /// 用户调色板及组赋值覆盖，同名assignment整体替换
     pub overrides: Theme,
+    /// 显式颜色模式或按捕获的终端能力自动降色
     pub color_mode: ColorMode,
 }
 impl Default for ThemeSettings {
@@ -32,29 +35,46 @@ impl Default for ThemeSettings {
 
 #[derive(Clone, Debug, composition_compat::ComponentValue)]
 #[component_value(name = "ui.theme.status", version = 1)]
+/// 区分最后有效来源与最近失败尝试的主题状态；错误不清空有效主题
 pub struct ThemeStatus {
+    /// 最后有效提交版本
     pub revision: u64,
+    /// 当前已接受的用户设置
     pub settings: ThemeSettings,
+    /// 最后有效provider的BindingId显示值
     pub provider: Option<String>,
+    /// 最后有效provider快照版本
     pub provider_revision: Option<u64>,
+    /// 最近尝试读取的provider身份
     pub attempted_provider: Option<String>,
+    /// 最近尝试的快照版本
     pub attempted_provider_revision: Option<u64>,
+    /// 最近来源错误；不代表最后有效主题已失效
     pub source_error: Option<String>,
+    /// 结合终端能力后的实际颜色模式
     pub effective_color_mode: ColorMode,
+    /// 已应用来源和覆盖的最后有效主题定义
     pub theme: Theme,
+    /// 各组声明、赋值和来源诊断
     pub diagnostics: Vec<GroupDiagnostic>,
 }
 
 #[derive(Clone, Debug, composition_compat::ComponentValue)]
 #[component_value(name = "ui.theme.group_diagnostic", version = 1)]
+/// 单个语义组的可检查赋值状态
 pub struct GroupDiagnostic {
+    /// 语义组名称
     pub group: String,
+    /// 是否存在编译后赋值
     pub assigned: bool,
+    /// override、missing或当前主题设置名称
     pub assignment_source: String,
+    /// 声明该用途的owner及用途描述
     pub declarations: Vec<String>,
 }
 
 impl Appearance {
+    /// 返回provider和固定内置flavor名，不进行外部发现
     pub fn list(&self) -> Vec<String> {
         std::iter::once("provider")
             .chain(theme_provider::BUILTINS.iter().copied())
@@ -81,6 +101,7 @@ impl Appearance {
         Ok(revision)
     }
 
+    /// 保留覆盖和颜色模式，仅按expected切换主题名，失败保持整份旧状态
     pub async fn select(&self, expected: u64, name: &str) -> Result<u64> {
         let mut settings = self.state.borrow().settings.clone();
         settings.theme = name.into();
@@ -99,6 +120,7 @@ impl Appearance {
         Ok(self.theme().revision)
     }
 
+    /// 同步克隆当前有效状态与最近尝试诊断，不刷新来源
     pub fn snapshot(&self) -> ThemeStatus {
         let state = self.state.borrow();
         let provider = state.applied_source.map(|id| format!("{id:?}"));
@@ -117,8 +139,10 @@ impl Appearance {
     }
 }
 
+/// 受限v3管理接口，具有与v2控制面相同的授权要求
 pub const MANAGEMENT: &str = "ui.theme_control/v3";
 
+/// 结构化业务错误的主题管理门面；与v2及宿主配置共用Appearance
 pub struct ThemeManager {
     pub(super) appearance: Appearance,
     pub(super) application: Application,
@@ -127,12 +151,17 @@ pub struct ThemeManager {
 
 #[component_interface(namespace = "ui", name = "theme_control", version = 3)]
 impl ThemeManager {
+    /// 返回当前可选择名称，不调用提供者
     pub fn list(&self) -> Result<Vec<String>> {
         Ok(self.appearance.list())
     }
+    /// 返回最后有效主题及最近来源尝试的可检查状态
     pub fn snapshot(&self) -> Result<ThemeStatus> {
         Ok(self.appearance.snapshot())
     }
+    /// 原子设置完整候选；内层ThemeFailure保存未知主题、校验和revision错误
+    ///
+    /// 外层Result保留组件调用边界；异步编译失败不发布部分设置
     pub async fn configure(
         &self,
         expected: u64,
@@ -149,6 +178,7 @@ impl ThemeManager {
             .await
             .map_err(Into::into))
     }
+    /// 保留覆盖和颜色模式并切换主题，返回新版本或结构化ThemeFailure
     pub async fn select(
         &self,
         expected: u64,
@@ -163,6 +193,7 @@ impl ThemeManager {
             .await
             .map_err(Into::into))
     }
+    /// 等待本次真实来源快照；失败为Provider，保留旧画面而不假称重载成功
     pub async fn reload(&self) -> Result<std::result::Result<u64, ThemeFailure>> {
         Ok(self
             .appearance

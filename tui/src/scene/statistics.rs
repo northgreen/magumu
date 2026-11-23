@@ -6,14 +6,20 @@ static HIGHLIGHT: AtomicU64 = AtomicU64::new(0);
 static LAYOUT: AtomicU64 = AtomicU64::new(0);
 static PAINT: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 进程级单调工作计数；字段独立Relaxed读取，不构成跨字段事务快照
 pub struct Snapshot {
     /// 正文/工具/详情提供者；不包含随输入提示变化的桌面状态栏
     pub content: u64,
+    /// Markdown解析次数
     pub markdown: u64,
+    /// Tree-sitter高亮次数
     pub highlight: u64,
+    /// 场景布局次数
     pub layout: u64,
+    /// 场景单元格着色次数
     pub paint: u64,
 }
+/// 读取当前进程计数，不清零，不影响业务状态
 pub fn snapshot() -> Snapshot {
     Snapshot {
         content: CONTENT.load(Ordering::Relaxed),

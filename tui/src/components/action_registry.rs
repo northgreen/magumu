@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
+/// 动作目录的稳定接口身份；不由Keymap定义反向推导
 pub const INTERFACE: &str = "ui.actions/v2";
 pub use super::scene_actions::NodeEvent;
 pub(crate) fn reference(id: &str) -> (&str, u32) {
@@ -18,11 +19,17 @@ pub(crate) fn reference(id: &str) -> (&str, u32) {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 动作的公开Schema；注册不授予任意业务操作权限
 pub struct Descriptor {
+    /// 带命名空间的动作身份，不含@版本后缀
     pub id: String,
+    /// 面向用户的用途说明
     pub description: String,
+    /// 非零公开版本；与注册owner代次分开核对
     pub version: u32,
+    /// 单次调用参数形状
     pub parameters: Shape,
+    /// parameters引用的名义类型定义
     #[serde(default)]
     pub types: BTreeMap<String, Shape>,
 }
@@ -64,31 +71,45 @@ pub(crate) struct Directory {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 固定到原窗口和内容的动作请求；异步派发后仍须复核原目标
 pub struct Invocation {
+    /// 可选场景点击来源，不授予节点操作能力
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<NodeEvent>,
+    /// 动作身份
     pub action: String,
+    /// 公开动作版本
     pub version: u32,
+    /// 受Descriptor校验的无能力JSON参数
     pub arguments: serde_json::Value,
+    /// 原焦点Window身份
     pub window: Option<u64>,
+    /// 原绑定Buffer身份
     pub buffer: Option<u64>,
+    /// 原关联agent身份
     pub agent: Option<u64>,
 }
+/// 返回宏生成的动作目录契约，不执行发现或注册
 pub fn contract() -> Contract {
     ActionRegistry::contract()
 }
+/// 返回动作处理器契约；与动态参数Schema校验分离
 pub fn handler_contract() -> Contract {
     RegisteredAction::contract()
 }
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::InvalidOperation(error.to_string())
 }
+/// 同动作/窗口非重入的处理器门面；取消或返回时由Busy守卫释放占用
 pub struct RegisteredAction {
     busy: Rc<RefCell<BTreeSet<String>>>,
     delegate: RegisteredActionClient,
 }
 #[component_interface(namespace = "ui", name = "action_handler", version = 2)]
 impl RegisteredAction {
+    /// 在调用者上下文内转交请求；同动作/窗口已有调用时返回InvalidOperation
+    ///
+    /// 跨await仅持占用守卫和拥有型客户端，不持Ui借用；委派错误原样返回
     pub async fn invoke(
         &self,
         context: GuestContext,

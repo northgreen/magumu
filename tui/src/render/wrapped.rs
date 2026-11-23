@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 #[derive(Default, Clone)]
+/// 由调用方按Buffer/宽度/页选择隔离的派生布局；同宽稳定前缀共享节点与行索引
 pub(crate) struct WrappedLines {
     revision: Option<u64>,
     lines: std::sync::Arc<Vec<Line<'static>>>,
@@ -35,9 +36,11 @@ impl WrappedLines {
             width,
         }
     }
+    /// 零起点源行到屏幕行前缀偏移；越界返回零，不触发重新排版
     pub fn screen_line(&self, logical: usize) -> usize {
         self.offsets.get(logical).copied().unwrap_or(0)
     }
+    /// 指定源行占用的屏幕行数，至少为1，用于夹紧块内阅读锚点
     pub fn row_height(&self, logical: usize) -> usize {
         self.offsets
             .get(logical + 1)
@@ -46,6 +49,7 @@ impl WrappedLines {
             .saturating_sub(self.screen_line(logical))
             .max(1)
     }
+    /// 从屏幕行二分回溯源行索引，夹紧到已有源行范围
     pub fn logical_line(&self, screen: usize) -> usize {
         self.offsets
             .partition_point(|offset| *offset <= screen)
@@ -55,6 +59,9 @@ impl WrappedLines {
     pub(crate) fn current(&self, revision: u64) -> bool {
         self.revision == Some(revision)
     }
+    /// 在当前宽度分区内更新内容；树、几何和源行计数全部成功后才发布候选
+    ///
+    /// width变化须由上层选择另一个WrappedLines，不能只复用同revision的旧宽缓存
     pub fn update(
         &mut self,
         revision: u64,
@@ -163,6 +170,7 @@ impl WrappedLines {
             cached.push(line.clone());
         }
     }
+    /// 总屏幕行数，直接读取前缀索引，不从历史起点扫描
     pub fn count(&self) -> usize {
         self.offsets.last().copied().unwrap_or(0)
     }

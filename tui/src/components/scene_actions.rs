@@ -63,8 +63,11 @@ pub(super) fn unchanged(ui: &Ui, tree: &Tree, owner: BindingId, actions: &Action
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.scene.node_event", version = 2)]
+/// 已展示场景中的原始点击位置；实际派发还须复核场景身份和原owner
 pub struct NodeEvent {
+    /// 原节点身份，不能重定向到另一棵树的同名节点
     pub node: NodeId,
+    /// 点击时已展示树的版本
     pub revision: u64,
 }
 /// 原点击目标仅在原场景/内容owner/树revision上有效，焦点改变或重绘后的同名节点不能接管

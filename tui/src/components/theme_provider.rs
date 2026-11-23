@@ -3,31 +3,40 @@ use composition_compat::{Contract, ExportObject, GuestContext, Result, component
 use composition_host::Application;
 mod builtin;
 pub use builtin::{BUILTINS, builtin_theme};
+/// 仅支持全量快照的来源接口
 pub const INTERFACE: &str = "ui.theme_provider/v2";
+/// 支持轻量revision检查的来源接口
 pub const REVISIONED: &str = "ui.theme_provider/v3";
 
 #[derive(Clone, Debug, composition_compat::ComponentValue)]
 #[component_value(name = "ui.theme.provider_snapshot", version = 3)]
+/// 同一次原子读取的来源版本和完整主题
 pub struct ProviderSnapshot {
+    /// 来源自身版本，变更整份主题时推进
     pub revision: u64,
+    /// 未应用用户覆盖的主题定义
     pub theme: crate::scene::highlight::Theme,
 }
 
 /// 可变provider在自身单写者上下文更新整份快照，并递增revision
 #[derive(composition_host::Component)]
 pub struct RevisionedThemeProvider {
+    /// 同LocalSet单写者更新的整份快照，不能跨线程借用
     #[input]
     pub source: std::rc::Rc<std::cell::RefCell<ProviderSnapshot>>,
 }
 #[component_interface(namespace = "ui", name = "theme_provider", version = 3)]
 impl RevisionedThemeProvider {
+    /// 轻量读取来源版本，不克隆主题
     pub fn revision(&self) -> Result<u64> {
         Ok(self.source.borrow().revision)
     }
+    /// 在一次同步借用内克隆版本和定义，防止混合两代来源
     pub fn snapshot(&self) -> Result<ProviderSnapshot> {
         Ok(self.source.borrow().clone())
     }
 }
+/// 返回v3来源契约
 pub fn revisioned_contract() -> Contract {
     RevisionedThemeProvider::contract()
 }
@@ -74,6 +83,7 @@ impl ThemeProvider {
         Ok(self.source.clone())
     }
 }
+/// 返回v2全量来源契约
 pub fn contract() -> Contract {
     ThemeProvider::contract()
 }

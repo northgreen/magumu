@@ -44,16 +44,38 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
         application.retire(previous.fiber).await.unwrap();
         let mut loader = Loader::new(application.executor(), application.interfaces());
         loader.backend("lua", composition_lua::LuaJit).unwrap();
-        let provider=application.mount(loader.load(Definition{name:"lua-completion".into(),backend:"lua".into(),source:support::lua(r#"return function(ctx)
+        let source = r#"return function(ctx)
             local p=protocol(ctx)
             local service=ctx:object(ctx:describe('ui.completion/v2'),{filter=function(args)
                 local request=args[1]
                 local choices={}
-                for _,command in ipairs(request.commands) do if command.name=='/help' then choices[1]={name=command.name,generation=command.generation} end end
+                for _,command in ipairs(request.commands) do
+                    if command.name=='/help' then
+                        choices[1]={
+                            name=command.name,
+                            generation=command.generation,
+                        }
+                    end
+                end
                 return p.output('ui.completion/v2','filter',{Ok=choices})
             end})
             ctx:provide('ui.completion/v2',function() return service end)
-        end"#),inject:vec![],provide:vec![completion::INTERFACE.into()]}).unwrap(),composition_core::View::default()).await.unwrap();
+        end"#;
+        let provider = application
+            .mount(
+                loader
+                    .load(Definition {
+                        name: "lua-completion".into(),
+                        backend: "lua".into(),
+                        source: support::lua(source),
+                        inject: vec![],
+                        provide: vec![completion::INTERFACE.into()],
+                    })
+                    .unwrap(),
+                composition_core::View::default(),
+            )
+            .await
+            .unwrap();
         desktop
             .dispatch(InputAction::Paste("/mo".into()))
             .await

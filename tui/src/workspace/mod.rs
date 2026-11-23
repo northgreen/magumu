@@ -23,25 +23,43 @@ use next_agent::{Error, Id, Result};
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.buffer.kind", version = 2)]
+/// 内容投影类别，不代表Tab身份或业务权限
 pub enum BufferKind {
+    /// 全局概览栏
     Header,
+    /// 状态提示栏
     Status,
+    /// agent目录
     Agents,
+    /// agent会话原文与工具卡片
     Conversation,
+    /// agent共享输入草稿
     Editor,
+    /// 任务目录
     Tasks,
+    /// 授权与提问
     Inbox,
+    /// 组件运行时状态
     Runtime,
+    /// 固定历史工具详情
     Tools,
+    /// 固定补丁调用的差异预览
     Diff,
+    /// 上下文摘要
     Summary,
+    /// 提示词预览
     Prompt,
+    /// 独立命令面板筛选
     Palette,
+    /// 首个斜杠命令词的补全候选
     Candidates,
+    /// Buffer与窗口身份目录
     Buffers,
+    /// 外部组件拥有的扩展内容
     Extension,
 }
 impl BufferKind {
+    /// 映射到四种默认业务视图；详情、编辑和扩展内容返回None
     pub fn view(self) -> Option<View> {
         match self {
             Self::Conversation | Self::Agents => Some(View::Agents),
@@ -53,19 +71,28 @@ impl BufferKind {
     }
 }
 #[derive(Clone)]
+/// 共享业务内容和编辑草稿；窗口宽度、滚动与选择不存入此处
 pub struct AppBuffer {
     pub(crate) scene: Option<crate::components::surface::Content>,
     pub(crate) blocks: Vec<crate::components::document::NativeBlock>,
     pub(crate) keymap_key: Option<String>,
     pub(crate) provider: Option<composition_core::BindingId>,
+    /// 原内容提供者当前不可用，最后有效内容仍保留
     pub offline: bool,
+    /// 最近投影错误，不改写业务工具终态
     pub error: Option<String>,
+    /// 内容投影类别
     pub kind: BufferKind,
+    /// 关联agent，None表示共享内容
     pub agent: Option<Id>,
+    /// 无块/场景模式下的语义源行
     pub lines: Vec<Line<'static>>,
     pub(crate) items: Vec<ContentItem>,
+    /// 页面语义源行，各窗口独立保存页选择
     pub pages: Vec<Vec<Line<'static>>>,
+    /// 可编辑内容及焦点操作缓存；None表示只读
     pub pane: Option<Pane>,
+    /// 数据筛选文本，不是命令或授权凭据
     pub query: String,
     pub(crate) tool_reference: Option<crate::components::document::ToolRef>,
 }
@@ -143,6 +170,7 @@ impl Ui {
             .and_then(|window| self.desktop.buffer(window.buffer))
             .is_some_and(|buffer| buffer.content.pane.is_some())
     }
+    /// 保存旧Buffer视口并恢复新Buffer的窗口局部视图；未知身份转InvalidTransition
     pub fn bind_window(&mut self, window: WindowId, buffer: BufferId) -> Result<()> {
         let old = self
             .desktop
@@ -280,10 +308,12 @@ impl Ui {
             },
         );
     }
+    /// 当前焦点内容类别；无有效焦点或绑定时返回None
     pub fn focused_kind(&self) -> Option<BufferKind> {
         let w = self.desktop.window(self.desktop.focused()?)?;
         Some(self.desktop.buffer(w.buffer)?.content.kind)
     }
+    /// 依次从焦点内容、默认页输入和agent目录选择取得agent身份
     pub fn focused_agent(&self) -> Option<Id> {
         self.desktop
             .focused()
@@ -306,6 +336,9 @@ impl Ui {
                     .copied()
             })
     }
+    /// 取得焦点编辑内容，否则创建/取得所选agent的输入缓存
+    ///
+    /// 调用者须先验证focused_editable，避免把只读窗口输入写入隐藏草稿
     pub fn pane(&mut self) -> &mut Pane {
         if let Some(buffer) = self
             .desktop
@@ -337,6 +370,7 @@ impl Ui {
             .as_mut()
             .unwrap()
     }
+    /// 只读取得焦点编辑内容或所选agent的已有输入缓存，不创建Buffer
     pub fn pane_ref(&self) -> Option<&Pane> {
         if let Some(pane) = self
             .desktop
@@ -351,6 +385,7 @@ impl Ui {
         let id = self.agent_buffers.get(&agent)?.editor;
         self.desktop.buffer(id)?.content.pane.as_ref()
     }
+    /// 读取agent未读数；尚无输入Buffer时返回零
     pub fn unread(&self, agent: Id) -> usize {
         self.agent_buffers
             .get(&agent)
@@ -370,6 +405,7 @@ impl Ui {
             .unwrap()
             .unread += 1;
     }
+    /// 克隆当前焦点独立视口；无焦点时返回默认跟随视口
     pub fn viewport(&self) -> Viewport {
         self.desktop
             .focused()
@@ -377,6 +413,7 @@ impl Ui {
             .map(|w| w.viewport.clone())
             .unwrap_or_default()
     }
+    /// 按屏幕行滚动焦点窗口，负数向上；使用最近展示边界同步夹紧
     pub fn scroll_focused(&mut self, delta: i32) {
         if let Some(id) = self.desktop.focused() {
             self.scroll_window(id, delta);

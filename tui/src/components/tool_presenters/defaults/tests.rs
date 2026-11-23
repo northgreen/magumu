@@ -51,7 +51,11 @@ fn file_read_numbers_and_highlights_the_returned_text_without_reading_disk() {
 #[test]
 fn patch_is_an_exact_read_only_diff_and_shows_missing_final_newline() {
     let mut source = source("fs.patch");
-    source.arguments = serde_json::json!({"path":"file.rs","expected":"unchanged\nold\ntail\n","replacement":"unchanged\nnew\ntail"});
+    source.arguments = serde_json::json!({
+        "path": "file.rs",
+        "expected": "unchanged\nold\ntail\n",
+        "replacement": "unchanged\nnew\ntail",
+    });
     source.output = Some(serde_json::json!({"written":true}));
     let before = source.clone();
     let output = text(&project(&source, false));

@@ -211,9 +211,11 @@ mod contract_tests {
         }
     }
 }
+/// 返回指定内置内容类别的稳定v2接口名
 pub fn interface(kind: BufferKind) -> String {
     format!("ui.content_{}/v2", format!("{kind:?}").to_ascii_lowercase())
 }
+/// 构造内置Buffer语义键；无agent使用0，不代表授权身份
 pub fn buffer_key(kind: BufferKind, agent: Option<next_agent::Id>) -> String {
     format!(
         "builtin.{}.{}",
@@ -228,6 +230,7 @@ fn id(name: &str) -> InterfaceId {
         major: 2,
     }
 }
+/// 为指定内容类别生成相同方法形状、不同接口身份的契约
 pub fn contract(kind: BufferKind) -> Contract {
     ContentProvider::contract_at(id(&format!(
         "content_{}",
@@ -238,37 +241,61 @@ pub fn contract(kind: BufferKind) -> Contract {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.content.request", version = 2)]
+/// 一次固定Buffer版本的内容投影请求，不包含窗口宽度或主题
 pub struct ContentRequest {
+    /// 原内容数值身份
     pub buffer: u64,
+    /// 关联agent，None为共享内容
     pub agent: Option<next_agent::Id>,
+    /// 请求起点的Buffer版本
     pub revision: u64,
+    /// 内置内容类型
     pub kind: BufferKind,
+    /// 用户筛选数据，不能解释为权限或ToolRef
     pub query: String,
+    /// 宿主固定的历史工具身份
     pub tool_reference: Option<super::document::ToolRef>,
 }
 #[derive(serde::Deserialize, composition_compat::ComponentValue)]
 #[component_value(name = "ui.content.read", version = 2)]
 #[serde(default, deny_unknown_fields)]
+/// 从本次内容快照读取有限原始记录；先skip/take再clone，避免复制完整历史
 pub struct Read {
+    /// 读取的数据集合
     pub section: Section,
+    /// 集合所需的agent或Run身份
     pub id: Option<next_agent::Id>,
+    /// 零起点记录偏移，不是字节偏移
     pub offset: usize,
+    /// 最大记录数，实际读取受该section上限约束
     pub limit: usize,
 }
 #[derive(Clone, Copy, serde::Deserialize, composition_compat::ComponentValue)]
 #[component_value(name = "ui.content.section", version = 2)]
+/// 内容源可读取的业务快照分区
 pub enum Section {
+    /// agent目录
     Agents,
+    /// 任务目录
     Tasks,
+    /// 授权和提问收件箱
     Inbox,
+    /// 指定agent的消息历史
     Messages,
+    /// 指定Run
     Run,
 }
+/// 与Read.section对应的拥有型结果；不携带可变运行时能力
 pub enum ReadReply {
+    /// 有限agent记录
     Agents(Vec<next_agent::Agent>),
+    /// 有限任务记录
     Tasks(Vec<next_agent::Task>),
+    /// 有限交互记录
     Inbox(Vec<next_agent::Interaction>),
+    /// 有限消息原文
     Messages(Vec<next_agent::Message>),
+    /// 单个Run快照
     Run(next_agent::Run),
 }
 impl Default for Read {

@@ -1,3 +1,4 @@
+//! 纯二叉平铺树与单元格尺寸分配；不查询业务状态，不改变窗口身份
 use super::WindowId;
 use ratatui::layout::Rect;
 
@@ -12,8 +13,11 @@ use ratatui::layout::Rect;
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.window.axis", version = 2)]
+/// 两个子区域的排列方向
 pub enum Axis {
+    /// 第一块在左，第二块在右
     Horizontal,
+    /// 第一块在上，第二块在下
     Vertical,
 }
 #[derive(
@@ -27,23 +31,35 @@ pub enum Axis {
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.window.split_size", version = 2)]
+/// 分割主轴的期望尺寸；受可用空间和窗口最小尺寸约束
 pub enum SplitSize {
+    /// 第一块占总长度的百分比，最多100
     Percent(u16),
+    /// 第一块的固定单元格数
     First(u16),
+    /// 第二块的固定单元格数
     Second(u16),
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 平铺窗口的二叉拓扑；交给Desktop::set_layout验证完整性后发布
 pub enum Tile {
+    /// 单个平铺窗口叶
     Window(WindowId),
+    /// 按指定主轴划分两棵子树
     Split {
+        /// 分割方向
         axis: Axis,
+        /// 第一/第二子树的尺寸策略
         size: SplitSize,
+        /// 左侧或上侧子树
         first: Box<Tile>,
+        /// 右侧或下侧子树
         second: Box<Tile>,
     },
 }
 impl Tile {
+    /// 构造拥有型分割节点；本方法不验证窗口是否属于同一Tab
     pub fn split(axis: Axis, size: SplitSize, first: Tile, second: Tile) -> Self {
         Self::Split {
             axis,
@@ -52,6 +68,7 @@ impl Tile {
             second: Box::new(second),
         }
     }
+    /// 按先第一子树后第二子树的顺序收集叶身份，保留重复项供发布校验
     pub fn windows(&self) -> Vec<WindowId> {
         match self {
             Self::Window(id) => vec![*id],

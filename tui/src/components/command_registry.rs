@@ -9,26 +9,34 @@ use next_agent::{Application, Error, Result};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
+/// 公开命令目录接口；受限业务执行能力位于独立command_control门面
 pub const INTERFACE: &str = "ui.commands/v2";
 pub(super) const CONTROL: &str = "ui.command_control/v2";
 pub use super::builtin_commands::{CommandHandler, CommandHandlerClient};
+/// 返回命令处理器固定契约
 pub fn handler_contract() -> Contract {
     CommandHandler::contract()
 }
+/// 返回公开目录契约，不包含业务执行方法
 pub fn contract() -> Contract {
     CommandDirectory::contract()
 }
 fn control_contract() -> Contract {
     CommandControl::contract()
 }
+/// 按owner管理的命令目录；公共注册只允许提示结果
 pub struct CommandDirectory {
     registry: Rc<Registry>,
 }
 #[component_interface(namespace = "ui", name = "commands", version = 2)]
 impl CommandDirectory {
+    /// 返回当前已发布目录及注册generation；候选cutover前不可见
     pub async fn snapshot(&self) -> composition_compat::Result<Vec<SlashCommand>> {
         self.registry.snapshot().await
     }
+    /// 校验描述和回调后注册提示命令；回执undo只撤销原owner的注册
+    ///
+    /// 目录/名称/快捷键冲突返回错误；通知失败仍保留清理回执，避免遗留注册
     pub async fn register(
         &self,
         caller: GuestContext,
@@ -344,19 +352,28 @@ impl super::registrations::OwnedRegistration for Entry {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.command.invocation", version = 2)]
+/// 固定原窗口、Buffer和命令generation的完整命令请求
 pub struct Invocation {
+    /// 含命令词与参数的原始提交文本
     pub text: String,
+    /// 目录快照中的注册代次；不能命中同名新注册
     pub generation: u64,
+    /// 原窗口身份，None表示没有窗口目标
     pub window: Option<u64>,
+    /// 原内容身份
     pub buffer: Option<u64>,
+    /// 原关联agent身份
     pub agent: Option<next_agent::Id>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.command.execution", version = 2)]
+/// 处理器结果；公共回调返回Builtin会被拒绝，不以文本内容提升权限
 pub enum Execution {
+    /// 只展示提示，不提交业务操作
     Notice(String),
+    /// 仅受限控制门面允许的宿主操作结果
     Builtin(super::desktop::InputReply),
 }
 struct Registry {

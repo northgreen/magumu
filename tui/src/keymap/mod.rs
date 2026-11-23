@@ -10,6 +10,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use defaults::defaults;
 pub use matcher::{Context, InputState, Keymaps, Resolution};
 use next_agent::{Error, Result};
+/// 解析规范按键名称，支持Ctrl/Alt/Shift、编辑键及F1–F24
+///
+/// 空键、重复修饰键和未知名称返回Configuration；BackTab规范为Shift+Tab
 pub fn parse_key(text: &str) -> Result<KeyEvent> {
     let mut modifiers = KeyModifiers::NONE;
     let mut parts = text.split('+').peekable();
@@ -62,6 +65,7 @@ pub fn parse_key(text: &str) -> Result<KeyEvent> {
     }
     Err(Error::Configuration("按键为空".into()))
 }
+/// 生成稳定的Ctrl→Alt→Shift顺序名称，将BackTab统一为Shift+Tab
 pub fn key_name(mut key: KeyEvent) -> String {
     if key.code == KeyCode::BackTab {
         key.code = KeyCode::Tab;

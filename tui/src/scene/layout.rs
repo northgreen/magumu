@@ -8,24 +8,35 @@ use next_agent::Result;
 use ratatui::layout::Rect;
 use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 内容尺寸，使用u32以容纳超过屏幕高度的长文档
 pub struct Extent {
+    /// 终端列数
     pub width: u32,
+    /// 终端行数
     pub height: u32,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 单个Scroll节点的窗口局部滚动偏移，不写入共享Tree
 pub struct Offset {
+    /// 水平单元格偏移
     pub x: u32,
+    /// 垂直行偏移
     pub y: u32,
 }
 /// 内容坐标可超出屏幕，甚至因滚动为负；只在可见区域转换成终端u16坐标
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Region {
+    /// 内容左边界的有符号列坐标
     pub x: i64,
+    /// 内容上边界的有符号行坐标
     pub y: i64,
+    /// 未剪裁宽度
     pub width: u32,
+    /// 未剪裁高度
     pub height: u32,
 }
 impl Region {
+    /// 与终端剪裁区求交后安全转为u16矩形；无交集返回空矩形
     pub fn clipped(self, clip: Rect) -> Rect {
         let x = self.x.max(i64::from(clip.x));
         let y = self.y.max(i64::from(clip.y));
@@ -46,22 +57,33 @@ impl Region {
     }
 }
 #[derive(Clone, Debug)]
+/// 节点的内容几何及独立剪裁区；溢出父级不等于不可见
 pub struct Placement {
+    /// 原场景节点身份
     pub node: NodeId,
+    /// 滚动后的有符号内容区域
     pub region: Region,
+    /// 继承并与Scroll相交的终端剪裁区域
     pub clip: Rect,
+    /// 布局父节点，用于嵌套滚动回溯
     pub parent: Option<NodeId>,
 }
 #[derive(Clone, Debug)]
+/// 绑定场景身份和revision的只读布局；不能用于另一棵同版本场景树
 pub struct Layout {
     pub(crate) scene: Arc<()>,
+    /// 排版时的树版本
     pub revision: u64,
+    /// 终端可用区域
     pub area: Rect,
+    /// 按绘制顺序排列的节点几何
     pub placements: Vec<Placement>,
+    /// 各Scroll节点的最大有效偏移，单位为列/行
     pub scroll_bounds: BTreeMap<NodeId, Extent>,
     pub(crate) text: BTreeMap<NodeId, Arc<Vec<TextRow>>>,
 }
 impl Layout {
+    /// 从最后绘制节点逆序命中终端列x/行y；按每个节点实际clip判断
     pub fn hit(&self, x: u16, y: u16) -> Option<NodeId> {
         self.placements
             .iter()
@@ -163,6 +185,9 @@ impl Engine {
         layout.placements[0].region.height = y;
         Ok(layout)
     }
+    /// 按area与窗口局部offsets生成布局，树版本和约束相同则复用测量
+    ///
+    /// 更换场景身份清空旧缓存；总排版超过131072行或引用无效时返回业务错误
     pub fn layout(
         &mut self,
         tree: &Tree,

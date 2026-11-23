@@ -18,6 +18,7 @@ use std::sync::{
 use tokio_util::sync::CancellationToken;
 
 pub use next_diagram_worker::BACKEND;
+/// 可替换图表后端接口；失败作为Reply.failure返回以保留原文回退
 pub const INTERFACE: &str = "ui.diagram_renderer/v1";
 
 /// 外部renderer仍须通过宿主预算、代次及终端文本校验；组名只允许diagram命名空间
@@ -76,9 +77,11 @@ impl Preparation {
     }
 }
 impl Generation {
+    /// 推进共享代次并返回新ticket，立即使所有旧ticket失效
     pub fn next(&self) -> u64 {
         self.0.fetch_add(1, Ordering::AcqRel) + 1
     }
+    /// 以Acquire读取当前代次；只接受与当前值完全相同的ticket
     pub fn accepts(&self, generation: u64) -> bool {
         self.0.load(Ordering::Acquire) == generation
     }

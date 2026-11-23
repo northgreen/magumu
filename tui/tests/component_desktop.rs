@@ -68,7 +68,13 @@ async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer
             local provider=ctx:object(ctx:describe('{name}'),{{project=function(args)
                 local evidence=p.call(args[2],'ui.content_source/v2','read',{{{{section='agents',limit=10}}}})
                 assert(evidence.case=='ok' and evidence.value.value['_0'][1].name=='reader')
-                return p.output('{name}','project',{{lines={{{{spans={{{{text='Lua替换后的内置会话面板',style={{groups={{'diagnostic.success'}},add=1}}}}}}}}}}}})
+                local span={{
+                    text='Lua替换后的内置会话面板',
+                    style={{groups={{'diagnostic.success'}},add=1}},
+                }}
+                return p.output('{name}','project',{{
+                    lines={{{{spans={{span}}}}}},
+                }})
             end}})
             ctx:provide('{name}',function() return provider end)
         end"#

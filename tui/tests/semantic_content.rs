@@ -38,71 +38,184 @@ fn cell<'a>(cells: &'a Buffer, label: &str) -> &'a ratatui::buffer::Cell {
 }
 #[tokio::test]
 async fn theme_recolors_real_conversation_code_cards_and_tools_without_reprojection_or_layout() {
-    tokio::task::LocalSet::new().run_until(async {
-        let app = Application::new();
-        let client = start_in_application(app.clone(), Config::demo(), BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]), Tools::in_application(app.clone()), Journal::memory(), Snapshot::default()).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let agent = client.command(Command::CreateAgent { name: "semantic".into(), role: "reviewer".into(), model: "demo".into(), workspace: dir.path().into() }).await.unwrap();
-        let desktop = DesktopSession::mount(&client, Bindings::default()).await.unwrap();
-        let mut state = client.snapshot().await.unwrap();
-        let session = state.agents[&agent].session;
-        let mut assistant = Message::text("assistant", "# HEADING_MARKER\n\n**bold *nested***\n\n```rust\nfn main() { let n = 42; }\n```\n\n| field | value |\n| --- | --- |\n| TABLE_MARKER | retained |\n");
-        assistant.run = Some(900);
-        assistant.calls.push(ToolCall { id: "semantic-call".into(), name: "fs.read".into(), arguments: json!({"path":"sample.rs"}) });
-        state.sessions.get_mut(&session).unwrap().messages = vec![Message::text("user", "USER_MARKER 中文👩‍💻"), assistant];
-        state.tools.push(ToolExecution {
-            id: "semantic-call".into(), run: 900, agent, tool_session: None, tool_generation: 1, approval: None,
-            name: "fs.read".into(), arguments: json!({"path":"sample.rs"}), state: "Completed".into(),
-            output: Some(json!({"content":"fn tool_source() { let value = 73; }"})), error: None, progress: String::new(), started_ms: 1, finished_ms: Some(2),
-        });
-        desktop.dispatch(InputAction::Snapshot(Box::new(state))).await.unwrap();
-        let initial = frame(&desktop).await;
-        cell(&initial, "USER_MARKER"); cell(&initial, "HEADING_MARKER"); cell(&initial, "tool_source"); cell(&initial, "TABLE_MARKER");
-        let painter = app.scope_root("semantic.theme", vec![appearance::CONTROL.into()]).await.unwrap();
-        let control = painter.require(appearance::CONTROL).await.unwrap();
-        // 先使组件目录、内容与主题提供者观察进入稳定状态
-        frame(&desktop).await;
-        let inspected = desktop.inspect().await.unwrap();
-        let buffer = inspected.buffers.iter().find(|buffer| buffer.text.contains("USER_MARKER")).unwrap();
-        let buffer_id = buffer.id;
-        let buffer_revision = buffer.revision;
-        let window = inspected.windows.iter().find(|window| window.buffer == buffer_id && window.document.is_some()).unwrap();
-        let window_id = window.id;
-        let retained = window.document.clone().unwrap();
-        assert!(retained.nodes > 1 && retained.text_pages > 0 && retained.rows > 0);
-        let mut revision = desktop.appearance().unwrap().theme().revision;
-        for (foreground, background, expected_fg, expected_bg) in [("red", "magenta", Color::Red, Color::Magenta), ("blue", "green", Color::Blue, Color::Green)] {
-            let before = statistics::snapshot();
-            let groups = [
-                ("ui.surface", Some("white"), Some("black")),
-                ("user.surface", None, Some(background)),
-                ("tool.surface", None, Some(background)),
-                ("markdown.heading", Some(foreground), None),
-                ("syntax.keyword", Some(foreground), None),
-                ("syntax.function", Some(foreground), None),
-            ].into_iter().map(|(name, foreground, background)| {
-                (name.into(), Assignment::Style {
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+}
+
+async fn scenario() {
+    let app = Application::new();
+    let client = start_in_application(
+        app.clone(),
+        Config::demo(),
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+        Tools::in_application(app.clone()),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let agent = client
+        .command(Command::CreateAgent {
+            name: "semantic".into(),
+            role: "reviewer".into(),
+            model: "demo".into(),
+            workspace: dir.path().into(),
+        })
+        .await
+        .unwrap();
+    let desktop = DesktopSession::mount(&client, Bindings::default())
+        .await
+        .unwrap();
+    let mut state = client.snapshot().await.unwrap();
+    let session = state.agents[&agent].session;
+    let mut assistant = Message::text(
+        "assistant",
+        concat!(
+            "# HEADING_MARKER\n\n**bold *nested***\n\n",
+            "```rust\nfn main() { let n = 42; }\n```\n\n",
+            "| field | value |\n| --- | --- |\n",
+            "| TABLE_MARKER | retained |\n",
+        ),
+    );
+    assistant.run = Some(900);
+    assistant.calls.push(ToolCall {
+        id: "semantic-call".into(),
+        name: "fs.read".into(),
+        arguments: json!({"path":"sample.rs"}),
+    });
+    state.sessions.get_mut(&session).unwrap().messages =
+        vec![Message::text("user", "USER_MARKER 中文👩‍💻"), assistant];
+    state.tools.push(ToolExecution {
+        id: "semantic-call".into(),
+        run: 900,
+        agent,
+        tool_session: None,
+        tool_generation: 1,
+        approval: None,
+        name: "fs.read".into(),
+        arguments: json!({"path":"sample.rs"}),
+        state: "Completed".into(),
+        output: Some(json!({
+            "content":"fn tool_source() { let value = 73; }"
+        })),
+        error: None,
+        progress: String::new(),
+        started_ms: 1,
+        finished_ms: Some(2),
+    });
+    desktop
+        .dispatch(InputAction::Snapshot(Box::new(state)))
+        .await
+        .unwrap();
+    let initial = frame(&desktop).await;
+    cell(&initial, "USER_MARKER");
+    cell(&initial, "HEADING_MARKER");
+    cell(&initial, "tool_source");
+    cell(&initial, "TABLE_MARKER");
+    let painter = app
+        .scope_root("semantic.theme", vec![appearance::CONTROL.into()])
+        .await
+        .unwrap();
+    let control = painter.require(appearance::CONTROL).await.unwrap();
+    // 先使组件目录、内容与主题提供者观察进入稳定状态
+    frame(&desktop).await;
+    let inspected = desktop.inspect().await.unwrap();
+    let buffer = inspected
+        .buffers
+        .iter()
+        .find(|buffer| buffer.text.contains("USER_MARKER"))
+        .unwrap();
+    let buffer_id = buffer.id;
+    let buffer_revision = buffer.revision;
+    let window = inspected
+        .windows
+        .iter()
+        .find(|window| window.buffer == buffer_id && window.document.is_some())
+        .unwrap();
+    let window_id = window.id;
+    let retained = window.document.clone().unwrap();
+    assert!(retained.nodes > 1 && retained.text_pages > 0 && retained.rows > 0);
+    let mut revision = desktop.appearance().unwrap().theme().revision;
+    for (foreground, background, expected_fg, expected_bg) in [
+        ("red", "magenta", Color::Red, Color::Magenta),
+        ("blue", "green", Color::Blue, Color::Green),
+    ] {
+        let before = statistics::snapshot();
+        let groups = [
+            ("ui.surface", Some("white"), Some("black")),
+            ("user.surface", None, Some(background)),
+            ("tool.surface", None, Some(background)),
+            ("markdown.heading", Some(foreground), None),
+            ("syntax.keyword", Some(foreground), None),
+            ("syntax.function", Some(foreground), None),
+        ]
+        .into_iter()
+        .map(|(name, foreground, background)| {
+            (
+                name.into(),
+                Assignment::Style {
                     foreground: foreground.map(str::to_owned),
                     background: background.map(str::to_owned),
-                    add: vec![], remove: vec![],
-                })
-            }).collect();
-            let theme = Theme { palette: BTreeMap::new(), groups };
-            painter.call(&control, "replace", vec![Value::Unsigned(revision), theme.into_value().unwrap()]).await.unwrap();
-            revision += 1;
-            let cells = frame(&desktop).await;
-            assert_eq!(cell(&cells, "USER_MARKER").bg, expected_bg);
-            assert_eq!(cell(&cells, "tool_source").bg, expected_bg);
-            assert_eq!(cell(&cells, "HEADING_MARKER").fg, expected_fg);
-            assert_eq!(cell(&cells, "fn main").fg, expected_fg);
-            assert_eq!(cell(&cells, "tool_source").fg, expected_fg);
-            let after = statistics::snapshot();
-            let inspected = desktop.inspect().await.unwrap();
-            assert_eq!(inspected.windows.iter().find(|window| window.id == window_id).unwrap().document.as_ref(), Some(&retained), "换主题必须复用真正Window/Buffer的保留树和节点几何");
-            assert_eq!(inspected.buffers.iter().find(|buffer| buffer.id == buffer_id).unwrap().revision, buffer_revision);
-            assert_eq!((after.content, after.markdown, after.highlight, after.layout), (before.content, before.markdown, before.highlight, before.layout), "换主题不能重跑内容组件、Markdown、Tree-sitter或节点几何");
-            assert!(after.paint > before.paint);
-        }
-        painter.close().await.unwrap(); desktop.close().await.unwrap(); client.shutdown().await.unwrap(); app.shutdown().await.unwrap();
-    }).await;
+                    add: vec![],
+                    remove: vec![],
+                },
+            )
+        })
+        .collect();
+        let theme = Theme {
+            palette: BTreeMap::new(),
+            groups,
+        };
+        painter
+            .call(
+                &control,
+                "replace",
+                vec![Value::Unsigned(revision), theme.into_value().unwrap()],
+            )
+            .await
+            .unwrap();
+        revision += 1;
+        let cells = frame(&desktop).await;
+        assert_eq!(cell(&cells, "USER_MARKER").bg, expected_bg);
+        assert_eq!(cell(&cells, "tool_source").bg, expected_bg);
+        assert_eq!(cell(&cells, "HEADING_MARKER").fg, expected_fg);
+        assert_eq!(cell(&cells, "fn main").fg, expected_fg);
+        assert_eq!(cell(&cells, "tool_source").fg, expected_fg);
+        let after = statistics::snapshot();
+        let inspected = desktop.inspect().await.unwrap();
+        assert_eq!(
+            inspected
+                .windows
+                .iter()
+                .find(|window| window.id == window_id)
+                .unwrap()
+                .document
+                .as_ref(),
+            Some(&retained),
+            "换主题必须复用真正Window/Buffer的保留树和节点几何"
+        );
+        assert_eq!(
+            inspected
+                .buffers
+                .iter()
+                .find(|buffer| buffer.id == buffer_id)
+                .unwrap()
+                .revision,
+            buffer_revision
+        );
+        assert_eq!(
+            (after.content, after.markdown, after.highlight, after.layout),
+            (
+                before.content,
+                before.markdown,
+                before.highlight,
+                before.layout
+            ),
+            "换主题不能重跑内容组件、Markdown、Tree-sitter或节点几何"
+        );
+        assert!(after.paint > before.paint);
+    }
+    painter.close().await.unwrap();
+    desktop.close().await.unwrap();
+    client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
 }

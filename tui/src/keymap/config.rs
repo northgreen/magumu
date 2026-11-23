@@ -1,3 +1,4 @@
+//! 严格version1键位定义与覆盖规则；合并后统一验证，再交给匹配器编译发布
 use super::{key_name, parse_key};
 use next_agent::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -6,16 +7,23 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.config", version = 2)]
+/// 用户文件及注册贡献的键位定义；协议DTO版本与文件version不是同一字段
 pub struct Config {
+    /// 文件版本，必须为1
     pub version: u32,
+    /// 半截序列超时毫秒数；None不自动超时，Some(0)无效
     #[serde(default)]
     pub prefix_timeout_ms: Option<u64>,
+    /// 全局最低优先级绑定；退出/取消安全入口由宿主先行处理
     #[serde(default)]
     pub global: Vec<Binding>,
+    /// 具名模式及其继承关系
     #[serde(default)]
     pub modes: BTreeMap<String, Mode>,
+    /// 按Buffer语义键匹配的局部规则
     #[serde(default)]
     pub buffers: Vec<BufferRule>,
+    /// 临时重复操作模式
     #[serde(default)]
     pub hydras: BTreeMap<String, Hydra>,
 }
@@ -35,30 +43,43 @@ impl Default for Config {
 #[serde(default, deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.mode", version = 2)]
+/// 模式定义；继承按声明顺序查找，当前模式优先于父模式
 pub struct Mode {
+    /// 未匹配键的处理；None沿继承链查找
     pub input: Option<InputBehavior>,
+    /// 父模式名，校验拒绝未知引用、环和过深继承
     pub extends: Vec<String>,
+    /// 当前模式的显式绑定
     pub bindings: Vec<Binding>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.input_behavior", version = 2)]
+/// 未绑定普通键的宿主处理方式
 pub enum InputBehavior {
+    /// 送入当前可编辑内容
     Text,
+    /// 忽略，不修改隐藏草稿
     Ignore,
+    /// 送入命令面板的独立筛选文本
     Palette,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.buffer_rule", version = 2)]
+/// 一个Buffer语义键的局部规则；不使用临时数值BufferId匹配
 pub struct BufferRule {
+    /// 主模式前参与匹配的附加模式
     #[serde(default)]
     pub minor_modes: Vec<String>,
+    /// 宿主提供的Buffer语义键
     pub buffer: String,
+    /// 默认主模式；None使用宿主上下文
     #[serde(default)]
     pub mode: Option<String>,
+    /// 优先于附加/主模式的局部绑定
     #[serde(default)]
     pub bindings: Vec<Binding>,
 }
@@ -66,13 +87,19 @@ pub struct BufferRule {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.hydra", version = 2)]
+/// 有作用域和退出策略的临时键层
 pub struct Hydra {
+    /// 状态栏提示标题
     pub title: String,
+    /// buffer_view、tab或desktop，决定焦点变更后的保留范围
     pub scope: String,
+    /// 临时层内的绑定
     #[serde(default)]
     pub heads: Vec<Binding>,
+    /// 未知键策略：exit_consume或exit_and_reprocess
     #[serde(default = "consume")]
     pub unknown: String,
+    /// 进入后超时毫秒数；None不超时
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
@@ -81,20 +108,33 @@ fn consume() -> String {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+/// 一条有限键序列，目标恰为action/hydra/mode/consume/unbind之一
 pub struct Binding {
+    /// 所有已指定条件必须同时满足
     pub when: When,
+    /// 目录填入的来源标签，不从用户JSON读取
     #[serde(skip)]
     pub origin: String,
+    /// 动作公开版本，必须非零
     #[serde(default = "one")]
     pub version: u32,
+    /// 1至8个按键名称，normalize后使用规范拼写
     pub keys: Vec<String>,
+    /// 动作身份，不得自行包含@版本后缀
     pub action: Option<String>,
+    /// 无能力JSON动作参数，最多64KiB
     pub args: serde_json::Value,
+    /// 要进入的Hydra名
     pub hydra: Option<String>,
+    /// 要切换的主模式名，状态归Window/Buffer视图
     pub mode: Option<String>,
+    /// 消费按键但不执行动作
     pub consume: bool,
+    /// 撤销本层绑定并继续查找低优先级层
     pub unbind: bool,
+    /// 提示文本，最多256字节
     pub hint: String,
+    /// Hydra动作后的stay或exit；None保留当前Hydra
     pub after: Option<String>,
 }
 fn one() -> u32 {
@@ -122,13 +162,19 @@ impl Default for Binding {
 #[serde(default, deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.when", version = 2)]
+/// 可选上下文条件；None不限制该维度，不构成业务权限
 pub struct When {
+    /// 是否为可编辑Buffer
     pub editable: Option<bool>,
+    /// 是否位于模态范围
     pub modal: Option<bool>,
+    /// 当前视图是否关联agent
     pub agent: Option<bool>,
+    /// 当前主模式名称
     pub mode: Option<String>,
 }
 impl When {
+    /// 只读匹配全部显式条件，不请求目录或运行时
     pub fn matches(&self, context: &super::Context) -> bool {
         self.editable.is_none_or(|value| value == context.editable)
             && self.modal.is_none_or(|value| value == context.modal)
@@ -137,14 +183,21 @@ impl When {
     }
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 已解析的唯一绑定目标；匹配器返回数据，实际执行由宿主派发
 pub enum Target {
+    /// 版本化动作名称与参数
     Action(String, serde_json::Value),
+    /// 进入临时层
     Hydra(String),
+    /// 修改当前视图主模式
     Mode(String),
+    /// 消费输入
     Consume,
+    /// 跳过本层
     Unbind,
 }
 impl Binding {
+    /// 构造内置来源的版本1动作绑定；仍须统一normalize和编译
     pub fn action(keys: &[&str], action: &str) -> Self {
         Self {
             origin: "builtin".into(),
@@ -153,6 +206,7 @@ impl Binding {
             ..Self::default()
         }
     }
+    /// 解析唯一目标，版本大于1时附加@后缀；目标数量不为1返回Configuration
     pub fn target(&self) -> Result<Target> {
         if usize::from(self.action.is_some())
             + usize::from(self.hydra.is_some())
@@ -182,6 +236,9 @@ impl Binding {
             Target::Unbind
         })
     }
+    /// 就地规范键名并检查长度、版本、参数和目标；失败返回Configuration
+    ///
+    /// 失败前可能已规范部分键名，因此调用者应在候选配置上执行再原子发布
     pub fn normalize(&mut self) -> Result<()> {
         if self.keys.iter().any(|key| key.len() > 128)
             || self.hint.len() > 256
@@ -217,6 +274,7 @@ impl Binding {
     }
 }
 impl Config {
+    /// 规范单个来源并拒绝同列表重复键；跨来源覆盖留给overlay
     pub fn normalize_contribution(&mut self) -> Result<()> {
         let lists = std::iter::once(&mut self.global)
             .chain(self.modes.values_mut().map(|mode| &mut mode.bindings))
@@ -233,6 +291,7 @@ impl Config {
         }
         Ok(())
     }
+    /// 为尚无来源的绑定填写标签，保留已有来源
     pub fn tag(&mut self, origin: &str) {
         for binding in self
             .global
@@ -246,6 +305,9 @@ impl Config {
             }
         }
     }
+    /// 规范并校验合并后的规模、版本、引用及安全入口条件
+    ///
+    /// 非法定义返回Configuration；完整绑定/前缀冲突还须由Keymaps::compile检查
     pub fn validate(&mut self) -> Result<()> {
         if self.global.iter().any(|binding| {
             binding
@@ -373,6 +435,7 @@ impl Config {
         path.remove(name);
         Ok(())
     }
+    /// 按规范键序列覆盖同名规则，Hydra整体替换；不在此验证最终定义
     pub fn overlay(&mut self, other: Config) {
         if other.prefix_timeout_ms.is_some() {
             self.prefix_timeout_ms = other.prefix_timeout_ms;

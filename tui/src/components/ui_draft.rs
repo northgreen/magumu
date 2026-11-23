@@ -31,6 +31,7 @@ impl Access {
             draft: Some(draft),
         }
     }
+    /// 每次访问重新检查发布屏障；返回的RefCell借用只能存在于同步段，不能跨await
     pub fn raw(&self) -> &Rc<RefCell<Ui>> {
         match &self.draft {
             Some(draft) if !draft.publication.is_visible() => &draft.state,
@@ -57,6 +58,7 @@ impl Access {
     }
 }
 
+/// 一次Publication的私有桌面候选；基线只捕获一次，不能用后续attach刷新冲突起点
 pub(super) struct Draft {
     pub publication: Publication,
     pub state: Rc<RefCell<Ui>>,
@@ -91,6 +93,9 @@ fn topology(ui: &Ui) -> Topology {
     }
 }
 impl Draft {
+    /// 捕获拥有型草稿并注册同步check/import参与者；失败前不修改可见Ui
+    ///
+    /// 仅导入获授扩展Buffer和几何/局部键位，业务Snapshot和持久历史不参与迁移
     pub fn create(
         live: &Rc<RefCell<Ui>>,
         publication: Publication,
@@ -215,6 +220,8 @@ impl Draft {
         )?;
         Ok(())
     }
+    // 仅在同一LocalSet同步validate成功后调用；这里不能新增await或可重入用户回调，
+    // 否则目录切换与窗口/缓存导入之间会出现半发布状态。
     fn import(&self, live: &mut Ui) {
         let mut staged = self.state.borrow_mut();
         let ids = self.buffers.borrow().keys().copied().collect::<Vec<_>>();

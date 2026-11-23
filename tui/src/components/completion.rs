@@ -5,6 +5,7 @@ use composition_compat::{
 };
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
+/// 可替换命令候选策略的稳定接口
 pub const INTERFACE: &str = "ui.completion/v2";
 #[cfg(test)]
 mod tests {
@@ -41,6 +42,7 @@ mod tests {
         );
     }
 }
+/// 返回候选过滤契约，不包含执行方法
 pub fn contract() -> Contract {
     CompletionPolicy::contract()
 }
@@ -99,17 +101,24 @@ impl CompletionPolicy {
 #[derive(Clone, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue)]
 #[component_value(name = "ui.completion.request", version = 2)]
 #[serde(deny_unknown_fields)]
+/// 固定文本、字节光标和同一目录快照的候选请求
 pub struct Request {
+    /// 当前草稿，不由策略修改
     pub text: String,
+    /// UTF-8字节光标；只在首个命令词尾补全
     pub cursor: usize,
+    /// 当前目录快照，返回引用必须属于此集合
     pub commands: Vec<SlashCommand>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.completion.choice", version = 2)]
+/// 原目录快照内的命令引用，不携带替代命令文本或执行能力
 pub struct Choice {
+    /// 完整命令词
     pub name: String,
+    /// 原注册代次，提交前再次匹配
     pub generation: u64,
 }
 fn bridge(error: composition_compat::Error) -> Error {

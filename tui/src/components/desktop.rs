@@ -1,3 +1,4 @@
+//! LocalSet上的会话装配与输入入口；Ui只在同步区段借用，绘制只读已准备画面
 use crate::{Bindings, Ui, key_action};
 use composition_compat::Contract;
 use composition_host::Scope;
@@ -8,6 +9,7 @@ use std::{cell::RefCell, rc::Rc};
 
 const INPUT: &str = "ui.input/v2";
 
+/// 公开扩展Desktop契约，不包含宿主快照、输入或清理控制面
 pub fn desktop_contract() -> Contract {
     super::desktop_service::contract()
 }
@@ -17,31 +19,50 @@ fn bridge(error: composition_compat::Error) -> Error {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
+/// 可信宿主输入事件；业务命令仍须由协调器确认，不乐观提交Snapshot
 pub enum InputAction {
+    /// 派发语义动作，不绕过动作Schema和目标复核
     Invoke {
+        /// 动作身份
         action: String,
+        /// 无能力JSON参数
         args: serde_json::Value,
     },
+    /// 原子发布校验后的键位定义
     ConfigureKeymap(crate::keymap::Config),
+    /// 物理键事件，走本地匹配器
     Key(KeyEvent),
+    /// 粘贴到当前模式接受的编辑位置
     Paste(String),
+    /// 终端单元格坐标的鼠标事件
     Mouse(MouseEvent),
+    /// 用权威快照重新同步本地业务副本
     Snapshot(Box<Snapshot>),
+    /// 连续sequence正文增量；整批预检后才修改副本
     TextDeltas(Vec<next_agent::Event>),
+    /// 准备指定终端尺寸的可见内容，不直接paint
     Prepare {
+        /// 终端列数
         width: u16,
+        /// 终端行数
         height: u16,
     },
+    /// 更新状态提示
     Notice(String),
+    /// 只返回当前提交标记
     State,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.input.reply", version = 2)]
+/// 输入处理生成的宿主提交结果；command尚未代表业务执行成功
 pub struct InputReply {
+    /// 待转交agent协调器的命令
     pub command: Option<Command>,
+    /// 可自动分配的目标agent身份
     pub auto_assign: Option<next_agent::Id>,
+    /// UI请求退出；是否关闭agent由外层宿主决定
     pub quitting: bool,
 }
 /// Desktop唯一可变状态位于原生服务中；终端只持只读绘制视图
@@ -74,6 +95,9 @@ impl DesktopSession {
     pub(crate) fn application(&self) -> next_agent::Application {
         self.root.application()
     }
+    /// 在Client的Application内装配UI及子作用域，等待agent初始快照后才安装
+    ///
+    /// 仅在LocalSet调用；组件调用错误转Protocol，键位错误保持Configuration
     pub async fn mount(client: &Client, bindings: Bindings) -> Result<Self> {
         // 首次调用先等待agent装配完成，不能在宿主根尚未创建时提前申请UI作用域
         let snapshot = client.snapshot().await?;
@@ -192,6 +216,9 @@ impl DesktopSession {
             root,
         })
     }
+    /// 经当前输入服务处理事件；StaleActivation/TargetChanged时刷新门面后重试一次
+    ///
+    /// 不跨await持Ui或服务表借用，其他错误原样转交为业务/Protocol错误
     pub async fn dispatch(&self, action: InputAction) -> Result<InputReply> {
         self.refresh_services().await?;
         let input = self.services.borrow().input.clone();
@@ -206,9 +233,11 @@ impl DesktopSession {
             result => result.map_err(bridge)?,
         }
     }
+    /// 订阅合并失效通知；通知版本不是业务Snapshot.sequence
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changed.clone()
     }
+    /// 通过受限控制面读取布局/内容快照，不在公开Desktop能力中暴露
     pub async fn inspect(&self) -> Result<super::DesktopSnapshot> {
         self.refresh_services().await?;
         let control = self.services.borrow().control.clone();
@@ -262,9 +291,11 @@ impl DesktopSession {
         });
         old.scope.close().await.map_err(bridge)
     }
+    /// 同步只读绘制已准备单元格，不发现服务、解析内容或等待后台任务
     pub fn draw(&self, frame: &mut Frame) {
         crate::render::render(frame, &self.state.borrow());
     }
+    /// 当前业务快照是否有agent关联任务；不表示后台UI准备任务是否空闲
     pub fn running(&self) -> bool {
         self.state
             .borrow()
@@ -282,6 +313,7 @@ impl DesktopSession {
         } = &mut *state;
         keymaps.expire(input_state)
     }
+    /// 当前已应用业务快照/增量的sequence
     pub fn sequence(&self) -> u64 {
         self.state.borrow().snapshot.sequence
     }
@@ -289,6 +321,7 @@ impl DesktopSession {
     pub fn take_action_reply(&self) -> Option<InputReply> {
         self.state.borrow_mut().pending_actions.pop_front()
     }
+    /// 依次关闭服务Scope和UI根Scope，排空其受管资源；不关闭共享agent运行时
     pub async fn close(self) -> Result<()> {
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;
@@ -338,7 +371,11 @@ pub(super) fn dispatch(
                     continue;
                 }
                 if event.sequence != sequence.saturating_add(1)
-                    || !matches!(&event.kind,next_agent::EventKind::TextDelta{run,..}if ui.snapshot.runs.contains_key(run))
+                    || !matches!(
+                        &event.kind,
+                        next_agent::EventKind::TextDelta { run, .. }
+                            if ui.snapshot.runs.contains_key(run)
+                    )
                 {
                     return Err(Error::Conflict {
                         expected: sequence.saturating_add(1),

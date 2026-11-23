@@ -61,6 +61,7 @@ pub(crate) struct Content {
     pub owner: BindingId,
     pub tree: Arc<Tree>,
 }
+/// 返回保留式Surface的稳定v2契约
 pub fn contract() -> Contract {
     Surface::contract()
 }
@@ -68,16 +69,22 @@ fn foreign(error: impl std::fmt::Display) -> Error {
     Error::Script(error.to_string())
 }
 #[derive(Clone)]
+/// 绑定原内容owner和Buffer的场景更新能力，不持窗口滚动状态
 pub struct Surface {
     authority: Authority,
     buffer: BufferId,
 }
 #[component_interface(namespace = "ui", name = "surface", version = 2)]
 impl Surface {
+    /// pin原owner后读树版本；尚无本owner场景时为零
     pub async fn revision(&self, caller: GuestContext) -> Result<u64> {
         let _lease = self.authority.pin(&caller).await?;
         Ok(self.current()?.1.revision())
     }
+    /// 计算池验证候选，重新pin并复核Buffer/树版本和动作注册后一次发布
+    ///
+    /// 返回新树版本；冲突返回RevisionConflict，清理/坏树/动作失效返回Script，
+    /// 租约错误保留core类型。失败保持旧画面，跨await不持Ui借用
     pub async fn commit(&self, caller: GuestContext, batch: Batch) -> Result<u64> {
         let _lease = self.authority.pin(&caller).await?;
         if caller.is_cleanup() {

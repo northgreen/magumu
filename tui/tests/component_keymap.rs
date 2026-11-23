@@ -96,7 +96,14 @@ async fn safety_bindings_can_be_reassigned_without_a_hidden_ctrl_d_bypass() {
 
     async fn scenario() {
         let (app, desktop, _dir) = setup().await;
-        let config=serde_json::from_str(r#"{"version":1,"global":[{"keys":["Ctrl+d"],"consume":true},{"keys":["F10"],"action":"ui.quit"}]}"#).unwrap();
+        let config = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "global": [
+                {"keys": ["Ctrl+d"], "consume": true},
+                {"keys": ["F10"], "action": "ui.quit"},
+            ],
+        }))
+        .unwrap();
         desktop
             .dispatch(InputAction::ConfigureKeymap(config))
             .await
@@ -149,8 +156,28 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 buffer:update(buffer:revision(),'LOCAL_ACTION_EXECUTED')
                 return '动作完成'
             end})
-            p.call(actions,'ui.actions/v2','register',{{id='example.probe',description='测试动作',version=1,parameters={kind='Dynamic'}},handler})
-            p.call(buffer,'ui.buffer/v2','keymap',{{version=1,buffers={{buffer='test.keys',bindings={{keys={'F2'},action='example.probe'},{keys={'F3'},hydra='buffer.test.keys.h'}}}},hydras={['buffer.test.keys.h']={title='局部',scope='buffer_view',heads={{keys={'a'},action='example.probe',hint='调用',after='stay'}}}}}})
+            p.call(actions,'ui.actions/v2','register',{{
+                id='example.probe',description='测试动作',
+                version=1,parameters={kind='Dynamic'},
+            },handler})
+            p.call(buffer,'ui.buffer/v2','keymap',{{
+                version=1,
+                buffers={{
+                    buffer='test.keys',
+                    bindings={
+                        {keys={'F2'},action='example.probe'},
+                        {keys={'F3'},hydra='buffer.test.keys.h'},
+                    },
+                }},
+                hydras={['buffer.test.keys.h']={
+                    title='局部',
+                    scope='buffer_view',
+                    heads={{
+                        keys={'a'},action='example.probe',
+                        hint='调用',after='stay',
+                    }},
+                }},
+            }})
             buffer:window(false):focus()
         end"#;
         let component = loader
@@ -207,7 +234,14 @@ async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_binding
     async fn scenario() {
         let (app, desktop, _dir) = setup().await;
         let original = desktop.inspect().await.unwrap().focused.unwrap();
-        let config=serde_json::from_str(r#"{"version":1,"modes":{"edit":{"bindings":[{"keys":["F2"],"mode":"browse"}]},"browse":{"bindings":[{"keys":["F3"],"mode":"edit"}]}}}"#).unwrap();
+        let config = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "modes": {
+                "edit": {"bindings": [{"keys": ["F2"], "mode": "browse"}]},
+                "browse": {"bindings": [{"keys": ["F3"], "mode": "edit"}]},
+            },
+        }))
+        .unwrap();
         desktop
             .dispatch(InputAction::ConfigureKeymap(config))
             .await

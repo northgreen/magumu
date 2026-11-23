@@ -37,12 +37,18 @@ fn typed_conditions_filter_bindings_before_capturing_prefixes() {
     .unwrap();
     let maps = Keymaps::compile(config).unwrap();
     let mut state = InputState::default();
-    assert!(
-        matches!(maps.resolve(&mut state,context(),parse_key("z").unwrap()),Resolution::Target(Target::Action(id,_))if id=="global")
-    );
-    assert!(
-        matches!(maps.resolve(&mut state,Context{editable:false,..context()},parse_key("z").unwrap()),Resolution::Target(Target::Action(id,_))if id=="local")
-    );
+    assert!(matches!(
+        maps.resolve(&mut state, context(), parse_key("z").unwrap()),
+        Resolution::Target(Target::Action(id, _)) if id == "global"
+    ));
+    assert!(matches!(
+        maps.resolve(
+            &mut state,
+            Context { editable: false, ..context() },
+            parse_key("z").unwrap(),
+        ),
+        Resolution::Target(Target::Action(id, _)) if id == "local"
+    ));
     assert!(
         Bindings::parse(
             r#"{"version":1,"global":[{"keys":["F10"],"action":"ui.quit","when":{"modal":false}}]}"#
@@ -52,7 +58,13 @@ fn typed_conditions_filter_bindings_before_capturing_prefixes() {
 }
 #[test]
 fn strict_parser_rejects_unknown_fields_cycles_duplicate_sequences_and_prefix_ambiguity() {
-    assert!(Bindings::parse(r#"{"version":1,"global":[{"keys":["F2"],"consume":true},{"keys":["F2"],"consume":true}]}"#).is_err());
+    assert!(
+        Bindings::parse(concat!(
+            r#"{"version":1,"global":[{"keys":["F2"],"consume":true},"#,
+            r#"{"keys":["F2"],"consume":true}]}"#,
+        ))
+        .is_err()
+    );
     for input in [
         r#"{"version":2}"#,
         r#"{"version":1,"extra":true}"#,
@@ -99,17 +111,19 @@ fn unbind_consume_reprocess_and_timeouts_have_explicit_results() {
     .unwrap();
     let maps = Keymaps::compile(config).unwrap();
     let mut state = InputState::default();
-    assert!(
-        matches!(maps.resolve(&mut state,context(),parse_key("z").unwrap()),Resolution::Target(Target::Action(id,_))if id=="global")
-    );
+    assert!(matches!(
+        maps.resolve(&mut state, context(), parse_key("z").unwrap()),
+        Resolution::Target(Target::Action(id, _)) if id == "global"
+    ));
     assert_eq!(
         maps.resolve(&mut state, context(), parse_key("x").unwrap()),
         Resolution::Target(Target::Consume)
     );
     maps.resolve(&mut state, context(), parse_key("F2").unwrap());
-    assert!(
-        matches!(maps.resolve(&mut state,context(),parse_key("z").unwrap()),Resolution::Target(Target::Action(id,_))if id=="global")
-    );
+    assert!(matches!(
+        maps.resolve(&mut state, context(), parse_key("z").unwrap()),
+        Resolution::Target(Target::Action(id, _)) if id == "global"
+    ));
     maps.resolve(&mut state, context(), parse_key("Ctrl+x").unwrap());
     std::thread::sleep(std::time::Duration::from_millis(10));
     assert!(maps.expire(&mut state));
@@ -229,5 +243,11 @@ fn default_window_hydra_repeats_actions_and_escape_preserves_draft() {
     }
     assert_eq!(ui.desktop.windows().count(), initial + 2);
     key_action(&mut ui, parse_key("i").unwrap()).unwrap();
-    assert!(Bindings::parse(r#"{"version":1,"modes":{"edit":{"bindings":[{"keys":["Ctrl+j"],"action":"edit.newline"}]}}}"#).is_ok());
+    assert!(
+        Bindings::parse(concat!(
+            r#"{"version":1,"modes":{"edit":{"bindings":["#,
+            r#"{"keys":["Ctrl+j"],"action":"edit.newline"}]}}}"#,
+        ))
+        .is_ok()
+    );
 }

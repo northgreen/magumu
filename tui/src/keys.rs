@@ -126,6 +126,9 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
         }
     }
 }
+/// 本地解析并执行语义键位；返回待协调器确认的命令，不直接提交业务Snapshot
+///
+/// 全局安全入口先行处理，随后遵循模态和焦点；动作参数/转换错误保持显式Result
 pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
     let Some((action, args)) = resolve(ui, key) else {
         return Ok(None);

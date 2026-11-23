@@ -1,7 +1,9 @@
+//! 内容和布局的唯一可变目录；同步操作不借用业务运行时或跨越await
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]
+/// 宿主内容B的窗口管理器；关闭视图保留内容，更新内容失效全部引用窗口
 pub struct Desktop<B> {
     next: u64,
     buffers: BTreeMap<BufferId, Buffer<B>>,
@@ -43,6 +45,7 @@ impl<B> Desktop<B> {
         self.next += 1;
         self.next
     }
+    /// 注册拥有型内容并返回新身份；初始revision为零，不自动创建窗口
     pub fn create_buffer(&mut self, title: impl Into<String>, content: B) -> BufferId {
         let id = BufferId(self.id());
         self.buffers.insert(
@@ -56,12 +59,15 @@ impl<B> Desktop<B> {
         );
         id
     }
+    /// 借用指定共享内容；未知身份返回None
     pub fn buffer(&self, id: BufferId) -> Option<&Buffer<B>> {
         self.buffers.get(&id)
     }
+    /// 底层可变访问，不推进revision或发送失效通知；常规更新使用update_buffer
     pub fn buffer_mut(&mut self, id: BufferId) -> Option<&mut Buffer<B>> {
         self.buffers.get_mut(&id)
     }
+    /// 同步修改内容、推进revision并失效所有引用窗口；未知身份返回UnknownBuffer
     pub fn update_buffer(
         &mut self,
         id: BufferId,
@@ -81,21 +87,26 @@ impl<B> Desktop<B> {
         );
         Ok(())
     }
+    /// 排空失效集合并过滤已关闭窗口；每个窗口最多返回一次
     pub fn take_invalidated(&mut self) -> Vec<WindowId> {
         std::mem::take(&mut self.invalidated)
             .into_iter()
             .filter(|id| self.windows.contains_key(id))
             .collect()
     }
+    /// 按身份顺序借用全部共享内容，包括当前未展示的内容
     pub fn buffers(&self) -> impl Iterator<Item = &Buffer<B>> {
         self.buffers.values()
     }
+    /// 按身份顺序借用所有Tab的窗口
     pub fn windows(&self) -> impl Iterator<Item = &Window> {
         self.windows.values()
     }
+    /// 借用窗口状态；关闭后返回None
     pub fn window(&self, id: WindowId) -> Option<&Window> {
         self.windows.get(&id)
     }
+    /// 只开放独立视口的修改；未知身份返回UnknownWindow，边界由宿主夹紧
     pub fn viewport_mut(&mut self, id: WindowId) -> FrameworkResult<&mut Viewport> {
         Ok(&mut self
             .windows
@@ -103,21 +114,26 @@ impl<B> Desktop<B> {
             .ok_or(FrameworkError::UnknownWindow)?
             .viewport)
     }
+    /// 借用布局页；未知身份返回None
     pub fn tab(&self, id: TabId) -> Option<&Tab> {
         self.tabs.get(&id)
     }
+    /// 按身份顺序借用全部布局页
     pub fn tabs(&self) -> impl Iterator<Item = &Tab> {
         self.tabs.values()
     }
+    /// 返回活动页；尚未创建页或已全部关闭时为None
     pub fn active_tab(&self) -> Option<TabId> {
         self.active
     }
+    /// 返回模态过滤后的活动焦点；保存焦点不可用时优先返回模态窗口
     pub fn focused(&self) -> Option<WindowId> {
         self.active
             .and_then(|id| self.tabs[&id].focus)
             .filter(|id| self.eligible(*id))
             .or_else(|| self.modal())
     }
+    /// 删除并归还内容；仍被窗口引用返回BufferInUse，未知身份返回UnknownBuffer
     pub fn remove_buffer(&mut self, id: BufferId) -> FrameworkResult<B> {
         if self.windows.values().any(|w| w.buffer == id) {
             return Err(FrameworkError::BufferInUse);
@@ -127,6 +143,7 @@ impl<B> Desktop<B> {
             .map(|b| b.content)
             .ok_or(FrameworkError::UnknownBuffer)
     }
+    /// 创建空布局页；仅在没有活动页时自动选中
     pub fn create_tab(&mut self, name: impl Into<String>) -> TabId {
         let id = TabId(self.id());
         self.tabs.insert(
@@ -144,6 +161,7 @@ impl<B> Desktop<B> {
         }
         id
     }
+    /// 切换活动页；未知页返回UnknownTab，模态阻止跨页时返回ModalBlocked
     pub fn select_tab(&mut self, id: TabId) -> FrameworkResult<()> {
         if !self.tabs.contains_key(&id) {
             return Err(FrameworkError::UnknownTab);
@@ -154,6 +172,7 @@ impl<B> Desktop<B> {
         self.active = Some(id);
         Ok(())
     }
+    /// 按身份顺序环绕切页；空目录无操作，模态错误同select_tab
     pub fn cycle_tab(&mut self, delta: isize) -> FrameworkResult<()> {
         let ids = self.tabs.keys().copied().collect::<Vec<_>>();
         if ids.is_empty() {
@@ -165,6 +184,7 @@ impl<B> Desktop<B> {
             .unwrap_or(0);
         self.select_tab(ids[(index as isize + delta).rem_euclid(ids.len() as isize) as usize])
     }
+    /// 关闭该页全部窗口但保留Buffer；未知页返回UnknownTab
     pub fn close_tab(&mut self, id: TabId) -> FrameworkResult<()> {
         if !self.tabs.contains_key(&id) {
             return Err(FrameworkError::UnknownTab);
@@ -218,6 +238,7 @@ impl<B> Desktop<B> {
         );
         Ok(id)
     }
+    /// 加入平铺窗口，已有布局时左右等分；身份不存在返回UnknownTab/UnknownBuffer
     pub fn add_tiled(
         &mut self,
         tab: TabId,
@@ -240,6 +261,7 @@ impl<B> Desktop<B> {
         }
         Ok(id)
     }
+    /// 原子替换平铺树；必须恰好覆盖该页全部平铺窗口，否则返回InvalidLayout
     pub fn set_layout(&mut self, tab: TabId, layout: Tile) -> FrameworkResult<()> {
         let t = self.tabs.get(&tab).ok_or(FrameworkError::UnknownTab)?;
         let expected = self
@@ -257,6 +279,7 @@ impl<B> Desktop<B> {
         self.tabs.get_mut(&tab).unwrap().layout = Some(layout);
         Ok(())
     }
+    /// 重绑内容并重置视口；身份不存在返回UnknownBuffer/UnknownWindow
     pub fn bind(&mut self, window: WindowId, buffer: BufferId) -> FrameworkResult<()> {
         if !self.buffers.contains_key(&buffer) {
             return Err(FrameworkError::UnknownBuffer);
@@ -269,6 +292,7 @@ impl<B> Desktop<B> {
         w.viewport = Viewport::default();
         Ok(())
     }
+    /// 设置最小列/行数；未知窗口返回UnknownWindow，实际布局仍受屏幕大小限制
     pub fn set_minimum(&mut self, id: WindowId, width: u16, height: u16) -> FrameworkResult<()> {
         let w = self
             .windows
@@ -278,6 +302,7 @@ impl<B> Desktop<B> {
         w.min_height = height;
         Ok(())
     }
+    /// 设置标题覆盖和边框；不改变Buffer，未知窗口返回UnknownWindow
     pub fn decorate_window(
         &mut self,
         id: WindowId,
@@ -292,6 +317,7 @@ impl<B> Desktop<B> {
         window.border = border;
         Ok(())
     }
+    /// 从原窗口复制视口和装饰后分割；此后视口独立，浮窗返回NotTiled
     pub fn split(
         &mut self,
         id: WindowId,
@@ -347,6 +373,7 @@ impl<B> Desktop<B> {
         }
         Ok(())
     }
+    /// 创建浮窗；锚点须同页无环，模态须可聚焦，失败不分配窗口
     pub fn open_float(
         &mut self,
         tab: TabId,
@@ -367,6 +394,7 @@ impl<B> Desktop<B> {
         }
         Ok(id)
     }
+    /// 保留身份转为浮窗或更新位置；先验证锚点/模态再移除平铺叶
     pub fn set_float(&mut self, id: WindowId, placement: FloatPlacement) -> FrameworkResult<()> {
         let w = self
             .windows
@@ -386,6 +414,7 @@ impl<B> Desktop<B> {
         self.windows.get_mut(&id).unwrap().mode = WindowMode::Floating(placement);
         Ok(())
     }
+    /// 保留身份转为平铺；原树未改变时恢复旧位置，否则追加等分，非浮窗返回NotFloating
     pub fn dock(&mut self, id: WindowId) -> FrameworkResult<()> {
         let w = self
             .windows

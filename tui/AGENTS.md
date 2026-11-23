@@ -51,6 +51,18 @@ Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一
 
 `cargo test -p next_tui` 覆盖框架、共享编辑、独立视口、模态、候选、默认布局及缓冲区绘制
 
+源码入口的`//!`说明模块职责与状态归属；公开类型/方法的`///`说明坐标单位、
+版本/owner边界、结果与错误。异步准备只能传拥有型数据，提交复核应就近注释；
+不能用文档承诺代码没有实现的回滚、取消或跨平台验证
+
+公开接口文档可独立检查，不依赖应用PTY或付费模型：
+
+```sh
+RUSTDOCFLAGS='-D warnings -D missing-docs' cargo doc -p next_tui --no-deps
+cargo test -p next_tui --doc
+cargo clippy -p next_tui --all-targets -- -D warnings
+```
+
 构建 app 后运行：
 
 ```sh

@@ -85,7 +85,11 @@ fn block_cache_reuses_revision_and_replaces_only_changed_suffix() {
 }
 #[test]
 fn block_document_rejects_mixed_formats_and_bad_styles() {
-    let json = r##"{"blocks":[{"kind":"card","lines":[{"spans":[{"text":"hello","style":{"groups":["ui.accent"]}}]}],"style":{"groups":["user.surface"]}}]}"##;
+    let json = concat!(
+        r#"{"blocks":[{"kind":"card","lines":[{"spans":[{"text":"hello","#,
+        r#""style":{"groups":["ui.accent"]}}]}],"#,
+        r#""style":{"groups":["user.surface"]}}]}"#,
+    );
     let mut document: Document = serde_json::from_str(json).unwrap();
     document.check_payload().unwrap();
     let native = document.clone().native().unwrap();
@@ -206,7 +210,11 @@ fn nested_cards_keep_one_outer_background_and_validate_all_descendants() {
     assert!(deep.native().is_err());
     for (columns, rows) in [(33, 1), (1, 4097)] {
         let heading = serde_json::json!({"spans":[{"text":"cell"}]});
-        let table = serde_json::json!({"kind":"table","headings":vec![heading.clone();columns],"rows":vec![vec![heading;columns];rows]});
+        let table = serde_json::json!({
+            "kind": "table",
+            "headings": vec![heading.clone(); columns],
+            "rows": vec![vec![heading; columns]; rows],
+        });
         let document: Document =
             serde_json::from_value(serde_json::json!({"blocks":[table]})).unwrap();
         assert!(document.native().is_err(), "columns={columns}, rows={rows}");

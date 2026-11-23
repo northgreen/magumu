@@ -58,9 +58,12 @@ fn slash_defaults_to_current_agent_and_supports_explicit_scopes_and_raw_regex() 
     let command = ui
         .command(format!("/approve --agent 2 add process.exec {regex}"))
         .unwrap();
-    assert!(
-        matches!(command,Some(Command::AddApprovalRule{scope:ApprovalScope::Agent(2),tool,pattern})if tool=="process.exec"&&pattern==regex)
-    );
+    assert!(matches!(
+        command,
+        Some(Command::AddApprovalRule {
+            scope: ApprovalScope::Agent(2), tool, pattern,
+        }) if tool == "process.exec" && pattern == regex
+    ));
     assert!(matches!(
         ui.command("/approve --workspace clear".into()).unwrap(),
         Some(Command::ClearApprovalRules {

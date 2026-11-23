@@ -5,6 +5,7 @@ use composition_host::Application;
 use std::sync::Mutex;
 
 #[derive(Clone)]
+/// 提供者代次内共享的双worker配额和有界成功缓存，不持Ui或解释器引用
 pub struct RendererState {
     active: Arc<tokio::sync::Semaphore>,
     cache: Arc<Mutex<Vec<(String, Options, Reply)>>>,
@@ -17,6 +18,7 @@ impl RendererState {
         }
     }
 }
+/// 独立图表组件；CPU/进程工作在计算池，缓存绑定此组件代次
 #[derive(composition_host::Component)]
 pub struct DiagramRenderer {
     #[input]
@@ -24,6 +26,9 @@ pub struct DiagramRenderer {
 }
 #[component_interface(namespace = "ui", name = "diagram_renderer", version = 1)]
 impl DiagramRenderer {
+    /// 校验预算后准备图表，失败通过Reply.failure明确返回并由上层保留源码
+    ///
+    /// 配额满立即QueueFull；超时/取消通知worker，实际任务退出才释放CPU名额
     pub async fn render(&self, request: Request) -> Result<Reply> {
         if let Err(failure) = backend::validate(&request) {
             return Ok(Reply::failed(&request, failure, "Mermaid请求校验失败"));
@@ -122,6 +127,7 @@ pub(super) fn source_detail(request: &Request) -> Reply {
         diagnostic: "源码详情".into(),
     }
 }
+/// 返回图表v1接口契约，不授予文件、网络或主题控制权限
 pub fn contract() -> Contract {
     DiagramRenderer::contract()
 }

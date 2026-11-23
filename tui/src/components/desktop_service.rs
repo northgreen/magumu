@@ -55,6 +55,7 @@ struct DesktopService {
     drafts: Rc<RefCell<Vec<std::rc::Weak<super::ui_draft::Draft>>>>,
     resource: composition_core::PublicationResource,
 }
+/// 普通内容可持有的Desktop门面；只允许attach/detach自身内容
 pub struct DesktopApi {
     service: DesktopService,
     executor: LocalExecutor,
@@ -62,10 +63,14 @@ pub struct DesktopApi {
 }
 #[component_interface(namespace = "ui", name = "desktop", version = 2)]
 impl DesktopApi {
+    /// 撤销调用owner的交互和临时浮窗；保留最后内容、草稿及用户平铺窗口
     pub fn detach(&self, caller: GuestContext) -> Result<()> {
         self.service.detach(caller.identity());
         Ok(())
     }
+    /// pin活跃调用owner并绑定命名空间内Buffer；同owner重复附着复用内容身份
+    ///
+    /// 候选发布前操作私有草稿，cutover统一复核；无效身份/冲突返回能力错误
     pub async fn attach(
         &self,
         caller: GuestContext,
@@ -172,7 +177,13 @@ pub(super) async fn install(
     Ok(())
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![engine_contract(desktop_contract()),engine_contract(super::control::contract())],exports=export_desktop)]
+#[component(
+    contracts = vec![
+        engine_contract(desktop_contract()),
+        engine_contract(super::control::contract()),
+    ],
+    exports = export_desktop,
+)]
 struct DesktopAssembly {
     #[input]
     desktop: DesktopService,

@@ -4,15 +4,23 @@ use next_agent::Result;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 排版后的连续样式片段，不持颜色或终端状态
 pub struct Fragment {
+    /// 可见字素文本
     pub text: String,
+    /// 基础语义组
     pub highlight: Option<String>,
+    /// 按序叠加的语义组
     pub groups: Vec<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// 一条排版屏幕行，保留逻辑源行索引供滚动锚点回溯
 pub struct TextRow {
+    /// 有序可见片段
     pub fragments: Vec<Fragment>,
+    /// 终端单元格宽度，不是字符或字节数
     pub width: u16,
+    /// 零起点逻辑源行索引，折行后的多行可共享此索引
     pub source_line: usize,
 }
 impl TextRow {

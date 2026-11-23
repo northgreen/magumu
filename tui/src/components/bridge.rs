@@ -156,6 +156,7 @@ async fn close_subscription(
     Ok(())
 }
 #[derive(Clone)]
+/// 同Application的受管agent桥接；事件泵与Scope随服务退役一起排空
 pub struct AgentBridge {
     scope: composition_host::Scope,
     client: BridgeServiceClient,
@@ -163,6 +164,7 @@ pub struct AgentBridge {
     service: composition_host::Service,
 }
 impl AgentBridge {
+    /// 在Desktop根下安装桥接，先建立受管订阅再提供快照/命令入口
     pub async fn mount(desktop: &DesktopSession, _: &Client) -> Result<Self> {
         let application = desktop.application();
         let (events, _) = broadcast::channel(256);
@@ -194,15 +196,19 @@ impl AgentBridge {
             service,
         })
     }
+    /// 订阅有界事件广播；Lagged后调用者须读取权威快照重新同步
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
+    /// 读取协调器权威快照；组件边界错误转Protocol，业务错误保留
     pub async fn snapshot(&self) -> Result<Snapshot> {
         self.client.snapshot().await.map_err(bridge)?
     }
+    /// 转交业务命令并等待协调器确认，返回业务身份，不乐观修改UI副本
     pub async fn command(&self, command: Command) -> Result<next_agent::Id> {
         self.client.command(command).await.map_err(bridge)?
     }
+    /// 先关闭客户端Scope再退役桥接服务，关闭事件泵，不关闭agent运行时
     pub async fn close(self) -> Result<()> {
         self.scope.close().await.map_err(bridge)?;
         self.service.retire().await.map_err(bridge)

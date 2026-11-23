@@ -107,12 +107,14 @@ async fn register_cleanup(
     owner.invoke(cleanup, Wire::Null).await?;
     Ok(())
 }
+/// 可信宿主终端客户端；终端后端和恢复Guard由受管服务唯一持有
 pub struct TerminalClient {
     scope: composition_host::Scope,
     client: TerminalServiceClient,
     service: composition_host::Service,
 }
 impl TerminalClient {
+    /// 在UI根下安装真实终端，启用raw/备用屏幕/鼠标/括号粘贴并注册恢复回执
     pub async fn mount(desktop: &DesktopSession) -> Result<Self> {
         let application = desktop.application();
         let state = desktop.state();
@@ -134,12 +136,15 @@ impl TerminalClient {
             service,
         })
     }
+    /// 同步终端尺寸后返回(列数, 行数)；关闭或IO失败转Protocol
     pub async fn size(&self) -> Result<(u16, u16)> {
         self.client.size().await.map_err(bridge)
     }
+    /// 绘制只读已准备UI，不调用内容提供者；终端IO失败转Protocol
     pub async fn draw(&self) -> Result<()> {
         self.client.draw().await.map_err(bridge)
     }
+    /// 先关客户端Scope再退役终端服务，Drop恢复终端模式和光标
     pub async fn close(self) -> Result<()> {
         self.scope.close().await.map_err(bridge)?;
         self.service.retire().await.map_err(bridge)

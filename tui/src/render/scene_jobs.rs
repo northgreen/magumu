@@ -39,6 +39,8 @@ struct Job {
     previous: Option<Cached>,
 }
 impl Job {
+    // 主题/焦点不进入几何复用条件；只有真正重排才Arc::make_mut复制Engine。
+    // 工作线程只持拥有型Tree/Theme/缓存，不访问Ui，也不借用LocalSet状态。
     fn run(self) -> Result<(WindowId, Cached)> {
         let mut engine = self
             .previous
@@ -111,6 +113,7 @@ fn inner(area: Rect, border: bool) -> Rect {
         area
     }
 }
+/// 为可见窗口收集拥有型任务；结果在当前完整key匹配后才更新画面或负缓存
 pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
     {
         let mut ui = state.borrow_mut();

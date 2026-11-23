@@ -82,32 +82,41 @@ mod tests {
         );
     }
 }
+/// 绑定内容owner的Buffer能力；每次调用固定真实租约，清理只使用原代码
 pub struct BufferService {
     binding: BoundBuffer,
     executor: LocalExecutor,
 }
 #[component_interface(namespace = "ui", name = "buffer", version = 2)]
 impl BufferService {
+    /// pin原owner后读取语义原文；退役、撤权或Buffer不存在时返回能力/脚本错误
     pub async fn text(&self, caller: GuestContext) -> Result<String> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.text()
     }
+    /// 读取当前内容版本，供后续expected乐观并发校验
     pub async fn revision(&self, caller: GuestContext) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.revision()
     }
+    /// 注册获授Buffer命名空间内的局部键位；完整校验成功后才发布
     pub async fn keymap(&self, caller: GuestContext, input: crate::keymap::Config) -> Result<()> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.bind_keymap(input)
     }
+    /// 替换可编辑草稿并重定位共享视图；最多2MiB，版本冲突返回RevisionConflict
     pub async fn edit(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.edit(expected, text)
     }
+    /// 将纯文本转为正文并返回新版本；撤销旧Surface，冲突返回RevisionConflict
     pub async fn update(&self, caller: GuestContext, expected: u64, text: String) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.update(expected, parse_text(&text)?)
     }
+    /// 在计算池校验Document，await后再次pin原owner再按expected提交
+    ///
+    /// 非法文档返回脚本错误，版本冲突返回RevisionConflict；失败保留旧内容
     pub async fn document(
         &self,
         caller: GuestContext,
@@ -123,6 +132,7 @@ impl BufferService {
         let _commit_lease = self.binding.authority.pin(&caller).await?;
         self.binding.update(expected, document)
     }
+    /// 创建展示同一内容的窗口能力；floating决定临时浮窗或用户平铺视图
     pub async fn window(
         &self,
         caller: GuestContext,
@@ -132,6 +142,7 @@ impl BufferService {
         self.binding
             .window_object(&self.executor, &caller, floating)
     }
+    /// 返回绑定原内容owner的场景能力，不额外授予动作注册权限
     pub async fn surface(
         &self,
         caller: GuestContext,
@@ -139,6 +150,7 @@ impl BufferService {
         let _lease = self.binding.authority.pin(&caller).await?;
         self.binding.surface(&self.executor, &caller)
     }
+    /// 打开视图并返回Window数值身份；清理期间拒绝创建，关闭视图不删除内容
     pub async fn open(&self, caller: GuestContext, floating: bool) -> Result<u64> {
         let _lease = self.binding.authority.pin(&caller).await?;
         if caller.is_cleanup() {

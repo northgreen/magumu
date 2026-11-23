@@ -1,3 +1,6 @@
+//! 业务快照到拥有型语义投影；历史与工具派生缓存不替代Journal原文
+//!
+//! 只为可见Buffer构造内容，同一帧共享同一投影；窗口宽度与实际颜色留给布局和paint
 use super::*;
 use crate::scene::text::{Line, Style};
 use ratatui::style::Modifier;

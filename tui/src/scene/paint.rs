@@ -31,6 +31,9 @@ pub(crate) fn preserve_wide_transitions(previous: &Buffer, next: &mut Buffer) {
     }
 }
 /// 返回主题未赋值的高亮组，调用者可将它们发布到诊断视图，不在每帧重复写日志
+///
+/// tree与layout须属于同一场景身份和revision，否则在写单元格前返回InvalidOutput。
+/// 输出限制在layout.area、节点clip及buffer.area交集，坐标单位为终端单元格
 pub fn paint(
     tree: &Tree,
     layout: &Layout,

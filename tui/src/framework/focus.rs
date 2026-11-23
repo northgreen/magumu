@@ -1,3 +1,4 @@
+//! 页内焦点、模态遮挡和只读几何命中；鼠标可命中不接受键盘焦点的浮层
 use super::*;
 use ratatui::layout::Rect;
 use std::collections::BTreeMap;
@@ -11,6 +12,7 @@ impl<B> Desktop<B> {
         });
         ids
     }
+    /// 活动页最高模态浮窗；没有模态或活动页时返回None
     pub fn modal(&self) -> Option<WindowId> {
         self.active.and_then(|tab| self.modal_in(tab))
     }
@@ -43,6 +45,7 @@ impl<B> Desktop<B> {
             .position(|i| *i == id)
             .is_some_and(|i| i >= boundary)
     }
+    /// 聚焦并提升同层浮窗；拒绝未知、不可聚焦、非活动页或模态下方窗口
     pub fn focus(&mut self, id: WindowId) -> FrameworkResult<()> {
         let window = self.windows.get(&id).ok_or(FrameworkError::UnknownWindow)?;
         if !window.focusable {
@@ -67,6 +70,7 @@ impl<B> Desktop<B> {
         }
         Ok(())
     }
+    /// 在当前合法焦点范围环绕移动；无活动页或合法目标时保持不变
     pub fn cycle_focus(&mut self, delta: isize) -> FrameworkResult<()> {
         let Some(tab) = self.active else {
             return Ok(());
@@ -87,6 +91,7 @@ impl<B> Desktop<B> {
             .unwrap_or(0);
         self.focus(ids[(index as isize + delta).rem_euclid(ids.len() as isize) as usize])
     }
+    /// 连带关闭锚定子浮窗并恢复该页合法焦点；保留Buffer，未知窗口返回UnknownWindow
     pub fn close_window(&mut self, id: WindowId) -> FrameworkResult<()> {
         let w = self
             .windows
@@ -145,6 +150,7 @@ impl<B> Desktop<B> {
         };
         p.rect(anchor, bounds, w.min_width, w.min_height)
     }
+    /// 在终端区域内只读布局；输出从平铺到最高浮窗，空间不足允许零尺寸
     pub fn arrange(&self, area: Rect) -> Vec<Placement> {
         let Some(tab) = self.active else {
             return vec![];
@@ -180,6 +186,7 @@ impl<B> Desktop<B> {
         }
         out
     }
+    /// 按终端列x/行y从顶层命中；遵守模态遮挡，不过滤不可聚焦的鼠标浮层
     pub fn hit_test(&self, area: Rect, x: u16, y: u16) -> Option<WindowId> {
         self.arrange(area)
             .into_iter()

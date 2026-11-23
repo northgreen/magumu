@@ -9,14 +9,23 @@ use std::{collections::BTreeMap, time::Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// 本次按键的焦点与模式快照，只用于匹配，不构成业务授权凭据
 pub struct Context {
+    /// 当前内容是否接受编辑
     pub editable: bool,
+    /// 是否关联业务agent
     pub has_agent: bool,
+    /// 焦点Window数值身份
     pub window: u64,
+    /// 当前Buffer数值身份
     pub buffer: u64,
+    /// 当前Tab数值身份
     pub tab: u64,
+    /// Buffer语义键，用于局部规则匹配
     pub key: String,
+    /// 宿主默认主模式；可由视图内模式覆盖
     pub mode: String,
+    /// 候选/面板等瞬态模式，优先于Buffer层
     pub transient: Option<String>,
+    /// 当前是否受模态范围约束
     pub modal: bool,
 }
 #[derive(Clone, Default)]
@@ -57,7 +66,9 @@ impl Node {
     }
 }
 #[derive(Clone)]
+/// 已验证的本地Trie快照；匹配不创建Scope或查询组件目录
 pub struct Keymaps {
+    /// 编译时的定义快照；变更后须重新compile，不能直接修改后继续匹配
     pub config: Config,
     global: Node,
     modes: BTreeMap<String, Node>,
@@ -65,28 +76,40 @@ pub struct Keymaps {
     hydras: BTreeMap<String, Node>,
 }
 #[derive(Clone, Default)]
+/// Desktop持有的可变输入状态；generation用于拒绝旧异步动作对新Hydra的清理
 pub struct InputState {
     generation: u64,
     pending_since: Option<Instant>,
+    /// 当前已输入但未完成的规范键序列
     pub pending: Vec<String>,
+    /// 当前Hydra名
     pub hydra: Option<String>,
+    /// 每个Window/Buffer视图的主模式覆盖
     pub modes: BTreeMap<(u64, u64), String>,
     context: Option<Context>,
     layer: Option<String>,
     entered: Option<Instant>,
 }
 #[derive(Clone, Debug, PartialEq)]
+/// 一次按键匹配结果，不包含实际动作的执行结果
 pub enum Resolution {
+    /// 序列/上下文失效，附可展示原因
     Cancelled(String),
+    /// 完整命中，交给宿主执行目标
     Target(Target),
+    /// 合法前缀，附当前提示
     Pending(String),
+    /// 已处理且不继续送入文本编辑
     Consumed,
+    /// 未绑定，可按InputBehavior处理
     Unbound,
 }
 impl InputState {
+    /// 当前输入代次；异步结果只能清理自己捕获的同代输入
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    /// 推进代次并清除前缀/Hydra/计时，保留视图主模式和上下文
     pub fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.pending.clear();
@@ -95,11 +118,13 @@ impl InputState {
         self.hydra = None;
         self.entered = None;
     }
+    /// 取消当前前缀或Hydra，语义与reset一致
     pub fn cancel(&mut self) {
         self.reset();
     }
 }
 impl Keymaps {
+    /// 按模式继承优先级查询默认输入行为；无配置时Ignore
     pub fn input(&self, mode: &str) -> super::InputBehavior {
         let mut layers = vec![];
         self.inherited(mode, &mut layers);
@@ -109,6 +134,7 @@ impl Keymaps {
             .find_map(|name| self.config.modes.get(name).and_then(|mode| mode.input))
             .unwrap_or(super::InputBehavior::Ignore)
     }
+    /// 只读解释绑定来源、遮蔽和前缀，不改变输入状态或执行动作
     pub fn describe(&self, state: &InputState, key: KeyEvent) -> Vec<String> {
         if !state.pending.is_empty() {
             let mut sequence = state.pending.clone();
@@ -206,6 +232,7 @@ impl Keymaps {
         }
         results
     }
+    /// 检查单调时钟上的毫秒超时；到期时reset并返回true
     pub fn expire(&self, state: &mut InputState) -> bool {
         let expired = state
             .hydra
@@ -227,6 +254,7 @@ impl Keymaps {
         }
         expired
     }
+    /// 验证完整配置并编译各层Trie；完整绑定与前缀冲突返回Configuration
     pub fn compile(mut config: Config) -> Result<Self> {
         config.validate()?;
         let global = Node::compile(&config.global)?;
@@ -253,6 +281,7 @@ impl Keymaps {
             hydras,
         })
     }
+    /// 依次选择视图覆盖、Buffer默认和宿主默认主模式
     pub fn mode(&self, state: &InputState, ctx: &Context) -> String {
         state
             .modes
@@ -292,6 +321,7 @@ impl Keymaps {
             None
         }
     }
+    /// 焦点/绑定/Tab/模态变化时废弃旧前缀，并按Hydra作用域决定是否退出
     pub fn reconcile(&self, state: &mut InputState, ctx: Context) {
         if let Some(old) = &state.context {
             let changed = old.window != ctx.window
@@ -316,6 +346,9 @@ impl Keymaps {
         }
         state.context = Some(ctx.clone());
     }
+    /// 按Hydra→瞬态→Buffer→附加模式→主模式→全局匹配，并更新输入状态
+    ///
+    /// 宿主须在此前处理同配置中的安全入口；本方法不调用外部动作或业务授权
     pub fn resolve(&self, state: &mut InputState, mut ctx: Context, key: KeyEvent) -> Resolution {
         ctx.mode = self.mode(state, &ctx);
         self.expire(state);
@@ -421,6 +454,7 @@ impl Keymaps {
         }
         Resolution::Target(target)
     }
+    /// 生成当前Hydra头部提示；没有有效Hydra时返回None
     pub fn hint(&self, state: &InputState) -> Option<String> {
         state
             .hydra

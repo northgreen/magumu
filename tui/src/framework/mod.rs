@@ -23,6 +23,7 @@ use ratatui::layout::Rect;
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.buffer.id", version = 2)]
+/// Desktop内的共享内容身份；数值不代表窗口或业务agent身份
 pub struct BufferId(pub u64);
 #[derive(
     Clone,
@@ -38,6 +39,7 @@ pub struct BufferId(pub u64);
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.window.id", version = 2)]
+/// Desktop内的视图身份；分割产生新身份，浮动/平铺转换保留身份
 pub struct WindowId(pub u64);
 #[derive(
     Clone,
@@ -53,14 +55,19 @@ pub struct WindowId(pub u64);
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.tab.id", version = 2)]
+/// Desktop内的布局页身份；Tab不拥有Buffer的内容生命周期
 pub struct TabId(pub u64);
 
 /// 稳定身份的共享内容；revision用于拒绝迟到更新及失效排版缓存
 #[derive(Clone)]
 pub struct Buffer<B> {
+    /// 由Desktop分配的稳定身份
     pub id: BufferId,
+    /// 默认窗口标题
     pub title: String,
+    /// update_buffer成功后的内容版本，从零开始
     pub revision: u64,
+    /// 宿主拥有的业务内容，不包含视口几何
     pub content: B,
 }
 /// 单个窗口的视图状态，同一Buffer的其他窗口不受其滚动和选择影响
@@ -69,9 +76,13 @@ pub struct Buffer<B> {
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.window.viewport", version = 2)]
 pub struct Viewport {
+    /// 垂直偏移，单位为排版后的终端行
     pub scroll: u16,
+    /// 水平偏移，单位为终端单元格
     pub horizontal: u16,
+    /// 编辑光标的UTF-8字节位置；由宿主校验边界
     pub cursor: usize,
+    /// 内容选择值；列表/分页为零起点索引，编辑选择由宿主解释
     pub selection: usize,
     /// 跟随最新内容；手动上滚退出跟随，到底部才恢复
     pub follow: bool,
@@ -87,31 +98,50 @@ impl Default for Viewport {
         }
     }
 }
+/// 窗口的布局形态；两种形态使用同一WindowId和BufferId
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowMode {
+    /// 由Tab的二叉分割树分配矩形
     Tiled,
+    /// 由锚点、层级和模态规则分配矩形
     Floating(FloatPlacement),
 }
+/// 单一Buffer的独立视图；可变拓扑只能由Desktop生命周期方法维护
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {
+    /// 视图身份
     pub id: WindowId,
+    /// 所属布局页
     pub tab: TabId,
+    /// 当前展示的共享内容
     pub buffer: BufferId,
+    /// 本窗口的滚动、编辑光标和选择
     pub viewport: Viewport,
+    /// 平铺或浮动位置
     pub mode: WindowMode,
+    /// 是否接受键盘焦点；不影响鼠标遮挡命中
     pub focusable: bool,
+    /// 覆盖Buffer标题；None使用内容默认标题
     pub title: Option<String>,
+    /// 是否绘制窗口边框
     pub border: bool,
+    /// 期望最小列数；屏幕不足时允许缩至零
     pub min_width: u16,
+    /// 期望最小行数；屏幕不足时允许缩至零
     pub min_height: u16,
     pub(crate) return_focus: Option<WindowId>,
     pub(crate) dock_layout: Option<Tile>,
 }
+/// 组织平铺树、浮动栈和页内焦点，不持有业务内容
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tab {
+    /// 布局页身份
     pub id: TabId,
+    /// 页签显示名称
     pub name: String,
+    /// 包含该页全部平铺窗口且每个恰好一次的分割树
     pub layout: Option<Tile>,
+    /// 页内保存的焦点；实际可用焦点还须经过模态过滤
     pub focus: Option<WindowId>,
     pub(crate) floats: Vec<WindowId>,
 }
@@ -126,8 +156,11 @@ pub struct Tab {
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.window.anchor", version = 2)]
+/// 浮窗定位的参考矩形，窗口锚点必须属于同一Tab且无环
 pub enum Anchor {
+    /// 当前Tab的完整可用区域
     Tab,
+    /// 指定窗口的布局矩形
     Window(WindowId),
 }
 #[derive(
@@ -141,12 +174,19 @@ pub enum Anchor {
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.window.align", version = 2)]
+/// 浮窗相对于锚点的位置；最终矩形仍被夹紧到Tab边界
 pub enum Align {
+    /// 双轴居中
     Center,
+    /// 左上角重合
     TopLeft,
+    /// 右上角重合
     TopRight,
+    /// 右下角重合
     BottomRight,
+    /// 锚点上方，左边对齐
     AboveLeft,
+    /// 锚点下方，左边对齐
     BelowLeft,
 }
 #[derive(
@@ -160,8 +200,11 @@ pub enum Align {
     composition_compat::ComponentValue,
 )]
 #[component_value(name = "ui.window.dimension", version = 2)]
+/// 相对于锚点的长度；百分比在解析时限制到100
 pub enum Dimension {
+    /// 终端单元格数
     Cells(u16),
+    /// 锚点对应轴长度的百分比
     Percent(u16),
 }
 impl Dimension {
@@ -176,14 +219,23 @@ impl Dimension {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.window.placement", version = 2)]
+/// 浮窗的定位和交互规则；模态窗口必须允许获取焦点
 pub struct FloatPlacement {
+    /// 尺寸和位置的参考对象
     pub anchor: Anchor,
+    /// 相对于参考矩形的对齐方式
     pub align: Align,
+    /// 列数或相对宽度
     pub width: Dimension,
+    /// 行数或相对高度
     pub height: Dimension,
+    /// 对齐后横向偏移，单位为单元格
     pub offset_x: i16,
+    /// 对齐后纵向偏移，单位为行
     pub offset_y: i16,
+    /// 越大越靠上；同层按浮动栈顺序排列
     pub layer: i16,
+    /// 阻止其下方窗口交互和跨Tab切换
     pub modal: bool,
 }
 impl Default for FloatPlacement {
@@ -244,17 +296,29 @@ impl FloatPlacement {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 框架拒绝操作的原因；不包含业务权限、模型或内容解析错误
 pub enum FrameworkError {
+    /// Buffer身份不存在
     UnknownBuffer,
+    /// Window身份不存在
     UnknownWindow,
+    /// Tab身份不存在
     UnknownTab,
+    /// 仍有窗口引用待删除内容
     BufferInUse,
+    /// 该操作要求平铺窗口
     NotTiled,
+    /// 该操作要求浮动窗口
     NotFloating,
+    /// 分割树身份不完整/重复，或模态浮窗不可聚焦
     InvalidLayout,
+    /// 锚点不存在、跨Tab、自引用或形成环
     InvalidAnchor,
+    /// 当前模态范围阻止操作
     ModalBlocked,
+    /// 窗口禁止获取键盘焦点
     NotFocusable,
+    /// 不能聚焦非活动Tab的窗口
     InactiveTab,
 }
 impl std::fmt::Display for FrameworkError {
@@ -263,10 +327,15 @@ impl std::fmt::Display for FrameworkError {
     }
 }
 impl std::error::Error for FrameworkError {}
+/// 仅承载窗口框架错误的结果
 pub type FrameworkResult<T> = std::result::Result<T, FrameworkError>;
+/// 一次只读布局计算的输出；不写回Window或Buffer
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
+    /// 被布局的窗口
     pub window: WindowId,
+    /// 终端单元格矩形，可能为空
     pub area: Rect,
+    /// 是否位于平铺树之上的浮动栈
     pub floating: bool,
 }

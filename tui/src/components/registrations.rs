@@ -14,6 +14,7 @@ pub(crate) trait OwnedRegistration {
     fn identity(&self) -> BindingId;
 }
 
+/// 已发布与候选目录分开持有；Publication可见后同步提升，不跨await借用目录
 pub(crate) struct Registrations<K, E> {
     entries: RefCell<BTreeMap<K, E>>,
     pending: RefCell<BTreeMap<K, (Publication, E)>>,
@@ -51,10 +52,12 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
             self.revision.set(self.revision.get().wrapping_add(1));
         }
     }
+    /// 先提升已可见候选，再借用全局目录；未提交候选不暴露给旧消费者
     pub fn borrow(&self) -> Ref<'_, BTreeMap<K, E>> {
         self.publish_ready();
         self.entries.borrow()
     }
+    /// 同步提升后的目录版本，供宿主失效派生快照
     pub fn revision(&self) -> u64 {
         self.publish_ready();
         self.revision.get()
@@ -64,6 +67,7 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
         self.publish_ready();
         self.entries.borrow_mut()
     }
+    /// 只有未发布且明确替换当前owner的Publication能占用同键，不凭名称覆盖
     pub fn can_replace(&self, key: &K, caller: &GuestContext) -> bool {
         let Some(publication) = caller.view().publication() else {
             return false;
@@ -74,6 +78,7 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
                 .get(key)
                 .is_some_and(|entry| publication.replaces(entry.identity()))
     }
+    /// 优先读取该owner自己的候选；其他owner仍只能看到已发布目录
     pub fn owned(&self, key: &K, owner: BindingId) -> Option<E>
     where
         E: Clone,
@@ -90,6 +95,7 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
             .filter(|entry| entry.identity() == owner)
             .cloned()
     }
+    /// 返回同owner已发布与待发布注册的合并快照，供候选校验自己的附属能力
     pub fn owned_entries(&self, owner: BindingId) -> BTreeMap<K, E>
     where
         E: Clone,
@@ -111,6 +117,7 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
         );
         entries
     }
+    /// 按调用者Publication路由到候选或可见目录；容量/重复候选冲突显式拒绝
     pub fn insert(
         &self,
         key: K,
@@ -152,6 +159,7 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
         }
         false
     }
+    /// 精确删除原owner注册，返回是否删除可见项；旧undo不能移除新owner的同键
     pub fn remove_owned(&self, key: &K, owner: BindingId) -> bool {
         // 先发布后比较：旧undo不能抹掉刚切换的新注册。
         self.publish_ready();
@@ -174,6 +182,7 @@ impl<K: Ord + Clone, E: OwnedRegistration> Registrations<K, E> {
         }
         false
     }
+    /// 仅丢弃该owner仍未发布的候选，不触碰已发布替换项
     pub fn discard_pending(&self, key: &K, owner: BindingId) {
         self.publish_ready();
         if self

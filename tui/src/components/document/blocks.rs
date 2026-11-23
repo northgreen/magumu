@@ -11,21 +11,31 @@ const MAX_LINES: usize = 65_536;
 #[component_value(name = "ui.document.block", version = 2)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DocumentBlock {
+    /// 无额外容器装饰的逻辑行
     Text {
+        /// 逻辑源行
         lines: Vec<DocumentLine>,
     },
+    /// 共享背景与内边距的卡片，子块不增加独立宿主卡片
     Card {
+        /// 卡片自身正文
         #[serde(default)]
         lines: Vec<DocumentLine>,
+        /// 嵌套子块，受总深度与块数限制
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         blocks: Vec<DocumentBlock>,
+        /// 卡片基础语义样式
         #[serde(default)]
         style: DocumentStyle,
+        /// 四边内边距，默认1，最多4单元格
         #[serde(default = "default_padding")]
         padding: u16,
     },
+    /// 保留列/单元格语义的表格，窄窗口可转字段列表
     Table {
+        /// 非空表头，最多32列
         headings: Vec<DocumentLine>,
+        /// 最多4096行，每行列数必须与表头一致
         rows: Vec<Vec<DocumentLine>>,
     },
 }
@@ -49,8 +59,11 @@ pub(crate) struct NativeBlock {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.tool.reference", version = 2)]
+/// 宿主固定的工具历史身份；不能用当前同名工具或复用call ID替代
 pub struct ToolRef {
+    /// 原业务Run身份
     pub run: u64,
+    /// 该Run内的工具调用身份
     pub call: String,
 }
 #[derive(Clone, Debug, PartialEq)]

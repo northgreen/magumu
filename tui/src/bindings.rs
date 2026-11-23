@@ -3,6 +3,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Error, Result};
 use std::collections::BTreeMap;
 #[derive(Clone, Default)]
+/// 已在边界验证的用户键位输入；生产只使用编译后的动作规则
 pub struct Bindings {
     legacy: BTreeMap<String, String>,
     config: Option<crate::keymap::Config>,
@@ -22,6 +23,9 @@ fn legacy_action(action: &str) -> Result<&'static str> {
     })
 }
 impl Bindings {
+    /// 解析JSON键位，合并默认规则并实际编译验证；非法定义返回配置/JSON错误
+    ///
+    /// 显式version只接受1，退出与取消必须保留无条件入口；不读全局配置文件
     pub fn parse(text: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(text)?;
         let bindings = if value.get("version").is_some() {

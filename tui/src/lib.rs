@@ -51,13 +51,18 @@ fn restore() {
         crossterm::cursor::Show
     );
 }
-/// 恢复终端状态；这里只关闭界面，agent和应用Runtime由Application所有者收尾
+/// 启动默认键位TUI；恢复终端并回收UI资源，退出请求交Application所有者收尾
 pub async fn run(client: Client) -> Result<()> {
     run_with_bindings(client, Bindings::default()).await
 }
+/// 使用显式键位启动TUI，不读取另一份用户配置；终端和组件错误通过Result返回
 pub async fn run_with_bindings(client: Client, bindings: Bindings) -> Result<()> {
     run_with_setup(client, bindings, |_| std::future::ready(Ok(()))).await
 }
+/// 在初始UI装配后、进入事件循环前运行一次可信宿主setup
+///
+/// 必须在LocalSet及真实终端调用；回收UI任务和终端，显式退出时请求Application关闭。
+/// 订阅缺口重新读取权威快照，后台准备只提交通过版本复核的结果
 pub async fn run_with_setup<F, Fut>(client: Client, bindings: Bindings, setup: F) -> Result<()>
 where
     F: FnOnce(components::DesktopSession) -> Fut,
@@ -106,26 +111,38 @@ where
                 dirty = true;
                 has_prepared = true;
             }
-            Some(result)=syncing.join_next(),if !syncing.is_empty()=>{
-                let (ticket,result)=result.map_err(|error|Error::Protocol(format!("快照同步任务失败：{error}")))?;
+            Some(result) = syncing.join_next(), if !syncing.is_empty() => {
+                let (ticket, result) = result.map_err(|error| {
+                    Error::Protocol(format!("快照同步任务失败：{error}"))
+                })?;
                 result?;
                 // 同步期间若又收到变化，继续获取下一份快照，不能静默丢掉这些事件
-                refresh=refresh_ticket!=ticket;
-                dirty=true;
-                needs_prepare=true;
+                refresh = refresh_ticket != ticket;
+                dirty = true;
+                needs_prepare = true;
             },
-            event=input.next()=>match event{
-                Some(Ok(Event::Key(key))) if key.kind==KeyEventKind::Press=>{
+            event = input.next() => match event {
+                Some(Ok(Event::Key(key))) if key.kind == KeyEventKind::Press => {
                     match ui.dispatch(components::InputAction::Key(key)).await {
                         Ok(response) => {
                             quitting = response.quitting;
                             if let Some(command) = response.command {
-                                ui.dispatch(components::InputAction::Notice("Request pending…".into())).await?;
-                                queue_command(&mut pending, &bridge, &completed, command, response.auto_assign);
+                                ui.dispatch(components::InputAction::Notice(
+                                    "Request pending…".into(),
+                                )).await?;
+                                queue_command(
+                                    &mut pending,
+                                    &bridge,
+                                    &completed,
+                                    command,
+                                    response.auto_assign,
+                                );
                             }
                         }
                         Err(error) => {
-                            ui.dispatch(components::InputAction::Notice(error.to_string())).await?;
+                            ui.dispatch(components::InputAction::Notice(
+                                error.to_string(),
+                            )).await?;
                         }
                     }
                     dirty = true;
@@ -138,7 +155,9 @@ where
                 }
                 Some(Ok(Event::Mouse(event))) => {
                     if let Err(error) = ui.dispatch(components::InputAction::Mouse(event)).await {
-                        ui.dispatch(components::InputAction::Notice(error.to_string())).await?;
+                        ui.dispatch(components::InputAction::Notice(
+                            error.to_string(),
+                        )).await?;
                     }
                     dirty = true;
                     needs_prepare = true;
@@ -151,27 +170,29 @@ where
                 None => break,
                 _ => {},
             },
-            event=events.recv()=>{
+            event = events.recv() => {
                 match event {
-                    Ok(event) if event.sequence>ui.sequence()=>{
+                    Ok(event) if event.sequence > ui.sequence() => {
                         let previous = deltas.last()
                             .map_or(ui.sequence(), |event: &next_agent::Event| event.sequence);
-                        if !refresh && matches!(event.kind,next_agent::EventKind::TextDelta{..})
+                        if !refresh
+                            && matches!(event.kind, next_agent::EventKind::TextDelta { .. })
                             && event.sequence == previous.saturating_add(1)
-                            && deltas.len()<4096 {
+                            && deltas.len() < 4096
+                        {
                             deltas.push(event);
-                        }else{
-                            refresh=true;
-                            refresh_ticket=refresh_ticket.wrapping_add(1);
+                        } else {
+                            refresh = true;
+                            refresh_ticket = refresh_ticket.wrapping_add(1);
                             deltas.clear();
                         }
                     },
-                    Err(_)=>{
-                        refresh=true;
-                        refresh_ticket=refresh_ticket.wrapping_add(1);
+                    Err(_) => {
+                        refresh = true;
+                        refresh_ticket = refresh_ticket.wrapping_add(1);
                         deltas.clear();
                     },
-                    _=>{},
+                    _ => {},
                 }
             },
             Some(result) = replies.recv() => {
@@ -184,10 +205,16 @@ where
                 refresh_ticket = refresh_ticket.wrapping_add(1);
                 dirty = true;
             }
-            _=tick.tick()=>{
-                while let Some(response)=ui.take_action_reply(){
+            _ = tick.tick() => {
+                while let Some(response) = ui.take_action_reply() {
                     if let Some(command) = response.command {
-                        queue_command(&mut pending, &bridge, &completed, command, response.auto_assign);
+                        queue_command(
+                            &mut pending,
+                            &bridge,
+                            &completed,
+                            command,
+                            response.auto_assign,
+                        );
                     }
                     if response.quitting {
                         quitting = true;
@@ -203,27 +230,33 @@ where
                     needs_prepare = true;
                 }
                 if refresh {
-                    if syncing.is_empty(){
-                        let (bridge,ui,ticket)=(bridge.clone(),ui.clone(),refresh_ticket);
-                        syncing.spawn_local(async move{
-                            let result=async{
-                                let snapshot=bridge.snapshot().await?;
-                                ui.dispatch(components::InputAction::Snapshot(Box::new(snapshot))).await?;
-                                Ok::<_,Error>(())
+                    if syncing.is_empty() {
+                        let (bridge, ui, ticket) = (
+                            bridge.clone(), ui.clone(), refresh_ticket,
+                        );
+                        syncing.spawn_local(async move {
+                            let result = async {
+                                let snapshot = bridge.snapshot().await?;
+                                ui.dispatch(components::InputAction::Snapshot(
+                                    Box::new(snapshot),
+                                )).await?;
+                                Ok::<_, Error>(())
                             }.await;
-                            (ticket,result)
+                            (ticket, result)
                         });
                     }
-                }else if !deltas.is_empty(){
-                    let update = components::InputAction::TextDeltas(std::mem::take(&mut deltas));
+                } else if !deltas.is_empty() {
+                    let update = components::InputAction::TextDeltas(
+                        std::mem::take(&mut deltas),
+                    );
                     if ui.dispatch(update).await.is_err() {
                         refresh = true;
                         refresh_ticket = refresh_ticket.wrapping_add(1);
                     }
-                    dirty=true;
-                    needs_prepare=true;
+                    dirty = true;
+                    needs_prepare = true;
                 }
-                if dirty{
+                if dirty {
                     if needs_prepare && preparing.is_empty() {
                         let (width, height) = terminal.size().await?;
                         let ui = ui.clone();

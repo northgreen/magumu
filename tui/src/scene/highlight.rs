@@ -15,11 +15,15 @@ use std::{
 )]
 #[component_value(name = "ui.highlight.declaration", version = 2)]
 #[serde(deny_unknown_fields)]
+/// 组件声明的视觉用途；不允许声明颜色或默认链接
 pub struct Declaration {
+    /// 有限语义组名
     pub name: String,
+    /// 用途描述，最多1024字节且无控制字符
     pub purpose: String,
 }
 impl Declaration {
+    /// 校验名称和用途边界；非法输入返回InvalidOutput
     pub fn validate(&self) -> Result<()> {
         if !valid_name(&self.name)
             || self.purpose.len() > 1024
@@ -35,12 +39,19 @@ impl Declaration {
 )]
 #[component_value(name = "ui.theme.effect", version = 2)]
 #[serde(rename_all = "snake_case")]
+/// 主题可添加或移除的文字效果
 pub enum Effect {
+    /// 粗体
     Bold,
+    /// 暗化
     Dim,
+    /// 斜体
     Italic,
+    /// 下划线
     Underline,
+    /// 前景背景反转
     Reverse,
+    /// 删除线
     Strike,
 }
 impl Effect {
@@ -60,17 +71,25 @@ impl Effect {
 )]
 #[component_value(name = "ui.theme.assignment", version = 2)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+/// 一个主题组的完整赋值；覆盖时整体替换，不逐字段合并
 pub enum Assignment {
+    /// 复用另一个主题组，编译时检测缺失目标和循环
     Link {
+        /// 被链接组名
         group: String,
     },
+    /// 具体颜色与效果，仅由主题持有
     Style {
+        /// 前景颜色或调色板名称；None继承基础样式
         #[serde(default)]
         foreground: Option<String>,
+        /// 背景颜色或调色板名称；None继承基础样式
         #[serde(default)]
         background: Option<String>,
+        /// 要添加的文字效果
         #[serde(default)]
         add: Vec<Effect>,
+        /// 要移除的文字效果，不得与add重叠
         #[serde(default)]
         remove: Vec<Effect>,
     },
@@ -80,15 +99,19 @@ pub enum Assignment {
 )]
 #[component_value(name = "ui.theme.definition", version = 2)]
 #[serde(deny_unknown_fields)]
+/// 严格主题输入；反序列化拒绝重复键，编译后才可原子发布
 pub struct Theme {
+    /// 最多256个命名颜色
     #[serde(default, deserialize_with = "unique_map")]
     pub palette: BTreeMap<String, String>,
+    /// 最多4096个语义组赋值
     #[serde(default, deserialize_with = "unique_map")]
     pub groups: BTreeMap<String, Assignment>,
 }
 /// 已解析样式只依赖主题版本；不会修改节点内容版本或几何缓存
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedTheme {
+    /// 主题权威分配的版本，不参与内容/布局缓存键
     pub revision: u64,
     styles: Arc<BTreeMap<String, Style>>,
     focused: Option<bool>,
@@ -119,9 +142,11 @@ impl ResolvedTheme {
         }
         self
     }
+    /// 判断组是否有编译后赋值，不要求该组由当前内容声明
     pub fn assigned(&self, group: &str) -> bool {
         self.styles.contains_key(group)
     }
+    /// 查询实际样式；未知组为空，ui.selected另叠加当前窗口焦点样式
     pub fn style(&self, group: &str) -> Style {
         if group == "ui.selected"
             && let Some(focused) = self.focused
@@ -142,6 +167,7 @@ impl ResolvedTheme {
         }
         self.styles.get(group).copied().unwrap_or_default()
     }
+    /// 返回声明中未赋值的去重组名，按名称排序
     pub fn unassigned<'a>(
         &self,
         declarations: impl IntoIterator<Item = &'a Declaration>,

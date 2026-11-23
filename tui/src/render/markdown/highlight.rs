@@ -33,6 +33,8 @@ struct Stream {
     lines: Vec<Line<'static>>,
 }
 static ENGINE: OnceLock<Mutex<RefCell<Engine>>> = OnceLock::new();
+// Highlighter有可变内部状态，计算池调用在此短期独占整个引擎；闭包只做同步CPU工作。
+// 不能持此锁等待组件或Ui，否则会让语法着色把异步准备队列互相阻塞。
 fn with_engine<T>(handler: impl FnOnce(&RefCell<Engine>) -> T) -> T {
     let guard = ENGINE
         .get_or_init(|| Mutex::new(RefCell::new(Engine::default())))
@@ -139,6 +141,7 @@ pub(super) fn code(source: &str, name: &str) -> Vec<Line<'static>> {
             .or_insert_with(|| configuration(name))
             .as_ref()
         else {
+            // None也是已尝试的grammar/query结果，避免每次投影重复编译坏配置。
             return plain();
         };
         crate::scene::statistics::highlight();

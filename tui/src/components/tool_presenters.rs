@@ -15,6 +15,7 @@ use next_agent::{Error, Result, ToolExecution};
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio::sync::watch;
+/// 工具展示器目录接口，不授予工具execute能力
 pub const INTERFACE: &str = "ui.tool_presenters/v2";
 #[cfg(test)]
 mod contract_tests {
@@ -103,6 +104,9 @@ pub use registration::PresenterRegistryClient as ToolPresenterRegistryClient;
 pub struct ToolPresenter;
 #[component_interface(namespace = "ui", name = "tool_presenter", version = 2)]
 impl ToolPresenter {
+    /// 在计算池校验只读请求并构造Document；不读目标文件或重新执行原工具
+    ///
+    /// 请求版本/内容标识或输出预算无效返回InvalidOperation，原始执行记录不变
     pub async fn project(&self, request: Request) -> composition_compat::Result<Document> {
         tokio::task::spawn_blocking(move || {
             request.validate().map_err(foreign)?;
@@ -158,30 +162,41 @@ impl super::registrations::OwnedRegistration for Entry {
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.tool_presenter.registration", version = 2)]
+/// 将展示器绑定到宿主签发的原工具代次；名称本身不足以证明来源
 pub struct Registration {
+    /// 原工具名称
     pub tool: String,
+    /// 工具提供者generation，不是展示请求版本
     pub generation: u64,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.tool_presenter.request", version = 2)]
+/// 不包含执行能力的工具结果快照
 pub struct Request {
+    /// 必须为2，与组件major保持一致
     pub version: u32,
+    /// 紧凑卡片或完整详情
     pub mode: Mode,
     /// 只读快照的内容标识，不是授权令牌；缓存还必须区分提供者代次和mode
     pub content_version: String,
+    /// 原Run/call/session/generation对应的只读执行记录
     pub execution: ToolExecution,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.tool_presenter.mode", version = 2)]
+/// 独立缓存的展示模式；失败回退不改变工具终态
 pub enum Mode {
+    /// 会话内折叠卡片
     Compact,
+    /// 详情预览，允许格式化完整RAW记录
     Detail,
 }
 impl Request {
+    /// 校验version=2及非空、最多128字节的内容标识，失败返回Protocol
     pub fn validate(&self) -> Result<()> {
         if self.version != 2 {
             return Err(bridge("未知展示请求版本"));
@@ -207,9 +222,11 @@ fn id(name: &str) -> InterfaceId {
         major: 2,
     }
 }
+/// 只读展示器契约
 pub fn presenter_contract() -> Contract {
     ToolPresenter::contract()
 }
+/// 展示注册目录契约
 pub fn contract() -> Contract {
     registration::contract()
 }

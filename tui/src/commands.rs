@@ -18,10 +18,15 @@ use crate::editor::Editor;
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.command.description", version = 2)]
+/// 目录中的拥有型命令描述；名称与generation共同固定候选目标
 pub struct SlashCommand {
+    /// 含前导斜杠的唯一命令词
     pub name: String,
+    /// 参数语法展示，不是解析器或权限声明
     pub usage: String,
+    /// 面向用户的中文用途说明
     pub description: String,
+    /// 可选键序列，由Keymap目录编译为command:动作
     #[serde(default)]
     pub shortcut: Option<String>,
     #[serde(default)]

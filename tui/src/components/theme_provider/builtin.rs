@@ -3,6 +3,7 @@ use super::{legacy_theme, style};
 use crate::scene::highlight::{Assignment, Effect, Theme};
 use std::collections::BTreeMap;
 
+/// 与宿主配置共用的固定内置名称，包含官方flavor及legacy
 pub const BUILTINS: &[&str] = next_agent::theme::BUILTIN_THEMES;
 
 #[derive(serde::Deserialize)]

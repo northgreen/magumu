@@ -39,18 +39,22 @@ mod contract_tests {
         );
     }
 }
+/// 宿主签发的工具描述门面；Object来源与原提供者绑定，不导出execute
 pub struct ReadOnlyToolBinding {
     description: ToolSpec,
 }
 #[component_interface(namespace = "ui", name = "tool_binding_template", version = 2)]
 impl ReadOnlyToolBinding {
+    /// 克隆原工具描述，不执行工具、不重新发现同名提供者
     pub fn describe(&self) -> composition_compat::Result<ToolSpec> {
         Ok(self.description.clone())
     }
 }
+/// 返回按工具名UTF-8十六进制及generation隔离的稳定接口名
 pub fn interface(spec: &ToolSpec) -> String {
     contract(spec).interface.key()
 }
+/// 为原工具代次生成只读describe契约；形状相同不代替Object真实来源校验
 pub fn contract(spec: &ToolSpec) -> Contract {
     let encoded = spec
         .name

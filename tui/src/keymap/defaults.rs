@@ -1,3 +1,4 @@
+//! 默认键位的纯声明源；动作身份由提供者声明，实际匹配与执行不在此发生
 use super::{Binding, Config, Hydra, Mode};
 use std::collections::BTreeMap;
 fn bindings(pairs: &[(&str, &str)]) -> Vec<Binding> {

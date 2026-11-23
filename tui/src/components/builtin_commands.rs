@@ -26,12 +26,16 @@ impl BuiltinCommands {
 fn contract() -> composition_compat::Contract {
     BuiltinCommands::contract()
 }
+/// 宿主内置命令处理器；业务控制和主题管理能力只由可信装配器注入
 pub struct CommandHandler {
     control: super::control::ControlClient,
     theme: super::appearance::ThemeManagerClient,
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl CommandHandler {
+    /// 在原调用上下文处理明确提交文本，返回受限Builtin或具体业务错误
+    ///
+    /// /theme使用统一管理权威，文件加载先完成读取，业务提交仍交协调器确认
     pub async fn invoke(
         &self,
         context: GuestContext,

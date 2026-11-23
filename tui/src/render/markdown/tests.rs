@@ -8,9 +8,11 @@ fn plain(lines: &[Line<'_>]) -> String {
 }
 #[test]
 fn inline_emphasis_lists_links_and_safe_html_are_rendered() {
-    let lines = render(
-        "# 标题\n\n**粗体** *斜体* ~~删除~~ `code` [链接](https://example.invalid)\n\n- [x] 完成\n- [ ] 待做\n\n> 引用\n\n<script>unsafe</script>",
-    );
+    let lines = render(concat!(
+        "# 标题\n\n**粗体** *斜体* ~~删除~~ `code` ",
+        "[链接](https://example.invalid)\n\n- [x] 完成\n- [ ] 待做\n\n",
+        "> 引用\n\n<script>unsafe</script>",
+    ));
     let text = plain(&lines);
     for part in [
         "标题",
@@ -91,7 +93,11 @@ fn table_and_nested_lists_keep_all_cells_and_markers() {
 }
 #[tokio::test]
 async fn streaming_final_cache_matches_full_parse_and_tables_remain_width_independent() {
-    let source = "中文\n===\n\n| key | value |\n| :--- | ---: |\n| alpha | beta gamma delta |\n\n```rust\nfn main() { println!(\"done\"); }\n```\n\n**complete**\n";
+    let source = concat!(
+        "中文\n===\n\n| key | value |\n| :--- | ---: |\n",
+        "| alpha | beta gamma delta |\n\n```rust\n",
+        "fn main() { println!(\"done\"); }\n```\n\n**complete**\n",
+    );
     for (index, _) in source.char_indices().step_by(7) {
         prepare(vec![Source {
             owner: 0,

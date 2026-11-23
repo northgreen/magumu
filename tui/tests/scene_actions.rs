@@ -11,11 +11,27 @@ use ratatui::{Terminal, backend::TestBackend};
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 #[tokio::test]
 async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity() {
-    tokio::task::LocalSet::new().run_until(async{
-        let app=Application::new();let client=start_in_application(app.clone(),Config::demo(),BTreeMap::from([("demo".into(),Rc::new(DemoModel)as Rc<dyn Model>)]),Tools::in_application(app.clone()),Journal::memory(),Snapshot::default()).unwrap();
-        let desktop=DesktopSession::mount(&client,Bindings::default()).await.unwrap();
-        let mut loader=Loader::new(app.executor(),app.interfaces());loader.backend("lua",composition_lua::LuaJit).unwrap();
-        let source=r#"return function(ctx)
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+}
+
+async fn scenario() {
+    // 准备真实Application与Lua动作；不调用外部模型或读取用户配置。
+    let app = Application::new();
+    let client = start_in_application(
+        app.clone(),
+        Config::demo(),
+        BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+        Tools::in_application(app.clone()),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    let desktop = DesktopSession::mount(&client, Bindings::default())
+        .await
+        .unwrap();
+    let mut loader = Loader::new(app.executor(), app.interfaces());
+    loader.backend("lua", composition_lua::LuaJit).unwrap();
+    let source = r#"return function(ctx)
             local p=protocol(ctx)
             local buffer=ctx:require('ui.desktop/v2'):attach('test.node.action','NODE ACTION')
             local surface=buffer:surface()
@@ -30,9 +46,20 @@ async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity(
                 buffer:update(buffer:revision(),'NODE_CLICK_RESULT')
                 return 'NODE_CLICK_DONE_'..calls
             end})
-            p.call(actions,'ui.actions/v2','register',{{id='example.node',description='节点动作',version=1,parameters={kind='String'}},handler})
+            p.call(actions,'ui.actions/v2','register',{{
+                id='example.node',description='节点动作',
+                version=1,parameters={kind='String'},
+            },handler})
             local function update(action,version,value)
-                return p.call(surface,'ui.surface/v2','commit',{{revision=surface:revision(),edits={{op='put',node={id=1,click={id=action,version=version,arguments=value},content={kind='text',runs={{text='CLICK_NODE'}}}}},{op='root',id=1}}}})
+                local node={
+                    id=1,
+                    click={id=action,version=version,arguments=value},
+                    content={kind='text',runs={{text='CLICK_NODE'}}},
+                }
+                return p.call(surface,'ui.surface/v2','commit',{{
+                    revision=surface:revision(),
+                    edits={{op='put',node=node},{op='root',id=1}},
+                }})
             end
             assert(not pcall(function()update('ui.quit',1,'accepted')end),'节点不能借用宿主动作')
             assert(not pcall(function()update('example.node',2,'accepted')end),'公开版本必须匹配')
@@ -40,18 +67,86 @@ async fn lua_node_click_uses_its_own_action_and_delivers_original_node_identity(
             update('example.node',1,'accepted')
             buffer:open(false)
         end"#;
-        let component=loader.load(Definition{name:"node.action".into(),backend:"lua".into(),source:support::lua(source),inject:vec!["ui.desktop/v2".into(),"ui.actions/v2".into()],provide:vec![]}).unwrap();
-        let provider=app.mount_in(&desktop.owner_context(),component).await.unwrap();
-        desktop.dispatch(InputAction::Prepare{width:120,height:40}).await.unwrap();
-        let mut terminal=Terminal::new(TestBackend::new(120,40)).unwrap();terminal.draw(|frame|desktop.draw(frame)).unwrap();
-        let cells=terminal.backend().buffer();let mut point=None;
-        for y in 0..40{for x in 0..110{if "CLICK_NODE".chars().enumerate().all(|(index,c)|cells[(x+index as u16,y)].symbol()==c.to_string()){point=Some((x,y));}}}
-        let(x,y)=point.expect("node must be on the actual screen");
-        desktop.dispatch(InputAction::Mouse(MouseEvent{kind:MouseEventKind::Down(MouseButton::Left),column:x,row:y,modifiers:KeyModifiers::NONE})).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(3),async{loop{let snapshot=desktop.inspect().await.unwrap();if snapshot.message=="NODE_CLICK_DONE_1"{assert!(snapshot.buffers.iter().any(|buffer|buffer.text=="NODE_CLICK_RESULT"));break;}tokio::task::yield_now().await;}}).await.unwrap();
-        desktop.dispatch(InputAction::Mouse(MouseEvent{kind:MouseEventKind::Down(MouseButton::Left),column:x,row:y,modifiers:KeyModifiers::NONE})).await.unwrap();
-        assert_eq!(desktop.inspect().await.unwrap().message,"NODE_CLICK_DONE_1","旧画面的命中不能重放已消失的节点动作");
-        assert!(client.snapshot().await.unwrap().runs.is_empty());
-        app.retire(provider).await.unwrap();desktop.close().await.unwrap();client.shutdown().await.unwrap();app.shutdown().await.unwrap();assert_eq!(app.executor().live_endpoints(),0);
-    }).await
+    let component = loader
+        .load(Definition {
+            name: "node.action".into(),
+            backend: "lua".into(),
+            source: support::lua(source),
+            inject: vec!["ui.desktop/v2".into(), "ui.actions/v2".into()],
+            provide: vec![],
+        })
+        .unwrap();
+    let provider = app
+        .mount_in(&desktop.owner_context(), component)
+        .await
+        .unwrap();
+    desktop
+        .dispatch(InputAction::Prepare {
+            width: 120,
+            height: 40,
+        })
+        .await
+        .unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|frame| desktop.draw(frame)).unwrap();
+    let cells = terminal.backend().buffer();
+    let mut point = None;
+    for y in 0..40 {
+        for x in 0..110 {
+            if "CLICK_NODE"
+                .chars()
+                .enumerate()
+                .all(|(index, c)| cells[(x + index as u16, y)].symbol() == c.to_string())
+            {
+                point = Some((x, y));
+            }
+        }
+    }
+    let (x, y) = point.expect("node must be on the actual screen");
+
+    // 在实际已画出的单元格触发点击，并等待异步动作的真实结果。
+    click(&desktop, x, y).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let snapshot = desktop.inspect().await.unwrap();
+            if snapshot.message == "NODE_CLICK_DONE_1" {
+                assert!(
+                    snapshot
+                        .buffers
+                        .iter()
+                        .any(|buffer| { buffer.text == "NODE_CLICK_RESULT" })
+                );
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // 原Surface已由纯文本替换；旧位置不能重放原节点动作。
+    click(&desktop, x, y).await;
+    assert_eq!(
+        desktop.inspect().await.unwrap().message,
+        "NODE_CLICK_DONE_1",
+        "旧画面的命中不能重放已消失的节点动作"
+    );
+    assert!(client.snapshot().await.unwrap().runs.is_empty());
+    app.retire(provider).await.unwrap();
+    desktop.close().await.unwrap();
+    client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+async fn click(desktop: &DesktopSession, x: u16, y: u16) {
+    desktop
+        .dispatch(InputAction::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }))
+        .await
+        .unwrap();
 }
