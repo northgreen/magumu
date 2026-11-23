@@ -1,11 +1,20 @@
 use super::config::validate_config;
 use super::*;
+use rusqlite::OptionalExtension;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
+
+// 与publish的事务上限一致；失败重排也占一个action，限制每轮实际检查数。
+const CONDITION_BATCH: usize = 100;
+
+struct GeneratedReply {
+    reply: JobReply,
+    condition_error: Option<Error>,
+}
 
 /// 取消状态属于维护器，不属于模型；关闭会立即唤醒在途select并丢弃实际模型future
 pub struct MaintenanceRunner {
@@ -156,10 +165,6 @@ impl MaintenanceRunner {
         self.run(JobKind::EvaluateNotes, None)
             .await
             .map(|publication| vec![publication])
-            .or_else(|error| match error {
-                Error::LeaseLost => Ok(Vec::new()),
-                error => Err(error),
-            })
     }
 
     fn admit_due(&self, last_run: &Cell<Option<u64>>) -> Result<bool> {
@@ -228,16 +233,19 @@ impl MaintenanceRunner {
             .iter_mut()
             .find(|s| s.kind == kind)
         {
-            status.last_error = result.as_ref().err().cloned();
+            status.last_error = match &result {
+                Ok((_, condition_error)) => condition_error.clone(),
+                Err(error) => Some(error.clone()),
+            };
         }
-        result
+        result.map(|(publication, _)| publication)
     }
 
     async fn run_enabled(
         &self,
         kind: JobKind,
         prefix: Option<ClosedPrefix>,
-    ) -> Result<Publication> {
+    ) -> Result<(Publication, Option<Error>)> {
         if kind != JobKind::EvaluateNotes && self.config.model.is_empty() {
             return Err(Error::Invalid("维护模型未指定".into()));
         }
@@ -268,7 +276,7 @@ impl MaintenanceRunner {
         prefix: Option<ClosedPrefix>,
         lease: &JobLease,
         cancel: CancellationToken,
-    ) -> Result<Publication> {
+    ) -> Result<(Publication, Option<Error>)> {
         let entries: Vec<_> = self
             .store
             .list(&self.principal)?
@@ -294,7 +302,10 @@ impl MaintenanceRunner {
             max_tokens: reserved_tokens,
             tool_allowlist: Vec::new(),
         };
-        let mut reply = self.execute(request, lease, cancel.clone()).await?;
+        let GeneratedReply {
+            mut reply,
+            condition_error,
+        } = self.execute(request, lease, cancel.clone()).await?;
         if !self.enabled.get() || cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -333,7 +344,7 @@ impl MaintenanceRunner {
             publication.clone(),
             self.clock.now_ms(),
         )?;
-        Ok(publication)
+        Ok((publication, condition_error))
     }
 
     async fn execute(
@@ -341,7 +352,7 @@ impl MaintenanceRunner {
         request: JobRequest,
         lease: &JobLease,
         cancel: CancellationToken,
-    ) -> Result<JobReply> {
+    ) -> Result<GeneratedReply> {
         let work = self.generate(request, cancel.clone());
         tokio::pin!(work);
         let mut heartbeat = tokio::time::interval(Duration::from_millis(self.config.lease_ms / 3));
@@ -361,63 +372,136 @@ impl MaintenanceRunner {
             }
         }
     }
-    async fn generate(&self, request: JobRequest, cancel: CancellationToken) -> Result<JobReply> {
+    async fn generate(
+        &self,
+        request: JobRequest,
+        cancel: CancellationToken,
+    ) -> Result<GeneratedReply> {
         if request.kind != JobKind::EvaluateNotes {
-            return self.model.generate(request, cancel).await;
+            return self
+                .model
+                .generate(request, cancel)
+                .await
+                .map(|reply| GeneratedReply {
+                    reply,
+                    condition_error: None,
+                });
         }
         let checker = self
             .checker
             .as_ref()
             .ok_or_else(|| Error::Invalid("缺少外部条件检查器".into()))?;
         let mut actions = Vec::new();
-        for entry in request.entries {
+        let mut condition_error = None;
+        for entry in self.condition_batch(request.entries)? {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let action = match self
+                .condition_action(checker.as_ref(), &entry, cancel.clone())
+                .await
+            {
+                Ok(action) => action,
+                Err(error @ (Error::Cancelled | Error::LeaseLost | Error::Disabled)) => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    // 持久化退避参与下一轮排序，永久失败的note不占据批次首部。
+                    condition_error.get_or_insert(error);
+                    MaintenanceAction::ScheduleCondition {
+                        id: entry.id,
+                        revision: entry.revision,
+                        next_check_ms: self.clock.now_ms().saturating_add(self.config.schedule_ms),
+                    }
+                }
+            };
+            actions.push(action);
+        }
+        Ok(GeneratedReply {
+            reply: JobReply {
+                actions,
+                usage: Usage {
+                    input_tokens: 0,
+                    output_tokens: 0,
+                },
+            },
+            condition_error,
+        })
+    }
+
+    /// 未检查者先行，其后按持久化到期时间/id公平推进；重启不丢轮次。
+    fn condition_batch(&self, entries: Vec<Entry>) -> Result<Vec<Entry>> {
+        let mut due = Vec::new();
+        let db = self.store.db.borrow();
+        for entry in entries {
             if entry.state != EntryState::Pending {
                 continue;
             }
-            let EntryKind::Note {
-                condition: Some(condition),
-                ..
-            } = entry.kind
-            else {
-                continue;
-            };
-            if !self
-                .store
-                .condition_due(entry.id, entry.revision, self.clock.now_ms())?
-            {
+            if !matches!(
+                &entry.kind,
+                EntryKind::Note {
+                    condition: Some(_),
+                    ..
+                }
+            ) {
                 continue;
             }
-            let observation = checker
-                .check(Condition::parse(&condition)?, cancel.clone())
-                .await?;
-            if let Some(evidence) = observation.evidence {
-                actions.push(MaintenanceAction::Surface {
-                    id: entry.id,
-                    revision: entry.revision,
-                    evidence,
-                });
-            } else {
-                if observation.next_check_ms <= self.clock.now_ms()
-                    || observation.next_check_ms
-                        > self.clock.now_ms().saturating_add(31_622_400_000)
-                {
-                    return Err(Error::Invalid(
-                        "condition next_check必须在未来一年内".into(),
-                    ));
-                }
-                actions.push(MaintenanceAction::ScheduleCondition {
-                    id: entry.id,
-                    revision: entry.revision,
-                    next_check_ms: observation.next_check_ms,
-                });
+            let next_check: u64 = db
+                .query_row(
+                    "SELECT next_check FROM condition_checks WHERE id=?1 AND revision=?2",
+                    rusqlite::params![entry.id, entry.revision],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            if next_check <= self.clock.now_ms() {
+                due.push((next_check, entry));
             }
         }
-        Ok(JobReply {
-            actions,
-            usage: Usage {
-                input_tokens: 0,
-                output_tokens: 0,
-            },
+        due.sort_by_key(|(next_check, entry)| (*next_check, entry.id));
+        Ok(due
+            .into_iter()
+            .take(CONDITION_BATCH)
+            .map(|(_, entry)| entry)
+            .collect())
+    }
+
+    async fn condition_action(
+        &self,
+        checker: &dyn ConditionChecker,
+        entry: &Entry,
+        cancel: CancellationToken,
+    ) -> Result<MaintenanceAction> {
+        let EntryKind::Note {
+            condition: Some(condition),
+            ..
+        } = &entry.kind
+        else {
+            return Err(Error::Invalid("条件批次包含非smart note".into()));
+        };
+        let observation = checker.check(Condition::parse(condition)?, cancel).await?;
+        if let Some(evidence) = observation.evidence {
+            if evidence.trim().is_empty() || evidence.len() > 262_144 {
+                return Err(Error::Invalid("维护结果需要有界非空证据".into()));
+            }
+            return Ok(MaintenanceAction::Surface {
+                id: entry.id,
+                revision: entry.revision,
+                evidence,
+            });
+        }
+        let now = self.clock.now_ms();
+        if observation.next_check_ms <= now
+            || observation.next_check_ms > now.saturating_add(31_622_400_000)
+        {
+            return Err(Error::Invalid(
+                "condition next_check必须在未来一年内".into(),
+            ));
+        }
+        Ok(MaintenanceAction::ScheduleCondition {
+            id: entry.id,
+            revision: entry.revision,
+            next_check_ms: observation.next_check_ms,
         })
     }
 }
