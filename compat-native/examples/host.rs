@@ -9,7 +9,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut args = std::env::args().skip(1);
             let path = args.next().ok_or("用法：host 动态库路径 Lua脚本路径")?;
             let source = std::fs::read_to_string(args.next().ok_or("缺少Lua脚本路径")?)?;
-            // 显式用户提供的可信原生代码；ABI遵守要求见compat-native/README.md
+            // SAFETY: 示例要求用户只传入可信库并遵守 ABI 内存及非阻塞合同；
+            // runtime 与 executor 完成清理前一直保留 library 句柄
             let library = unsafe { NativeLibrary::open(path) }?;
             let interfaces = Interfaces::default();
             let name = interfaces.declare_contract(library.contract().clone())?;
@@ -48,6 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .get(script)
                 .filter(|f| f.state != FiberState::Active)
                 .map(|f| format!("脚本失败：{:?}", f.error));
+            // 先退役内核资源，再释放后端与执行器，最后检查实例及代码租约
             runtime.shutdown().await?;
             drop(loader);
             executor.close().await?;

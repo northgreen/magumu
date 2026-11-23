@@ -5,6 +5,7 @@ use std::{
     process::Command,
 };
 
+/// 固定宿主哈希与测试独占产物集合，不拥有共享依赖缓存
 pub struct Fixture {
     directory: tempfile::TempDir,
     target: PathBuf,
@@ -14,10 +15,12 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    /// 子进程私有临时目录；调用者等待子进程退出后才可销毁 Fixture
     pub fn directory(&self) -> &Path {
         self.directory.path()
     }
 
+    /// 固定当前宿主二进制哈希，随后构建模块不得改变此宿主
     pub fn new() -> Self {
         let host = std::env::current_exe().unwrap();
         Self {
@@ -29,6 +32,8 @@ impl Fixture {
         }
     }
 
+    /// 用独有包名前缀离线构建未知模块并复制到私有目录，随后核对宿主未变
+    /// 根 target 中仅本 fixture 的包产物归自己回收，依赖缓存保持共享
     pub fn build(&mut self, label: &str, source: &str) -> (PathBuf, String) {
         // 随机临时目录名给包和库建立独有前缀，不会清理其他测试的模块。
         let suffix = self.directory.path().file_name().unwrap().to_string_lossy();

@@ -1,3 +1,5 @@
+//! 借用输入的完整帧预扫描，不构建值树；在分配重复键集合前检查最小预算
+//! 深度、节点、UTF-8、有限浮点与尾随字节在进入 Serde 前统一拒绝
 use super::*;
 use std::collections::BTreeSet;
 
@@ -67,13 +69,11 @@ impl<'a> Scanner<'a> {
         if count > MAX_CONTAINER_ITEMS {
             return Err(CodecError::Limit("container"));
         }
-        // Keys are not value nodes, but every container item contributes at
-        // least one value. Reject impossible budgets before allocating keys.
+        // 键不计值节点，每项至少有一个值；分配键集合前先拒绝不可能的预算
         if count > MAX_NODES.saturating_sub(self.nodes) {
             return Err(CodecError::Limit("nodes"));
         }
-        // Every entry needs at least one byte (two for a map); reject claims
-        // before building the duplicate-key set or traversing child values.
+        // 数组每项至少一字节，映射至少两字节；遍历/分配前拒绝虚报的长度
         let minimum = count * if map { 2 } else { 1 };
         if minimum > self.bytes.len().saturating_sub(self.position) {
             return Err(CodecError::Truncated);
@@ -93,10 +93,9 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
     fn named_tag(&self, key: &str) -> Result<()> {
-        // Serde's derived enum identifier visitors also accept ordinal integers.
-        // Native Wire/Shape/Request/Response tags never do. User fields with
-        // these names remain valid: their values are wrapped Wire/Shape maps,
-        // not bare integers, so this does not reserve business field names.
+        // Serde 派生的枚举标识读取器还接受序号整数，原生协议不接受。
+        // 同名业务字段仍合法，其值包装成 Wire/Shape 映射而非裸整数，
+        // 因此这里不保留业务字段名
         if !matches!(key, "kind" | "operation" | "state") {
             return Ok(());
         }

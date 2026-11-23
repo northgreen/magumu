@@ -1,8 +1,7 @@
-//! Map-only protocol decoding, including values buffered by Serde enum visitors.
+//! 协议根与嵌套 schema 的 map-only 解码，包含 Serde 枚举缓冲过的内容
 //!
-//! Checking only the outer deserializer is insufficient: adjacent-tagged enums
-//! buffer their content and later deserialize it independently. Every nested
-//! protocol object therefore enters through this visitor as well.
+//! 仅检查外层不够：相邻标签枚举会缓存载荷并独立重读。所有嵌套协议对象
+//! 也必须进入 map visitor，正常 List/Tuple/arguments 序列不受影响
 mod contract;
 mod wire;
 
@@ -50,7 +49,7 @@ impl super::ProtocolDecode for composition_compat::Method {
     }
 }
 
-/// Preserve real sequences while rejecting Serde's positional struct fallback.
+/// 保留真实序列，只拒绝 Serde 将位置数组当成具名结构的回退
 struct Object<T>(T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {

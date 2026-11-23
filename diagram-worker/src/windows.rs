@@ -10,8 +10,13 @@ use windows_sys::Win32::{
     },
 };
 
+/// 独占 Job 句柄；释放会终止 Job 内进程，但宿主仍须 wait 回收 Child
 pub struct Isolation(HANDLE);
 impl Isolation {
+    /// 创建带内存上限及 kill-on-close 的 Job，再将 child 绑定其中
+    ///
+    /// 调用前不能发送源码；任一 OS 操作失败返回原错误并关闭已建句柄。
+    /// 成功后须保留守卫至进程结束，失败路径由宿主终止并回收 child
     pub fn attach(child: &std::process::Child) -> io::Result<Self> {
         // SAFETY:空安全描述符和名字创建匿名、不继承的Job；所有权立即移入RAII
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -52,6 +57,8 @@ impl Drop for Isolation {
 }
 
 /// 在读完握手后检查当前Job，拒绝绕过父进程单独运行的无预算worker
+///
+/// 查询失败返回 OS 错误，缺少必要标志或内存限制返回 PermissionDenied
 pub fn check_limits() -> io::Result<()> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     // SAFETY:NULL表示本进程所属Job；输出缓冲区及长度匹配结构定义

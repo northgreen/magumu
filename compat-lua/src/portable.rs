@@ -1,4 +1,8 @@
 //! Lua语言组件的稳定ABI入口；解释器及Lua对象完全留在动态库中
+//!
+//! 与静态 LuaJit 不同，这里只通过显式委托的 Kernel 能力操作宿主。
+//! Prepare 保存源码并只编译语法，Instantiate 创建 VM；VM 释放先 defer 登记，
+//! 用户逆操作后登记，按 LIFO 保证释放对象表之前清理所有脚本副作用
 mod backend;
 mod call_scope;
 mod context;
@@ -14,6 +18,7 @@ use std::collections::BTreeMap;
 fn error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
+/// 声明语言名、所需限制能力及空 options schema，不创建 VM 或执行脚本
 pub fn description() -> language::Description {
     language::Description {
         name: "lua".into(),
@@ -21,6 +26,7 @@ pub fn description() -> language::Description {
         options: language::OptionsSchema::Record(BTreeMap::new()),
     }
 }
+/// 创建 ABI 根模块，导出 LanguageBackend/v2；工厂实例的 VM 由 Kernel 管理清理
 pub fn module() -> Module {
     backend::module()
 }
@@ -101,11 +107,12 @@ fn activation_result(
     let output = values::from_lua(&lua, &bridge, value, 0)
         .map_err(error)
         .and_then(|output| {
-            if matches!(output,Wire::Guest(ref value)if value.contract.is_some())
-                || matches!(&output, Wire::List(objects) if objects.iter().all(
-                    |object| matches!(object, Wire::Guest(value) if value.contract.is_some())
-                ))
-            {
+            if matches!(
+                output,
+                Wire::Guest(ref value) if value.contract.is_some()
+            ) || matches!(&output, Wire::List(objects) if objects.iter().all(
+                |object| matches!(object, Wire::Guest(value) if value.contract.is_some())
+            )) {
                 Ok(output)
             } else {
                 Err("激活需返回逆操作函数、自描述对象或对象列表".into())
@@ -124,6 +131,7 @@ fn continuation(lua: &Lua, bridge: &Bridge, next: Option<Function>) -> Result<Wi
         None => Ok(Wire::Null),
     }
 }
+/// 限额在顶层求值前一次性安装，回调不会重置累计指令数或截止时间
 fn configure(lua: &Lua, limits: &language::Limits) -> Result<(), String> {
     limits.validate().map_err(error)?;
     if limits.instructions.is_some() || limits.wall_time_ms.is_some() {
@@ -151,6 +159,7 @@ fn configure(lua: &Lua, limits: &language::Limits) -> Result<(), String> {
         .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
     let count = std::cell::Cell::new(0u64);
     lua.set_global_hook(
+        // 使用全局 hook 让 mlua 创建的 async 协程也受同一 VM 预算约束
         mlua::HookTriggers::new().every_nth_instruction(1000),
         move |_, _| {
             count.set(count.get().saturating_add(1000));
@@ -167,6 +176,7 @@ fn configure(lua: &Lua, limits: &language::Limits) -> Result<(), String> {
     .map_err(error)?;
     Ok(())
 }
+/// 结果与脚本逆操作分别保留；Err 不得抹去必须由内核登记的清理责任
 fn finish(
     lua: Lua,
     bridge: Bridge,

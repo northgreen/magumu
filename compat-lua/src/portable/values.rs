@@ -1,3 +1,7 @@
+//! 动态语言库的 Wire/Lua 转换与代理租约，不向宿主暴露 Lua 指针
+//!
+//! userdata 保存不能由 Lua 数值/nil 表达的值；Host 导入引用的最后观察者
+//! 只登记待释放 ID，由 Bridge::collect 在可 await 的边界真正释放
 use super::{Bridge, error};
 use composition_native::{
     Capability, Wire,
@@ -6,6 +10,7 @@ use composition_native::{
 use mlua::{Function, Lua, MetaMethod, MultiValue, UserData, UserDataMethods};
 use std::collections::BTreeMap;
 #[derive(Clone)]
+/// 精确整数、空值及字节等不应降格成 Lua 原生表示的拥有型值
 pub(super) struct Stored(pub Wire);
 impl UserData for Stored {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
@@ -19,6 +24,7 @@ impl UserData for Stored {
     }
 }
 #[derive(Clone)]
+/// 自描述能力代理，guest 标识方向；不能仅比较数字 ID 判断跨方向身份
 pub(super) struct Proxy {
     pub capability: Capability,
     pub guest: bool,
@@ -32,6 +38,7 @@ struct ImportLease {
 }
 impl Drop for ImportLease {
     fn drop(&mut self) {
+        // Drop 不能 await；只登记普通 Host 能力，Kernel 由 VM 总清理统一释放
         if !self.guest && self.target != self.bridge.kernel.id {
             self.bridge.released.borrow_mut().insert(self.target);
         }
@@ -65,6 +72,8 @@ impl UserData for Proxy {
                         .map(|v| from_lua(&lua, &bridge, v, 0))
                         .collect::<mlua::Result<Vec<_>>>()?;
                     let value = if proxy.guest {
+                        // 模块内对象也必须经 Kernel.invoke_object，不能直接调 Lua
+                        // 处理器跳过内核的副作用登记和逆操作顺序
                         bridge
                             .host
                             .call(
@@ -91,6 +100,7 @@ impl UserData for Proxy {
         });
     }
 }
+/// 发布回调并记录 Guest ID；输出/GC 失败仍保留脚本返回的逆操作
 pub(super) fn callback(lua: &Lua, bridge: &Bridge, function: Function) -> Result<Wire, String> {
     let lua = lua.clone();
     let owner = bridge.clone();
@@ -120,6 +130,7 @@ pub(super) fn callback(lua: &Lua, bridge: &Bridge, function: Function) -> Result
     }
     Ok(value)
 }
+/// 保活 VM 与 owner，清理时仅更换 Host 为清理请求通道，不复用激活请求
 pub(super) fn inverse(lua: Lua, owner: Bridge, function: Function) -> Inverse {
     Box::new(move |host| {
         let bridge = owner.with_host(host);
@@ -133,6 +144,7 @@ pub(super) fn inverse(lua: Lua, owner: Bridge, function: Function) -> Inverse {
         })
     })
 }
+/// 递归保留名义标签、能力方向及精确数值，拒绝稀疏/混合表和超过 64 层的值
 pub(super) fn from_lua(
     lua: &Lua,
     bridge: &Bridge,
@@ -218,6 +230,7 @@ pub(super) fn from_lua(
         _ => return Err(mlua::Error::external("不支持的Lua值")),
     })
 }
+/// 递归构造脚本值；Host 能力登记导入观察者，Guest 能力仍归模块对象表
 pub(super) fn to_lua(
     lua: &Lua,
     bridge: &Bridge,
@@ -301,7 +314,7 @@ pub(super) fn to_lua(
         value => mlua::Value::UserData(lua.create_userdata(Stored(value))?),
     })
 }
-/// JSON沿用兼容层的名义值编码，不能把带能力的值序列化为数字ID
+/// 收集返回值树里的 Host ID，防止宿主尚未解码时被 GC 释放
 pub(super) fn host_ids(value: &Wire, ids: &mut std::collections::BTreeSet<u64>) {
     match value {
         Wire::Host(cap) => {
@@ -321,6 +334,7 @@ pub(super) fn host_ids(value: &Wire, ids: &mut std::collections::BTreeSet<u64>) 
         _ => {}
     }
 }
+/// JSON/反射仅转换纯数据，保留名义标签，遇到能力明确报错而不序列化数字 ID
 pub(super) fn data_to_wire(value: composition_compat::Value) -> Result<Wire, String> {
     use composition_compat::Value as V;
     Ok(match value {
@@ -356,6 +370,7 @@ pub(super) fn data_to_wire(value: composition_compat::Value) -> Result<Wire, Str
         _ => return Err("JSON不能包含能力句柄".into()),
     })
 }
+/// 纯数据反向转换；Host/Guest 能力不能通过 JSON 绕过委托边界
 pub(super) fn wire_to_data(value: Wire) -> Result<composition_compat::Value, String> {
     use composition_compat::Value as V;
     Ok(match value {

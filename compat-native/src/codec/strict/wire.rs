@@ -1,3 +1,5 @@
+//! Wire 与 Capability 的严格字段读取；递归值和变体载荷不能回退位置数组
+//! Request/Response 根复用相同守卫，其字段继续使用各自的严格读取器
 use super::{Object, object};
 use crate::wire::{Capability, Wire, binary};
 use serde::{Deserialize, Deserializer};
@@ -84,9 +86,8 @@ impl From<WireFields> for Wire {
     }
 }
 
-// The request/response enums keep their existing derive and field definitions.
-// Only their root container needs this extra guard; Wire and Contract fields
-// already have their own readers, including when Serde buffers enum content.
+// 请求/响应沿用字段派生，只需额外守护根容器；Wire 与 Contract 即使被
+// Serde 枚举缓冲过也会通过自己的严格读取器
 impl super::super::ProtocolDecode for crate::wire::Request {
     fn decode_payload(bytes: &[u8]) -> super::super::Result<Self> {
         super::from_map(bytes)

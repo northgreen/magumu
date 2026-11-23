@@ -1,6 +1,5 @@
-//! Incremental output budget: reject a container header before Serde enters
-//! its children, and reject blob lengths before copying their payload bytes.
-//! Complete input validation (including duplicate keys) remains in scan.rs.
+//! 输出流的增量预算：进入子容器前拒绝超限头部，复制 blob 前拒绝超限长度
+//! 状态跨 write 片段保留，不要求序列化器一次写完整标记；重复键等完整验证归 scan
 use super::*;
 
 #[derive(Clone, Copy, Default)]
@@ -108,8 +107,7 @@ impl Budget {
         Ok(())
     }
     fn value_node(&mut self) -> Result<()> {
-        // Map keys have the same string-size bound but do not consume a value
-        // node, matching the input scanner's published accounting exactly.
+        // 映射键受字符串长度限制，但不计值节点，与输入 scanner 的口径一致
         let key = self
             .containers
             .last()

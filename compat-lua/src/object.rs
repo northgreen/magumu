@@ -1,9 +1,11 @@
 //! 一次实现的通用对象代理，方法目录由运行时契约提供
+//! 缓存代理不缓存调用者：每次调用从任务局部作用域取得真实记账上下文
 use crate::{LuaContext, value};
 use composition_compat::{Error, Object};
 use mlua::{MetaMethod, MultiValue, UserData, UserDataMethods};
 
 #[derive(Clone)]
+/// 持有自描述对象和无活动调用时的回退桥，不为业务接口注册专用 userdata
 pub(crate) struct Proxy {
     pub object: Object,
     pub bridge: LuaContext,

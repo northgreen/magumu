@@ -1,4 +1,5 @@
-//! Native-only readers for shared contract types; no changes to core Serde use.
+//! 共享契约类型的原生专用读取器，不改变其他兼容层路径的 Serde 行为
+//! Contract/Shape 的嵌套结构逐层进入 map visitor，变体载荷也不能位置化
 use super::{Object, object};
 use composition_compat::{Contract, InterfaceId, Method, Shape};
 use serde::{Deserialize, Deserializer};
@@ -72,8 +73,7 @@ impl<'de> Deserialize<'de> for ShapeObject {
     }
 }
 
-// Struct-variant content also needs an explicit Object reader: Serde may have
-// buffered it before it knows which adjacent-tagged variant it belongs to.
+// 结构变体载荷也需要 Object 读取器，Serde 可能在确定所属分支前已缓存载荷
 #[derive(Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 enum ShapeFields {

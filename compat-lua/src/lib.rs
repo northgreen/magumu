@@ -1,5 +1,8 @@
-//! Embedded LuaJIT backend. Lua objects never implement Send and remain on the
-//! LocalSet owner thread. This backend executes trusted code, not a sandbox.
+//! 静态嵌入式 LuaJIT 后端：以 GuestContext 直接调用兼容层，不跨原生 ABI
+//!
+//! 每次激活创建新 VM，函数/对象保留所属代码代次，副作用记在真实调用者上。
+//! Lua 对象不实现 Send，只在 LocalSet 所属线程访问；后端执行可信代码，
+//! 不是安全沙箱。独立 cdylib 的显式 Kernel 代理实现在 portable 模块
 mod object;
 pub mod portable;
 mod value;
@@ -10,10 +13,14 @@ use composition_compat::{
 use mlua::{Function, Lua, UserData, UserDataMethods};
 use std::rc::Rc;
 
-/// Cooperative instruction/wall-clock limits for trusted guest execution.
-/// JIT compilation is disabled for bounded guests so count hooks are observed.
+/// 为可信脚本设置协作式指令/时间限制，并禁用 JIT 以保证计数 hook 可观察
+///
+/// 每次激活独立计数，时限从 VM 配置起算，不随长生命周期调用续期。
+/// 固定内存上限为 16 MiB；预算不能抢占阻塞的原生调用，不作为安全沙箱
 pub struct BoundedLuaJit {
+    /// 每个 VM 的累计指令上限，hook 每 1000 条指令检查
     pub instruction_limit: u64,
+    /// 每个 VM 从配置开始的总时限，hook 触发时检查
     pub timeout: std::time::Duration,
 }
 impl Backend for BoundedLuaJit {
@@ -26,6 +33,10 @@ impl Backend for BoundedLuaJit {
     }
 }
 
+/// 无显式预算的可信 LuaJIT 后端，load 仅编译语法，激活时才执行顶层代码
+///
+/// 每次激活创建独立状态；语法及执行错误返回兼容层 Error，穿过 Lua 栈的
+/// 宿主错误保留原类型。受限工具应显式选择 BoundedLuaJit
 #[derive(Default)]
 pub struct LuaJit;
 impl Backend for LuaJit {
@@ -38,7 +49,7 @@ fn load(
     definition: &Definition,
     budget: Option<(u64, std::time::Duration)>,
 ) -> Result<Endpoint> {
-    // Compile without executing top-level guest code during registration.
+    // 注册只检查语法；顶层代码必须等到拥有真实调用上下文的激活阶段执行
     Lua::new()
         .load(&definition.source)
         .set_name(&definition.name)
@@ -147,6 +158,8 @@ fn configure_budget(lua: &Lua, budget: Option<(u64, std::time::Duration)>) -> Re
     let count = std::cell::Cell::new(0_u64);
     let deadline = std::time::Instant::now() + timeout;
     lua.set_global_hook(
+        // mlua 的 async 协程会创建 Lua 线程，只有 global hook 能继承预算；
+        // coroutine 库同时是异步桥的依赖，不能按危险全局项一起删除
         mlua::HookTriggers::new().every_nth_instruction(1000),
         move |_, _| {
             count.set(count.get() + 1000);
@@ -162,6 +175,7 @@ fn configure_budget(lua: &Lua, budget: Option<(u64, std::time::Duration)>) -> Re
 }
 
 #[derive(Clone)]
+/// 同时保留副作用调用者与代码 owner，不能把消费者目录泄露给回调
 pub(crate) struct LuaContext {
     /// 本次调用者负责副作用记账，owner负责代码代次与可见目录。
     pub context: GuestContext,
@@ -178,6 +192,8 @@ impl UserData for Child {}
 struct ExecutionBudget(Option<(u64, std::time::Duration)>);
 impl UserData for LuaContext {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        // 数据构造/反射是同步方法；require/call/provide 等内核操作使用异步
+        // 方法。先克隆 userdata 里的句柄再 await，避免借用跨重入调用
         methods.add_method("json_decode", |lua, this, input: String| {
             let value = composition_compat::json_decode(&input).map_err(mlua::Error::external)?;
             value::to_lua(lua, value, this, 0)
@@ -420,7 +436,7 @@ impl UserData for LuaContext {
     }
 }
 pub(crate) fn script(error: mlua::Error) -> Error {
-    // Preserve typed host errors through Lua callback frames.
+    // 剥离 Lua 回调包装但保留宿主 Error 类型，避免 Closed 等退化成 Script
     match &error {
         mlua::Error::ExternalError(inner) => inner
             .downcast_ref::<Error>()

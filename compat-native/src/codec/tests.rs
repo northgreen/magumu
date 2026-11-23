@@ -227,9 +227,17 @@ fn json_messagepack_callback_baseline() {
     }
     let binary_decode = start.elapsed();
     println!(
-        "iterations={iterations} JSON bytes={} encode={json_encode:?} decode={json_decode:?}; MessagePack bytes={} encode={binary_encode:?} decode={binary_decode:?}",
+        concat!(
+            "iterations={} JSON bytes={} encode={:?} decode={:?}; ",
+            "MessagePack bytes={} encode={:?} decode={:?}"
+        ),
+        iterations,
         json.len(),
-        binary.len()
+        json_encode,
+        json_decode,
+        binary.len(),
+        binary_encode,
+        binary_decode
     );
     assert!(binary.len() < json.len());
 }

@@ -1,12 +1,17 @@
-//! CPU后端仅在准备池运行；输入先限额，结果再按真实显示列检查
+//! 同步 CPU 布局在独立 worker 内运行；输入先限额，结果再按真实显示列检查
+//! 不负责抢占或子进程回收；硬超时由宿主 kill+wait 完成
 use super::{BACKEND, Failure, Reply, Request, Row};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+/// 单次 Mermaid 原始源码的 UTF-8 字节上限
 pub const MAX_SOURCE: usize = 8192;
 const MAX_STATEMENTS: usize = 64;
 const MAX_TOKENS: usize = 512;
 
+/// 检查源码字节、安全策略、复杂度、选项及头部，返回首个显式拒绝原因
+///
+/// 这里只做布局前筛选，不承诺语法正确；不会调用布局库或改变请求
 pub fn validate(request: &Request) -> Result<(), Failure> {
     let source = &request.source;
     if source.len() > MAX_SOURCE {
@@ -124,6 +129,10 @@ fn protect_graphemes(source: &str) -> (String, Vec<(String, String)>) {
     (encoded, substitutions)
 }
 
+/// 在当前线程有界布局并恢复 Unicode 字素，所有失败均返回无部分网格的 Reply
+///
+/// 调用方须放在独立 worker：函数只在布局返回后检查耗时，不提供抢占取消。
+/// 后端 panic 和警告分别映射为 Backend 与 InvalidSource，不吞成部分成功
 pub fn render_in_worker(request: &Request) -> Reply {
     if let Err(failure) = validate(request) {
         return Reply::failed(request, failure, "Mermaid输入或预算不受支持，保留源码");
@@ -145,6 +154,9 @@ pub fn render_in_worker(request: &Request) -> Reply {
     validate_grid(request, text)
 }
 
+/// 消费纯文本布局，按真实显示列、行数、单元格及控制字符检查后构造 Reply
+///
+/// 网格不合要求返回 GridBudget，不截断文本以掩盖越界；此函数不重复输入筛选
 pub fn validate_grid(request: &Request, text: String) -> Reply {
     let rows: Vec<_> = text.lines().collect();
     let columns = rows.iter().map(|row| row.width()).max().unwrap_or(0);

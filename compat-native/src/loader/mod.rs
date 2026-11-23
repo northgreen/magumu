@@ -60,6 +60,8 @@ impl Drop for GuestLease {
 }
 impl Drop for Session {
     fn drop(&mut self) {
+        // SAFETY: Session 唯一拥有 state，_library 在析构体返回后才释放；
+        // 无对象/请求/回执持有 Session 时才进入此处，故障自持有会阻止销毁
         unsafe { ((*self.api).destroy)(self.state) }
     }
 }
@@ -76,6 +78,7 @@ impl Session {
         api: *const NativeApi,
         artifact: Option<Rc<tempfile::TempPath>>,
     ) -> Result<Rc<Self>> {
+        // SAFETY: api 已由可信入口验证版本，library 在 Session 内继续保活
         let state = unsafe { ((*api).create)() };
         if state.is_null() {
             return Err(Error::Script("原生模块创建失败".into()));
@@ -96,6 +99,8 @@ impl Session {
         let input =
             crate::codec::encode(request).map_err(|e| Error::NativeProtocol(e.to_string()))?;
         let mut output = FrameOutput::default();
+        // SAFETY: 同线程同步 step，无跨 await 的实例借用；输入及输出收集器
+        // 均在调用返回前有效，动态库由当前 Session 保留
         let code = unsafe {
             ((*self.api).step)(
                 self.state,
@@ -159,6 +164,7 @@ impl Session {
                         })?;
                         continue;
                     }
+                    // 克隆能力后立即结束表借用；回调可能重入同一实例/目录
                     let capability = scope.borrow().handles.get(&target).cloned();
                     let result = match capability {
                         Some(value) => {
@@ -194,6 +200,8 @@ impl Session {
                     })?;
                 }
                 Response::Complete { result, receipt } => {
+                    // 解码失败也不能丢回执；先保留失败结果，再构造同 Session
+                    // 上的一次性 undo，让内核登记清理后才向调用者暴露错误
                     let value = result
                         .map_err(Error::NativeRemote)
                         .and_then(|v| decode(v, &self, &scope, &executor, &owner));
@@ -260,38 +268,55 @@ struct FrameOutput {
     written: bool,
     invalid: bool,
 }
+/// 同步复制模块输出；只记录故障，不在 C 回调边界展开错误
+///
+/// # Safety
+/// user 必须指向当前 step 的独占 FrameOutput。非空 bytes 必须指向回调期间
+/// 可读的 length 字节；可信模块不得保存 user 或并发调用 writer
 unsafe extern "C" fn copy_output(user: *mut c_void, bytes: *const u8, length: usize) {
+    // SAFETY: Session::step 传入栈上唯一收集器，模块遵守同步 writer 合同
     let output = unsafe { &mut *user.cast::<FrameOutput>() };
     if output.written || length > crate::codec::MAX_FRAME_BYTES || bytes.is_null() {
         output.invalid = true;
         return;
     }
     output.written = true;
+    // SAFETY: 上面排除了空指针和超限，可信模块保证剩余指针范围可读
     output
         .bytes
         .extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, length) });
 }
 impl NativeLibrary {
+    /// 加载 path 指定的可信库，用临时探测实例读取并校验根契约
+    ///
+    /// 缺入口/坏封包返回 NativeProtocol，版本不符返回 UnsupportedAbi，
+    /// 加载或创建失败返回 Script，契约错误原样传播。不会启动业务激活
+    ///
     /// # Safety
-    /// 动态库必须可信并遵守NativeApi内存、非阻塞step和panic隔离契约
+    /// 动态库（包括加载/卸载钩子）必须可信，并遵守 NativeApi 的指针有效期、
+    /// 同线程非阻塞 step、分配者释放及 panic 隔离契约。版本号不是安全证明
     pub unsafe fn open(path: impl AsRef<Path>) -> Result<Self> {
+        // SAFETY: 调用者承诺该动态库及其加载/卸载钩子可信
         let library = Rc::new(
             unsafe { Library::new(path.as_ref()) }.map_err(|e| Error::Script(e.to_string()))?,
         );
+        // SAFETY: 可信模块导出的符号类型与 ABI Entry 一致
         let entry = match unsafe { library.get::<Entry>(b"composition_module_v2\0") } {
             Ok(entry) => entry,
             Err(error) => {
-                // Detect the old symbol without calling any old function table.
+                // SAFETY: 只探测旧符号存在性，不读取或调用旧函数表
                 if unsafe { library.get::<Entry>(b"composition_module_v1\0") }.is_ok() {
                     return Err(Error::UnsupportedAbi(1));
                 }
                 return Err(Error::NativeProtocol(format!("缺少ABI v2入口: {error}")));
             }
         };
+        // SAFETY: 库句柄仍存活，入口签名由可信模块保证
         let api = unsafe { entry() };
         if api.is_null() {
             return Err(Error::NativeProtocol("空ABI入口".into()));
         }
+        // SAFETY: 已排除空指针，可信入口保证表在库生命周期内有效
         let version = unsafe { (*api).version };
         if version != ABI_VERSION {
             return Err(Error::UnsupportedAbi(version));
@@ -312,6 +337,9 @@ impl NativeLibrary {
     }
     /// 为自包含模块创建不可变代码映像，避免同路径重编译覆盖在途代码或被dlopen复用
     /// 映像随最后一个代码租约释放；相对原目录的动态依赖应使用open自行管理部署
+    ///
+    /// 复制文件超限、不是常规文件或复制期间元数据变化返回 NativeProtocol；
+    /// 加载错误同 open。故障 Session 会连同私有映像保留，不强行删除在用代码
     /// # Safety
     /// 模块必须可信，且遵守与open相同的ABI契约
     pub unsafe fn open_versioned(path: impl AsRef<Path>) -> Result<Self> {
@@ -349,13 +377,16 @@ impl NativeLibrary {
             return Err(Error::NativeProtocol("复制期间模块文件发生变化".into()));
         }
         let image = image.into_temp_path();
+        // SAFETY: 调用者对源模块的信任覆盖其私有副本，映像随后由租约保活
         let mut library = unsafe { Self::open(&image) }?;
         library.artifact = Some(Rc::new(image));
         Ok(library)
     }
+    /// 借用加载探测阶段已校验的根对象契约
     pub fn contract(&self) -> &Contract {
         &self.contract
     }
+    /// 统计仍被对象、调用、逆操作或故障钉住的实例，不包含已释放的弱引用
     pub fn live_instances(&self) -> usize {
         self.sessions
             .borrow()
@@ -363,6 +394,9 @@ impl NativeLibrary {
             .filter(|s| s.strong_count() > 0)
             .count()
     }
+    /// 无存活实例时释放本句柄；否则原样返回 Self，不能越过失败清理强卸载
+    ///
+    /// 成功不意味着其他 NativeLibrary 克隆也已释放，只释放本句柄的代码租约
     pub fn try_close(self) -> std::result::Result<(), Self> {
         if self.live_instances() != 0 {
             Err(self)
@@ -370,6 +404,10 @@ impl NativeLibrary {
             Ok(())
         }
     }
+    /// 在 executor 上创建独立实例的根对象，绑定 owner 的代码代次
+    ///
+    /// 实例创建或对象导出失败返回错误；派生能力与逆操作会继续保活 Session。
+    /// 这里只创建对象，不向 owner 的目录发布接口
     pub fn object(&self, executor: &LocalExecutor, owner: GuestContext) -> Result<Object> {
         let session = Session::new(self.library.clone(), self.api, self.artifact.clone())?;
         self.sessions

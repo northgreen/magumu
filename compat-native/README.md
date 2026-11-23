@@ -41,7 +41,10 @@ composition_native::export_module!(module);
 
 Cargo 库类型为 `cdylib`。类型转换、类型描述和方法分派由通用宏生成，不需要手写接口名分支或 Lua UserData。宿主从模块取得契约并注册到 `Interfaces`，通过普通 `Loader::backend` 加载；得到的 Component 使用相同的依赖、代次和资源管理
 
-`Module::from_export` 自动导出不依赖宿主 GuestContext、不返回本地 TypedEffect 的数据方法。其契约只包含实际支持的方法，不把不可调用的方法伪装成可用。带宿主能力或外部副作用的方法使用下面的 SDK；不能把本地 GuestContext、Future 或 LocalUndo 按 Rust ABI 搬到另一个库
+`Module::from_export` 自动导出不依赖宿主 GuestContext、
+不返回本地 TypedEffect 的数据方法。其契约只包含实际支持的方法，
+不把不可调用的方法伪装成可用。带宿主能力或外部副作用的方法使用下面的 SDK；
+不能把本地 GuestContext、Future 或 LocalUndo 按 Rust ABI 搬到另一个库
 
 ## 能力、异步与副作用
 
@@ -67,7 +70,11 @@ fn module() -> Module { Module::from_native(Rc::new(Service)) }
 composition_native::export_module!(module);
 ```
 
-`Host`由宿主调用链注入，不是可伪造的协议参数。业务数据继续使用ComponentValue；Callback、RemoteObject是已委托能力，PublishedObject和PublishedCallback表示模块导出的能力。`Host::publish`可导出另一个带宏的Rust对象，`publish_typed_callback`自动转换回调参数和结果；这些都不要求逐语言绑定或手写方法分派
+`Host`由宿主调用链注入，不是可伪造的协议参数。业务数据继续使用ComponentValue；
+Callback、RemoteObject是已委托能力，PublishedObject和PublishedCallback表示模块导出的能力。
+`Host::publish`可导出另一个带宏的Rust对象，
+`publish_typed_callback`自动转换回调参数和结果；
+这些都不要求逐语言绑定或手写方法分派
 
 有副作用的方法返回 `NativeResult<EffectValue<T>>`，`EffectValue::new(value, inverse)` 把逆操作交给模块回执表；结果转换失败也保留inverse。它与宿主的TypedEffect语义一致，但逆操作通过稳定ABI执行，不跨库传GuestContext
 
@@ -87,7 +94,11 @@ composition_native::export_module!(module);
 
 模块方法本身必须非阻塞，不在一次 poll 中调用阻塞 I/O 或无限循环。SDK 不保证模块私有 Tokio/其他异步运行时的反应器会自动被宿主驱动；定时、I/O 等通过明确委托的宿主能力完成，或由模块自行提供非阻塞反应器
 
-有副作用时使用 `NativeEffect { value, undo }`。输出转换或宿主输出校验失败，回执仍交给内核保存，消费者退役时执行。调用者取消只取消等待，不丢弃已接受操作。领域错误可以使用带契约的 Variant/Result；协议执行错误使用 `NativeRemote`，协议、ABI状态和版本错误分别使用 `NativeProtocol`、`NativeAbi`、`UnsupportedAbi`
+有副作用时使用 `NativeEffect { value, undo }`。
+输出转换或宿主输出校验失败，回执仍交给内核保存，消费者退役时执行。
+调用者取消只取消等待，不丢弃已接受操作。领域错误可以使用带契约的 Variant/Result；
+协议执行错误使用 `NativeRemote`，协议、ABI状态和版本错误分别使用
+`NativeProtocol`、`NativeAbi`、`UnsupportedAbi`
 
 ## ABI 与生命周期
 
@@ -105,7 +116,13 @@ ABI v2 只接受 MessagePack，不探测或回退 JSON。旧 `composition_module
 
 帧为 MessagePack 二元数组 `[2, payload]`，固定前缀字节 `92 02`，不接受另一种整数宽度的版本编码。payload 使用命名字段 Map，字段键都是 UTF-8 字符串；枚举使用显式字符串标签，不使用 Rust 枚举序号。完整规范见 [WIRE.md](WIRE.md)
 
-解码先进行不构建值树的完整帧校验，再进入 Serde。限制：帧 16 MiB、嵌套深度 64、单容器 65,536 项、值节点 262,144、单字符串 1 MiB、单二进制值 8 MiB。长度声明在复制/分配前检查。拒绝尾随字节、重复 Map 键、未知标签/字段、整数枚举序号、坏版本、截断、非法 UTF-8、扩展/保留标记与 NaN/Infinity；Bytes 必须使用 MessagePack bin。编码 writer 在进入子容器/复制 blob 前检查深度和长度，限制帧增长，再执行相同完整帧校验
+解码先进行不构建值树的完整帧校验，再进入 Serde。
+限制：帧 16 MiB、嵌套深度 64、单容器 65,536 项、值节点 262,144、
+单字符串 1 MiB、单二进制值 8 MiB。长度声明在复制/分配前检查。
+拒绝尾随字节、重复 Map 键、未知标签/字段、整数枚举序号、坏版本、截断、
+非法 UTF-8、扩展/保留标记与 NaN/Infinity；Bytes 必须使用 MessagePack bin。
+编码 writer 在进入子容器/复制 blob 前检查深度和长度，限制帧增长，
+再执行相同完整帧校验
 
 `export_module!` 捕获 Rust unwind panic，返回 ABI 状态，不让 panic 越过 C 边界。`panic=abort`、段错误、伪造指针、恶意动态库和违反内存契约的代码不受保护，所以 `NativeLibrary::open` 是明确的 unsafe 可信代码边界
 
@@ -124,6 +141,11 @@ cargo test -p composition_native --lib json_messagepack_callback_baseline -- --i
 
 自动导出模块还覆盖Host注入、接收Lua回调、向Lua返回原生回调、新建原生对象和EffectValue回执，业务代码没有手写方法名分派
 
-`tests/abi.rs` 检查无效消息、panic不越过ABI，以及响应内存在模块销毁后仍由宿主合法持有。`tests/version.rs` 在 Linux 上独立编译 C 函数表，检查旧入口和坏版本均在实例化前拒绝。codec 单测使用独立 golden 字节、畸形帧、精确整数和 Bytes；SDK 单测通过实际二进制往返检查恢复顺序和回执一次性。整个测试使用本地编译器及回环调用，不连接模型服务
+`tests/abi.rs` 检查无效消息、panic不越过ABI，
+以及响应内存在模块销毁后仍由宿主合法持有。
+`tests/version.rs` 在 Linux 上独立编译 C 函数表，检查旧入口和坏版本均在实例化前拒绝。
+codec 单测使用独立 golden 字节、畸形帧、精确整数和 Bytes；
+SDK 单测通过实际二进制往返检查恢复顺序和回执一次性。
+整个测试使用本地编译器及回环调用，不连接模型服务
 
 可选 benchmark 对同一带回调能力的工具结果请求对照原 JSON 与完整 ABI v2 编码/解码，输出迭代次数、字节数和实际耗时；不测量或推测分配量、峰值内存。该微基准不代表端到端 UI 或模型延迟

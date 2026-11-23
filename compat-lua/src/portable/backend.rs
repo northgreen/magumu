@@ -11,9 +11,12 @@ use std::{collections::BTreeMap, rc::Rc};
 pub(super) struct LanguageBackend;
 #[native_interface(namespace = "composition", name = "backend_6c7561", version = 2)]
 impl LanguageBackend {
+    /// 返回稳定 DTO 语言描述，不执行源码或构造业务实例
     pub fn describe(&self) -> NativeResult<language::Description> {
         Ok(description())
     }
+    /// 检查请求、预算和语法后发布独立工厂；工厂保留源码，不保留临时编译 VM
+    /// 请求不匹配或编译错误返回文本；顶层求值推迟到 Instantiate
     pub fn prepare(&self, host: Host, request: language::Prepare) -> NativeResult<Factory> {
         request.validate().map_err(error)?;
         description().check(&request).map_err(error)?;

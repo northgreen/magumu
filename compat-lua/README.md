@@ -70,7 +70,11 @@ end
 - `ctx:retire(child)`：退役自己的子组件，不能操作其他组件的实例
 - `ctx:continue(function)`：构造下一激活步骤；下一函数接收 `(argument, context)` 并按服务函数规则返回值和逆操作
 
-激活函数可返回 `(inverse, continuation)`。后续每步通过 `ctx:continue(next)` 返回下一阶段，或返回Null完成。每步资源先记账，退役时按相反顺序清理。可用的通用Kernel对象还提供任务、流和原生元数据View能力，见 [内核对象](../compat/README.md#原生策略与内核对象)
+激活函数可返回 `(inverse, continuation)`。
+后续每步通过 `ctx:continue(next)` 返回下一阶段，或返回Null完成。
+每步资源先记账，退役时按相反顺序清理。
+可用的通用Kernel对象还提供任务、流和原生元数据View能力，
+见 [内核对象](../compat/README.md#原生策略与内核对象)
 
 ### 通用对象代理
 
@@ -117,6 +121,11 @@ end
 
 普通 `LuaJit` 执行可信嵌入代码，不是沙箱，不限制指令预算，也不隔离原生故障；无限循环会阻塞所属线程。可用标准库不是权限边界，外部写入仍需业务补偿
 
-可选 `BoundedLuaJit` 配置关闭 JIT，设置 16 MiB 内存上限，移除 IO、OS、package、debug、JIT 全局项，并为 mlua 创建的协程安装全局指令计数 hook。指令和墙钟时间限制覆盖一个新状态的生命周期。agent 工具宿主每次调用都创建新状态，测试实际验证 LuaJIT 循环可中断。合作式限制不能隔离恶意原生代码，也不能中断任意阻塞 C 函数。普通 LuaJit 保留完整可信组件语义
+可选 `BoundedLuaJit` 配置关闭 JIT，设置 16 MiB 内存上限，
+移除 IO、OS、package、debug、JIT 全局项，并为 mlua 创建的协程安装全局指令计数 hook。
+指令和墙钟时间限制覆盖一个新状态的生命周期。
+agent 工具宿主每次调用都创建新状态，测试实际验证 LuaJIT 循环可中断。
+合作式限制不能隔离恶意原生代码，也不能中断任意阻塞 C 函数。
+普通 LuaJit 保留完整可信组件语义
 
 公开接口使用有所有权的值和句柄，不会自动跨语言传递任意 FFI 结构或裸 Rust 对象。新增语言应在独立包中实现相同 Backend 契约

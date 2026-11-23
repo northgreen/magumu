@@ -18,13 +18,19 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+/// 模块所属线程上轮询的 future；Pending 后由宿主继续驱动，不要求 Send
 pub type NativeFuture<T> = Pin<Box<dyn Future<Output = std::result::Result<T, String>>>>;
+/// 消费一次的逆操作；使用宿主提供的清理调用通道，不能返回新的逆操作
 pub type Inverse = Box<dyn FnOnce(Host) -> NativeFuture<Wire>>;
+/// 模块调用结果与独立清理责任；value 失败不影响 undo 回执登记
 pub struct NativeEffect {
+    /// 业务输出或模块错误，最终经 Complete 消息返回
     pub value: std::result::Result<Wire, String>,
+    /// 若已产生副作用，完成轮询时登记的一次性逆操作
     pub undo: Option<Inverse>,
 }
 impl NativeEffect {
+    /// 构造没有逆操作的成功结果
     pub fn read(value: Wire) -> Self {
         Self {
             value: Ok(value),
@@ -39,14 +45,20 @@ struct Channel {
     reply: Option<std::result::Result<Wire, String>>,
     busy: bool,
 }
+/// 单个请求的宿主调用通道与实例对象表，不可跨实例作为授权凭据复用
+///
+/// 同一通道只允许一个未完成的宿主请求；克隆共享该限制。取消等待不会自动
+/// 释放已委托的能力，VM/模块的清理路径须负责 release 或实例级销毁
 #[derive(Clone)]
 pub struct Host(Rc<RefCell<Channel>>, Rc<RefCell<BTreeMap<u64, Handler>>>);
 impl Host {
+    /// 撤销本模块派生对象的表项；根 target=0 不受影响，不执行对象逆操作
     pub fn forget_guest(&self, target: u64) {
         if target != 0 {
             self.1.borrow_mut().remove(&target);
         }
     }
+    /// 将处理器发布为单参数 `$call` 能力；契约或对象 ID 分配错误直接返回
     pub fn callback(
         &self,
         handler: impl Fn(Host, Wire) -> NativeFuture<NativeEffect> + 'static,
@@ -78,14 +90,19 @@ impl Host {
         capability.contract = None;
         Ok(Wire::Guest(capability))
     }
+    /// 通过宿主异步计时，不阻塞 step；超过宿主允许的 24 小时范围返回错误
     pub async fn sleep(&self, milliseconds: u64) -> std::result::Result<(), String> {
         self.call(0, "$sleep", vec![Wire::Unsigned(milliseconds)])
             .await
             .map(|_| ())
     }
+    /// 请求删除宿主能力表中的 target；不会代替模块派生对象的 Release 消息
     pub async fn release(&self, target: u64) -> std::result::Result<(), String> {
         self.call(target, "$release", vec![]).await.map(|_| ())
     }
+    /// 校验契约并登记派生对象，返回 Guest 能力；无效契约或 ID 耗尽返回错误
+    ///
+    /// handler 捕获保留到对象表移除或模块销毁，执行期间不持有对象表借用
     pub fn object(
         &self,
         contract: Contract,
@@ -107,6 +124,11 @@ impl Host {
             contract: Some(contract),
         }))
     }
+    /// 发出宿主能力调用并等待 Resume；同一通道重叠调用返回错误
+    ///
+    /// target 只能使用该实例已获委托的 ID（0 的保留操作除外）。通道借用在
+    /// await 前释放，允许宿主在后续 step 恢复；远端错误以文本原样传播
+    /// 等待 future 被丢弃不会复位通道，不能取消后拿同一 Host 克隆另发请求
     pub async fn call(
         &self,
         target: u64,
@@ -148,12 +170,17 @@ pub struct Module {
 }
 impl Drop for Module {
     fn drop(&mut self) {
+        // handler 可能捕获 Host 并反向持有 objects；按调用、回执、对象顺序
+        // 显式清空可断开实例本地 Rc 环，不用于跳过宿主仍持有的失败逆操作
         self.calls.clear();
         self.undos.clear();
         self.objects.borrow_mut().clear();
     }
 }
 impl Module {
+    /// 装配根对象和独立请求/回执表，不调用 handler，也不产生外部副作用
+    ///
+    /// handler 的 future 每次 step 只轮询一次；不得同步阻塞或在借用实例时重入
     pub fn new(
         contract: Contract,
         handler: impl Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect> + 'static,
@@ -176,6 +203,7 @@ impl Module {
         let mut context = Context::from_waker(Waker::noop());
         match call.future.as_mut().poll(&mut context) {
             Poll::Ready(Ok(effect)) => {
+                // 回执必须先登记，再发送结果；错误结果也可能已经产生副作用
                 let receipt = effect.undo.map(|undo| {
                     let id = self.next;
                     self.next += 1;
@@ -273,8 +301,15 @@ fn failure(message: &str) -> Response {
         receipt: None,
     }
 }
+/// 驱动一条 ABI 请求；成功同步调用 writer 一次并返回 0
+///
+/// 空指针/超限返回 -1，输入解码 -2，输出编码 -3，捕获的 unwind 返回 -4。
+/// 错误时没有可消费的完整输出；宿主应将实例钉住，不继续按正常状态卸载
+///
 /// # Safety
-/// state 必须由本模块的 create 生成；输入和 writer 必须在此调用期间有效
+/// state 必须是本模块 create 生成且尚未销毁的 Module 独占指针；同一实例
+/// 不能重叠或重入 step。input 指向调用期间可读的 length 字节。writer 必须
+/// 遵守 Writer 合同，user 须满足该回调的要求；回调不得让 panic 跨 ABI
 pub unsafe fn step(
     state: *mut c_void,
     input: *const u8,
@@ -286,22 +321,28 @@ pub unsafe fn step(
         if state.is_null() || input.is_null() || length > crate::codec::MAX_FRAME_BYTES {
             return -1;
         }
-        // ABI由可信模块与宿主共同遵守，裸切片只在本次step内借用
+        // SAFETY: 调用者保证输入连续有效；裸切片只在本次 step 内借用
         let bytes = unsafe { std::slice::from_raw_parts(input, length) };
         let request = match crate::codec::decode(bytes) {
             Ok(v) => v,
             Err(_) => return -2,
         };
+        // SAFETY: create 产生的 Module 仍存活，调用者保证没有重叠访问
         let response = unsafe { &mut *state.cast::<Module>() }.step(request);
         let bytes = match crate::codec::encode(&response) {
             Ok(v) => v,
             Err(_) => return -3,
         };
+        // SAFETY: 输出 Vec 保持到同步 writer 返回，user 由宿主提供
         unsafe { writer(user, bytes.as_ptr(), bytes.len()) };
         0
     }));
     outcome.unwrap_or(-4)
 }
+/// 为无参数 Module 工厂导出 ABI v2 的静态函数表
+///
+/// 工厂不得产生外部副作用，分配的实例由同库 destroy 释放。宏捕获 unwind，
+/// 但不能隔离 abort 或内存破坏；加载方仍须信任模块并维持完整代码租约
 #[macro_export]
 macro_rules! export_module {
     ($factory:path) => {
@@ -316,16 +357,19 @@ macro_rules! export_module {
             writer: $crate::abi::Writer,
             user: *mut ::std::ffi::c_void,
         ) -> i32 {
+            // SAFETY: ABI 调用方负责实例独占、输入及 writer 的有效期
             unsafe { $crate::sdk::step(state, input, length, writer, user) }
         }
         unsafe extern "C" fn composition_destroy(state: *mut ::std::ffi::c_void) {
             let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
                 if !state.is_null() {
+                    // SAFETY: 宿主仅将 create 的原始 Box 指针销毁一次
                     unsafe { drop(Box::from_raw(state.cast::<$crate::sdk::Module>())) };
                 }
             }));
         }
         #[unsafe(no_mangle)]
+        /// 返回库生命周期内地址稳定的 ABI v2 函数表
         pub extern "C" fn composition_module_v2() -> *const $crate::abi::NativeApi {
             static API: $crate::abi::NativeApi = $crate::abi::NativeApi {
                 version: $crate::abi::ABI_VERSION,

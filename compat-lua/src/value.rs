@@ -1,3 +1,7 @@
+//! 静态后端的值与函数桥：保留空值、列表标签、名义身份和精确整数
+//!
+//! 函数端点保留 VM/owner；调用的任务局部上下文仅改变真实调用者记账。
+//! 递归深度限制阻止循环表无限遍历，结果转换失败仍携带已返回的逆操作
 use crate::{LuaContext, script};
 use composition_compat::{Effect, Endpoint, LocalExecutor, Result, Value};
 use mlua::{Function, Lua, MetaMethod, UserData, UserDataMethods};
@@ -27,12 +31,17 @@ impl UserData for ExactInteger {
 }
 const MAX_DEPTH: usize = 64;
 const MAX_EXACT_INTEGER: i64 = 9_007_199_254_740_991;
-tokio::task_local! {static ACTIVE_CALL:LuaContext;}
+tokio::task_local! {
+    // 每个异步调用独立，不能改成可被交错协程覆盖的全局调用者
+    static ACTIVE_CALL: LuaContext;
+}
+/// 缓存代理在实际调用时选择调用者；离开调用作用域才使用保存的回退上下文
 pub(crate) fn active_bridge(fallback: &LuaContext) -> LuaContext {
     ACTIVE_CALL
         .try_with(Clone::clone)
         .unwrap_or_else(|_| fallback.clone())
 }
+/// poll 期间安装调用上下文，Pending、完成或取消时由任务局部作用域恢复
 pub(crate) async fn in_call<T>(
     bridge: LuaContext,
     future: impl std::future::Future<Output = T>,
@@ -40,6 +49,9 @@ pub(crate) async fn in_call<T>(
     ACTIVE_CALL.scope(bridge, future).await
 }
 
+/// 端点绑定代码 owner 的目录及代次，执行时仅把调用者用于副作用记账
+///
+/// 先取得安装租约再进入 Lua；逆操作使用新的清理 context，不复用旧激活上下文
 pub(crate) fn function_endpoint(
     lua: &Lua,
     executor: &LocalExecutor,
@@ -77,7 +89,7 @@ pub(crate) fn function_endpoint(
                 )
                 .await
                 .map_err(script)?;
-            // Preserve undo even if conversion of the operation output fails.
+            // 输出不合法仍可能已产生副作用，必须独立转交 inverse 给内核登记
             let output = from_lua(&lua, &executor, &output_owner, output, 0).map_err(script);
             let undo = inverse.map(|inverse| -> composition_compat::LocalUndo {
                 Box::new(move |context| {
@@ -102,6 +114,8 @@ pub(crate) fn function_endpoint(
     })
 }
 
+/// 读取脚本值；混合/稀疏表、非法键、过深或不支持类型直接报错
+/// 不把 userdata 中的能力降格为数字 ID，也不删除名义标签
 pub(crate) fn from_lua(
     lua: &Lua,
     executor: &LocalExecutor,
@@ -202,6 +216,8 @@ pub(crate) fn from_lua(
     })
 }
 
+/// 构造脚本值；所有 u64 和超出双精度精确范围的 i64 使用 userdata 保真
+/// 空值和空列表显式标记，避免 Lua nil 删除列表/记录中的成员
 pub(crate) fn to_lua(
     lua: &Lua,
     value: Value,
@@ -220,7 +236,7 @@ pub(crate) fn to_lua(
                     lua.create_userdata(ExactInteger(Value::Integer(v)))?,
                 ));
             }
-            // LuaJIT's public numeric ABI uses doubles for this value range.
+            // LuaJIT 公开数值 ABI 在此范围使用 double，边界外由 userdata 保真
             mlua::Value::Number(v as f64)
         }
         Value::Float(v) if v.is_finite() => mlua::Value::Number(v),

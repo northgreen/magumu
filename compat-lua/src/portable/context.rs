@@ -10,6 +10,7 @@ use composition_native::{
 };
 use mlua::{Function, Lua, UserData, UserDataMethods};
 #[derive(Clone)]
+/// 同一 VM 的代码 owner 能力及引用记账；host 随调用 poll 切换，kernel 不变
 pub(super) struct Bridge {
     pub host: Host,
     pub kernel: Capability,
@@ -19,9 +20,11 @@ pub(super) struct Bridge {
     pub call: super::call_scope::CallScope<Host>,
 }
 impl Bridge {
+    /// 取得当前 poll 的真实请求通道，不用消费者替换 owner 的 Kernel 目录
     pub fn active(&self) -> Self {
         self.with_host(self.call.current().unwrap_or_else(|| self.host.clone()))
     }
+    /// 只替换请求通道，其余 VM 资源表、调用槽与 Kernel 委托身份保持共享
     pub fn with_host(&self, host: Host) -> Self {
         Self {
             host,
@@ -39,6 +42,9 @@ impl Bridge {
             .await
             .map_err(mlua::Error::external)
     }
+    /// GC 后释放临时导入能力，但保留输出内引用的 ID，直到宿主完成解码
+    ///
+    /// 取走待释放集合后再 await，避免 RefCell 借用跨宿主重入；释放失败传播
     pub async fn collect(&self, lua: &Lua, output: Option<&Wire>) -> Result<(), String> {
         let mut keep = std::collections::BTreeSet::new();
         if let Some(value) = output {
@@ -288,6 +294,7 @@ impl UserData for Bridge {
         );
     }
 }
+/// 先验证全部方法及契约，再登记 Guest 对象；方法执行经宿主 Kernel 记账
 fn object(
     lua: &Lua,
     bridge: &Bridge,

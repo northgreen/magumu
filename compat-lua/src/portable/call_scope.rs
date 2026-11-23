@@ -2,6 +2,7 @@
 use std::{cell::RefCell, future::Future, rc::Rc};
 
 #[derive(Clone)]
+/// 单 VM 共享槽；只在 future 的一次 poll 内有效，不延长到整个 await
 pub(super) struct CallScope<T>(Rc<RefCell<Option<T>>>);
 impl<T> Default for CallScope<T> {
     fn default() -> Self {
@@ -18,9 +19,12 @@ impl<T> Drop for Restore<T> {
     }
 }
 impl<T: Clone> CallScope<T> {
+    /// 克隆当前 poll 的通道，返回后不保留 RefCell 借用
     pub fn current(&self) -> Option<T> {
         self.0.borrow().clone()
     }
+    /// 每次 poll 安装 value 并用 RAII 恢复旧值，允许嵌套及交错调用
+    /// Pending/取消/panic 都不会把本次请求的 Host 留给其他调用
     pub async fn scope<F: Future>(&self, value: T, future: F) -> F::Output {
         let mut future = std::pin::pin!(future);
         std::future::poll_fn(|context| {

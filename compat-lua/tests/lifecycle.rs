@@ -218,7 +218,11 @@ async fn lua_discovers_native_contract_and_exports_an_equivalent_object() {
         f.rt.insert(native, View::default()).await.unwrap();
         let source = r#"return function(ctx)
           local native = ctx:require('demo.unknown/v1')
-          local guest = ctx:object(ctx:describe('demo.unknown/v1'), {echo=function(args) return native:echo(args[1]) end})
+          local guest = ctx:object(ctx:describe('demo.unknown/v1'), {
+            echo=function(args)
+              return native:echo(args[1])
+            end
+          })
           ctx:provide('test.lua/v1',function(value) return guest:echo(value),nil end)
         end"#;
         let id =
@@ -290,7 +294,11 @@ async fn unknown_object_methods_are_proxied_both_directions_without_type_binding
             .declare_contract(contract.clone())
             .unwrap();
         let source = r#"return function(ctx)
-        local guest = ctx:object(ctx:describe('runtime.unknown-object/v1'), { echo=function(args) return args[1] end })
+        local guest = ctx:object(ctx:describe('runtime.unknown-object/v1'), {
+            echo=function(args)
+                return args[1]
+            end
+        })
         ctx:provide('test.lua/v1', function(value)
             return { value.object:echo(value.number), guest }
         end)
@@ -469,7 +477,14 @@ async fn lua_error_rolls_back_rust_effects_and_does_not_restart_siblings() {
             )
             .unwrap();
         let p = f.rt.insert(provider, View::default()).await.unwrap();
-        let failed = f.loader.load(definition("fails", "return function(ctx) ctx:call('test.lua/v1', 'allocate'); error('expected failure') end", &["test.lua/v1"], &[])).unwrap();
+        let source = r#"return function(ctx)
+            ctx:call('test.lua/v1', 'allocate')
+            error('expected failure')
+        end"#;
+        let failed = f
+            .loader
+            .load(definition("fails", source, &["test.lua/v1"], &[]))
+            .unwrap();
         let id = f.rt.insert(failed, View::default()).await.unwrap();
         let s = quiet(&f.rt).await;
         assert_eq!(s.get(id).unwrap().state, FiberState::Failed);
@@ -494,7 +509,14 @@ async fn result_conversion_failure_keeps_inverse_and_cleanup_failure_remains_fau
 
     async fn scenario() {
         let f = Fixture::new().await;
-        let source = "return function(ctx) ctx:provide('test.lua/v1', function(arg, caller) return coroutine.create(function() end), function(cleanup) cleanup:call('test.sink/v1', 'undo-ran'); error('undo-failed') end end) end";
+        let source = r#"return function(ctx)
+            ctx:provide('test.lua/v1', function(arg, caller)
+                return coroutine.create(function() end), function(cleanup)
+                    cleanup:call('test.sink/v1', 'undo-ran')
+                    error('undo-failed')
+                end
+            end)
+        end"#;
         f.rt.insert(
             f.loader
                 .load(definition("provider", source, &[], &["test.lua/v1"]))
@@ -532,7 +554,13 @@ async fn retired_callback_context_is_rejected_and_new_revision_uses_fresh_lua_st
         let f = Fixture::new().await;
         let def = definition(
             "counter",
-            "return function(ctx) local count=0; ctx:provide('test.lua/v1', function() count=count+1; return count end) end",
+            r#"return function(ctx)
+                local count=0
+                ctx:provide('test.lua/v1', function()
+                    count=count+1
+                    return count
+                end)
+            end"#,
             &[],
             &["test.lua/v1"],
         );
@@ -639,7 +667,16 @@ async fn values_roundtrip_without_silent_integer_truncation_or_null_holes() {
 
     async fn scenario() {
         let f = Fixture::new().await;
-        f.rt.insert(f.loader.load(definition("echo","return function(ctx) ctx:provide('test.lua/v1', function(value) return value end) end",&[],&["test.lua/v1"])).unwrap(),View::default()).await.unwrap();
+        let source = r#"return function(ctx)
+            ctx:provide('test.lua/v1', function(value)
+                return value
+            end)
+        end"#;
+        let echo = f
+            .loader
+            .load(definition("echo", source, &[], &["test.lua/v1"]))
+            .unwrap();
+        f.rt.insert(echo, View::default()).await.unwrap();
         f.observer().await;
         quiet(&f.rt).await;
         let ctx = f.ctx.borrow().clone().unwrap();
@@ -684,7 +721,13 @@ async fn escaped_lua_callable_cannot_execute_after_its_owner_epoch_ends() {
         let f = Fixture::new().await;
         let def = definition(
             "callbacks",
-            "return function(ctx) ctx:provide('test.lua/v1', function() return function() return 'old callback' end end) end",
+            r#"return function(ctx)
+                ctx:provide('test.lua/v1', function()
+                    return function()
+                        return 'old callback'
+                    end
+                end)
+            end"#,
             &[],
             &["test.lua/v1"],
         );

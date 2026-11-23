@@ -32,7 +32,10 @@ Linux产物为`target/debug/libcomposition_language_lua.so`，macOS为`.dylib`�
 ]
 ```
 
-路径相对配置文件；运行时也可依次`/component-load runtime.json`和`/component-load model.json`。宿主不在运行时调用Cargo，动态库必须由用户构建并部署。配置允许任意合法backend名称，未加载对应语言服务时明确返回UnknownBackend，不回退到Lua或静态实现
+路径相对配置文件；运行时也可依次`/component-load runtime.json`和
+`/component-load model.json`。宿主不在运行时调用Cargo，动态库必须由用户构建并部署。
+配置允许任意合法backend名称，未加载对应语言服务时明确返回UnknownBackend，
+不回退到Lua或静态实现
 
 语言运行时先于使用它的Adapter装配，宿主检查启动依赖循环。原生C ABI加载器是引导设施，不需要由另一种语言解释自身
 
@@ -46,15 +49,28 @@ Linux产物为`target/debug/libcomposition_language_lua.so`，macOS为`.dylib`�
 - 业务实例先登记语言代码租约，再登记解释器释放责任，最后执行脚本；逆操作LIFO保证先结束用户清理，再释放VM和代码租约
 - 脚本清理失败保留Faulted与原生代码，不能宣称卸载完成或强制清空解释器
 
-运行时和脚本使用composition_module_v2的MessagePack ABI v2交换值与能力，不跨库传Rust容器、trait object、解释器指针或Future。旧原生模块及语言Backend须重编译，Backend与工厂契约均为v2，无JSON封包兼容回退。旧业务句柄按业务激活代次拒绝；不能因语言运行时还存活而调用已结束脚本
+运行时和脚本使用composition_module_v2的MessagePack ABI v2交换值与能力，
+不跨库传Rust容器、trait object、解释器指针或Future。
+旧原生模块及语言Backend须重编译，Backend与工厂契约均为v2，无JSON封包兼容回退。
+旧业务句柄按业务激活代次拒绝；不能因语言运行时还存活而调用已结束脚本
 
-语言协议（2026）固定DTO采用composition.language.oo/v2名义身份。Description.limits使用Capability枚举集合，options使用只描述数据的OptionsSchema；Prepare.options使用Data，只允许Map根节点，不携带对象、回调或名义标签。Limits保留配置JSON的严格字段解析，组件间直接传值。NativeValue直接转换DTO与二进制Wire，不把DTO编码成JSON文本
+语言协议（2026）固定DTO采用composition.language.oo/v2名义身份。
+Description.limits使用Capability枚举集合，options使用只描述数据的OptionsSchema；
+Prepare.options使用Data，只允许Map根节点，不携带对象、回调或名义标签。
+Limits保留配置JSON的严格字段解析，组件间直接传值。
+NativeValue直接转换DTO与二进制Wire，不把DTO编码成JSON文本
 
-通用Kernel的context.describe/describe_metadata直接返回结构化Contract，view.spawn接收结构化Definition；Lua的object/describe_object直接消费和返回契约值，保留InterfaceId无符号major及Shape名义分支，不接受JSON文本回退。显式json_encode/json_decode仅保留为外部JSON数据辅助接口
+通用Kernel的context.describe/describe_metadata直接返回结构化Contract，
+view.spawn接收结构化Definition；Lua的object/describe_object直接消费和返回契约值，
+保留InterfaceId无符号major及Shape名义分支，不接受JSON文本回退。
+显式json_encode/json_decode仅保留为外部JSON数据辅助接口
 
 ## Lua接口与执行限制
 
-脚本形态与原兼容层保持一致：代码块返回`function(ctx)`，可返回自描述Object，或逆操作函数与可选continuation。ctx提供object、require/provide、call/invoke、JSON、精确整数、record/variant、view/isolate/spawn/retire等能力；ctx:kernel()获取通用任务与流等内核对象
+脚本形态与原兼容层保持一致：代码块返回`function(ctx)`，
+可返回自描述Object，或逆操作函数与可选continuation。
+ctx提供object、require/provide、call/invoke、JSON、精确整数、record/variant、
+view/isolate/spawn/retire等能力；ctx:kernel()获取通用任务与流等内核对象
 
 Record/Variant保留名义标签，完整u64不经过double，空列表和null不会混淆。带句柄的数据不能转成普通JSON泄露内部能力编号
 

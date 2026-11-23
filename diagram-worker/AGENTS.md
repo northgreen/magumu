@@ -2,9 +2,16 @@
 
 包名`next_diagram_worker`，二进制固定为`next-diagram-worker`，与应用邻接安装。协议固定`NEXT-DIAGRAM/1`，不复制宿主与worker实现，不引入Node、浏览器、网络或agent/TUI正常依赖
 
-`data.rs`是DTO唯一来源，`component`可选feature仅生成稳定ComponentValue描述。`backend.rs`拥有源码预算、Unicode占位还原、布局及网格校验；`diagnostics.rs`拒绝上游部分成功。TUI只装配组件、取消与进程生命周期；`platform.rs`/`windows.rs`由宿主及worker共用，不在宿主执行worker_main或全局limits
+`data.rs`是DTO唯一来源，`component`可选feature仅生成稳定ComponentValue描述。
+`backend.rs`拥有源码预算、Unicode占位还原、布局及网格校验；
+`diagnostics.rs`拒绝上游部分成功。TUI只装配组件、取消与进程生命周期；
+`platform.rs`/`windows.rs`由宿主及worker共用，
+不在宿主执行worker_main或全局limits。隔离守卫不代替Child的kill+wait回收
 
-`tests/protocol.rs`使用CARGO_BIN_EXE运行当包产物核验协议/CJK/拒绝坏输入。`tests/diagram.rs`保留真实core类型矩阵与所有原断言，dev-dependencies仅在测试时加载宿主/TUI；独立cargo check --bin不加载它们。Linux进程限额、取消与回收仍由TUI进程测试验证
+`tests/protocol.rs`使用CARGO_BIN_EXE运行当包产物核验协议/CJK/拒绝坏输入。
+`tests/diagram.rs`保留真实core类型矩阵与所有原断言，
+dev-dependencies仅在测试时加载宿主/TUI；独立cargo check --bin不加载它们。
+Linux进程限额、取消与回收仍由TUI进程测试验证
 
 ```sh
 cargo build -p next_diagram_worker --bin next-diagram-worker

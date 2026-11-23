@@ -1,3 +1,5 @@
+//! 宿主 Value 与 Wire 的实例内转换；纯数据保留名义身份，能力按委托表解析
+//! Host 编码登记句柄，Host 回传仅查表；Guest 解码建立共享目标租约并保活代码
 use super::*;
 pub(super) fn encode(value: Value, scope: &mut Scope) -> Result<Wire> {
     Ok(match value {

@@ -32,7 +32,7 @@ fn module() -> Module {
     )
 }
 
-/// Exercise the real binary codec for every state transition in this test.
+/// 每次状态迁移都经过真实二进制 codec，不能用直接构造响应替代协议往返
 fn exchange(module: &mut Module, request: Request) -> Response {
     let input = crate::codec::encode(&request).unwrap();
     let output = module.step(crate::codec::decode(&input).unwrap());
@@ -50,18 +50,27 @@ fn start(request: u64, method: &str) -> Request {
 }
 
 fn assert_failure(response: Response, expected: &str) {
-    assert!(
-        matches!(response, Response::Complete { result: Err(error), receipt: None } if error == expected)
-    );
+    assert!(matches!(
+        response,
+        Response::Complete {
+            result: Err(error),
+            receipt: None,
+        } if error == expected
+    ));
 }
 
 #[test]
 fn binary_callback_resume_and_order_errors_are_explicit() {
     let mut module = module();
     let response = exchange(&mut module, start(1, "callback"));
-    assert!(
-        matches!(response, Response::HostCall { target: 8, arguments, .. } if matches!(arguments[..], [Wire::Integer(i64::MIN)]))
-    );
+    assert!(matches!(
+        response,
+        Response::HostCall {
+            target: 8,
+            arguments,
+            ..
+        } if matches!(arguments[..], [Wire::Integer(i64::MIN)])
+    ));
     let response = exchange(
         &mut module,
         Request::Resume {
@@ -69,9 +78,13 @@ fn binary_callback_resume_and_order_errors_are_explicit() {
             result: Ok(Wire::Bytes(vec![0, 255])),
         },
     );
-    assert!(
-        matches!(response, Response::Complete { result: Ok(Wire::Bytes(bytes)), receipt: None } if bytes == [0,255])
-    );
+    assert!(matches!(
+        response,
+        Response::Complete {
+            result: Ok(Wire::Bytes(bytes)),
+            receipt: None,
+        } if bytes == [0, 255]
+    ));
     assert_failure(
         exchange(
             &mut module,
