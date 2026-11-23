@@ -1,3 +1,4 @@
+//! 唯一 SQLite schema 与显式版本迁移；未知更高版本拒绝打开
 use crate::{Error, Result};
 use rusqlite::Connection;
 

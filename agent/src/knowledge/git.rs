@@ -7,11 +7,15 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
+/// 有界 Git 命令读取的派生档案，不自动提升为可信事实
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.git_commit", version = 1)]
 pub struct GitCommit {
+    /// 完整提交对象 ID
     pub oid: String,
+    /// 提交 Unix 秒时间
     pub timestamp: u64,
+    /// 有界提交说明/变更档案文本
     pub text: String,
 }
 impl KnowledgeRuntime {

@@ -2,13 +2,19 @@
 use crate::*;
 use composition_compat::ComponentValue;
 
+/// 当前连接资源与库文件分配量的瞬时指标，不包含知识/原文正文
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "knowledge.storage_metrics", version = 1)]
 pub struct StorageMetrics {
+    /// 当前连接的 SQLite 页缓存使用量
     pub sqlite_cache_bytes: u64,
+    /// 当前连接的 schema 内存使用量
     pub sqlite_schema_bytes: u64,
+    /// 当前连接的 prepared statement 内存使用量
     pub sqlite_statement_bytes: u64,
+    /// page_count × page_size；不包括单独 WAL 文件
     pub database_allocated_bytes: u64,
+    /// vectors 表中编码字符串的总长度
     pub vector_encoded_bytes: u64,
 }
 impl KnowledgeStore {

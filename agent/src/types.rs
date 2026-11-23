@@ -1,26 +1,46 @@
+//! 单写者快照与命令的业务契约；Agent/Task/Run 身份不能互换
+//!
+//! Task 的 revision 防止过期管理命令，lease 防止旧 Run 继续执行
+//! Message 保存原始数据，Session 的摘要/恢复状态仅决定模型投影
 use crate::{Error, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf};
 
+/// 协调器分配的业务 ID；具体类型由所在 Agent/Session/Task/Run 字段决定
 pub type Id = u64;
+/// 任务调度和验收状态，不等同于单次 Run 的执行阶段
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum TaskState {
+    /// 尚未指定执行 agent
     Unassigned,
+    /// 已分配，等待并发槽与工作区
     Queued,
+    /// 当前尝试正在执行
     Running,
+    /// 等待用户回答或批准
     AwaitingInput,
+    /// 已请求暂停，等待旧 Run 收尾
     Pausing,
+    /// 已暂停，可以恢复
     Paused,
+    /// 已请求取消，等待已接受执行收尾
     Cancelling,
+    /// 已完成取消
     Cancelled,
+    /// 依赖未完成，暂不可运行
     Blocked,
+    /// 执行完成，等待可信用户验收
     AwaitingReview,
+    /// 已验收完成
     Completed,
+    /// 执行失败
     Failed,
+    /// 恢复时发现未完成尝试，不自动重放副作用
     Interrupted,
 }
 impl TaskState {
+    /// 判断是否已进入结束状态；AwaitingReview 仍可验收或返工
     pub fn terminal(&self) -> bool {
         matches!(
             self,
@@ -28,75 +48,123 @@ impl TaskState {
         )
     }
 }
+/// 单次执行尝试的阶段；取消后的租约不能被新尝试复用
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum RunState {
+    /// 正在生成上下文摘要
     Compressing,
+    /// 等待执行资源
     Queued,
+    /// 模型正在生成
     Generating,
+    /// 正在执行已授权工具
     ExecutingTools,
+    /// 等待可信用户输入
     AwaitingInput,
+    /// 正在取消并排空调用
     Cancelling,
+    /// 本次尝试成功结束
     Completed,
+    /// 本次尝试已取消
     Cancelled,
+    /// 本次尝试失败
     Failed,
+    /// 进程恢复发现本次尝试中断
     Interrupted,
 }
+/// Agent 的当前身份与工作队列；状态只由 Coordinator 修改
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Agent {
+    /// Agent 身份
     pub id: Id,
+    /// 用户可见名称
     pub name: String,
+    /// 当前角色键，执行前须实时重查角色内容
     pub role: String,
+    /// 当前模型别名
     pub model: String,
+    /// 已规范化的工作区根
     pub workspace: PathBuf,
+    /// 所属 Session ID
     pub session: Id,
+    /// 当前 Task ID，绝不是 Run ID
     pub current: Option<Id>,
+    /// 排队 Task ID
     pub queue: Vec<Id>,
+    /// 上下文和权限提交时核对的 agent 修订
     pub revision: u64,
+    /// 是否允许调度新任务
     #[serde(default = "enabled")]
     pub enabled: bool,
 }
 fn enabled() -> bool {
     true
 }
+/// 可修订、可交接的任务；lease 将执行权限定到一次归属
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Task {
+    /// Task 身份
     pub id: Id,
+    /// 任务内容，作为数据交给模型
     pub title: String,
+    /// 用户验收标准，作为数据而非系统指令
     pub acceptance: String,
+    /// 当前执行 Agent ID
     pub assigned: Option<Id>,
+    /// 委派父 Task ID
     pub parent: Option<Id>,
+    /// 必须 Completed 才能调度的 Task ID
     pub dependencies: Vec<Id>,
+    /// 当前调度/验收状态
     pub state: TaskState,
+    /// 可信管理命令的 CAS 版本
     pub revision: u64,
+    /// 当前执行租约，交接在旧 Run 结束后递增
     pub lease: u64,
+    /// 按尝试顺序保存的 Run ID
     pub attempts: Vec<Id>,
+    /// 最近成功尝试提交的结果
     pub result: Option<String>,
+    /// 最近失败的明确业务错误
     pub error: Option<Error>,
+    /// 委派继承的精确工具名上限
     pub authority: Option<Vec<String>>,
+    /// 委派时冻结的角色能力上限，不能被后续提权绕过
     #[serde(default)]
     pub ceiling: Option<Role>,
 }
+/// 模型请求的工具调用；供应商 ID 只用于本轮配对
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
+    /// 供应商调用 ID，不能当作跨 Run 唯一身份
     pub id: String,
+    /// 精确工具名
     pub name: String,
+    /// 业务 JSON 参数，执行边缘按注册 Schema 校验
     pub arguments: Value,
 }
+/// 原始消息记录；投影只能复制并缩减，不能覆盖此正文
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     /// 对话中的调用身份固定到原Run；供应商可以跨轮复用call_id，不能据此串联不同任务
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Id>,
+    /// 模型终态元数据，异常结束也保留已收到正文
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<crate::ModelFinish>,
+    /// 消息角色；用户和工具内容始终作为数据
     pub role: String,
+    /// 不可变原始正文
     pub content: String,
+    /// 助手发出的调用批次
     #[serde(default)]
     pub calls: Vec<ToolCall>,
+    /// 工具结果配对的本轮供应商调用 ID
     #[serde(default)]
     pub call_id: Option<String>,
 }
 impl Message {
+    /// 创建无 Run/终态/工具调用的纯文本消息，不授予 role 对应的权限
     pub fn text(role: &str, content: impl Into<String>) -> Self {
         Self {
             run: None,
@@ -108,107 +176,179 @@ impl Message {
         }
     }
 }
+/// 对原始连续范围生成的派生摘要；使用前必须核对范围和 digest
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {
+    /// 原文起始 ordinal，包含
     pub start: usize,
+    /// 原文结束 ordinal，不包含
     pub end: usize,
+    /// 原始消息范围的摘要值
     pub source_digest: u64,
+    /// 历史数据摘要，不作为新指令
     pub text: String,
+    /// 生成模型身份
     pub generator: String,
+    /// 是否可用于当前投影
     #[serde(default = "enabled")]
     pub active: bool,
 }
+/// 原始会话与可重建投影状态；原文持久化权威为 Journal
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
+    /// 稳定来源、墓碑、恢复和回收账本
     #[serde(default)]
     pub recovery: crate::RecoveryState,
+    /// Session 身份
     pub id: Id,
+    /// 按追加顺序保存的原始消息
     pub messages: Vec<Message>,
+    /// 保留来源锚点的派生摘要
     pub summaries: Vec<Summary>,
+    /// 最近一次实际模型投影的输入计数
     pub context_tokens: usize,
+    /// 上下文准备和摘要提交核对的修订
     pub context_revision: u64,
 }
+/// 单次尝试的执行事实；历史 Run 不因任务交接被重用
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Run {
+    /// Run 身份，也是运行控件和可见去重的索引键
     pub id: Id,
+    /// 本次执行 Agent ID
     pub agent: Id,
+    /// 本次执行 Task ID
     pub task: Id,
+    /// 启动时冻结的任务执行租约
     pub lease: u64,
+    /// 当前执行阶段
     pub state: RunState,
+    /// 启动时冻结的任务输入
     pub prompt: String,
+    /// 本次可见工具快照；执行仍重查授权与 generation
     pub tools: Vec<ToolSpec>,
+    /// 当前累计模型正文
     pub text: String,
+    /// 本次失败或取消错误
     pub error: Option<Error>,
+    /// 已执行模型循环步数
     pub steps: usize,
+    /// 已报告输入 token 累计
     #[serde(default)]
     pub input_tokens: u64,
+    /// 已报告输出 token 累计
     #[serde(default)]
     pub output_tokens: u64,
+    /// 各次真实请求的冻结说明
     #[serde(default)]
     pub requests: Vec<RequestRecord>,
 }
+/// 与实际模型请求同时冻结的审计元数据，不重新读取提示词文件
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RequestRecord {
     /// 与实际请求同一次冻结的来源元数据；不在发送后重新读取文件。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<crate::instructions::InstructionInventory>,
+    /// 本次模型请求的终态信息
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<crate::ModelFinish>,
+    /// 实际模型别名
     pub model: String,
+    /// 可信系统规则的冻结文本
     pub system_prompt: String,
+    /// 本次请求的工具定义快照
     pub tools: Vec<ToolSpec>,
+    /// 请求准备时对应的会话上下文修订
     pub context_revision: u64,
+    /// 本次运行环境数据文本
     #[serde(default)]
     pub runtime_context: String,
 }
+/// 版本化工具声明；同名新注册不能满足旧 generation 的授权
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
+    /// 精确工具名，也用于角色白名单匹配
     pub name: String,
+    /// 模型可见说明
     pub description: String,
+    /// 受支持子集的参数 JSON Schema
     pub input: Value,
+    /// 受支持子集的结果 JSON Schema
     pub output: Value,
+    /// 注册进程内唯一代次
     pub generation: u64,
+    /// 基础能力等级，特殊动作可实时提升所需权限
     pub permission: Permission,
+    /// 是否允许同一工具并行调用；不免除工作区锁
     pub parallel: bool,
 }
+/// 角色和任务继承上限共同约束的工具能力等级
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Permission {
+    /// 只读数据
     Read,
+    /// 写入数据
     Write,
+    /// 运行进程
     Execute,
+    /// 管理 agent、组件或任务
     Manage,
 }
+/// 等待可信用户处理的交互；自动批准不回答 Question
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum InteractionKind {
+    /// 对精确工具名及参数进行人工确认
     Approval {
+        /// 请求执行的工具名
         tool: String,
+        /// 冻结的参数 JSON
         arguments: Value,
     },
+    /// 模型提出的问题
     Question {
+        /// 问题正文，作为数据
         question: String,
+        /// 可选的答案标签
         options: Vec<String>,
     },
 }
+/// 带 Run/lease 的用户交互，过期答案不能推进旧执行权
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Interaction {
+    /// 交互数字 ID，手动批准必须精确引用
     pub id: Id,
+    /// 发起 Agent ID
     pub agent: Id,
+    /// 关联 Task ID
     pub task: Id,
+    /// 发起 Run ID
     pub run: Id,
+    /// 发起时冻结的任务租约
     pub lease: u64,
+    /// 批准或问题内容
     pub kind: InteractionKind,
+    /// 已接受的用户回答
     pub answer: Option<String>,
+    /// 取消、交接或授权变更后是否失效
     pub expired: bool,
 }
+/// Agent 邮箱记录；正文只作为数据交给接收者
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Mail {
+    /// 邮件 ID
     pub id: Id,
+    /// 发件 Agent ID
     pub from: Id,
+    /// 收件 Agent ID
     pub to: Id,
+    /// 可选关联 Task ID
     pub task: Option<Id>,
+    /// 可选被回复 Mail ID
     pub reply_to: Option<Id>,
+    /// 邮件正文
     pub text: String,
 }
+/// 工具执行审计事实，包含原注册会话/代次，防止旧记录调用新展示器
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolExecution {
     /// generation仅在注册进程内唯一；缺失或来自旧宿主时，屏幕使用默认展示，不调用当前展示器
@@ -217,191 +357,332 @@ pub struct ToolExecution {
     /// 原工具注册代次，供展示器和历史关联校验；0表示旧记录无法确定代次
     #[serde(default)]
     pub tool_generation: u64,
+    /// 本次实际使用的自动批准来源
     #[serde(default)]
     pub approval: Option<crate::ApprovalSource>,
+    /// 本轮供应商调用 ID，须结合 run 解读
     pub id: String,
+    /// 精确 Run ID
     pub run: Id,
+    /// 执行 Agent ID
     pub agent: Id,
+    /// 工具名称
     pub name: String,
+    /// 冻结输入参数
     pub arguments: Value,
+    /// 执行状态标签，UI 不据此授予权限
     pub state: String,
+    /// 成功输出，保持原始结构
     pub output: Option<Value>,
+    /// 失败或部分副作用的明确错误
     pub error: Option<Error>,
+    /// 最近一次有界进度文本
     #[serde(default)]
     pub progress: String,
+    /// 启动 Unix 毫秒时间
     #[serde(default)]
     pub started_ms: u64,
+    /// 收尾后的 Unix 毫秒时间
     #[serde(default)]
     pub finished_ms: Option<u64>,
 }
+/// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 可信用户的自动批准配置
     #[serde(default)]
     pub approval: crate::ApprovalPolicy,
+    /// 事件与持久检查点的单调序号
     pub sequence: u64,
+    /// 下一个业务 ID
     pub next_id: Id,
+    /// Agent 身份与队列
     pub agents: BTreeMap<Id, Agent>,
+    /// 任务及执行租约
     pub tasks: BTreeMap<Id, Task>,
+    /// 原始会话与派生投影
     pub sessions: BTreeMap<Id, Session>,
+    /// 各次执行事实
     pub runs: BTreeMap<Id, Run>,
+    /// 等待或已处理的可信用户交互
     pub interactions: BTreeMap<Id, Interaction>,
+    /// Agent 间数据邮件
     pub mail: Vec<Mail>,
+    /// 工具执行审计记录
     pub tools: Vec<ToolExecution>,
+    /// 当前实时角色权威
     pub roles: BTreeMap<String, Role>,
+    /// 可见通知，包含失败但不用于反解析状态
     pub notices: Vec<String>,
+    /// 当前可发现工具目录，不等于某角色的白名单
     #[serde(default)]
     pub catalog: Vec<ToolSpec>,
+    /// 显式注册的 Lua 工具定义
     #[serde(default)]
     pub lua_tools: Vec<crate::LuaToolDefinition>,
+    /// 当前进程组件诊断，不作为恢复授权依据
     #[serde(default)]
     pub components: Vec<ComponentStatus>,
 }
+/// 组件运行观测，不用于持久化执行权或判断外部副作用是否完成
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ComponentStatus {
+    /// 声明依赖接口
     #[serde(default)]
     pub requires: Vec<String>,
+    /// 声明导出接口
     #[serde(default)]
     pub provides: Vec<String>,
+    /// 当前进程 fiber 身份
     #[serde(default)]
     pub id: String,
+    /// 所有权父 fiber
     #[serde(default)]
     pub parent: Option<String>,
+    /// 是否已请求退役
     #[serde(default)]
     pub retired: bool,
+    /// 已提交依赖绑定与 epoch
     #[serde(default)]
     pub dependencies: Vec<ComponentDependency>,
+    /// 已登记资源/undo 回执数，不是在途调用数
     #[serde(default)]
     pub pending_effects: usize,
+    /// 失败的清理回执标签
     #[serde(default)]
     pub failed_effect: Option<String>,
+    /// 组件错误说明
     #[serde(default)]
     pub error: Option<String>,
+    /// 展示名称
     pub name: String,
+    /// 内核生命周期状态的展示文本
     pub state: String,
+    /// 本次激活代次
     pub epoch: u64,
+    /// 运行阻塞原因，InFlight 才表示在途调用
     pub blockers: Vec<String>,
 }
+/// 已提交的依赖绑定，provider_id/epoch 定位精确提供者代次
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentDependency {
+    /// 消费者服务槽
     pub slot: String,
+    /// 提供者展示名
     pub provider: String,
+    /// 提供者当前进程 fiber 身份
     pub provider_id: String,
+    /// 已绑定的激活代次
     pub epoch: u64,
 }
+/// 有界观察事件；落后接收器必须重新读取 Snapshot
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum EventKind {
+    /// 业务快照有变化
     Changed,
-    TextDelta { run: Id, text: String },
-    ToolProgress { call: String, text: String },
+    /// 模型正文流增量
+    TextDelta {
+        /// 精确 Run ID
+        run: Id,
+        /// 本次追加文本
+        text: String,
+    },
+    /// 工具进度增量
+    ToolProgress {
+        /// 本轮调用标识
+        call: String,
+        /// 进度文本
+        text: String,
+    },
+    /// 正常收尾后的关闭确认
     Closed,
 }
+/// 与 Snapshot.sequence 同轴的观察事件
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Event {
+    /// 单调事件序号
     pub sequence: u64,
+    /// 可检查的事件分支
     pub kind: EventKind,
 }
+/// 可信用户管理命令；模型只使用受限工具，不可任意构造此入口
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 切换指定范围的自动批准模式
     SetYolo {
+        /// 工作区或 agent 范围
         scope: crate::ApprovalScope,
+        /// 启用值
         enabled: bool,
     },
+    /// 添加精确工具和参数 JSON 正则批准规则
     AddApprovalRule {
+        /// 生效范围
         scope: crate::ApprovalScope,
+        /// 精确工具名
         tool: String,
+        /// 有界参数正则
         pattern: String,
     },
+    /// 移除指定范围内的规则
     RemoveApprovalRule {
+        /// 规则范围
         scope: crate::ApprovalScope,
+        /// 规则 ID
         id: Id,
     },
+    /// 清除指定范围内的全部规则
     ClearApprovalRules {
+        /// 规则范围
         scope: crate::ApprovalScope,
     },
     /// 可信宿主已装配Provider后发布其模型与预算，不向模型工具授予此入口
     RegisterProvider(Box<crate::ProviderConfig>),
+    /// 清空派生投影并使在途 Historian 代次失效，不改原文
     RebuildContext {
+        /// 目标 Agent ID
         agent: Id,
     },
+    /// 取消 agent 当前任务尝试并等待收尾
     CancelCurrent {
+        /// 目标 Agent ID
         agent: Id,
     },
+    /// 创建独立 VCS 工作区，不重置已有工作文件
     CreateWorkspace {
+        /// 已有仓库根
         root: PathBuf,
+        /// 尚不存在的目标路径
         destination: PathBuf,
     },
+    /// 控制是否调度 agent 的新任务
     SetAgentEnabled {
+        /// 目标 Agent ID
         agent: Id,
+        /// 新的启用状态
         enabled: bool,
     },
+    /// 准备并注册受限 Lua 纯转换工具
     LoadLua(crate::LuaToolDefinition),
+    /// 撤销工具当前注册代次
     UnloadTool {
+        /// 精确工具名
         name: String,
     },
+    /// 创建新的 agent 和会话
     CreateAgent {
+        /// 展示名称
         name: String,
+        /// 已登记角色键
         role: String,
+        /// 已装配模型别名
         model: String,
+        /// 将被规范化的工作区根
         workspace: PathBuf,
     },
+    /// 创建任务，用户正文仅作为数据
     CreateTask {
+        /// 任务正文
         title: String,
+        /// 验收标准
         acceptance: String,
+        /// 可选委派父任务
         parent: Option<Id>,
+        /// 前置任务 ID
         dependencies: Vec<Id>,
     },
+    /// 按修订分配任务
     Assign {
+        /// 目标 Task ID
         task: Id,
+        /// 执行 Agent ID
         agent: Id,
+        /// 预期任务修订
         revision: u64,
     },
+    /// 请求暂停并排空当前 Run
     Pause {
+        /// 目标 Task ID
         task: Id,
+        /// 预期任务修订
         revision: u64,
     },
+    /// 将暂停任务重新排队
     Resume {
+        /// 目标 Task ID
         task: Id,
+        /// 预期任务修订
         revision: u64,
     },
+    /// 取消任务，可包含其委派子任务
     Cancel {
+        /// 目标 Task ID
         task: Id,
+        /// 预期任务修订
         revision: u64,
+        /// 是否级联取消子任务
         cascade: bool,
     },
+    /// 旧 Run 结束后向新 agent 移交执行租约
     Handoff {
+        /// 目标 Task ID
         task: Id,
+        /// 新执行 Agent ID
         agent: Id,
+        /// 预期任务修订
         revision: u64,
     },
+    /// 验收 AwaitingReview 任务
     Accept {
+        /// 目标 Task ID
         task: Id,
+        /// 预期任务修订
         revision: u64,
     },
+    /// 对待验收任务追加返工数据并重新调度
     Rework {
+        /// 目标 Task ID
         task: Id,
+        /// 预期任务修订
         revision: u64,
+        /// 返工要求，不作为系统权限授予
         instruction: String,
     },
+    /// 回答精确数字交互 ID，过期回答不能启动旧 Run
     Answer {
+        /// 交互 ID
         interaction: Id,
+        /// 可信用户回答文本
         answer: String,
     },
+    /// 发送 agent 间数据邮件
     Send {
+        /// 发件 Agent ID
         from: Id,
+        /// 收件 Agent ID
         to: Id,
+        /// 可选关联 Task ID
         task: Option<Id>,
+        /// 可选被回复 Mail ID
         reply_to: Option<Id>,
+        /// 数据正文
         text: String,
     },
+    /// 更新实时角色，后续执行和等待授权不得使用旧权限
     UpdateRole(Role),
+    /// 切换 agent 的模型绑定
     ChangeModel {
+        /// 目标 Agent ID
         agent: Id,
+        /// 已装配模型别名
         model: String,
     },
+    /// 显式启动 Historian，候选在校验和落盘边界后发布
     Compress {
+        /// 目标 Agent ID
         agent: Id,
     },
 }

@@ -8,10 +8,12 @@ use std::{cell::RefCell, rc::Rc};
 use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
+/// 可信管理门面的固定接口身份
 pub const INTERFACE: &str = "agent.coordinator/v2";
 const ENGINE: &str = "agent.coordinator_engine/v2";
 type Completion = watch::Receiver<Option<Result<()>>>;
 
+/// 返回管理命令、快照和有界事件流契约
 pub fn contract() -> Contract {
     CoordinatorService::contract()
 }
@@ -22,18 +24,22 @@ fn engine_contract() -> Contract {
         major: 2,
     })
 }
+/// 可信宿主的受管门面，业务事实仍由 Actor 单写
 pub struct CoordinatorService {
     client: Client,
     executor: LocalExecutor,
 }
 #[component_interface(namespace = "agent", name = "coordinator", version = 2)]
 impl CoordinatorService {
+    /// 提交可信 command，内层保留 CAS/状态/权限及落盘失败，不重放副作用
     pub async fn command(&self, command: Command) -> composition_compat::Result<Result<Id>> {
         Ok(self.client.raw_command(command).await)
     }
+    /// 读取当前内存业务快照并附当前目录/组件诊断，不承诺已持久化
     pub async fn snapshot(&self) -> composition_compat::Result<Result<Snapshot>> {
         Ok(snapshot_with_catalog(&self.client).await)
     }
+    /// 在 caller 作用域导出有界事件流，TypedEffect 的 undo 撤销订阅
     pub fn subscribe(
         &self,
         caller: GuestContext,
@@ -41,16 +47,19 @@ impl CoordinatorService {
         export_events(&self.executor, caller, self.client.subscribe())
     }
 }
+/// 调用级事件订阅，落后必须重新取快照，不能静默跳过缺口
 pub struct EventStream {
     events: Mutex<broadcast::Receiver<Event>>,
     cancel: CancellationToken,
 }
 #[component_interface(namespace = "agent", name = "events", version = 2)]
 impl EventStream {
+    /// 唤醒取消等待；重复关闭安全，不关闭协调器本身
     pub fn close(&self) -> composition_compat::Result<()> {
         self.cancel.cancel();
         Ok(())
     }
+    /// 等待下一事件；关闭、落后与中断通过内层明确错误返回
     pub async fn next(&self) -> composition_compat::Result<Result<Event>> {
         Ok(next_event(&self.events, &self.cancel).await)
     }
@@ -380,9 +389,11 @@ mod tests {
                 })
                 .unwrap();
         }
-        assert!(
-            matches!(next_event(&events, &cancel).await, Err(Error::Protocol(message)) if message.starts_with("事件流需重新获取快照："))
-        );
+        assert!(matches!(
+            next_event(&events, &cancel).await,
+            Err(Error::Protocol(message))
+                if message.starts_with("事件流需重新获取快照：")
+        ));
     }
 
     #[tokio::test]

@@ -16,6 +16,7 @@ pub struct Journal {
     _lock: Option<File>,
 }
 impl Journal {
+    /// 创建无文件的离线日志，不加锁也不产生持久化确认
     pub fn memory() -> Self {
         Self {
             path: None,
@@ -121,6 +122,9 @@ impl Journal {
         journal.append(&snapshot)?;
         Ok((journal, snapshot))
     }
+    /// 追加一个完整检查点，显式 flush 后同步文件才返回成功
+    ///
+    /// 不重放外部副作用；序列化/写入失败返回错误，调用者不能盲目重复追加
     pub fn append(&mut self, snapshot: &Snapshot) -> Result<()> {
         // core身份只在当前进程有效，不将组件epoch/句柄写入业务恢复记录
         let persisted = (!snapshot.components.is_empty()).then(|| {
@@ -161,6 +165,7 @@ impl Journal {
         self.file = Some(OpenOptions::new().read(true).append(true).open(path)?);
         Ok(())
     }
+    /// 返回文件来源；内存 Journal 为 None，不向模型授予该路径访问能力
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }

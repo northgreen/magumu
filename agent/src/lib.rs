@@ -1,4 +1,8 @@
-//! Role-scoped, local multi-agent execution and observable dispatch.
+//! 角色受限的本地多 agent 执行库；Coordinator 是业务状态的唯一写者
+//!
+//! 模型、工具与组件在 Tokio LocalSet 中协作，耗时等待在 Actor 外执行
+//! 公开 Client 是可信用户管理入口；模型只能获得实时授权后的工具能力
+//! Journal 保存原始事实，上下文摘要与回收仅改变模型投影，不删除原文
 mod approval;
 mod checkpoint;
 pub mod components;
@@ -34,6 +38,7 @@ pub use tools::*;
 pub use types::*;
 pub use workspace::*;
 
+/// agent 业务结果；组件传输失败由边缘转换为 Protocol，知识错误保留内层类型
 pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -42,53 +47,91 @@ pub(crate) fn now_ms() -> u64 {
         .as_millis()
         .min(u64::MAX as u128) as u64
 }
+/// 可持久化的明确业务错误；诊断日志仅记录 kind，不能输出可能含数据的详情
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "detail")]
 pub enum Error {
+    /// 配置、声明或装配约束不合法
     Configuration(String),
+    /// 请求的业务身份不存在
     Unknown(String),
+    /// 乐观版本或预期文件内容不匹配
     Conflict {
+        /// 调用者期望的值
         expected: u64,
+        /// 当前权威值
         actual: u64,
     },
+    /// 当前任务状态不允许该转换
     InvalidTransition(String),
+    /// 实时角色、任务上限或路径权限拒绝
     PermissionDenied(String),
+    /// 工具缺失、撤销或注册代次不匹配
     ToolUnavailable(String),
+    /// 输入参数未通过业务或 Schema 校验
     InvalidArguments(String),
+    /// 工具输出未通过声明的 Schema
     InvalidOutput(String),
+    /// 预算降级后仍不能容纳输入或摘要
     ContextBudgetExceeded,
+    /// 执行取消；已发生外部副作用不由此撤销
     Cancelled,
+    /// 非结构化模型能力失败
     Model(String),
+    /// 模型提前终止，保留部分正文但不执行工具或发布摘要
     ModelIncomplete {
+        /// 归一化终止原因说明
         reason: String,
     },
+    /// 真实传输失败，区别于超时和 HTTP 拒绝
     ModelTransport {
+        /// 失败阶段
         phase: ModelTimeoutPhase,
     },
+    /// 指定阶段超过独立时限
     ModelTimeout {
+        /// 连接、响应头或响应体读取阶段
         phase: ModelTimeoutPhase,
+        /// 生效的毫秒上限
         timeout_ms: u64,
     },
+    /// 供应商 HTTP 拒绝及有界可行动详情
     ModelHttp {
+        /// 原始 HTTP 状态码
         status: u16,
+        /// 有界错误详情，不写诊断日志
         message: String,
+        /// 有界 Retry-After 提示，仅首事件前可用于退避
         #[serde(default)]
         retry_after_ms: Option<u64>,
     },
+    /// 文件或子进程 I/O 失败
     Io(String),
+    /// 写入可能已开始，调用者须检查实际状态后再决定是否重试
     PartialEffects(String),
+    /// 子进程失败及有界输出
     CommandFailed {
+        /// 可取得时的退出码
         code: Option<i32>,
+        /// 有界标准输出
         stdout: String,
+        /// 有界标准错误
         stderr: String,
+        /// 输出是否达到截断上限
         truncated: bool,
     },
+    /// 组件、事件或模型 wire 协议不合法
     Protocol(String),
+    /// 保留知识组件的明确授权、墓碑、租约与预算错误
     Knowledge(next_knowledge::Error),
+    /// 显式语言后端的准备或执行失败
     Language {
+        /// 后端身份
         backend: String,
+        /// 后端提供的错误详情
         message: String,
     },
+    /// Actor/进程中断，不代表外部操作可安全重放
     Interrupted,
 }
 impl std::fmt::Display for Error {

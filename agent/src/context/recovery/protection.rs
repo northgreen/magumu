@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.projection_protection", version = 1)]
 pub struct ProjectionProtection {
+    /// 最近保守 UTF-8 内容量窗口
     pub recent_tokens: usize,
+    /// 精确工具名到最近保留调用数，选中调用时保护完整 owner/结果弧
     pub tool_retention: BTreeMap<String, usize>,
 }
 

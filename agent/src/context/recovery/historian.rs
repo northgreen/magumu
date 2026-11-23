@@ -1,21 +1,32 @@
+//! 历史摘要发布的来源/代次/闭合弧校验；成功候选与回收排队作为一个状态提交
 use super::*;
 
 /// 摘要只携带原文来源，不能成为权限或系统指令。
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.compartment", version = 1)]
 pub struct Compartment {
+    /// 从 1 开始的摘要层，最多四层
     pub level: u8,
+    /// 连续且闭合的原始来源，不得含墓碑
     pub sources: Vec<SourceRef>,
+    /// 生成时冻结的上下文修订
     pub source_revision: u64,
+    /// 原始消息序列的摘要值
     pub digest: u64,
+    /// 有界摘要正文，只作为历史数据
     pub text: String,
+    /// 生成器身份
     pub generator: String,
+    /// 正文 UTF-8 字节上限，最多 65536
     pub budget: usize,
+    /// Historian 工作代次，rebuild 后旧代次失效
     pub generation: u64,
 }
 
 impl RecoveryState {
     /// 多层候选必须一次发布，任何一层失效都不能提前推进覆盖范围。
+    /// revision/generation 须匹配生成输入；按 1..N 排列且各层 sources 完全一致
+    /// 失效代次为 InvalidLease，非法层/来源/闭合弧为 InvalidSummary
     pub fn publish_layers(
         &mut self,
         messages: &[Message],

@@ -364,9 +364,11 @@ impl Engine {
         };
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
         let limit = args["limit"].as_u64().unwrap_or(4096).min(8192) as usize;
-        Ok(Authorization::Special(
-            json!({"text":text.chars().skip(offset).take(limit).collect::<String>(),"offset":offset,"total_chars":text.chars().count()}),
-        ))
+        Ok(Authorization::Special(json!({
+            "text": text.chars().skip(offset).take(limit).collect::<String>(),
+            "offset": offset,
+            "total_chars": text.chars().count()
+        })))
     }
     fn approval_interaction(
         &mut self,

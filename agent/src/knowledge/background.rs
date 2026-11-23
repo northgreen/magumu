@@ -6,6 +6,7 @@ use next_knowledge::{
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+/// 宿主显式启动的维护所有权句柄；drop 只请求取消，shutdown 等待实际收尾
 pub struct KnowledgeBackground {
     cancel: CancellationToken,
     runner: Rc<MaintenanceRunner>,
@@ -13,6 +14,10 @@ pub struct KnowledgeBackground {
     runtime: KnowledgeRuntime,
 }
 impl KnowledgeBackground {
+    /// 等待 client 就绪后装配显式检索能力，并按 config 启动维护
+    ///
+    /// runtime 与 workspace 来自可信宿主；停用维护不启动付费/checker 循环
+    /// 来源只取 durable_snapshot；配置/权限/装配失败保留明确错误
     pub async fn start(
         runtime: KnowledgeRuntime,
         client: Client,
@@ -114,6 +119,9 @@ impl KnowledgeBackground {
             runtime,
         })
     }
+    /// 先撤维护授权和停用 Runner，再取消并等待两条通道及模型作用域退出
+    ///
+    /// 不关闭前台 Client，后台任务异常终止为 Protocol
     pub async fn shutdown(mut self) -> Result<()> {
         self.runtime.maintenance_authority(false);
         self.runner.set_enabled(false);

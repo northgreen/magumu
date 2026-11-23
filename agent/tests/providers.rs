@@ -489,7 +489,18 @@ async fn published_output_prevents_replaying_a_broken_stream() {
             let (mut socket, _) = listener.accept().await.unwrap();
             calls.set(calls.get() + 1);
             request(&mut socket).await;
-            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 9999\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n").await.unwrap();
+            socket
+                .write_all(
+                    concat!(
+                        "HTTP/1.1 200 OK\r\n",
+                        "Content-Type: text/event-stream\r\n",
+                        "Content-Length: 9999\r\nConnection: close\r\n\r\n",
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
             drop(socket);
             assert!(
                 tokio::time::timeout(Duration::from_millis(100), listener.accept())
@@ -555,7 +566,16 @@ async fn permanent_http_errors_do_not_retry_even_with_attempts_remaining() {
             let server = tokio::task::spawn_local(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 request(&mut socket).await;
-                socket.write_all(format!("HTTP/1.1 {status} Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status} Error\r\nContent-Length: 2\r\n\
+                             Connection: close\r\n\r\n{{}}"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
                 drop(socket);
                 assert!(
                     tokio::time::timeout(Duration::from_millis(80), listener.accept())
@@ -571,9 +591,10 @@ async fn permanent_http_errors_do_not_retry_even_with_attempts_remaining() {
                 components::providers::install(&app, &[provider(format!("http://{address}/test"))])
                     .await
                     .unwrap();
-            assert!(
-                matches!(generate(models["primary/fast"].clone()).await,Err(Error::ModelHttp{status:actual,..})if actual==status)
-            );
+            assert!(matches!(
+                generate(models["primary/fast"].clone()).await,
+                Err(Error::ModelHttp { status: actual, .. }) if actual == status
+            ));
             server.await.unwrap();
             app.shutdown().await.unwrap();
         }

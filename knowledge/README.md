@@ -40,7 +40,11 @@ SQLite删除不承诺磁盘安全擦除：旧页、WAL、操作系统快照、�
 
 ## 可控后台任务
 
-`MaintenanceRunner`构造、服务装配、知识查询都不会启动后台工作。默认`enabled=false`。宿主显式调用`serve(shutdown)`运行可调间隔，或手动`run(JobKind, prefix)`。`run_due`依次执行核实/过期、去重、primer提炼、smart-note检查；Historian由上下文组件提交闭合前缀。每个Runner可指定model、时间窗和预算，修改策略时取消旧Runner并装配新Runner
+`MaintenanceRunner` 构造、服务装配、知识查询都不会启动后台工作。
+默认 `enabled=false`。宿主显式调用 `serve(shutdown)` 运行可调间隔，
+或手动 `run(JobKind, prefix)`。`run_due` 并行驱动付费和免费条件两条通道；
+付费通道按核实/过期、去重、primer 提炼顺序执行，Historian 由上下文组件提交闭合前缀。
+每个 Runner 可指定 model、时间窗和预算，修改策略时取消旧 Runner 并装配新 Runner
 
 模型注入`MaintenanceModel`。请求含有界token合同、固定model、知识快照、可选闭合前缀和显式空工具白名单；不会继承前台的管理权、文件写入权或工具。模型返回结构化候选Action，不能直接写库。生产模型适配器必须复用宿主实际模型的并发配额及取消，并在发送请求前执行其tokenizer预算/输出上限；`max_tokens`是输入加输出的总上界。输入token包含缓存输入，输出包含计费推理；不能漏报后再把窗口计数当费用保证
 
@@ -79,7 +83,9 @@ SQLite租约使用holder/generation/expiry；心跳每lease_ms/3刷新。租约�
 2. 选择项目state路径，在可信装配层固定principal；给模型工具注册层映射生成的ctx_*方法，不传递维护/数据库控制权
 3. 将用户显式开启的维护配置转换为Runner，注入共享模型预算/可取消模型适配器与受限外部checker；退出/停用/热替换先取消收尾
 4. Historian的SQLite发布是持久handoff，不是已经修改context投影。上下文单写者必须复核会话revision/source digest和operation IDs，原子提交其摘要与投影状态并记录消费publication身份。不能只看到这里发布成功就隐藏原文
-5. 搜索历史消息/git commits须接入各自的原文索引与授权服务；本crate仅检索memory/note/primer。全文恢复仍交原文服务
+5. 历史消息/Git 提交由宿主在持久化确认后通过 `index_original` 显式摄取。
+   本 crate 的档案索引只提供候选，`original` 与档案预览仍复核当前原文主体、
+   精确来源、依赖和墓碑。事实共享不扩大原文权限；完整会话恢复仍由原文服务负责
 
 ## 验证
 

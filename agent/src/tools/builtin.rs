@@ -1,3 +1,6 @@
+//! 内置文件和进程工具：受管路径、有界输出、精确补丁比较及进程树取消回收
+//!
+//! 写入开始后的失败可能已有副作用，返回 PartialEffects，调用方不能盲目重试
 use super::*;
 
 pub(super) struct Builtin(pub(super) &'static str);
@@ -206,9 +209,12 @@ async fn execute_process(ctx: ToolContext, args: Value) -> Result<Value> {
             truncated: truncated_out || truncated_err,
         });
     }
-    Ok(
-        json!({"exit_code":status.unwrap().code(),"stdout":stdout,"stderr":stderr,"truncated":truncated_out||truncated_err}),
-    )
+    Ok(json!({
+        "exit_code": status.unwrap().code(),
+        "stdout": stdout,
+        "stderr": stderr,
+        "truncated": truncated_out || truncated_err
+    }))
 }
 async fn terminate_group(pid: Option<u32>) {
     #[cfg(unix)]

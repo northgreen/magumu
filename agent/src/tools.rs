@@ -1,3 +1,6 @@
+//! 版本化工具目录与执行入口；注册回执撤销代次，调用经应用级作用域和锁
+//!
+//! Schema 在注册及调用边缘校验；模型可见快照不能替代锁后的实时授权
 use crate::{Error, Id, LocalFuture, Permission, Result, ToolSpec};
 mod builtin;
 use builtin::Builtin;
@@ -11,16 +14,27 @@ use std::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+/// 单次工具执行的不可变身份、可信根和调用级控制能力
 #[derive(Clone)]
 pub struct ToolContext {
+    /// 执行 Agent ID
     pub agent: Id,
+    /// 执行 Task ID
     pub task: Id,
+    /// 精确 Run ID，不使用 Agent.current 代替
     pub run: Id,
+    /// 已授权并规范化的工作区根
     pub workspace: PathBuf,
+    /// 本次调用的取消信号
     pub cancel: CancellationToken,
+    /// 有界进度通道，正文不直接写终端
     pub progress: mpsc::Sender<String>,
 }
+/// 原生工具实现；参数和结果由目录边缘校验 Schema
 pub trait Tool {
+    /// 在 context 能力范围内执行 args，取消须合作式回收实际工作
+    ///
+    /// 失败应具备原子性；写入可能已发生时返回 PartialEffects，不能自动重试
     fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>>;
 }
 struct Entry {
@@ -34,11 +48,13 @@ struct Registry {
     entries: BTreeMap<String, Entry>,
     retired: Vec<composition_host::Service>,
 }
+/// LocalSet 内共享的工具目录；调用经应用级服务、授权及工作区锁
 #[derive(Clone, Default)]
 pub struct Tools {
     registry: Rc<RefCell<Registry>>,
     application: Rc<RefCell<Option<crate::Application>>>,
 }
+/// 注册代次的所有权回执；drop 撤销该代次并请求退役，不撤销同名新注册
 pub struct Registration {
     registry: Weak<RefCell<Registry>>,
     name: String,
@@ -90,6 +106,7 @@ impl Tools {
             },
         )
     }
+    /// 将空目录绑定到已有应用，复用工具/工作区/配额的唯一权威
     pub fn in_application(application: crate::Application) -> Self {
         let tools = Self::default();
         *tools.application.borrow_mut() = Some(application);
@@ -194,6 +211,9 @@ impl Tools {
             serial: !spec.parallel,
         })
     }
+    /// 校验 spec 并分配新 generation，返回必须保持存活的注册回执
+    ///
+    /// 重名、未知 Schema 约束或非法声明为 Configuration；此处不执行工具
     pub fn register(
         &self,
         mut spec: ToolSpec,
@@ -228,6 +248,7 @@ impl Tools {
             generation,
         })
     }
+    /// 复制本目录当前注册项；不是角色过滤后的模型工具列表
     pub fn snapshot(&self) -> Vec<ToolSpec> {
         self.registry
             .borrow()
@@ -236,6 +257,7 @@ impl Tools {
             .map(|e| e.spec.clone())
             .collect()
     }
+    /// 检查本地撤销代次及当前提供者存在性，不代替实时角色/lease 授权
     pub fn available(&self, spec: &ToolSpec) -> bool {
         if self.registry.borrow().revoked.contains(&spec.generation) {
             return false;
@@ -253,6 +275,9 @@ impl Tools {
                     .is_ok()
             })
     }
+    /// 执行已由可信调用方授权的 spec；执行边缘仍检查代次及输入/输出 Schema
+    ///
+    /// 需要锁后实时复核权限的生产入口应使用 execute_checked
     pub async fn execute(
         &self,
         spec: &ToolSpec,
@@ -262,6 +287,10 @@ impl Tools {
         self.execute_checked(spec, context, args, || Box::pin(async { Ok(()) }))
             .await
     }
+    /// 在取得工作区锁后调用 check，再执行精确 generation 的工具
+    ///
+    /// args/结果错 Schema 为 InvalidArguments/InvalidOutput，撤销为 ToolUnavailable
+    /// 调用取消仍等待服务作用域清理，保留明确业务错误及部分副作用报告
     pub async fn execute_checked<F>(
         &self,
         spec: &ToolSpec,
@@ -298,19 +327,30 @@ impl Tools {
             .map_err(|e| Error::InvalidOutput(e.to_string()))?;
         Ok(output)
     }
+    /// 注册内置文件和进程工具，返回整批回执；保留回执才保持注册有效
     pub fn builtins(&self) -> Result<Vec<Registration>> {
         let mut registrations = Vec::new();
         for (name, description, input, permission) in [
             (
                 "fs.read",
                 "Read a UTF-8 file",
-                json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
+                json!({
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                    "additionalProperties": false
+                }),
                 Permission::Read,
             ),
             (
                 "fs.list",
                 "List directory entries",
-                json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
+                json!({
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                    "additionalProperties": false
+                }),
                 Permission::Read,
             ),
             (

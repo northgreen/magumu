@@ -100,6 +100,8 @@ impl HostModel {
             .filter(|remaining| *remaining > 0)
             .ok_or(knowledge::Error::Budget)?;
         let available = usize::try_from(available).unwrap_or(usize::MAX);
+        // 项目费用余额、Provider 输出上限、上下文剩余容量必须同时满足。
+        // 不能仅在返回后检查 usage，因为超额请求此时已造成真实费用。
         let output = available.min(configured).min(remaining);
         request.output_limit = Some(output);
         let output_bytes = output.saturating_mul(4);
@@ -117,9 +119,13 @@ impl HostModel {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(knowledge::Error::Cancelled),
-                value = &mut work, if result.is_none() => { result = Some(value); }
+                value = &mut work, if result.is_none() => {
+                    result = Some(value);
+                }
                 event = rx.recv() => {
-                    let Some(event) = event else { break; };
+                    let Some(event) = event else {
+                        break;
+                    };
                     match event {
                         ModelEvent::Text(delta) => {
                             if text.len().saturating_add(delta.len()) > output_bytes {
@@ -128,10 +134,15 @@ impl HostModel {
                             text.push_str(&delta);
                         }
                         ModelEvent::Usage { input, output } => {
-                            usage = Some(Usage { input_tokens:input, output_tokens:output });
+                            usage = Some(Usage {
+                                input_tokens: input,
+                                output_tokens: output,
+                            });
                         }
                         ModelEvent::End(finish) => {
-                            if let Some(error) = finish.error() { return Err(model_error(error)); }
+                            if let Some(error) = finish.error() {
+                                return Err(model_error(error));
+                            }
                             finished = true;
                         }
                         ModelEvent::Finished => finished = true,

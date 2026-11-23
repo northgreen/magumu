@@ -84,7 +84,16 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
         calls: vec![],
         call_id: Some(id.into()),
     };
-    let recovered=serde_json::json!({"ok":true,"result":{"text":format!("RECOVERED_REAL_TEXT {}","actual file content ".repeat(65))}}).to_string();
+    let recovered = serde_json::json!({
+        "ok": true,
+        "result": {
+            "text": format!(
+                "RECOVERED_REAL_TEXT {}",
+                "actual file content ".repeat(65)
+            )
+        }
+    })
+    .to_string();
     let session = Session {
         recovery: RecoveryState::default(),
         id: 1,
@@ -125,12 +134,31 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
         "fresh history.read was folded again"
     );
     assert_eq!(serde_json::to_string(&session).unwrap(), original);
-    assert!(messages.iter().filter(|m|m.role=="tool").take(2).any(|m|serde_json::from_str::<serde_json::Value>(&m.content).unwrap()["tool_result_preview"]==""));
+    assert!(
+        messages
+            .iter()
+            .filter(|message| message.role == "tool")
+            .take(2)
+            .any(|message| {
+                serde_json::from_str::<serde_json::Value>(&message.content)
+                    .unwrap()["tool_result_preview"]
+                    == ""
+            })
+    );
 }
 
 #[test]
 fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
-    let content=serde_json::json!({"ok":true,"result":{"content":format!("REAL_CONTENT_SENTINEL {}","document ".repeat(20000))}}).to_string();
+    let content = serde_json::json!({
+        "ok": true,
+        "result": {
+            "content": format!(
+                "REAL_CONTENT_SENTINEL {}",
+                "document ".repeat(20000)
+            )
+        }
+    })
+    .to_string();
     let session = Session {
         recovery: RecoveryState::default(),
         id: 1,
@@ -284,7 +312,14 @@ async fn http_stream_reassembles_fragmented_utf8_and_tool_arguments() {
             let n = socket.read(&mut buffer).await.unwrap();
             assert!(String::from_utf8_lossy(&buffer[..n]).contains("stream"));
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
-            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"中文\",\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{\"name\":\"fs.read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"a\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
+            let body = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"中文\",",
+                "\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{",
+                "\"name\":\"fs.read\",\"arguments\":\"{\\\"path\\\":\"}}]}}]}",
+                "\r\n\r\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{",
+                "\"index\":0,\"function\":{\"arguments\":\"\\\"a\\\"}\"}}]},",
+                "\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"
+            );
             for chunk in body.as_bytes().chunks(3) {
                 socket.write_all(chunk).await.unwrap();
                 tokio::task::yield_now().await;
@@ -412,7 +447,17 @@ async fn compression_preserves_original_user_constraints_and_complete_tool_pairs
             context_revision: 1,
         };
         let before = session.messages.len();
-        let model=Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![ModelEvent::Text("Goals: inspect. Constraints: source message 0. Decisions: none. Completed: read only, message 2. Pending: verification. Paths: core/a.rs E123".into()),ModelEvent::Finished])]))));
+        let model = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+            ModelEvent::Text(
+                concat!(
+                    "Goals: inspect. Constraints: source message 0. ",
+                    "Decisions: none. Completed: read only, message 2. ",
+                    "Pending: verification. Paths: core/a.rs E123"
+                )
+                .into(),
+            ),
+            ModelEvent::Finished,
+        ])]))));
         let builder = ContextBuilder {
             limit: 12000,
             output_reserve: 2000,

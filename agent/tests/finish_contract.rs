@@ -51,13 +51,35 @@ async fn default_and_null_limits_use_model_cap_in_actual_requests() {
                     }
                 }
                 let body = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\
+                             Connection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
             });
-            let mut model = json!({"name":"test","model":"remote","context_length":32768,"max_output_tokens":8192,"output_reserve":2048});
+            let mut model = json!({
+                "name": "test",
+                "model": "remote",
+                "context_length": 32768,
+                "max_output_tokens": 8192,
+                "output_reserve": 2048
+            });
             if let Some(limit) = explicit {
                 model["output_limit"] = limit;
             }
-            let definition:ProviderConfig=serde_json::from_value(json!({"name":"local","adapter":"openai-chat-completions","endpoint":format!("http://{address}"),"models":[model]})).unwrap();
+            let definition: ProviderConfig = serde_json::from_value(json!({
+                "name": "local",
+                "adapter": "openai-chat-completions",
+                "endpoint": format!("http://{address}"),
+                "models": [model]
+            }))
+            .unwrap();
             definition.validate().unwrap();
             assert_eq!(definition.models[0].output_reserve(), 2048);
             let app = Application::new();

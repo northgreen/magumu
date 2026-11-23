@@ -69,7 +69,20 @@ fn assembly_validates_exports_across_empty_ownership_ancestors() {
 fn language_dependencies_participate_in_startup_cycle_checks_without_becoming_business_dependencies()
  {
     let mut config = serde_json::to_value(Config::demo()).unwrap();
-    config["components"] = json!([{"name":"lua-runtime","backend":"js","path":"lua.js","target":{"kind":"backend","language":"lua"}},{"name":"js-runtime","backend":"lua","path":"js.lua","target":{"kind":"backend","language":"js"}}]);
+    config["components"] = json!([
+        {
+            "name": "lua-runtime",
+            "backend": "js",
+            "path": "lua.js",
+            "target": {"kind": "backend", "language": "lua"}
+        },
+        {
+            "name": "js-runtime",
+            "backend": "lua",
+            "path": "js.lua",
+            "target": {"kind": "backend", "language": "js"}
+        }
+    ]);
     assert!(Config::parse(&config.to_string()).is_err());
     let mut input = manifest();
     input["requires"] = json!([composition_compat::language::identity("lua", 1).key()]);
@@ -93,7 +106,13 @@ fn adapter_factories_cannot_be_replaced_as_generic_services_or_granted_to_arbitr
 }
 use serde_json::{Value, json};
 fn manifest() -> Value {
-    json!({"name":"model","backend":"lua","path":"module.lua","target":{"kind":"model","alias":"demo"},"requires":[]})
+    json!({
+        "name": "model",
+        "backend": "lua",
+        "path": "module.lua",
+        "target": {"kind": "model", "alias": "demo"},
+        "requires": []
+    })
 }
 fn parse(value: Value) -> Result<ComponentConfig> {
     let config = ComponentConfig::parse(&value.to_string(), std::path::Path::new("/config"))?;
@@ -192,7 +211,17 @@ fn component_lists_reject_duplicates_cycles_and_mismatched_contracts() {
     config.components = vec![parse(a).unwrap(), parse(b).unwrap()];
     assert!(config.validate().is_err());
     let mut input = manifest();
-    input["target"] = json!({"kind":"service","interface":"late.a/v1","contract":{"interface":{"namespace":"late","name":"b","major":1},"types":{},"methods":{"ready":{"arguments":[],"output":{"kind":"Null"}}}}});
+    input["target"] = json!({
+        "kind": "service",
+        "interface": "late.a/v1",
+        "contract": {
+            "interface": {"namespace": "late", "name": "b", "major": 1},
+            "types": {},
+            "methods": {
+                "ready": {"arguments": [], "output": {"kind": "Null"}}
+            }
+        }
+    });
     assert!(parse(input).is_err());
 }
 #[test]

@@ -1,3 +1,4 @@
+//! 单写者调度：依赖完成后才分配 Run，同时限制全局/单模型并发与写工作区重叠
 use crate::coordinator::{Control, Engine, Input};
 use crate::*;
 use tracing::Instrument;
@@ -40,7 +41,7 @@ impl Engine {
             let Some(task) = task else {
                 continue;
             };
-            // A writable role owns its canonical root for the whole run.
+            // 写角色在整个 Run 期间独占规范根，父子路径也不能与其他写入并发。
             let write = self.snapshot.roles[&agent.role].write;
             if self.snapshot.agents.values().any(|other| {
                 other.current.is_some()

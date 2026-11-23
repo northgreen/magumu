@@ -1,3 +1,5 @@
+//! 经共享 Application 调用显式 Lua Backend，不静态链接或隐式安装解释器
+//! 每次工具调用独立受限状态，服务作用域负责清理，不累计到 agent 退出
 use crate::*;
 use composition_compat::{
     ComponentValue, Data, Definition, Interfaces, Loader, LocalExecutor, Value as Foreign,
@@ -6,8 +8,7 @@ use composition_core::{Runtime, View};
 use serde_json::Value;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-/// Each tool call owns a core fiber and a fresh Lua state, so its host subeffects
-/// are drained at call completion, not accumulated until a long-lived agent exits.
+/// Lua 工具装配句柄；每次调用拥有独立 core fiber 和解释器状态
 pub struct LuaTools {
     runtime: Runtime,
     executor: LocalExecutor,
@@ -15,9 +16,11 @@ pub struct LuaTools {
     owns_host: bool,
 }
 impl LuaTools {
+    /// 创建自有 Application 的句柄；需显式装配语言后端，不启动解释器
     pub fn new() -> Result<Self> {
         Self::with_host(Application::new(), true)
     }
+    /// 复用宿主 application；close 不关闭外部所有的应用
     pub fn in_application(application: Application) -> Result<Self> {
         Self::with_host(application, false)
     }
@@ -30,6 +33,10 @@ impl LuaTools {
             owns_host,
         })
     }
+    /// 经显式后端准备 source，再将 spec 注册到 tools，返回代次撤销回执
+    ///
+    /// 源码超过 128KiB 或契约非法为 Configuration，后端失败保留 Language 错误
+    /// 准备不执行任意顶层代码；调用限制及新状态由语言后端执行
     pub async fn register(
         &self,
         tools: &Tools,
@@ -49,8 +56,7 @@ impl LuaTools {
                 "Lua tool source exceeds 128KiB".into(),
             ));
         }
-        // The tool chunk returns function(arguments, context). It must not write
-        // stdout; log output is rejected rather than corrupting terminal frames.
+        // 工具块返回 function(arguments, context)；拒绝 stdout 避免破坏终端帧。
         let source = format!(
             r#"local tool = (function()
 {source}
@@ -61,7 +67,7 @@ return function(ctx)
     ctx:call('tool.output/v2', result)
 end"#
         );
-        // Validate syntax via backend without running arbitrary top-level code.
+        // 后端只校验语法，不在注册时运行任意顶层代码。
         application.start().await.map_err(foreign_error)?;
         application
             .prepare_language(
@@ -94,12 +100,14 @@ end"#
             },
         )
     }
+    /// 仅关闭自有 Application 并等待清理；外部宿主由其所有者负责关闭
     pub async fn close(&self) -> Result<()> {
         if !self.owns_host {
             return Ok(());
         }
         self.application.shutdown().await.map_err(foreign_error)
     }
+    /// 读取当前进程组件诊断；pending_effects 是资源回执数，不是在途调用数
     pub async fn status(&self) -> Result<Vec<ComponentStatus>> {
         let snapshot = self
             .runtime

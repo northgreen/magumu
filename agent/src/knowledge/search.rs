@@ -3,6 +3,8 @@ use super::*;
 use crate::{coordinator::Engine, runner::Authorization};
 use serde_json::{Value, json};
 impl Engine {
+    /// Run 冻结的可见版本先去重；事实与原文分别以各自的实时主体读取
+    /// 语义工作返回 Pending 后在 Actor 外等待，不把 SQLite 借用带出本次调用
     pub(crate) fn knowledge_search(
         &self,
         run: Id,

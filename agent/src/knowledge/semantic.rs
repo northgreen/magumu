@@ -7,13 +7,16 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
+/// 内置语义 HTTP 服务，显式开放协议，不隐式借用聊天请求格式
 #[derive(composition_host::Component)]
 pub struct SemanticProvider {
+    /// 仅从这些 Provider 取得连接、凭据引用和 origin 边界
     #[input]
     pub providers: Vec<ProviderConfig>,
 }
 #[component_interface(namespace = "knowledge", name = "semantic", version = 1)]
 impl SemanticProvider {
+    /// 生成指定身份的向量；control 取消停止真实 HTTP，错误保留内层业务类型
     pub async fn embed(
         &self,
         context: GuestContext,
@@ -28,6 +31,7 @@ impl SemanticProvider {
             result = self.embed_http(input) => result,
         })
     }
+    /// 重排已授权候选；仅返回位置顺序，control 取消停止真实 HTTP
     pub async fn rerank(
         &self,
         context: GuestContext,

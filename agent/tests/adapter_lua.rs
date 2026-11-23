@@ -27,13 +27,19 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
             parameters={{type='object',properties={{style={{type='string'}}}},additionalProperties=false}}
           }})
         end,
-        open=function(args)local config=args[1];assert(config.model.model~='broken','invalid model configuration');local model=ctx:object(ctx:describe('api.model_client/v2'),{{
+        open=function(args)
+          local config=args[1]
+          assert(config.model.model~='broken','invalid model configuration')
+          local model=ctx:object(ctx:describe('api.model_client/v2'),{{
         tokens=function(args)return ctx:integer('1',false)end,
         generate=function(args)
           local request=args[1]
           assert(request.output_limit.case=='some')
           assert(tostring(request.output_limit.value)=='128')
-          args[2]:push(ctx:variant('agent.model_event/v1','Text',{{text=config.provider.name..':'..config.model.model..':'..config.model.parameters.style}}))
+          args[2]:push(ctx:variant('agent.model_event/v1','Text',{{
+            text=config.provider.name..':'..config.model.model..':'..
+              config.model.parameters.style
+          }}))
           args[2]:push(ctx:variant('agent.model_event/v1','Finished',{{}}))
           return ctx:variant('Result','ok',nil)
         end

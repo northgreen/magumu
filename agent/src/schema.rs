@@ -1,7 +1,7 @@
+//! 明确支持的 JSON Schema 2020-12 子集；未知约束在注册时拒绝而非忽略
 use crate::{Error, Result};
 use serde_json::Value;
-/// Deliberately explicit JSON Schema 2020-12 subset. Unsupported keywords are
-/// rejected at registration, never treated as if their constraints were applied.
+/// 校验 schema 使用的类型、关键字和范围；未知或错配约束返回 Configuration
 pub fn check_schema(schema: &Value) -> Result<()> {
     let obj = schema
         .as_object()

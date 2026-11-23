@@ -124,6 +124,7 @@ identity_field!(RecoveryState);
 pub fn data(value: serde_json::Value) -> composition_compat::Result<Data> {
     Data::from_json(value)
 }
+/// 在显式业务 JSON 边缘将 Data 转为 JSON；不可表示值返回桥接错误
 pub fn json(value: Data) -> composition_compat::Result<serde_json::Value> {
     value.into_json()
 }

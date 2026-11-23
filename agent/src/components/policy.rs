@@ -11,6 +11,7 @@ use composition_compat::{
 use std::rc::Rc;
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
+/// 实时授权服务的固定接口身份
 pub const INTERFACE: &str = "agent.policy/v2";
 #[cfg(test)]
 mod tests {
@@ -63,6 +64,7 @@ mod tests {
         );
     }
 }
+/// 返回授权请求/回答对象的类型化契约
 pub fn contract() -> Contract {
     PolicyService::contract()
 }
@@ -80,11 +82,15 @@ impl PolicyService {
         request_authorization(self.client.clone(), self.executor.clone(), context, input).await
     }
 }
+/// 归属于请求 Scope 的单次回答能力，不缓存旧授权结论
 pub struct AnswerService {
     state: Rc<Mutex<AnswerState>>,
 }
 #[component_interface(namespace = "agent", name = "answer", version = 2)]
 impl AnswerService {
+    /// 可取消地等待可信用户或后台准备结果，保留明确业务结果分类
+    ///
+    /// control 取消不能伪装成人工拒绝，也不绕过后续实时执行权复核
     pub async fn wait(
         &self,
         context: GuestContext,
@@ -94,12 +100,17 @@ impl AnswerService {
         wait_for_answer(self.state.clone(), control).await
     }
 }
+/// 将执行时快照送到单写者重新判定，不接受模型任意主体身份
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.authorization_request", version = 1)]
 pub struct Request {
+    /// 精确 Run ID，沿它核对 Task lease 与 Agent 归属
     pub run: Id,
+    /// 本次请求看到的完整工具及注册代次
     pub spec: ToolSpec,
+    /// 待执行调用和参数
     pub call: ToolCall,
+    /// 是否已经满足人工确认；不跳过角色/租约/代次校验
     pub approved: bool,
 }
 fn bridge(error: composition_compat::Error) -> Error {
@@ -112,20 +123,50 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.authorization", version = 2)]
 pub enum AuthorizationReply {
+    /// 当前执行权检查通过
     Allowed,
-    Special { value: Data },
-    Pending { answer: ObjectRef<AnswerService> },
-    Wait { answer: ObjectRef<AnswerService> },
-    Question { answer: ObjectRef<AnswerService> },
+    /// 特殊受管工具直接返回业务值
+    Special {
+        /// 已校验的结果数据
+        value: Data,
+    },
+    /// 后台准备或检索仍在进行
+    Pending {
+        /// 单次可取消回答能力
+        answer: ObjectRef<AnswerService>,
+    },
+    /// 等待用户批准
+    Wait {
+        /// 只返回类型化批准结论的能力
+        answer: ObjectRef<AnswerService>,
+    },
+    /// 等待用户问题回答，不能由自动批准代替
+    Question {
+        /// 保留用户原文的回答能力
+        answer: ObjectRef<AnswerService>,
+    },
 }
 /// 回答只在来源边界分类；用户正文永不用于解析准备结果或授权状态。
 #[derive(Clone, Debug, PartialEq, composition_compat::ComponentValue)]
 #[component_value(name = "agent.answer_value", version = 1)]
 pub enum Answer {
-    User { text: String },
-    Approval { allowed: bool },
+    /// 用户回答，永不据正文推断授权状态
+    User {
+        /// 原始用户正文
+        text: String,
+    },
+    /// 用户或可信规则的明确批准结果
+    Approval {
+        /// 是否批准本次确认
+        allowed: bool,
+    },
+    /// Lua 准备完成，不是用户文本
     PreparedLua,
-    Knowledge { page: crate::knowledge::SearchPage },
+    /// 已完成授权和可见去重的知识结果
+    Knowledge {
+        /// 结构化检索页
+        page: crate::knowledge::SearchPage,
+    },
 }
 pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
     application

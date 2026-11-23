@@ -1,3 +1,4 @@
+//! 可信管理命令的单写者分派；更新检查 revision，交接等待旧 Run 收尾再换租约
 use crate::coordinator::{Engine, Input};
 use crate::*;
 

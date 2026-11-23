@@ -5,13 +5,16 @@ use composition_compat::{
     TypedEffect, component_interface,
 };
 use std::{collections::BTreeMap, rc::Rc};
+/// 内置 Chat Completions API type 名称
 pub const OPENAI: &str = "openai-chat-completions";
 /// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
 /// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
 pub const ADAPTER_PROTOCOL_MAJOR: u32 = 2;
+/// 根据开放 API type 和协议 major 返回工厂接口键
 pub fn interface(name: &str, version: u32) -> String {
     contract(name, version).interface.key()
 }
+/// 为 name/version 绑定统一工厂 Shape，不按协议名分支生成不同业务行为
 pub fn contract(name: &str, version: u32) -> Contract {
     let name = format!(
         "adapter_{}",
@@ -26,6 +29,7 @@ pub fn contract(name: &str, version: u32) -> Contract {
         major: version,
     })
 }
+/// 返回 API 模型客户端的固定版本化契约
 pub fn client_contract() -> Contract {
     ApiModelService::contract()
 }
@@ -35,9 +39,11 @@ pub struct ApiModelService {
 }
 #[component_interface(namespace = "api", name = "model_client", version = 2)]
 impl ApiModelService {
+    /// 转交同一模型的结构化输入计数，不发起生成
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
         self.model.tokens(input)
     }
+    /// 转交模型生成和观察者，保留业务 Result 及资源 undo 回执
     pub async fn generate(
         &self,
         context: GuestContext,
@@ -47,6 +53,7 @@ impl ApiModelService {
         self.model.generate(context, input, observer).await
     }
 }
+/// 内置 Adapter 工厂，共享同 Provider 配置的连接池，不在 open 时生成回复
 pub struct AdapterFactory {
     pools: Rc<std::cell::RefCell<BTreeMap<ConnectionKey, HttpModel>>>,
     executor: LocalExecutor,
@@ -63,9 +70,13 @@ struct ConnectionKey {
 }
 #[component_interface(namespace = "api", name = "adapter_template", version = 2)]
 impl AdapterFactory {
+    /// 返回能力及严格参数 Schema，不进行网络访问
     pub fn describe(&self) -> composition_compat::Result<Descriptor> {
         Ok(openai_descriptor())
     }
+    /// 按 request 校验配置并在 caller 作用域导出客户端；错误保留内层业务类型
+    ///
+    /// 复用连接池但不复用调用授权，生成/计数/取消沿同一个 ModelService
     pub fn open(
         &self,
         caller: GuestContext,
@@ -109,33 +120,49 @@ impl AdapterFactory {
         Ok(model.for_model(request.model.model, request.model.parameters))
     }
 }
+/// Provider 装配时打开一个模型客户端的类型化输入
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenRequest {
+    /// 已验证的连接策略和凭据引用
     pub provider: ProviderConfig,
+    /// 模型身份、参数和预算声明
     pub model: ModelConfig,
 }
+/// Adapter 自描述值，宿主据此拒绝未知 options/parameters
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Descriptor {
+    /// 受支持输入、工具、计数与认证能力
     pub capabilities: Capabilities,
+    /// 严格 Provider.options 对象 Schema
     pub options: serde_json::Value,
+    /// 严格 Model.parameters 对象 Schema
     pub parameters: serde_json::Value,
 }
+/// Adapter 可观察能力；能力声明不替代宿主权限和预算
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
+    /// 支持的输入类型，当前必须包含 text
     pub input: Vec<String>,
+    /// 是否支持工具调用
     pub tools: bool,
+    /// token 计数的准确性声明
     pub token_count: TokenCounting,
+    /// 支持的认证方案标签，如 bearer
     pub authentication: Vec<String>,
 }
+/// Adapter token 计数策略，不是供应商实际 usage
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenCounting {
+    /// 无精确 tokenizer 时使用保守估算
     Conservative,
+    /// 使用与目标模型一致的精确计数
     Exact,
 }
+/// 返回内置 Chat Completions 能力和严格参数 Schema
 pub fn openai_descriptor() -> Descriptor {
     Descriptor {
         capabilities: Capabilities {
@@ -174,6 +201,9 @@ fn openai_parameters_schema() -> serde_json::Value {
         "additionalProperties": false,
     })
 }
+/// 按 descriptor 校验 provider 的认证、options 和各模型 parameters
+///
+/// 不发请求；无能力或未知参数为 Configuration/参数校验错误
 pub fn validate(descriptor: &Descriptor, provider: &ProviderConfig) -> Result<()> {
     descriptor.validate()?;
     if provider.api_key_env.is_some() && descriptor.capabilities.authentication.is_empty() {
@@ -186,6 +216,7 @@ pub fn validate(descriptor: &Descriptor, provider: &ProviderConfig) -> Result<()
     Ok(())
 }
 impl Descriptor {
+    /// 校验文本能力、认证标签及拒绝未知字段的受支持 Schema
     pub fn validate(&self) -> Result<()> {
         if !self.capabilities.input.iter().any(|kind| kind == "text")
             || self.capabilities.authentication.iter().any(|scheme| {
@@ -209,6 +240,9 @@ impl Descriptor {
         Ok(())
     }
 }
+/// 在 application 安装内置工厂并登记客户端/观察者契约，不启动生成
+///
+/// 装配失败为 Protocol，所有资源归该应用所有权树
 pub async fn install_builtin(application: &Application) -> Result<()> {
     application
         .interfaces()

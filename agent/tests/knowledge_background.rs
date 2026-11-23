@@ -42,7 +42,20 @@ async fn reply(socket: &mut tokio::net::TcpStream, text: String) {
     let frame = json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}],
         "usage":{"prompt_tokens":90,"completion_tokens":10}});
     let body = format!("data: {frame}\n\ndata: [DONE]\n\n");
-    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+    socket
+        .write_all(
+            format!(
+                concat!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n",
+                    "Connection: close\r\nContent-Length: {}\r\n\r\n{body}"
+                ),
+                body.len(),
+                body = body,
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
 }
 fn config(enabled: bool) -> Config {
     let mut config = Config::demo();

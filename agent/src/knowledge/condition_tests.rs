@@ -1,3 +1,4 @@
+//! 临时文件/Git/回环 HTTP 与外置条件组件验证真实信号及受限工具能力
 use super::*;
 use crate::config::retrieval::ConditionBinding;
 use composition_compat::ExportObject;

@@ -1,7 +1,8 @@
+//! 规范路径与 VCS 工作区边界；合作式进程内校验不抵御恶意并发文件系统替换
 use crate::{Error, Result};
 use std::path::{Component, Path, PathBuf};
 
-/// Canonical workspace capability. All file tools resolve through this boundary.
+/// 规范化 path 为已有工作区目录；非目录为 Configuration，系统失败为 Io
 pub fn workspace_root(path: &Path) -> Result<PathBuf> {
     let root = path.canonicalize()?;
     if !root.is_dir() {
@@ -9,6 +10,9 @@ pub fn workspace_root(path: &Path) -> Result<PathBuf> {
     }
     Ok(root)
 }
+/// 在已规范化 root 内解析 relative；create 允许目标不存在但父目录必须存在
+///
+/// 绝对路径、上级跳转和符号链接逃逸为 PermissionDenied；缺失读取目标为 Io
 pub fn resolve(root: &Path, relative: &str, create: bool) -> Result<PathBuf> {
     let path = Path::new(relative);
     if path.is_absolute()
@@ -42,7 +46,10 @@ pub fn resolve(root: &Path, relative: &str, create: bool) -> Result<PathBuf> {
     }
     Ok(resolved)
 }
-/// Create an isolated VCS worktree. Existing working files are never reset.
+/// 在 destination 创建隔离 VCS 工作区，优先检测 JJ，否则调用 Git
+///
+/// 不重置现有文件；已存在目标为 Configuration，子进程失败为 Io
+/// 不隐式授予模型执行权限，可信宿主须在调用边缘授权
 pub async fn create_worktree(root: &Path, destination: &Path) -> Result<()> {
     if destination.exists() {
         return Err(Error::Configuration("worktree destination exists".into()));

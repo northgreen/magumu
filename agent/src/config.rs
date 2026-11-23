@@ -1,3 +1,6 @@
+//! 严格 version2 配置边界与实时角色规则；不负责自动发现或授予项目信任
+//!
+//! JSON 先检查所有对象的重复键，再反序列化并验证预算、能力和装配契约
 use crate::{Error, Permission, Result};
 mod components;
 mod document;
@@ -12,21 +15,30 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// 角色的系统提示词和精确工具白名单；提示词本身不能授予能力
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Role {
+    /// 唯一角色键
     pub name: String,
+    /// 内联可信规则，与 system_prompt_file 二选一
     #[serde(default)]
     pub system_prompt: String,
+    /// 相对配置文件解析的提示词文件，由宿主加载
     #[serde(default)]
     pub system_prompt_file: Option<PathBuf>,
+    /// 精确工具名列表，不支持通配匹配
     pub tools: Vec<String>,
+    /// 是否允许写工具
     #[serde(default)]
     pub write: bool,
+    /// 是否允许执行进程
     #[serde(default)]
     pub execute: bool,
+    /// 是否允许管理能力
     #[serde(default)]
     pub manage: bool,
+    /// 写入是否需要可信用户确认，默认 true
     #[serde(default = "yes")]
     pub confirm_write: bool,
 }
@@ -34,6 +46,7 @@ fn yes() -> bool {
     true
 }
 impl Role {
+    /// 同时核对精确白名单与 permission 能力位，不检查任务继承上限
     pub fn allows(&self, name: &str, permission: &Permission) -> bool {
         self.tools.iter().any(|v| v == name)
             && match permission {
@@ -43,6 +56,7 @@ impl Role {
                 Permission::Manage => self.manage,
             }
     }
+    /// 校验非空名称/提示词及唯一工具名，失败为 Configuration
     pub fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty()
             || self.name.chars().any(char::is_control)
@@ -59,34 +73,47 @@ impl Role {
         Ok(())
     }
 }
+/// 应用严格 version2 配置；磁盘未知字段和程序内测试预算字段均拒绝
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// 精确工具名到最近保留调用数；只保护投影回收，不扩大硬预算。
     #[serde(default)]
     pub tool_retention: BTreeMap<String, usize>,
+    /// 显式检索与条件检查能力，默认关闭远端模型
     #[serde(default)]
     pub retrieval: retrieval::RetrievalConfig,
+    /// 主题选择及覆盖，颜色语义由 TUI 解析
     #[serde(default)]
     pub theme: theme::ThemeConfig,
+    /// 默认关闭的知识维护配置
     #[serde(default)]
     pub knowledge: next_knowledge::MaintenanceConfig,
+    /// 显式装配组件列表
     #[serde(default)]
     pub components: Vec<ComponentConfig>,
+    /// 仅接受 2，不提供旧开发格式兼容
     pub version: u32,
+    /// 启动角色定义
     pub roles: Vec<Role>,
+    /// 连接策略及独立模型预算
     pub providers: Vec<ProviderConfig>,
+    /// 同时运行的 agent 数量上限
     #[serde(default = "parallel")]
     pub max_agents: usize,
+    /// 同一模型的任务调度上限，不替代实际请求信号量
     #[serde(default = "parallel")]
     pub max_per_model: usize,
     /// 直接注入的本地模型测试预算，不属于磁盘配置；Provider模型始终使用自身定义
     #[serde(skip, default = "budget")]
     pub context_limit: usize,
+    /// 直接注入本地模型的输出预留，不属于磁盘配置
     #[serde(skip, default = "output")]
     pub output_reserve: usize,
+    /// 每次 Run 的模型循环步数上限
     #[serde(default = "steps")]
     pub max_steps: usize,
+    /// 启动时显式准备的纯 Lua 转换工具
     #[serde(default)]
     pub lua_tools: Vec<LuaToolDefinition>,
 }
@@ -102,16 +129,23 @@ fn output() -> usize {
 fn steps() -> usize {
     32
 }
+/// 显式纯转换脚本；不隐式提供文件、网络或 stdout 能力
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LuaToolDefinition {
+    /// 精确注册名称
     pub name: String,
+    /// 模型可见说明
     pub description: String,
+    /// 参数 Schema
     pub input: serde_json::Value,
+    /// 结果 Schema
     pub output: serde_json::Value,
+    /// 返回工具函数的 Lua 源码，最多 128KiB
     pub source: String,
 }
 impl LuaToolDefinition {
+    /// 生成只读、可并行的未注册声明；真实 generation 在注册时分配
     pub fn spec(&self) -> crate::ToolSpec {
         crate::ToolSpec {
             name: self.name.clone(),
@@ -124,23 +158,33 @@ impl LuaToolDefinition {
         }
     }
 }
+/// 内置 HTTP 适配器连接输入，不包含明文 API key
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpModelSettings {
+    /// 连接/响应头/读空闲的独立超时
     #[serde(default)]
     pub timeouts: crate::ModelTimeouts,
+    /// 本地模型别名
     pub name: String,
+    /// 完整 HTTP 请求地址
     pub endpoint: String,
+    /// 供应商模型身份
     pub model: String,
+    /// 凭据环境变量名，None 不发送 Bearer 凭据
     pub api_key_env: Option<String>,
 }
 impl Config {
+    /// 显式配置及提示词文件最多读取 2MiB
     pub const SOURCE_LIMIT: usize = 2 * 1024 * 1024;
     /// 持久化 JSON 的统一入口：包括开放 options 在内的对象均拒绝重复键。
     /// 此处不记录正文；分层合并前必须先经过此检查。
     pub fn parse_document(text: &str) -> Result<serde_json::Value> {
         Ok(document::parse(text)?)
     }
+    /// 解析严格 JSON 并验证完整配置；不读取提示词或组件文件
+    ///
+    /// 重复键、未知字段、旧版本和无效预算返回 Configuration
     pub fn parse(text: &str) -> Result<Self> {
         let c: Self = serde_json::from_value(Self::parse_document(text)?)?;
         if c.roles
@@ -154,6 +198,9 @@ impl Config {
         c.validate()?;
         Ok(c)
     }
+    /// 加载有限大小常规 UTF-8 文件，并相对 path 解析提示词与组件路径
+    ///
+    /// 不负责自动发现/项目信任；文件错误为 Io，格式/大小/空提示词为 Configuration
     pub fn load(path: &Path) -> Result<Self> {
         let mut config = Self::parse(&read_config_text(path)?)?;
         for role in &mut config.roles {
@@ -175,6 +222,9 @@ impl Config {
         }
         Ok(config)
     }
+    /// 验证版本、角色、Provider、组件及项目共享检索/维护预算
+    ///
+    /// 无网络和模型请求；任一约束失败返回 Configuration，不隐式纠正配置
     pub fn validate(&self) -> Result<()> {
         for (name, count) in &self.tool_retention {
             if name.is_empty()
@@ -248,6 +298,7 @@ impl Config {
         }
         Ok(())
     }
+    /// 返回离线演示默认角色及限制；Provider 为空，不调用真实服务
     pub fn demo() -> Self {
         let reader = vec![
             "fs.read",
@@ -343,7 +394,9 @@ fn read_config_text(path: &Path) -> Result<String> {
         String::from_utf8(bytes).map_err(|_| Error::Configuration("配置来源不是 UTF-8".into()))?;
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
+/// 工作区输入值；实际访问边界由 workspace_root/resolve 规范化校验
 #[derive(Clone, Debug)]
 pub struct Workspace {
+    /// 用户指定的根路径
     pub root: PathBuf,
 }

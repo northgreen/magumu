@@ -558,11 +558,33 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
             knowledge.agent_source(&source).unwrap(),
             snapshot.sessions[&2].recovery.sources[0].reference
         );
-        let (url,_,server)=endpoint(vec![
-            (tool("ctx_memory",json!({"action":"write","content":"持久知识证据","category":"Architecture","sources":[source]})),true),
-            (tool("ctx_note",json!({"action":"write","content":"待办证据","sources":[source]})),true),
-            (json!({"content":"第一会话完成"}),false),
-        ]).await;
+        let (url, _, server) = endpoint(vec![
+            (
+                tool(
+                    "ctx_memory",
+                    json!({
+                        "action": "write",
+                        "content": "持久知识证据",
+                        "category": "Architecture",
+                        "sources": [source]
+                    }),
+                ),
+                true,
+            ),
+            (
+                tool(
+                    "ctx_note",
+                    json!({
+                        "action": "write",
+                        "content": "待办证据",
+                        "sources": [source]
+                    }),
+                ),
+                true,
+            ),
+            (json!({"content": "第一会话完成"}), false),
+        ])
+        .await;
         let (journal, _) = Journal::open(&journal_path).unwrap();
         let client = boot(config(), &url, knowledge.clone(), journal, snapshot).await;
         let task = assign(&client).await;

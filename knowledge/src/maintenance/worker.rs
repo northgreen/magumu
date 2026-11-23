@@ -1,3 +1,6 @@
+//! 两条有界维护通道：付费工作顺序发布，免费条件检查独立推进
+//!
+//! 远端等待期间只持租约回执，不持 SQLite 借用；发布前重新校验来源和代次
 use super::config::validate_config;
 use super::*;
 use rusqlite::OptionalExtension;
@@ -35,20 +38,30 @@ pub struct MaintenanceRunner {
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "knowledge.job_status", version = 1)]
 pub struct JobStatus {
+    /// 工作类别
     pub kind: JobKind,
+    /// 总开关与分项开关的合成状态
     pub enabled: bool,
+    /// 最近一次运行错误；条件批次可同时成功发布其他 note
     pub last_error: Option<Error>,
 }
 impl MaintenanceRunner {
+    /// 复制逐项诊断快照；不执行工作或请求模型
     pub fn job_statuses(&self) -> Vec<JobStatus> {
         self.statuses.borrow().clone()
     }
+    /// 同时检查运行时总开关和 kind 分项开关
     pub fn job_enabled(&self, kind: &JobKind) -> bool {
         self.enabled.get() && self.config.jobs.enabled(kind)
     }
+    /// 返回运行时总开关，不代表任一分项已启用
     pub fn enabled(&self) -> bool {
         self.enabled.get()
     }
+    /// 绑定项目库、主体、唯一 holder、外部能力及可替换时钟
+    ///
+    /// 校验配置和非空 holder，失败为 Invalid/UnknownPrice；不 spawn 定时任务
+    /// model/checker 只在显式运行时调用，不能继承前台工具管理权限
     pub fn new(
         store: KnowledgeStore,
         principal: String,
@@ -92,6 +105,7 @@ impl MaintenanceRunner {
             config,
         })
     }
+    /// 更新总开关；停用取消在途工作，再启用创建新 token，不复活旧请求
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.set(enabled);
         for status in self.statuses.borrow_mut().iter_mut() {
@@ -105,6 +119,9 @@ impl MaintenanceRunner {
         }
     }
     /// 显式宿主调用；不在构造、安装、查询或draw时自动创建定时器
+    ///
+    /// 驱动付费/checker 两条串行通道，shutdown 停用并取消在途 future
+    /// 单周期错误保存在 job_statuses，不中止后续周期；正常关闭返回 Ok
     pub async fn serve(&self, shutdown: CancellationToken) -> Result<()> {
         // 两条有界串行通道，模型在途不占用下一轮checker；不逐tick生成任务。
         futures_util::future::join(
@@ -149,6 +166,9 @@ impl MaintenanceRunner {
             }
         }
     }
+    /// 并行推进两条到期通道并合并 handoff，任一通道失败返回该错误
+    ///
+    /// 另一通道已成功持久发布的结果不会回滚，可通过 publications 恢复
     pub async fn run_due(&self) -> Result<Vec<Publication>> {
         let (paid, notes) =
             futures_util::future::join(self.run_paid_due(), self.run_notes_due()).await;
@@ -158,6 +178,8 @@ impl MaintenanceRunner {
     }
 
     /// 免费通道拥有独立的周期戳；宿主须与付费周期并行驱动。
+    ///
+    /// 未到周期/分项关闭返回空；总开关关闭为 Disabled，租约丢失原样传播
     pub async fn run_notes_due(&self) -> Result<Vec<Publication>> {
         if !self.admit_due(&self.last_notes_run)? || !self.job_enabled(&JobKind::EvaluateNotes) {
             return Ok(Vec::new());
@@ -183,6 +205,8 @@ impl MaintenanceRunner {
     }
 
     /// 付费job保持发布依赖顺序，失败不短路后续工作。
+    ///
+    /// 无输入不发请求；租约被其他执行者占有时跳过，其他首个错误在本轮后返回
     pub async fn run_paid_due(&self) -> Result<Vec<Publication>> {
         if !self.admit_due(&self.last_run)? {
             return Ok(Vec::new());
@@ -241,6 +265,11 @@ impl MaintenanceRunner {
         results
     }
 
+    /// 显式运行 kind：Historian 必须且仅它可以携带闭合 prefix
+    ///
+    /// 获取租约、预留费用、生成和事务发布；费用取消不退款
+    /// Disabled/Cancelled/LeaseLost/Budget 保持明确分类；future 丢弃也释放租约
+    /// 普通 checker 错误逐 note 退避并保留诊断，不丢弃同批成功结果
     pub async fn run(&self, kind: JobKind, prefix: Option<ClosedPrefix>) -> Result<Publication> {
         if !self.job_enabled(&kind) {
             return Err(Error::Disabled);

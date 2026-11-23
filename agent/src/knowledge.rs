@@ -23,13 +23,19 @@ pub(crate) mod tools;
 use crate::*;
 pub use background::KnowledgeBackground;
 
+/// 可信宿主的维护与费用观测；不包含知识正文或原文凭据
 #[derive(Clone, composition_compat::ComponentValue)]
 #[component_value(name = "agent.knowledge_status", version = 2)]
 pub struct KnowledgeStatus {
+    /// 当前是否授予维护主体来源访问权
     pub enabled: bool,
+    /// 配置的维护模型名
     pub model: String,
+    /// 项目窗口预留与全库实际 usage
     pub spending: knowledge::SpendingStatus,
+    /// 最近一次通道失败，不被另一成功通道清除
     pub last_error: Option<Error>,
+    /// 各项工作独立开关及最近结果
     pub jobs: Vec<knowledge::JobStatus>,
 }
 use next_knowledge as knowledge;
@@ -59,6 +65,7 @@ impl knowledge::SourceAuthority for Authority {
                 .is_some_and(|sources| sources.contains(&key))
     }
 }
+/// LocalSet 内项目知识接线，区分共享事实主体与原文主体
 #[derive(Clone)]
 pub struct KnowledgeRuntime {
     source_cursor: Rc<std::cell::Cell<u64>>,
@@ -66,6 +73,7 @@ pub struct KnowledgeRuntime {
     maintenance_config: Rc<RefCell<knowledge::MaintenanceConfig>>,
     maintenance_error: Rc<RefCell<Option<Error>>>,
     maintenance_jobs: Rc<RefCell<Vec<knowledge::JobStatus>>>,
+    /// 可信宿主使用的存储权威，不能直接暴露给模型
     pub store: knowledge::KnowledgeStore,
     project: knowledge::ProjectIdentity,
     authority: Rc<Authority>,
@@ -89,9 +97,11 @@ impl KnowledgeRuntime {
         runtime.refresh_inventory()?;
         Ok(runtime)
     }
+    /// 返回保留的最近维护通道失败，不读取模型正文或改变调度
     pub fn maintenance_error(&self) -> Option<Error> {
         self.maintenance_error.borrow().clone()
     }
+    /// 采样费用与逐项状态，不触发维护；存储失败保留 Knowledge 错误
     pub fn status(&self) -> Result<KnowledgeStatus> {
         let config = self.maintenance_config.borrow();
         Ok(KnowledgeStatus {
@@ -158,6 +168,9 @@ impl KnowledgeRuntime {
             digest: format!("{:016x}", source.digest),
         })
     }
+    /// 将同项目 revision=1 的知识来源无损转回 agent 稳定来源，不授予读取权限
+    ///
+    /// 跨项目/版本为 PermissionDenied，非法消息/分部/digest 为参数或编码错误
     pub fn agent_source(&self, source: &knowledge::SourceRef) -> Result<SourceRef> {
         if source.project != self.project || source.revision != 1 {
             return Err(Error::PermissionDenied("来源项目或revision".into()));
@@ -250,6 +263,8 @@ impl KnowledgeRuntime {
         Ok(())
     }
     /// 每个业务发布同步重算许可，撤销不等待下次模型请求或后台tick。
+    /// current 明确是 Task ID；没有当前任务时才取最新 assigned 任务
+    /// 共享证据只加到 facts 主体，不能把可读事实转换为其来源全文读取权
     pub(crate) fn refresh(&self, snapshot: &Snapshot) {
         let mut grants = BTreeMap::new();
         let mut searchers = BTreeSet::new();
@@ -349,9 +364,11 @@ impl KnowledgeRuntime {
 fn owner(workspace: &Path, id: Id) -> String {
     format!("{}:{id}", ProjectIdentity::workspace(workspace).id)
 }
+/// 原文主体始终绑定工作区、agent 和本次任务；不会因事实共享扩大可见域
 fn principal(agent: &Agent, task: &Task) -> String {
     format!("{}:{}", owner(&agent.workspace, agent.id), task.id)
 }
+/// 独立事实主体仅用于知识条目及证据复核，不能用于 original/ctx_expand
 fn fact_principal(agent: &Agent, task: &Task) -> String {
     format!("{}:facts", principal(agent, task))
 }

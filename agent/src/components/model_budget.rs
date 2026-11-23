@@ -2,6 +2,7 @@
 use crate::*;
 use composition_compat::{GuestContext, ObjectRef, TypedEffect, component_interface};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+/// 每模型实际请求配额服务的固定接口身份
 pub const INTERFACE: &str = "agent.model_budget/v2";
 #[cfg(test)]
 use composition_compat::{Contract, ExportObject};
@@ -56,6 +57,9 @@ impl ModelBudget {
         }
     }
 }
+/// 安装应用级每模型 limit 槽，供生成、摘要与独立客户端共同使用
+///
+/// 许可归短调用作用域，排队可取消；装配错误为 Protocol，不发起模型请求
 pub async fn install(application: &Application, limit: usize) -> Result<()> {
     let slots = Rc::new(RefCell::new(BTreeMap::new()));
     application

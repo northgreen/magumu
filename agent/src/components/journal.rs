@@ -5,8 +5,10 @@ use composition_compat::{
 };
 use std::sync::{Arc, Mutex};
 use std::{cell::RefCell, rc::Rc};
+/// 可替换检查点策略接口；稳定文件与锁权威另属 journal_storage
 pub const INTERFACE: &str = "agent.journal/v2";
 pub(crate) const STORAGE: &str = "agent.journal_storage/v2";
+/// 返回策略的类型化 append 契约，不把业务快照编码为组件 JSON 文本
 pub fn contract() -> Contract {
     JournalService::contract()
 }

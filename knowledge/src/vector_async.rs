@@ -6,6 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
 
 impl KnowledgeStore {
+    /// 融合 query 的词法分数和指定 identity/vector 的已存向量相似度
+    ///
+    /// 每页最多 64 行/2MiB；复制编码后在线程评分，SQLite 借用不跨 await
+    /// cancel 中止扫描并返回 Cancelled；已投递的有界纯计算页不持数据库句柄
+    /// 向量/查询非法为 Invalid，最终按当前修订与来源权限过滤结果
     pub async fn search_vector_async(
         &self,
         principal: &str,
@@ -38,6 +43,8 @@ impl KnowledgeStore {
             });
             let identity = identity.clone();
             let vector = vector.clone();
+            // 页只持有编码副本；计算线程不取得 Rc/连接或授权能力。
+            // 取消可丢弃等待，线程上的有界纯计算不再具备发布权限。
             let scoring = tokio::task::spawn_blocking(move || score_page(page, identity, vector));
             let scored = tokio::select! {
                 biased;

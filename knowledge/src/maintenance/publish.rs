@@ -1,3 +1,4 @@
+//! 将维护候选与 usage/handoff 原子发布；History 只存交接，不直接改会话投影
 use super::{lease::check_lease, *};
 use crate::mutations::{insert_draft, merge_in_transaction};
 use crate::store::persist;
@@ -5,6 +6,10 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 impl KnowledgeStore {
     /// 所有候选先验证，再在同一事务内发布；过期租约或来源不能推进任何结果
+    ///
+    /// principal 是宿主主体，kind 必须匹配租约任务；now_ms 用于重验有效租约
+    /// 同代次相同 holder/actions 的重交付幂等，差异为 Conflict
+    /// 类型不匹配、CAS、授权、墓碑及 LeaseLost 均回滚本次所有 action
     pub fn publish(
         &self,
         principal: &str,

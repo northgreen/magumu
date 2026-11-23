@@ -19,13 +19,19 @@ pub(crate) struct BoundTool {
     pub interface: String,
     pub serial: bool,
 }
+/// 授权后跨组件传递的一次调用，不由参数 JSON 反推运行身份
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.tool_invocation", version = 1)]
 pub struct Invocation {
+    /// 执行 Agent ID
     pub agent: Id,
+    /// 执行 Task ID
     pub task: Id,
+    /// 精确 Run ID
     pub run: Id,
+    /// 宿主已规范化并授权的工作区根
     pub workspace: crate::protocol::PathValue,
+    /// 业务开放参数，仅在 JSON 边缘转换为 Data
     pub arguments: composition_compat::Data,
 }
 fn identity(name: &str) -> InterfaceId {
@@ -35,6 +41,7 @@ fn identity(name: &str) -> InterfaceId {
         major: 2,
     }
 }
+/// 将精确工具名和 generation 绑定到固定执行 Shape，旧代次不能绑定同名新实现
 pub fn contract(spec: &ToolSpec) -> Contract {
     let encoded = spec
         .name
@@ -44,6 +51,7 @@ pub fn contract(spec: &ToolSpec) -> Contract {
         .collect::<String>();
     ToolService::contract_at(identity(&format!("tool_{encoded}_{}", spec.generation)))
 }
+/// 返回进度、取消和一次性实时授权观察者契约
 pub fn observer_contract() -> Contract {
     ToolObserver::contract()
 }
@@ -64,6 +72,7 @@ impl ToolService {
     }
 }
 type AuthorizationCheck = Box<dyn FnOnce() -> LocalFuture<Result<()>>>;
+/// 调用级观察能力；授权闭包只能消费一次，进度发送权在收尾时撤销
 pub struct ToolObserver {
     cancel: CancellationToken,
     progress: Rc<RefCell<Option<mpsc::Sender<String>>>>,
@@ -71,10 +80,12 @@ pub struct ToolObserver {
 }
 #[component_interface(namespace = "agent", name = "tool_observer", version = 2)]
 impl ToolObserver {
+    /// 等待本次调用取消；只能观察，不授予执行或管理权限
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         self.cancel.cancelled().await;
         Ok(())
     }
+    /// 消费锁后授权检查；取消为 Cancelled，重复消费为 PermissionDenied
     pub async fn authorize(&self) -> composition_compat::Result<Result<()>> {
         if self.cancel.is_cancelled() {
             return Ok(Err(Error::Cancelled));
@@ -86,6 +97,7 @@ impl ToolObserver {
         };
         Ok(result)
     }
+    /// 经有界通道发送 text，不直接写 stdout；撤销发送权后返回 Closed
     pub async fn progress(&self, text: String) -> composition_compat::Result<()> {
         let sender = self
             .progress

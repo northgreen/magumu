@@ -204,7 +204,21 @@ async fn truncated_tool_arguments_are_never_published_as_executable_calls() {
         request(&mut socket).await;
         let body = format!(
             "data: {}\n\ndata: [DONE]\n\n",
-            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"bad","function":{"name":"fs.patch","arguments":"{\"path\":"}}]},"finish_reason":"length"}]})
+            json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "bad",
+                            "function": {
+                                "name": "fs.patch",
+                                "arguments": "{\"path\":"
+                            }
+                        }]
+                    },
+                    "finish_reason": "length"
+                }]
+            })
         );
         socket
             .write_all(
@@ -238,9 +252,13 @@ async fn truncated_tool_arguments_are_never_published_as_executable_calls() {
         )
         .await;
     assert!(matches!(result, Err(Error::ModelIncomplete { .. })));
-    assert!(
-        matches!(rx.recv().await,Some(ModelEvent::End(ModelFinish{reason:StopReason::Length,raw_reason:Some(raw)}))if raw=="length")
-    );
+    assert!(matches!(
+        rx.recv().await,
+        Some(ModelEvent::End(ModelFinish {
+            reason: StopReason::Length,
+            raw_reason: Some(raw)
+        })) if raw == "length"
+    ));
     assert!(rx.recv().await.is_none());
     server.await.unwrap();
 }

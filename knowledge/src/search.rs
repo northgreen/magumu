@@ -1,3 +1,6 @@
+//! 本地词法、可选向量与重排融合；索引只给候选，输出权威仍为来源授权
+//!
+//! 同步路径适用于小规模离线查询；生产异步向量评分见 vector_async
 use crate::{
     store::{load, searchable},
     *,
@@ -7,36 +10,52 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// 向量模型及绑定代次；仅完全相同身份的派生索引可以复用
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.vector_identity", version = 1)]
 pub struct VectorIdentity {
+    /// 模型身份，不是访问凭据
     pub model: String,
+    /// 必须等于每条向量的长度
     pub dimensions: u32,
+    /// 模型或绑定切换后的代次
     pub generation: u64,
 }
+/// 受限查询；已可见 ID 由宿主按实际投影冻结，不是模型的授权列表
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "knowledge.query", version = 2)]
 pub struct SearchQuery {
+    /// 最多 4096 字节的查询文本，可直接使用 #ID
     pub text: String,
+    /// 返回条数，必须为 1..=100
     pub limit: u32,
+    /// 本轮视图中已可见的知识 ID，检索时排除
     pub visible: Vec<u64>,
+    /// 截断候选前生效的类型和意图作用域筛选
     pub selection: SearchSelection,
 }
 /// 候选约束在任何名额截断或远端调用前应用；None保留完整本地检索。
 #[derive(Clone, Debug, Default, ComponentValue)]
 #[component_value(name = "knowledge.search_selection", version = 1)]
 pub struct SearchSelection {
+    /// None 不限制类型，Some 空列表不接受任何类型
     pub kinds: Option<Vec<SearchKind>>,
+    /// 只限制 note 的会话范围，不授予原文权限
     pub note_scope: Option<String>,
 }
+/// 检索来源类型；与 Memory 的用途分类无关
 #[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
 #[component_value(name = "knowledge.search_kind", version = 1)]
 pub enum SearchKind {
+    /// 持久事实
     Memory,
+    /// 待办意图
     Note,
+    /// 可复用问答
     Primer,
 }
 impl SearchSelection {
+    /// 仅检查 entry 的类型和 note 范围，不校验状态、权限或墓碑
     pub fn permits(&self, entry: &Entry) -> bool {
         let kind = match &entry.kind {
             EntryKind::Memory(_) => SearchKind::Memory,
@@ -57,20 +76,28 @@ impl SearchSelection {
             .is_none_or(|kinds| kinds.contains(&kind))
     }
 }
+/// 实时授权后的知识版本及融合分数
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "knowledge.hit", version = 1)]
 pub struct SearchHit {
+    /// 查询返回时再次复核过的完整条目
     pub entry: Entry,
+    /// 用于排序的融合分数，不是验证置信度
     pub score: f64,
 }
 
 /// 注入即显式启用。默认None，绝无隐式模型下载或网络请求
 pub trait Embedding {
+    /// 返回索引复用身份；模型或绑定切换须改变身份
     fn identity(&self) -> VectorIdentity;
+    /// 对 text 生成有限非零向量；失败保留业务错误
+    ///
+    /// 同步调用可能进入外部实现，调用方不得持有 SQLite 借用
     fn embed(&self, text: &str) -> Result<Vec<f32>>;
 }
 /// 只接收已授权的候选；返回ID顺序，宿主随后再次授权
 pub trait Reranker {
+    /// 按 query 返回候选 ID 优先顺序；未知 ID 不会授予新候选或权限
     fn rank(&self, query: &str, candidates: &[Entry]) -> Result<Vec<u64>>;
 }
 
@@ -94,6 +121,10 @@ impl KnowledgeStore {
             },
         )
     }
+    /// 返回最多 100 个未建立 identity 索引且实时可读的条目
+    ///
+    /// query 的 selection/visible 和 note_scope 在名额截断前生效
+    /// 只选择候选，不调用模型、不占用远端费用预算
     pub fn vector_candidates_selected(
         &self,
         principal: &str,
@@ -133,11 +164,22 @@ impl KnowledgeStore {
     /// 仅检查派生索引身份；调用者仍必须在读取正文及发布前实时授权。
     pub fn has_vector(&self, id: u64, revision: u64, identity: &VectorIdentity) -> Result<bool> {
         Ok(self.db.borrow().query_row(
-            "SELECT EXISTS(SELECT 1 FROM vectors WHERE id=?1 AND revision=?2 AND model=?3 AND dims=?4 AND generation=?5)",
-            params![id, revision, identity.model, identity.dimensions, identity.generation],
+            "SELECT EXISTS(SELECT 1 FROM vectors WHERE id=?1 AND revision=?2 \
+             AND model=?3 AND dims=?4 AND generation=?5)",
+            params![
+                id,
+                revision,
+                identity.model,
+                identity.dimensions,
+                identity.generation
+            ],
             |row| row.get(0),
         )?)
     }
+    /// 将 vector 绑定到 id 的 expected 修订和精确 identity
+    ///
+    /// 非有限/零/错维向量为 Invalid，过期或非可检索条目为 Conflict
+    /// 事务内复核实时授权；旧身份不能覆盖后被误作新模型索引使用
     pub fn index_vector(
         &self,
         principal: &str,
@@ -168,6 +210,10 @@ impl KnowledgeStore {
         Ok(())
     }
 
+    /// 查询本地候选，可显式启用 embedding 和 reranker，返回最多 limit 条
+    ///
+    /// 参数超界为 Invalid，外部能力错误直接传播；外部调用后重读并授权
+    /// 已变更、被删除和撤权条目不会输出，整个过程不修改知识正文
     pub fn search(
         &self,
         principal: &str,

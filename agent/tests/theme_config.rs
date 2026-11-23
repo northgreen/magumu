@@ -17,7 +17,17 @@ fn root_theme_rejects_unknown_null_modes_and_assignment_fields() {
         json!({"color_mode":256}),
         json!({"color_mode":null}),
         json!({"overrides":{"palette":null}}),
-        json!({"overrides":{"groups":{"diagram.text":{"kind":"link","group":"ui.text","foreground":"red"}}}}),
+        json!({
+            "overrides": {
+                "groups": {
+                    "diagram.text": {
+                        "kind": "link",
+                        "group": "ui.text",
+                        "foreground": "red"
+                    }
+                }
+            }
+        }),
         json!({"overrides":{"groups":{"diagram.text":{"kind":"style","add":["blink"]}}}}),
     ] {
         assert!(Config::parse(&document(theme.clone())).is_err(), "{theme}");

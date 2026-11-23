@@ -3,22 +3,32 @@ use crate::*;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+/// 原文档案来源类别，用于候选截断前筛选
 #[derive(Clone, Copy, Debug, PartialEq, Eq, composition_compat::ComponentValue)]
 #[component_value(name = "knowledge.archive_kind", version = 1)]
 pub enum ArchiveKind {
+    /// 已确认的会话消息
     Message,
+    /// 宿主显式摄取的 Git 提交档案
     GitCommit,
 }
 
+/// 原文索引副本；元数据查询返回空 payload，不代表原文为空
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Original {
+    /// 派生原文所依赖的来源，读取和删除均沿依赖检查
     #[serde(default)]
     pub dependencies: Vec<SourceRef>,
+    /// 仅供 FTS 的可搜索文本，不作为恢复正文
     #[serde(default)]
     pub search_text: String,
+    /// 不可变原文的完整身份和内容锚点
     pub source: SourceRef,
+    /// 由原文组件解释的序列化正文
     pub payload: String,
+    /// 原始所有者身份，不是当前事实共享主体
     pub owner: String,
+    /// 可选任务身份，供宿主建立当前授权索引
     pub task: Option<String>,
 }
 impl KnowledgeStore {
@@ -179,6 +189,10 @@ impl KnowledgeStore {
         })
         .collect()
     }
+    /// 按精确 source 恢复正文，同时授权 principal 对该来源及依赖的访问
+    ///
+    /// 缺失为 NotFound，修订/摘要值不匹配为 Conflict；墓碑为 DeletedSource
+    /// 共享事实证据不授予这里的原文读取权限
     pub fn original(&self, principal: &str, source: &SourceRef) -> Result<Original> {
         let db = self.db.borrow();
         self.authorize(&db, principal, std::slice::from_ref(source))?;
@@ -220,6 +234,9 @@ impl KnowledgeStore {
     ) -> Result<Vec<Original>> {
         self.search_originals_excluding(principal, query, limit, &[])
     }
+    /// 词法搜索原文并排除 visible 的稳定来源身份，排除覆盖同身份的所有修订
+    ///
+    /// 授权和参数边界与 search_originals_selected 一致
     pub fn search_originals_excluding(
         &self,
         principal: &str,
@@ -229,6 +246,10 @@ impl KnowledgeStore {
     ) -> Result<Vec<Original>> {
         self.search_originals_selected(principal, query, limit, visible, None)
     }
+    /// 按 kind 搜索且在截断前排除 visible，返回已授权的原文副本
+    ///
+    /// query 必须非空且不超过 4096 字节，limit 为 1..=10051，否则 Invalid
+    /// 候选按来源排序，读取时检查精确修订、依赖与墓碑；失败候选不占名额
     pub fn search_originals_selected(
         &self,
         principal: &str,
@@ -279,6 +300,9 @@ impl KnowledgeStore {
         }
         Ok(output)
     }
+    /// 查询 source 稳定身份的墓碑，不返回正文且不授予该来源的读取权限
+    ///
+    /// 墓碑覆盖所有修订；数据库失败返回 Storage
     pub fn source_deleted(&self, source: &SourceRef) -> Result<bool> {
         Ok(self.db.borrow().query_row(
             "SELECT EXISTS(SELECT 1 FROM tombstones WHERE source=?1)",

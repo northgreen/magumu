@@ -110,7 +110,32 @@ async fn history_read_recovers_an_original_message_by_projection_reference() {
                 context_revision: 0,
             },
         );
-        let client=start(Config::demo(),models(vec![Ok(vec![ModelEvent::Call(ToolCall{id:"history".into(),name:"history.read".into(),arguments:json!({"run":4,"message_start":0,"message_limit":1,"limit":4096})}),ModelEvent::Finished]),Ok(vec![ModelEvent::Text("recovered".into()),ModelEvent::Finished])]),Tools::default(),Journal::memory(),snapshot).unwrap();
+        let client = start(
+            Config::demo(),
+            models(vec![
+                Ok(vec![
+                    ModelEvent::Call(ToolCall {
+                        id: "history".into(),
+                        name: "history.read".into(),
+                        arguments: json!({
+                            "run": 4,
+                            "message_start": 0,
+                            "message_limit": 1,
+                            "limit": 4096
+                        }),
+                    }),
+                    ModelEvent::Finished,
+                ]),
+                Ok(vec![
+                    ModelEvent::Text("recovered".into()),
+                    ModelEvent::Finished,
+                ]),
+            ]),
+            Tools::default(),
+            Journal::memory(),
+            snapshot,
+        )
+        .unwrap();
         let t = task(&client, 1, "recover history").await;
         let s = wait(&client, t, |t| {
             t.state == TaskState::AwaitingReview || t.state == TaskState::Failed

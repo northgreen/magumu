@@ -1,11 +1,15 @@
 //! HTTP模型分阶段超时；null代表该阶段没有时限，不设置请求总时限
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
+/// 分阶段毫秒时限，None 显式禁用该项；没有请求总超时
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelTimeouts {
+    /// 建立连接，默认 30 秒
     pub connect_ms: Option<u64>,
+    /// 等待响应头，默认 180 秒
     pub response_headers_ms: Option<u64>,
+    /// 相邻响应块之间的空闲上限，默认 180 秒，每块重置
     pub read_idle_ms: Option<u64>,
 }
 impl Default for ModelTimeouts {
@@ -18,6 +22,7 @@ impl Default for ModelTimeouts {
     }
 }
 impl ModelTimeouts {
+    /// 拒绝零值及无法由 Instant 表示的正时限，返回 Configuration
     pub fn validate(&self) -> Result<()> {
         for (name, value) in [
             ("connect_ms", self.connect_ms),
@@ -38,14 +43,19 @@ impl ModelTimeouts {
         Ok(())
     }
 }
+/// 超时/传输错误中的明确阶段，不依据错误字符串猜测
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelTimeoutPhase {
+    /// 建立网络连接
     Connect,
+    /// 等待响应头
     ResponseHeaders,
+    /// 流式响应体读取
     ResponseBody,
 }
 impl ModelTimeoutPhase {
+    /// 返回固定诊断标签，不输出 URL、Header 或供应商正文
     pub fn key(self) -> &'static str {
         match self {
             Self::Connect => "connect",

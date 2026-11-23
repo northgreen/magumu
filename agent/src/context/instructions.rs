@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.prompt_instruction_section", version = 1)]
 pub struct InstructionSection {
+    /// 审计来源标签，不是授权凭据
     pub source: String,
+    /// 来源正文摘要值
     pub digest: String,
+    /// 已冻结的可信指令正文
     pub text: String,
 }
 
@@ -15,11 +18,17 @@ pub struct InstructionSection {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.prompt_instructions", version = 1)]
 pub struct PromptInstructions {
+    /// 所有片段共同冻结的发布代次
     pub generation: u64,
+    /// 最高优先级宿主协议
     pub host: Vec<InstructionSection>,
+    /// 用户全局规则
     pub global: Vec<InstructionSection>,
+    /// 已按目录从浅到深排列的项目规则
     pub project: Vec<InstructionSection>,
+    /// 当前角色规则
     pub role: Vec<InstructionSection>,
+    /// 最后追加的可信规则
     pub append: Vec<InstructionSection>,
 }
 

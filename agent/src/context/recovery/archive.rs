@@ -1,6 +1,10 @@
+//! 稳定来源登记与分页读取；宿主先授权会话，本模块再校验身份、墓碑与原文摘要值
 use super::*;
 
 impl RecoveryState {
+    /// 原子登记 session 的追加消息；已有来源发生变更时返回 SourceChanged
+    ///
+    /// 先在候选上完成全部校验再替换 self，不在失败时留下半份来源表
     pub fn synchronize(&mut self, session: Id, messages: &[Message]) -> RecoveryResult<()> {
         let mut candidate = self.clone();
         candidate.append_sources(session, messages)?;
@@ -87,6 +91,9 @@ impl RecoveryState {
         Err(RecoveryError::MissingSource)
     }
 
+    /// 将精确 source 定位到 messages 的 ordinal，不用正文或供应商 call_id 猜测
+    ///
+    /// 墓碑为 SourceDeleted，身份缺失为 MissingSource，摘要/调用锚点变更为 SourceChanged
     pub fn locate(&self, source: &SourceRef, messages: &[Message]) -> RecoveryResult<usize> {
         if self.deleted_sources.contains(&source.message) {
             return Err(RecoveryError::SourceDeleted);
@@ -117,6 +124,8 @@ impl RecoveryState {
     }
 
     /// 按 Unicode 标量分页，页大小有界；绝不按相似正文或 call_id 搜索。
+    /// offset/limit 以字符计，limit 必须为 1..=8192；越界为 InvalidPage
+    /// 完整消息/调用以 JSON 文本返回，Content 返回原正文；不修改投影保护
     pub fn expand(
         &self,
         messages: &[Message],
@@ -171,6 +180,8 @@ impl RecoveryState {
     }
 
     /// 页预算覆盖整个范围而不是每条消息，续页锚点仍是稳定身份。
+    /// count 为 1..=20，limit 为 1..=8192；offset 只应用于首条
+    /// 任一来源/页失败返回明确 RecoveryError，不返回含糊的部分成功
     pub fn expand_range(
         &self,
         messages: &[Message],

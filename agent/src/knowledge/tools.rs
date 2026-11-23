@@ -216,27 +216,59 @@ fn spec(name: &str) -> ToolSpec {
         )
         .into(),
         input: json!({
-            "type":"object",
+            "type": "object",
             "properties": {
-                "action":{"type":"string","enum":actions},
-                "id":{"type":"integer","minimum":1},
-                "revision":{"type":"integer","minimum":1},
-                "content":{"type":"string","maxLength":262144},
-                "category":{"type":"string","enum":["ProjectRules","Architecture","Constraints","ConfigValues","Naming"]},
-                "condition":{"type":"object",
-                    "properties":{"checker":{"type":"string","minLength":1},
-                        "arguments":{"type":"object","additionalProperties":true}},
-                    "required":["checker","arguments"],"additionalProperties":false},
-                "state":{"type":"string","enum":["active","pending","ready","dismissed","archived"]},
-                "sources":{"type":"array","items":{"type":"object"},"maxItems":256},
-                "originals":{"type":"array","items":{"type":"object", "properties":{
-                    "id":{"type":"integer","minimum":1},
-                    "revision":{"type":"integer","minimum":1}
-                },"required":["id","revision"],"additionalProperties":false},
-                    "minItems":2,"maxItems":100}
+                "action": {"type": "string", "enum": actions},
+                "id": {"type": "integer", "minimum": 1},
+                "revision": {"type": "integer", "minimum": 1},
+                "content": {"type": "string", "maxLength": 262144},
+                "category": {
+                    "type": "string",
+                    "enum": [
+                        "ProjectRules", "Architecture", "Constraints",
+                        "ConfigValues", "Naming"
+                    ]
+                },
+                "condition": {
+                    "type": "object",
+                    "properties": {
+                        "checker": {"type": "string", "minLength": 1},
+                        "arguments": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "required": ["checker", "arguments"],
+                    "additionalProperties": false
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "active", "pending", "ready", "dismissed", "archived"
+                    ]
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "maxItems": 256
+                },
+                "originals": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer", "minimum": 1},
+                            "revision": {"type": "integer", "minimum": 1}
+                        },
+                        "required": ["id", "revision"],
+                        "additionalProperties": false
+                    },
+                    "minItems": 2,
+                    "maxItems": 100
+                }
             },
-            "required":["action"],
-            "additionalProperties":false
+            "required": ["action"],
+            "additionalProperties": false
         }),
         output: json!({"type":"object"}),
         generation: 0,

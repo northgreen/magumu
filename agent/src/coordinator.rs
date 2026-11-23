@@ -29,6 +29,7 @@ pub(crate) struct PreparedLua {
     pub reply: oneshot::Sender<Result<Id>>,
     pub origin: Option<(Id, ToolSpec)>,
 }
+/// 可信用户的有界命令客户端；模型不得任意生成此管理 API 的命令
 #[derive(Clone)]
 pub struct Client {
     owns_host: bool,
@@ -48,9 +49,14 @@ impl Client {
             ready.changed().await.map_err(|_| Error::Interrupted)?;
         }
     }
+    /// 返回同一应用组合根，能力作用域和配额必须复用该实例
     pub fn application(&self) -> Application {
         self.application.clone()
     }
+    /// 提交可信管理 command，成功确认等待相应 Journal 检查点
+    ///
+    /// 返回新实体/目标 ID，无实体命令为 0；过期 revision 为 Conflict
+    /// 取消等待不撤销已接受命令，不能据此自动重放写入；Actor 消失为 Interrupted
     pub async fn command(&self, command: Command) -> Result<Id> {
         crate::components::coordinator::command(self, command).await
     }
@@ -85,6 +91,7 @@ impl Client {
             .map_err(|_| Error::Interrupted)?;
         rx.await.map_err(|_| Error::Interrupted)?
     }
+    /// 读取单写者当前内存快照，不等待持久化；Actor 消失为 Interrupted
     pub async fn snapshot(&self) -> Result<Snapshot> {
         crate::components::coordinator::snapshot(self).await
     }
@@ -106,11 +113,15 @@ impl Client {
             .map_err(|_| Error::Interrupted)?;
         rx.await.map_err(|_| Error::Interrupted)?
     }
-    /// Subscribe BEFORE reading a snapshot; discard events <= its sequence. A
-    /// lagged bounded receiver must resnapshot rather than lose business facts.
+    /// 先订阅再读取快照，丢弃 sequence 不大于快照的事件
+    /// 有界接收器落后时必须重新取快照，不能忽略缺口而丢失业务事实
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
+    /// 停止接收新执行，等待已接受 Run/检查点及组件清理结束
+    ///
+    /// 自有宿主同时关闭 Application；外部宿主仅停止自身服务
+    /// 清理/落盘失败保留错误，不把异常终止伪装成正常 Closed
     pub async fn shutdown(&self) -> Result<()> {
         if self.application.cancellation().is_cancelled() {
             return if self.owns_host {
@@ -223,6 +234,10 @@ pub fn start(
         snapshot,
     )
 }
+/// 在已有 application 内启动单写者，复用模型/工具/Journal 和恢复快照
+///
+/// 必须在 LocalSet 内调用；配置/恢复校验失败同步返回错误，装配失败经 ready 传播
+/// 返回 Client 不拥有外部宿主，关闭仅收尾自身服务，不关闭无关组件
 pub fn start_in_application(
     application: Application,
     config: Config,

@@ -1,3 +1,5 @@
+//! 受管上下文服务：已授权不可变输入进入，投影/恢复/摘要结果返回协调器提交
+//! 生成沿共享模型配额和取消作用域，服务不自行打开其他会话或后台定时器
 use crate::*;
 use composition_compat::{Contract, ExportObject, GuestContext, ObjectRef, component_interface};
 
@@ -46,65 +48,96 @@ mod tests {
     }
 }
 
+/// 上下文管线的固定接口身份
 pub const INTERFACE: &str = "agent.context/v2";
+/// 单次模型视图构造输入，由协调器冻结并授权
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_projection", version = 1)]
 pub struct Projection {
     /// 协调器在 Prepare 时冻结的可信工作区；不能从 live 文本反推路径。
     pub workspace: crate::protocol::PathValue,
+    /// 已授权不可变会话快照
     pub session: Session,
+    /// 本次硬预算和预留
     pub builder: ContextBuilder,
+    /// 冻结可信系统规则
     pub system: String,
+    /// 当前任务/邮件等运行数据，不是新系统规则
     pub live: String,
+    /// 角色过滤后的工具快照
     pub tools: Vec<ToolSpec>,
+    /// 共享配额的模型别名
     pub model: String,
 }
+/// 构造完成的模型视图；发布前仍须核对 session/agent/lease 修订
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_projected", version = 1)]
 pub struct Projected {
+    /// 保留完整工具配对的投影消息
     pub messages: Vec<Message>,
+    /// 保守估算与提供者计数取较大值
     pub tokens: usize,
+    /// 本次同代次冻结的指令清单
     pub instructions: Option<crate::instructions::InstructionInventory>,
 }
+/// 一次显式摘要生成输入，不包含发布权限
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_compression", version = 1)]
 pub struct Compression {
+    /// Provider 最终请求输出上限
     pub output_limit: Option<usize>,
+    /// 已授权不可变会话
     pub session: Session,
+    /// 本次压缩预算
     pub builder: ContextBuilder,
+    /// 共享模型能力别名
     pub model: String,
 }
 /// 输入是调用者已经授权的不可变快照；服务不自行读取其他会话或存储。
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_recovery_read", version = 1)]
 pub struct RecoveryRead {
+    /// 已授权不可变会话，不自行读取其他会话
     pub session: Session,
+    /// 精确原文锚点
     pub source: SourceRef,
+    /// Unicode 标量起始偏移
     pub offset: usize,
+    /// 字符页上限，1..=8192
     pub limit: usize,
 }
 
+/// 已授权会话中的本地历史字面查询
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_history_search", version = 1)]
 pub struct HistorySearch {
+    /// 查询已退出模型投影的这份会话
     pub session: Session,
+    /// 不区分大小写的字面文本
     pub query: String,
+    /// 最多返回 50 条
     pub limit: usize,
 }
 
+/// 显式多层摘要工作，不隐式安装后台定时器
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_historian", version = 1)]
 pub struct HistorianWork {
+    /// 闭合来源、代次及层预算
     pub plan: HistorianPlan,
+    /// 输入硬预算与输出预留
     pub builder: ContextBuilder,
+    /// 共享配额的模型别名
     pub model: String,
 }
+/// 返回固定上下文服务契约，不包含原生引用或 JSON 文本封包
 pub fn contract() -> Contract {
     ContextService::contract()
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("上下文组件调用失败：{error}"))
 }
+/// 默认上下文实现，耗时模型调用在协调器之外等待
 #[derive(composition_host::Component)]
 pub struct ContextService {
     #[input]
@@ -140,6 +173,7 @@ impl ContextService {
         Ok(result)
     }
 
+    /// 精确分页读取已授权会话，内层保留墓碑/身份/页边界 RecoveryError
     pub fn expand(
         &self,
         input: RecoveryRead,
@@ -152,6 +186,7 @@ impl ContextService {
         ))
     }
 
+    /// 本地检索已退出投影且仍有效的来源，不自行扩张会话权限
     pub fn search(&self, input: HistorySearch) -> composition_compat::Result<Vec<HistoryHit>> {
         Ok(input
             .session
@@ -159,12 +194,16 @@ impl ContextService {
             .search(&input.session.messages, &input.query, input.limit))
     }
 
+    /// 构造硬预算内的模型投影，含真实模型计数；不修改原文或提交快照
     pub async fn project(
         &self,
         input: Projection,
     ) -> composition_compat::Result<Result<Projected>> {
         Ok(project_native(&self.application, input).await)
     }
+    /// 在 context 的调用作用域生成摘要候选；取消先传播再等待原模型收尾
+    ///
+    /// 共享模型请求配额，内层保留预算/模型/取消错误，发布权仍在协调器
     pub async fn compress(
         &self,
         context: GuestContext,

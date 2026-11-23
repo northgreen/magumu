@@ -7,9 +7,13 @@ use crate::{Compartment, RecoveryError, RecoveryResult, SourcePart};
 #[derive(Clone, composition_compat::ComponentValue)]
 #[component_value(name = "agent.historian_plan", version = 1)]
 pub struct HistorianPlan {
+    /// 已授权的不可变会话快照
     pub session: Session,
+    /// 闭合范围的结束 ordinal，不包含
     pub end: usize,
+    /// 防止 rebuild 后旧工作发布的代次
     pub generation: u64,
+    /// 每层正文的 UTF-8 字节上限，最多四层且各不超过 65536
     pub layer_budgets: Vec<usize>,
 }
 
@@ -26,6 +30,9 @@ impl HistorianPlan {
         }
     }
 
+    /// 生成前校验代次、预算、闭合后缀、墓碑与稳定来源
+    ///
+    /// 失效代次为 InvalidLease，无剩余来源为 SourceDeleted，结构非法为 InvalidSummary
     pub fn validate(&self) -> RecoveryResult<()> {
         if self.generation != self.session.recovery.historian_generation {
             return Err(RecoveryError::InvalidLease);

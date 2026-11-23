@@ -63,7 +63,9 @@ mod tests {
         );
     }
 }
+/// 应用级规范路径与工作区互斥服务的固定接口
 pub const INTERFACE: &str = "agent.workspace/v2";
+/// 返回类型化路径解析和锁回执契约
 pub fn contract() -> Contract {
     WorkspaceService::contract()
 }

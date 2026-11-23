@@ -1,3 +1,7 @@
+//! Worker 事实的单写者提交端；检查 Run/lease/revision 后推进业务快照
+//!
+//! 成功摘要等待原文 Journal 屏障；失败通知按事件顺序立即保留
+//! 上下文和知识可见去重按 Run 身份冻结，不能拿 Agent.current 的 Task ID 查询
 use super::policy::special_specs;
 use crate::coordinator::Engine;
 use crate::*;
@@ -442,7 +446,13 @@ impl Engine {
                                 candidate.context_revision += 1;
                                 self.snapshot.sessions.insert(session, candidate);
                             } else {
-                                self.snapshot.notices.push("compression candidate rejected by budget check; previous version retained".into());
+                                self.snapshot.notices.push(
+                                    concat!(
+                                        "compression candidate rejected by ",
+                                        "budget check; previous version retained"
+                                    )
+                                    .into(),
+                                );
                             }
                         }
                     }

@@ -1,3 +1,4 @@
+//! 协议回归：开放 Data、类型化 map 键及无损平台路径保留可检查身份和错误
 use super::*;
 use composition_compat::{Shape, Value};
 

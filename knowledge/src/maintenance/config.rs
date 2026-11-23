@@ -1,9 +1,13 @@
+//! 维护的严格配置与可替换时钟；总开关默认关闭，构造不发起模型请求
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// 为租约、费用窗口和条件调度提供同一毫秒时间轴
 pub trait Clock {
+    /// 当前 Unix 毫秒；测试可注入可控时钟，不由模型提供时间
     fn now_ms(&self) -> u64;
 }
+/// 生产系统时钟，限制在 SQLite 有符号整数的可表示范围内
 pub struct SystemClock;
 impl Clock for SystemClock {
     fn now_ms(&self) -> u64 {
@@ -19,15 +23,24 @@ impl Clock for SystemClock {
 #[serde(deny_unknown_fields)]
 #[component_value(name = "knowledge.maintenance_config", version = 2)]
 pub struct MaintenanceConfig {
+    /// 维护总开关，默认 false
     pub enabled: bool,
+    /// 每类工作独立开关
     #[serde(default)]
     pub jobs: MaintenanceJobs,
+    /// 显式维护模型身份；纯免费条件检查可为空
     pub model: String,
+    /// 两条调度通道各自的周期，单位毫秒
     pub schedule_ms: u64,
+    /// 租约时长，心跳间隔为其三分之一
     pub lease_ms: u64,
+    /// 费用预留桶的毫秒窗口
     pub window_ms: u64,
+    /// 单次发起前预留的 token 总量
     pub max_request_tokens: u64,
+    /// 窗口内所有请求的 token 预留硬上限
     pub window_tokens: u64,
+    /// 窗口内微货币预留上限，None 不检查货币额度
     pub window_money_micros: Option<u64>,
     /// 每百万token的微货币单位；按输入、输出、推理、缓存中的最高报价预留
     pub price_per_million_micros: Option<u64>,
@@ -53,6 +66,9 @@ impl MaintenanceConfig {
     pub fn needs_model(&self) -> bool {
         self.jobs.verify || self.jobs.deduplicate || self.jobs.extract_primer || self.jobs.historian
     }
+    /// 解析严格 JSON 并校验时间、额度和模型约束
+    ///
+    /// 未知字段/错类型/边界错误为 Invalid，缺失限额所需报价为 UnknownPrice
     pub fn parse_json(text: &str) -> Result<Self> {
         let config: Self = serde_json::from_str(text)?;
         validate_config(&config)?;
@@ -85,10 +101,15 @@ pub(crate) fn validate_config(config: &MaintenanceConfig) -> Result<()> {
 #[serde(default, deny_unknown_fields)]
 #[component_value(name = "knowledge.maintenance_jobs", version = 1)]
 pub struct MaintenanceJobs {
+    /// 检查事实证据
     pub verify: bool,
+    /// 合并重复事实
     pub deduplicate: bool,
+    /// 提炼可复用问答
     pub extract_primer: bool,
+    /// 免费检查外部意图条件
     pub evaluate_notes: bool,
+    /// 显式闭合历史摘要
     pub historian: bool,
 }
 impl Default for MaintenanceJobs {
@@ -103,6 +124,7 @@ impl Default for MaintenanceJobs {
     }
 }
 impl MaintenanceJobs {
+    /// 查询单项开关；调用方还须检查 MaintenanceConfig.enabled
     pub fn enabled(&self, kind: &JobKind) -> bool {
         match kind {
             JobKind::Verify => self.verify,

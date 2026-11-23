@@ -93,6 +93,7 @@ pub fn interface(alias: &str) -> String {
         .collect::<String>();
     format!("agent.model_{encoded}/v2")
 }
+/// 将模型 alias 绑定到统一 generate/tokens Shape，不暴露原生模型引用
 pub fn contract(alias: &str) -> Contract {
     ModelService::contract_at(identity_for_key(&interface(alias)))
 }
@@ -132,6 +133,7 @@ impl ModelService {
         generate_observed(self.implementation.clone(), context, observer, request).await
     }
 }
+/// 单次生成的事件/取消能力；收尾显式撤销 Sender，不依赖语言 GC
 pub struct ModelObserver {
     root_cancel: CancellationToken,
     cancel: CancellationToken,
@@ -139,6 +141,7 @@ pub struct ModelObserver {
 }
 #[component_interface(namespace = "agent", name = "model_observer", version = 2)]
 impl ModelObserver {
+    /// 等待应用或当前请求取消，并传播到本地请求 token
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         tokio::select! {
             _ = self.root_cancel.cancelled() => self.cancel.cancel(),
@@ -146,6 +149,9 @@ impl ModelObserver {
         }
         Ok(())
     }
+    /// 可取消地向有界事件通道发布 event；发送权撤销为 Closed
+    ///
+    /// await 前克隆发送端并释放 RefCell 借用，避免背压阻塞收尾撤销
     pub async fn push(&self, event: ModelEvent) -> composition_compat::Result<Result<()>> {
         let events = self
             .events

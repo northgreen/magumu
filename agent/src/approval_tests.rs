@@ -1,3 +1,4 @@
+//! 自动批准策略回归：精确名称/参数边界、局部覆盖及旧快照默认手动
 use crate::approval::*;
 use crate::*;
 #[test]

@@ -1,3 +1,4 @@
+//! 投影账本的排队、持久化后应用及恢复保护；不删除 Session/Journal 原文
 use super::*;
 
 impl RecoveryState {
@@ -16,6 +17,8 @@ impl RecoveryState {
     }
 
     /// stamp 只排队；相同目标幂等，不能在这里宣称节省 token。
+    /// source 必须仍存在且内容未变，单独 Call 分部为 InvalidPage
+    /// revision 记录请求时上下文版本；返回操作 ID，不表示已经 Applied
     pub fn reduce(
         &mut self,
         messages: &[Message],
@@ -108,6 +111,7 @@ impl RecoveryState {
         self.stats = stats;
     }
 
+    /// 判断 message 稳定身份是否已 Applied 且未被恢复保护；不代表原文已删除
     pub fn hidden(&self, message: u64) -> bool {
         !self.restored.contains(&message)
             && self.operations.iter().any(|operation| {

@@ -9,11 +9,13 @@ impl Drop for Cancellation {
         self.0.cancel();
     }
 }
+/// 调用级只读取消观察者；所有者 guard 在收尾时唤醒等待以排空 Scope
 pub struct CancellationService {
     token: CancellationToken,
 }
 #[component_interface(namespace = "agent", name = "cancellation", version = 1)]
 impl CancellationService {
+    /// 等待当前调用取消，不授予触发父应用取消的权限
     pub async fn wait(&self) -> composition_compat::Result<()> {
         self.token.cancelled().await;
         Ok(())

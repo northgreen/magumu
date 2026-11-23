@@ -73,8 +73,16 @@ impl<K: ProtocolField + Ord, V: ProtocolField> ProtocolField for BTreeMap<K, V> 
 #[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
 #[component_value(name = "agent.path", version = 1)]
 pub enum PathValue {
-    Unix { bytes: Bytes },
-    Windows { units: Vec<u16> },
+    /// Unix 路径的原始字节表示
+    Unix {
+        /// 不经过 UTF-8 有损转换的 OsString 字节
+        bytes: Bytes,
+    },
+    /// Windows 路径的原始 UTF-16 表示
+    Windows {
+        /// 不经过替换字符解码的宽字符单元
+        units: Vec<u16>,
+    },
 }
 impl From<PathBuf> for PathValue {
     fn from(path: PathBuf) -> Self {

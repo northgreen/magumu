@@ -58,7 +58,30 @@ async fn arguments_and_output_are_both_checked() {
 
     async fn scenario() {
         let tools = Tools::default();
-        let _registration=tools.register(spec(json!({"type":"object","properties":{"n":{"type":"integer","minimum":1,"maximum":3},"name":{"type":"string","minLength":1,"maxLength":2},"items":{"type":"array","items":{"type":"boolean"},"minItems":1,"maxItems":2}},"required":["n","name","items"],"additionalProperties":false})),Echo).unwrap();
+        let _registration = tools
+            .register(
+                spec(json!({
+                    "type": "object",
+                    "properties": {
+                        "n": {"type": "integer", "minimum": 1, "maximum": 3},
+                        "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2
+                        },
+                        "items": {
+                            "type": "array",
+                            "items": {"type": "boolean"},
+                            "minItems": 1,
+                            "maxItems": 2
+                        }
+                    },
+                    "required": ["n", "name", "items"],
+                    "additionalProperties": false
+                })),
+                Echo,
+            )
+            .unwrap();
         let dir = tempfile::tempdir().unwrap();
         for args in [
             json!({}),

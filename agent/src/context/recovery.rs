@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.project_identity", version = 1)]
 pub struct ProjectIdentity {
+    /// 宿主冻结的持久域身份，不是授权令牌
     pub id: String,
 }
 impl ProjectIdentity {
@@ -56,11 +57,17 @@ impl ProjectIdentity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.source_ref", version = 1)]
 pub struct SourceRef {
+    /// 项目来源域
     pub project: ProjectIdentity,
+    /// 原文 Session ID
     pub session: Id,
+    /// 持久分配且单调的消息身份，不是数组位置
     pub message: u64,
+    /// 恢复的消息分部
     pub part: SourcePart,
+    /// 工具结果关联的稳定调用锚点
     pub call: Option<SourceCall>,
+    /// 对原始消息编码计算的摘要值
     pub digest: u64,
 }
 
@@ -68,117 +75,188 @@ pub struct SourceRef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.source_call", version = 1)]
 pub struct SourceCall {
+    /// 声明该调用的稳定消息身份
     pub owner: u64,
+    /// 调用在 owner.calls 内的位置
     pub slot: usize,
+    /// 供应商原始 ID，仅辅助配对，不作为稳定身份
     pub provider_id: String,
 }
 
+/// 来源分页的精确分部，不能以单个调用回收整批协议弧
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.source_part", version = 1)]
 pub enum SourcePart {
+    /// 完整 Message 编码
     Message,
+    /// 原始正文
     Content,
-    Call { slot: usize },
+    /// 指定调用编码
+    Call {
+        /// Message.calls 中的位置
+        slot: usize,
+    },
 }
 
+/// 持久来源身份到不可变原始数组位置的映射
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.source_entry", version = 1)]
 pub struct SourceEntry {
+    /// 用于精确恢复的来源锚点
     pub reference: SourceRef,
     /// 此坐标只用于访问不可变原文数组，不能由模型传入替代身份。
     pub ordinal: usize,
 }
 
+/// 原文恢复及投影提交的明确错误，不把预算省略误报为授权拒绝
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.recovery_error", version = 1)]
 pub enum RecoveryError {
+    /// 来源已有删除墓碑，不可展开或用于生成
     SourceDeleted,
+    /// 来源身份、消息或调用分部不存在
     MissingSource,
+    /// 原文、摘要值或调用锚点已改变
     SourceChanged,
+    /// 字符偏移、页大小、范围或分部不合法
     InvalidPage,
+    /// 原文尚未通过 Journal 确认
     NotDurable,
+    /// Historian 工作代次失效
     InvalidLease,
+    /// 摘要来源、层级或工具弧不闭合
     InvalidSummary,
+    /// 摘要正文或层预算越界
     BudgetExceeded,
 }
+/// 恢复业务结果，组件传输错误仍由外层 compat::Result 承载
 pub type RecoveryResult<T> = std::result::Result<T, RecoveryError>;
 
+/// 回收操作账本状态；Pending 不代表输入 token 已减少
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.projection_status", version = 1)]
 pub enum ProjectionStatus {
+    /// 等待持久化与保护边界允许应用
     Pending,
-    Applied { revision: u64 },
-    Rejected { error: RecoveryError },
+    /// 已在某次投影修订生效
+    Applied {
+        /// 生效的投影修订
+        revision: u64,
+    },
+    /// 来源失效导致拒绝
+    Rejected {
+        /// 可检查的拒绝原因
+        error: RecoveryError,
+    },
 }
 
+/// 一项来源退出模型视图的请求；不会物理删除原文
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.projection_operation", version = 1)]
 pub struct ProjectionOperation {
+    /// 会话内单调分配的操作 ID
     pub id: u64,
+    /// 精确来源身份
     pub source: SourceRef,
+    /// 请求时的上下文修订
     pub requested_revision: u64,
+    /// 排队、应用或拒绝状态
     pub status: ProjectionStatus,
 }
 
+/// 投影观测；内容量估算和真实模型输入计数分开记录
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.projection_stats", version = 1)]
 pub struct ProjectionStats {
     /// 以下内容量使用UTF-8字节保守计数，不是供应商账单usage。
     pub original_tokens: usize,
+    /// 当前恢复/窗口/完整工具弧保护的内容量
     pub protected_tokens: usize,
+    /// 尚未应用的请求内容量
     pub pending_tokens: usize,
+    /// 已退出投影的内容量，不等于实际净省 token
     pub applied_tokens: usize,
     /// 实际project返回的输入计数（取宿主保守值与提供者计数较大值）。
     pub measured_input_tokens: usize,
+    /// 本轮真实输入硬预算
     pub input_budget_tokens: usize,
+    /// 对应投影修订
     pub revision: u64,
+    /// 可信宿主提供的本次重建原因
     pub rebuild_reason: String,
 }
 
+/// 可持久化的派生视图账本；原始正文仍由 Session/Journal 持有
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.recovery_state", version = 1)]
 pub struct RecoveryState {
+    /// 已删除稳定消息身份，覆盖摘要/恢复/检索各路径
     #[serde(default)]
     pub deleted_sources: Vec<u64>,
+    /// 已消费的知识维护 handoff 身份，避免重启重复发布
     #[serde(default)]
     pub knowledge_publications: Vec<String>,
+    /// 当前来源域
     pub project: ProjectIdentity,
+    /// 按原始 ordinal 排列的稳定来源映射
     pub sources: Vec<SourceEntry>,
+    /// 最近分配的消息身份
     pub next_message: u64,
+    /// 回收请求及其发布结果
     pub operations: Vec<ProjectionOperation>,
+    /// 最近分配的回收操作 ID
     pub next_operation: u64,
+    /// 当前派生视图修订
     pub revision: u64,
     /// 恢复正文至少经过一次成功请求提交后才能重新回收。
     pub restored: Vec<u64>,
+    /// 最近一次重建观测
     pub stats: ProjectionStats,
+    /// 已验证的分层摘要
     pub compartments: Vec<Compartment>,
+    /// 当前 Historian 工作代次；显式 rebuild 使旧工作失效
     pub historian_generation: u64,
 }
 
+/// 一个来源分部的 Unicode 标量分页，不按 UTF-8 字节截断
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.source_page", version = 1)]
 pub struct SourcePage {
+    /// 本页的稳定来源锚点
     pub source: SourceRef,
+    /// 原始数组坐标，仅供显示
     pub ordinal: usize,
+    /// 本页正文
     pub text: String,
+    /// 起始字符偏移
     pub offset: usize,
+    /// 尚未读完时的下一字符偏移
     pub next_offset: Option<usize>,
+    /// 整个来源分部的字符数
     pub total_chars: usize,
 }
 
+/// 跨消息且共用一份字符预算的恢复结果
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.source_range_page", version = 1)]
 pub struct SourceRangePage {
+    /// 本次已读取的各消息页
     pub pages: Vec<SourcePage>,
+    /// 尚未消费的稳定来源
     pub next_source: Option<SourceRef>,
+    /// next_source 内的续页字符偏移
     pub next_offset: usize,
 }
 
+/// 本地已退出投影历史的字面命中；全文仍须按稳定来源展开
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.history_hit", version = 1)]
 pub struct HistoryHit {
+    /// 精确展开锚点
     pub source: SourceRef,
+    /// 原始消息位置，仅供显示
     pub ordinal: usize,
+    /// 最多 256 字符的原始正文预览
     pub preview: String,
 }
 

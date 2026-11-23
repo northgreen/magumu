@@ -7,9 +7,13 @@ use knowledge::{Condition, ConditionChecker, ConditionObservation, ConditionServ
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
+/// 宿主受限条件检查器；不从模型条件中接受应用、工作区或权限声明
 pub struct Conditions {
+    /// 共享组件组合根
     pub application: Application,
+    /// 宿主授予的文件/Git 观察根
     pub root: std::path::PathBuf,
+    /// 检查器的精确工具与 HTTP origin 白名单
     pub bindings: Vec<ConditionBinding>,
 }
 impl ConditionChecker for Conditions {

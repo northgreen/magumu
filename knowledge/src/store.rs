@@ -1,3 +1,6 @@
+//! 同步 SQLite 权威：项目隔离、来源授权、CAS 与知识状态原子发布
+//!
+//! 写入在 BEGIN IMMEDIATE 内重验旧值和新来源；事务及 RefCell 借用不跨 await
 use crate::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::{cell::RefCell, path::Path, rc::Rc};
@@ -36,6 +39,33 @@ impl KnowledgeStore {
         }
         Ok(sources)
     }
+    /// 打开 path 并初始化 schema，绑定持久项目身份和实时来源权威
+    ///
+    /// 空身份返回 Invalid，已有其他项目身份返回 Denied；SQLite 失败为 Storage
+    /// 克隆句柄共享同一 LocalSet 连接，不创建后台任务或替调用者授予权限
+    ///
+    /// ```
+    /// use next_knowledge::{
+    ///     KnowledgeStore, ProjectIdentity, SourceAuthority, SourceRef,
+    /// };
+    /// use std::{path::Path, rc::Rc};
+    ///
+    /// struct Deny;
+    /// impl SourceAuthority for Deny {
+    ///     fn permits(&self, _: &str, _: &SourceRef) -> bool {
+    ///         false
+    ///     }
+    /// }
+    /// let store = KnowledgeStore::open(
+    ///     Path::new(":memory:"),
+    ///     ProjectIdentity {
+    ///         repository: "demo".into(),
+    ///         scope: "local".into(),
+    ///     },
+    ///     Rc::new(Deny),
+    /// ).unwrap();
+    /// assert!(store.list("host").unwrap().is_empty());
+    /// ```
     pub fn open(
         path: &Path,
         project: ProjectIdentity,
@@ -63,6 +93,10 @@ impl KnowledgeStore {
         })
     }
 
+    /// 以 principal 的当前来源权限发布 draft，返回新 ID 和初始 revision
+    ///
+    /// 正文/来源不合法为 Invalid，权限或墓碑失败为 Denied/DeletedSource
+    /// 插入、修订历史和全文索引在同一事务内提交，失败不发布半条知识
     pub fn write(&self, principal: &str, draft: Draft) -> Result<Entry> {
         let mut db = self.db.borrow_mut();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -72,6 +106,9 @@ impl KnowledgeStore {
         Ok(entry)
     }
 
+    /// 读取 id 的当前版本并逐来源实时授权；不按归档状态过滤
+    ///
+    /// 缺失为 NotFound，权限或墓碑失败保留 Denied/DeletedSource
     pub fn get(&self, principal: &str, id: u64) -> Result<Entry> {
         let db = self.db.borrow();
         let entry = load(&db, id)?;
@@ -79,6 +116,9 @@ impl KnowledgeStore {
         Ok(entry)
     }
 
+    /// 按 ID 返回 principal 可读的所有状态条目；无权限/已删来源条目被跳过
+    ///
+    /// 数据库及 payload 解码错误仍返回失败，不把损坏误当成空结果
     pub fn list(&self, principal: &str) -> Result<Vec<Entry>> {
         let db = self.db.borrow();
         let mut statement = db.prepare("SELECT payload FROM entries ORDER BY id")?;
@@ -93,6 +133,10 @@ impl KnowledgeStore {
         Ok(entries)
     }
 
+    /// 用 expected 修订替换 id 的正文和证据，返回递增后的条目
+    ///
+    /// 同时授权旧/新来源，类型不可变；note 重置初态，验证重置为 Unverified
+    /// 过期或被合并条目返回 Conflict；索引失效与修订记录原子提交
     pub fn update(&self, principal: &str, id: u64, expected: u64, draft: Draft) -> Result<Entry> {
         let mut db = self.db.borrow_mut();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -114,6 +158,10 @@ impl KnowledgeStore {
         Ok(entry)
     }
 
+    /// 在 expected 修订上切换生命周期状态，返回递增修订
+    ///
+    /// 不合法的类型/状态组合为 Invalid，Superseded 仅由 merge 发布
+    /// 过期修订为 Conflict，提交前仍复核 principal 对来源的权限
     pub fn transition(
         &self,
         principal: &str,
@@ -136,6 +184,9 @@ impl KnowledgeStore {
     }
 
     /// 合并和旧事实supersede处于同一写事务；任一revision过期全体不变
+    ///
+    /// originals 是 (ID, expected revision)，draft 是合并事实；返回新条目
+    /// 非事实/不足两个/重复 ID 返回 Invalid，来源权限与墓碑错误原样保留
     pub fn merge(
         &self,
         principal: &str,
@@ -151,6 +202,9 @@ impl KnowledgeStore {
     }
 
     /// 删除来源同时撤除所有依赖知识；墓碑按稳定身份覆盖未来的revision
+    ///
+    /// principal 须获 source 所属项目的实时许可，否则 Denied
+    /// 递归依赖、原文索引和知识清理同事务提交；不承诺擦除 SQLite 物理页
     pub fn delete_source(&self, principal: &str, source: &SourceRef) -> Result<()> {
         if source.project != self.project || !self.authority.permits(principal, source) {
             return Err(Error::Denied);
@@ -179,6 +233,8 @@ impl KnowledgeStore {
     }
 
     /// 修订读取同时校验当前来源和历史来源，更新不得扩大历史可见域
+    ///
+    /// 返回 id 的修订升序；任何历史版本来源被拒绝时整个读取返回错误
     pub fn revisions(&self, principal: &str, id: u64) -> Result<Vec<Entry>> {
         self.get(principal, id)?;
         let db = self.db.borrow();
@@ -268,6 +324,8 @@ pub(crate) fn load(db: &Connection, id: u64) -> Result<Entry> {
 }
 
 pub(crate) fn persist(tx: &Transaction<'_>, entry: &Entry) -> Result<()> {
+    // 先使旧派生索引失效，再保存新修订；所有步骤仍在调用方同一事务中。
+    // 外部模型正在使用旧正文时，CAS 会阻止其返回后把向量挂到新修订上。
     tx.execute("DELETE FROM vectors WHERE id=?1", [entry.id])?;
     tx.execute("DELETE FROM entry_fts WHERE rowid=?1", [entry.id])?;
     tx.execute("DELETE FROM entry_trigram WHERE rowid=?1", [entry.id])?;

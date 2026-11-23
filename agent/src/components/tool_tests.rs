@@ -1,3 +1,4 @@
+//! 原生工具观察者回归：背压、进度、panic 与取消均须回收任务并保留明确错误
 use super::*;
 use composition_compat::{Effect, Object, Value as Wire};
 #[test]

@@ -6,50 +6,73 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+/// 语言后端标识；保持开放字符串，不把语言名单写死在 agent
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(transparent)]
 pub struct ComponentBackend(std::borrow::Cow<'static, str>);
 impl ComponentBackend {
+    /// Lua 后端名称，具体实现须由宿主装配
     #[allow(non_upper_case_globals)]
     pub const Lua: Self = Self(std::borrow::Cow::Borrowed("lua"));
+    /// 稳定 C ABI 原生模块后端
     #[allow(non_upper_case_globals)]
     pub const Native: Self = Self(std::borrow::Cow::Borrowed("native"));
+    /// 返回原始后端名称，不授予加载权限
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
+/// 装配目标决定固定业务契约或开放服务契约，不改变模块信任级别
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ComponentTarget {
     /// 完整声明子图；实例输入不与解释器选项混用
     Assembly {
+        /// 显式声明的完整所有权子图
         definition: Box<composition_compat::assembly::AssemblyDefinition>,
+        /// 实例输入，不是解释器选项
         #[serde(with = "composition_compat::assembly::input_json")]
         inputs: composition_compat::Value,
+        /// 是否应用 UI 能力限制
         #[serde(default)]
         ui: bool,
     },
+    /// 提供显式语言后端工厂
     Backend {
+        /// 被支持的语言名
         language: String,
+        /// 后端协议 major
         #[serde(default = "adapter_version")]
         version: u32,
     },
+    /// 提供 Provider 选择的 API type 工厂
     Adapter {
+        /// API type 身份
         api_type: String,
+        /// Adapter 工厂协议 major
         #[serde(default = "default_adapter_major")]
         version: u32,
     },
+    /// 提供完整模型服务，不覆盖 Provider 模型身份
     Model {
+        /// 本地模型别名
         alias: String,
     },
+    /// 提供固定的上下文管线服务
     Context,
+    /// 提供版本化工具服务
     Tool {
+        /// 工具说明、Schema、权限和代次声明
         spec: ToolSpec,
     },
+    /// 提供开放类型化服务
     Service {
+        /// 完整接口身份
         interface: String,
+        /// 可选显式契约；None 从模块描述取得
         #[serde(default)]
         contract: Option<Contract>,
+        /// 是否作为 UI 伴随服务限制其依赖
         #[serde(default)]
         ui: bool,
     },
@@ -60,21 +83,31 @@ fn adapter_version() -> u32 {
 fn default_adapter_major() -> u32 {
     crate::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
+/// 严格组件清单；所有权、依赖和目标契约在装配前验证
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentConfig {
+    /// 组件实例名称
     pub name: String,
+    /// 加载语言后端，不决定信任授权
     pub backend: ComponentBackend,
+    /// 解释器后端协议 major
     #[serde(default = "adapter_version")]
     pub backend_version: u32,
+    /// 由后端解释的选项
     #[serde(default = "backend_options")]
     pub backend_options: serde_json::Value,
+    /// 调用的指令/时间/内存等限制
     #[serde(default)]
     pub limits: composition_compat::language::Limits,
+    /// 相对配置来源解析的模块路径
     pub path: PathBuf,
+    /// 导出目标与契约
     pub target: ComponentTarget,
+    /// 模块显式业务依赖，Assembly 由其整图声明
     #[serde(default)]
     pub requires: Vec<String>,
+    /// 可选入口导出；Assembly 不重复声明
     #[serde(default)]
     pub entry: Option<String>,
 }
@@ -92,6 +125,7 @@ impl ComponentConfig {
             vec![self.interface()]
         }
     }
+    /// 返回加载顺序依赖，包含语言工厂；整图内部已提供的接口不作为外部依赖
     pub fn load_dependencies(&self) -> Vec<String> {
         if let ComponentTarget::Assembly { definition, .. } = &self.target {
             let mut names = BTreeSet::new();
@@ -110,12 +144,16 @@ impl ComponentConfig {
         }
         requires
     }
+    /// 是否按 UI profile 限制能力，不以模块文件名猜测
     pub fn is_ui(&self) -> bool {
         matches!(
             self.target,
             ComponentTarget::Service { ui: true, .. } | ComponentTarget::Assembly { ui: true, .. }
         )
     }
+    /// 返回目标可静态确定的契约；开放服务可为 None，Assembly 仅查看根首个导出
+    ///
+    /// 整树导出必须使用 interfaces，不能用本方法判断后代是否存在服务
     pub fn contract(&self) -> Option<Contract> {
         match &self.target {
             ComponentTarget::Assembly { definition, .. } => definition.provides.first().cloned(),
@@ -131,6 +169,7 @@ impl ComponentConfig {
             ComponentTarget::Service { contract, .. } => contract.clone(),
         }
     }
+    /// 返回主接口；Assembly 取整树首个导出，验证前空导出返回空字符串
     pub fn interface(&self) -> String {
         match &self.target {
             ComponentTarget::Assembly { .. } => {
@@ -140,17 +179,20 @@ impl ComponentConfig {
             _ => self.contract().expect("业务目标有固定契约").interface.key(),
         }
     }
+    /// 仅把相对模块路径接到 base，不执行 I/O 或授予目录信任
     pub fn resolve(&mut self, base: &Path) {
         if self.path.is_relative() {
             self.path = base.join(&self.path);
         }
     }
+    /// 按完整产品 profile 解析清单并相对 base 解析路径；失败为 Configuration
     pub fn parse(text: &str, base: &Path) -> Result<Self> {
         let mut manifest: Self = serde_json::from_str(text)?;
         manifest.validate_for_profile(true)?;
         manifest.resolve(base);
         Ok(manifest)
     }
+    /// 验证受限 profile 的声明和依赖；不加载模块或自行批准信任
     pub fn validate(&self) -> Result<()> {
         self.validate_for_profile(false)
     }
@@ -300,6 +342,7 @@ impl ComponentConfig {
         }
         Ok(())
     }
+    /// 核对模块实际 descriptor 与声明目标；身份或指纹不匹配为 Configuration
     pub fn validate_entry(&self, descriptor: &Contract) -> Result<()> {
         if let Some(entry) = &self.entry {
             let method = descriptor

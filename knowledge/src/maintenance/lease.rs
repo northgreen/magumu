@@ -1,7 +1,12 @@
+//! SQLite 跨进程任务租约；holder 与 generation 共同阻止旧执行者提交
 use crate::*;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl KnowledgeStore {
+    /// 申请 job 的独占租约，按 now_ms 和 ttl_ms 生成截止时间
+    ///
+    /// 空身份/零 TTL 为 Invalid，未到期的已有租约为 LeaseLost
+    /// 过期接管增加 generation；必须在发布和心跳时传回完整回执
     pub fn acquire_lease(
         &self,
         job: &str,
@@ -39,6 +44,9 @@ impl KnowledgeStore {
         })
     }
 
+    /// 仅延长仍有效的同 holder/generation 租约；已过期或被接管为 LeaseLost
+    ///
+    /// 以数据库当前 expires 为权威，不要求修改调用方持有的初始截止时间
     pub fn heartbeat(&self, lease: &JobLease, now_ms: u64, ttl_ms: u64) -> Result<()> {
         let expires = now_ms.checked_add(ttl_ms).ok_or(Error::Budget)?;
         let count = self.db.borrow().execute(
@@ -51,6 +59,9 @@ impl KnowledgeStore {
         Ok(())
     }
 
+    /// 将匹配 holder/generation 的租约到期；陈旧回执不影响新租约
+    ///
+    /// 已不匹配仍成功，便于取消/drop 清理；SQLite 失败仍返回 Storage
     pub fn release_lease(&self, lease: &JobLease) -> Result<()> {
         self.db.borrow().execute(
             "UPDATE leases SET expires=0 WHERE job=?1 AND holder=?2 AND generation=?3",
@@ -59,6 +70,9 @@ impl KnowledgeStore {
         Ok(())
     }
 
+    /// 按发布顺序返回 principal 当前仍获授权的持久 handoff
+    ///
+    /// 撤权/删除来源的历史发布被跳过，不能借摘要旁路原文权限
     pub fn publications(&self, principal: &str) -> Result<Vec<Publication>> {
         let db = self.db.borrow();
         let mut statement = db.prepare("SELECT payload FROM publications ORDER BY rowid")?;
