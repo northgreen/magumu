@@ -2,16 +2,14 @@
 //! CPU后端不在draw/收键路径运行；超时/取消后不允许迟到结果提交
 mod backend;
 mod commands;
-mod data;
-mod diagnostics;
 mod integration;
 mod process;
 mod service;
 pub(crate) use commands::install_commands;
-pub use data::{Failure, Options, Reply, Request, Row};
 pub(crate) use integration::prepare_markdown;
 #[doc(hidden)]
-pub use process::worker_main;
+pub use next_diagram_worker::worker_main;
+pub use next_diagram_worker::{Failure, Options, Reply, Request, Row};
 pub use service::{DiagramRenderer, DiagramRendererClient, contract, install};
 use std::sync::{
     Arc,
@@ -19,7 +17,7 @@ use std::sync::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub const BACKEND: &str = "figurehead/ba20125c/unicode-grapheme-v1";
+pub use next_diagram_worker::BACKEND;
 pub const INTERFACE: &str = "ui.diagram_renderer/v1";
 
 /// 外部renderer仍须通过宿主预算、代次及终端文本校验；组名只允许diagram命名空间

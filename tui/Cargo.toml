@@ -27,7 +27,7 @@ tree-sitter-javascript.workspace = true
 tree-sitter-typescript.workspace = true
 tree-sitter-json.workspace = true
 tree-sitter-bash.workspace = true
-figurehead.workspace = true
+next_diagram_worker = { workspace = true, features = ["component"] }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -38,10 +38,6 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Memory",
     "Win32_System_Threading",
 ] }
-
-[[bin]]
-name = "next-diagram-worker"
-path = "src/diagram_worker.rs"
 
 [dev-dependencies]
 tempfile.workspace = true

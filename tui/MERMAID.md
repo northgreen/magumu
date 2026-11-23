@@ -9,10 +9,12 @@
 除了应用，还需构建并把隔离 worker 放在应用可执行文件旁边：
 
 ```sh
-cargo build -p next-agents -p next_tui --bins
+cargo build -p next-agents -p next_diagram_worker --bins
 ```
 
 开发构建两者均位于根 `target/debug/`。worker 缺失、失败、超时或平台未提供硬内存隔离时，保留源码；不悄悄切换到宿主内无限额计算
+
+独立worker只需`cargo build -p next_diagram_worker --bin next-diagram-worker`，不编译agent/TUI及TLS依赖。宿主通过同一库复用协议DTO、输入/网格校验与布局实现；`component` feature仅为宿主生成组件契约描述
 
 分发使用 `sh app/package.sh /path/to/install`，同时安装应用、worker和推荐配置；可设置`NEXT_AGENTS_PROFILE=dev`使用开发构建。不能只复制next-agents而遗漏worker
 
@@ -71,7 +73,8 @@ flowchart LR
 ## 本地验证
 
 ```sh
-cargo test -p next_tui --test diagram --test diagram_desktop
+cargo test -p next_diagram_worker
+cargo test -p next_tui --test diagram_desktop
 cargo test -p next_tui --lib diagram
 cargo clippy -p next_tui --all-targets -- -D warnings
 cargo build -p next_tui --example diagram_fixture
@@ -82,6 +85,15 @@ sh app/tests/packaged_diagram.sh
 
 PTY需要pyte，依赖见app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖
 
-平台验收边界（2026-11-23）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。完整worker通过`x86_64-pc-windows-gnu`目标的`cargo check`，包括Windows Job实现，但未在Windows实机运行。`aarch64-apple-darwin`标准库已安装，Unix隔离模块通过独立最小清单的目标编译；完整worker的检查仍被TLS依赖ring所需Apple SDK头文件`TargetConditionals.h`阻断，未宣称完整macOS编译通过或实机运行。当前tui没有worker-only Cargo feature；检查worker仍会检查TUI的传递依赖。两平台发布前需在本机执行上述构建和diagram测试并验证限额策略
+平台验收边界（2026-11-23）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。完整独立worker通过`x86_64-pc-windows-gnu`与`aarch64-apple-darwin`目标的`cargo check`，不带ring/agent/TUI依赖。macOS交叉检查使用已安装的clang编译psm汇编，无需Apple SDK：
+
+```sh
+cargo check -p next_diagram_worker --bin next-diagram-worker \
+    --target x86_64-pc-windows-gnu
+CC_aarch64_apple_darwin=clang cargo check -p next_diagram_worker \
+    --bin next-diagram-worker --target aarch64-apple-darwin
+```
+
+检查不链接可执行程序，未在macOS/Windows实机运行；两平台发布前需本机验证启动、限额及取消策略
 
 `packaged_diagram.sh`是独立双产物冒烟，使用含空格/元字符的安装目录和隔离HOME，以本地HTTP真实回复核验CJK flowchart与mindmap，不依赖动态模块替换。完整动态renderer验收仍使用原`packaged_presentation.sh`，两项不能互相替代。已安装的`aarch64-unknown-linux-gnu`目标通过完整worker的离线`cargo check`；Android aarch64仅检查Unix平台隔离模块，未声明整个应用支持Android

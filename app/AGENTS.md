@@ -6,7 +6,7 @@ Windows双产物打包入口`package.ps1`使用命名Mutex，路径按参数原�
 
 `tests/packaged_diagram.sh`独立验收安装后的宿主/worker：含空格元字符目录、本地SSE、CJK flowchart/mindmap、终端恢复。它不运行动态模块替换，不能代替完整`packaged_presentation.sh`；两个脚本的验收结果须分开报告
 
-`presentation.rs`只将严格Config.theme转交Desktop唯一Appearance，不另建主题状态。根ThemeConfig与ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录整个assignment来源。构建/安装须同时包含同目录next-diagram-worker，package.sh提供双产物入口，锁覆盖构建和复制，并刷新当前agent/TUI/app入口mtime避免共享target复用其他工作树同包产物，不改内容或clean。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际运行安装后的双产物
+`presentation.rs`只将严格Config.theme转交Desktop唯一Appearance，不另建主题状态。根ThemeConfig与ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录整个assignment来源。构建/安装须同时包含同目录next-diagram-worker（由next_diagram_worker包提供），package.sh提供双产物入口，锁覆盖构建和复制，并刷新当前agent/TUI/app/worker入口mtime避免共享target复用其他工作树同包产物，不改内容或clean。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际运行安装后的双产物
 
 包名和二进制名 `next-agents`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
 

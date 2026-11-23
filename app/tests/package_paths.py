@@ -14,7 +14,7 @@ COMMAND = """
 $ErrorActionPreference = 'Stop'
 function cargo {
     if (($args -join ' ') -notmatch
-        '^build --profile (dev|release) -p next-agents -p next_tui --bins$') {
+        '^build --profile (dev|release) -p next-agents -p next_diagram_worker --bins$') {
         throw 'unexpected cargo arguments'
     }
     $global:LASTEXITCODE = 0
@@ -29,7 +29,8 @@ def prepare_repository(root):
     (root / "app").mkdir(parents=True)
     shutil.copyfile(SCRIPT, root / "app/package.ps1")
     for entry in ("agent/src/lib.rs", "tui/src/lib.rs",
-                  "app/src/lib.rs", "app/src/main.rs"):
+                  "app/src/lib.rs", "app/src/main.rs",
+                  "diagram-worker/src/lib.rs", "diagram-worker/src/main.rs"):
         path = root / entry
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()

@@ -26,10 +26,12 @@ try {
         $env:CARGO_TARGET_DIR
     } else { Join-Path $Root 'target' }
     foreach ($Entry in @('agent/src/lib.rs', 'tui/src/lib.rs',
-        'app/src/lib.rs', 'app/src/main.rs')) {
+        'app/src/lib.rs', 'app/src/main.rs',
+        'diagram-worker/src/lib.rs', 'diagram-worker/src/main.rs')) {
         (Get-Item $Entry).LastWriteTimeUtc = [DateTime]::UtcNow
     }
-    & cargo build --profile $Profile -p next-agents -p next_tui --bins
+    & cargo build --profile $Profile -p next-agents `
+        -p next_diagram_worker --bins
     if ($LASTEXITCODE -ne 0) { throw '应用与图表worker构建失败' }
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
     foreach ($Binary in @('next-agents.exe', 'next-diagram-worker.exe')) {

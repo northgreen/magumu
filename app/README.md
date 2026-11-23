@@ -13,7 +13,7 @@ agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型�
 先构建应用和Mermaid隔离worker：
 
 ```sh
-cargo build -p next-agents -p next_tui --bins
+cargo build -p next-agents -p next_diagram_worker --bins
 ```
 
 两者须位于同一目录。`sh app/package.sh /path/to/install`构建并复制两者及推荐配置，默认release；`NEXT_AGENTS_PROFILE=dev`选择开发构建。worker缺失会明确错误并显示图表原文
@@ -172,7 +172,7 @@ PATH 表示路径，TEXT 表示任务文本。`keys.example.json` 演示语义�
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build -p next-agents -p next_tui --bins
+cargo build -p next-agents -p next_diagram_worker --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_model_error.py

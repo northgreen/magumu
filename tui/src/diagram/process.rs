@@ -1,6 +1,9 @@
 //! 纯Rust子进程隔离不可信布局，父进程限时、限输出，worker先限地址空间/CPU
 //! 管道仅传UTF-8源码/网格；业务组件边界仍为ComponentValue DTO，无JSON封包
-use super::{Failure, Options, Request};
+#[cfg(test)]
+use super::Options;
+use super::{Failure, Request};
+use next_diagram_worker::{PROTOCOL, platform};
 use std::{
     io::{Read, Write},
     process::{Child, Command, Stdio},
@@ -12,11 +15,9 @@ static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 static TEST_PROCESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const OUTPUT_BYTES: u64 = 524_288;
-const PROTOCOL: &str = "NEXT-DIAGRAM/1\n";
 #[cfg(test)]
 #[path = "process_lifecycle_tests.rs"]
 mod lifecycle_tests;
-mod platform;
 #[cfg(test)]
 #[path = "process_tests.rs"]
 mod tests;
@@ -174,47 +175,4 @@ fn wait(
             None => std::thread::sleep(Duration::from_millis(2)),
         }
     }
-}
-/// 只有worker调用。不能在多线程宿主内设置全局进程限额
-pub fn worker_main() -> std::io::Result<()> {
-    platform::limits()?;
-    let mut source = String::new();
-    std::io::stdin()
-        .take(super::backend::MAX_SOURCE as u64 + PROTOCOL.len() as u64 + 1)
-        .read_to_string(&mut source)?;
-    #[cfg(windows)]
-    platform::verify_attachment()?;
-    let source = source
-        .strip_prefix(PROTOCOL)
-        .ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "图表worker协议版本不匹配")
-        })?
-        .to_owned();
-    let request = Request {
-        source,
-        generation: 0,
-        options: Options {
-            max_columns: 512,
-            max_rows: 512,
-            max_cells: 65_536,
-            timeout_ms: 1000,
-            source_detail: false,
-        },
-    };
-    let reply = super::backend::render_in_worker(&request);
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(PROTOCOL.as_bytes())?;
-    if let Some(failure) = reply.failure {
-        return stdout.write_all(match failure {
-            Failure::GridBudget => b"ERR grid\n",
-            Failure::Timeout => b"ERR timeout\n",
-            Failure::InvalidSource => b"ERR syntax\n",
-            _ => b"ERR backend\n",
-        });
-    }
-    stdout.write_all(b"OK\n")?;
-    for row in reply.rows {
-        writeln!(stdout, "{}", row.text)?;
-    }
-    Ok(())
 }

@@ -39,9 +39,10 @@ with_build_lock sh -eu -c '
     # 多jj工作树共享target时，同包指纹可能复用另一源码根的产物。
     # 仅刷新当前工作树入口mtime，不改内容、清缓存或新建target。
     rtk proxy touch agent/src/lib.rs tui/src/lib.rs \
+        diagram-worker/src/lib.rs diagram-worker/src/main.rs \
         app/src/lib.rs app/src/main.rs
     rtk proxy cargo build --profile "$1" \
-        -p next-agents -p next_tui --bins
+        -p next-agents -p next_diagram_worker --bins
     rtk proxy mkdir -p "$3"
     rtk proxy cp "$2/next-agents" "$3/"
     rtk proxy cp "$2/next-diagram-worker" "$3/"

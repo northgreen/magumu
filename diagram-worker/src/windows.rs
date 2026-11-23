@@ -10,9 +10,9 @@ use windows_sys::Win32::{
     },
 };
 
-pub(crate) struct Isolation(HANDLE);
+pub struct Isolation(HANDLE);
 impl Isolation {
-    pub(crate) fn attach(child: &std::process::Child) -> io::Result<Self> {
+    pub fn attach(child: &std::process::Child) -> io::Result<Self> {
         // SAFETY:空安全描述符和名字创建匿名、不继承的Job；所有权立即移入RAII
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
@@ -52,7 +52,7 @@ impl Drop for Isolation {
 }
 
 /// 在读完握手后检查当前Job，拒绝绕过父进程单独运行的无预算worker
-pub(crate) fn check_limits() -> io::Result<()> {
+pub fn check_limits() -> io::Result<()> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     // SAFETY:NULL表示本进程所属Job；输出缓冲区及长度匹配结构定义
     let queried = unsafe {

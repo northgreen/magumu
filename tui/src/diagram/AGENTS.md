@@ -1,8 +1,8 @@
 # Mermaid准备与隔离后端
 
-`data.rs` 定义稳定ComponentValue DTO，`service.rs` 用component_interface和derive(Component)发布 `ui.diagram_renderer/v1`。`integration.rs` 在UI准备阶段创建/关闭core Scope，复核提供者代次；不跨await借用Ui
+`next_diagram_worker`定义共享DTO，启用`component`后提供稳定ComponentValue描述；`service.rs` 用component_interface和derive(Component)发布 `ui.diagram_renderer/v1`。`integration.rs` 在UI准备阶段创建/关闭core Scope，复核提供者代次；不跨await借用Ui
 
-`backend.rs` 在边界校验源码、复杂度和网格；`diagnostics.rs` 拒绝上游报告跳过语句的部分成功。`process.rs` 执行邻接或`NEXT_AGENTS_DIAGRAM_WORKER`绝对路径的纯Rust worker，不执行shell、不继承宿主环境、不请求网络。`process/platform.rs`在Unix读入前施加地址空间/CPU限额；`process/windows.rs`以Job Object持有内存预算和kill-on-close，附加成功才发送源码，worker读完握手后核验Job。不能把Job核验放在读入前造成父子附加竞态
+`backend.rs`转交共享库校验源码、复杂度和网格；共享库的`diagnostics.rs`拒绝上游报告跳过语句的部分成功。`process.rs`执行邻接或`NEXT_AGENTS_DIAGRAM_WORKER`绝对路径的纯Rust worker，不执行shell、不继承宿主环境、不请求网络。共享库`platform.rs`在Unix读入前施加地址空间/CPU限额；`windows.rs`以Job Object持有内存预算和kill-on-close，附加成功才发送源码，worker读完握手后核验Job。不能把Job核验放在读入前造成父子附加竞态
 
 管道以`NEXT-DIAGRAM/1`协商版本，输入/输出线程必须同时受父进程墙钟、取消与Drop回收约束。`run_with_launcher`只用于替换测试启动边界，生产始终使用可信安装worker；错误/畸形/超额输出不得当作成功。平台实测边界见MERMAID.md，未安装的目标不能声称已编译通过
 
@@ -14,4 +14,4 @@ Markdown只在闭合且匹配长度/字符的围栏准备图表；流式未闭�
 
 缓存必须按展开容量计费，保留同Run旧活跃版本淘汰及Prepared批次租约。不要把主题颜色或当前窗口宽度混进固定网格布局键。固定后端源码含中文字素占位还原；还原必须保持ASCII占位的显示列数，避免右侧连线偏移
 
-真实core类型矩阵在 `tui/tests/diagram.rs`；Desktop主题仅paint、源码切换、后端替换/卸载回退在 `diagram_desktop.rs`；进程限额/取消/回收在 `process_tests.rs`；真实VT验收见 `tui/tests/pty_diagram.py` 和合成示例 `tui/examples/diagram_fixture.rs`。用户说明在 `tui/MERMAID.md`
+真实core类型矩阵在`diagram-worker/tests/diagram.rs`，由worker包提供CARGO_BIN_EXE路径并验证生产邻接查找指向同一产物；Desktop主题仅paint、源码切换、后端替换/卸载回退在`diagram_desktop.rs`；进程限额/取消/回收在`process_tests.rs`；真实VT验收见`tui/tests/pty_diagram.py`和合成示例`tui/examples/diagram_fixture.rs`。用户说明在`tui/MERMAID.md`

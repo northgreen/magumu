@@ -13,6 +13,7 @@
 - `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
 - `render.rs`：prepare负责内容/候选/视口更新，render仅接受只读Ui，按Desktop布局绘制，不await服务或写入状态
 - `diagram/`：独立Mermaid renderer、结构化DTO、源码切换与受限纯Rust worker；生命周期/预算见该目录AGENTS.md，用户指南MERMAID.md。构建应用时同时构建next-diagram-worker并放在可执行文件旁
+- 协议DTO、校验、figurehead布局及平台限额实现唯一位于`../diagram-worker/`；本crate启用其`component` feature生成稳定ComponentValue描述，独立worker默认不依赖组合内核/agent/TUI
 - `render/content.rs`：将运行时快照投影为 Buffer 的正文、列表或交互页；同一 Buffer 在一帧只构造一次，未展示的内容不构造
 - `render/wrapped.rs`：按Buffer/宽度/分页缓存逻辑行→屏幕行前缀索引，原始行未变时复用换行计数；只把可见附近逻辑行交给原Paragraph绘制，不能每次滚动从历史开头重新排版。prepare后只保留可见视口的索引
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供

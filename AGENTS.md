@@ -13,6 +13,7 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `next_agent`。权限与恢复约束见 `agent/AGENTS.md`
 - `knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和默认关闭的维护任务；包名`next_knowledge`，不修改业务Snapshot；约束见knowledge/AGENTS.md
 - `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab 框架；包名 `next_tui`。框架契约见 tui/src/framework/AGENTS.md，业务适配见 tui/src/workspace/AGENTS.md
+- `diagram-worker/`：不依赖agent/TUI的纯Rust Mermaid协议、布局与平台隔离；包名`next_diagram_worker`，二进制`next-diagram-worker`，与app邻接安装
 - `app/`：`next-agents` 可执行程序、严格配置、示例和真实 PTY 回归测试
 - 根 `Cargo.toml`：成员列表、共享包元数据和依赖版本
 - 根 `Cargo.lock`：唯一纳入版本管理的依赖锁文件
@@ -27,7 +28,7 @@ cargo run -p next-agents -- --memory
 cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build -p next-agents
+cargo build -p next-agents -p next_diagram_worker --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_windows.py

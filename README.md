@@ -58,7 +58,7 @@ cargo run -p example --bin lua
 cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build -p next-agents
+cargo build -p next-agents -p next_diagram_worker --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 ```

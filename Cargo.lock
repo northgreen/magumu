@@ -1332,6 +1332,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "next_diagram_worker"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_host",
+ "figurehead",
+ "libc",
+ "next_tui",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "next_knowledge"
 version = "0.1.0"
 dependencies = [
@@ -1356,10 +1373,10 @@ dependencies = [
  "composition_native",
  "core",
  "crossterm",
- "figurehead",
  "futures-util",
  "libc",
  "next_agent",
+ "next_diagram_worker",
  "pulldown-cmark",
  "ratatui",
  "serde",

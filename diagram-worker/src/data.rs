@@ -1,8 +1,13 @@
 //! 图表协议只携带拥有型数据和语义组，不携带颜色、HTML或终端命令
+#[cfg(feature = "component")]
 use composition_compat::ComponentValue;
 
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
-#[component_value(name = "ui.diagram.options", version = 1)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "component", derive(ComponentValue))]
+#[cfg_attr(
+    feature = "component",
+    component_value(name = "ui.diagram.options", version = 1)
+)]
 pub struct Options {
     pub max_columns: u32,
     pub max_rows: u32,
@@ -22,16 +27,24 @@ impl Default for Options {
         }
     }
 }
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "ui.diagram.request", version = 1)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "component", derive(ComponentValue))]
+#[cfg_attr(
+    feature = "component",
+    component_value(name = "ui.diagram.request", version = 1)
+)]
 pub struct Request {
     pub source: String,
     /// 由内容持有者分配；宿主应拒绝已被后续修订替换的结果
     pub generation: u64,
     pub options: Options,
 }
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
-#[component_value(name = "ui.diagram.failure", version = 1)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "component", derive(ComponentValue))]
+#[cfg_attr(
+    feature = "component",
+    component_value(name = "ui.diagram.failure", version = 1)
+)]
 pub enum Failure {
     Unsupported,
     InvalidSource,
@@ -45,14 +58,22 @@ pub enum Failure {
     Backend,
     QueueFull,
 }
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "ui.diagram.row", version = 1)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "component", derive(ComponentValue))]
+#[cfg_attr(
+    feature = "component",
+    component_value(name = "ui.diagram.row", version = 1)
+)]
 pub struct Row {
     pub text: String,
     pub group: String,
 }
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "ui.diagram.reply", version = 1)]
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "component", derive(ComponentValue))]
+#[cfg_attr(
+    feature = "component",
+    component_value(name = "ui.diagram.reply", version = 1)
+)]
 pub struct Reply {
     pub generation: u64,
     pub backend: String,
@@ -63,7 +84,7 @@ pub struct Reply {
     pub diagnostic: String,
 }
 impl Reply {
-    pub(crate) fn failed(request: &Request, failure: Failure, message: &str) -> Self {
+    pub fn failed(request: &Request, failure: Failure, message: &str) -> Self {
         Self {
             generation: request.generation,
             backend: super::BACKEND.into(),
