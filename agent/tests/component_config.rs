@@ -1,4 +1,70 @@
 use next_agent::*;
+
+#[test]
+fn assembly_validates_exports_across_empty_ownership_ancestors() {
+    use composition_compat::assembly::{AssemblyDefinition, AssemblyFactory, AssemblyInstance};
+    use composition_compat::{Contract, Data, InterfaceId, Method, Shape, Value as Wire, language};
+    use std::collections::BTreeMap;
+    let mut root = AssemblyDefinition {
+        name: "root".into(),
+        factory: AssemblyFactory {
+            backend: "lua".into(),
+            version: 2,
+            source: "return function() end".into(),
+            backend_options: Data::Map(BTreeMap::new()),
+            limits: language::Limits::tool(),
+        },
+        input: Shape::Null,
+        types: BTreeMap::new(),
+        requires: vec![],
+        provides: vec![],
+        children: vec![],
+    };
+    let mut leaf = root.clone();
+    leaf.name = "leaf".into();
+    leaf.provides.push(Contract {
+        interface: InterfaceId {
+            namespace: "late".into(),
+            name: "child".into(),
+            major: 1,
+        },
+        types: BTreeMap::new(),
+        methods: BTreeMap::from([(
+            "ready".into(),
+            Method {
+                arguments: vec![],
+                output: Shape::Null,
+            },
+        )]),
+    });
+    root.children.push(AssemblyInstance {
+        definition: Box::new(leaf),
+        inputs: Wire::Null,
+    });
+    let mut config = parse(manifest()).unwrap();
+    config.target = ComponentTarget::Assembly {
+        definition: Box::new(root.clone()),
+        inputs: Wire::Null,
+        ui: false,
+    };
+    config.validate().unwrap();
+    assert_eq!(config.interfaces(), vec!["late.child/v1"]);
+    assert_eq!(config.interface(), "late.child/v1");
+
+    // 同一严格JSON入口支持无导出根；整图无导出及外层伪造依赖仍拒绝
+    let json = serde_json::to_value(&config).unwrap();
+    parse(json).unwrap();
+    config.requires.push("late.extra/v1".into());
+    assert!(config.validate().is_err());
+    config.requires.clear();
+    root.children.clear();
+    config.target = ComponentTarget::Assembly {
+        definition: Box::new(root),
+        inputs: Wire::Null,
+        ui: false,
+    };
+    assert!(config.validate().is_err());
+}
 #[test]
 fn language_dependencies_participate_in_startup_cycle_checks_without_becoming_business_dependencies()
  {

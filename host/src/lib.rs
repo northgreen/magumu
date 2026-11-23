@@ -11,6 +11,7 @@ mod assembly;
 pub mod authority;
 pub mod graph;
 pub mod language;
+pub mod ownership;
 pub mod portable_assembly;
 pub use assembly::{ComponentAssembly, InstalledComponent, PreparedAssembly};
 pub use composition_compat_macros::Component;

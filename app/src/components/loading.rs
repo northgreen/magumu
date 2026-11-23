@@ -48,7 +48,7 @@ pub(super) async fn prepare(
             .map_err(bridge)?;
         // 描述注册归应用目录；受限副本只持有服务槽和主体撤销令牌
         graph
-            .assembly(application, application.interfaces())
+            .register_contracts(&application.interfaces())
             .map_err(bridge)?;
         let interfaces = match &grant {
             Some(grant) => application

@@ -3,7 +3,7 @@ use super::*;
 use composition_compat::assembly::{AssemblyDefinition, AssemblyFactory, AssemblyInstance};
 use composition_compat::{InterfaceId, Method, Shape};
 
-fn contract(name: &str) -> Contract {
+pub(super) fn contract(name: &str) -> Contract {
     Contract {
         interface: InterfaceId {
             namespace: "fullassembly".into(),
@@ -21,7 +21,7 @@ fn contract(name: &str) -> Contract {
     }
 }
 
-fn instance(name: &str, children: Vec<AssemblyInstance>) -> AssemblyInstance {
+pub(super) fn instance(name: &str, children: Vec<AssemblyInstance>) -> AssemblyInstance {
     let contract = contract(name);
     let source = format!(
         r#"return function(ctx, input)

@@ -31,6 +31,7 @@ impl ControlState {
             .cloned()
             .ok_or_else(|| Error::InvalidOperation("未知装配候选".into()))?;
         self.check_revision(graph.revision)?;
+        graph.graph.register_contracts(&app.interfaces())?;
         let actual = runtime.discovery_revision().await?;
         if actual != graph.runtime_revision {
             return Err(Error::RevisionConflict {
@@ -88,6 +89,16 @@ impl ControlState {
                 view: View::default(),
             });
         }
+        // 在发现提交前捕获所有权；之后的判断是纯计算，不增加提交后失败边界
+        let ownership = app.status().await?;
+        crate::ownership::check_replacement(
+            &ownership,
+            &graph
+                .providers
+                .iter()
+                .filter_map(|(_, expected)| expected.map(|id| id.fiber))
+                .collect::<Vec<_>>(),
+        )?;
         transfer_or_abort(&mut transitions, staging.clone()).await?;
         let commit = async {
             let revision = runtime.discovery_revision().await?;
@@ -101,11 +112,22 @@ impl ControlState {
         };
         lease.root = None;
         let id = self.authority.next_id()?;
+        let previous_roots = self
+            .authority
+            .0
+            .state
+            .borrow()
+            .instances
+            .values()
+            .map(|installed| installed.component)
+            .collect::<Vec<_>>();
+        let retired_roots =
+            crate::ownership::covered_roots(&ownership, &previous_roots, &commit.displaced);
         {
             let mut state = self.authority.0.state.borrow_mut();
             state
                 .instances
-                .retain(|_, installed| !commit.displaced.contains(&installed.component));
+                .retain(|_, installed| !retired_roots.contains(&installed.component));
             state.instances.insert(
                 id,
                 InstalledComponent::mounted(
@@ -121,7 +143,8 @@ impl ControlState {
             state.candidates.remove(&candidate);
             state.revision += 1;
         }
-        for old in commit.displaced {
+        for old in crate::ownership::retirement_roots(&ownership, &retired_roots, &commit.displaced)
+        {
             runtime.request_dispose(old)?;
         }
         for transition in &mut transitions {

@@ -1,6 +1,8 @@
 //! 可信宿主组件装配。模型与脚本不能获得此管理对象
 mod adapters;
 #[cfg(test)]
+mod assembly_ownership_tests;
+#[cfg(test)]
 mod assembly_tests;
 mod commands;
 #[cfg(test)]

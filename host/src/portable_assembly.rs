@@ -98,6 +98,12 @@ impl PreparedGraph {
 
     /// 与Rust derive共用PreparedAssembly挂载路径；元数据声明不代表服务已发布
     pub fn assembly(&self, app: &Application, interfaces: Interfaces) -> Result<PreparedAssembly> {
+        self.register_contracts(&interfaces)?;
+        self.node_assembly(app, interfaces)
+    }
+
+    /// 在复制主体目录之前向应用唯一目录登记整树契约，保证后代服务槽身份一致
+    pub fn register_contracts(&self, interfaces: &Interfaces) -> Result<()> {
         let mut contracts = BTreeMap::new();
         check_tree_contracts(&self.definition, &mut contracts)?;
         for (name, contract) in &contracts {
@@ -110,7 +116,7 @@ impl PreparedGraph {
         for contract in contracts.into_values() {
             interfaces.declare_contract(contract)?;
         }
-        self.node_assembly(app, interfaces)
+        Ok(())
     }
 
     fn node_assembly(&self, app: &Application, interfaces: Interfaces) -> Result<PreparedAssembly> {

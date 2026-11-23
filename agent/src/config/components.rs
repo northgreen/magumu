@@ -133,11 +133,9 @@ impl ComponentConfig {
     }
     pub fn interface(&self) -> String {
         match &self.target {
-            ComponentTarget::Assembly { definition, .. } => definition
-                .provides
-                .first()
-                .map(|contract| contract.interface.key())
-                .unwrap_or_default(),
+            ComponentTarget::Assembly { .. } => {
+                self.interfaces().into_iter().next().unwrap_or_default()
+            }
             ComponentTarget::Service { interface, .. } => interface.clone(),
             _ => self.contract().expect("业务目标有固定契约").interface.key(),
         }
@@ -203,12 +201,10 @@ impl ComponentConfig {
                 definition
                     .validate(inputs)
                     .map_err(|error| Error::Configuration(error.to_string()))?;
-                if definition.provides.is_empty()
-                    || !self.requires.is_empty()
-                    || self.entry.is_some()
+                if self.interfaces().is_empty() || !self.requires.is_empty() || self.entry.is_some()
                 {
                     return Err(Error::Configuration(
-                        "assembly需至少一个根导出；依赖与入口只在definition声明".into(),
+                        "assembly整图需至少一个导出；依赖与入口只在definition声明".into(),
                     ));
                 }
                 for name in self.interfaces() {

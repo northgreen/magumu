@@ -390,6 +390,7 @@ impl ControlState {
             .cloned()
             .ok_or_else(|| Error::InvalidOperation("未知装配候选".into()))?;
         self.check_revision(graph.revision)?;
+        graph.graph.register_contracts(&app.interfaces())?;
         // 产品实例归应用根所有，不能归临时管理调用；撤销能力不等于销毁产品状态
         let installed = graph
             .graph

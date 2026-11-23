@@ -84,9 +84,24 @@ impl Manager {
                 view: destination.clone(),
             });
         }
+        let ownership = self.application.status().await.map_err(bridge)?;
+        composition_host::ownership::check_replacement(
+            &ownership,
+            &batch
+                .iter()
+                .filter_map(|change| change.expected.map(|id| id.fiber))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(bridge)?;
         for migration in migrations.iter_mut() {
             migration.transfer(staging.clone()).await.map_err(bridge)?;
         }
+        let managed = self
+            .records
+            .borrow()
+            .values()
+            .map(|record| record.id)
+            .collect::<Vec<_>>();
         let revision = runtime
             .discovery_revision()
             .await
@@ -108,7 +123,13 @@ impl Manager {
             }
         }
         // 清理只提交给core，不在已提交发现后声称外部副作用已回滚
-        for displaced in committed.displaced {
+        let covered =
+            composition_host::ownership::covered_roots(&ownership, &managed, &committed.displaced);
+        for displaced in composition_host::ownership::retirement_roots(
+            &ownership,
+            &covered,
+            &committed.displaced,
+        ) {
             runtime
                 .request_dispose(displaced)
                 .map_err(|error| bridge(error.into()))?;
