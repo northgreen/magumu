@@ -42,6 +42,7 @@ pub fn migration_inputs(version: &str, fail_import: bool, service: &str) -> Valu
     )
 }
 pub async fn assert_drained(app: &Application, instance: u64) {
+    app.request_shutdown();
     let before = app.status().await.unwrap();
     for root in before.fibers.iter().filter(|fiber| fiber.parent.is_none()) {
         app.retire(root.id).await.unwrap();

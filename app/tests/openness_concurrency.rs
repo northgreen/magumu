@@ -1,4 +1,6 @@
 //! 2026：两个真实维护进程与四个受管检索主体竞争同一个隔离SQLite项目库
+#[path = "fixtures/openness_agents.rs"]
+mod openness_agents;
 use composition_compat::{ExportObject, InterfaceId};
 use composition_host::Application;
 use next_knowledge::*;
@@ -213,6 +215,7 @@ async fn observe_concurrency() {
     .unwrap();
     let app = Application::new();
     app.start().await.unwrap();
+    let agents = openness_agents::Agents::start(&app, temporary.path()).await;
     let mut readers = Vec::new();
     for index in 0..4 {
         let interface = InterfaceId {
@@ -287,6 +290,7 @@ async fn observe_concurrency() {
     for reader in readers {
         timings.extend(reader.await.unwrap());
     }
+    agents.finish().await;
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let complete = children
@@ -342,6 +346,7 @@ async fn observe_concurrency() {
         timings[timings.len() * 95 / 100],
         timings[timings.len() * 99 / 100]
     );
+    app.request_shutdown();
     for root in app
         .status()
         .await
