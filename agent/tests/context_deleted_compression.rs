@@ -110,6 +110,11 @@ async fn exercise(explicit: bool) {
     let (model, requests, server) = http_capture(2).await;
     let models = BTreeMap::from([("test".into(), model)]);
     let mut config = Config::demo();
+    // 固定原有工具成本：新增知识Schema可触发硬预算摘录，反而跳过压缩阈值。
+    // 本用例保留原墓碑/连续后缀与实际双请求断言，知识权限另由wiring验证。
+    config.roles[1]
+        .tools
+        .retain(|name| !matches!(name.as_str(), "ctx_memory" | "ctx_note"));
     config.context_limit = 30000;
     config.output_reserve = 2000;
     let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
@@ -157,7 +162,16 @@ async fn exercise(explicit: bool) {
         "deleted body was sent to model before publication"
     );
     let result = wait_for(&client, task).await;
-    server.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "expected compression and reply requests: received {}; summaries={:?}",
+                requests.borrow().len(),
+                result.sessions[&2].summaries
+            )
+        })
+        .unwrap();
     assert!(requests.borrow().iter().all(|request| {
         !request["messages"]
             .to_string()

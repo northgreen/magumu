@@ -23,6 +23,29 @@ fn selection(root: &Path) -> ConfigSelection {
         project_trusted: true,
     }
 }
+
+#[test]
+fn reviewer_example_preserves_read_only_knowledge_access() {
+    let role: next_agent::Role =
+        serde_json::from_str(include_str!("../roles/reviewer.json")).unwrap();
+    // 文件示例与内置角色共享只读边界，不通过写权限开放读取。
+    let defaults = next_agent::Config::demo();
+    let builtin = defaults
+        .roles
+        .iter()
+        .find(|candidate| candidate.name == role.name)
+        .unwrap();
+    for reader in [&role, builtin] {
+        assert!(!reader.write);
+        assert!(!reader.execute);
+        assert!(!reader.manage);
+        for tool in ["ctx_memory", "ctx_note", "ctx_search", "ctx_expand"] {
+            assert!(reader.tools.iter().any(|name| name == tool));
+            assert_eq!(reader.tools.iter().filter(|name| *name == tool).count(), 1);
+        }
+    }
+}
+
 #[test]
 fn automatic_layers_replace_arrays_and_track_winners() {
     let temp = tempfile::tempdir().unwrap();

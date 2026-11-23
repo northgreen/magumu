@@ -577,13 +577,8 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
             (json!({"content":"重启恢复完成"}), false),
         ])
         .await;
-        let mut readonly = config();
-        let role = readonly
-            .roles
-            .iter_mut()
-            .find(|role| role.name == "reviewer")
-            .unwrap();
-        role.tools.extend(["ctx_memory".into(), "ctx_note".into()]);
+        // 默认reviewer白名单可读取知识，写入仍由实时action权限拒绝。
+        let readonly = config();
         let client = boot(readonly, &url, knowledge.clone(), journal, recovered).await;
         let task = assign(&client).await;
         let snapshot = complete(&client, task).await;

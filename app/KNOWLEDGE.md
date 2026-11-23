@@ -12,6 +12,8 @@
 
 `ctx_memory`和`ctx_note`的read/get只要求读取能力，修改action另行实时要求写权限。省略sources时只绑定当前持久会话最后确认的来源；Note隔离包含持久会话代次，数字ID复用不继承旧意图。其他连接提交的新事实无需重启reader；共享事实的证据不自动授予原文全文权限
 
+内置reviewer及`roles/reviewer.json`示例默认允许知识检索、展开和读取事实/note，仍保持`write: false`；这些工具的修改action不会因此获得写权限
+
 `ctx_reduce`只排队投影操作，原文确认持久化后才应用；回收不删除Journal，也不重放工具。刚恢复的证据受保护，不能把排队成功描述成已经节省输入token
 
 ## 每工具投影保留策略

@@ -258,13 +258,13 @@ impl Config {
             "history.read",
             "ctx_search",
             "ctx_expand",
+            "ctx_memory",
+            "ctx_note",
             "component.list",
         ];
         let mut writer = reader.clone();
         writer.extend([
             "fs.patch",
-            "ctx_memory",
-            "ctx_note",
             "ctx_reduce",
             "process.exec",
             "agent.delegate",
