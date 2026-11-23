@@ -56,14 +56,42 @@ impl Driver {
                 return Err(Error::TargetChanged);
             }
         }
-        let publications = changes
-            .iter()
-            .filter_map(|change| {
-                self.state.fibers[&change.candidate.fiber]
-                    .view
-                    .publication()
-            })
-            .collect::<Vec<_>>();
+        let mut publications = Vec::<crate::Publication>::new();
+        for publication in changes.iter().filter_map(|change| {
+            self.state.fibers[&change.candidate.fiber]
+                .view
+                .publication()
+        }) {
+            if !publications
+                .iter()
+                .any(|previous| previous.same_batch(&publication))
+            {
+                publications.push(publication);
+            }
+        }
+        let mut resources = BTreeSet::new();
+        for publication in &publications {
+            for owner in publication.required_owners() {
+                if displaced.contains(&owner.fiber) {
+                    return Err(Error::StaleActivation);
+                }
+                let owner = self.state.fiber(owner)?;
+                if owner.state != FiberState::Active
+                    || owner.retired
+                    || !owner.target_matches_committed()
+                {
+                    return Err(Error::StaleActivation);
+                }
+                if owner
+                    .committed
+                    .values()
+                    .any(|binding| displaced.contains(&binding.id.fiber))
+                {
+                    return Err(Error::TargetChanged);
+                }
+            }
+            publication.local_validate(&mut resources)?;
+        }
         // 从这里开始没有失败点，也不执行任何工厂、方法或清理future
         for change in changes {
             self.state.reservations.insert(

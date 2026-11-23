@@ -14,6 +14,7 @@
 - O-Insert 为未激活及失败实例保留服务槽位；唯一性按带类型键和域判断
 - Runtime::cutover为隔离realm已激活候选提供原子发现批次；提交校验发现revision、每个旧/新BindingId代次及owner完整导出集合。任何校验失败均不退役旧实例、不调用旧工厂。发现别名解析使用提供者自身View的原服务绑定，调用仍经core记账。成功后旧提供者单调退役，外部初始化副作用不宣称可回滚；清理Faulted仍保留
 - View::stage_publication为候选附属注册提供共享发布屏障；派生View继承，成功cutover在更新全部服务槽后打开。Publication.replaces只覆盖本批冻结旧BindingId，不授予服务能力。失败批次保持屏障关闭；共享状态初始化副作用单独标记，不能称为回滚
+- Publication::stage_local为可信LocalSet附属状态登记只读校验与无失败同步导入。cutover先复核require_live_owner登记的每个资源创建者epoch/Active/依赖，不限于导出服务owner；全部参与者通过后才导入并打开发布屏障。回调不得await、调用用户代码或在apply阶段返回失败。PublicationResource标识唯一状态权威，同一资源的修改必须合并进一个参与者；同批重复资源、跨线程提交明确拒绝。Send的View只保存身份，!Send状态不离开注册线程；失败候选在注册线程释放最后发布身份时回收本地参与者，跨线程最后释放由下一次注册清扫失效Weak
 - Runtime::providers在单个命令内观察多个槽，避免逐项查询跨越cutover。discovery_revision描述注册/退役发现变化，候选就绪后取得提交revision，并同时复核准备前冻结的旧提供者epoch；临时Scope同样会推进revision，冲突须重新准备/提交，不能忽略
 - O-Retire 单调；O-Remove 要求已退役、已清理且无子实例
 - L-Begin 固定已提交视图并开启新的激活代次

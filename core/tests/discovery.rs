@@ -33,6 +33,77 @@ fn change(key: ServiceKey, old: BindingId, candidate: BindingId) -> DiscoveryCha
 }
 
 #[tokio::test]
+async fn stale_resource_creator_epoch_rejects_the_whole_cutover() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let runtime = Runtime::new_local();
+            runtime
+                .insert(pair("old", Arc::default()), View::default())
+                .await
+                .unwrap();
+            support::settled(&runtime).await;
+            let old = runtime
+                .provider(LEFT.service(), View::default())
+                .await
+                .unwrap()
+                .unwrap();
+            let realm = RealmId::new();
+            let staging = View::default()
+                .isolate_service(LEFT.service(), realm)
+                .isolate_service(RIGHT.service(), realm)
+                .stage_publication(vec![old]);
+            let publication = staging.publication().unwrap();
+            runtime
+                .insert(pair("candidate", Arc::default()), staging.clone())
+                .await
+                .unwrap();
+            support::settled(&runtime).await;
+            let candidate = runtime
+                .provider(LEFT.service(), staging)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut stale_creator = candidate;
+            stale_creator.epoch += 1;
+            publication.require_live_owner(stale_creator);
+            let applied = Arc::new(AtomicUsize::new(0));
+            let imported = applied.clone();
+            publication
+                .stage_local(
+                    &PublicationResource::default(),
+                    || Ok(()),
+                    move || {
+                        imported.fetch_add(1, Ordering::SeqCst);
+                    },
+                )
+                .unwrap();
+            let revision = runtime.discovery_revision().await.unwrap();
+            let error = runtime
+                .cutover(
+                    revision,
+                    vec![
+                        change(LEFT.service(), old, candidate),
+                        change(RIGHT.service(), old, candidate),
+                    ],
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error, Error::StaleActivation);
+            assert_eq!(applied.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                runtime
+                    .provider(LEFT.service(), View::default())
+                    .await
+                    .unwrap(),
+                Some(old)
+            );
+            assert!(!publication.is_visible());
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn discovery_batch_checks_revision_epoch_and_switches_all_slots_without_factory_replay() {
     let runtime = Runtime::new();
     let old_calls = Arc::new(AtomicUsize::new(0));
@@ -120,4 +191,93 @@ async fn discovery_batch_checks_revision_epoch_and_switches_all_slots_without_fa
     assert_eq!(old_calls.load(Ordering::SeqCst), 1);
     assert_eq!(new_calls.load(Ordering::SeqCst), 1);
     runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn local_participants_validate_before_discovery_and_apply_once_in_cutover() {
+    use std::{cell::Cell, rc::Rc};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let runtime = Runtime::new_local();
+            runtime
+                .insert(pair("old", Arc::default()), View::default())
+                .await
+                .unwrap();
+            support::settled(&runtime).await;
+            let old = runtime
+                .provider(LEFT.service(), View::default())
+                .await
+                .unwrap()
+                .unwrap();
+            let realm = RealmId::new();
+            let staging = View::default()
+                .isolate_service(LEFT.service(), realm)
+                .isolate_service(RIGHT.service(), realm)
+                .stage_publication(vec![old]);
+            let publication = staging.publication().unwrap();
+            let current = Rc::new(Cell::new(2));
+            let observed = current.clone();
+            let imports = Rc::new(Cell::new(0));
+            let applied = imports.clone();
+            publication
+                .stage_local(
+                    &PublicationResource::default(),
+                    move || {
+                        let actual = observed.get();
+                        if actual != 1 {
+                            return Err(Error::RevisionConflict {
+                                expected: 1,
+                                actual,
+                            });
+                        }
+                        Ok(())
+                    },
+                    move || applied.set(applied.get() + 1),
+                )
+                .unwrap();
+            runtime
+                .insert(pair("candidate", Arc::default()), staging.clone())
+                .await
+                .unwrap();
+            support::settled(&runtime).await;
+            let candidate = runtime
+                .provider(LEFT.service(), staging)
+                .await
+                .unwrap()
+                .unwrap();
+            let batch = vec![
+                change(LEFT.service(), old, candidate),
+                change(RIGHT.service(), old, candidate),
+            ];
+            let revision = runtime.discovery_revision().await.unwrap();
+            assert_eq!(
+                runtime.cutover(revision, batch.clone()).await.unwrap_err(),
+                Error::RevisionConflict {
+                    expected: 1,
+                    actual: 2
+                }
+            );
+            assert_eq!(imports.get(), 0);
+            assert!(!publication.is_visible());
+            assert_eq!(
+                runtime
+                    .provider(LEFT.service(), View::default())
+                    .await
+                    .unwrap(),
+                Some(old)
+            );
+            current.set(1);
+            runtime.cutover(revision, batch).await.unwrap();
+            assert_eq!(imports.get(), 1);
+            assert!(publication.is_visible());
+            assert_eq!(
+                runtime
+                    .provider(LEFT.service(), View::default())
+                    .await
+                    .unwrap(),
+                Some(candidate)
+            );
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
 }
