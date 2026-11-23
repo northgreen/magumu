@@ -1,5 +1,9 @@
 //! 候选专属UI投影。只在初始化时复制，不进入按键/绘制热路径
-use crate::{Ui, framework::BufferId};
+use crate::{
+    Ui,
+    commands::Completion,
+    framework::{BufferId, Viewport, WindowId},
+};
 use composition_compat::Result;
 use composition_core::{BindingId, Publication};
 use std::{
@@ -57,6 +61,8 @@ pub(super) struct Draft {
     pub publication: Publication,
     pub state: Rc<RefCell<Ui>>,
     baseline: Topology,
+    saved_views: RefCell<BTreeMap<(WindowId, BufferId), Viewport>>,
+    completion_views: RefCell<BTreeMap<(WindowId, BufferId), Completion>>,
     keymap_generation: u64,
     source_buffers: BTreeMap<BufferId, ExpectedBuffer>,
     buffers: RefCell<BTreeMap<BufferId, Option<ExpectedBuffer>>>,
@@ -106,6 +112,8 @@ impl Draft {
             publication: publication.clone(),
             state: Rc::new(RefCell::new(staged)),
             baseline: topology(&ui),
+            saved_views: RefCell::new(ui.saved_views.clone()),
+            completion_views: RefCell::new(ui.completion_views.clone()),
             keymap_generation: ui.keymap_directory.borrow().generation,
             source_buffers: ui
                 .desktop
@@ -170,6 +178,8 @@ impl Draft {
         if self.owners.borrow().is_empty() {
             // 即使外部仍保存旧句柄，退役后也不保留整份失败草稿正文。
             *self.state.borrow_mut() = Ui::empty(Default::default());
+            self.saved_views.borrow_mut().clear();
+            self.completion_views.borrow_mut().clear();
         }
     }
     fn validate(&self, live: &Ui) -> composition_core::Result<()> {
@@ -192,6 +202,17 @@ impl Draft {
                 return Err(composition_core::Error::RevisionConflict { expected, actual });
             }
         }
+        let staged = self.state.borrow();
+        validate_cache_changes(
+            &self.saved_views.borrow(),
+            &staged.saved_views,
+            &live.saved_views,
+        )?;
+        validate_cache_changes(
+            &self.completion_views.borrow(),
+            &staged.completion_views,
+            &live.completion_views,
+        )?;
         Ok(())
     }
     fn import(&self, live: &mut Ui) {
@@ -213,18 +234,237 @@ impl Draft {
             directory.compiled = live.keymaps.clone();
             directory.generation = directory.generation.wrapping_add(1);
         }
-        live.saved_views = staged.saved_views.clone();
-        live.completion_views = staged.completion_views.clone();
+        import_cache_changes(
+            &self.saved_views.borrow(),
+            &staged.saved_views,
+            &mut live.saved_views,
+        );
+        import_cache_changes(
+            &self.completion_views.borrow(),
+            &staged.completion_views,
+            &mut live.completion_views,
+        );
         live.commands_dirty = true;
         live.reconcile_input();
         // 发布后句柄改用live，立即释放候选复制的历史正文和布局，不延长缓存寿命。
         *staged = Ui::empty(next_agent::Snapshot::default());
+        self.saved_views.borrow_mut().clear();
+        self.completion_views.borrow_mut().clear();
+    }
+}
+
+/// 只校验候选实际改动的键；两侧收敛到同一结果时也可提交。
+fn validate_cache_changes<K: Ord, V: PartialEq>(
+    baseline: &BTreeMap<K, V>,
+    staged: &BTreeMap<K, V>,
+    live: &BTreeMap<K, V>,
+) -> composition_core::Result<()> {
+    for key in baseline.keys().chain(staged.keys()) {
+        let before = baseline.get(key);
+        let after = staged.get(key);
+        if before != after && live.get(key) != before && live.get(key) != after {
+            return Err(composition_core::Error::TargetChanged);
+        }
+    }
+    Ok(())
+}
+
+/// 插入、修改和删除均按基线差量导入，不覆盖候选期间的无关用户缓存。
+fn import_cache_changes<K: Ord + Clone, V: PartialEq + Clone>(
+    baseline: &BTreeMap<K, V>,
+    staged: &BTreeMap<K, V>,
+    live: &mut BTreeMap<K, V>,
+) {
+    for key in baseline.keys().chain(staged.keys()) {
+        if baseline.get(key) == staged.get(key) {
+            continue;
+        }
+        match staged.get(key) {
+            Some(value) => {
+                live.insert(key.clone(), value.clone());
+            }
+            None => {
+                live.remove(key);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pending(live: &Rc<RefCell<Ui>>) -> Rc<Draft> {
+        let publication = composition_core::View::default()
+            .stage_publication(vec![])
+            .publication()
+            .unwrap();
+        let (changes, _) = tokio::sync::watch::channel(0);
+        Draft::create(
+            live,
+            publication,
+            changes,
+            &composition_core::PublicationResource::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn round_trip_to_existing_buffer_keeps_live_scroll_and_completion() {
+        let mut ui = Ui::empty(Default::default());
+        let a = ui.desktop.create_buffer("A", crate::AppBuffer::extension());
+        let b = ui.desktop.create_buffer("B", crate::AppBuffer::extension());
+        let c = ui
+            .desktop
+            .create_buffer("candidate", crate::AppBuffer::extension());
+        let tab = ui.desktop.create_tab("existing");
+        let window = ui.desktop.add_tiled(tab, a, true).unwrap();
+        // 在候选前预建全部身份并保存B旧缓存，确保不是只覆盖新键的回归。
+        ui.bind_window(window, b).unwrap();
+        ui.desktop.viewport_mut(window).unwrap().scroll = 3;
+        ui.bind_window(window, a).unwrap();
+        ui.completion_views
+            .insert((window, b), Completion::default());
+        let live = Rc::new(RefCell::new(ui));
+        let draft = pending(&live);
+        draft.track_revision(c, "candidate");
+        draft
+            .state
+            .borrow_mut()
+            .desktop
+            .update_buffer(c, |buffer| {
+                buffer.query = "published candidate".into();
+            })
+            .unwrap();
+        draft.state.borrow_mut().saved_views.insert(
+            (window, c),
+            Viewport {
+                scroll: 18,
+                ..Default::default()
+            },
+        );
+        let mut candidate_completion = Completion::default();
+        candidate_completion.selected = 2;
+        draft
+            .state
+            .borrow_mut()
+            .completion_views
+            .insert((window, c), candidate_completion);
+        let cursor = live.borrow().desktop.identity_cursor();
+
+        // 候选挂起时，用户A→已有B→滚动B→A；窗口拓扑恢复基线。
+        {
+            let mut ui = live.borrow_mut();
+            ui.bind_window(window, b).unwrap();
+            let view = ui.desktop.viewport_mut(window).unwrap();
+            view.scroll = 31;
+            view.horizontal = 7;
+            view.follow = false;
+            ui.completion_views.get_mut(&(window, b)).unwrap().selected = 4;
+            ui.bind_window(window, a).unwrap();
+        }
+        assert!(topology(&live.borrow()) == draft.baseline);
+        draft.validate(&live.borrow()).unwrap();
+        draft.import(&mut live.borrow_mut());
+
+        let mut ui = live.borrow_mut();
+        assert_eq!(ui.desktop.identity_cursor(), cursor);
+        assert_eq!(
+            ui.desktop.buffer(c).unwrap().content.query,
+            "published candidate"
+        );
+        ui.bind_window(window, b).unwrap();
+        let view = &ui.desktop.window(window).unwrap().viewport;
+        assert_eq!(view.scroll, 31);
+        assert_eq!(view.horizontal, 7);
+        assert!(!view.follow);
+        assert_eq!(ui.completion_views[&(window, b)].selected, 4);
+        assert_eq!(ui.saved_views[&(window, c)].scroll, 18);
+        assert_eq!(ui.completion_views[&(window, c)].selected, 2);
+        assert!(draft.saved_views.borrow().is_empty());
+        assert!(draft.completion_views.borrow().is_empty());
+    }
+
+    #[test]
+    fn cache_delta_imports_candidate_insert_update_delete_and_preserves_live_changes() {
+        let baseline = BTreeMap::from([(1, 10), (2, 20), (3, 30), (4, 40)]);
+        let staged = BTreeMap::from([(1, 11), (3, 30), (4, 40), (5, 50)]);
+        let mut live = BTreeMap::from([(1, 10), (2, 20), (3, 31), (6, 60)]);
+
+        validate_cache_changes(&baseline, &staged, &live).unwrap();
+        import_cache_changes(&baseline, &staged, &mut live);
+
+        assert_eq!(live, BTreeMap::from([(1, 11), (3, 31), (5, 50), (6, 60)]));
+    }
+
+    #[test]
+    fn same_cache_entry_conflict_rejects_before_candidate_buffer_import() {
+        for completion_conflict in [false, true] {
+            let mut ui = Ui::empty(Default::default());
+            let buffer = ui
+                .desktop
+                .create_buffer("original", crate::AppBuffer::extension());
+            let tab = ui.desktop.create_tab("existing");
+            let window = ui.desktop.add_tiled(tab, buffer, true).unwrap();
+            let key = (window, buffer);
+            ui.saved_views.insert(key, Viewport::default());
+            ui.completion_views.insert(key, Completion::default());
+            let live = Rc::new(RefCell::new(ui));
+            let draft = pending(&live);
+            draft.track_revision(buffer, "candidate");
+            draft
+                .state
+                .borrow_mut()
+                .desktop
+                .update_buffer(buffer, |buffer| {
+                    buffer.query = "unpublished".into();
+                })
+                .unwrap();
+            if completion_conflict {
+                draft
+                    .state
+                    .borrow_mut()
+                    .completion_views
+                    .get_mut(&key)
+                    .unwrap()
+                    .selected = 1;
+                live.borrow_mut()
+                    .completion_views
+                    .get_mut(&key)
+                    .unwrap()
+                    .selected = 2;
+            } else {
+                draft
+                    .state
+                    .borrow_mut()
+                    .saved_views
+                    .get_mut(&key)
+                    .unwrap()
+                    .scroll = 1;
+                live.borrow_mut().saved_views.get_mut(&key).unwrap().scroll = 2;
+            }
+
+            assert_eq!(
+                draft.validate(&live.borrow()),
+                Err(composition_core::Error::TargetChanged)
+            );
+            assert_eq!(
+                live.borrow().desktop.buffer(buffer).unwrap().title,
+                "original"
+            );
+            assert!(
+                live.borrow()
+                    .desktop
+                    .buffer(buffer)
+                    .unwrap()
+                    .content
+                    .query
+                    .is_empty()
+            );
+            assert_eq!(live.borrow().desktop.buffer(buffer).unwrap().revision, 0);
+        }
+    }
+
     #[test]
     fn late_attach_uses_initial_revision_and_import_releases_copied_buffers() {
         let live = Rc::new(RefCell::new(Ui::empty(Default::default())));

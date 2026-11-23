@@ -112,7 +112,7 @@ pub(crate) fn builtins() -> Vec<SlashCommand> {
 }
 
 /// 候选只覆盖首个命令词；参数、多行内容和行中编辑不抢占输入
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Completion {
     pub projection: Option<CandidateProjection>,
     pub catalogue: Vec<SlashCommand>,
@@ -120,7 +120,7 @@ pub(crate) struct Completion {
     pub selected: usize,
     dismissed: bool,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct CandidateProjection {
     pub text: String,
     pub cursor: usize,
