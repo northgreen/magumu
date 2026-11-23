@@ -20,7 +20,21 @@ fn context() -> Context {
 }
 #[test]
 fn typed_conditions_filter_bindings_before_capturing_prefixes() {
-    let config=serde_json::from_str(r#"{"version":1,"global":[{"keys":["z"],"action":"global"}],"modes":{"edit":{"bindings":[{"keys":["z"],"action":"local","when":{"editable":false}}]}}}"#).unwrap();
+    let config = serde_json::from_str(
+        r#"{
+        "version": 1,
+        "global": [{"keys": ["z"], "action": "global"}],
+        "modes": {
+            "edit": {
+                "bindings": [{
+                    "keys": ["z"], "action": "local",
+                    "when": {"editable": false}
+                }]
+            }
+        }
+    }"#,
+    )
+    .unwrap();
     let maps = Keymaps::compile(config).unwrap();
     let mut state = InputState::default();
     assert!(
@@ -58,7 +72,31 @@ fn strict_parser_rejects_unknown_fields_cycles_duplicate_sequences_and_prefix_am
 }
 #[test]
 fn unbind_consume_reprocess_and_timeouts_have_explicit_results() {
-    let config=serde_json::from_str(r#"{"version":1,"prefix_timeout_ms":5,"global":[{"keys":["z"],"action":"global"},{"keys":["Ctrl+x","v"],"consume":true},{"keys":["F2"],"hydra":"h"}],"modes":{"edit":{"bindings":[{"keys":["z"],"unbind":true},{"keys":["x"],"consume":true}]}},"hydras":{"h":{"title":"短暂","scope":"desktop","unknown":"exit_and_reprocess","timeout_ms":5,"heads":[{"keys":["a"],"consume":true}]}}}"#).unwrap();
+    let config = serde_json::from_str(
+        r#"{
+        "version": 1,
+        "prefix_timeout_ms": 5,
+        "global": [
+            {"keys": ["z"], "action": "global"},
+            {"keys": ["Ctrl+x", "v"], "consume": true},
+            {"keys": ["F2"], "hydra": "h"}
+        ],
+        "modes": {
+            "edit": {"bindings": [
+                {"keys": ["z"], "unbind": true},
+                {"keys": ["x"], "consume": true}
+            ]}
+        },
+        "hydras": {
+            "h": {
+                "title": "短暂", "scope": "desktop",
+                "unknown": "exit_and_reprocess", "timeout_ms": 5,
+                "heads": [{"keys": ["a"], "consume": true}]
+            }
+        }
+    }"#,
+    )
+    .unwrap();
     let maps = Keymaps::compile(config).unwrap();
     let mut state = InputState::default();
     assert!(
@@ -83,7 +121,34 @@ fn unbind_consume_reprocess_and_timeouts_have_explicit_results() {
 }
 #[test]
 fn local_modes_hydra_and_prefixes_share_one_matcher() {
-    let config=serde_json::from_str(r#"{"version":1,"global":[{"keys":["Ctrl+w","v"],"action":"split"},{"keys":["F2"],"hydra":"h"},{"keys":["z"],"action":"global"}],"modes":{"edit":{"bindings":[{"keys":["z"],"action":"edit"}]},"browse":{"bindings":[{"keys":["z"],"action":"browse"}]}},"buffers":[{"buffer":"test","bindings":[{"keys":["z"],"action":"local"},{"keys":["F3"],"mode":"browse"}]}],"hydras":{"h":{"title":"连续","scope":"desktop","heads":[{"keys":["w"],"action":"next","after":"stay"},{"keys":["q"],"action":"quit","after":"exit"}]}}}"#).unwrap();
+    let config = serde_json::from_str(
+        r#"{
+        "version": 1,
+        "global": [
+            {"keys": ["Ctrl+w", "v"], "action": "split"},
+            {"keys": ["F2"], "hydra": "h"},
+            {"keys": ["z"], "action": "global"}
+        ],
+        "modes": {
+            "edit": {"bindings": [{"keys": ["z"], "action": "edit"}]},
+            "browse": {"bindings": [{"keys": ["z"], "action": "browse"}]}
+        },
+        "buffers": [{"buffer": "test", "bindings": [
+            {"keys": ["z"], "action": "local"},
+            {"keys": ["F3"], "mode": "browse"}
+        ]}],
+        "hydras": {
+            "h": {
+                "title": "连续", "scope": "desktop",
+                "heads": [
+                    {"keys": ["w"], "action": "next", "after": "stay"},
+                    {"keys": ["q"], "action": "quit", "after": "exit"}
+                ]
+            }
+        }
+    }"#,
+    )
+    .unwrap();
     let maps = Keymaps::compile(config).unwrap();
     let mut state = InputState::default();
     let ctx = context();
@@ -112,7 +177,22 @@ fn local_modes_hydra_and_prefixes_share_one_matcher() {
 }
 #[test]
 fn focus_and_modal_changes_cancel_sequences_and_scoped_hydras() {
-    let config=serde_json::from_str(r#"{"version":1,"global":[{"keys":["Ctrl+x","v"],"consume":true},{"keys":["F2"],"hydra":"h"}],"hydras":{"h":{"title":"局部","scope":"buffer_view","heads":[{"keys":["a"],"consume":true}]}}}"#).unwrap();
+    let config = serde_json::from_str(
+        r#"{
+        "version": 1,
+        "global": [
+            {"keys": ["Ctrl+x", "v"], "consume": true},
+            {"keys": ["F2"], "hydra": "h"}
+        ],
+        "hydras": {
+            "h": {
+                "title": "局部", "scope": "buffer_view",
+                "heads": [{"keys": ["a"], "consume": true}]
+            }
+        }
+    }"#,
+    )
+    .unwrap();
     let maps = Keymaps::compile(config).unwrap();
     let mut state = InputState::default();
     maps.resolve(&mut state, context(), parse_key("Ctrl+x").unwrap());

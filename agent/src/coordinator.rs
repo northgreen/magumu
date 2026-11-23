@@ -508,7 +508,17 @@ fn start_host_with_knowledge(
         let root_cancel = application.cancellation();
         let mut root_seen = false;
         loop {
-            let input = tokio::select! {input=rx.recv()=>match input{Some(input)=>input,None=>break},_=root_cancel.cancelled(),if !root_seen=>{root_seen=true;engine.cancel_confirmations();continue;}};
+            let input = tokio::select! {
+                input = rx.recv() => match input {
+                    Some(input) => input,
+                    None => break,
+                },
+                _ = root_cancel.cancelled(), if !root_seen => {
+                    root_seen = true;
+                    engine.cancel_confirmations();
+                    continue;
+                }
+            };
             match input {
                 Input::PreparedLua(prepared) => {
                     let PreparedLua {

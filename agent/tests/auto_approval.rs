@@ -92,358 +92,394 @@ fn waiting(s: &Snapshot) -> bool {
 
 #[tokio::test]
 async fn yolo_approves_managed_agent_creation_with_a_permitted_child_role() {
-    tokio::task::LocalSet::new().run_until(async{
- let dir=tempfile::tempdir().unwrap();let call=ToolCall{id:"create".into(),name:"agent.create".into(),arguments:json!({"name":"child","role":"reviewer","model":"test","workspace":dir.path()})};let client=start(Config::demo(),BTreeMap::from([("test".into(),model(call))]),Tools::default(),Journal::memory(),Snapshot::default()).unwrap();let agent=agent(&client,dir.path(),"implementer").await;client.command(Command::SetYolo{scope:ApprovalScope::Agent(agent),enabled:true}).await.unwrap();let task=task(&client,agent).await;let state=wait(&client,|s|s.tasks[&task].state==TaskState::AwaitingReview).await;assert_eq!(state.agents.len(),2);assert!(state.interactions.is_empty());assert!(state.tools.iter().any(|t|t.name=="agent.create"&&t.error.is_none()&&t.approval.is_some()));client.shutdown().await.unwrap();
-}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        let call = ToolCall {
+            id: "create".into(),
+            name: "agent.create".into(),
+            arguments: json!({"name":"child","role":"reviewer","model":"test","workspace":dir.path()}),
+        };
+        let client = start(
+            Config::demo(),
+            BTreeMap::from([("test".into(), model(call))]),
+            Tools::default(),
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let agent = agent(&client, dir.path(), "implementer").await;
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Agent(agent),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let task = task(&client, agent).await;
+        let state = wait(&client, |s| {
+            s.tasks[&task].state == TaskState::AwaitingReview
+        })
+        .await;
+        assert_eq!(state.agents.len(), 2);
+        assert!(state.interactions.is_empty());
+        assert!(
+            state
+                .tools
+                .iter()
+                .any(|t| t.name == "agent.create" && t.error.is_none() && t.approval.is_some())
+        );
+        client.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn yolo_wakes_pending_approval_and_off_restores_confirmation_with_durable_audit() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("a"), "before").unwrap();
-            let tools = Tools::default();
-            let _registrations = tools.builtins().unwrap();
-            let scripted = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
-                Ok(vec![ModelEvent::Call(patch("a")), ModelEvent::Finished]),
-                Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
-                Ok(vec![ModelEvent::Call(patch("a")), ModelEvent::Finished]),
-                Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
-            ]))));
-            let journal = dir.path().join("journal.jsonl");
-            let (journal_file, snapshot) = Journal::open(&journal).unwrap();
-            let client = start(
-                Config::demo(),
-                BTreeMap::from([("test".into(), scripted as Rc<dyn Model>)]),
-                tools,
-                journal_file,
-                snapshot,
-            )
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), "before").unwrap();
+        let tools = Tools::default();
+        let _registrations = tools.builtins().unwrap();
+        let scripted = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
+            Ok(vec![ModelEvent::Call(patch("a")), ModelEvent::Finished]),
+            Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
+            Ok(vec![ModelEvent::Call(patch("a")), ModelEvent::Finished]),
+            Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
+        ]))));
+        let journal = dir.path().join("journal.jsonl");
+        let (journal_file, snapshot) = Journal::open(&journal).unwrap();
+        let client = start(
+            Config::demo(),
+            BTreeMap::from([("test".into(), scripted as Rc<dyn Model>)]),
+            tools,
+            journal_file,
+            snapshot,
+        )
+        .unwrap();
+        let agent = agent(&client, dir.path(), "implementer").await;
+        let first = task(&client, agent).await;
+        wait(&client, waiting).await;
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Agent(agent),
+                enabled: true,
+            })
+            .await
             .unwrap();
-            let agent = agent(&client, dir.path(), "implementer").await;
-            let first = task(&client, agent).await;
-            wait(&client, waiting).await;
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Agent(agent),
-                    enabled: true,
-                })
-                .await
-                .unwrap();
-            let state = wait(&client, |s| {
-                s.tasks[&first].state == TaskState::AwaitingReview
-            })
-            .await;
-            assert_eq!(
-                std::fs::read_to_string(dir.path().join("a")).unwrap(),
-                "after"
-            );
-            assert!(matches!(
-                state.tools[0].approval,
-                Some(ApprovalSource::Yolo { .. })
-            ));
-            assert!(
-                state
-                    .interactions
-                    .values()
-                    .all(|i| i.answer.as_deref() == Some("allow"))
-            );
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Agent(agent),
-                    enabled: false,
-                })
-                .await
-                .unwrap();
-            std::fs::write(dir.path().join("a"), "before").unwrap();
-            let second = task(&client, agent).await;
-            let state = wait(&client, waiting).await;
-            assert!(!state.approval.yolo(agent));
-            let question = state
-                .interactions
-                .values()
-                .find(|i| i.answer.is_none() && !i.expired)
-                .unwrap()
-                .id;
-            client
-                .command(Command::Answer {
-                    interaction: question,
-                    answer: "deny".into(),
-                })
-                .await
-                .unwrap();
-            wait(&client, |s| {
-                s.tasks[&second].state == TaskState::AwaitingReview
-            })
-            .await;
-            assert_eq!(
-                std::fs::read_to_string(dir.path().join("a")).unwrap(),
-                "before"
-            );
-            client
-                .command(Command::AddApprovalRule {
-                    scope: ApprovalScope::Agent(agent),
-                    tool: "process.exec".into(),
-                    pattern: r#"^\{"args":\["--version"\],"program":"cargo"\}$"#.into(),
-                })
-                .await
-                .unwrap();
-            client.shutdown().await.unwrap();
-            let (_, state) = Journal::open(&journal).unwrap();
-            assert!(!state.approval.yolo(agent));
-            assert_eq!(state.approval.rule_count(agent), 1);
-            assert!(
-                state
-                    .tools
-                    .iter()
-                    .any(|t| matches!(t.approval, Some(ApprovalSource::Yolo { .. })))
-            );
+        let state = wait(&client, |s| {
+            s.tasks[&first].state == TaskState::AwaitingReview
         })
         .await;
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a")).unwrap(),
+            "after"
+        );
+        assert!(matches!(
+            state.tools[0].approval,
+            Some(ApprovalSource::Yolo { .. })
+        ));
+        assert!(
+            state
+                .interactions
+                .values()
+                .all(|i| i.answer.as_deref() == Some("allow"))
+        );
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Agent(agent),
+                enabled: false,
+            })
+            .await
+            .unwrap();
+        std::fs::write(dir.path().join("a"), "before").unwrap();
+        let second = task(&client, agent).await;
+        let state = wait(&client, waiting).await;
+        assert!(!state.approval.yolo(agent));
+        let question = state
+            .interactions
+            .values()
+            .find(|i| i.answer.is_none() && !i.expired)
+            .unwrap()
+            .id;
+        client
+            .command(Command::Answer {
+                interaction: question,
+                answer: "deny".into(),
+            })
+            .await
+            .unwrap();
+        wait(&client, |s| {
+            s.tasks[&second].state == TaskState::AwaitingReview
+        })
+        .await;
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a")).unwrap(),
+            "before"
+        );
+        client
+            .command(Command::AddApprovalRule {
+                scope: ApprovalScope::Agent(agent),
+                tool: "process.exec".into(),
+                pattern: r#"^\{"args":\["--version"\],"program":"cargo"\}$"#.into(),
+            })
+            .await
+            .unwrap();
+        client.shutdown().await.unwrap();
+        let (_, state) = Journal::open(&journal).unwrap();
+        assert!(!state.approval.yolo(agent));
+        assert_eq!(state.approval.rule_count(agent), 1);
+        assert!(
+            state
+                .tools
+                .iter()
+                .any(|t| matches!(t.approval, Some(ApprovalSource::Yolo { .. })))
+        );
+    }
 }
 
 #[tokio::test]
 async fn regex_matches_only_exact_tool_and_json_parameters_and_removal_reinstates_prompt() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("a"), "before").unwrap();
-            let tools = Tools::default();
-            let _registrations = tools.builtins().unwrap();
-            let client = start(
-                Config::demo(),
-                BTreeMap::from([("test".into(), model(patch("a")))]),
-                tools,
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
-            let agent = agent(&client, dir.path(), "implementer").await;
-            let bad = client
-                .command(Command::AddApprovalRule {
-                    scope: ApprovalScope::Agent(agent),
-                    tool: "fs.patch".into(),
-                    pattern: "[".into(),
-                })
-                .await;
-            assert!(matches!(bad, Err(Error::InvalidArguments(_))));
-            assert!(client.snapshot().await.unwrap().approval.agents.is_empty());
-            let wrong = client
-                .command(Command::AddApprovalRule {
-                    scope: ApprovalScope::Workspace,
-                    tool: "process.exec".into(),
-                    pattern: ".*".into(),
-                })
-                .await
-                .unwrap();
-            let first = task(&client, agent).await;
-            wait(&client, waiting).await;
-            assert_eq!(
-                std::fs::read_to_string(dir.path().join("a")).unwrap(),
-                "before"
-            );
-            let rule = client
-                .command(Command::AddApprovalRule {
-                    scope: ApprovalScope::Agent(agent),
-                    tool: "fs.patch".into(),
-                    pattern: r#""path":"a""#.into(),
-                })
-                .await
-                .unwrap();
-            let state = wait(&client, |s| {
-                s.tasks[&first].state == TaskState::AwaitingReview
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), "before").unwrap();
+        let tools = Tools::default();
+        let _registrations = tools.builtins().unwrap();
+        let client = start(
+            Config::demo(),
+            BTreeMap::from([("test".into(), model(patch("a")))]),
+            tools,
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let agent = agent(&client, dir.path(), "implementer").await;
+        let bad = client
+            .command(Command::AddApprovalRule {
+                scope: ApprovalScope::Agent(agent),
+                tool: "fs.patch".into(),
+                pattern: "[".into(),
             })
             .await;
-            assert!(matches!(state.tools[0].approval,Some(ApprovalSource::Rule{id,..})if id==rule));
-            assert_eq!(
-                std::fs::read_to_string(dir.path().join("a")).unwrap(),
-                "after"
-            );
-            assert!(
-                client
-                    .command(Command::RemoveApprovalRule {
-                        scope: ApprovalScope::Workspace,
-                        id: rule
-                    })
-                    .await
-                    .is_err()
-            );
-            client
-                .command(Command::RemoveApprovalRule {
-                    scope: ApprovalScope::Agent(agent),
-                    id: rule,
-                })
-                .await
-                .unwrap();
+        assert!(matches!(bad, Err(Error::InvalidArguments(_))));
+        assert!(client.snapshot().await.unwrap().approval.agents.is_empty());
+        let wrong = client
+            .command(Command::AddApprovalRule {
+                scope: ApprovalScope::Workspace,
+                tool: "process.exec".into(),
+                pattern: ".*".into(),
+            })
+            .await
+            .unwrap();
+        let first = task(&client, agent).await;
+        wait(&client, waiting).await;
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a")).unwrap(),
+            "before"
+        );
+        let rule = client
+            .command(Command::AddApprovalRule {
+                scope: ApprovalScope::Agent(agent),
+                tool: "fs.patch".into(),
+                pattern: r#""path":"a""#.into(),
+            })
+            .await
+            .unwrap();
+        let state = wait(&client, |s| {
+            s.tasks[&first].state == TaskState::AwaitingReview
+        })
+        .await;
+        assert!(matches!(state.tools[0].approval,Some(ApprovalSource::Rule{id,..})if id==rule));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a")).unwrap(),
+            "after"
+        );
+        assert!(
             client
                 .command(Command::RemoveApprovalRule {
                     scope: ApprovalScope::Workspace,
-                    id: wrong,
+                    id: rule
                 })
                 .await
-                .unwrap();
-            assert_eq!(
-                client.snapshot().await.unwrap().approval.rule_count(agent),
-                0
-            );
-            client.shutdown().await.unwrap();
-        })
-        .await;
+                .is_err()
+        );
+        client
+            .command(Command::RemoveApprovalRule {
+                scope: ApprovalScope::Agent(agent),
+                id: rule,
+            })
+            .await
+            .unwrap();
+        client
+            .command(Command::RemoveApprovalRule {
+                scope: ApprovalScope::Workspace,
+                id: wrong,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            client.snapshot().await.unwrap().approval.rule_count(agent),
+            0
+        );
+        client.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path_authority() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            let tools = Tools::default();
-            let _registrations = tools.builtins().unwrap();
-            let client = start(
-                Config::demo(),
-                BTreeMap::from([("test".into(), model(patch("../escape")))]),
-                tools,
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
-            let implementer = agent(&client, dir.path(), "implementer").await;
-            let reviewer = agent(&client, dir.path(), "reviewer").await;
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Workspace,
-                    enabled: true,
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Agent(reviewer),
-                    enabled: false,
-                })
-                .await
-                .unwrap();
-            let state = client.snapshot().await.unwrap();
-            assert!(state.approval.yolo(implementer));
-            assert!(!state.approval.yolo(reviewer));
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Workspace,
-                    enabled: false,
-                })
-                .await
-                .unwrap();
-            let reset = client.snapshot().await.unwrap();
-            assert!(!reset.approval.yolo(implementer) && !reset.approval.yolo(reviewer));
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Agent(reviewer),
-                    enabled: true,
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Workspace,
-                    enabled: true,
-                })
-                .await
-                .unwrap();
-            let reset = client.snapshot().await.unwrap();
-            assert!(reset.approval.yolo(implementer) && reset.approval.yolo(reviewer));
-            assert!(reset.approval.agents.values().all(|s| s.yolo.is_none()));
-            let first = task(&client, implementer).await;
-            let state = wait(&client, |s| {
-                s.tasks[&first].state == TaskState::AwaitingReview
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = Tools::default();
+        let _registrations = tools.builtins().unwrap();
+        let client = start(
+            Config::demo(),
+            BTreeMap::from([("test".into(), model(patch("../escape")))]),
+            tools,
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let implementer = agent(&client, dir.path(), "implementer").await;
+        let reviewer = agent(&client, dir.path(), "reviewer").await;
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Workspace,
+                enabled: true,
             })
-            .await;
-            assert!(
-                state
-                    .tools
-                    .iter()
-                    .any(|t| matches!(&t.error, Some(Error::PermissionDenied(_))))
-            );
-            assert!(!waiting(&state));
-            client.shutdown().await.unwrap();
-            let tools = Tools::default();
-            let _registrations = tools.builtins().unwrap();
-            let client = start(
-                Config::demo(),
-                BTreeMap::from([("test".into(), model(patch("a")))]),
-                tools,
-                Journal::memory(),
-                Snapshot::default(),
-            )
+            .await
             .unwrap();
-            let reviewer = agent(&client, dir.path(), "reviewer").await;
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Agent(reviewer),
-                    enabled: true,
-                })
-                .await
-                .unwrap();
-            let first = task(&client, reviewer).await;
-            let state = wait(&client, |s| {
-                s.tasks[&first].state == TaskState::AwaitingReview
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Agent(reviewer),
+                enabled: false,
             })
-            .await;
-            assert!(
-                state
-                    .tools
-                    .iter()
-                    .any(|t| matches!(&t.error, Some(Error::PermissionDenied(_))))
-            );
-            assert!(!dir.path().join("a").exists());
-            client.shutdown().await.unwrap();
+            .await
+            .unwrap();
+        let state = client.snapshot().await.unwrap();
+        assert!(state.approval.yolo(implementer));
+        assert!(!state.approval.yolo(reviewer));
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Workspace,
+                enabled: false,
+            })
+            .await
+            .unwrap();
+        let reset = client.snapshot().await.unwrap();
+        assert!(!reset.approval.yolo(implementer) && !reset.approval.yolo(reviewer));
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Agent(reviewer),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Workspace,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let reset = client.snapshot().await.unwrap();
+        assert!(reset.approval.yolo(implementer) && reset.approval.yolo(reviewer));
+        assert!(reset.approval.agents.values().all(|s| s.yolo.is_none()));
+        let first = task(&client, implementer).await;
+        let state = wait(&client, |s| {
+            s.tasks[&first].state == TaskState::AwaitingReview
         })
         .await;
+        assert!(
+            state
+                .tools
+                .iter()
+                .any(|t| matches!(&t.error, Some(Error::PermissionDenied(_))))
+        );
+        assert!(!waiting(&state));
+        client.shutdown().await.unwrap();
+        let tools = Tools::default();
+        let _registrations = tools.builtins().unwrap();
+        let client = start(
+            Config::demo(),
+            BTreeMap::from([("test".into(), model(patch("a")))]),
+            tools,
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let reviewer = agent(&client, dir.path(), "reviewer").await;
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Agent(reviewer),
+                enabled: true,
+            })
+            .await
+            .unwrap();
+        let first = task(&client, reviewer).await;
+        let state = wait(&client, |s| {
+            s.tasks[&first].state == TaskState::AwaitingReview
+        })
+        .await;
+        assert!(
+            state
+                .tools
+                .iter()
+                .any(|t| matches!(&t.error, Some(Error::PermissionDenied(_))))
+        );
+        assert!(!dir.path().join("a").exists());
+        client.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn automatic_approval_does_not_answer_questions() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            let call = ToolCall {
-                id: "question".into(),
-                name: "agent.ask".into(),
-                arguments: json!({"question":"choose explicitly"}),
-            };
-            let client = start(
-                Config::demo(),
-                BTreeMap::from([("test".into(), model(call))]),
-                Tools::default(),
-                Journal::memory(),
-                Snapshot::default(),
-            )
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        let call = ToolCall {
+            id: "question".into(),
+            name: "agent.ask".into(),
+            arguments: json!({"question":"choose explicitly"}),
+        };
+        let client = start(
+            Config::demo(),
+            BTreeMap::from([("test".into(), model(call))]),
+            Tools::default(),
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let agent = agent(&client, dir.path(), "implementer").await;
+        client
+            .command(Command::SetYolo {
+                scope: ApprovalScope::Workspace,
+                enabled: true,
+            })
+            .await
             .unwrap();
-            let agent = agent(&client, dir.path(), "implementer").await;
-            client
-                .command(Command::SetYolo {
-                    scope: ApprovalScope::Workspace,
-                    enabled: true,
-                })
-                .await
-                .unwrap();
-            let id = task(&client, agent).await;
-            let state = wait(&client, waiting).await;
-            assert!(
-                state
-                    .interactions
-                    .values()
-                    .any(|i| matches!(i.kind, InteractionKind::Question { .. })
-                        && i.answer.is_none())
-            );
-            client
-                .command(Command::Cancel {
-                    task: id,
-                    revision: state.tasks[&id].revision,
-                    cascade: true,
-                })
-                .await
-                .unwrap();
-            client.shutdown().await.unwrap();
-        })
-        .await;
+        let id = task(&client, agent).await;
+        let state = wait(&client, waiting).await;
+        assert!(
+            state
+                .interactions
+                .values()
+                .any(|i| matches!(i.kind, InteractionKind::Question { .. }) && i.answer.is_none())
+        );
+        client
+            .command(Command::Cancel {
+                task: id,
+                revision: state.tasks[&id].revision,
+                cascade: true,
+            })
+            .await
+            .unwrap();
+        client.shutdown().await.unwrap();
+    }
 }

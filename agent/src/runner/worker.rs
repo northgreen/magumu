@@ -463,9 +463,13 @@ impl Worker {
             Err(e) => json!({"ok":false,"error":e}),
         })?;
         let content = if full.len() > 8192 {
-            serde_json::to_string(
-                &json!({"ok":result.is_ok(),"truncated":true,"artifact":{"run":self.run,"call":call.id},"preview":full.chars().take(4096).collect::<String>(),"read_with":"history.read"}),
-            )?
+            serde_json::to_string(&json!({
+                "ok": result.is_ok(),
+                "truncated": true,
+                "artifact": {"run": self.run, "call": call.id},
+                "preview": full.chars().take(4096).collect::<String>(),
+                "read_with": "history.read",
+            }))?
         } else {
             full
         };

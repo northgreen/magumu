@@ -316,19 +316,44 @@ impl Tools {
             (
                 "fs.search",
                 "Search UTF-8 files by literal text",
-                json!({"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string","minLength":1}},"required":["path","query"],"additionalProperties":false}),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "query": {"type": "string", "minLength": 1},
+                    },
+                    "required": ["path", "query"],
+                    "additionalProperties": false,
+                }),
                 Permission::Read,
             ),
             (
                 "fs.patch",
                 "Replace exact expected file contents",
-                json!({"type":"object","properties":{"path":{"type":"string"},"expected":{"type":"string"},"replacement":{"type":"string"}},"required":["path","expected","replacement"],"additionalProperties":false}),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "expected": {"type": "string"},
+                        "replacement": {"type": "string"},
+                    },
+                    "required": ["path", "expected", "replacement"],
+                    "additionalProperties": false,
+                }),
                 Permission::Write,
             ),
             (
                 "process.exec",
                 "Run an explicit program and argument array; no implicit shell",
-                json!({"type":"object","properties":{"program":{"type":"string","minLength":1},"args":{"type":"array","items":{"type":"string"}}},"required":["program","args"],"additionalProperties":false}),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "program": {"type": "string", "minLength": 1},
+                        "args": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["program", "args"],
+                    "additionalProperties": false,
+                }),
                 Permission::Execute,
             ),
         ] {

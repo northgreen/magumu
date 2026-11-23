@@ -103,7 +103,10 @@ impl KnowledgeStore {
     ) -> Result<Vec<Entry>> {
         let db = self.db.borrow();
         let mut statement = db.prepare(
-            "SELECT e.payload FROM entries e LEFT JOIN vectors v ON v.id=e.id AND v.revision=e.revision AND v.model=?1 AND v.dims=?2 AND v.generation=?3 WHERE v.id IS NULL ORDER BY e.id"
+            "SELECT e.payload FROM entries e \
+             LEFT JOIN vectors v ON v.id=e.id AND v.revision=e.revision \
+             AND v.model=?1 AND v.dims=?2 AND v.generation=?3 \
+             WHERE v.id IS NULL ORDER BY e.id",
         )?;
         let rows = statement.query_map(
             params![identity.model, identity.dimensions, identity.generation],

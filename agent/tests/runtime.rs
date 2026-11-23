@@ -76,323 +76,369 @@ async fn wait(client: &Client, id: Id, check: impl Fn(&Task) -> bool) -> Snapsho
 }
 #[tokio::test]
 async fn history_read_recovers_an_original_message_by_projection_reference() {
-    tokio::task::LocalSet::new().run_until(async{
-    let root=tempfile::tempdir().unwrap();let mut snapshot=Snapshot{next_id:2,..Default::default()};
-    snapshot.agents.insert(1,Agent{id:1,name:"reader".into(),role:"reviewer".into(),model:"test".into(),workspace:root.path().into(),session:2,current:None,queue:vec![],revision:0,enabled:true});
-    snapshot.sessions.insert(2, Session {
-        recovery: RecoveryState::default(),
-        id: 2,
-        messages: vec![Message::text("user", "ORIGINAL_SOURCE_SENTINEL")],
-        summaries: vec![],
-        context_tokens: 0,
-        context_revision: 0,
-    });
-    let client=start(Config::demo(),models(vec![Ok(vec![ModelEvent::Call(ToolCall{id:"history".into(),name:"history.read".into(),arguments:json!({"run":4,"message_start":0,"message_limit":1,"limit":4096})}),ModelEvent::Finished]),Ok(vec![ModelEvent::Text("recovered".into()),ModelEvent::Finished])]),Tools::default(),Journal::memory(),snapshot).unwrap();
-    let t=task(&client,1,"recover history").await;let s=wait(&client,t,|t|t.state==TaskState::AwaitingReview||t.state==TaskState::Failed).await;
-    assert_eq!(s.tasks[&t].state,TaskState::AwaitingReview);let text=s.tools[0].output.as_ref().unwrap()["text"].as_str().unwrap();assert!(text.contains("ORIGINAL_SOURCE_SENTINEL"));assert!(!text.contains("recover history"));client.shutdown().await.unwrap();
-}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let root = tempfile::tempdir().unwrap();
+        let mut snapshot = Snapshot {
+            next_id: 2,
+            ..Default::default()
+        };
+        snapshot.agents.insert(
+            1,
+            Agent {
+                id: 1,
+                name: "reader".into(),
+                role: "reviewer".into(),
+                model: "test".into(),
+                workspace: root.path().into(),
+                session: 2,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            },
+        );
+        snapshot.sessions.insert(
+            2,
+            Session {
+                recovery: RecoveryState::default(),
+                id: 2,
+                messages: vec![Message::text("user", "ORIGINAL_SOURCE_SENTINEL")],
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+            },
+        );
+        let client=start(Config::demo(),models(vec![Ok(vec![ModelEvent::Call(ToolCall{id:"history".into(),name:"history.read".into(),arguments:json!({"run":4,"message_start":0,"message_limit":1,"limit":4096})}),ModelEvent::Finished]),Ok(vec![ModelEvent::Text("recovered".into()),ModelEvent::Finished])]),Tools::default(),Journal::memory(),snapshot).unwrap();
+        let t = task(&client, 1, "recover history").await;
+        let s = wait(&client, t, |t| {
+            t.state == TaskState::AwaitingReview || t.state == TaskState::Failed
+        })
+        .await;
+        assert_eq!(s.tasks[&t].state, TaskState::AwaitingReview);
+        let text = s.tools[0].output.as_ref().unwrap()["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains("ORIGINAL_SOURCE_SENTINEL"));
+        assert!(!text.contains("recover history"));
+        client.shutdown().await.unwrap();
+    }
 }
 #[tokio::test]
 async fn failed_optional_compression_does_not_abort_an_in_budget_reply() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let mut config = Config::demo();
-            config.context_limit = 10000;
-            config.output_reserve = 1024;
-            config.roles[1].tools.clear();
-            let mut snapshot = Snapshot {
-                next_id: 2,
-                ..Default::default()
-            };
-            snapshot.agents.insert(
-                1,
-                Agent {
-                    id: 1,
-                    name: "reader".into(),
-                    role: "reviewer".into(),
-                    model: "test".into(),
-                    workspace: root.path().into(),
-                    session: 2,
-                    current: None,
-                    queue: vec![],
-                    revision: 0,
-                    enabled: true,
-                },
-            );
-            snapshot.sessions.insert(
-                2,
-                Session {
-                    recovery: RecoveryState::default(),
-                    id: 2,
-                    messages: (0..7)
-                        .map(|_| Message::text("assistant", "history ".repeat(125)))
-                        .collect(),
-                    summaries: vec![],
-                    context_tokens: 0,
-                    context_revision: 0,
-                },
-            );
-            let original = snapshot.sessions[&2].messages.clone();
-            let requests = Rc::new(RefCell::new(Vec::new()));
-            let model = RecordingModel {
-                requests: requests.clone(),
-                scripted: ScriptedModel(RefCell::new(VecDeque::from([
-                    Err(Error::Model("summary temporarily unavailable".into())),
-                    Ok(vec![
-                        ModelEvent::Text("FINAL_REPLY_AFTER_SUMMARY_FAILURE".into()),
-                        ModelEvent::Finished,
-                    ]),
-                ]))),
-            };
-            let path = root.path().join("journal.jsonl");
-            let (journal, _) = Journal::open(&path).unwrap();
-            let client = start(
-                config,
-                BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
-                Tools::default(),
-                journal,
-                snapshot,
-            )
-            .unwrap();
-            let t = task(&client, 1, "continue").await;
-            let s = wait(&client, t, |t| {
-                t.state == TaskState::AwaitingReview || t.state == TaskState::Failed
-            })
-            .await;
-            assert_eq!(s.tasks[&t].state, TaskState::AwaitingReview);
-            assert!(
-                s.tasks[&t]
-                    .result
-                    .as_ref()
-                    .unwrap()
-                    .contains("FINAL_REPLY_AFTER_SUMMARY_FAILURE")
-            );
-            assert!(
-                s.notices
-                    .iter()
-                    .any(|n| n.contains("summary temporarily unavailable")),
-                "压缩失败应保留具体错误：{:?}",
-                s.notices
-            );
-            assert!(s.sessions[&2].summaries.is_empty());
-            assert_eq!(&s.sessions[&2].messages[..original.len()], &original);
-            {
-                let requests = requests.borrow();
-                assert_eq!(requests.len(), 2, "摘要和正常回复各调用一次，无重放");
-                assert!(requests[0].tools.is_empty());
-                assert!(
-                    requests[0].messages[0]
-                        .content
-                        .contains("Summarize historical DATA")
-                );
-                for message in &original {
-                    assert!(requests[0].messages[1].content.contains(&message.content));
-                }
-                let consumed = requests[1]
-                    .messages
-                    .iter()
-                    .filter(|message| message.role == "assistant")
-                    .cloned()
-                    .collect::<Vec<_>>();
-                assert_eq!(consumed, original, "回复仍消费完整历史原文");
-            }
-            client.shutdown().await.unwrap();
-            let (_, restored) = Journal::open(&path).unwrap();
-            assert!(
-                restored
-                    .notices
-                    .iter()
-                    .any(|notice| { notice.contains("summary temporarily unavailable") })
-            );
-            assert!(restored.sessions[&2].summaries.is_empty());
-            assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);
-            assert_eq!(restored.tasks[&t].result, s.tasks[&t].result);
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = Config::demo();
+        config.context_limit = 10000;
+        config.output_reserve = 1024;
+        config.roles[1].tools.clear();
+        let mut snapshot = Snapshot {
+            next_id: 2,
+            ..Default::default()
+        };
+        snapshot.agents.insert(
+            1,
+            Agent {
+                id: 1,
+                name: "reader".into(),
+                role: "reviewer".into(),
+                model: "test".into(),
+                workspace: root.path().into(),
+                session: 2,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            },
+        );
+        snapshot.sessions.insert(
+            2,
+            Session {
+                recovery: RecoveryState::default(),
+                id: 2,
+                messages: (0..7)
+                    .map(|_| Message::text("assistant", "history ".repeat(125)))
+                    .collect(),
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+            },
+        );
+        let original = snapshot.sessions[&2].messages.clone();
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let model = RecordingModel {
+            requests: requests.clone(),
+            scripted: ScriptedModel(RefCell::new(VecDeque::from([
+                Err(Error::Model("summary temporarily unavailable".into())),
+                Ok(vec![
+                    ModelEvent::Text("FINAL_REPLY_AFTER_SUMMARY_FAILURE".into()),
+                    ModelEvent::Finished,
+                ]),
+            ]))),
+        };
+        let path = root.path().join("journal.jsonl");
+        let (journal, _) = Journal::open(&path).unwrap();
+        let client = start(
+            config,
+            BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+            Tools::default(),
+            journal,
+            snapshot,
+        )
+        .unwrap();
+        let t = task(&client, 1, "continue").await;
+        let s = wait(&client, t, |t| {
+            t.state == TaskState::AwaitingReview || t.state == TaskState::Failed
         })
         .await;
+        assert_eq!(s.tasks[&t].state, TaskState::AwaitingReview);
+        assert!(
+            s.tasks[&t]
+                .result
+                .as_ref()
+                .unwrap()
+                .contains("FINAL_REPLY_AFTER_SUMMARY_FAILURE")
+        );
+        assert!(
+            s.notices
+                .iter()
+                .any(|n| n.contains("summary temporarily unavailable")),
+            "压缩失败应保留具体错误：{:?}",
+            s.notices
+        );
+        assert!(s.sessions[&2].summaries.is_empty());
+        assert_eq!(&s.sessions[&2].messages[..original.len()], &original);
+        {
+            let requests = requests.borrow();
+            assert_eq!(requests.len(), 2, "摘要和正常回复各调用一次，无重放");
+            assert!(requests[0].tools.is_empty());
+            assert!(
+                requests[0].messages[0]
+                    .content
+                    .contains("Summarize historical DATA")
+            );
+            for message in &original {
+                assert!(requests[0].messages[1].content.contains(&message.content));
+            }
+            let consumed = requests[1]
+                .messages
+                .iter()
+                .filter(|message| message.role == "assistant")
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(consumed, original, "回复仍消费完整历史原文");
+        }
+        client.shutdown().await.unwrap();
+        let (_, restored) = Journal::open(&path).unwrap();
+        assert!(
+            restored
+                .notices
+                .iter()
+                .any(|notice| { notice.contains("summary temporarily unavailable") })
+        );
+        assert!(restored.sessions[&2].summaries.is_empty());
+        assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);
+        assert_eq!(restored.tasks[&t].result, s.tasks[&t].result);
+    }
 }
 #[tokio::test]
 async fn empty_model_generation_fails_explicitly_instead_of_completing_silently() {
-    tokio::task::LocalSet::new().run_until(async{
-        let root=tempfile::tempdir().unwrap();let client=start(Config::demo(),models(vec![Ok(vec![ModelEvent::Finished])]),Tools::default(),Journal::memory(),Snapshot::default()).unwrap();
-        let a=agent(&client,root.path(),"reviewer").await;let t=task(&client,a,"hello").await;
-        let s=wait(&client,t,|t|t.state==TaskState::Failed).await;
-        assert!(matches!(s.tasks[&t].error,Some(Error::Protocol(ref text)) if text.contains("未返回文本")));
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let root = tempfile::tempdir().unwrap();
+        let client = start(
+            Config::demo(),
+            models(vec![Ok(vec![ModelEvent::Finished])]),
+            Tools::default(),
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let a = agent(&client, root.path(), "reviewer").await;
+        let t = task(&client, a, "hello").await;
+        let s = wait(&client, t, |t| t.state == TaskState::Failed).await;
+        assert!(
+            matches!(s.tasks[&t].error,Some(Error::Protocol(ref text)) if text.contains("未返回文本"))
+        );
         client.shutdown().await.unwrap();
-    }).await;
+    }
 }
 #[tokio::test]
 async fn tool_loop_records_paired_results_and_role_visibility() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("a"), "hello").unwrap();
-            let tools = Tools::default();
-            let _regs = tools.builtins().unwrap();
-            let client = start(
-                Config::demo(),
-                models(vec![
-                    Ok(vec![
-                        ModelEvent::Call(ToolCall {
-                            id: "read".into(),
-                            name: "fs.read".into(),
-                            arguments: json!({"path":"a"}),
-                        }),
-                        ModelEvent::Finished,
-                    ]),
-                    Ok(vec![
-                        ModelEvent::Text("verified hello".into()),
-                        ModelEvent::Finished,
-                    ]),
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), "hello").unwrap();
+        let tools = Tools::default();
+        let _regs = tools.builtins().unwrap();
+        let client = start(
+            Config::demo(),
+            models(vec![
+                Ok(vec![
+                    ModelEvent::Call(ToolCall {
+                        id: "read".into(),
+                        name: "fs.read".into(),
+                        arguments: json!({"path":"a"}),
+                    }),
+                    ModelEvent::Finished,
                 ]),
-                tools,
-                Journal::memory(),
-                Snapshot::default(),
-            )
+                Ok(vec![
+                    ModelEvent::Text("verified hello".into()),
+                    ModelEvent::Finished,
+                ]),
+            ]),
+            tools,
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let a = agent(&client, dir.path(), "reviewer").await;
+        let t = task(&client, a, "inspect a").await;
+        let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
+        assert_eq!(s.tools.len(), 1);
+        assert!(
+            s.runs
+                .values()
+                .next()
+                .unwrap()
+                .prompt
+                .contains("read-only reviewer")
+        );
+        assert_eq!(s.tools[0].state, "completed");
+        assert!(
+            !s.runs
+                .values()
+                .next()
+                .unwrap()
+                .tools
+                .iter()
+                .any(|t| t.name == "fs.patch")
+        );
+        let session = &s.sessions[&s.agents[&a].session];
+        assert_eq!(session.messages[2].call_id.as_deref(), Some("read"));
+        client
+            .command(Command::Accept {
+                task: t,
+                revision: s.tasks[&t].revision,
+            })
+            .await
             .unwrap();
-            let a = agent(&client, dir.path(), "reviewer").await;
-            let t = task(&client, a, "inspect a").await;
-            let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
-            assert_eq!(s.tools.len(), 1);
-            assert!(
-                s.runs
-                    .values()
-                    .next()
-                    .unwrap()
-                    .prompt
-                    .contains("read-only reviewer")
-            );
-            assert_eq!(s.tools[0].state, "completed");
-            assert!(
-                !s.runs
-                    .values()
-                    .next()
-                    .unwrap()
-                    .tools
-                    .iter()
-                    .any(|t| t.name == "fs.patch")
-            );
-            let session = &s.sessions[&s.agents[&a].session];
-            assert_eq!(session.messages[2].call_id.as_deref(), Some("read"));
-            client
-                .command(Command::Accept {
-                    task: t,
-                    revision: s.tasks[&t].revision,
-                })
-                .await
-                .unwrap();
-            client.shutdown().await.unwrap();
-        })
-        .await;
+        client.shutdown().await.unwrap();
+    }
 }
 #[tokio::test]
 async fn denied_tool_and_unknown_schema_are_explicit() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            struct Noop;
-            impl Tool for Noop {
-                fn execute(
-                    &self,
-                    _: ToolContext,
-                    _: serde_json::Value,
-                ) -> LocalFuture<Result<serde_json::Value>> {
-                    Box::pin(async { Ok(json!({})) })
-                }
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        struct Noop;
+        impl Tool for Noop {
+            fn execute(
+                &self,
+                _: ToolContext,
+                _: serde_json::Value,
+            ) -> LocalFuture<Result<serde_json::Value>> {
+                Box::pin(async { Ok(json!({})) })
             }
-            let tools = Tools::default();
-            assert!(matches!(
-                tools.register(
-                    ToolSpec {
-                        name: "bad".into(),
-                        description: "".into(),
-                        input: json!({"type":"string","pattern":"x"}),
-                        output: json!({"type":"object"}),
-                        generation: 0,
-                        permission: Permission::Read,
-                        parallel: true
-                    },
-                    Noop
-                ),
-                Err(Error::Configuration(_))
-            ));
-            let _regs = tools.builtins().unwrap();
-            let dir = tempfile::tempdir().unwrap();
-            let client = start(
-                Config::demo(),
-                models(vec![Ok(vec![
-                    ModelEvent::Call(ToolCall {
-                        id: "write".into(),
-                        name: "fs.patch".into(),
-                        arguments: json!({"path":"x","expected":"","replacement":"bad"}),
-                    }),
-                    ModelEvent::Finished,
-                ])]),
-                tools,
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
-            let a = agent(&client, dir.path(), "reviewer").await;
-            let t = task(&client, a, "try write").await;
-            let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
-            assert!(matches!(s.tools[0].error, Some(Error::PermissionDenied(_))));
-            assert!(!dir.path().join("x").exists());
-            client.shutdown().await.unwrap();
-        })
-        .await;
+        }
+        let tools = Tools::default();
+        assert!(matches!(
+            tools.register(
+                ToolSpec {
+                    name: "bad".into(),
+                    description: "".into(),
+                    input: json!({"type":"string","pattern":"x"}),
+                    output: json!({"type":"object"}),
+                    generation: 0,
+                    permission: Permission::Read,
+                    parallel: true
+                },
+                Noop
+            ),
+            Err(Error::Configuration(_))
+        ));
+        let _regs = tools.builtins().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let client = start(
+            Config::demo(),
+            models(vec![Ok(vec![
+                ModelEvent::Call(ToolCall {
+                    id: "write".into(),
+                    name: "fs.patch".into(),
+                    arguments: json!({"path":"x","expected":"","replacement":"bad"}),
+                }),
+                ModelEvent::Finished,
+            ])]),
+            tools,
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let a = agent(&client, dir.path(), "reviewer").await;
+        let t = task(&client, a, "try write").await;
+        let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
+        assert!(matches!(s.tools[0].error, Some(Error::PermissionDenied(_))));
+        assert!(!dir.path().join("x").exists());
+        client.shutdown().await.unwrap();
+    }
 }
 #[tokio::test]
 async fn approval_rechecks_live_role_and_rejects_stale_task_commands() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let dir = tempfile::tempdir().unwrap();
-            let tools = Tools::default();
-            let _regs = tools.builtins().unwrap();
-            let client = start(
-                Config::demo(),
-                models(vec![Ok(vec![
-                    ModelEvent::Call(ToolCall {
-                        id: "approved:spoof".into(),
-                        name: "fs.patch".into(),
-                        arguments: json!({"path":"x","expected":"","replacement":"changed"}),
-                    }),
-                    ModelEvent::Finished,
-                ])]),
-                tools,
-                Journal::memory(),
-                Snapshot::default(),
-            )
-            .unwrap();
-            let a = agent(&client, dir.path(), "implementer").await;
-            let t = task(&client, a, "write").await;
-            let s = wait(&client, t, |t| t.state == TaskState::AwaitingInput).await;
-            assert!(matches!(
-                client
-                    .command(Command::Cancel {
-                        task: t,
-                        revision: 0,
-                        cascade: false
-                    })
-                    .await,
-                Err(Error::Conflict { .. })
-            ));
-            let mut role = s.roles["implementer"].clone();
-            role.write = false;
-            client.command(Command::UpdateRole(role)).await.unwrap();
-            let request = *s.interactions.keys().next().unwrap();
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = Tools::default();
+        let _regs = tools.builtins().unwrap();
+        let client = start(
+            Config::demo(),
+            models(vec![Ok(vec![
+                ModelEvent::Call(ToolCall {
+                    id: "approved:spoof".into(),
+                    name: "fs.patch".into(),
+                    arguments: json!({"path":"x","expected":"","replacement":"changed"}),
+                }),
+                ModelEvent::Finished,
+            ])]),
+            tools,
+            Journal::memory(),
+            Snapshot::default(),
+        )
+        .unwrap();
+        let a = agent(&client, dir.path(), "implementer").await;
+        let t = task(&client, a, "write").await;
+        let s = wait(&client, t, |t| t.state == TaskState::AwaitingInput).await;
+        assert!(matches!(
             client
-                .command(Command::Answer {
-                    interaction: request,
-                    answer: "allow".into(),
+                .command(Command::Cancel {
+                    task: t,
+                    revision: 0,
+                    cascade: false
                 })
-                .await
-                .unwrap();
-            let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
-            assert!(matches!(s.tools[0].error, Some(Error::PermissionDenied(_))));
-            assert!(!dir.path().join("x").exists());
-            client.shutdown().await.unwrap();
-        })
-        .await;
+                .await,
+            Err(Error::Conflict { .. })
+        ));
+        let mut role = s.roles["implementer"].clone();
+        role.write = false;
+        client.command(Command::UpdateRole(role)).await.unwrap();
+        let request = *s.interactions.keys().next().unwrap();
+        client
+            .command(Command::Answer {
+                interaction: request,
+                answer: "allow".into(),
+            })
+            .await
+            .unwrap();
+        let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
+        assert!(matches!(s.tools[0].error, Some(Error::PermissionDenied(_))));
+        assert!(!dir.path().join("x").exists());
+        client.shutdown().await.unwrap();
+    }
 }
 #[tokio::test]
 async fn journal_recovers_unfinished_runs_without_replaying_tools() {

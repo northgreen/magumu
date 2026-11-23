@@ -74,7 +74,19 @@ pub(crate) fn expand(
         if effect {
             output = first_type(output)?;
         }
-        descriptions.push(quote!((#label.into(),::composition_compat::Method{arguments:vec![#(<#types as ::composition_native::typed::NativeValue>::shape(&mut types)),*],output:<#output as ::composition_native::typed::NativeValue>::shape(&mut types)})));
+        // Host 由调用上下文注入；这里只为线上参数生成 Shape，避免把宿主能力
+        // 当作可由模块外部构造的数据。返回类型与分派中的转换使用同一 output。
+        descriptions.push(quote! {
+            (
+                #label.into(),
+                ::composition_compat::Method {
+                    arguments: vec![#(
+                        <#types as ::composition_native::typed::NativeValue>::shape(&mut types)
+                    ),*],
+                    output: <#output as ::composition_native::typed::NativeValue>::shape(&mut types),
+                },
+            )
+        });
         let await_call = sig.asyncness.map(|_| quote!(.await));
         let convert = if effect {
             quote!(Ok(result.erase()))
@@ -84,14 +96,61 @@ pub(crate) fn expand(
             )))
         };
         let len = variables.len();
-        arms.push(quote!(#label=>{if args.len()!=#len{return Err("参数个数不符".into());}let mut args=args.into_iter();#(let #variables=<#types as ::composition_native::typed::NativeValue>::from_wire(args.next().ok_or("缺少参数")?)?;)*let result=self.#method_name(#(#call_args),*)#await_call?;#convert}));
+        // 先校验数量再逐个解码；不能在调用业务方法后才发现无效参数。
+        // EffectValue 保留其 undo，普通返回值才包装成只读 NativeEffect。
+        arms.push(quote! {
+            #label => {
+                if args.len() != #len {
+                    return Err("参数个数不符".into());
+                }
+                let mut args = args.into_iter();
+                #(
+                    let #variables =
+                        <#types as ::composition_native::typed::NativeValue>::from_wire(
+                            args.next().ok_or("缺少参数")?
+                        )?;
+                )*
+                let result = self.#method_name(#(#call_args),*)#await_call?;
+                #convert
+            }
+        });
     }
-    Ok(
-        quote!(#item impl ::composition_native::typed::NativeExport for #ty{
-            fn native_contract()->::composition_compat::Contract{let mut types=::std::collections::BTreeMap::new();let methods=::std::collections::BTreeMap::from([#(#descriptions),*]);::composition_compat::Contract{interface: ::composition_compat::InterfaceId{namespace:#namespace.into(),name:#name.into(),major:#version},types,methods}}
-            fn native_dispatch(self: ::std::rc::Rc<Self>,host: ::composition_native::sdk::Host,method:String,args:Vec<::composition_native::Wire>)->::composition_native::sdk::NativeFuture<::composition_native::sdk::NativeEffect>{Box::pin(async move{let _=&host;match method.as_str(){#(#arms,)*_=>Err("未知方法".into())}})}
-        }),
-    )
+    Ok(quote! {
+        #item
+
+        impl ::composition_native::typed::NativeExport for #ty {
+            fn native_contract() -> ::composition_compat::Contract {
+                let mut types = ::std::collections::BTreeMap::new();
+                let methods = ::std::collections::BTreeMap::from([#(#descriptions),*]);
+                ::composition_compat::Contract {
+                    interface: ::composition_compat::InterfaceId {
+                        namespace: #namespace.into(),
+                        name: #name.into(),
+                        major: #version,
+                    },
+                    types,
+                    methods,
+                }
+            }
+
+            fn native_dispatch(
+                self: ::std::rc::Rc<Self>,
+                host: ::composition_native::sdk::Host,
+                method: String,
+                args: Vec<::composition_native::Wire>,
+            ) -> ::composition_native::sdk::NativeFuture<
+                ::composition_native::sdk::NativeEffect
+            > {
+                Box::pin(async move {
+                    let _ = &host;
+                    match method.as_str() {
+                        #(#arms,)*
+                        _ => Err("未知方法".into()),
+                    }
+                })
+            }
+        }
+    })
 }
 fn first_type(ty: &Type) -> syn::Result<&Type> {
     let Type::Path(path) = ty else {

@@ -334,7 +334,21 @@ impl HttpModel {
             }
         }
         if !request.tools.is_empty() {
-            body["tools"]=json!(request.tools.iter().map(|t|json!({"type":"function","function":{"name":wire_name(&t.name),"description":t.description,"parameters":t.input}})).collect::<Vec<_>>());
+            let tools = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "function": {
+                            "name": wire_name(&tool.name),
+                            "description": tool.description,
+                            "parameters": tool.input,
+                        },
+                    })
+                })
+                .collect::<Vec<_>>();
+            body["tools"] = json!(tools);
         }
         let mut http = self.client.post(&self.endpoint).json(&body);
         if let Some(key) = &self.key {

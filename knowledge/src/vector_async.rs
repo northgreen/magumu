@@ -81,7 +81,10 @@ impl KnowledgeStore {
     fn vector_page(&self, identity: &VectorIdentity, after: u64) -> Result<Vec<VectorRow>> {
         let db = self.db.borrow();
         let mut statement = db.prepare(
-            "SELECT v.id,v.revision,v.embedding FROM vectors v JOIN entries e ON e.id=v.id WHERE v.revision=e.revision AND v.model=?1 AND v.dims=?2 AND v.generation=?3 AND v.id>?4 ORDER BY v.id LIMIT 64"
+            "SELECT v.id,v.revision,v.embedding FROM vectors v \
+             JOIN entries e ON e.id=v.id \
+             WHERE v.revision=e.revision AND v.model=?1 AND v.dims=?2 \
+             AND v.generation=?3 AND v.id>?4 ORDER BY v.id LIMIT 64",
         )?;
         let rows = statement.query_map(
             params![

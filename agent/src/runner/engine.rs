@@ -786,7 +786,17 @@ impl Engine {
                 .clone()
                 .unwrap_or_default();
             let session = self.snapshot.agents[&next].session;
-            self.snapshot.sessions.get_mut(&session).unwrap().messages.push(Message::text("user",format!("Handoff evidence from agent {agent}, run {run}:\n{previous}\nInspect original artifacts before assuming tool completion.")));
+            let evidence = format!(
+                "Handoff evidence from agent {agent}, run {run}:\n\
+                         {previous}\n\
+                         Inspect original artifacts before assuming tool completion."
+            );
+            self.snapshot
+                .sessions
+                .get_mut(&session)
+                .unwrap()
+                .messages
+                .push(Message::text("user", evidence));
             self.assign_internal(task, next);
         }
         self.publish(EventKind::Changed);

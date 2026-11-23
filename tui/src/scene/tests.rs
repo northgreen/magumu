@@ -300,7 +300,18 @@ fn invalid_graphs_control_sequences_and_recycled_ids_are_rejected() {
 }
 #[test]
 fn independent_theme_resolves_palette_links_and_reports_unassigned_groups() {
-    let theme:Theme=serde_json::from_value(json!({"palette":{"accent":"#76d7b4"},"groups":{"sample.text":{"kind":"link","group":"base"},"base":{"kind":"style","foreground":"accent","add":["bold"]}}})).unwrap();
+    let theme: Theme = serde_json::from_value(json!({
+        "palette": {"accent": "#76d7b4"},
+        "groups": {
+            "sample.text": {"kind": "link", "group": "base"},
+            "base": {
+                "kind": "style",
+                "foreground": "accent",
+                "add": ["bold"],
+            },
+        },
+    }))
+    .unwrap();
     let resolved = theme.compile(8).unwrap();
     assert_eq!(
         resolved.style("sample.text").fg,

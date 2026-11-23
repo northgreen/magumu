@@ -35,9 +35,12 @@ impl KnowledgeStore {
             )
             .optional()?
             .unwrap_or((0, 0));
-        let (recorded_input_tokens,recorded_output_tokens)=db.query_row(
-            "SELECT coalesce(sum(input_tokens),0) + (SELECT coalesce(sum(input_tokens),0) FROM semantic_usage),coalesce(sum(output_tokens),0) FROM maintenance_usage",[],
-            |row|Ok((row.get(0)?,row.get(1)?)),
+        let (recorded_input_tokens, recorded_output_tokens) = db.query_row(
+            "SELECT coalesce(sum(input_tokens),0) + \
+             (SELECT coalesce(sum(input_tokens),0) FROM semantic_usage),\
+             coalesce(sum(output_tokens),0) FROM maintenance_usage",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         Ok(SpendingStatus {
             reserved_tokens,

@@ -277,7 +277,11 @@ async fn generate(model: Rc<dyn Model>) -> Result<Vec<ModelEvent>> {
     }
     Ok(events)
 }
-const SSE: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+const SSE: &str = concat!(
+    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: [DONE]\n\n",
+);
 
 /// 计数以服务端实际收到请求为准；最后一次失败后仍监听以发现越界重试。
 async fn failing_server(listener: TcpListener, expected: u32, response: &'static [u8]) -> u32 {
@@ -302,83 +306,212 @@ async fn failing_server(listener: TcpListener, expected: u32, response: &'static
 
 #[tokio::test]
 async fn max_attempts_counts_the_first_request_and_returns_the_last_http_error() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            for attempts in [1, 3] {
-                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let address = listener.local_addr().unwrap();
-                let server = tokio::task::spawn_local(failing_server(
-                    listener,
-                    attempts,
-                    b"HTTP/1.1 503 Busy\r\nRetry-After: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
-                ));
-                let app = Application::new();
-                app.start().await.unwrap();
-                components::adapter::install_builtin(&app).await.unwrap();
-                components::model_budget::install(&app, 4).await.unwrap();
-                let mut config = provider(format!("http://{address}/test"));
-                config.retry.max_attempts = attempts;
-                let models = components::providers::install(&app, &[config]).await.unwrap();
+    tokio::task::LocalSet::new().run_until(scenario()).await;
 
-                let result = generate(models["primary/fast"].clone()).await;
-                assert!(matches!(result, Err(Error::ModelHttp { status: 503, .. })));
-                assert_eq!(server.await.unwrap(), attempts);
+    async fn scenario() {
+        for attempts in [1, 3] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::task::spawn_local(failing_server(
+                listener,
+                attempts,
+                b"HTTP/1.1 503 Busy\r\nRetry-After: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            ));
+            let app = Application::new();
+            app.start().await.unwrap();
+            components::adapter::install_builtin(&app).await.unwrap();
+            components::model_budget::install(&app, 4).await.unwrap();
+            let mut config = provider(format!("http://{address}/test"));
+            config.retry.max_attempts = attempts;
+            let models = components::providers::install(&app, &[config])
+                .await
+                .unwrap();
 
-                app.shutdown().await.unwrap();
-                assert_eq!(app.executor().live_endpoints(), 0);
-            }
-        })
-        .await;
+            let result = generate(models["primary/fast"].clone()).await;
+            assert!(matches!(result, Err(Error::ModelHttp { status: 503, .. })));
+            assert_eq!(server.await.unwrap(), attempts);
+
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        }
+    }
 }
 
 #[tokio::test]
 async fn transport_errors_retry_only_when_enabled_and_before_any_event() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            for enabled in [false, true] {
-                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let address = listener.local_addr().unwrap();
-                let attempts = if enabled { 3 } else { 1 };
-                // 声明未完成的响应体后断开，且不发送任何 SSE 事件。
-                let server = tokio::task::spawn_local(failing_server(
-                    listener,
-                    attempts,
-                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 99\r\nConnection: close\r\n\r\n",
-                ));
-                let app = Application::new();
-                app.start().await.unwrap();
-                components::adapter::install_builtin(&app).await.unwrap();
-                components::model_budget::install(&app, 4).await.unwrap();
-                let mut config = provider(format!("http://{address}/test"));
-                config.retry.transport_errors = enabled;
-                let models = components::providers::install(&app, &[config]).await.unwrap();
+    tokio::task::LocalSet::new().run_until(scenario()).await;
 
-                assert!(matches!(
-                    generate(models["primary/fast"].clone()).await,
-                    Err(Error::ModelTransport { .. })
-                ));
-                assert_eq!(server.await.unwrap(), attempts);
+    async fn scenario() {
+        for enabled in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let attempts = if enabled { 3 } else { 1 };
+            // 声明未完成的响应体后断开，且不发送任何 SSE 事件。
+            let server = tokio::task::spawn_local(failing_server(
+                listener,
+                attempts,
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 99\r\nConnection: close\r\n\r\n",
+            ));
+            let app = Application::new();
+            app.start().await.unwrap();
+            components::adapter::install_builtin(&app).await.unwrap();
+            components::model_budget::install(&app, 4).await.unwrap();
+            let mut config = provider(format!("http://{address}/test"));
+            config.retry.transport_errors = enabled;
+            let models = components::providers::install(&app, &[config])
+                .await
+                .unwrap();
 
-                app.shutdown().await.unwrap();
-                assert_eq!(app.executor().live_endpoints(), 0);
-            }
-        })
-        .await;
+            assert!(matches!(
+                generate(models["primary/fast"].clone()).await,
+                Err(Error::ModelTransport { .. })
+            ));
+            assert_eq!(server.await.unwrap(), attempts);
+
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        }
+    }
 }
 #[tokio::test]
 async fn different_models_share_one_provider_concurrency_slot() {
-    tokio::task::LocalSet::new().run_until(async{let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let active=Rc::new(Cell::new(0));let peak=Rc::new(Cell::new(0));let maximum=peak.clone();let server=tokio::task::spawn_local(async move{let mut workers=vec![];for _ in 0..2{let(mut socket,_)=listener.accept().await.unwrap();let active=active.clone();let peak=maximum.clone();workers.push(tokio::task::spawn_local(async move{let body=request(&mut socket).await;assert!(["remote-fast","remote-large"].contains(&body["model"].as_str().unwrap()));active.set(active.get()+1);peak.set(peak.get().max(active.get()));tokio::time::sleep(Duration::from_millis(60)).await;socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",SSE.len()).as_bytes()).await.unwrap();active.set(active.get()-1);}));}for worker in workers{worker.await.unwrap();}});let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let models=components::providers::install(&app,&[provider(format!("http://{address}/test"))]).await.unwrap();let(first,second)=tokio::join!(generate(models["primary/fast"].clone()),generate(models["primary/large"].clone()));first.unwrap();second.unwrap();server.await.unwrap();assert_eq!(peak.get(),1);app.shutdown().await.unwrap();}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let active = Rc::new(Cell::new(0));
+        let peak = Rc::new(Cell::new(0));
+        let maximum = peak.clone();
+        let server = tokio::task::spawn_local(async move {
+            let mut workers = vec![];
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let active = active.clone();
+                let peak = maximum.clone();
+                workers.push(tokio::task::spawn_local(async move {
+                    let body = request(&mut socket).await;
+                    let remote = body["model"].as_str().unwrap();
+                    assert!(["remote-fast", "remote-large"].contains(&remote));
+                    active.set(active.get() + 1);
+                    peak.set(peak.get().max(active.get()));
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\
+                             Connection: close\r\n\r\n{SSE}",
+                        SSE.len()
+                    );
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                    active.set(active.get() - 1);
+                }));
+            }
+            for worker in workers {
+                worker.await.unwrap();
+            }
+        });
+        let app = Application::new();
+        app.start().await.unwrap();
+        components::adapter::install_builtin(&app).await.unwrap();
+        components::model_budget::install(&app, 4).await.unwrap();
+        let models =
+            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
+                .await
+                .unwrap();
+        let (first, second) = tokio::join!(
+            generate(models["primary/fast"].clone()),
+            generate(models["primary/large"].clone())
+        );
+        first.unwrap();
+        second.unwrap();
+        server.await.unwrap();
+        assert_eq!(peak.get(), 1);
+        app.shutdown().await.unwrap();
+    }
 }
 #[tokio::test]
 async fn provider_retries_only_before_events_and_binds_remote_model_parameters() {
-    tokio::task::LocalSet::new().run_until(async{
- let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let server=tokio::task::spawn_local(async move{for attempt in 0..3{let(mut socket,_)=listener.accept().await.unwrap();let body=request(&mut socket).await;assert_eq!(body["model"],"remote-fast");assert_eq!(body["temperature"],0.3);assert_eq!(body["max_tokens"],1024);let response=if attempt<2{format!("HTTP/1.1 {} Busy\r\nRetry-After: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",if attempt==0{429}else{503}) }else{format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",SSE.len())};socket.write_all(response.as_bytes()).await.unwrap();}});
- let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let models=components::providers::install(&app,&[provider(format!("http://{address}/test"))]).await.unwrap();assert_eq!(models.len(),2);let events=generate(models["primary/fast"].clone()).await.unwrap();assert!(events.iter().any(|event|matches!(event,ModelEvent::Text(text)if text=="ok")));server.await.unwrap();app.shutdown().await.unwrap();assert_eq!(app.executor().live_endpoints(),0);
-}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::task::spawn_local(async move {
+            for attempt in 0..3 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let body = request(&mut socket).await;
+                assert_eq!(body["model"], "remote-fast");
+                assert_eq!(body["temperature"], 0.3);
+                assert_eq!(body["max_tokens"], 1024);
+                let response = if attempt < 2 {
+                    format!(
+                        "HTTP/1.1 {} Busy\r\nRetry-After: 0\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",
+                        if attempt == 0 { 429 } else { 503 }
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",
+                        SSE.len()
+                    )
+                };
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let app = Application::new();
+        app.start().await.unwrap();
+        components::adapter::install_builtin(&app).await.unwrap();
+        components::model_budget::install(&app, 4).await.unwrap();
+        let models =
+            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
+                .await
+                .unwrap();
+        assert_eq!(models.len(), 2);
+        let events = generate(models["primary/fast"].clone()).await.unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event,ModelEvent::Text(text)if text=="ok"))
+        );
+        server.await.unwrap();
+        app.shutdown().await.unwrap();
+        assert_eq!(app.executor().live_endpoints(), 0);
+    }
 }
 #[tokio::test]
 async fn published_output_prevents_replaying_a_broken_stream() {
-    tokio::task::LocalSet::new().run_until(async{let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let count=Rc::new(Cell::new(0));let calls=count.clone();let server=tokio::task::spawn_local(async move{let(mut socket,_)=listener.accept().await.unwrap();calls.set(calls.get()+1);request(&mut socket).await;socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 9999\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n").await.unwrap();drop(socket);assert!(tokio::time::timeout(Duration::from_millis(100),listener.accept()).await.is_err(),"输出后不得重放");});let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let mut config=provider(format!("http://{address}/test"));config.retry.transport_errors=true;let models=components::providers::install(&app,&[config]).await.unwrap();assert!(generate(models["primary/fast"].clone()).await.is_err());server.await.unwrap();assert_eq!(count.get(),1);app.shutdown().await.unwrap();}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let count = Rc::new(Cell::new(0));
+        let calls = count.clone();
+        let server = tokio::task::spawn_local(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            calls.set(calls.get() + 1);
+            request(&mut socket).await;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 9999\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n").await.unwrap();
+            drop(socket);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                    .await
+                    .is_err(),
+                "输出后不得重放"
+            );
+        });
+        let app = Application::new();
+        app.start().await.unwrap();
+        components::adapter::install_builtin(&app).await.unwrap();
+        components::model_budget::install(&app, 4).await.unwrap();
+        let mut config = provider(format!("http://{address}/test"));
+        config.retry.transport_errors = true;
+        let models = components::providers::install(&app, &[config])
+            .await
+            .unwrap();
+        assert!(generate(models["primary/fast"].clone()).await.is_err());
+        server.await.unwrap();
+        assert_eq!(count.get(), 1);
+        app.shutdown().await.unwrap();
+    }
 }
 #[test]
 fn version_two_strictly_separates_provider_and_model_and_rejects_legacy() {
@@ -413,77 +546,282 @@ fn version_two_strictly_separates_provider_and_model_and_rejects_legacy() {
 }
 #[tokio::test]
 async fn permanent_http_errors_do_not_retry_even_with_attempts_remaining() {
-    tokio::task::LocalSet::new().run_until(async{for status in [400,401]{let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let server=tokio::task::spawn_local(async move{let(mut socket,_)=listener.accept().await.unwrap();request(&mut socket).await;socket.write_all(format!("HTTP/1.1 {status} Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();drop(socket);assert!(tokio::time::timeout(Duration::from_millis(80),listener.accept()).await.is_err());});let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let models=components::providers::install(&app,&[provider(format!("http://{address}/test"))]).await.unwrap();assert!(matches!(generate(models["primary/fast"].clone()).await,Err(Error::ModelHttp{status:actual,..})if actual==status));server.await.unwrap();app.shutdown().await.unwrap();}}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        for status in [400, 401] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::task::spawn_local(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                request(&mut socket).await;
+                socket.write_all(format!("HTTP/1.1 {status} Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();
+                drop(socket);
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(80), listener.accept())
+                        .await
+                        .is_err()
+                );
+            });
+            let app = Application::new();
+            app.start().await.unwrap();
+            components::adapter::install_builtin(&app).await.unwrap();
+            components::model_budget::install(&app, 4).await.unwrap();
+            let models =
+                components::providers::install(&app, &[provider(format!("http://{address}/test"))])
+                    .await
+                    .unwrap();
+            assert!(
+                matches!(generate(models["primary/fast"].clone()).await,Err(Error::ModelHttp{status:actual,..})if actual==status)
+            );
+            server.await.unwrap();
+            app.shutdown().await.unwrap();
+        }
+    }
 }
 #[tokio::test]
 async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt() {
-    tokio::task::LocalSet::new().run_until(async{let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let(signal,ready)=tokio::sync::oneshot::channel();let server=tokio::task::spawn_local(async move{let(mut socket,_)=listener.accept().await.unwrap();request(&mut socket).await;socket.write_all(b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 60\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();drop(socket);let _=signal.send(());assert!(tokio::time::timeout(Duration::from_millis(150),listener.accept()).await.is_err());});let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let mut config=provider(format!("http://{address}/test"));config.retry.max_delay_ms=1000;let models=components::providers::install(&app,&[config]).await.unwrap();let cancel=CancellationToken::new();let stop=cancel.clone();let stopped=tokio::task::spawn_local(async move{ready.await.unwrap();tokio::time::sleep(Duration::from_millis(20)).await;stop.cancel();});let(tx,_rx)=tokio::sync::mpsc::channel(8);let result=tokio::time::timeout(Duration::from_millis(500),models["primary/fast"].generate(ModelRequest { messages:vec![],tools:vec![], output_limit: Some(1024) },tx,cancel)).await.unwrap();assert_eq!(result,Err(Error::Cancelled));stopped.await.unwrap();server.await.unwrap();app.shutdown().await.unwrap();}).await;
-}
-#[tokio::test]
-async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            let app = Application::new();
-            app.start().await.unwrap();
-            let mut config = provider("http://127.0.0.1/test".into());
-            assert!(matches!(
-                components::providers::install(&app, std::slice::from_ref(&config)).await,
-                Err(Error::Configuration(_))
-            ));
-            components::adapter::install_builtin(&app).await.unwrap();
-            config.adapter_version = 1;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (signal, ready) = tokio::sync::oneshot::channel();
+        let server = tokio::task::spawn_local(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            request(&mut socket).await;
+            socket.write_all(b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 60\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+            drop(socket);
+            let _ = signal.send(());
             assert!(
-                matches!(
-                    components::providers::install(&app, std::slice::from_ref(&config)).await,
-                    Err(Error::Configuration(_))
-                ),
-                "主版本不匹配不能回退"
-            );
-            config.adapter_version = 2;
-            config.models[0].parameters = serde_json::json!({"messages":[]});
-            assert!(
-                components::providers::install(&app, std::slice::from_ref(&config))
+                tokio::time::timeout(Duration::from_millis(150), listener.accept())
                     .await
                     .is_err()
             );
-            assert!(
-                app.provider(&components::model::interface("primary/fast"))
-                    .await
-                    .unwrap()
-                    .is_none()
-            );
-            config.models[0].parameters = serde_json::json!({});
-            components::model_budget::install(&app, 4).await.unwrap();
-            let models = components::providers::install(&app, &[config])
+        });
+        let app = Application::new();
+        app.start().await.unwrap();
+        components::adapter::install_builtin(&app).await.unwrap();
+        components::model_budget::install(&app, 4).await.unwrap();
+        let mut config = provider(format!("http://{address}/test"));
+        config.retry.max_delay_ms = 1000;
+        let models = components::providers::install(&app, &[config])
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let stopped = tokio::task::spawn_local(async move {
+            ready.await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            stop.cancel();
+        });
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let result = tokio::time::timeout(
+            Duration::from_millis(500),
+            models["primary/fast"].generate(
+                ModelRequest {
+                    messages: vec![],
+                    tools: vec![],
+                    output_limit: Some(1024),
+                },
+                tx,
+                cancel,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Err(Error::Cancelled));
+        stopped.await.unwrap();
+        server.await.unwrap();
+        app.shutdown().await.unwrap();
+    }
+}
+#[tokio::test]
+async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback() {
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let app = Application::new();
+        app.start().await.unwrap();
+        let mut config = provider("http://127.0.0.1/test".into());
+        assert!(matches!(
+            components::providers::install(&app, std::slice::from_ref(&config)).await,
+            Err(Error::Configuration(_))
+        ));
+        components::adapter::install_builtin(&app).await.unwrap();
+        config.adapter_version = 1;
+        assert!(
+            matches!(
+                components::providers::install(&app, std::slice::from_ref(&config)).await,
+                Err(Error::Configuration(_))
+            ),
+            "主版本不匹配不能回退"
+        );
+        config.adapter_version = 2;
+        config.models[0].parameters = serde_json::json!({"messages":[]});
+        assert!(
+            components::providers::install(&app, std::slice::from_ref(&config))
                 .await
-                .unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::channel(8);
-            assert!(
-                matches!(
-                    models["primary/fast"]
-                        .generate(
-                            ModelRequest {
-                                messages: vec![],
-                                tools: vec![],
-                                output_limit: Some(2049)
-                            },
-                            tx,
-                            CancellationToken::new()
-                        )
-                        .await,
-                    Err(Error::InvalidArguments(_))
-                ),
-                "超过模型输出上限必须在网络请求前拒绝"
-            );
-            app.shutdown().await.unwrap();
-        })
-        .await;
+                .is_err()
+        );
+        assert!(
+            app.provider(&components::model::interface("primary/fast"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        config.models[0].parameters = serde_json::json!({});
+        components::model_budget::install(&app, 4).await.unwrap();
+        let models = components::providers::install(&app, &[config])
+            .await
+            .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        assert!(
+            matches!(
+                models["primary/fast"]
+                    .generate(
+                        ModelRequest {
+                            messages: vec![],
+                            tools: vec![],
+                            output_limit: Some(2049)
+                        },
+                        tx,
+                        CancellationToken::new()
+                    )
+                    .await,
+                Err(Error::InvalidArguments(_))
+            ),
+            "超过模型输出上限必须在网络请求前拒绝"
+        );
+        app.shutdown().await.unwrap();
+    }
 }
 #[tokio::test]
 async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request() {
-    tokio::task::LocalSet::new().run_until(async{let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let(signal,ready)=tokio::sync::oneshot::channel();let server=tokio::task::spawn_local(async move{let(mut socket,_)=listener.accept().await.unwrap();request(&mut socket).await;let _=signal.send(());tokio::time::sleep(Duration::from_millis(100)).await;socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",SSE.len()).as_bytes()).await.unwrap();drop(socket);assert!(tokio::time::timeout(Duration::from_millis(80),listener.accept()).await.is_err());});let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let models=components::providers::install(&app,&[provider(format!("http://{address}/test"))]).await.unwrap();let first=models["primary/fast"].clone();let first=tokio::task::spawn_local(async move{generate(first).await});ready.await.unwrap();let cancel=CancellationToken::new();let stop=cancel.clone();let cancel_task=tokio::task::spawn_local(async move{tokio::time::sleep(Duration::from_millis(10)).await;stop.cancel();});let(tx,_rx)=tokio::sync::mpsc::channel(8);assert_eq!(tokio::time::timeout(Duration::from_millis(500),models["primary/large"].generate(ModelRequest{messages:vec![],tools:vec![],output_limit:Some(1024)},tx,cancel)).await.unwrap(),Err(Error::Cancelled));cancel_task.await.unwrap();first.await.unwrap().unwrap();server.await.unwrap();app.shutdown().await.unwrap();}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (signal, ready) = tokio::sync::oneshot::channel();
+        let server = tokio::task::spawn_local(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            request(&mut socket).await;
+            let _ = signal.send(());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",
+                        SSE.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            drop(socket);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(80), listener.accept())
+                    .await
+                    .is_err()
+            );
+        });
+        let app = Application::new();
+        app.start().await.unwrap();
+        components::adapter::install_builtin(&app).await.unwrap();
+        components::model_budget::install(&app, 4).await.unwrap();
+        let models =
+            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
+                .await
+                .unwrap();
+        let first = models["primary/fast"].clone();
+        let first = tokio::task::spawn_local(async move { generate(first).await });
+        ready.await.unwrap();
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let cancel_task = tokio::task::spawn_local(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            stop.cancel();
+        });
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_millis(500),
+                models["primary/large"].generate(
+                    ModelRequest {
+                        messages: vec![],
+                        tools: vec![],
+                        output_limit: Some(1024)
+                    },
+                    tx,
+                    cancel
+                )
+            )
+            .await
+            .unwrap(),
+            Err(Error::Cancelled)
+        );
+        cancel_task.await.unwrap();
+        first.await.unwrap().unwrap();
+        server.await.unwrap();
+        app.shutdown().await.unwrap();
+    }
 }
 #[tokio::test]
 async fn cancelling_an_active_provider_stream_closes_the_connection_and_cleans_attempt_observers() {
-    tokio::task::LocalSet::new().run_until(async{let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let(signal,ready)=tokio::sync::oneshot::channel();let server=tokio::task::spawn_local(async move{let(mut socket,_)=listener.accept().await.unwrap();request(&mut socket).await;socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();let _=signal.send(());let mut byte=[0];let count=tokio::time::timeout(Duration::from_secs(1),socket.read(&mut byte)).await.unwrap().unwrap();assert_eq!(count,0,"取消后必须关闭未完成响应");});let app=Application::new();app.start().await.unwrap();components::adapter::install_builtin(&app).await.unwrap();components::model_budget::install(&app,4).await.unwrap();let models=components::providers::install(&app,&[provider(format!("http://{address}/test"))]).await.unwrap();let cancel=CancellationToken::new();let stop=cancel.clone();let cancellation=tokio::task::spawn_local(async move{ready.await.unwrap();stop.cancel();});let(tx,_rx)=tokio::sync::mpsc::channel(8);assert_eq!(tokio::time::timeout(Duration::from_secs(1),models["primary/fast"].generate(ModelRequest{messages:vec![],tools:vec![],output_limit:Some(1024)},tx,cancel)).await.unwrap(),Err(Error::Cancelled));cancellation.await.unwrap();server.await.unwrap();app.shutdown().await.unwrap();assert_eq!(app.executor().live_endpoints(),0);}).await;
+    tokio::task::LocalSet::new().run_until(scenario()).await;
+
+    async fn scenario() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (signal, ready) = tokio::sync::oneshot::channel();
+        let server = tokio::task::spawn_local(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            request(&mut socket).await;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+            let _ = signal.send(());
+            let mut byte = [0];
+            let count = tokio::time::timeout(Duration::from_secs(1), socket.read(&mut byte))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(count, 0, "取消后必须关闭未完成响应");
+        });
+        let app = Application::new();
+        app.start().await.unwrap();
+        components::adapter::install_builtin(&app).await.unwrap();
+        components::model_budget::install(&app, 4).await.unwrap();
+        let models =
+            components::providers::install(&app, &[provider(format!("http://{address}/test"))])
+                .await
+                .unwrap();
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let cancellation = tokio::task::spawn_local(async move {
+            ready.await.unwrap();
+            stop.cancel();
+        });
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                models["primary/fast"].generate(
+                    ModelRequest {
+                        messages: vec![],
+                        tools: vec![],
+                        output_limit: Some(1024)
+                    },
+                    tx,
+                    cancel
+                )
+            )
+            .await
+            .unwrap(),
+            Err(Error::Cancelled)
+        );
+        cancellation.await.unwrap();
+        server.await.unwrap();
+        app.shutdown().await.unwrap();
+        assert_eq!(app.executor().live_endpoints(), 0);
+    }
 }

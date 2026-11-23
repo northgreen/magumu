@@ -58,7 +58,16 @@ impl Tool for Builtin {
                     if ctx.cancel.is_cancelled() {
                         return Err(Error::Cancelled);
                     }
-                    tokio::fs::write(&path,args["replacement"].as_str().unwrap_or("")).await.map_err(|e|Error::PartialEffects(format!("write to {} failed after it may have started: {e}; re-read before retrying",path.display())))?;
+                    let replacement = args["replacement"].as_str().unwrap_or("");
+                    tokio::fs::write(&path, replacement)
+                        .await
+                        .map_err(|error| {
+                            Error::PartialEffects(format!(
+                                "write to {} failed after it may have started: \
+                             {error}; re-read before retrying",
+                                path.display()
+                            ))
+                        })?;
                     Ok(json!({"written":true}))
                 }
                 "fs.search" => search(&ctx, path, args["query"].as_str().unwrap_or("")).await,
@@ -103,7 +112,11 @@ async fn search(ctx: &ToolContext, path: PathBuf, query: &str) -> Result<Value> 
         {
             for (i, line) in text.lines().enumerate() {
                 if line.contains(query) {
-                    matches.push(json!({"path":path.strip_prefix(&ctx.workspace).unwrap_or(&path),"line":i+1,"text":line.chars().take(500).collect::<String>()}));
+                    matches.push(json!({
+                        "path": path.strip_prefix(&ctx.workspace).unwrap_or(&path),
+                        "line": i + 1,
+                        "text": line.chars().take(500).collect::<String>(),
+                    }));
                     if matches.len() >= 200 {
                         return Ok(json!({"matches":matches,"truncated":true}));
                     }
@@ -157,14 +170,31 @@ async fn execute_process(ctx: ToolContext, args: Value) -> Result<Value> {
     };
     let out = tokio::task::spawn_local(read(Box::new(stdout)));
     let err = tokio::task::spawn_local(read(Box::new(stderr)));
-    let status = tokio::select! {biased;_=ctx.cancel.cancelled()=>{terminate_group(pid).await;let _=child.kill().await;child.wait().await?;None},status=child.wait()=>Some(status?)};
+    let status = tokio::select! {
+        biased;
+        _ = ctx.cancel.cancelled() => {
+            terminate_group(pid).await;
+            let _ = child.kill().await;
+            child.wait().await?;
+            None
+        },
+        status = child.wait() => Some(status?),
+    };
     let mut capture = Box::pin(async move {
         Ok::<_, Error>((
             out.await.map_err(|e| Error::Io(e.to_string()))??,
             err.await.map_err(|e| Error::Io(e.to_string()))??,
         ))
     });
-    let ((stdout, truncated_out), (stderr, truncated_err)) = tokio::select! {biased;_=ctx.cancel.cancelled()=>{terminate_group(pid).await;let _=capture.await;return Err(Error::Cancelled);},result=&mut capture=>result?};
+    let ((stdout, truncated_out), (stderr, truncated_err)) = tokio::select! {
+        biased;
+        _ = ctx.cancel.cancelled() => {
+            terminate_group(pid).await;
+            let _ = capture.await;
+            return Err(Error::Cancelled);
+        },
+        result = &mut capture => result?,
+    };
     if status.is_none() {
         return Err(Error::Cancelled);
     }

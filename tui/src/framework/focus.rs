@@ -93,7 +93,15 @@ impl<B> Desktop<B> {
             .get(&id)
             .ok_or(FrameworkError::UnknownWindow)?
             .clone();
-        let children=self.windows.values().filter(|window|matches!(&window.mode,WindowMode::Floating(p) if p.anchor==Anchor::Window(id))).map(|w|w.id).collect::<Vec<_>>();
+        let children = self
+            .windows
+            .values()
+            .filter(|window| {
+                matches!(&window.mode, WindowMode::Floating(placement)
+                    if placement.anchor == Anchor::Window(id))
+            })
+            .map(|window| window.id)
+            .collect::<Vec<_>>();
         for child in children {
             self.close_window(child)?;
         }

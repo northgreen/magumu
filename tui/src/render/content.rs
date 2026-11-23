@@ -278,7 +278,35 @@ pub(crate) fn build(
                 .values()
                 .filter(|i| !i.expired && i.answer.is_none())
                 .collect::<Vec<_>>();
-            let pages=pending.iter().enumerate().map(|(index,i)|styled_text(&format!("REQUEST {} of {} · ↑↓ select\nAgent {} · Task {} · Run {} · Lease {}\nWorkspace: {}\n\n{}\n\ny允许 / n拒绝 · /answer {} allow|deny|回答文本",index+1,pending.len(),i.agent,i.task,i.run,i.lease,ui.snapshot.agents.get(&i.agent).map(|a|a.workspace.display().to_string()).unwrap_or_default(),serde_json::to_string_pretty(&i.kind).unwrap_or_default(),i.id))).collect();
+            let pages = pending
+                .iter()
+                .enumerate()
+                .map(|(index, interaction)| {
+                    let workspace = ui
+                        .snapshot
+                        .agents
+                        .get(&interaction.agent)
+                        .map(|agent| agent.workspace.display().to_string())
+                        .unwrap_or_default();
+                    let details =
+                        serde_json::to_string_pretty(&interaction.kind).unwrap_or_default();
+                    styled_text(&format!(
+                        "REQUEST {} of {} · ↑↓ select\n\
+                     Agent {} · Task {} · Run {} · Lease {}\n\
+                     Workspace: {}\n\n{}\n\n\
+                     y允许 / n拒绝 · /answer {} allow|deny|回答文本",
+                        index + 1,
+                        pending.len(),
+                        interaction.agent,
+                        interaction.task,
+                        interaction.run,
+                        interaction.lease,
+                        workspace,
+                        details,
+                        interaction.id,
+                    ))
+                })
+                .collect();
             Projection {
                 blocks: vec![],
                 lines: styled_text("No pending requests"),
@@ -316,7 +344,23 @@ pub(crate) fn build(
             for c in &ui.snapshot.components {
                 text.push_str(&format!(
                     "\n{} {} {} epoch={} parent={} retired={} receipts={}\n导出：{:?}\n需要：{:?}\n依赖：{:?}\n阻塞：{:?}{}{}",
-                    c.id,c.name,c.state,c.epoch,c.parent.as_deref().unwrap_or("根"),c.retired,c.pending_effects,c.provides,c.requires,c.dependencies,c.blockers,c.failed_effect.as_ref().map(|effect|format!("\n清理失败：{effect}")).unwrap_or_default(),c.error.as_ref().map(|error|format!("\n错误：{error}")).unwrap_or_default()
+                    c.id,
+                    c.name,
+                    c.state,
+                    c.epoch,
+                    c.parent.as_deref().unwrap_or("根"),
+                    c.retired,
+                    c.pending_effects,
+                    c.provides,
+                    c.requires,
+                    c.dependencies,
+                    c.blockers,
+                    c.failed_effect.as_ref()
+                        .map(|effect| format!("\n清理失败：{effect}"))
+                        .unwrap_or_default(),
+                    c.error.as_ref()
+                        .map(|error| format!("\n错误：{error}"))
+                        .unwrap_or_default(),
                 ));
             }
             Projection::text(text)
