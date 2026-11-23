@@ -24,11 +24,18 @@ impl KnowledgeStore {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let page = self.vector_page(&identity, after)?;
+            let mut page = self.vector_page(&identity, after)?;
             if page.is_empty() {
                 break;
             }
             after = page.last().unwrap().0;
+            // 不允许排除来源占据向量前500名，亦不为它计算相似度。
+            page.retain(|(id, revision, _)| {
+                !query.visible.contains(id)
+                    && self.get(principal, *id).is_ok_and(|entry| {
+                        entry.revision == *revision && query.selection.permits(&entry)
+                    })
+            });
             let identity = identity.clone();
             let vector = vector.clone();
             let scoring = tokio::task::spawn_blocking(move || score_page(page, identity, vector));
@@ -42,7 +49,7 @@ impl KnowledgeStore {
             best.truncate(500);
             tokio::task::yield_now().await;
         }
-        let mut scores = self.lexical_scores(&query.text)?;
+        let mut scores = self.lexical_scores(&query)?;
         let revisions: BTreeMap<_, _> = best
             .iter()
             .map(|(id, revision, _)| (*id, *revision))
@@ -56,7 +63,13 @@ impl KnowledgeStore {
             }
         }
         let visible: BTreeSet<_> = query.visible.into_iter().collect();
-        let mut hits = self.authorized_hits(principal, scores, &visible, query.limit as usize)?;
+        let mut hits = self.authorized_hits(
+            principal,
+            scores,
+            &visible,
+            &query.selection,
+            query.limit as usize,
+        )?;
         // SQLite页之间可发生更新/撤权；旧向量不能把新正文误当成原版本。
         hits.retain(|hit| {
             revisions

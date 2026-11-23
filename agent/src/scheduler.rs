@@ -107,6 +107,7 @@ impl Engine {
                 cancel: cancel.clone(),
                 pause: false,
                 handoff: None,
+                knowledge_visible: vec![],
             },
         );
         let worker = crate::runner::Worker {

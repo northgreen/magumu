@@ -88,6 +88,137 @@ fn embedding_reply(vector: &[f64]) -> serde_json::Value {
         "usage": {"prompt_tokens": 5},
     })
 }
+fn search_query(text: &str) -> knowledge::SearchQuery {
+    knowledge::SearchQuery {
+        text: text.into(),
+        limit: 10,
+        visible: vec![],
+        selection: knowledge::SearchSelection {
+            kinds: None,
+            note_scope: Some("scope".into()),
+        },
+    }
+}
+
+#[tokio::test]
+async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
+            let (runtime, mut semantic) = setup(&url).await;
+            let mut rerank = model(&url.replace("embeddings", "rerank"));
+            rerank.model = "rerank-local".into();
+            semantic.config.rerank = Some(rerank);
+            let source = evidence(&runtime);
+            // 排除来源先占满旧100条向量候选配额。
+            for index in 0..101 {
+                runtime
+                    .store
+                    .write(
+                        "reader",
+                        knowledge::Draft {
+                            kind: knowledge::EntryKind::Note {
+                                session: Some(
+                                    if index % 2 == 0 { "scope" } else { "foreign" }.into(),
+                                ),
+                                condition: None,
+                            },
+                            content: format!("needle excluded note {index}"),
+                            sources: vec![source.clone()],
+                        },
+                    )
+                    .unwrap();
+            }
+            let mut ids = Vec::new();
+            for content in ["needle already visible", "needle selected memory"] {
+                ids.push(
+                    runtime
+                        .store
+                        .write(
+                            "reader",
+                            knowledge::Draft {
+                                kind: knowledge::EntryKind::Memory(
+                                    knowledge::Category::Architecture,
+                                ),
+                                content: content.into(),
+                                sources: vec![source.clone()],
+                            },
+                        )
+                        .unwrap()
+                        .id,
+                );
+            }
+            *runtime.semantic.borrow_mut() = Some(semantic.clone());
+            let server = tokio::task::spawn_local(async move {
+                for input in ["needle selected memory", "needle", "rerank"] {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let body = request(&mut socket).await;
+                    if input == "rerank" {
+                        assert_eq!(
+                            body["documents"],
+                            serde_json::json!(["needle selected memory"])
+                        );
+                        response(
+                            &mut socket,
+                            serde_json::json!({
+                                "results": [{"index": 0}],
+                                "usage": {"total_tokens": 5},
+                            }),
+                        )
+                        .await;
+                    } else {
+                        assert_eq!(body["input"], input);
+                        response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
+                    }
+                }
+            });
+            let mut query = search_query("needle");
+            query.limit = 1;
+            query.visible = vec![ids[0]];
+            query.selection.kinds = Some(vec![knowledge::SearchKind::Memory]);
+            let entries = runtime
+                .store
+                .search("reader", query.clone(), None, None)
+                .unwrap()
+                .into_iter()
+                .map(|hit| hit.entry)
+                .collect();
+            let crate::runner::Authorization::Pending(rx) = runtime.start_semantic(
+                "reader".into(),
+                query,
+                SearchPage {
+                    entries,
+                    hits: vec![],
+                    next_offset: None,
+                },
+            ) else {
+                panic!()
+            };
+            let crate::components::policy::Answer::Knowledge { page } =
+                tokio::time::timeout(std::time::Duration::from_secs(5), rx)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(page.entries.len(), 1);
+            assert_eq!(page.entries[0].id, ids[1]);
+            assert_eq!(
+                runtime
+                    .store
+                    .spending_status(86_400_000, crate::now_ms())
+                    .unwrap()
+                    .reserved_tokens,
+                3072
+            );
+            server.await.unwrap();
+            semantic.application.shutdown().await.unwrap();
+        })
+        .await;
+}
 fn model(url: &str) -> SemanticModel {
     SemanticModel {
         provider: "local".into(),
@@ -103,6 +234,76 @@ fn model(url: &str) -> SemanticModel {
         window_money_micros: 1024 * 100,
         price_per_million_micros: 1_000_000,
     }
+}
+
+#[tokio::test]
+async fn maintenance_and_semantic_requests_consume_one_persistent_project_limit() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
+            let (runtime, semantic) = setup(&url).await;
+            let mut model = model(&url);
+            model.window_tokens = 2048;
+            let maintenance = knowledge::MaintenanceConfig {
+                enabled: true,
+                model: "maintenance".into(),
+                window_ms: model.window_ms,
+                window_tokens: model.window_tokens,
+                max_request_tokens: 1024,
+                window_money_micros: Some(model.window_money_micros),
+                price_per_million_micros: Some(model.price_per_million_micros),
+                ..Default::default()
+            };
+            runtime
+                .store
+                .reserve_budget(&maintenance, crate::now_ms())
+                .unwrap();
+            let server = tokio::task::spawn_local(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                assert_eq!(request(&mut socket).await["input"], "first");
+                response(&mut socket, embedding_reply(&[1.0, 0.1])).await;
+                listener
+            });
+            semantic
+                .embed_checked(
+                    &runtime.store,
+                    &model,
+                    "first".into(),
+                    CancellationToken::new(),
+                    || Ok(()),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                semantic
+                    .embed_checked(
+                        &runtime.store,
+                        &model,
+                        "over limit".into(),
+                        CancellationToken::new(),
+                        || Ok(())
+                    )
+                    .await,
+                Err(Error::Knowledge(knowledge::Error::Budget))
+            ));
+            let listener = server.await.unwrap();
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                runtime
+                    .store
+                    .spending_status(model.window_ms, crate::now_ms())
+                    .unwrap()
+                    .reserved_tokens,
+                2048
+            );
+            semantic.application.shutdown().await.unwrap();
+        })
+        .await;
 }
 async fn setup(url: &str) -> (KnowledgeRuntime, SemanticRuntime) {
     let runtime = KnowledgeRuntime::open(
@@ -184,6 +385,46 @@ fn evidence(runtime: &KnowledgeRuntime) -> knowledge::SourceRef {
     );
     source
 }
+
+#[test]
+fn visible_ids_do_not_hide_new_revisions_or_bypass_current_authority() {
+    let runtime = KnowledgeRuntime::open(
+        Path::new(":memory:"),
+        knowledge::ProjectIdentity {
+            repository: "test".into(),
+            scope: "repository".into(),
+        },
+    )
+    .unwrap();
+    let source = evidence(&runtime);
+    let draft = knowledge::Draft {
+        kind: knowledge::EntryKind::Memory(knowledge::Category::Architecture),
+        content: "same content".into(),
+        sources: vec![source],
+    };
+    let first = runtime.store.write("reader", draft.clone()).unwrap();
+    let second = runtime.store.write("reader", draft.clone()).unwrap();
+    assert_eq!(
+        runtime.visible_ids("reader", std::slice::from_ref(&first)),
+        vec![first.id]
+    );
+    let updated = runtime
+        .store
+        .update("reader", first.id, first.revision, draft)
+        .unwrap();
+    assert!(
+        runtime
+            .visible_ids("reader", std::slice::from_ref(&first))
+            .is_empty()
+    );
+    assert_eq!(
+        runtime.visible_ids("reader", std::slice::from_ref(&updated)),
+        vec![first.id]
+    );
+    assert_ne!(first.id, second.id);
+    runtime.authority.grants.borrow_mut().remove("reader");
+    assert!(runtime.visible_ids("reader", &[updated, second]).is_empty());
+}
 #[tokio::test]
 async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admission() {
     tokio::task::LocalSet::new()
@@ -234,15 +475,12 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
             });
             let authorization = runtime.start_semantic(
                 "reader".into(),
-                "unmatched".into(),
-                10,
-                "scope".into(),
+                search_query("unmatched"),
                 SearchPage {
                     entries: vec![],
                     hits: vec![],
                     next_offset: None,
                 },
-                vec![],
             );
             let crate::runner::Authorization::Pending(rx) = authorization else {
                 panic!()
@@ -447,15 +685,12 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                 });
                 let crate::runner::Authorization::Pending(answer) = runtime.start_semantic(
                     "reader".into(),
-                    "unmatched".into(),
-                    10,
-                    "scope".into(),
+                    search_query("unmatched"),
                     SearchPage {
                         entries: vec![],
                         hits: vec![],
                         next_offset: None,
                     },
-                    vec![],
                 ) else {
                     panic!()
                 };

@@ -90,14 +90,20 @@ fn chat_delta(chat: u32, request: &Value) -> Value {
                 "content": "Alpha retained system fact",
             }),
         ),
-        2 => call(
+        2 => {
+            // 写入结果已交给模型；先真实回收它，再验证未可见候选的语义路径。
+            let mut delta = call("ctx_reduce", json!({"message": 3}));
+            delta["content"] = json!("padding ".repeat(700));
+            delta
+        }
+        3 => call(
             "ctx_search",
             json!({
                 "query": "unmatched semantic query",
                 "sources": ["memory"],
             }),
         ),
-        3 => {
+        4 => {
             let output = request["messages"]
                 .as_array()
                 .unwrap()
@@ -122,7 +128,7 @@ fn chat_delta(chat: u32, request: &Value) -> Value {
 }
 async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
     let mut chat = 0;
-    for _ in 0..6 {
+    for _ in 0..7 {
         let (mut socket, _) = listener.accept().await.unwrap();
         let (path, request) = read(&mut socket).await;
         counter.set(counter.get() + 1);
@@ -156,7 +162,7 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
                 let frame = json!({
                     "choices": [{
                         "delta": delta,
-                        "finish_reason": if chat < 3 { "tool_calls" } else { "stop" },
+                        "finish_reason": if chat < 4 { "tool_calls" } else { "stop" },
                     }],
                     "usage": {
                         "prompt_tokens": 30,
@@ -173,7 +179,7 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
             _ => panic!("未授权端点{path}"),
         }
     }
-    assert_eq!(chat, 3);
+    assert_eq!(chat, 4);
 }
 fn configuration(base: &str) -> Config {
     let mut config = Config::demo();
@@ -221,12 +227,9 @@ async fn until_complete(client: &Client, task: Id) -> u32 {
                 .unwrap();
         responses += 1;
         if snapshot.tasks[&task].state == TaskState::AwaitingReview {
-            assert!(
-                snapshot
-                    .runs
-                    .values()
-                    .any(|run| run.text == "SEMANTIC_INTEGRATION_OK")
-            );
+            assert!(snapshot.runs.values().any(
+                |run| run.text == format!("{}SEMANTIC_INTEGRATION_OK", "padding ".repeat(700))
+            ));
             return responses;
         }
         assert_ne!(
@@ -283,7 +286,7 @@ async fn check_application() {
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     assert_eq!(seen.get(), 0, "显式搜索前零语义/维护HTTP");
 
-    // 触发：真实agent先写事实，再通过工具策略请求无字面命中的语义检索。
+    // 触发：真实agent写事实并回收结果，再请求无字面命中的语义检索。
     let agent = client
         .command(Command::CreateAgent {
             name: "semantic".into(),
@@ -319,6 +322,9 @@ async fn check_application() {
     .await
     .unwrap();
     assert!(responses > 5);
+    let snapshot = client.snapshot().await.unwrap();
+    let session = &snapshot.sessions[&snapshot.agents[&agent].session];
+    assert!(session.recovery.hidden(3));
     assert_eq!(runtime.status().unwrap().spending.recorded_input_tokens, 13);
     server.await.unwrap();
 

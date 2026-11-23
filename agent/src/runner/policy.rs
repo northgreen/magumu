@@ -191,7 +191,7 @@ impl Engine {
                 return self.knowledge_tool(&a, &t, &spec.name, call.arguments);
             }
             "ctx_reduce" | "ctx_expand" | "ctx_search" => {
-                return self.context_tool(&a, &t, &spec.name, call.arguments);
+                return self.context_tool(run, &a, &t, &spec.name, call.arguments);
             }
             "agent.send" => {
                 let to = call.arguments["to"]

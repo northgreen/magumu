@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 impl Engine {
     pub(super) fn context_tool(
         &mut self,
+        run: Id,
         agent: &Agent,
         task: &Task,
         name: &str,
@@ -15,7 +16,7 @@ impl Engine {
         if let Some(runtime) = &self.knowledge {
             runtime.ingest(&self.snapshot)?;
             if name == "ctx_search" {
-                return self.knowledge_search(agent, task, args);
+                return self.knowledge_search(run, agent, task, args);
             }
             if name == "ctx_expand" && args.get("source").is_some() {
                 return self.knowledge_expand(agent, task, args);

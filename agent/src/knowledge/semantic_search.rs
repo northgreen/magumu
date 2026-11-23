@@ -19,57 +19,26 @@ pub struct SearchPage {
     pub hits: Vec<ArchiveHit>,
     pub next_offset: Option<u64>,
 }
-impl SearchPage {
-    pub(super) fn filter_sources(&mut self, sources: &[String]) {
-        if sources.is_empty() {
-            return;
-        }
-        self.hits.retain(|hit| sources.contains(&hit.kind));
-        self.entries.retain(|entry| {
-            sources.iter().any(|kind| {
-                kind == match &entry.kind {
-                    knowledge::EntryKind::Memory(_) => "memory",
-                    knowledge::EntryKind::Note { .. } => "note",
-                    knowledge::EntryKind::Primer { .. } => "primer",
-                }
-            })
-        });
-    }
-}
 impl KnowledgeRuntime {
     pub(super) fn start_semantic(
         &self,
         principal: String,
-        query: String,
-        limit: u32,
-        scope: String,
+        search: knowledge::SearchQuery,
         mut page: SearchPage,
-        selected: Vec<String>,
     ) -> crate::runner::Authorization {
         let runtime = self.clone();
         let semantic = self.semantic.borrow().clone().unwrap();
         let (mut tx, rx) = tokio::sync::oneshot::channel();
         tokio::task::spawn_local(async move {
             let cancel = semantic.application.cancellation().child_token();
-            let work = runtime.semantic_search(
-                &semantic,
-                &principal,
-                knowledge::SearchQuery {
-                    text: query,
-                    limit,
-                    visible: vec![],
-                },
-                scope,
-                &mut page,
-                cancel.clone(),
-            );
+            let work =
+                runtime.semantic_search(&semantic, &principal, search, &mut page, cancel.clone());
             let result = tokio::select! {
                 biased;
                 _ = tx.closed() => { cancel.cancel(); return; }
                 result = work => result,
             };
             cancel.cancel();
-            page.filter_sources(&selected);
             let _ = tx.send(result.map(|()| crate::components::policy::Answer::Knowledge { page }));
         });
         crate::runner::Authorization::Pending(rx)
@@ -79,7 +48,6 @@ impl KnowledgeRuntime {
         semantic: &semantic::SemanticRuntime,
         principal: &str,
         query: knowledge::SearchQuery,
-        scope: String,
         page: &mut SearchPage,
         cancel: CancellationToken,
     ) -> Result<()> {
@@ -98,7 +66,12 @@ impl KnowledgeRuntime {
             // 单次工作至多100条，剩余条目下次显式检索继续；不在draw后台悄悄付费。
             for entry in self
                 .store
-                .vector_candidates(principal, &identity, Some(&scope))
+                .vector_candidates_selected(
+                    principal,
+                    &identity,
+                    query.selection.note_scope.as_deref(),
+                    &query,
+                )
                 .map_err(bridge)?
             {
                 if !matches!(
@@ -106,8 +79,7 @@ impl KnowledgeRuntime {
                     knowledge::EntryState::Active
                         | knowledge::EntryState::Pending
                         | knowledge::EntryState::Ready
-                ) || matches!(&entry.kind, knowledge::EntryKind::Note { session, .. } if session.as_ref() != Some(&scope))
-                {
+                ) {
                     continue;
                 }
                 if !self
@@ -167,10 +139,8 @@ impl KnowledgeRuntime {
             self.same_provider(semantic, &config.interface, binding)
                 .await?;
         }
-        page.entries.retain(|entry| {
-            !matches!(&entry.kind,
-            knowledge::EntryKind::Note { session, .. } if session.as_ref() != Some(&scope))
-        });
+        page.entries
+            .retain(|entry| query.selection.permits(entry) && !query.visible.contains(&entry.id));
         if let Some(config) = &semantic.config.rerank
             && !page.entries.is_empty()
         {

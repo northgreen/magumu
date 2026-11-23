@@ -44,7 +44,49 @@ pub struct GitConfig {
     pub before_unix_seconds: u64,
     pub timeout_ms: u64,
 }
+/// 价格属于单个模型，窗口与硬上限属于项目共享账本。
+#[derive(PartialEq, Eq)]
+struct ProjectBudget {
+    window_ms: u64,
+    tokens: u64,
+    money_micros: Option<u64>,
+}
+impl From<&SemanticModel> for ProjectBudget {
+    fn from(model: &SemanticModel) -> Self {
+        Self {
+            window_ms: model.window_ms,
+            tokens: model.window_tokens,
+            money_micros: Some(model.window_money_micros),
+        }
+    }
+}
+impl From<&next_knowledge::MaintenanceConfig> for ProjectBudget {
+    fn from(config: &next_knowledge::MaintenanceConfig) -> Self {
+        Self {
+            window_ms: config.window_ms,
+            tokens: config.window_tokens,
+            money_micros: config.window_money_micros,
+        }
+    }
+}
 impl RetrievalConfig {
+    /// 同一SQLite账本只接受一个项目窗口；未启用维护时不施加其默认限额。
+    pub fn validate_project_budget(
+        &self,
+        maintenance: &next_knowledge::MaintenanceConfig,
+    ) -> Result<()> {
+        if !maintenance.enabled {
+            return Ok(());
+        }
+        for model in [&self.embedding, &self.rerank].into_iter().flatten() {
+            if ProjectBudget::from(model) != ProjectBudget::from(maintenance) {
+                return Err(Error::Configuration(
+                    "retrieval与knowledge必须共用项目费用窗口和硬限额".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
     pub fn validate(&self, providers: &[super::ProviderConfig]) -> Result<()> {
         if self.conditions.len() > 64 {
             return Err(Error::Configuration("最多64个条件检查器".into()));
@@ -128,9 +170,7 @@ impl RetrievalConfig {
             }
         }
         if let (Some(embed), Some(rank)) = (&self.embedding, &self.rerank)
-            && (embed.window_ms != rank.window_ms
-                || embed.window_tokens != rank.window_tokens
-                || embed.window_money_micros != rank.window_money_micros)
+            && ProjectBudget::from(embed) != ProjectBudget::from(rank)
         {
             return Err(Error::Configuration(
                 "embedding/rerank必须共用项目费用窗口和硬限额".into(),

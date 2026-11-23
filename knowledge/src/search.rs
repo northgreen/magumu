@@ -15,11 +15,47 @@ pub struct VectorIdentity {
     pub generation: u64,
 }
 #[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "knowledge.query", version = 1)]
+#[component_value(name = "knowledge.query", version = 2)]
 pub struct SearchQuery {
     pub text: String,
     pub limit: u32,
     pub visible: Vec<u64>,
+    pub selection: SearchSelection,
+}
+/// 候选约束在任何名额截断或远端调用前应用；None保留完整本地检索。
+#[derive(Clone, Debug, Default, ComponentValue)]
+#[component_value(name = "knowledge.search_selection", version = 1)]
+pub struct SearchSelection {
+    pub kinds: Option<Vec<SearchKind>>,
+    pub note_scope: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[component_value(name = "knowledge.search_kind", version = 1)]
+pub enum SearchKind {
+    Memory,
+    Note,
+    Primer,
+}
+impl SearchSelection {
+    pub fn permits(&self, entry: &Entry) -> bool {
+        let kind = match &entry.kind {
+            EntryKind::Memory(_) => SearchKind::Memory,
+            EntryKind::Note { session, .. } => {
+                if self
+                    .note_scope
+                    .as_ref()
+                    .is_some_and(|scope| session.as_ref() != Some(scope))
+                {
+                    return false;
+                }
+                SearchKind::Note
+            }
+            EntryKind::Primer { .. } => SearchKind::Primer,
+        };
+        self.kinds
+            .as_ref()
+            .is_none_or(|kinds| kinds.contains(&kind))
+    }
 }
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "knowledge.hit", version = 1)]
@@ -46,6 +82,25 @@ impl KnowledgeStore {
         identity: &VectorIdentity,
         note_scope: Option<&str>,
     ) -> Result<Vec<Entry>> {
+        self.vector_candidates_selected(
+            principal,
+            identity,
+            note_scope,
+            &SearchQuery {
+                text: String::new(),
+                limit: 100,
+                visible: vec![],
+                selection: SearchSelection::default(),
+            },
+        )
+    }
+    pub fn vector_candidates_selected(
+        &self,
+        principal: &str,
+        identity: &VectorIdentity,
+        note_scope: Option<&str>,
+        query: &SearchQuery,
+    ) -> Result<Vec<Entry>> {
         let db = self.db.borrow();
         let mut statement = db.prepare(
             "SELECT e.payload FROM entries e LEFT JOIN vectors v ON v.id=e.id AND v.revision=e.revision AND v.model=?1 AND v.dims=?2 AND v.generation=?3 WHERE v.id IS NULL ORDER BY e.id"
@@ -58,6 +113,8 @@ impl KnowledgeStore {
         for payload in rows {
             let entry: Entry = serde_json::from_str(&payload?)?;
             if !searchable(&entry.state)
+                || !query.selection.permits(&entry)
+                || query.visible.contains(&entry.id)
                 || matches!(&entry.kind, EntryKind::Note {session, ..} if session.as_deref() != note_scope)
                 || self.authorize(&db, principal, &entry.sources).is_err()
             {
@@ -120,9 +177,9 @@ impl KnowledgeStore {
                 "搜索limit需1..100，query不超过4096字节".into(),
             ));
         }
-        let mut scores = self.lexical_scores(&query.text)?;
+        let mut scores = self.lexical_scores(&query)?;
         if let Some(embedding) = embedding {
-            self.semantic_scores(&query.text, embedding, &mut scores)?;
+            self.semantic_scores(&query, embedding, &mut scores)?;
         }
         let visible: BTreeSet<_> = query.visible.iter().copied().collect();
         let candidate_limit = if reranker.is_some() {
@@ -130,7 +187,13 @@ impl KnowledgeStore {
         } else {
             query.limit as usize
         };
-        let mut hits = self.authorized_hits(principal, scores, &visible, candidate_limit)?;
+        let mut hits = self.authorized_hits(
+            principal,
+            scores,
+            &visible,
+            &query.selection,
+            candidate_limit,
+        )?;
         hits.sort_by(|a, b| {
             b.score
                 .total_cmp(&a.score)
@@ -155,7 +218,8 @@ impl KnowledgeStore {
         Ok(hits)
     }
 
-    pub(crate) fn lexical_scores(&self, text: &str) -> Result<BTreeMap<u64, f64>> {
+    pub(crate) fn lexical_scores(&self, query: &SearchQuery) -> Result<BTreeMap<u64, f64>> {
+        let text = &query.text;
         let db = self.db.borrow();
         let mut scores = BTreeMap::new();
         if let Ok(id) = text.trim().trim_start_matches('#').parse::<u64>() {
@@ -169,41 +233,42 @@ impl KnowledgeStore {
         if expression.is_empty() {
             return Ok(scores);
         }
-        let mut statement = db.prepare(
-            "SELECT rowid FROM entry_fts WHERE entry_fts MATCH ?1 ORDER BY bm25(entry_fts) LIMIT 500",
+        lexical_lane(
+            &db,
+            query,
+            &expression,
+            "SELECT rowid FROM entry_fts WHERE entry_fts MATCH ?1 ORDER BY bm25(entry_fts)",
+            &mut scores,
         )?;
-        let rows = statement.query_map([expression], |row| row.get::<_, u64>(0))?;
-        for (rank, id) in rows.enumerate() {
-            *scores.entry(id?).or_default() += 1.0 / (60.0 + rank as f64);
-        }
         // unicode61按词检索；trigram补足中文连续正文中的子串
-        let mut statement = db.prepare(
-            "SELECT rowid FROM entry_trigram WHERE entry_trigram MATCH ?1 ORDER BY bm25(entry_trigram) LIMIT 500",
-        )?;
         let literal = format!("\"{}\"", text.replace('"', "\"\""));
-        let rows = statement.query_map([literal], |row| row.get::<_, u64>(0))?;
-        for (rank, id) in rows.enumerate() {
-            *scores.entry(id?).or_default() += 1.0 / (60.0 + rank as f64);
-        }
+        lexical_lane(
+            &db,
+            query,
+            &literal,
+            "SELECT rowid FROM entry_trigram WHERE entry_trigram MATCH ?1 ORDER BY bm25(entry_trigram)",
+            &mut scores,
+        )?;
         if text.chars().count() <= 2 {
-            let mut statement =
-                db.prepare("SELECT rowid FROM entry_fts WHERE instr(content,?1)>0 LIMIT 500")?;
-            let rows = statement.query_map([text], |row| row.get::<_, u64>(0))?;
-            for (rank, id) in rows.enumerate() {
-                *scores.entry(id?).or_default() += 1.0 / (60.0 + rank as f64);
-            }
+            lexical_lane(
+                &db,
+                query,
+                text,
+                "SELECT rowid FROM entry_fts WHERE instr(content,?1)>0",
+                &mut scores,
+            )?;
         }
         Ok(scores)
     }
 
     fn semantic_scores(
         &self,
-        text: &str,
+        search: &SearchQuery,
         embedding: &dyn Embedding,
         scores: &mut BTreeMap<u64, f64>,
     ) -> Result<()> {
         let identity = embedding.identity();
-        let query = embedding.embed(text)?;
+        let query = embedding.embed(&search.text)?;
         validate_vector(&identity, &query)?;
         let db = self.db.borrow();
         let mut statement = db.prepare(
@@ -217,6 +282,9 @@ impl KnowledgeStore {
         let mut matches = Vec::new();
         for row in rows {
             let (id, payload) = row?;
+            if search.visible.contains(&id) || !search.selection.permits(&load(&db, id)?) {
+                continue;
+            }
             let vector: Vec<f32> = serde_json::from_str(&payload)?;
             validate_vector(&identity, &vector)?;
             matches.push((id, cosine(&query, &vector)));
@@ -233,6 +301,7 @@ impl KnowledgeStore {
         principal: &str,
         scores: BTreeMap<u64, f64>,
         visible: &BTreeSet<u64>,
+        selection: &SearchSelection,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
         let db = self.db.borrow();
@@ -250,7 +319,9 @@ impl KnowledgeStore {
                 Err(Error::NotFound) => continue,
                 Err(error) => return Err(error),
             };
-            if !searchable(&entry.state) || self.authorize(&db, principal, &entry.sources).is_err()
+            if !searchable(&entry.state)
+                || !selection.permits(&entry)
+                || self.authorize(&db, principal, &entry.sources).is_err()
             {
                 continue;
             }
@@ -261,6 +332,33 @@ impl KnowledgeStore {
         }
         Ok(hits)
     }
+}
+
+fn lexical_lane(
+    db: &rusqlite::Connection,
+    query: &SearchQuery,
+    text: &str,
+    sql: &str,
+    scores: &mut BTreeMap<u64, f64>,
+) -> Result<()> {
+    let mut statement = db.prepare(sql)?;
+    let rows = statement.query_map([text], |row| row.get::<_, u64>(0))?;
+    let mut rank = 0;
+    for id in rows {
+        let id = id?;
+        if query.visible.contains(&id)
+            || ((query.selection.kinds.is_some() || query.selection.note_scope.is_some())
+                && !query.selection.permits(&load(db, id)?))
+        {
+            continue;
+        }
+        *scores.entry(id).or_default() += 1.0 / (60.0 + f64::from(rank));
+        rank += 1;
+        if rank == 500 {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_vector(identity: &VectorIdentity, vector: &[f32]) -> Result<()> {

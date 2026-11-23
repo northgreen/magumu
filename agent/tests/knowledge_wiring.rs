@@ -53,6 +53,13 @@ fn tool(name: &str, args: Value) -> Value {
         "function":{"name":name,"arguments":args.to_string()}}]})
 }
 async fn endpoint(replies: Vec<(Value, bool)>) -> (String, Requests, tokio::task::JoinHandle<()>) {
+    endpoint_with_hook(replies, |_| {}).await
+}
+/// 在模型消费请求后、发出下一调用前执行外部变更，检验冻结视图的版本边界。
+async fn endpoint_with_hook(
+    replies: Vec<(Value, bool)>,
+    mut observed: impl FnMut(usize) + 'static,
+) -> (String, Requests, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!(
         "http://{}/v1/chat/completions",
@@ -61,10 +68,11 @@ async fn endpoint(replies: Vec<(Value, bool)>) -> (String, Requests, tokio::task
     let requests = Rc::new(RefCell::new(Vec::new()));
     let captured = requests.clone();
     let task = tokio::task::spawn_local(async move {
-        for (delta, tools) in replies {
+        for (index, (delta, tools)) in replies.into_iter().enumerate() {
             let (mut socket, _) = listener.accept().await.unwrap();
             let request = read_request(&mut socket).await;
             captured.borrow_mut().push(request);
+            observed(index);
             respond(&mut socket, delta, tools).await;
         }
     });
@@ -168,7 +176,8 @@ async fn assign(client: &Client) -> Id {
     task
 }
 async fn complete(client: &Client, task: Id) -> Snapshot {
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    // 多轮真实HTTP、Journal持久化及组件Scope清理共用整场超时。
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut events = client.subscribe();
         loop {
             let snapshot = client.snapshot().await.unwrap();
@@ -206,6 +215,217 @@ async fn boot(
         knowledge,
     )
     .unwrap()
+}
+
+#[tokio::test]
+async fn consecutive_production_searches_exclude_frozen_visible_entry_ids() {
+    production_visibility(false).await;
+}
+
+#[tokio::test]
+async fn production_get_freezes_ids_until_revision_change_and_projection_reclamation() {
+    production_visibility(true).await;
+}
+
+async fn production_visibility(first_get: bool) {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let knowledge = runtime(&root.path().join("knowledge.sqlite3"));
+            let journal_path = root.path().join("journal.jsonl");
+            let snapshot = seed(root.path());
+            let source = knowledge
+                .source(&snapshot.sessions[&2].recovery.sources[0].reference)
+                .unwrap();
+            let (url, _, server) = endpoint(vec![
+                (
+                    tool(
+                        "ctx_note",
+                        json!({
+                            "action": "write",
+                            "content": "shared needle note",
+                            "sources": [source],
+                        }),
+                    ),
+                    true,
+                ),
+                (
+                    tool(
+                        "ctx_memory",
+                        json!({
+                            "action": "write",
+                            "content": "shared needle memory",
+                            "sources": [source],
+                        }),
+                    ),
+                    true,
+                ),
+                (json!({"content":"seeded"}), false),
+            ])
+            .await;
+            let (journal, _) = Journal::open(&journal_path).unwrap();
+            let client = boot(config(), &url, knowledge.clone(), journal, snapshot).await;
+            let task = assign(&client).await;
+            complete(&client, task).await;
+            server.await.unwrap();
+            client.shutdown().await.unwrap();
+            client.application().shutdown().await.unwrap();
+            drop(client);
+
+            // 新会话不继承工具结果可见性，旧会话note仍不能占候选名额。
+            let (journal, mut snapshot) = Journal::open(&journal_path).unwrap();
+            snapshot.next_id = 50;
+            snapshot.agents.get_mut(&1).unwrap().session = 50;
+            snapshot.sessions.insert(
+                50,
+                Session {
+                    id: 50,
+                    messages: vec![],
+                    summaries: vec![],
+                    context_tokens: 0,
+                    context_revision: 0,
+                    recovery: Default::default(),
+                },
+            );
+            let query = json!({
+                "query": "shared needle",
+                "sources": ["memory"],
+                "limit": 1,
+            });
+            let external = knowledge.clone();
+            let principal = format!("{}:1:51", ProjectIdentity::workspace(root.path()).id);
+            // 旧search/get及新revision的search结果都需回收，不能只隐藏最后一次命中。
+            let reductions = [5, 9, 11]
+                .into_iter()
+                .enumerate()
+                .map(|(index, message)| {
+                    json!({
+                        "index": index,
+                        "id": format!("reduce-{message}"),
+                        "type": "function",
+                        "function": {
+                            "name": "ctx_reduce",
+                            "arguments": json!({"message": message}).to_string(),
+                        },
+                    })
+                })
+                .collect::<Vec<_>>();
+            let (url, requests, server) = endpoint_with_hook(
+                vec![
+                    (
+                        tool(
+                            "ctx_search",
+                            json!({
+                                "query": "shared needle",
+                                "sources": ["note"],
+                                "limit": 1,
+                            }),
+                        ),
+                        true,
+                    ),
+                    (
+                        if first_get {
+                            tool("ctx_memory", json!({"action":"get", "id":2}))
+                        } else {
+                            tool("ctx_search", query.clone())
+                        },
+                        true,
+                    ),
+                    (tool("ctx_search", query.clone()), true),
+                    (tool("ctx_memory", json!({"action":"get", "id":2})), true),
+                    (tool("ctx_search", query.clone()), true),
+                    (tool("ctx_search", query.clone()), true),
+                    (
+                        json!({
+                            "content": "padding ".repeat(1000),
+                            "tool_calls": reductions,
+                        }),
+                        true,
+                    ),
+                    (tool("ctx_search", query), true),
+                    (json!({"content":"checked"}), false),
+                ],
+                move |index| {
+                    if index == 4 {
+                        let old = external.store.get(&principal, 2).unwrap();
+                        external
+                            .store
+                            .update(
+                                &principal,
+                                old.id,
+                                old.revision,
+                                next_knowledge::Draft {
+                                    kind: old.kind,
+                                    content: "shared needle revised memory".into(),
+                                    sources: old.sources,
+                                },
+                            )
+                            .unwrap();
+                    }
+                },
+            )
+            .await;
+            let mut search_config = config();
+            // 回收保护随预算计算；小预算让旧结果退出保护而不制造巨量Journal。
+            search_config.context_limit = 50_000;
+            let client = boot(search_config, &url, knowledge, journal, snapshot).await;
+            let task = assign(&client).await;
+            let snapshot = complete(&client, task).await;
+            server.await.unwrap();
+            // 回收前的真实模型请求保留六个完整结果；回收后只读最新搜索结果。
+            let outputs = requests.borrow()[6]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "tool")
+                .map(|message| {
+                    let content = message["content"].as_str().unwrap();
+                    let content = if content.starts_with("[source ") {
+                        content.split_once('\n').unwrap().1
+                    } else {
+                        content
+                    };
+                    serde_json::from_str::<Value>(content).unwrap()["result"].clone()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(outputs.len(), 6);
+            assert_eq!(outputs[0]["entries"], json!([]));
+            if first_get {
+                assert_eq!(outputs[1]["entry"]["id"], 2);
+                assert_eq!(outputs[1]["entry"]["content"], "shared needle memory");
+            } else {
+                assert_eq!(outputs[1]["entries"][0]["content"], "shared needle memory");
+                assert_eq!(outputs[1]["entries"].as_array().unwrap().len(), 1);
+            }
+            assert_eq!(outputs[2]["entries"], json!([]));
+            assert_eq!(outputs[3]["entry"]["id"], 2);
+            assert_eq!(outputs[3]["entry"]["revision"], 1);
+            assert_eq!(outputs[4]["entries"][0]["revision"], 2);
+            assert_eq!(
+                outputs[4]["entries"][0]["content"],
+                "shared needle revised memory"
+            );
+            assert_eq!(outputs[5]["entries"], json!([]));
+            let recovered = requests.borrow().last().unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let recovered = recovered.split_once('\n').unwrap().1;
+            let recovered: Value = serde_json::from_str(recovered).unwrap();
+            assert_eq!(recovered["result"]["entries"], outputs[4]["entries"]);
+            let session = &snapshot.sessions[&50];
+            for message in [5, 9, 11] {
+                assert!(session.recovery.hidden(message));
+            }
+            assert!(snapshot.tools.iter().all(|tool| tool.error.is_none()));
+            client.shutdown().await.unwrap();
+            client.application().shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -175,6 +175,7 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         self.theme.validate()?;
         self.retrieval.validate(&self.providers)?;
+        self.retrieval.validate_project_budget(&self.knowledge)?;
         next_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.knowledge)?)
             .map_err(|error| Error::Configuration(error.to_string()))?;
         components::validate_list(&self.components)?;

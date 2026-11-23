@@ -70,6 +70,7 @@ impl Worker {
             binding_revision: prepared.binding_revision,
             prompt: messages[0].content.clone(),
             tokens,
+            knowledge_visible: crate::knowledge::visible_entries(&messages, &prepared.session),
             reply: tx,
         })
         .await?;

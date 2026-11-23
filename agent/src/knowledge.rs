@@ -6,6 +6,10 @@ pub mod conditions;
 pub mod git;
 mod model;
 mod search;
+#[cfg(test)]
+mod search_budget_tests;
+mod visibility;
+pub(crate) use visibility::visible_entries;
 pub mod semantic;
 mod semantic_protocol;
 mod semantic_search;
@@ -18,12 +22,13 @@ use crate::*;
 pub use background::KnowledgeBackground;
 
 #[derive(Clone, composition_compat::ComponentValue)]
-#[component_value(name = "agent.knowledge_status", version = 1)]
+#[component_value(name = "agent.knowledge_status", version = 2)]
 pub struct KnowledgeStatus {
     pub enabled: bool,
     pub model: String,
     pub spending: knowledge::SpendingStatus,
     pub last_error: Option<Error>,
+    pub jobs: Vec<knowledge::JobStatus>,
 }
 use next_knowledge as knowledge;
 use std::{
@@ -57,6 +62,7 @@ pub struct KnowledgeRuntime {
     semantic: Rc<RefCell<Option<semantic::SemanticRuntime>>>,
     maintenance_config: Rc<RefCell<knowledge::MaintenanceConfig>>,
     maintenance_error: Rc<RefCell<Option<Error>>>,
+    maintenance_jobs: Rc<RefCell<Vec<knowledge::JobStatus>>>,
     pub store: knowledge::KnowledgeStore,
     project: knowledge::ProjectIdentity,
     authority: Rc<Authority>,
@@ -73,6 +79,7 @@ impl KnowledgeRuntime {
             project,
             authority,
             maintenance_error: Default::default(),
+            maintenance_jobs: Default::default(),
             maintenance_config: Default::default(),
         };
         for original in runtime.store.original_metadata().map_err(bridge)? {
@@ -93,6 +100,7 @@ impl KnowledgeRuntime {
                 .spending_status(config.window_ms, crate::now_ms())
                 .map_err(bridge)?,
             last_error: self.maintenance_error(),
+            jobs: self.maintenance_jobs.borrow().clone(),
         })
     }
     fn register(&self, mut original: knowledge::Original) -> Result<()> {

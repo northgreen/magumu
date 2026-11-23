@@ -38,6 +38,7 @@ pub(crate) enum WorkerEvent {
         binding_revision: u64,
         prompt: String,
         tokens: usize,
+        knowledge_visible: Vec<next_knowledge::Entry>,
         reply: oneshot::Sender<Result<()>>,
     },
     Delta {
@@ -218,6 +219,7 @@ impl Engine {
                 binding_revision,
                 prompt,
                 tokens,
+                knowledge_visible,
                 reply,
             } => {
                 let result = (|| {
@@ -255,6 +257,7 @@ impl Engine {
                         .unwrap()
                         .context_tokens = tokens;
                     self.snapshot.runs.get_mut(&run).unwrap().prompt = prompt;
+                    self.controls.get_mut(&run).unwrap().knowledge_visible = knowledge_visible;
                     Ok(())
                 })();
                 self.confirm(reply, result);

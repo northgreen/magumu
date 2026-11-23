@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 impl Engine {
     pub(crate) fn knowledge_search(
         &self,
+        run: Id,
         agent: &Agent,
         task: &Task,
         args: Value,
@@ -16,6 +17,8 @@ impl Engine {
             return Err(Error::InvalidArguments("空检索".into()));
         }
         let selected = selected_sources(&args);
+        let selection = search_selection(&selected, super::tools::note_scope(agent));
+        let visible_entries = self.knowledge_visible(run, agent, task);
         let limit = args["limit"].as_u64().unwrap_or(10) as usize;
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
         if offset > 10000 {
@@ -28,7 +31,8 @@ impl Engine {
                 knowledge::SearchQuery {
                     text: query.into(),
                     limit: limit as u32,
-                    visible: vec![],
+                    visible: visible_entries.clone(),
+                    selection: selection.clone(),
                 },
                 None,
                 None,
@@ -99,19 +103,11 @@ impl Engine {
             .skip(offset)
             .take(limit)
             .collect::<Vec<_>>();
-        let mut page = super::SearchPage {
-            entries: facts
-                .into_iter()
-                .map(|hit| hit.entry)
-                .filter(|entry| {
-                    !matches!(&entry.kind,knowledge::EntryKind::Note { session,.. }
-                    if session.as_ref()!=Some(&super::tools::note_scope(agent)))
-                })
-                .collect::<Vec<_>>(),
+        let page = super::SearchPage {
+            entries: facts.into_iter().map(|hit| hit.entry).collect::<Vec<_>>(),
             hits,
             next_offset: more.then_some((offset + limit) as u64),
         };
-        page.filter_sources(&selected);
         if runtime.semantic.borrow().is_some()
             && (selected.is_empty()
                 || selected
@@ -120,11 +116,13 @@ impl Engine {
         {
             return Ok(runtime.start_semantic(
                 principal,
-                query.into(),
-                limit as u32,
-                super::tools::note_scope(agent),
+                knowledge::SearchQuery {
+                    text: query.into(),
+                    limit: limit as u32,
+                    visible: visible_entries,
+                    selection,
+                },
                 page,
-                selected,
             ));
         }
         Ok(Authorization::Special(serde_json::to_value(page)?))
@@ -271,6 +269,22 @@ impl Engine {
             json!({"source":reference,"text":text,"pages":pages,
             "offset":offset,"next_source":next_source,"next_offset":next_offset}),
         ))
+    }
+}
+fn search_selection(selected: &[String], scope: String) -> knowledge::SearchSelection {
+    knowledge::SearchSelection {
+        kinds: (!selected.is_empty()).then(|| {
+            selected
+                .iter()
+                .filter_map(|kind| match kind.as_str() {
+                    "memory" => Some(knowledge::SearchKind::Memory),
+                    "note" => Some(knowledge::SearchKind::Note),
+                    "primer" => Some(knowledge::SearchKind::Primer),
+                    _ => None,
+                })
+                .collect()
+        }),
+        note_scope: Some(scope),
     }
 }
 fn selected_sources(args: &Value) -> Vec<String> {
