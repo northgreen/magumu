@@ -20,6 +20,8 @@
 
 普通清单禁止宿主控制面；用户显式执行/component-trust 清单.json或--trust-component 清单.json后，该规范清单路径和name获得full_product批准并持久到用户state/component-trust.json。可信profile不限制产品命名空间，仍校验类型/ABI/输入和生命周期。/component-revoke 名称实时撤销目录、已签发对象、嵌套能力和子委托；不卸载状态，不重新激活旧工厂。批准不隐式加载，后续component-load仍走原管理入口
 
-trust.rs维护持久批准和内存撤销租约，调用的实时检查在compat::CapabilityGrant/Interfaces/Object/Endpoint。可信代码可用ctx:capability('graph')获得主体专属GraphControl；普通Kernel没有该能力。graph授权、目录及跨语言回调始终保留原主体租约，转交到其他caller也不能恢复已撤销能力。跨语言回调保留消费者资源记账，但解析目录限制为代码所有者授予集合；描述发现不等于服务调用能力。合作式目录隔离不是原生恶意代码安全边界
+trust.rs及trust/storage.rs只接受严格version2信任库，旧开发格式明确Configuration错误并要求重新批准；无自动升级或默认信任。写者持进程间文件锁后重读合并、原子替换并同步父目录；每次能力调用直接读取持久批准代次，不依赖mtime缓存。批准竞争不得丢失相邻主体或复活已撤权主体。清单加载和批准先canonicalize，再绑定相对源码父目录。trust/process_tests.rs使用真实子进程校验并发和撤权
+
+调用的实时检查在compat::CapabilityGrant/Interfaces/Object/Endpoint。可信代码可用ctx:capability('graph')获得主体专属GraphControl，ctx:capability('product')枚举并open实际服务；普通Kernel没有这些能力。graph授权、目录及跨语言回调始终保留原主体租约，转交到其他caller也不能恢复已撤销能力。撤销Coordinator/Desktop替换门面后，可信入口复用稳定引擎；远端撤权由下一次调用同步发现并恢复。跨语言回调保留消费者资源记账，但解析目录限制为代码所有者授予集合；描述发现不等于服务调用能力。合作式目录隔离不是原生恶意代码安全边界
 
 `NativeLibrary::open_versioned`保留不可变临时代码映像直到最后租约释放，防止dlopen复用和同路径编译覆盖；不自行删除仍被Faulted回执使用的代码。UI所有权切换或接口身份变更必须先卸载再加载，不作为同名替换隐式执行

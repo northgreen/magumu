@@ -33,8 +33,16 @@ pub(super) async fn prepare(
             .guarded(grant.clone())
             .map_err(bridge)?;
         let owner = scope.context().with_interfaces(interfaces);
-        let graph = authority.approve_graph_control(owner).map_err(bridge)?;
-        Some((scope, graph.control.object))
+        let graph = authority
+            .approve_graph_control(owner.clone())
+            .map_err(bridge)?;
+        let product = composition_host::product::ProductControl::approve(
+            application.clone(),
+            owner,
+            grant.clone(),
+        )
+        .map_err(bridge)?;
+        Some((scope, graph.control.object, product))
     } else {
         None
     };
@@ -57,9 +65,12 @@ pub(super) async fn prepare(
                 .map_err(bridge)?,
             None => application.interfaces(),
         };
-        if let Some((_, graph)) = &authority_scope {
+        if let Some((_, graph, product)) = &authority_scope {
             interfaces
                 .grant_capability("graph".into(), graph.clone())
+                .map_err(bridge)?;
+            interfaces
+                .grant_capability("product".into(), product.clone())
                 .map_err(bridge)?;
         }
         for (name, object) in &capabilities {
@@ -72,7 +83,7 @@ pub(super) async fn prepare(
             .and_then(|assembly| assembly.component(application.executor(), interfaces.clone()))
             .map_err(bridge)?;
         return Ok(Prepared {
-            _authority_scope: authority_scope.map(|(scope, _)| scope),
+            _authority_scope: authority_scope.map(|(scope, _, _)| scope),
             graph: Some(graph),
             probe: None,
             interfaces,
@@ -140,9 +151,12 @@ pub(super) async fn prepare(
         Some(grant) => interfaces.guarded(grant).map_err(bridge)?,
         None => interfaces,
     };
-    if let Some((_, graph)) = &authority_scope {
+    if let Some((_, graph, product)) = &authority_scope {
         interfaces
             .grant_capability("graph".into(), graph.clone())
+            .map_err(bridge)?;
+        interfaces
+            .grant_capability("product".into(), product.clone())
             .map_err(bridge)?;
     }
     for (name, object) in capabilities {
@@ -274,7 +288,7 @@ pub(super) async fn prepare(
         .component(assembly_executor, assembly_interfaces)
         .map_err(bridge)?;
     Ok(Prepared {
-        _authority_scope: authority_scope.map(|(scope, _)| scope),
+        _authority_scope: authority_scope.map(|(scope, _, _)| scope),
         graph: None,
         probe,
         interfaces: probe_interfaces,

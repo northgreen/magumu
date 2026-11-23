@@ -99,9 +99,10 @@ async fn check_trust() {
         .await
         .unwrap();
     let service = scope.require("app.late_authority/v1").await.unwrap();
-    assert!(
-        matches!(service.invoke(&scope.context(), "ping", vec![]).await.unwrap(), Wire::String(value) if value == "live")
-    );
+    assert!(matches!(
+        service.invoke(&scope.context(), "ping", vec![]).await.unwrap(),
+        Wire::String(value) if value == "live"
+    ));
     let graph_object = manager
         .records
         .borrow()
@@ -116,6 +117,28 @@ async fn check_trust() {
     let child = graph.grant().await.unwrap().unwrap();
     let delegated = GraphControlClient::new(child.control.object, scope.context()).unwrap();
     assert!(delegated.inspect().await.unwrap().is_ok());
+    let product_object = manager
+        .records
+        .borrow()
+        .get("authority")
+        .unwrap()
+        .prepared
+        .interfaces
+        .capability("product")
+        .unwrap();
+    let product =
+        composition_host::product::ProductControlClient::new(product_object, scope.context())
+            .unwrap();
+    assert!(product.services().await.unwrap().iter().any(|entry| {
+        entry.contract.interface.key() == "app.late_authority/v1" && entry.provider.is_some()
+    }));
+    let Wire::Object(opened) = product.open("app.late_authority/v1".into()).await.unwrap() else {
+        panic!("product.open必须返回实际服务对象");
+    };
+    assert!(matches!(
+        opened.invoke(&scope.context(), "ping", vec![]).await.unwrap(),
+        Wire::String(value) if value == "live"
+    ));
 
     // 撤销不卸载、不中断清理，不重激活任何旧工厂；转交对象及子授权立即拒绝
     manager.revoke_full_product("authority").await.unwrap();
@@ -136,6 +159,14 @@ async fn check_trust() {
     ));
     assert!(matches!(
         delegated.inspect().await,
+        Err(composition_compat::Error::CapabilityRevoked)
+    ));
+    assert!(matches!(
+        product.services().await,
+        Err(composition_compat::Error::CapabilityRevoked)
+    ));
+    assert!(matches!(
+        opened.invoke(&scope.context(), "ping", vec![]).await,
         Err(composition_compat::Error::CapabilityRevoked)
     ));
     let mut reopened = trust::TrustStore::open(trust).unwrap();

@@ -37,6 +37,16 @@ struct NativeInterface {
     resolve: Arc<dyn Fn(GuestContext) -> crate::LocalFuture<Result<crate::Object>> + Send + Sync>,
 }
 impl Interfaces {
+    /// 枚举描述不授予调用权限，真实服务由调用作用域解析
+    pub fn contracts(&self) -> Vec<crate::Contract> {
+        self.0
+            .read()
+            .expect("interface lock")
+            .contracts
+            .values()
+            .cloned()
+            .collect()
+    }
     /// 复用显式授予接口的服务槽；保留描述发现，但不给出其余服务的解析能力
     pub fn restricted(&self, names: &[String]) -> Result<Self> {
         let registry = self.0.read().expect("interface lock");
