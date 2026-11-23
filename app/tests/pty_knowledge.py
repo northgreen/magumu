@@ -28,7 +28,7 @@ class LocalModel(BaseHTTPRequestHandler):
     requests = []
     failure = None
 
-    def log_message(self, *_args):
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
     def do_POST(self):
@@ -37,6 +37,7 @@ class LocalModel(BaseHTTPRequestHandler):
             index = len(self.requests)
             self.requests.append(request)
             descriptions = request.get("tools", [])
+            args = {}
 
             def name(prefix):
                 return next(tool["function"]["name"] for tool in descriptions

@@ -53,12 +53,19 @@ impl ContentProvider {
             if buffer.content.kind != self.kind {
                 return Err(foreign("内容提供者与Buffer类型不匹配"));
             }
-            let projection = crate::render::project_buffer(&state, buffer.id);
             let slot = state
                 .native_documents
                 .get(&source.object.identity())
-                .filter(|slot| slot.owner == self.identity)
-                .map(|slot| slot.document.clone());
+                .filter(|slot| slot.owner == self.identity);
+            // core租约获取会让出执行权；只允许读取已经准备过的同批正文。
+            // 否则ready的源码回退会进入稳定历史，后续准备再也看不到缺失项。
+            if let Some(slot) = slot
+                && !slot.prepared.accepts(&state)
+            {
+                return Err(foreign("内容准备批次已过期"));
+            }
+            let projection = crate::render::project_buffer(&state, buffer.id);
+            let slot = slot.map(|slot| slot.document.clone());
             (projection, slot)
         };
         if let Some(slot) = slot {
@@ -94,6 +101,16 @@ struct NativeDelivery {
 pub(crate) struct NativeSlot {
     pub owner: composition_core::BindingId,
     pub document: Rc<RefCell<Option<Result<super::document::NativeDocument>>>>,
+    prepared: PreparedContent,
+}
+struct PreparedContent {
+    generation: u64,
+    preparation: crate::diagram::Preparation,
+}
+impl PreparedContent {
+    fn accepts(&self, state: &Ui) -> bool {
+        state.content_generation == self.generation && self.preparation.accepts()
+    }
 }
 impl Drop for NativeDelivery {
     fn drop(&mut self) {
@@ -536,7 +553,10 @@ pub(super) async fn prepare(
     };
     let status = application.status().await.map_err(bridge)?;
     for (buffer, kind, agent, expected, query, previous) in plans {
-        if *changes.borrow() != revision {
+        if *changes.borrow() != revision
+            || state.borrow().content_generation != generation
+            || !preparation.accepts()
+        {
             break;
         }
         let name = interface(kind);
@@ -570,7 +590,6 @@ pub(super) async fn prepare(
                 | BufferKind::Tasks
                 | BufferKind::Inbox
         );
-        let generation = state.borrow().content_generation;
         if cacheable
             && state
                 .borrow()
@@ -602,11 +621,19 @@ pub(super) async fn prepare(
                 changes.clone(),
                 request,
                 &name,
+                PreparedContent {
+                    generation,
+                    preparation: preparation.clone(),
+                },
             ),
         )
         .await
         .map_err(|_| Error::Protocol("内容提供者超过250ms绘制预算".into()))
         .and_then(|result| result);
+        // 过期批次既不能提交文档，也不能把新快照标成内容提供者故障。
+        if state.borrow().content_generation != generation || !preparation.accepts() {
+            return Ok(());
+        }
         match result {
             Ok((document, owner)) => {
                 let _pin = match owner.pin_live().await {
@@ -681,6 +708,7 @@ async fn project(
     changes: watch::Sender<u64>,
     request: ContentRequest,
     name: &str,
+    prepared: PreparedContent,
 ) -> Result<(
     super::document::NativeDocument,
     composition_core::ActivationOwner,
@@ -714,6 +742,7 @@ async fn project(
             NativeSlot {
                 owner: owner.identity(),
                 document: slot.clone(),
+                prepared,
             },
         );
         let expected = object.contract().interface.clone();
@@ -739,3 +768,7 @@ async fn project(
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|value| cleanup.map(|_| value))
 }
+
+#[cfg(test)]
+#[path = "content/preparation_tests.rs"]
+mod preparation_tests;

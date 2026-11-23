@@ -26,7 +26,7 @@ BINARY = TARGET / "debug/next-agents"
 class Model(BaseHTTPRequestHandler):
     requests = []
 
-    def log_message(self, *_):
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
     def do_POST(self):

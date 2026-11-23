@@ -22,7 +22,7 @@ class Model(BaseHTTPRequestHandler):
     requests = []
     release = threading.Event()
 
-    def log_message(self, *_args):
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
     def emit(self, content):
@@ -137,6 +137,18 @@ def invalid_theme_startup(directory, config):
     assert len(Model.requests) == requests
 
 
+def submit_task(terminal, text, expected_runs):
+    """先观察真实输入，再显式提交；不以重试Enter掩盖输入路由故障。"""
+    terminal.send("\x17i")
+    terminal.send("\x1b[200~" + text + "\x1b[201~")
+    terminal.until(lambda: text in terminal.visible(), "任务草稿可见：" + text)
+    terminal.send("\r")
+    terminal.until(
+        lambda: len(terminal.snapshot().get("runs", {})) == expected_runs,
+        "任务已提交：" + text,
+    )
+
+
 def main():
     Model.requests = []
     Model.release.clear()
@@ -144,7 +156,7 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host_digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
-    evidence = {"date": "2026-11-22", "host_sha256": host_digest, "screens": {}}
+    evidence = {"date": "2026-11-23", "host_sha256": host_digest, "screens": {}}
     try:
         with tempfile.TemporaryDirectory(prefix="next-presentation-pty-") as temporary:
             root = Path(temporary)
@@ -172,7 +184,7 @@ def main():
             terminal = Terminal(root, config)
             try:
                 terminal.until(lambda: "Builder" in terminal.visible(), "生产启动")
-                terminal.submit("render local diagrams")
+                submit_task(terminal, "render local diagrams", 1)
                 terminal.until(lambda: "flowchart LR" in terminal.visible(), "未闭合保留源码")
                 evidence["screens"]["unclosed_source"] = terminal.visible()
                 assert "GLOBAL_PRESENTATION_RULE" in Model.requests[0]["messages"][0]["content"]
@@ -207,7 +219,7 @@ def main():
                 evidence["screens"]["narrow_80_columns"] = terminal.visible()
                 assert "无法布局" not in terminal.visible()
                 terminal.resize(160, 60)
-                terminal.submit("show unsupported diagram")
+                submit_task(terminal, "show unsupported diagram", 2)
                 terminal.until(lambda: "UNSUPPORTED_ORIGINAL" in terminal.visible()
                                and "Unsupported" in terminal.visible(), "错误类型和原文回退")
                 evidence["screens"]["unsupported_fallback"] = terminal.visible()

@@ -74,6 +74,7 @@ async fn watch_providers(
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut previous = vec![];
+    let mut previous_discovery = None;
     let mut presenter_revision = 0;
     loop {
         tokio::select! {
@@ -112,9 +113,6 @@ async fn watch_providers(
                 )
             })
             .collect::<Vec<_>>();
-        if current == previous {
-            continue;
-        }
         // Active不代表已经发布：候选realm也能有活跃实例，必须读取真实发现槽。
         let Ok(editor) = application.provider(super::editor::INTERFACE).await else {
             continue;
@@ -122,6 +120,14 @@ async fn watch_providers(
         let Ok(diagram) = application.provider(crate::diagram::INTERFACE).await else {
             continue;
         };
+        let revision = state.borrow().tool_presenters.revision();
+        // 生命周期、发现槽与附属目录各自发布，不能用其中一项代替全部变化。
+        if current == previous
+            && previous_discovery == Some((editor, diagram))
+            && revision == presenter_revision
+        {
+            continue;
+        }
         let mut ui = state.borrow_mut();
         if ui.diagram_provider != diagram {
             ui.diagram_provider = diagram;
@@ -136,13 +142,13 @@ async fn watch_providers(
         ui.external_editor = editor != ui.native_editor;
         drop(ui);
         // 只有展示目录真正发布才失效卡片，不能让普通UI装配重建未变正文。
-        let revision = state.borrow().tool_presenters.revision();
         if revision != presenter_revision {
             super::tool_presenters::changed(&state, &changes);
             presenter_revision = revision;
         }
         state.borrow_mut().commands_dirty = true;
         previous = current;
+        previous_discovery = Some((editor, diagram));
         // 提供者变化只请求重绘，不能污染用户输入revision
         changes.send_modify(|_| {});
     }

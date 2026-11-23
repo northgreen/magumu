@@ -78,6 +78,12 @@ def main():
             os.write(master, ("\x17i" + text + "\r").encode())
             until(lambda: marker in visible(), text)
 
+        def panel_identity(label):
+            # 每次从当前VT取值，匹配失败保留可检查的完整画面。
+            match = re.search(r"PANEL_" + re.escape(label) + r" W(\d+) B(\d+)", visible())
+            assert match is not None, (label, visible())
+            return match.groups()
+
         script = root / "panel.lua"
         protocol = (ROOT / "tui/tests/fixtures/protocol.lua").read_text()
 
@@ -130,7 +136,7 @@ end
             source("OLD", initial=True)
             command("/component-load " + str(manifest), "EDIT_OLD")
             until(lambda: re.search(r"PANEL_OLD W(\d+) B(\d+)", visible()), "old identity")
-            old_identity = re.search(r"PANEL_OLD W(\d+) B(\d+)", visible()).groups()
+            old_identity = panel_identity("OLD")
             # 保留同一个VT并扩宽，使显式NativeRemote运行错误能完整显示。
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 600, 0, 0))
             screen.resize(lines=40, columns=600)
@@ -141,12 +147,12 @@ end
             assert "EDIT_OLD" in visible()
             assert "EDIT_FAILED" not in visible()
             assert "SURFACE_FAILED" not in visible()
-            assert re.search(r"PANEL_OLD W(\d+) B(\d+)", visible()).groups() == old_identity
+            assert panel_identity("OLD") == old_identity
             assert "PartialEffects" not in visible()
             source("NEW")
             command("/component-reload ui-candidate", "EDIT_NEW")
             until(lambda: re.search(r"PANEL_NEW W(\d+) B(\d+)", visible()), "new identity")
-            assert re.search(r"PANEL_NEW W(\d+) B(\d+)", visible()).groups() == old_identity
+            assert panel_identity("NEW") == old_identity
             snapshots = [json.loads(line) for line in journal.read_bytes().splitlines()]
             assert all(not snapshot.get("runs") for snapshot in snapshots), "UI replacement created a Run"
             assert hashlib.sha256(binary.read_bytes()).hexdigest() == digest

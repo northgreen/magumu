@@ -58,6 +58,13 @@ class Terminal:
         self.screen.resize(lines=rows, columns=columns)
         if notify:
             os.killpg(self.process.pid, signal.SIGWINCH)
+            # pyte.resize只改变测试端网格；必须观察宿主按新宽度重画后再输入。
+            # 连续缩放不能把旧DiagramStart误当成新一帧已经准备完成。
+            self.until(
+                lambda: any(self.screen.buffer[y][columns - 1].data == "┘"
+                            for y in range(rows)),
+                f"宿主已按{columns}列重画窗口边界",
+            )
 
     def visible(self):
         return "\n".join(
@@ -83,6 +90,14 @@ class Terminal:
                 raise AssertionError((label, self.process.returncode, self.visible()))
         log = self.root / "log/diagnostic.jsonl"
         diagnostics = log.read_text()[-20000:] if log.exists() else ""
+        destination = os.environ.get("NEXT_PRESENTATION_EVIDENCE")
+        if destination:
+            Path(destination + ".failure.json").write_text(
+                json.dumps({"label": label, "binary": str(BINARY),
+                            "screen": self.visible(), "diagnostics": diagnostics,
+                            "snapshot": self.snapshot()}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
         raise AssertionError((label, self.visible(), diagnostics))
 
     def snapshot(self):
