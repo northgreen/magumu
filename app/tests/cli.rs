@@ -1,3 +1,4 @@
+//! 独立进程验证CLI、严格配置与headless边界，输入均位于临时目录
 use std::process::Command;
 #[allow(dead_code)]
 #[path = "../../test-support/language.rs"]
@@ -7,7 +8,18 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("proof.txt"), "observable").unwrap();
     std::fs::write(dir.path().join("prompt.md"), "只读检查工作区").unwrap();
-    std::fs::write(dir.path().join("config.json"),serde_json::json!({"version":2,"roles":[{"name":"reader","system_prompt_file":"prompt.md","tools":["fs.list"]}],"providers":[]}).to_string()).unwrap();
+    let config = serde_json::json!({
+        "version": 2,
+        "roles": [
+            {
+                "name": "reader",
+                "system_prompt_file": "prompt.md",
+                "tools": ["fs.list"]
+            }
+        ],
+        "providers": []
+    });
+    std::fs::write(dir.path().join("config.json"), config.to_string()).unwrap();
     std::fs::write(
         dir.path().join("keys.json"),
         r#"{"Ctrl+j":"newline","F10":"quit"}"#,

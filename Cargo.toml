@@ -1,5 +1,19 @@
 [workspace]
-members = ["core", "compat", "host", "compat-macros", "compat-native", "compat-lua", "language-lua", "agent", "tui", "app", "example", "knowledge", "diagram-worker"]
+members = [
+    "core",
+    "compat",
+    "host",
+    "compat-macros",
+    "compat-native",
+    "compat-lua",
+    "language-lua",
+    "agent",
+    "tui",
+    "app",
+    "example",
+    "knowledge",
+    "diagram-worker",
+]
 resolver = "3"
 
 [workspace.package]
@@ -21,8 +35,16 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio-util = { version = "0.7", features = ["rt"] }
 futures-util = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
-ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "crossterm_0_29", "unstable-rendered-line-info"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "stream",
+    "rustls-tls",
+] }
+ratatui = { version = "0.30.2", default-features = false, features = [
+    "crossterm",
+    "crossterm_0_29",
+    "unstable-rendered-line-info",
+] }
 crossterm = { version = "0.29", features = ["event-stream","serde"] }
 unicode-width = "0.2"
 unicode-segmentation = "1"
@@ -46,6 +68,7 @@ git = "https://github.com/Mootikins/figurehead-rs"
 rev = "ba20125c6dde3b263f4d2d40377a6173563098ff"
 
 [profile.dev]
+# 共享 target 控制磁盘占用；开发与测试均不保留调试符号或增量缓存
 debug = 0
 incremental = false
 

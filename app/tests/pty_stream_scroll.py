@@ -20,13 +20,20 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    """本地持续SSE验证长历史锚点和滚动，保留原预算并回收进程/服务器。"""
     code = os.environ.get("NEXT_AGENTS_PTY_CODE") == "1"
     lines = int(os.environ.get("NEXT_AGENTS_PTY_LINES", "800"))
     if not 800 <= lines <= 50_000:
         raise ValueError("NEXT_AGENTS_PTY_LINES需在800..50000之间")
     tail = f"STREAM_LINE_{lines - 1:04}"
-    code_bytes = sum(len(f'let STREAM_LINE_{i:04} = "中文历史";\n'.encode())
-                     for i in range(lines)) if code else 0
+    code_bytes = (
+        sum(
+            len(f'let STREAM_LINE_{i:04} = "中文历史";\n'.encode())
+            for i in range(lines)
+        )
+        if code
+        else 0
+    )
     resume = threading.Event()
     half = threading.Event()
     finish = threading.Event()
@@ -45,7 +52,9 @@ def main():
                 self.wfile.write(
                     (
                         "data: "
-                        + json.dumps({"choices": [{"delta": {"content": text}}]})
+                        + json.dumps(
+                            {"choices": [{"delta": {"content": text}}]}
+                        )
                         + "\n\n"
                     ).encode()
                 )
@@ -58,9 +67,18 @@ def main():
                 for start in range(0, lines, 800):
                     chunk = range(start, min(start + 800, lines))
                     if code:
-                        emit("".join(f'let STREAM_LINE_{i:04} = "中文历史";\n' for i in chunk))
+                        emit(
+                            "".join(
+                                f'let STREAM_LINE_{i:04} = "中文历史";\n'
+                                for i in chunk
+                            )
+                        )
                     else:
-                        emit("".join(f"STREAM_LINE_{i:04} 中文历史\n" for i in chunk))
+                        emit(
+                            "".join(
+                                f"STREAM_LINE_{i:04} 中文历史\n" for i in chunk
+                            )
+                        )
                 assert resume.wait(60 if lines > 800 else 12)
                 for i in range(25):
                     emit(f"LIVE_DELTA_{i:03}\n")
@@ -78,12 +96,18 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-stream-scroll-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="next-stream-scroll-"
+        ) as directory:
             root = Path(directory)
             config = {
                 "version": 2,
                 "roles": [
-                    {"name": "reviewer", "system_prompt": "stream test", "tools": []}
+                    {
+                        "name": "reviewer",
+                        "system_prompt": "stream test",
+                        "tools": [],
+                    }
                 ],
                 "providers": [
                     {
@@ -108,7 +132,9 @@ def main():
             journal = root / "history.jsonl"
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0)
+            )
 
             def setup():
                 os.setsid()
@@ -142,7 +168,9 @@ def main():
                 # pyte的display对宽字后的空stub做单字符索引，分批PTY更新时会
                 # 抛IndexError；按真实屏幕列读取，保留空stub及全部原有断言。
                 return [
-                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                    "".join(
+                        screen.buffer[y][x].data for x in range(screen.columns)
+                    )
                     for y in range(screen.lines)
                 ]
 
@@ -178,12 +206,22 @@ def main():
                 os.write(master, b"stream output\r")
                 until(lambda: tail in visible())
                 if code:
-                    highlighted = any(cell.fg == "cba6f7" for row in screen.buffer.values() for cell in row.values())
+                    highlighted = any(
+                        cell.fg == "cba6f7"
+                        for row in screen.buffer.values()
+                        for cell in row.values()
+                    )
                     if code_bytes <= 65_536:
-                        assert highlighted, "预算内代码关键字应有Mocha Tree-sitter语义着色"
+                        assert (
+                            highlighted
+                        ), "预算内代码关键字应有Mocha Tree-sitter语义着色"
                     else:
-                        assert not highlighted, "超64KiB代码块应保留全文并按明确预算降级着色"
-                        print(f"PTY CODE syntax=plain bytes={code_bytes} budget=65536")
+                        assert (
+                            not highlighted
+                        ), "超64KiB代码块应保留全文并按明确预算降级着色"
+                        print(
+                            f"PTY CODE syntax=plain bytes={code_bytes} budget=65536"
+                        )
                 bottom = anchors()
                 for _ in range(30):
                     os.write(master, b"\x1b[<65;60;12M")
@@ -192,7 +230,10 @@ def main():
                 for _ in range(12):
                     os.write(master, b"\x1b[<64;60;12M")
                     pump()
-                until(lambda: bool(anchors()) and anchors()[-1] != tail.removeprefix("STREAM_LINE_"))
+                until(
+                    lambda: bool(anchors())
+                    and anchors()[-1] != tail.removeprefix("STREAM_LINE_")
+                )
                 # 等待已收到的滚动事件显示完，记录历史锚点，再继续流式输出
                 deadline = time.monotonic() + 0.3
                 while time.monotonic() < deadline:
@@ -204,7 +245,9 @@ def main():
                     # 测单个真实按键到输入窗口显示，避免把批量字符吞吐误当成单键延迟
                     os.write(master, "響".encode())
                     until(lambda: any("響" in line for line in display()[-6:]))
-                    print(f"PTY CODE input_to_screen_ms={(time.monotonic()-started)*1000:.1f}")
+                    print(
+                        f"PTY CODE input_to_screen_ms={(time.monotonic()-started)*1000:.1f}"
+                    )
                 until(half.is_set)
                 deadline = time.monotonic() + 0.3
                 while time.monotonic() < deadline:
@@ -215,17 +258,21 @@ def main():
                     os.write(master, b"\x1b[<65;60;12M")
                     pump()
                 until(lambda: "STREAM_FINAL_COMPLETE" in visible())
-                until(lambda: any(
-                    run["text"].endswith("STREAM_FINAL_COMPLETE")
-                    for run in journal_snapshot()["runs"].values()
-                ))
+                until(
+                    lambda: any(
+                        run["text"].endswith("STREAM_FINAL_COMPLETE")
+                        for run in journal_snapshot()["runs"].values()
+                    )
+                )
                 state = journal_snapshot()
                 reply = next(iter(state["runs"].values()))["text"]
                 assert all(f"LIVE_DELTA_{i:03}" in reply for i in range(25))
                 assert "STREAM_LINE_0000" in reply and reply.endswith(
                     "STREAM_FINAL_COMPLETE"
                 )
-                assert reply.count("STREAM_LINE_") == lines, "原文不能因显示预算而截断"
+                assert (
+                    reply.count("STREAM_LINE_") == lines
+                ), "原文不能因显示预算而截断"
                 os.write(master, b"\x04")
                 process.wait(timeout=8)
                 pump()
@@ -233,7 +280,11 @@ def main():
                 assert process.returncode == 0, (
                     process.returncode,
                     visible(),
-                    diagnostics.read_text()[-20000:] if diagnostics.exists() else "",
+                    (
+                        diagnostics.read_text()[-20000:]
+                        if diagnostics.exists()
+                        else ""
+                    ),
                 )
                 assert termios.tcgetattr(slave) == original
                 print(

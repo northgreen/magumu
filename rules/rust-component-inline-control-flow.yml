@@ -7,6 +7,7 @@ note: |
   将方法分派、绑定和清理拆为具名函数。此规则不提供自动修复。
   触发条件：至少5个match分支；或至少3层闭包并包含控制流。
 rule:
+  # 只检查组件API直接接收的闭包，不将任意嵌套调用误判为装配入口
   kind: closure_expression
   inside:
     kind: arguments
@@ -36,6 +37,7 @@ utils:
       regex: '(?:^|::|\.)(?:provide|provide_with|provide_in|provide_bundle_in|export|export_owner|endpoint)(?:\s*::<[\s\S]*>)?$'
       stopBy: neighbor
   large-dispatch:
+    # 以第5个match_arm作为阈值；不通过源码字符串统计分支
     kind: match_expression
     has:
       field: body

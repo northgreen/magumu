@@ -1,3 +1,7 @@
+//! 可执行组合根：解析 CLI，冻结可信来源，再装配同一 Application
+//!
+//! 单线程 LocalSet 承载非 Send 组件；业务状态由 Coordinator/Journal 持有
+//! 无界面等待和 TUI 共用关闭路径，诊断守卫最后释放，早于 main 的 process::exit
 use next_agent::*;
 use next_agents::sources::{
     self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope, UserDirectories,
@@ -15,6 +19,7 @@ async fn main() {
         std::process::exit(1);
     }
 }
+/// 装配前的配置错误直接返回；启动后的结果与 Application 关闭结果一起检查
 async fn run() -> Result<()> {
     let mut config_path = None;
     let mut trust_project = false;
@@ -180,6 +185,7 @@ async fn run() -> Result<()> {
         "应用启动"
     );
     let application = Application::new();
+    // 从这里起即使装配或前台运行失败，也必须走下面的 Application 关闭路径
     let result = async {
         application
             .start()
@@ -194,6 +200,7 @@ async fn run() -> Result<()> {
         sources::context::install(&application).await?;
         let config = loaded.config;
         let theme = config.theme.clone();
+        // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models =
             BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
@@ -266,6 +273,7 @@ async fn run() -> Result<()> {
             snapshot,
             knowledge.clone(),
         )?;
+        // 模型与协调器就绪后才启动维护；默认关闭的配置不会产生后台请求
         let background = next_agent::knowledge::KnowledgeBackground::start(
             knowledge.clone(),
             client.clone(),

@@ -1,4 +1,7 @@
-//! 文件系统副作用只在显式 load/reload 边界发生；查询不会重新读盘。
+//! 配置分层、可信指令快照与来源查询的应用边界
+//!
+//! ConfigSnapshot 保存启动配置；InstructionStore 独占指令发布权
+//! 文件系统副作用发生在 load/reload 或首次作用域准备；已发布快照查询不读盘
 pub mod commands;
 mod configuration;
 pub mod context;

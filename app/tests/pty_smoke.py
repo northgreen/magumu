@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Real Linux PTY regression: paste, dispatch, resize, cancellation and restore.
-Run after cargo build -p next-agents: python3 app/tests/pty_smoke.py
+"""真实Linux PTY回归：粘贴、派发、缩放、取消及正常/panic终端恢复。
+先构建 cargo build -p next-agents，再运行 python3 app/tests/pty_smoke.py
 """
 
 import errno
@@ -24,23 +24,38 @@ BINARY = ROOT / "target/debug/next-agents"
 
 
 def run(panic=False):
+    """每轮独立临时Journal/日志，比较原始termios并在finally回收进程与fd。"""
     with tempfile.TemporaryDirectory(prefix="next-agents-pty-") as directory:
         journal = Path(directory) / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
+        fcntl.ioctl(
+            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0)
+        )
 
         def child_setup():
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
         process = subprocess.Popen(
-            [str(BINARY), "--workspace", directory, "--journal", str(journal), "--log-dir", str(Path(directory)/"logs")],
+            [
+                str(BINARY),
+                "--workspace",
+                directory,
+                "--journal",
+                str(journal),
+                "--log-dir",
+                str(Path(directory) / "logs"),
+            ],
             stdin=slave,
             stdout=slave,
             stderr=slave,
             preexec_fn=child_setup,
-            env={**os.environ, "TERM": "xterm-256color", **({"NEXT_AGENTS_TEST_PANIC": "1"} if panic else {})},
+            env={
+                **os.environ,
+                "TERM": "xterm-256color",
+                **({"NEXT_AGENTS_TEST_PANIC": "1"} if panic else {}),
+            },
         )
         output = bytearray()
         screen = pyte.Screen(100, 28)
@@ -50,6 +65,7 @@ def run(panic=False):
             return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(output))
 
         def pump(timeout=0.05):
+            """同时保留原始转义字节与VT画面，终端关闭的EIO仅作为EOF。"""
             ready, _, _ = select.select([master], [], [], timeout)
             if ready:
                 try:
@@ -61,6 +77,7 @@ def run(panic=False):
                         raise
 
         def snapshot():
+            """使用最后可解析Journal记录，跳过并发追加中的不完整尾部。"""
             if not journal.exists():
                 return {}
             lines = journal.read_bytes().splitlines()
@@ -72,13 +89,16 @@ def run(panic=False):
             return {}
 
         def until(predicate, label, timeout=8):
+            """只等待实际条件，子进程退出或超时立即报告观测输出。"""
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 pump()
                 if predicate():
                     return
                 if process.poll() is not None:
-                    raise AssertionError(f"exited during {label}: {output[-2000:]!r}")
+                    raise AssertionError(
+                        f"exited during {label}: {output[-2000:]!r}"
+                    )
             raise AssertionError(f"timeout during {label}: {output[-2000:]!r}")
 
         def send(text):
@@ -87,34 +107,60 @@ def run(panic=False):
         try:
             if panic:
                 # panic注入点在首帧后，异步正文尚未就绪时首帧可只有窗口边框。
-                until(lambda: b"\x1b[?1049h" in output, "entered alternate screen")
+                until(
+                    lambda: b"\x1b[?1049h" in output, "entered alternate screen"
+                )
                 process.wait(timeout=8)
                 for _ in range(3):
                     pump()
                 assert process.returncode != 0
-                assert termios.tcgetattr(slave) == original, "panic left terminal in raw mode"
+                assert (
+                    termios.tcgetattr(slave) == original
+                ), "panic left terminal in raw mode"
                 assert b"\x1b[?1049l" in output, "panic did not restore screen"
-                logs=[json.loads(line) for line in (Path(directory)/"logs/diagnostic.jsonl").read_text().splitlines()]
-                assert any(line["fields"].get("event")=="panic" for line in logs), "panic diagnostic not flushed"
-                print("PTY PASS: panic restores terminal flags and alternate screen")
+                logs = [
+                    json.loads(line)
+                    for line in (Path(directory) / "logs/diagnostic.jsonl")
+                    .read_text()
+                    .splitlines()
+                ]
+                assert any(
+                    line["fields"].get("event") == "panic" for line in logs
+                ), "panic diagnostic not flushed"
+                print(
+                    "PTY PASS: panic restores terminal flags and alternate screen"
+                )
                 return
             until(lambda: b"NEXT / AGENTS" in output, "first frame")
             # 命令候选只填入，不执行；模型别名参数输入后才提交
             output.clear()
             send("/mo")
-            until(lambda: "斜杠命令".encode() in visible_output() and b"/model" in visible_output() and "模型别名".encode() in visible_output(), "slash command suggestions")
+            until(
+                lambda: "斜杠命令".encode() in visible_output()
+                and b"/model" in visible_output()
+                and "模型别名".encode() in visible_output(),
+                "slash command suggestions",
+            )
             assert not snapshot().get("tasks"), "suggestions submitted a task"
             send("\r")
             for _ in range(3):
                 pump()
-            assert not snapshot().get("tasks"), "candidate acceptance executed a task"
+            assert not snapshot().get(
+                "tasks"
+            ), "candidate acceptance executed a task"
             output.clear()
             send("demo\r")
             until(lambda: b"Confirmed" in output, "completed model command")
             assert not snapshot().get("tasks"), "model command became a task"
             send("/agent Auditor reviewer\r")
-            until(lambda: len(snapshot().get("agents", {})) == 2, "second agent")
-            for digit, marker in [("3", b"Inbox"), ("4", b"Components"), ("1", b"Agents")]:
+            until(
+                lambda: len(snapshot().get("agents", {})) == 2, "second agent"
+            )
+            for digit, marker in [
+                ("3", b"Inbox"),
+                ("4", b"Components"),
+                ("1", b"Agents"),
+            ]:
                 output.clear()
                 send("\x1b" + digit)
                 until(lambda: marker in output, "Alt+" + digit + " view")
@@ -122,7 +168,9 @@ def run(panic=False):
             send("\x1b[200~中文 pasted\nsecond line\x1b[201~")
             for _ in range(5):
                 pump()
-            assert len(snapshot().get("tasks", {})) == 0, "paste accidentally submitted"
+            assert (
+                len(snapshot().get("tasks", {})) == 0
+            ), "paste accidentally submitted"
             send("\x03")  # clear draft, not quit
             send("inspect workspace\r")
             until(
@@ -139,20 +187,26 @@ def run(panic=False):
             task = next(iter(snapshot()["tasks"].values()))
             # 版本化操作必须基于真正显示的新结果，不能用已落盘的后台状态代替可见状态
             until(
-                lambda: any("AwaitingReview" in line and f"v{task['revision']}" in line for line in screen.display),
+                lambda: any(
+                    "AwaitingReview" in line and f"v{task['revision']}" in line
+                    for line in screen.display
+                ),
                 "latest review result visible before acceptance",
             )
             send(f"/accept {task['id']}\r")
             until(
                 lambda: any(
-                    t["state"] == "Completed" for t in snapshot()["tasks"].values()
+                    t["state"] == "Completed"
+                    for t in snapshot()["tasks"].values()
                 ),
                 "task acceptance",
             )
             # Small and large resizes must not corrupt state or crash rendering.
             for rows, cols in [(8, 35), (35, 120)]:
                 fcntl.ioctl(
-                    slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
+                    slave,
+                    termios.TIOCSWINSZ,
+                    struct.pack("HHHH", rows, cols, 0, 0),
                 )
                 screen.resize(lines=rows, columns=cols)
                 os.kill(process.pid, signal.SIGWINCH)
@@ -161,19 +215,23 @@ def run(panic=False):
             assert process.poll() is None
             # 保持第二轮真实流足够长，避免受管调用变快后在PTY轮询前已完成
             for index in range(24):
-                (Path(directory) / f"cancel-evidence-{index}.txt").write_text("local cancellation fixture")
+                (Path(directory) / f"cancel-evidence-{index}.txt").write_text(
+                    "local cancellation fixture"
+                )
             send("\x1b1")  # Alt+1：agent
             send("cancel this run\r")
             until(
                 lambda: any(
-                    t["state"] == "Running" for t in snapshot()["tasks"].values()
+                    t["state"] == "Running"
+                    for t in snapshot()["tasks"].values()
                 ),
                 "run starts",
             )
             send("\x03")
             until(
                 lambda: any(
-                    t["state"] == "Cancelled" for t in snapshot()["tasks"].values()
+                    t["state"] == "Cancelled"
+                    for t in snapshot()["tasks"].values()
                 ),
                 "cancel settles",
             )
@@ -181,11 +239,22 @@ def run(panic=False):
             process.wait(timeout=8)
             pump()
             assert process.returncode == 0, output[-2000:]
-            assert termios.tcgetattr(slave) == original, "terminal flags not restored"
+            assert (
+                termios.tcgetattr(slave) == original
+            ), "terminal flags not restored"
             assert b"\x1b[?1049l" in output, "alternate screen not restored"
-            logs=[json.loads(line) for line in (Path(directory)/"logs/diagnostic.jsonl").read_text().splitlines()]
-            assert any(line["fields"].get("event")=="app_stopped" for line in logs), "shutdown diagnostic not flushed"
-            assert b'"event":"app_started"' not in output, "diagnostic JSON polluted TUI"
+            logs = [
+                json.loads(line)
+                for line in (Path(directory) / "logs/diagnostic.jsonl")
+                .read_text()
+                .splitlines()
+            ]
+            assert any(
+                line["fields"].get("event") == "app_stopped" for line in logs
+            ), "shutdown diagnostic not flushed"
+            assert (
+                b'"event":"app_started"' not in output
+            ), "diagnostic JSON polluted TUI"
             print(
                 "PTY PASS: two agents, Unicode multiline paste, task execution/acceptance, resize, cancellation, clean terminal restoration"
             )

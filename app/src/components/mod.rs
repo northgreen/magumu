@@ -1,4 +1,7 @@
-//! 可信宿主组件装配。模型与脚本不能获得此管理对象
+//! 可信宿主组件装配、候选预检和生命周期管理；不向模型暴露管理对象
+//!
+//! Manager 保存受管根、清单与代码租约；发现身份和激活状态以 core 为准
+//! 变更由 operations 串行化，RefCell 借用不能跨 await；UI 组件归 Desktop
 mod adapters;
 #[cfg(test)]
 mod assembly_ownership_tests;
@@ -43,6 +46,7 @@ struct Record {
     registration: Option<Registration>,
     origin: Option<PathBuf>,
 }
+/// 同一 Application 的组件管理入口；注册、信任和原生代码租约归此实例
 pub struct Manager {
     graph_authority: composition_host::graph::GraphAuthority,
     trust: RefCell<trust::TrustStore>,
@@ -56,11 +60,15 @@ pub struct Manager {
     ui: RefCell<Option<GuestContext>>,
     operations: tokio::sync::Mutex<()>,
 }
+/// Provider装配前同步登记凭据的回调；失败必须阻止传输初始化
 pub(crate) type CredentialProtector = Rc<dyn Fn(&ProviderConfig) -> Result<()>>;
 impl Manager {
+    /// 查询管理记录是否存在，不代表内核当前处于 Active
     pub fn is_loaded(&self, name: &str) -> bool {
         self.records.borrow().contains_key(name)
     }
+    /// 将管理服务装配进 application 并返回共享管理器；装配错误返回 Protocol
+    /// 不自动加载清单，服务与受管根最终由 Application 关闭回收
     pub async fn install(application: Application, tools: Tools) -> Result<Rc<Self>> {
         let manager = Rc::new(Self {
             graph_authority: composition_host::graph::GraphAuthority::new(application.clone()),
@@ -83,9 +91,11 @@ impl Manager {
             .map_err(bridge)?;
         Ok(manager)
     }
+    /// 记录已挂载 Desktop 的所有者；后续 UI 清单在该生命周期下装配
     pub fn set_ui(&self, context: GuestContext) {
         *self.ui.borrow_mut() = Some(context);
     }
+    /// 绑定稳定协调器及已配置 Provider，用于动态注册和候选兼容性预检
     pub fn set_client(&self, client: Client, providers: &[ProviderConfig]) {
         *self.client.borrow_mut() = Some(client);
         self.providers.borrow_mut().extend(
@@ -143,6 +153,8 @@ impl Manager {
             .insert(provider.name.clone(), provider.clone());
         Ok(format!("Provider {} 已加载", provider.name))
     }
+    /// 按加载依赖排序并依次装配；循环依赖返回 Configuration
+    /// 任一项失败立即停止，已提交的前序组件保留，不承诺整批回滚
     pub async fn install_many(&self, manifests: Vec<ComponentConfig>) -> Result<()> {
         let mut pending = manifests;
         while !pending.is_empty() {
@@ -164,6 +176,8 @@ impl Manager {
         }
         Ok(())
     }
+    /// 先装配 Backend/Adapter 及其递归加载依赖；不提前加载无关业务组件
+    /// 错误和已提交前序项的保留规则与 install_many 一致
     pub async fn install_prerequisites(&self, manifests: &[ComponentConfig]) -> Result<()> {
         let mut needed = manifests
             .iter()
@@ -195,15 +209,20 @@ impl Manager {
         )
         .await
     }
+    /// 设置 provider-load 装配前的凭据脱敏登记器；回调失败阻止后续装配
     pub fn protect_credentials_with(&self, protect: CredentialProtector) {
         *self.credential_protector.borrow_mut() = Some(protect);
     }
+    /// 规范化并读取有界清单，再准备、预检和提交候选，返回完成提示
+    /// 配置/依赖/信任失败保留旧发现；提交后的失败以 PartialEffects 表达
     pub async fn load_file(&self, path: &Path) -> Result<String> {
         let path = std::fs::canonicalize(path)?;
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
         let manifest = ComponentConfig::parse(&source, path.parent().unwrap_or(Path::new(".")))?;
         self.load(manifest, Some(path)).await
     }
+    /// 按管理名称重载；有来源路径时重读清单，否则重用启动配置
+    /// 未知名称返回 Unknown，其他错误及提交语义与 load_file 相同
     pub async fn reload(&self, name: &str) -> Result<String> {
         let (config, origin) = {
             let records = self.records.borrow();
@@ -219,6 +238,7 @@ impl Manager {
         }
     }
     async fn load(&self, config: ComponentConfig, origin: Option<PathBuf>) -> Result<String> {
+        // 锁跨候选准备到提交；所有 RefCell 内容先复制，避免借用跨服务 await
         let _operation = self.operations.lock().await;
         let grant = self
             .trust
@@ -313,6 +333,7 @@ impl Manager {
         if let Some(grant) = &grant {
             grant.check().map_err(bridge)?;
         }
+        // 迁移已冻结旧权威；提交失败必须逐一 abort，恢复失败不能伪报无副作用
         let committed = self
             .commit_prepared(&prepared, parent.as_ref(), grant.as_ref(), &mut migrations)
             .await;
@@ -346,7 +367,11 @@ impl Manager {
                 origin,
             },
         );
-        tracing::info!(event="component_loaded",component=?id,"受管模块已加载");
+        tracing::info!(
+            event = "component_loaded",
+            component = ?id,
+            "受管模块已加载"
+        );
         if let Some(error) = committed.authority_error.or(registration_error) {
             return Err(Error::PartialEffects(format!(
                 "组件 {name} 发现已提交：{error}"
@@ -365,6 +390,8 @@ impl Manager {
             Ok(None)
         }
     }
+    /// 撤去工具注册并退役受管根；在途原生对象仍持代码租约
+    /// 未知名称返回 Unknown；退役失败放回管理记录并返回原错误
     pub async fn unload(&self, name: &str) -> Result<String> {
         let _operation = self.operations.lock().await;
         let mut record = self
@@ -392,6 +419,8 @@ impl Manager {
             .borrow_mut()
             .retain(|(_, library)| library.live_instances() != 0);
     }
+    /// 以实际内核快照返回受管项和存活代码租约；不解析不透明 FiberId
+    /// 状态查询失败返回 Protocol，已从内核移出的项显示 Removed/无 epoch
     pub async fn list(&self) -> Result<inventory::Inventory> {
         let status = self.application.status().await.map_err(bridge)?;
         self.retained

@@ -21,6 +21,27 @@ cargo run -p example
 
 程序使用断言检查回调数量和激活身份。完整服务、操作、激活与运行时装配见 [`src/main.rs`](src/main.rs)，API 契约见[内核指南](../core/README.md)
 
+## 声明接口并装配组件
+
+```sh
+cargo run -p example --bin components
+```
+
+[`src/bin/components.rs`](src/bin/components.rs) 是从零组装两个服务的完整入口：
+
+1. 用 `component_interface` 声明 Echo 方法，生成契约与 EchoClient
+2. 用 `#[derive(Component)]` 声明工厂，`#[input]` 接收普通装配参数
+3. 在 Greeter 的 `#[inject]` 字段声明 Echo 依赖及受检客户端
+4. 通过 `Application::install` 装配两者，创建只授予 Greeter 的调用 Scope
+5. 通过 GreeterClient 实际调用并断言 `你好，世界`
+6. 关闭旧 Scope、退役 Echo 并装配新 Echo，等待依赖重新绑定
+7. 验证旧客户端失败，用新 Scope 获取新客户端，断言 `回声2:你好，世界`
+8. 关闭调用 Scope 和 Application，验证执行器端点归零
+
+接口声明不执行工厂；装配输入不能替代服务能力。跨服务调用使用
+`in_context(caller)` 保留实际调用者的资源身份。示例只使用公开 API，
+完整源码可直接编译运行，不需要网络或用户配置
+
 ## Rust 与嵌入式 LuaJIT 同线程协作
 
 ```sh

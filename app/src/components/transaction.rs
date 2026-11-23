@@ -1,4 +1,7 @@
 //! 候选先在独立realm完整初始化；一次core命令切换全部发现，不重启旧工厂
+//!
+//! 调用方持 Manager 操作锁；core 的 expected/revision 是切换一致性的权威
+//! 迁移与所有权检查复用 host，guard 只负责未提交候选的取消/错误回收
 use super::*;
 use composition_core::{DiscoveryChange, FiberId, RealmId, Runtime, View};
 
@@ -6,8 +9,11 @@ struct CandidateGuard {
     runtime: Runtime,
     root: Option<FiberId>,
 }
+/// 已完成发现切换的候选身份，以及提交后无法回滚的权威恢复错误
 pub(super) struct Committed {
+    /// 新候选的所有权根
     pub id: FiberId,
+    /// 切换成功后的迁移finish失败；不能当作候选未提交
     pub authority_error: Option<Error>,
 }
 impl Drop for CandidateGuard {
@@ -19,6 +25,8 @@ impl Drop for CandidateGuard {
 }
 
 impl Manager {
+    /// 独立 realm 激活完整候选并校验所有权，再一次 cutover 发布
+    /// 未提交时 guard 请求回收候选；提交后保留真实 authority 错误供调用方报告
     pub(super) async fn commit_prepared(
         &self,
         prepared: &Prepared,
@@ -109,6 +117,7 @@ impl Manager {
         if let Some(grant) = grant {
             grant.check().map_err(bridge)?;
         }
+        // revision 与 expected 身份共同约束切换；确认提交后才解除候选回收守卫
         let committed = runtime
             .cutover(revision, batch)
             .await

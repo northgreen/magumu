@@ -1,4 +1,5 @@
 -- 只读展示器直接消费调用快照；原始结果仍由宿主管理
+-- 注册精确绑定fs.read第1代，不读取文件、不执行工具，也不将新代次套到旧结果
 return function(ctx)
     local function list(items)
         return setmetatable(items or {}, {__composition_list = true})

@@ -21,11 +21,15 @@ OBSERVED = {"projected": False}
 
 
 class Model(BaseHTTPRequestHandler):
+    """发起四次真实文件读取，再确认预算投影并流出长中文最终回复。"""
+
     def log_message(self, format, *args):
         pass
 
     def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        request = json.loads(
+            self.rfile.read(int(self.headers["Content-Length"]))
+        )
         results = [m for m in request["messages"] if m["role"] == "tool"]
         if results:
             OBSERVED["projected"] = any(
@@ -69,14 +73,19 @@ class Model(BaseHTTPRequestHandler):
 
 
 def main():
+    """临时生成四份长文档，验证原文/最终回复并回收模型线程和PTY。"""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-agents-long-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="next-agents-long-"
+        ) as directory:
             root = Path(directory)
             for i in range(4):
-                (root / f"doc{i}.md").write_text("中文文档 原始内容与代码符号\n" * 500)
+                (root / f"doc{i}.md").write_text(
+                    "中文文档 原始内容与代码符号\n" * 500
+                )
             config = {
                 "version": 2,
                 "roles": [
@@ -89,8 +98,16 @@ def main():
                 "providers": [
                     {
                         "name": "local",
-                        "adapter":"openai-chat-completions",
-                        "models":[{"name":"test","model":"test","context_length":14000,"max_output_tokens":1024,"output_limit":1024}],
+                        "adapter": "openai-chat-completions",
+                        "models": [
+                            {
+                                "name": "test",
+                                "model": "test",
+                                "context_length": 14000,
+                                "max_output_tokens": 1024,
+                                "output_limit": 1024,
+                            }
+                        ],
                         "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
                     }
                 ],
@@ -100,7 +117,9 @@ def main():
             journal = root / "session.jsonl"
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0)
+            )
 
             def setup():
                 os.setsid()
@@ -125,6 +144,7 @@ def main():
             output = bytearray()
 
             def snapshot():
+                """读取最后可解析Journal记录，屏幕断言不代替任务完成状态。"""
                 if not journal.exists():
                     return {}
                 for line in reversed(journal.read_bytes().splitlines()):
@@ -158,9 +178,9 @@ def main():
                     )
                 )
                 s = snapshot()
-                assert next(iter(s["tasks"].values()))["state"] == "AwaitingReview", (
-                    s.get("notices")
-                )
+                assert (
+                    next(iter(s["tasks"].values()))["state"] == "AwaitingReview"
+                ), s.get("notices")
                 assert OBSERVED["projected"], "长工具结果未执行预算投影"
                 assert len(s["tools"]) == 4 and all(
                     t["state"] == "completed" for t in s["tools"]

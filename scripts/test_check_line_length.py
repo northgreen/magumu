@@ -9,6 +9,8 @@ from check_line_length import inspect_file, scan
 
 
 class LineLengthTests(unittest.TestCase):
+    """所有输入位于临时目录，Git范围测试不接触用户仓库或忽略设置。"""
+
     def test_boundary_unicode_and_crlf(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "source.txt"

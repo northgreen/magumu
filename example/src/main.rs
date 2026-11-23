@@ -1,4 +1,7 @@
-//! Run from the workspace root with: cargo run -p example
+//! 用内核公开 API 演示服务依赖、可逆监听注册、选择性退役与提供者替换
+//!
+//! Registry 保存真实回调，core 维护绑定与激活代次；Undo 撤销对应使用者的注册
+//! 从仓库根运行 cargo run -p example，断言回调数、代次及关闭后的空注册表
 use composition_core::*;
 use std::{
     collections::BTreeMap,
@@ -7,9 +10,11 @@ use std::{
 
 type Listeners = Arc<Mutex<BTreeMap<&'static str, fn()>>>;
 #[derive(Clone, Default)]
+/// 共享服务数据；不承担内核的激活或回收状态
 struct Registry(Listeners);
 const EVENTS: Key<Registry> = Key::new("demo.events");
 
+/// 一次注册产生一份逆操作，退役 A 不会清除 B 的监听
 struct Register(&'static str, fn());
 impl Operation<Registry> for Register {
     type Output = ();
@@ -31,6 +36,7 @@ impl Operation<Registry> for Register {
     }
 }
 
+/// 无资源副作用的事件分发操作，返回实际执行的回调数
 struct Fire;
 impl Operation<Registry> for Fire {
     type Output = usize;
@@ -44,6 +50,7 @@ impl Operation<Registry> for Fire {
                 .values()
                 .copied()
                 .collect::<Vec<_>>();
+            // 复制后释放锁再调用用户回调，防止回调重入注册表时持锁
             for callback in &callbacks {
                 callback();
             }
@@ -53,6 +60,7 @@ impl Operation<Registry> for Fire {
 }
 
 #[derive(Clone)]
+/// 同一激活实现的两种角色：无 listener 时发布服务，否则注册受管监听
 struct Demo {
     registry: Registry,
     listener: Option<(&'static str, fn())>,
@@ -72,6 +80,7 @@ impl Activation for Demo {
     }
 }
 
+/// 声明角色所需依赖，工厂只克隆每次激活的输入，不提前执行注册
 fn main_component(name: &str, demo: Demo) -> Component {
     let spec = if demo.listener.is_some() {
         ComponentSpec::new().inject(EVENTS)
@@ -111,6 +120,7 @@ async fn main() -> Result<()> {
     runtime.settle().await?;
     let ctx = saved.lock().unwrap().clone().unwrap();
     assert_eq!(ctx.call(EVENTS, Fire).await?, 2);
+    // 选择性退役只撤销 A 的效果，B 的绑定和代次必须稳定
     runtime.retire(a_id).await?;
     runtime.settle().await?;
     assert_eq!(ctx.call(EVENTS, Fire).await?, 1);
@@ -119,6 +129,7 @@ async fn main() -> Result<()> {
         "after removing A: {} real listener remains, B epoch=1",
         registry.0.lock().unwrap().len()
     );
+    // 提供者替换使依赖它的 B 重建；旧 ctx 不可冒充新绑定
     runtime
         .revise(
             provider,

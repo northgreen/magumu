@@ -6,18 +6,21 @@ Rust 多 agent 运行时，提供全屏终端调度台、按角色区分的提�
 
 ```sh
 # 离线演示，无需 API 密钥和网络
-cargo run -p next-agents -- --memory
+cargo run -p next-agents -- --demo --memory
 
 # 使用角色提示词文件及持久化工作区历史
 cargo run -p next-agents -- --config app/config.example.json
 
 # 无界面冒烟测试
-cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
+cargo run -p next-agents -- --demo --memory --headless --prompt "检查当前工作区"
 ```
 
 默认演示模型会调用真实工具并走完整执行链，但不提供通用推理。真实模型接入及恢复方法见[应用指南](app/README.md)
 
-运行诊断默认写入 `~/.local/state/next-agents/logs/diagnostic.jsonl`（可由用户状态目录环境变量覆盖），独立于业务历史，按大小轮转。使用 `--log-dir PATH --log-level debug` 调整，`--no-log` 关闭；详见[诊断日志说明](app/README.md#运行诊断日志)
+运行诊断默认使用平台用户状态目录，Linux 为
+`~/.local/state/next-agents/logs/diagnostic.jsonl`（可由 XDG 状态目录覆盖）
+日志独立于业务历史，按大小轮转；使用 `--log-dir PATH --log-level debug` 调整，
+`--no-log` 关闭，详见[诊断日志说明](app/README.md#运行诊断日志)
 
 ## 多 agent 协作
 
@@ -31,7 +34,12 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4。在输入框直接输入任务即可交给当前 agent；使用 `/agent 审查员 reviewer` 添加只读审查 agent。Ctrl+D 关闭运行时并恢复终端
 
-界面采用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，独立滚动和光标；窗口支持横纵分割、平铺与浮动转换，Tab 可自由组合内容。按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、n/p 切换 Tab、i 回到输入。关闭视图不删除 Buffer，具体操作见 [TUI 指南](tui/README.md#窗口与-tab)
+界面采用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，独立滚动和光标；
+窗口支持横纵分割、平铺与浮动转换，Tab 可自由组合内容
+
+按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、
+n/p 切换 Tab、i 回到输入。关闭视图不删除 Buffer，
+具体操作见 [TUI 指南](tui/README.md#窗口与-tab)
 
 指南：[agent 运行时](agent/README.md) · [TUI](tui/README.md) · [组合内核](core/README.md) · [语言兼容层](compat/README.md) · [语言支持组件](language-lua/README.md)
 
@@ -47,10 +55,12 @@ agent与TUI的实际调用已接入同一个[应用组件宿主](host/README.md)
 
 ```sh
 cargo run -p example
+cargo run -p example --bin components
 cargo run -p example --bin lua
 ```
 
-示例展示选择性监听器清理、提供者替换，以及 Rust → LuaJIT → Rust 的同线程协作
+示例展示选择性监听器清理、类型化组件装配与依赖注入、提供者替换，
+以及 Rust → LuaJIT → Rust 的同线程协作，见[可运行示例](example/README.md)
 
 ## 验证
 

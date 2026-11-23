@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """2026：真实PTY验证Lua候选失败不泄漏画面，成功保持Window/Buffer身份"""
+
 import fcntl
 import hashlib
 import json
@@ -22,20 +23,43 @@ TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="next-ui-candidate-2026-") as temporary:
+    """真实PTY核对候选失败保旧、成功保窗口身份和零Run，隔离临时配置。"""
+    with tempfile.TemporaryDirectory(
+        prefix="next-ui-candidate-2026-"
+    ) as temporary:
         root = Path(temporary)
         binary = root / "fixed-host"
-        shutil.copy2(Path(os.environ.get(
-            "NEXT_AGENTS_PTY_BINARY", TARGET / "debug/next-agents")), binary)
+        shutil.copy2(
+            Path(
+                os.environ.get(
+                    "NEXT_AGENTS_PTY_BINARY", TARGET / "debug/next-agents"
+                )
+            ),
+            binary,
+        )
         digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         config = root / "config.json"
-        config.write_text(json.dumps({"version": 2, "providers": [], "roles": [
-            {"name": "implementer", "system_prompt": "offline", "tools": []}
-        ]}))
+        config.write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "providers": [],
+                    "roles": [
+                        {
+                            "name": "implementer",
+                            "system_prompt": "offline",
+                            "tools": [],
+                        }
+                    ],
+                }
+            )
+        )
         journal = root / "history.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
+        fcntl.ioctl(
+            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0)
+        )
         screen = pyte.Screen(160, 40)
         stream = pyte.ByteStream(screen)
         output = bytearray()
@@ -44,19 +68,35 @@ def main():
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-        process = subprocess.Popen([
-            str(binary), "--config", str(config), "--workspace", temporary,
-            "--journal", str(journal), "--no-log",
-        ], stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup, env={
-            **os.environ, "TERM": "xterm-256color",
-            "XDG_CONFIG_HOME": str(root / "config"),
-            "XDG_STATE_HOME": str(root / "state"),
-            "XDG_CACHE_HOME": str(root / "cache"),
-        })
+        process = subprocess.Popen(
+            [
+                str(binary),
+                "--config",
+                str(config),
+                "--workspace",
+                temporary,
+                "--journal",
+                str(journal),
+                "--no-log",
+            ],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            preexec_fn=setup,
+            env={
+                **os.environ,
+                "TERM": "xterm-256color",
+                "XDG_CONFIG_HOME": str(root / "config"),
+                "XDG_STATE_HOME": str(root / "state"),
+                "XDG_CACHE_HOME": str(root / "cache"),
+            },
+        )
 
         def visible():
-            return "\n".join("".join(screen.buffer[y][x].data
-                for x in range(screen.columns)) for y in range(screen.lines))
+            return "\n".join(
+                "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                for y in range(screen.lines)
+            )
 
         def until(check, label):
             deadline = time.monotonic() + 20
@@ -70,7 +110,11 @@ def main():
                         pass
                 if check():
                     return
-                assert process.poll() is None, (label, process.returncode, visible())
+                assert process.poll() is None, (
+                    label,
+                    process.returncode,
+                    visible(),
+                )
             raise AssertionError((label, visible(), output[-3000:]))
 
         def command(text, marker):
@@ -80,7 +124,9 @@ def main():
 
         def panel_identity(label):
             # 每次从当前VT取值，匹配失败保留可检查的完整画面。
-            match = re.search(r"PANEL_" + re.escape(label) + r" W(\d+) B(\d+)", visible())
+            match = re.search(
+                r"PANEL_" + re.escape(label) + r" W(\d+) B(\d+)", visible()
+            )
             assert match is not None, (label, visible())
             return match.groups()
 
@@ -115,30 +161,74 @@ end
             body = body.replace("UPDATE_LABEL", "UPDATE_" + label)
             body = body.replace("EDIT_LABEL", "EDIT_" + label)
             body = body.replace("SURFACE_LABEL", "SURFACE_" + label)
-            body = body.replace("OPEN_WINDOWS", "buffer:open(false)" if initial else
-                "buffer:open(false); buffer:open(true)" if fail else "")
-            body = body.replace("__FAIL__", "error('UI_CANDIDATE_FAILURE')" if fail else "")
-            script.write_text("local protocol=(function()\n" + protocol + "\nend)()\n" + body)
+            body = body.replace(
+                "OPEN_WINDOWS",
+                (
+                    "buffer:open(false)"
+                    if initial
+                    else "buffer:open(false); buffer:open(true)" if fail else ""
+                ),
+            )
+            body = body.replace(
+                "__FAIL__", "error('UI_CANDIDATE_FAILURE')" if fail else ""
+            )
+            script.write_text(
+                "local protocol=(function()\n" + protocol + "\nend)()\n" + body
+            )
 
         try:
             until(lambda: "NEXT / AGENTS" in visible(), "initial frame")
             suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
             backend = root / "backend.json"
-            backend.write_text(json.dumps({"name": "lua-runtime", "backend": "native",
-                "path": str(TARGET / "debug" / ("libcomposition_language_lua" + suffix)),
-                "target": {"kind": "backend", "language": "lua", "version": 2}}))
-            command("/component-load " + str(backend), "组件 lua-runtime 已加载")
+            backend.write_text(
+                json.dumps(
+                    {
+                        "name": "lua-runtime",
+                        "backend": "native",
+                        "path": str(
+                            TARGET
+                            / "debug"
+                            / ("libcomposition_language_lua" + suffix)
+                        ),
+                        "target": {
+                            "kind": "backend",
+                            "language": "lua",
+                            "version": 2,
+                        },
+                    }
+                )
+            )
+            command(
+                "/component-load " + str(backend), "组件 lua-runtime 已加载"
+            )
             manifest = root / "panel.json"
-            manifest.write_text(json.dumps({"name": "ui-candidate", "backend": "lua",
-                "backend_version": 2, "path": str(script),
-                "target": {"kind": "service", "interface": "pty.candidate/v1", "ui": True},
-                "requires": ["ui.desktop/v2"]}))
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "ui-candidate",
+                        "backend": "lua",
+                        "backend_version": 2,
+                        "path": str(script),
+                        "target": {
+                            "kind": "service",
+                            "interface": "pty.candidate/v1",
+                            "ui": True,
+                        },
+                        "requires": ["ui.desktop/v2"],
+                    }
+                )
+            )
             source("OLD", initial=True)
             command("/component-load " + str(manifest), "EDIT_OLD")
-            until(lambda: re.search(r"PANEL_OLD W(\d+) B(\d+)", visible()), "old identity")
+            until(
+                lambda: re.search(r"PANEL_OLD W(\d+) B(\d+)", visible()),
+                "old identity",
+            )
             old_identity = panel_identity("OLD")
             # 保留同一个VT并扩宽，使显式NativeRemote运行错误能完整显示。
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 600, 0, 0))
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 600, 0, 0)
+            )
             screen.resize(lines=40, columns=600)
             os.kill(process.pid, signal.SIGWINCH)
             until(lambda: "PANEL_OLD" in visible(), "resize before candidate")
@@ -151,18 +241,33 @@ end
             assert "PartialEffects" not in visible()
             source("NEW")
             command("/component-reload ui-candidate", "EDIT_NEW")
-            until(lambda: re.search(r"PANEL_NEW W(\d+) B(\d+)", visible()), "new identity")
+            until(
+                lambda: re.search(r"PANEL_NEW W(\d+) B(\d+)", visible()),
+                "new identity",
+            )
             assert panel_identity("NEW") == old_identity
-            snapshots = [json.loads(line) for line in journal.read_bytes().splitlines()]
-            assert all(not snapshot.get("runs") for snapshot in snapshots), "UI replacement created a Run"
+            snapshots = [
+                json.loads(line) for line in journal.read_bytes().splitlines()
+            ]
+            assert all(
+                not snapshot.get("runs") for snapshot in snapshots
+            ), "UI replacement created a Run"
             assert hashlib.sha256(binary.read_bytes()).hexdigest() == digest
             os.write(master, b"\x04")
             until(lambda: process.poll() is not None, "clean exit")
             assert process.returncode == 0
             assert termios.tcgetattr(slave) == original
-            print(json.dumps({"ok": True, "failed_kept_old_screen": True,
-                "successful_same_window_buffer": old_identity, "runs": 0,
-                "fixed_host_sha256": digest}))
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "failed_kept_old_screen": True,
+                        "successful_same_window_buffer": old_identity,
+                        "runs": 0,
+                        "fixed_host_sha256": digest,
+                    }
+                )
+            )
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)

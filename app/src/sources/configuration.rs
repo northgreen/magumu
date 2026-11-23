@@ -1,4 +1,7 @@
-//! 配置分层只合并已出现的键；数组与 null 都是显式值，绝不按身份拼数组。
+//! 严格配置分层与来源追踪，最终 Config 是运行时启动的唯一输入
+//!
+//! 每层依赖受信文件读取与 Config 校验；路径先按声明文件解析，再合并
+//! 只合并已出现的键；数组整体替换，null 保留给严格类型检查
 use super::{SourceError, SourceErrorKind, SourceResult, UserDirectories, files::read_text};
 use next_agent::Config;
 use serde_json::Value;
@@ -8,30 +11,45 @@ use std::{
 };
 
 #[derive(Clone, Debug)]
+/// 宿主明确选择的配置文件、目录与项目批准；项目正文不能自授信任
 pub struct ConfigSelection {
     /// CLI 优先于环境；显式选择后不再读取隐式文件。
     pub explicit: Option<PathBuf>,
+    /// CLI 未指定路径时采用的 NEXT_AGENTS_CONFIG 值
     pub environment: Option<PathBuf>,
+    /// 全局配置来源目录；不在加载过程中创建目录
     pub directories: UserDirectories,
+    /// 自动模式下寻找 .next-agents/config.json 的项目根
     pub project: PathBuf,
+    /// 是否允许读取项目配置，由可信 CLI 决定
     pub project_trusted: bool,
 }
 #[derive(Clone, Debug)]
+/// 一层配置的身份与读取状态；不保存配置值
 pub struct ConfigSource {
+    /// 已加载时为规范路径，否则保留探测路径
     pub path: PathBuf,
+    /// 用户选择或自动发现的原始路径
     pub logical_path: PathBuf,
+    /// builtin、loaded、missing 或 untrusted
     pub status: String,
+    /// 源文件字节的 SHA-256；未读取时为空
     pub digest: String,
+    /// 文件及其提示词路径必须留在此宿主批准边界内
     pub trusted_root: PathBuf,
 }
 #[derive(Clone, Debug)]
+/// 启动时冻结的有效配置及覆盖来源；重载指令不会修改它
 pub struct ConfigSnapshot {
+    /// 已通过 version2 严格校验并载入角色提示词的配置
     pub config: Config,
+    /// 按加载顺序记录的内置、显式或自动探测来源
     pub sources: Vec<ConfigSource>,
     /// JSON Pointer 到胜出来源文件，值永不包含配置正文或密钥。
     pub winners: BTreeMap<String, PathBuf>,
 }
 impl ConfigSnapshot {
+    /// 返回无网络、无文件读取的内置演示配置及对应来源
     pub fn demo() -> Self {
         let config = Config::demo();
         let value = serde_json::to_value(&config).expect("demo serializes");
@@ -50,6 +68,10 @@ impl ConfigSnapshot {
         }
     }
 }
+/// 按 CLI、环境或自动分层选择读取配置，返回完整冻结快照
+///
+/// 显式选择不叠加全局/项目文件；自动模式忽略缺失层并记录未信任层
+/// 重复键、未知字段、版本、路径边界或提示词读取失败返回 SourceError
 pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> {
     let mut state = ConfigSnapshot::demo();
     let explicit = selection

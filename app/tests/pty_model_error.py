@@ -20,27 +20,53 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Model(BaseHTTPRequestHandler):
+    """用model标签选择HTTP错误、length截断或成功回复，不请求外网。"""
+
     def log_message(self, format, *args):
         pass
 
     def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        request = json.loads(
+            self.rfile.read(int(self.headers["Content-Length"]))
+        )
         if request["model"] == "truncated-model":
-            assert request.get("max_tokens") == 8192, "null输出上限应使用模型最大输出能力"
+            assert (
+                request.get("max_tokens") == 8192
+            ), "null输出上限应使用模型最大输出能力"
             status = 200
-            body = ("data: " + json.dumps({"choices": [{"delta": {"content": "VISIBLE_PARTIAL_REPLY"}}]}) + "\n\ndata: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}) + "\n\ndata: [DONE]\n\n").encode()
+            body = (
+                "data: "
+                + json.dumps(
+                    {
+                        "choices": [
+                            {"delta": {"content": "VISIBLE_PARTIAL_REPLY"}}
+                        ]
+                    }
+                )
+                + "\n\ndata: "
+                + json.dumps(
+                    {"choices": [{"delta": {}, "finish_reason": "length"}]}
+                )
+                + "\n\ndata: [DONE]\n\n"
+            ).encode()
             content_type = "text/event-stream"
         elif request["model"] == "invalid-model":
             status = 400
             body = json.dumps(
-                {"error": {"message": "Unsupported model name; use valid-model"}}
+                {
+                    "error": {
+                        "message": "Unsupported model name; use valid-model"
+                    }
+                }
             ).encode()
             content_type = "application/json"
         else:
             status = 200
             body = (
                 "data: "
-                + json.dumps({"choices": [{"delta": {"content": "模型已连接"}}]})
+                + json.dumps(
+                    {"choices": [{"delta": {"content": "模型已连接"}}]}
+                )
                 + "\n\ndata: [DONE]\n\n"
             ).encode()
             content_type = "text/event-stream"
@@ -52,31 +78,66 @@ class Model(BaseHTTPRequestHandler):
 
 
 def main(truncated=False):
+    """以临时严格配置触发错误再切换有效模型，finally回收进程与服务器。"""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-agents-error-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="next-agents-error-"
+        ) as directory:
             root = Path(directory)
-            endpoint = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+            endpoint = (
+                f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+            )
             config = {
                 "version": 2,
                 "roles": [
-                    {"name": "reader", "system_prompt": "只回复文本", "tools": []}
+                    {
+                        "name": "reader",
+                        "system_prompt": "只回复文本",
+                        "tools": [],
+                    }
                 ],
-                "providers": [{"name":"local","adapter":"openai-chat-completions","endpoint":endpoint,"models":[
-                    {"name":"bad","model":"invalid-model","context_length":32768,"max_output_tokens":8192,"output_limit":4096},
-                    {"name":"good","model":"valid-model","context_length":32768,"max_output_tokens":8192,"output_limit":4096}
-                ]}],
+                "providers": [
+                    {
+                        "name": "local",
+                        "adapter": "openai-chat-completions",
+                        "endpoint": endpoint,
+                        "models": [
+                            {
+                                "name": "bad",
+                                "model": "invalid-model",
+                                "context_length": 32768,
+                                "max_output_tokens": 8192,
+                                "output_limit": 4096,
+                            },
+                            {
+                                "name": "good",
+                                "model": "valid-model",
+                                "context_length": 32768,
+                                "max_output_tokens": 8192,
+                                "output_limit": 4096,
+                            },
+                        ],
+                    }
+                ],
             }
             config_path = root / "config.json"
             if truncated:
-                config["providers"][0]["models"][0].update(model="truncated-model", output_limit=None, max_output_tokens=8192, output_reserve=8192)
+                config["providers"][0]["models"][0].update(
+                    model="truncated-model",
+                    output_limit=None,
+                    max_output_tokens=8192,
+                    output_reserve=8192,
+                )
             config_path.write_text(json.dumps(config))
             journal = root / "session.jsonl"
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0)
+            )
 
             def setup():
                 os.setsid()
@@ -115,7 +176,9 @@ def main(truncated=False):
             def visible():
                 # 宽字增量覆盖可能保留空stub；按实际VT单元格投影，避免索引空串。
                 return "\n".join(
-                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                    "".join(
+                        screen.buffer[y][x].data for x in range(screen.columns)
+                    )
                     for y in range(screen.lines)
                 ).encode()
 
@@ -143,24 +206,51 @@ def main(truncated=False):
                 )
                 until(
                     lambda: (
-                        (("未完整结束".encode() in visible() and b"VISIBLE_PARTIAL_REPLY" in visible()) if truncated else (b"HTTP 400" in visible() and b"Unsupported model name" in visible()))
+                        (
+                            (
+                                "未完整结束".encode() in visible()
+                                and b"VISIBLE_PARTIAL_REPLY" in visible()
+                            )
+                            if truncated
+                            else (
+                                b"HTTP 400" in visible()
+                                and b"Unsupported model name" in visible()
+                            )
+                        )
                         and b"FAILED" in visible()
                     )
                 )
                 failure = next(iter(snapshot()["runs"].values()))["error"]
-                assert (failure["kind"] == "ModelIncomplete" if truncated else (
-                    failure["kind"] == "ModelHttp"
-                    and failure["detail"]["status"] == 400
-                ))
+                assert (
+                    failure["kind"] == "ModelIncomplete"
+                    if truncated
+                    else (
+                        failure["kind"] == "ModelHttp"
+                        and failure["detail"]["status"] == 400
+                    )
+                )
                 if truncated:
-                    assert next(iter(snapshot()["runs"].values()))["text"] == "VISIBLE_PARTIAL_REPLY"
-                    finish = next(iter(snapshot()["runs"].values()))["requests"][-1]["finish"]
-                    assert finish == {"reason": "length", "raw_reason": "length"}
-                    assert any(message.get("finish") == finish for session in snapshot()["sessions"].values() for message in session["messages"])
+                    assert (
+                        next(iter(snapshot()["runs"].values()))["text"]
+                        == "VISIBLE_PARTIAL_REPLY"
+                    )
+                    finish = next(iter(snapshot()["runs"].values()))[
+                        "requests"
+                    ][-1]["finish"]
+                    assert finish == {
+                        "reason": "length",
+                        "raw_reason": "length",
+                    }
+                    assert any(
+                        message.get("finish") == finish
+                        for session in snapshot()["sessions"].values()
+                        for message in session["messages"]
+                    )
                 assert not snapshot()["tools"], "模型失败测试不应执行工具"
                 os.write(master, b"/model local/good\r")
                 until(
-                    lambda: next(iter(snapshot()["agents"].values()))["model"] == "local/good"
+                    lambda: next(iter(snapshot()["agents"].values()))["model"]
+                    == "local/good"
                 )
                 output.clear()
                 os.write(master, "再试\r".encode())
@@ -171,13 +261,17 @@ def main(truncated=False):
                     )
                 )
                 until(lambda: "模型已连接".encode() in visible())
-                assert any(r["state"] == "Failed" for r in snapshot()["runs"].values())
+                assert any(
+                    r["state"] == "Failed" for r in snapshot()["runs"].values()
+                )
                 os.write(master, b"\x04")
                 process.wait(timeout=8)
                 assert process.returncode == 0
                 assert termios.tcgetattr(slave) == original
                 print(
-                    f"PTY PASS: {'length truncation with null output limit' if truncated else 'HTTP 400'} visible in conversation -> switch model -> real streamed reply"
+                    f"PTY PASS: {'length truncation with null output limit' if truncated else 'HTTP 400'}"
+                    " visible in conversation -> switch model"
+                    " -> real streamed reply"
                 )
             finally:
                 if process.poll() is None:

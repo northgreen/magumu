@@ -1,4 +1,7 @@
 //! 宿主组件管理命令的装配、注册与调用。公开目录可列举命令，不授予管理能力
+//!
+//! 依赖管理服务、命令目录与 Desktop；模块/信任状态仍由 Manager 管理
+//! 清单 Buffer 归命令组件，跨服务调用保留实际 caller 的资源身份
 use super::*;
 use composition_compat::{ExportObject, LocalExecutor, ObjectRef, component_interface};
 use next_tui::components::command_registry;
@@ -68,6 +71,7 @@ struct ComponentCommands {
 }
 #[component_interface(namespace = "app", name = "component_commands", version = 1)]
 impl ComponentCommands {
+    /// 注册完成后的就绪标记；不读取或修改模块清单
     pub fn ready(&self) -> composition_compat::Result<()> {
         Ok(())
     }
@@ -78,6 +82,7 @@ struct ManagementCommand {
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl ManagementCommand {
+    /// 解析完整参数尾部并以实际 caller 调用管理器；业务错误留在内层 Result
     pub async fn invoke(
         &self,
         context: GuestContext,
@@ -139,6 +144,8 @@ pub(super) fn contract() -> Contract {
 }
 
 impl Manager {
+    /// 在 UI parent 下注册管理命令与只读清单 Buffer，退役时回收注册
+    /// 装配错误返回 Protocol；不把公开命令目录当作执行管理命令的授权
     pub async fn install_commands(&self, parent: &GuestContext) -> Result<()> {
         self.application
             .install_in::<ComponentCommands>(parent, ComponentCommandsInputs {})

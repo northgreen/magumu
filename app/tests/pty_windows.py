@@ -19,13 +19,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="next-agents-windows-") as directory:
+    """经真实按键/鼠标验证共享草稿与窗口焦点，finally回收PTY及宿主。"""
+    with tempfile.TemporaryDirectory(
+        prefix="next-agents-windows-"
+    ) as directory:
         root = Path(directory)
         journal = root / "history.jsonl"
         logs = root / "logs"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+        fcntl.ioctl(
+            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0)
+        )
 
         def setup():
             os.setsid()
@@ -101,7 +106,9 @@ def main():
             )
             window_key("f")
             until(
-                lambda: any(e["floating"] for e in events("tui_window_mode_changed")),
+                lambda: any(
+                    e["floating"] for e in events("tui_window_mode_changed")
+                ),
                 "float",
             )
             floating = events("tui_window_mode_changed")[-1]
@@ -110,10 +117,18 @@ def main():
                 and floating["buffer"] == split["buffer"]
             )
             # SGR 鼠标：先点未覆盖的平铺输入，再点最上层浮窗
-            os.write(master,b"\x1b[<0;3;26M\x1b[<0;3;26m")
-            until(lambda: events("tui_focus_changed")[-1]["window"]==split["source"],"mouse focuses tiled window")
-            os.write(master,b"\x1b[<0;60;15M\x1b[<0;60;15m")
-            until(lambda: events("tui_focus_changed")[-1]["window"]==floating["window"],"mouse focuses top floating window")
+            os.write(master, b"\x1b[<0;3;26M\x1b[<0;3;26m")
+            until(
+                lambda: events("tui_focus_changed")[-1]["window"]
+                == split["source"],
+                "mouse focuses tiled window",
+            )
+            os.write(master, b"\x1b[<0;60;15M\x1b[<0;60;15m")
+            until(
+                lambda: events("tui_focus_changed")[-1]["window"]
+                == floating["window"],
+                "mouse focuses top floating window",
+            )
             send("\x1b")
             until(
                 lambda: any(
@@ -127,10 +142,13 @@ def main():
             window_key("t")
             until(lambda: bool(events("tui_tab_created")), "new tab")
             tab = events("tui_tab_created")[-1]
-            assert tab["buffer"] == split["buffer"], (
-                "new tab did not share source buffer"
+            assert (
+                tab["buffer"] == split["buffer"]
+            ), "new tab did not share source buffer"
+            until(
+                lambda: b"shared" in visible(),
+                "draft survives closing another view",
             )
-            until(lambda: b"shared" in visible(), "draft survives closing another view")
             window_key("p")
             until(
                 lambda: events("tui_tab_selected")[-1]["tab"] != tab["tab"],
@@ -148,8 +166,13 @@ def main():
             )
             output.clear()
             send("\x1b1")
-            until(lambda: any(e.get("modal_active") for e in events("tui_action_rejected")),"modal rejects background tab switch")
-            assert events("tui_tab_selected")[-1]["tab"]==tab["tab"]
+            until(
+                lambda: any(
+                    e.get("modal_active") for e in events("tui_action_rejected")
+                ),
+                "modal rejects background tab switch",
+            )
+            assert events("tui_tab_selected")[-1]["tab"] == tab["tab"]
             send("\x1b")
             until(
                 lambda: any(
@@ -160,7 +183,9 @@ def main():
             )
             for rows, cols in [(12, 48), (35, 120)]:
                 fcntl.ioctl(
-                    slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0)
+                    slave,
+                    termios.TIOCSWINSZ,
+                    struct.pack("HHHH", rows, cols, 0, 0),
                 )
                 screen.resize(lines=rows, columns=cols)
                 os.kill(process.pid, signal.SIGWINCH)
@@ -174,13 +199,15 @@ def main():
             process.wait(timeout=8)
             assert process.returncode == 0
             assert termios.tcgetattr(slave) == original
-            snapshots = [json.loads(line) for line in journal.read_text().splitlines()]
-            assert not snapshots[-1]["tasks"], (
-                "window operations accidentally submitted a task"
-            )
-            assert "shared draft" not in (logs / "diagnostic.jsonl").read_text(), (
-                "editor content leaked into diagnostics"
-            )
+            snapshots = [
+                json.loads(line) for line in journal.read_text().splitlines()
+            ]
+            assert not snapshots[-1][
+                "tasks"
+            ], "window operations accidentally submitted a task"
+            assert (
+                "shared draft" not in (logs / "diagnostic.jsonl").read_text()
+            ), "editor content leaked into diagnostics"
             print(
                 "PTY PASS: shared buffer split -> float/close -> independent tab -> modal focus -> resize -> clean shutdown"
             )

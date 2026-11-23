@@ -47,16 +47,22 @@ TABLE_END
 
 
 class Model(BaseHTTPRequestHandler):
+    """按实际工具历史生成读/写/命令调用，再以固定Markdown验证展示。"""
+
     requests = []
 
     def log_message(self, format: str, *args: object) -> None:
         pass
 
     def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        request = json.loads(
+            self.rfile.read(int(self.headers["Content-Length"]))
+        )
         self.requests.append(request)
         tools = [
-            message for message in request["messages"] if message["role"] == "tool"
+            message
+            for message in request["messages"]
+            if message["role"] == "tool"
         ]
         if not tools:
             definitions = request["tools"]
@@ -90,13 +96,19 @@ class Model(BaseHTTPRequestHandler):
                     {
                         "index": index,
                         "id": identity,
-                        "function": {"name": name, "arguments": json.dumps(args)},
+                        "function": {
+                            "name": name,
+                            "arguments": json.dumps(args),
+                        },
                     }
                 )
             events: list[dict[str, Any]] = [
                 {
                     "choices": [
-                        {"delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}
+                        {
+                            "delta": {"tool_calls": calls},
+                            "finish_reason": "tool_calls",
+                        }
                     ]
                 }
             ]
@@ -127,8 +139,14 @@ class Model(BaseHTTPRequestHandler):
 
 
 def main():
-    runtime_build=subprocess.run(["cargo","build","-p","composition_language_lua"],cwd=ROOT,capture_output=True,text=True)
-    assert runtime_build.returncode==0,runtime_build.stderr
+    """临时项目运行真实工具，用VT颜色/卡片/详情断言，finally回收PTY。"""
+    runtime_build = subprocess.run(
+        ["cargo", "build", "-p", "composition_language_lua"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert runtime_build.returncode == 0, runtime_build.stderr
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix="next-conversation-") as temporary:
@@ -166,7 +184,9 @@ def main():
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
         # 完整卡片及Markdown同时可见；窄屏行为在后半段独立resize验证。
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 140, 140, 0, 0))
+        fcntl.ioctl(
+            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 140, 140, 0, 0)
+        )
         screen = pyte.Screen(140, 140)
         stream = pyte.ByteStream(screen)
         output = bytearray()
@@ -212,6 +232,7 @@ def main():
             return "\n".join(rows())
 
         def snapshot():
+            """以最后可解析Journal记录观测完成状态，容忍追加中的尾部。"""
             if not journal.exists():
                 return {}
             for line in reversed(journal.read_bytes().splitlines()):
@@ -227,7 +248,12 @@ def main():
                 pump()
                 if check():
                     return
-                assert process.poll() is None, (label, process.poll(), visible(), output[-1500:])
+                assert process.poll() is None, (
+                    label,
+                    process.poll(),
+                    visible(),
+                    output[-1500:],
+                )
             raise AssertionError((label, visible(), output[-1500:]))
 
         def send(value):
@@ -237,14 +263,19 @@ def main():
             until(lambda: "NEXT / AGENTS" in visible(), "initial screen")
             send("/yolo on --workspace\r")
             until(
-                lambda: snapshot().get("approval", {}).get("workspace", {}).get("yolo"),
+                lambda: snapshot()
+                .get("approval", {})
+                .get("workspace", {})
+                .get("yolo"),
                 "auto approval",
             )
             send("render all display features\r")
             until(
                 lambda: (
                     len(snapshot().get("tools", [])) == 3
-                    and all(tool.get("finished_ms") for tool in snapshot()["tools"])
+                    and all(
+                        tool.get("finished_ms") for tool in snapshot()["tools"]
+                    )
                 ),
                 "real tools finished",
             )
@@ -260,17 +291,26 @@ def main():
             for name in ["fs.read", "fs.patch", "process.exec"]:
                 assert text.count("TOOL " + name) == 1, (name, text)
             assert "-fn OLD_VISIBLE" in text and "+fn NEW_VISIBLE" in text
-            assert "STDOUT" in text and "STDERR" in text and "折叠 23 行" in text
+            assert (
+                "STDOUT" in text and "STDERR" in text and "折叠 23 行" in text
+            )
             assert (root / "source.rs").read_text() == NEW
             # 默认Mocha的mantle/surface0，直接检查实际VT单元格。
-            for marker, expected in [("USER", "181825"), ("TOOL fs.read", "313244")]:
+            for marker, expected in [
+                ("USER", "181825"),
+                ("TOOL fs.read", "313244"),
+            ]:
                 y = next(y for y, line in enumerate(rows()) if marker in line)
                 x = rows()[y].index(marker)
                 assert screen.buffer[y][x].bg.lower().lstrip("#") == expected, (
                     marker,
                     screen.buffer[y][x],
                 )
-            y = next(y for y, line in enumerate(rows()) if "1 │ fn OLD_VISIBLE" in line)
+            y = next(
+                y
+                for y, line in enumerate(rows())
+                if "1 │ fn OLD_VISIBLE" in line
+            )
             assert (
                 len(
                     {
@@ -299,26 +339,62 @@ def main():
             send("\x1b")
             until(lambda: '"name": "fs.read"' not in visible(), "close details")
             send("\x1b[17~")
-            until(lambda:'"name": "fs.patch"' in visible() and "+fn NEW_VISIBLE" in visible(),"F6 selects patch rather than the previously clicked read card")
+            until(
+                lambda: '"name": "fs.patch"' in visible()
+                and "+fn NEW_VISIBLE" in visible(),
+                "F6 selects patch rather than the previously clicked read card",
+            )
             send("\x1b")
-            until(lambda:'"name": "fs.patch"' not in visible(),"close diff")
-            assert snapshot()["tools"][0]["tool_generation"]==1,"example binds the original built-in generation"
-            runtime=root/"lua-runtime.json"
-            suffix=".dylib" if os.uname().sysname=="Darwin" else ".so"
-            runtime.write_text(json.dumps({
-                "name": "lua-runtime",
-                "backend": "native",
-                "path": str(ROOT/"target/debug"/("libcomposition_language_lua"+suffix)),
-                "target": {"kind": "backend", "language": "lua", "version": 2},
-            }))
-            send("/component-load "+str(runtime)+"\r")
-            until(lambda:"组件 lua-runtime 已加载" in visible(),"load Lua runtime")
-            send("/component-load "+str(ROOT/"app/components/tool-presenter.json")+"\r")
-            until(lambda:"文件 source.rs" in visible(),"runnable Lua tool presenter example")
+            until(lambda: '"name": "fs.patch"' not in visible(), "close diff")
+            assert (
+                snapshot()["tools"][0]["tool_generation"] == 1
+            ), "example binds the original built-in generation"
+            runtime = root / "lua-runtime.json"
+            suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
+            runtime.write_text(
+                json.dumps(
+                    {
+                        "name": "lua-runtime",
+                        "backend": "native",
+                        "path": str(
+                            ROOT
+                            / "target/debug"
+                            / ("libcomposition_language_lua" + suffix)
+                        ),
+                        "target": {
+                            "kind": "backend",
+                            "language": "lua",
+                            "version": 2,
+                        },
+                    }
+                )
+            )
+            send("/component-load " + str(runtime) + "\r")
+            until(
+                lambda: "组件 lua-runtime 已加载" in visible(),
+                "load Lua runtime",
+            )
+            send(
+                "/component-load "
+                + str(ROOT / "app/components/tool-presenter.json")
+                + "\r"
+            )
+            until(
+                lambda: "文件 source.rs" in visible(),
+                "runnable Lua tool presenter example",
+            )
             send("/component-unload example-tool-presenter\r")
-            until(lambda:"组件 example-tool-presenter 已退役" in visible() and "路径 source.rs" in visible(),"example unload restores built-in display")
-            assert len(Model.requests)==2 and len(snapshot()["runs"])==1,"display-only examples cannot execute tools"
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 100, 48, 0, 0))
+            until(
+                lambda: "组件 example-tool-presenter 已退役" in visible()
+                and "路径 source.rs" in visible(),
+                "example unload restores built-in display",
+            )
+            assert (
+                len(Model.requests) == 2 and len(snapshot()["runs"]) == 1
+            ), "display-only examples cannot execute tools"
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 100, 48, 0, 0)
+            )
             screen.resize(lines=100, columns=48)
             os.kill(process.pid, signal.SIGWINCH)
             until(
@@ -338,7 +414,10 @@ def main():
             assert termios.tcgetattr(slave) == original
             assert b"\x1b[?1049l" in output
             print(
-                "PTY PASS: single user/tool cards -> real read/patch/process results and syntax colours -> exact F5 raw data -> narrow table fields -> no repeated tools/model requests -> terminal restored"
+                "PTY PASS: single user/tool cards"
+                " -> real read/patch/process results and syntax colours"
+                " -> exact F5 raw data -> narrow table fields"
+                " -> no repeated tools/model requests -> terminal restored"
             )
         finally:
             if process.poll() is None:

@@ -1,4 +1,7 @@
-//! 独立诊断日志：后台有界队列、完整 JSONL 事件轮转、跨进程串行写入
+//! 独立诊断日志：后台有界队列、JSONL 轮转、跨进程串行写入
+//!
+//! Logging 持有 subscriber 刷盘守卫和脱敏表，RollingWriter 统一执行最终脱敏
+//! 诊断允许丢弃且不承诺掉电持久化；业务恢复只由独立 Journal 负责
 #[cfg(test)]
 use composition_compat::ExportObject;
 use composition_compat::component_interface;
@@ -18,7 +21,9 @@ use tracing_subscriber::{
     prelude::*,
 };
 
+/// 应用全生命周期的诊断资源；Drop 刷完队列后报告丢弃/写入失败计数
 pub struct Logging {
+    /// 启用时的日志目录；None 表示未安装文件 subscriber
     pub directory: Option<PathBuf>,
     guard: Option<tracing_appender::non_blocking::WorkerGuard>,
     dropped: Option<tracing_appender::non_blocking::ErrorCounter>,
@@ -46,6 +51,7 @@ impl Diagnostics {
 }
 impl Logging {
     /// 原生subscriber由应用持有，组件目录提供同一日志资源的诊断门面
+    /// 装配失败返回 Protocol；守卫继续由调用方持有直到运行时关闭
     pub async fn install(
         self: &std::rc::Rc<Self>,
         application: &next_agent::Application,
@@ -66,6 +72,10 @@ impl Logging {
             write_errors: self.write_errors.load(Ordering::Relaxed),
         }
     }
+    /// 创建有界后台文件日志并安装进程全局 subscriber
+    ///
+    /// None 禁用文件日志但仍校验 level；无效级别或重复 subscriber 返回
+    /// Configuration，文件初始化错误直接返回；队列饱和只累计丢弃数
     pub fn init(directory: Option<PathBuf>, level: &str) -> Result<Self> {
         let level = LevelFilter::from_str(level).map_err(|_| {
             Error::Configuration("--log-level 必须为 off/error/warn/info/debug/trace".into())
@@ -111,12 +121,15 @@ impl Logging {
             secrets,
         })
     }
+    /// 返回后台队列累计丢弃数；禁用日志时为零，不含文件写入错误
     pub fn dropped_lines(&self) -> usize {
         self.dropped
             .as_ref()
             .map(|c| c.dropped_lines())
             .unwrap_or(0)
     }
+    /// 将配置引用的已存在非空环境密钥登记到最终写入器脱敏表
+    /// 不记录环境变量值；写锁中毒返回 Configuration，缺失变量留给 Provider 校验
     pub fn protect_model_credentials(&self, config: &next_agent::Config) -> Result<()> {
         let mut secrets = self
             .secrets
@@ -135,6 +148,8 @@ impl Logging {
         }
         Ok(())
     }
+    /// 返回动态 provider-load 使用的登记回调，必须在装配 Provider 前调用
+    /// 缺失环境变量或脱敏写锁不可用返回 Configuration，不创建传输
     pub fn credential_protector(&self) -> crate::components::CredentialProtector {
         let secrets = self.secrets.clone();
         std::rc::Rc::new(move |provider| {
@@ -231,6 +246,7 @@ impl RollingWriter {
             ));
         }
         let line = &protected;
+        // 脱敏完成后再持跨进程文件锁；修复尾行、轮转与整行写入不可交错
         self.lock.lock()?;
         let result = (|| {
             let current = self.path(0);
@@ -457,7 +473,16 @@ mod tests {
         let mut writer = RollingWriter::new(dir.path(), 1024, 2).unwrap();
         let secret = "test-only-\"credential\\值";
         writer.secrets.write().unwrap().push(secret.into());
-        let line=serde_json::json!({"fields":{"model":format!("prefix {secret}")},"spans":[{"value":secret}]}).to_string()+"\n";
+        let line = serde_json::json!({
+            "fields": {
+                "model": format!("prefix {secret}")
+            },
+            "spans": [
+                {"value": secret}
+            ]
+        })
+        .to_string()
+            + "\n";
         writer.write_all(line.as_bytes()).unwrap();
         let stored = std::fs::read_to_string(writer.path(0)).unwrap();
         let value: serde_json::Value = serde_json::from_str(&stored).unwrap();

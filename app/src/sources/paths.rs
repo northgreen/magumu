@@ -1,4 +1,6 @@
-//! 注入环境使跨平台路径测试不接触当前用户目录。
+//! 平台标准目录解析；环境由调用者注入以隔离路径测试
+//!
+//! 只返回配置/状态/缓存位置，创建由显式方法完成，旧目录只探测不迁移
 use super::{SourceError, SourceErrorKind, SourceResult};
 use std::{
     ffi::OsString,
@@ -6,18 +8,28 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug)]
+/// 目录解析规则；与测试宿主当前平台解耦
 pub enum Platform {
+    /// XDG 目录或 HOME 回退目录
     Unix,
+    /// HOME/Library 下的 Application Support 与 Caches
     MacOs,
+    /// Roaming/Local AppData
     Windows,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// next-agents 私有应用目录，路径解析不访问用户配置正文
 pub struct UserDirectories {
+    /// 配置与全局指令目录
     pub config: PathBuf,
+    /// Journal、知识库、信任库与诊断目录的父目录
     pub state: PathBuf,
+    /// 可重建缓存目录
     pub cache: PathBuf,
 }
 impl UserDirectories {
+    /// 使用当前平台环境或 Windows Known Folder API 解析目录
+    /// 必需位置缺失或非绝对路径返回 InvalidScope
     pub fn discover() -> SourceResult<Self> {
         #[cfg(target_os = "windows")]
         return Self::resolve(Platform::Windows, |key| match key {
@@ -35,6 +47,8 @@ impl UserDirectories {
             |key| std::env::var_os(key),
         )
     }
+    /// 使用给定平台与环境查询器解析，不创建目录
+    /// 非空相对 XDG 路径及缺失的必需 HOME/AppData 返回 InvalidScope
     pub fn resolve(
         platform: Platform,
         env: impl Fn(&str) -> Option<OsString>,
@@ -69,12 +83,14 @@ impl UserDirectories {
             cache: cache.join("next-agents"),
         })
     }
+    /// 依次创建三类目录；I/O 失败立即返回，已创建目录不回滚
     pub fn create(&self) -> std::io::Result<()> {
         for path in [&self.config, &self.state, &self.cache] {
             super::files::create_private_directory(path)?;
         }
         Ok(())
     }
+    /// 仅创建状态目录；Unix 新目录为 0700，已有目录权限不变
     pub fn create_state(&self) -> std::io::Result<()> {
         super::files::create_private_directory(&self.state)
     }
@@ -143,7 +159,9 @@ mod windows {
     }
     pub(super) fn folder(local: bool) -> Option<OsString> {
         let mut output = ptr::null_mut();
-        // Known Folder API 为当前用户返回已重定向的目录；输出由 COM 分配器拥有。
+        // SAFETY: GUID 与输出指针在调用期间有效，空 token 查询当前用户
+        // 成功后 API 保证 output 是以 NUL 结尾的 UTF-16 COM 分配内存
+        // 扫描不越过终止符，复制为 OsString 后只用 CoTaskMemFree 释放一次
         unsafe {
             let id = if local { &LOCAL } else { &ROAMING };
             if SHGetKnownFolderPath(id, 0, ptr::null_mut(), &mut output) < 0 {

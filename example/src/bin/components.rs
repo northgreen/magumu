@@ -1,20 +1,26 @@
-//! 用同一条实际调用链说明接口声明、对象创建、组件装配、依赖注入和类型化调用
+//! 用实际调用链说明接口声明、组件装配、依赖注入和类型化调用
+//!
+//! Application 管理服务与 Scope；Greeter 通过注入客户端使用 Echo
+//! 运行 cargo run -p example --bin components，检查替换前后回复和端点归零
 use composition_compat::{ExportObject, GuestContext, Result, component_interface};
 use composition_host::{Application, Component};
 
 #[derive(Component)]
+/// 无依赖的回声服务；prefix 是装配输入，不是运行时服务能力
 struct Echo {
     #[input]
     prefix: String,
 }
 #[component_interface(namespace = "demo", name = "echo", version = 1)]
 impl Echo {
+    /// 返回装配前缀与 text 的拼接；本地实现没有额外 I/O 或业务错误
     pub fn echo(&self, text: String) -> Result<String> {
         Ok(format!("{}{text}", self.prefix))
     }
 }
 
 #[derive(Component)]
+/// 一次 inject 同时声明 core 依赖和类型化调用能力
 struct Greeter {
     #[inject]
     echo: EchoClient,
@@ -23,6 +29,7 @@ struct Greeter {
 }
 #[component_interface(namespace = "demo", name = "greeter", version = 1)]
 impl Greeter {
+    /// 沿实际 caller 调用 Echo；保留代次失效和已关闭 Scope 的桥接错误
     pub async fn greet(&self, caller: GuestContext, name: String) -> Result<String> {
         // 依赖能力来自装配，资源记账沿本次实际调用者，不能误用装配者的上下文
         self.echo

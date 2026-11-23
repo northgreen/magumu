@@ -1,4 +1,5 @@
 """双产物脚本的路径合同；只运行假cargo，不构建或执行Windows程序。"""
+
 import json
 import os
 from pathlib import Path
@@ -6,7 +7,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / "package.ps1"
 # 假cargo仍检查完整参数；Mutex、复制和路径解析由真实PowerShell执行。
@@ -26,16 +26,23 @@ BINARIES = ("next-agents.exe", "next-diagram-worker.exe")
 
 
 def prepare_repository(root):
+    """创建含空格与元字符的假仓库和双产物，不运行真实cargo。"""
     (root / "app").mkdir(parents=True)
     shutil.copyfile(SCRIPT, root / "app/package.ps1")
-    for entry in ("agent/src/lib.rs", "tui/src/lib.rs",
-                  "app/src/lib.rs", "app/src/main.rs",
-                  "diagram-worker/src/lib.rs", "diagram-worker/src/main.rs"):
+    for entry in (
+        "agent/src/lib.rs",
+        "tui/src/lib.rs",
+        "app/src/lib.rs",
+        "app/src/main.rs",
+        "diagram-worker/src/lib.rs",
+        "diagram-worker/src/main.rs",
+    ):
         path = root / entry
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     (root / "app/config.example.json").write_text(
-        '{"version":2}', encoding="utf-8",
+        '{"version":2}',
+        encoding="utf-8",
     )
     for profile in ("debug", "release"):
         artifact = root / "output space & literal" / profile
@@ -46,6 +53,8 @@ def prepare_repository(root):
 
 @unittest.skipUnless(shutil.which("pwsh"), "需要PowerShell解析和执行脚本")
 class PackagePaths(unittest.TestCase):
+    """真实PowerShell执行打包脚本，所有文件由addCleanup回收。"""
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="next package & ")
         self.addCleanup(temporary.cleanup)
@@ -67,6 +76,7 @@ class PackagePaths(unittest.TestCase):
                     self.check_install(profile, absolute)
 
     def check_install(self, profile, absolute):
+        """核对相对/绝对安装目录与相对target，并逐字比较复制产物。"""
         name = f"install space & [literal] {profile} {absolute}"
         destination = self.caller / name
         self.env["NEXT_AGENTS_PROFILE"] = profile
@@ -75,7 +85,10 @@ class PackagePaths(unittest.TestCase):
         )
         result = subprocess.run(
             ["pwsh", "-NoProfile", "-NonInteractive", "-Command", COMMAND],
-            env=self.env, text=True, capture_output=True, timeout=30,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(destination.is_dir(), result.stdout)

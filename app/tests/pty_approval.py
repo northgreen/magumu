@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PTY + loopback model: exact tool approval and real workspace mutation."""
+"""真实PTY与回环模型：精确授权、实际文件修改与模型续接。"""
 
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,11 +19,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class Model(BaseHTTPRequestHandler):
+    """先发出fs.patch请求，只有实际工具结果返回后才给最终文本。"""
+
     def log_message(self, format, *args):
         pass
 
     def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        request = json.loads(
+            self.rfile.read(int(self.headers["Content-Length"]))
+        )
         calls = [m for m in request["messages"] if m["role"] == "tool"]
         if calls:
             delta = {"content": "approved change verified"}
@@ -64,18 +68,41 @@ class Model(BaseHTTPRequestHandler):
 
 
 def main(mode="manual"):
+    """每个授权模式使用临时文件和Journal；最终回收PTY与宿主子进程。"""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    with tempfile.TemporaryDirectory(prefix="next-agents-approval-") as directory:
+    with tempfile.TemporaryDirectory(
+        prefix="next-agents-approval-"
+    ) as directory:
         root = Path(directory)
-        config = {"version":2,"roles":[{"name":"implementer","system_prompt":"写文件前必须等待授权","tools":["fs.patch"],"write":True,"confirm_write":True}],"providers":[]}
+        config = {
+            "version": 2,
+            "roles": [
+                {
+                    "name": "implementer",
+                    "system_prompt": "写文件前必须等待授权",
+                    "tools": ["fs.patch"],
+                    "write": True,
+                    "confirm_write": True,
+                }
+            ],
+            "providers": [],
+        }
         config["providers"] = [
             {
                 "name": "local",
-                "adapter":"openai-chat-completions",
+                "adapter": "openai-chat-completions",
                 "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
-                "models":[{"name":"test","model":"test","context_length":32768,"max_output_tokens":4096,"output_limit":4096}],
+                "models": [
+                    {
+                        "name": "test",
+                        "model": "test",
+                        "context_length": 32768,
+                        "max_output_tokens": 4096,
+                        "output_limit": 4096,
+                    }
+                ],
                 "api_key_env": None,
             }
         ]
@@ -84,7 +111,9 @@ def main(mode="manual"):
         journal = root / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 110, 0, 0))
+        fcntl.ioctl(
+            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 110, 0, 0)
+        )
 
         def setup():
             os.setsid()
@@ -109,6 +138,7 @@ def main(mode="manual"):
         output = bytearray()
 
         def snapshot():
+            """读取末条可解析Journal记录，不要求正在追加的尾部完整。"""
             if not journal.exists():
                 return {}
             for line in reversed(journal.read_bytes().splitlines()):
@@ -119,6 +149,7 @@ def main(mode="manual"):
             return {}
 
         def until(check):
+            """在8秒预算内持续抽取真实PTY，失败保留末段输出。"""
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
                 ready, _, _ = select.select([master], [], [], 0.03)
@@ -133,19 +164,37 @@ def main(mode="manual"):
             until(lambda: b"NEXT / AGENTS" in output)
             if mode == "yolo":
                 os.write(master, b"/yolo on --workspace\r")
-                until(lambda: snapshot().get("approval", {}).get("workspace", {}).get("yolo") is True)
+                until(
+                    lambda: snapshot()
+                    .get("approval", {})
+                    .get("workspace", {})
+                    .get("yolo")
+                    is True
+                )
             elif mode == "regex":
-                os.write(master, b'/approve add fs.patch "path":"proof\\.txt"\r')
-                until(lambda: any(settings.get("rules") for settings in snapshot().get("approval", {}).get("agents", {}).values()))
+                os.write(
+                    master, b'/approve add fs.patch "path":"proof\\.txt"\r'
+                )
+                until(
+                    lambda: any(
+                        settings.get("rules")
+                        for settings in snapshot()
+                        .get("approval", {})
+                        .get("agents", {})
+                        .values()
+                    )
+                )
             os.write(master, b"write proof\r")
             if mode in ("manual", "wake"):
                 until(
-                lambda: any(
-                    t["state"] == "AwaitingInput"
-                    for t in snapshot().get("tasks", {}).values()
+                    lambda: any(
+                        t["state"] == "AwaitingInput"
+                        for t in snapshot().get("tasks", {}).values()
+                    )
                 )
-                )
-                assert not (root / "proof.txt").exists(), "write happened before approval"
+                assert not (
+                    root / "proof.txt"
+                ).exists(), "write happened before approval"
                 if mode == "wake":
                     os.write(master, b"/yolo on\r")
                 else:
@@ -160,12 +209,19 @@ def main(mode="manual"):
             )
             assert (root / "proof.txt").read_text() == "approved content"
             if mode in ("manual", "wake"):
-                assert next(iter(snapshot()["interactions"].values()))["answer"] == "allow"
+                assert (
+                    next(iter(snapshot()["interactions"].values()))["answer"]
+                    == "allow"
+                )
             else:
-                assert not snapshot()["interactions"], "automatic approval should not ask"
+                assert not snapshot()[
+                    "interactions"
+                ], "automatic approval should not ask"
             assert snapshot()["tools"][0]["state"] == "completed"
             if mode != "manual":
-                assert snapshot()["tools"][0]["approval"]["kind"] == ("Rule" if mode == "regex" else "Yolo")
+                assert snapshot()["tools"][0]["approval"]["kind"] == (
+                    "Rule" if mode == "regex" else "Yolo"
+                )
             os.write(master, b"\x04")
             process.wait(timeout=8)
             assert process.returncode == 0

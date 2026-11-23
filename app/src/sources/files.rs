@@ -1,29 +1,48 @@
 //! 有界、严格 UTF-8 的常规文件读取；不输出可能含密钥的正文。
+//!
+//! 宿主传入批准根，本模块只检查路径/字节/元数据；不缓存配置或授予信任
+//! 每文件预算来自统一 FILE_LIMIT，累计指令预算由 InstructionLoader 管理
 use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
 };
 
+/// 来源读取/发布结果；错误只携带分类与路径，不携带正文
 pub type SourceResult<T> = Result<T, SourceError>;
 #[derive(Clone, Debug, PartialEq, Eq, composition_compat::ComponentValue)]
 #[component_value(name = "app.source_error_kind", version = 1)]
+/// 配置和指令边界的显式错误分类，稳定用于来源服务 DTO
 pub enum SourceErrorKind {
+    /// 可选来源不存在；是否忽略由上层决定
     Missing,
+    /// 文件系统读取或元数据操作失败
     Io,
+    /// 来源不是常规文件
     NotRegularFile,
+    /// 规范路径越过宿主批准根
     OutsideTrustedRoot,
+    /// 文件、累计正文或作用域数量超过预算
     TooLarge,
+    /// 文件不是 UTF-8 或路径不能无损表示
     InvalidEncoding,
+    /// JSON 语法或重复键检查失败
     InvalidJson,
+    /// 配置字段、版本或语义校验失败
     InvalidConfig,
+    /// 工作区边界、平台目录或代次无效
     InvalidScope,
+    /// 符号链接无法解析
     BrokenSymlink,
+    /// 同一打开文件的长度或修改时间在读取期间变化
     ChangedDuringRead,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// 可安全展示的来源错误；不保存底层可能包含正文的解析错误
 pub struct SourceError {
+    /// 供宿主分支处理的分类
     pub kind: SourceErrorKind,
+    /// 失败来源或边界的路径
     pub path: PathBuf,
 }
 impl SourceError {
@@ -119,6 +138,7 @@ fn read_bounded(path: &Path) -> SourceResult<Vec<u8>> {
 }
 
 /// 只限制新建目录，不 chmod 用户原有目录；Windows 继承当前用户目录 ACL。
+/// 返回创建过程中的 I/O 错误，不删除已创建的父目录
 pub fn create_private_directory(path: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);

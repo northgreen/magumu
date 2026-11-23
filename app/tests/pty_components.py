@@ -22,17 +22,21 @@ BINARY = ROOT / "target/debug/next-agents"
 
 
 def digest():
+    """固定宿主的完整文件摘要；晚编译模块不得改变宿主二进制。"""
     return hashlib.sha256(BINARY.read_bytes()).hexdigest()
 
 
 def main():
+    """在临时项目运行真实PTY，最终杀进程组并回收本测试的模块产物。"""
     before = digest()
     with tempfile.TemporaryDirectory(prefix="next-component-app-") as temporary:
         directory = Path(temporary)
         journal = directory / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
+        fcntl.ioctl(
+            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0)
+        )
         screen = pyte.Screen(120, 35)
         stream = pyte.ByteStream(screen)
         output = bytearray()
@@ -58,6 +62,7 @@ def main():
         )
 
         def pump(timeout=0.04):
+            """有界读取真实输出并喂入VT模型，不把历史字节当当前画面。"""
             if select.select([master], [], [], timeout)[0]:
                 try:
                     data = os.read(master, 65536)
@@ -69,9 +74,13 @@ def main():
         def visible():
             # pyte.display假定宽字stub永远跟在宽字后；增量覆盖边界时孤立stub仍是空cell
             # 直接投影同一VT buffer，保留所有实际字符并避免char[0]越界
-            return "\n".join("".join(screen.buffer[y][x].data for x in range(screen.columns)) for y in range(screen.lines))
+            return "\n".join(
+                "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                for y in range(screen.lines)
+            )
 
         def until(check, label, timeout=12):
+            """持续收取PTY直到可观测条件成立，退出/超时携带画面证据。"""
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 pump()
@@ -82,21 +91,32 @@ def main():
                         (label, process.returncode, visible(), output[-2000:])
                     )
             # 状态栏按列裁剪；失败时扩宽后读取同一VT，保留完整错误类型供定位。
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 1200, 0, 0))
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 1200, 0, 0)
+            )
             screen.resize(lines=35, columns=1200)
             os.kill(process.pid, signal.SIGWINCH)
             deadline = time.monotonic() + 0.5
             while time.monotonic() < deadline:
                 pump()
-            raise AssertionError((label, "\n".join(
-                line.rstrip() for line in visible().splitlines()
-                if line.startswith("Protocol(") or line.startswith("PartialEffects(")
-            ), output[-2000:]))
+            raise AssertionError(
+                (
+                    label,
+                    "\n".join(
+                        line.rstrip()
+                        for line in visible().splitlines()
+                        if line.startswith("Protocol(")
+                        or line.startswith("PartialEffects(")
+                    ),
+                    output[-2000:],
+                )
+            )
 
         def send(text):
             os.write(master, text.encode())
 
         def snapshots():
+            """从最后一条可解析Journal记录读取状态，允许末条尚未写完。"""
             if not journal.exists():
                 return {}
             for line in reversed(journal.read_bytes().splitlines()):
@@ -114,13 +134,31 @@ def main():
         suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
 
         def build(kind, version):
+            """宿主运行中编译单个未知模块，复用共享依赖并核对宿主摘要。"""
             package = directory / ("module_" + kind)
             package.mkdir(exist_ok=True)
             (package / "Cargo.toml").write_text(
-                f"""[package]\nname="app_late_{kind}"\nversion="0.1.0"\nedition="2024"\n[lib]\ncrate-type=["cdylib"]\npath="lib.rs"\n[dependencies]\ncomposition_compat={{path={json.dumps(str(ROOT / "compat"))}}}\ncomposition_native={{path={json.dumps(str(ROOT / "compat-native"))}}}\n[profile.dev]\ndebug=0\nincremental=false\n"""
+                "[package]\n"
+                f'name="app_late_{kind}"\n'
+                'version="0.1.0"\n'
+                'edition="2024"\n'
+                "[lib]\n"
+                'crate-type=["cdylib"]\n'
+                'path="lib.rs"\n'
+                "[dependencies]\n"
+                f'composition_compat={{path={json.dumps(str(ROOT / "compat"))}}}\n'
+                f'composition_native={{path={json.dumps(str(ROOT / "compat-native"))}}}\n'
+                "[profile.dev]\n"
+                "debug=0\n"
+                "incremental=false\n"
             )
             source = (
-                ((ROOT / "app/tests/fixtures/adapter_module.rs").read_text() if kind=="adapter" else fixture).replace(
+                (
+                    (ROOT / "app/tests/fixtures/adapter_module.rs").read_text()
+                    if kind == "adapter"
+                    else fixture
+                )
+                .replace(
                     'std::env::var("FIXTURE_KIND").unwrap_or_default() == "model"',
                     "true" if kind == "model" else "false",
                 )
@@ -129,16 +167,39 @@ def main():
                 .replace("NATIVE_COMMAND_VERSION", "NativeCommand" + version)
                 .replace("NATIVE_SCENE_VERSION", "NativeScene" + version)
             )
-            if kind=="adapter" and version=="Bad":
-                source=source.replace('"type":"number"','"type":"string"')
-            if kind=="tool_display":
-                source=(ROOT/"tui/tests/fixtures/tool_presenter.rs").read_text().replace("TOOL_NAME",json.dumps(tool_registration["tool"])).replace("TOOL_GENERATION",str(tool_registration["generation"])).replace("NATIVE_DISPLAY_VERSION","NativeTool"+version)
-                tool_type=tool_interface.removeprefix("ui.").removesuffix("/v2")
-                source=source.replace("Shape::Dynamic",'Shape::Object(InterfaceId{namespace:"ui".into(),name:'+json.dumps(tool_type)+'.into(),major:2})')
-            with (package/"Cargo.toml").open("a") as manifest:
+            if kind == "adapter" and version == "Bad":
+                source = source.replace('"type":"number"', '"type":"string"')
+            if kind == "tool_display":
+                source = (
+                    (ROOT / "tui/tests/fixtures/tool_presenter.rs")
+                    .read_text()
+                    .replace("TOOL_NAME", json.dumps(tool_registration["tool"]))
+                    .replace(
+                        "TOOL_GENERATION", str(tool_registration["generation"])
+                    )
+                    .replace("NATIVE_DISPLAY_VERSION", "NativeTool" + version)
+                )
+                tool_type = tool_interface.removeprefix("ui.").removesuffix(
+                    "/v2"
+                )
+                source = source.replace(
+                    "Shape::Dynamic",
+                    'Shape::Object(InterfaceId{namespace:"ui".into(),name:'
+                    + json.dumps(tool_type)
+                    + ".into(),major:2})",
+                )
+            with (package / "Cargo.toml").open("a") as manifest:
                 manifest.write('\n[dependencies.serde_json]\nversion="1"\n')
-                manifest.write('\n[dependencies.next_agent]\npath='+json.dumps(str(ROOT/"agent"))+'\n')
-                manifest.write('\n[dependencies.next_tui]\npath='+json.dumps(str(ROOT/"tui"))+'\n')
+                manifest.write(
+                    "\n[dependencies.next_agent]\npath="
+                    + json.dumps(str(ROOT / "agent"))
+                    + "\n"
+                )
+                manifest.write(
+                    "\n[dependencies.next_tui]\npath="
+                    + json.dumps(str(ROOT / "tui"))
+                    + "\n"
+                )
             (package / "lib.rs").write_text(source)
             build = subprocess.Popen(
                 [
@@ -164,32 +225,81 @@ def main():
         tool_interface = ""
 
         def verify_tool_presentation():
+            """以真实工具结果固定generation，替换/卸载展示器时禁止重放Run。"""
             nonlocal tool_registration, tool_interface
             send("verify tool presentation\r")
-            until(lambda:any(tool.get("name")=="fs.list" and tool.get("finished_ms") for tool in snapshots().get("tools",[])),"demo tool completed")
-            until(lambda:all(agent.get("current") is None for agent in snapshots().get("agents",{}).values()),"demo Run finished")
-            execution=next(tool for tool in reversed(snapshots()["tools"]) if tool["name"]=="fs.list")
-            tool_registration={"tool":execution["name"],"generation":execution["tool_generation"]}
-            tool_interface="ui.tool_binding_"+execution["name"].encode().hex()+"_"+str(execution["tool_generation"])+"/v2"
-            tool_output=execution["output"]
-            run_count=len(snapshots()["runs"])
-            display=build("tool_display","One")
-            display_manifest=directory/"tool-display.json"
-            display_manifest.write_text(json.dumps({"name":"late-tool-view","backend":"native","path":str(display),"target":{"kind":"service","interface":"late.presenter/v1","ui":True},"requires":["ui.tool_presenters/v2",tool_interface],"entry":"activate"}))
-            command("/component-load "+str(display_manifest),"NativeToolOne")
-            build("tool_display","Two")
-            command("/component-reload late-tool-view","NativeToolTwo")
-            assert snapshots()["tools"][-1]["output"]==tool_output
-            assert len(snapshots()["runs"])==run_count,"display replacement replayed the tool"
-            command("/component-unload late-tool-view","组件 late-tool-view 已退役")
-            until(lambda:"NativeToolTwo" not in visible(),"tool display fell back after unload")
+            until(
+                lambda: any(
+                    tool.get("name") == "fs.list" and tool.get("finished_ms")
+                    for tool in snapshots().get("tools", [])
+                ),
+                "demo tool completed",
+            )
+            until(
+                lambda: all(
+                    agent.get("current") is None
+                    for agent in snapshots().get("agents", {}).values()
+                ),
+                "demo Run finished",
+            )
+            execution = next(
+                tool
+                for tool in reversed(snapshots()["tools"])
+                if tool["name"] == "fs.list"
+            )
+            tool_registration = {
+                "tool": execution["name"],
+                "generation": execution["tool_generation"],
+            }
+            tool_interface = (
+                "ui.tool_binding_"
+                + execution["name"].encode().hex()
+                + "_"
+                + str(execution["tool_generation"])
+                + "/v2"
+            )
+            tool_output = execution["output"]
+            run_count = len(snapshots()["runs"])
+            display = build("tool_display", "One")
+            display_manifest = directory / "tool-display.json"
+            display_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "late-tool-view",
+                        "backend": "native",
+                        "path": str(display),
+                        "target": {
+                            "kind": "service",
+                            "interface": "late.presenter/v1",
+                            "ui": True,
+                        },
+                        "requires": ["ui.tool_presenters/v2", tool_interface],
+                        "entry": "activate",
+                    }
+                )
+            )
+            command("/component-load " + str(display_manifest), "NativeToolOne")
+            build("tool_display", "Two")
+            command("/component-reload late-tool-view", "NativeToolTwo")
+            assert snapshots()["tools"][-1]["output"] == tool_output
+            assert (
+                len(snapshots()["runs"]) == run_count
+            ), "display replacement replayed the tool"
+            command(
+                "/component-unload late-tool-view", "组件 late-tool-view 已退役"
+            )
+            until(
+                lambda: "NativeToolTwo" not in visible(),
+                "tool display fell back after unload",
+            )
             return run_count
 
         try:
             until(
-                lambda: "NEXT / AGENTS" in visible(), "app started before module build"
+                lambda: "NEXT / AGENTS" in visible(),
+                "app started before module build",
             )
-            baseline_runs=verify_tool_presentation()
+            baseline_runs = verify_tool_presentation()
             model = build("model", "One")
             model_manifest = directory / "model.json"
             model_manifest.write_text(
@@ -202,7 +312,10 @@ def main():
                     }
                 )
             )
-            command("/component-load " + str(model_manifest), "组件 late-model 已加载")
+            command(
+                "/component-load " + str(model_manifest),
+                "组件 late-model 已加载",
+            )
             send("verify native model\r")
             until(
                 lambda: any(
@@ -212,7 +325,7 @@ def main():
                 "native model used by actual agent",
             )
             until(lambda: "NativeModelOne" in visible(), "native reply visible")
-            assert len(snapshots()["runs"]) == baseline_runs+1
+            assert len(snapshots()["runs"]) == baseline_runs + 1
             panel = build("panel", "One")
             panel_manifest = directory / "panel.json"
             panel_manifest.write_text(
@@ -244,158 +357,381 @@ def main():
                 ),
                 "recompiled model used without app restart",
             )
-            until(lambda: "NativeModelTwo" in visible(), "new native reply visible")
+            until(
+                lambda: "NativeModelTwo" in visible(),
+                "new native reply visible",
+            )
             build("panel", "Two")
             command("/component-reload late-panel", "NativePanelTwo")
             command("/native-probe ", "NativeCommandTwo")
             command("/component-unload late-panel", "组件 late-panel 已退役")
-            assert "NativeCommandTwo" in visible(), (
-                "unload removed retained panel content"
-            )
+            assert (
+                "NativeCommandTwo" in visible()
+            ), "unload removed retained panel content"
             send("/native-probe\r")
             until(
-                lambda: 'InvalidArguments("命令不存在' in visible(), "unloaded callback rejected"
+                lambda: 'InvalidArguments("命令不存在' in visible(),
+                "unloaded callback rejected",
             )
-            panel=build("panel","Keys")
-            keys_manifest=directory/"native_keys.json"
-            keys_manifest.write_text(json.dumps({"name":"late-keys","backend":"native","path":str(panel),"target":{"kind":"service","interface":"late.panel/v1","ui":True},"requires":["ui.desktop/v2","ui.actions/v2"],"entry":"activate_keys"}))
-            command("/component-load "+str(keys_manifest),"NativePanelKeys")
-            until(lambda:"组件 late-keys "in visible(),"native key contribution committed")
+            panel = build("panel", "Keys")
+            keys_manifest = directory / "native_keys.json"
+            keys_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "late-keys",
+                        "backend": "native",
+                        "path": str(panel),
+                        "target": {
+                            "kind": "service",
+                            "interface": "late.panel/v1",
+                            "ui": True,
+                        },
+                        "requires": ["ui.desktop/v2", "ui.actions/v2"],
+                        "entry": "activate_keys",
+                    }
+                )
+            )
+            command("/component-load " + str(keys_manifest), "NativePanelKeys")
+            until(
+                lambda: "组件 late-keys " in visible(),
+                "native key contribution committed",
+            )
             send("\x1bOQ")
-            until(lambda:"NativeCommandKeys"in visible(),"native Action and buffer-local F2 binding")
+            until(
+                lambda: "NativeCommandKeys" in visible(),
+                "native Action and buffer-local F2 binding",
+            )
             send("\x17i")
             send("/component-unload late-keys\r")
-            until(lambda:"组件 late-keys "in visible()and"内容提供者离线"in visible(),"native Action/keymap retired and retained panel offline")
-            assert len(snapshots()["runs"]) == baseline_runs+2, (
-                "panel/command operations created extra runs"
+            until(
+                lambda: "组件 late-keys " in visible()
+                and "内容提供者离线" in visible(),
+                "native Action/keymap retired and retained panel offline",
             )
+            assert (
+                len(snapshots()["runs"]) == baseline_runs + 2
+            ), "panel/command operations created extra runs"
             send("\x1b2")
-            until(lambda:"TASKS"in visible(),"unobscured tasks Tab for Provider management")
+            until(
+                lambda: "TASKS" in visible(),
+                "unobscured tasks Tab for Provider management",
+            )
             send("\x17i")
-            adapter=build("adapter","AdapterOne")
-            adapter_manifest=directory/"adapter.json"
-            adapter_manifest.write_text(json.dumps({"name":"late-api","backend":"native","path":str(adapter),"target":{"kind":"adapter","api_type":"late-native"}}))
-            command("/component-load "+str(adapter_manifest),"组件 late-api 已加载")
-            provider_path=directory/"provider.json"
-            provider_path.write_text(json.dumps({"name":"late","adapter":"late-native","endpoint":"native://local","models":[{"name":"fast","model":"remote-new","context_length":32000,"max_output_tokens":2048,"output_limit":1024,"parameters":{"temperature":0.5}}]}))
-            command("/provider-load "+str(provider_path),"Provider late 已加载")
+            adapter = build("adapter", "AdapterOne")
+            adapter_manifest = directory / "adapter.json"
+            adapter_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "late-api",
+                        "backend": "native",
+                        "path": str(adapter),
+                        "target": {
+                            "kind": "adapter",
+                            "api_type": "late-native",
+                        },
+                    }
+                )
+            )
+            command(
+                "/component-load " + str(adapter_manifest),
+                "组件 late-api 已加载",
+            )
+            provider_path = directory / "provider.json"
+            provider_path.write_text(
+                json.dumps(
+                    {
+                        "name": "late",
+                        "adapter": "late-native",
+                        "endpoint": "native://local",
+                        "models": [
+                            {
+                                "name": "fast",
+                                "model": "remote-new",
+                                "context_length": 32000,
+                                "max_output_tokens": 2048,
+                                "output_limit": 1024,
+                                "parameters": {"temperature": 0.5},
+                            }
+                        ],
+                    }
+                )
+            )
+            command(
+                "/provider-load " + str(provider_path), "Provider late 已加载"
+            )
             send("/model late/fast\r")
-            until(lambda:next(iter(snapshots().get("agents",{}).values()),{}).get("model")=="late/fast","new Adapter Provider model selected")
+            until(
+                lambda: next(
+                    iter(snapshots().get("agents", {}).values()), {}
+                ).get("model")
+                == "late/fast",
+                "new Adapter Provider model selected",
+            )
             send("verify unknown api type\r")
-            until(lambda:any(run.get("text")=="NativeModelAdapterOne:remote-new"for run in snapshots().get("runs",{}).values()),"unknown API type used by real agent")
-            build("adapter","AdapterTwo")
-            command("/component-reload late-api","组件 late-api 已加载")
+            until(
+                lambda: any(
+                    run.get("text") == "NativeModelAdapterOne:remote-new"
+                    for run in snapshots().get("runs", {}).values()
+                ),
+                "unknown API type used by real agent",
+            )
+            build("adapter", "AdapterTwo")
+            command("/component-reload late-api", "组件 late-api 已加载")
             send("verify api replacement\r")
-            until(lambda:any(run.get("text")=="NativeModelAdapterTwo:remote-new"for run in snapshots().get("runs",{}).values()),"replaced Adapter used without host rebuild")
-            assert len(snapshots()["runs"])==baseline_runs+4,"Adapter replacement replayed a Run"
-            build("adapter","Bad")
-            command("/component-reload late-api","InvalidArguments")
+            until(
+                lambda: any(
+                    run.get("text") == "NativeModelAdapterTwo:remote-new"
+                    for run in snapshots().get("runs", {}).values()
+                ),
+                "replaced Adapter used without host rebuild",
+            )
+            assert (
+                len(snapshots()["runs"]) == baseline_runs + 4
+            ), "Adapter replacement replayed a Run"
+            build("adapter", "Bad")
+            command("/component-reload late-api", "InvalidArguments")
             send("verify failed adapter rollback\r")
-            until(lambda:sum(run.get("text")=="NativeModelAdapterTwo:remote-new"for run in snapshots().get("runs",{}).values())==2,"failed Adapter replacement restored previous implementation")
-            assert len(snapshots()["runs"])==baseline_runs+5,"failed replacement replayed work"
-            command("/component-unload late-api","组件 late-api 已退役")
+            until(
+                lambda: sum(
+                    run.get("text") == "NativeModelAdapterTwo:remote-new"
+                    for run in snapshots().get("runs", {}).values()
+                )
+                == 2,
+                "failed Adapter replacement restored previous implementation",
+            )
+            assert (
+                len(snapshots()["runs"]) == baseline_runs + 5
+            ), "failed replacement replayed work"
+            command("/component-unload late-api", "组件 late-api 已退役")
             # 固定宿主不链接Lua；启动后才构建并载入语言支持组件
-            runtime_build=subprocess.run(["cargo","build","-p","composition_language_lua"],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-            assert runtime_build.returncode==0,runtime_build.stderr
-            runtime=ROOT/"target/debug/libcomposition_language_lua.so"
-            runtime_manifest=directory/"runtime.json"
-            runtime_manifest.write_text(json.dumps({
-                "name": "lua-runtime",
-                "backend": "native",
-                "path": str(runtime),
-                "target": {"kind": "backend", "language": "lua", "version": 2},
-            }))
-            script=directory/"language_model.lua"
+            runtime_build = subprocess.run(
+                ["cargo", "build", "-p", "composition_language_lua"],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            assert runtime_build.returncode == 0, runtime_build.stderr
+            runtime = ROOT / "target/debug/libcomposition_language_lua.so"
+            runtime_manifest = directory / "runtime.json"
+            runtime_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "lua-runtime",
+                        "backend": "native",
+                        "path": str(runtime),
+                        "target": {
+                            "kind": "backend",
+                            "language": "lua",
+                            "version": 2,
+                        },
+                    }
+                )
+            )
+            script = directory / "language_model.lua"
+
             def language_source(label):
-                script.write_text("""return function(ctx)
+                script.write_text(
+                    """return function(ctx)
                     local count = 0
                     return ctx:object(ctx:describe('agent.model_64656d6f/v2'), {
                         tokens = function() return ctx:integer('1024', false) end,
                         generate = function(args)
                             count = count + 1
                             local reply = args[2]:push(ctx:variant('agent.model_event/v1', 'Text', {
-                                text = 'LANGUAGE_MODEL_"""+label+""":' .. count
+                                text = 'LANGUAGE_MODEL_"""
+                    + label
+                    + """:' .. count
                             }))
                             if reply.case ~= 'ok' then return reply end
                             return args[2]:push(ctx:variant('agent.model_event/v1', 'Finished', {}))
                         end,
                     })
-                end""")
+                end"""
+                )
+
             language_source("A")
-            script_manifest=directory/"language_model.json"
-            script_manifest.write_text(json.dumps({
-                "name": "lua-model",
-                "backend": "lua",
-                "backend_version": 2,
-                "path": str(script),
-                "target": {"kind": "model", "alias": "demo"},
-            }))
-            command("/component-unload late-model","组件 late-model 已退役")
-            command("/component-load "+str(script_manifest),"UnknownBackend")
-            command("/component-load "+str(runtime_manifest),"组件 lua-runtime 已加载")
-            command("/component-load "+str(script_manifest),"组件 lua-model 已加载")
+            script_manifest = directory / "language_model.json"
+            script_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "lua-model",
+                        "backend": "lua",
+                        "backend_version": 2,
+                        "path": str(script),
+                        "target": {"kind": "model", "alias": "demo"},
+                    }
+                )
+            )
+            command("/component-unload late-model", "组件 late-model 已退役")
+            command("/component-load " + str(script_manifest), "UnknownBackend")
+            command(
+                "/component-load " + str(runtime_manifest),
+                "组件 lua-runtime 已加载",
+            )
+            command(
+                "/component-load " + str(script_manifest),
+                "组件 lua-model 已加载",
+            )
             command("/components ", "受管组件")
             until(
-                lambda: "native_instances=" in visible() and "epoch=" in visible(),
+                lambda: "native_instances=" in visible()
+                and "epoch=" in visible(),
                 "typed manager inventory displayed as human text",
             )
-            assert len(snapshots()["runs"]) == baseline_runs+5, "listing replayed work"
+            assert (
+                len(snapshots()["runs"]) == baseline_runs + 5
+            ), "listing replayed work"
             # 清单使用可滚动浮窗，关闭后回到输入，不让后续命令被只读窗口吞掉。
             send("\x17c\x17i")
             send("/model demo\r")
-            until(lambda:next(iter(snapshots().get("agents",{}).values()),{}).get("model")=="demo","language model selected")
-            def language_run(expected,count):
+            until(
+                lambda: next(
+                    iter(snapshots().get("agents", {}).values()), {}
+                ).get("model")
+                == "demo",
+                "language model selected",
+            )
+
+            def language_run(expected, count):
                 send("verify runtime lifecycle\r")
-                until(lambda:any(run.get("text")==expected for run in snapshots().get("runs",{}).values()),expected)
-                assert len(snapshots()["runs"])==baseline_runs+count,"language runtime transition replayed a Run"
-            language_run("LANGUAGE_MODEL_A:1",6)
-            command("/component-reload lua-runtime","组件 lua-runtime 已加载")
-            language_run("LANGUAGE_MODEL_A:2",7)
-            command("/component-unload lua-runtime","组件 lua-runtime 已退役")
+                until(
+                    lambda: any(
+                        run.get("text") == expected
+                        for run in snapshots().get("runs", {}).values()
+                    ),
+                    expected,
+                )
+                assert (
+                    len(snapshots()["runs"]) == baseline_runs + count
+                ), "language runtime transition replayed a Run"
+
+            language_run("LANGUAGE_MODEL_A:1", 6)
+            command("/component-reload lua-runtime", "组件 lua-runtime 已加载")
+            language_run("LANGUAGE_MODEL_A:2", 7)
+            command("/component-unload lua-runtime", "组件 lua-runtime 已退役")
             command("/components ", "lua-runtime | native_instances=")
-            assert "保留代码租约" in visible(), "active Lua factory must retain runtime code"
+            assert (
+                "保留代码租约" in visible()
+            ), "active Lua factory must retain runtime code"
             send("\x17c\x17i")
-            language_run("LANGUAGE_MODEL_A:3",8)
-            command("/component-reload lua-model","UnknownBackend")
-            language_run("LANGUAGE_MODEL_A:4",9)
-            command("/component-load "+str(runtime_manifest),"组件 lua-runtime 已加载")
+            language_run("LANGUAGE_MODEL_A:3", 8)
+            command("/component-reload lua-model", "UnknownBackend")
+            language_run("LANGUAGE_MODEL_A:4", 9)
+            command(
+                "/component-load " + str(runtime_manifest),
+                "组件 lua-runtime 已加载",
+            )
             language_source("B")
-            command("/component-reload lua-model","组件 lua-model 已加载")
-            language_run("LANGUAGE_MODEL_B:1",10)
-            native_scene=build("scene","One")
-            native_manifest=directory/"scene-native.json"
-            native_manifest.write_text(json.dumps({"name":"late-scene","backend":"native","path":str(native_scene),"target":{"kind":"service","interface":"late.panel/v1","ui":True},"requires":["ui.desktop/v2","ui.actions/v2","ui.highlights/v2"],"entry":"activate_scene"}))
-            command("/component-load "+str(native_manifest),"NativeSceneOne")
-            until(lambda:any(cell.data=="N" and cell.fg=="b4befe" for row in screen.buffer.values() for cell in row.values()),"native scene uses Mocha title group")
-            point=next((x,y) for y,row in screen.buffer.items() for x,cell in row.items() if cell.data=="N" and "".join(row[x+i].data for i in range(14))=="NativeSceneOne")
-            send(f"\x1b[<0;{point[0]+1};{point[1]+1}M\x1b[<0;{point[0]+1};{point[1]+1}m")
-            until(lambda:"NativeNodeClicked" in visible(),"unknown native node action")
+            command("/component-reload lua-model", "组件 lua-model 已加载")
+            language_run("LANGUAGE_MODEL_B:1", 10)
+            native_scene = build("scene", "One")
+            native_manifest = directory / "scene-native.json"
+            native_manifest.write_text(
+                json.dumps(
+                    {
+                        "name": "late-scene",
+                        "backend": "native",
+                        "path": str(native_scene),
+                        "target": {
+                            "kind": "service",
+                            "interface": "late.panel/v1",
+                            "ui": True,
+                        },
+                        "requires": [
+                            "ui.desktop/v2",
+                            "ui.actions/v2",
+                            "ui.highlights/v2",
+                        ],
+                        "entry": "activate_scene",
+                    }
+                )
+            )
+            command("/component-load " + str(native_manifest), "NativeSceneOne")
+            until(
+                lambda: any(
+                    cell.data == "N" and cell.fg == "b4befe"
+                    for row in screen.buffer.values()
+                    for cell in row.values()
+                ),
+                "native scene uses Mocha title group",
+            )
+            point = next(
+                (x, y)
+                for y, row in screen.buffer.items()
+                for x, cell in row.items()
+                if cell.data == "N"
+                and "".join(row[x + i].data for i in range(14))
+                == "NativeSceneOne"
+            )
+            send(
+                f"\x1b[<0;{point[0]+1};{point[1]+1}M\x1b[<0;{point[0]+1};{point[1]+1}m"
+            )
+            until(
+                lambda: "NativeNodeClicked" in visible(),
+                "unknown native node action",
+            )
             send("\x17i")
-            command("/component-unload late-scene","组件 late-scene 已退役")
-            command("/component-load "+str(ROOT/"app/components/scene.json"),"组件 example-scene 已加载")
-            until(lambda:"组件定义结构" in visible(),"unknown retained layout")
+            command("/component-unload late-scene", "组件 late-scene 已退役")
+            command(
+                "/component-load " + str(ROOT / "app/components/scene.json"),
+                "组件 example-scene 已加载",
+            )
+            until(
+                lambda: "组件定义结构" in visible(), "unknown retained layout"
+            )
             send("\x17i")
-            command("/component-load "+str(ROOT/"app/components/theme.json"),"组件 example-theme 已加载")
-            until(lambda:any(cell.data=="组" and cell.fg=="76d7b4" for row in screen.buffer.values() for cell in row.values()),"independent theme colours the scene without rewriting it")
-            point=next((x,y) for y,row in screen.buffer.items() for x,cell in row.items() if cell.data=="组" and cell.fg=="76d7b4")
-            send(f"\x1b[<0;{point[0]+1};{point[1]+1}M\x1b[<0;{point[0]+1};{point[1]+1}m")
-            until(lambda:"已点击原节点 #4" in visible(),"retained node click uses ActionRegistry and original node identity")
+            command(
+                "/component-load " + str(ROOT / "app/components/theme.json"),
+                "组件 example-theme 已加载",
+            )
+            until(
+                lambda: any(
+                    cell.data == "组" and cell.fg == "76d7b4"
+                    for row in screen.buffer.values()
+                    for cell in row.values()
+                ),
+                "independent theme colours the scene without rewriting it",
+            )
+            point = next(
+                (x, y)
+                for y, row in screen.buffer.items()
+                for x, cell in row.items()
+                if cell.data == "组" and cell.fg == "76d7b4"
+            )
+            send(
+                f"\x1b[<0;{point[0]+1};{point[1]+1}M\x1b[<0;{point[0]+1};{point[1]+1}m"
+            )
+            until(
+                lambda: "已点击原节点 #4" in visible(),
+                "retained node click uses ActionRegistry and original node identity",
+            )
             send("\x17i")
-            assert len(snapshots()["runs"])==baseline_runs+10,"theme/scene caused a model Run"
-            command("/component-unload example-scene","组件 example-scene 已退役")
-            command("/component-unload example-theme","组件 example-theme 已退役")
-            command("/component-unload lua-model","组件 lua-model 已退役")
-            command("/component-unload lua-runtime","组件 lua-runtime 已退役")
+            assert (
+                len(snapshots()["runs"]) == baseline_runs + 10
+            ), "theme/scene caused a model Run"
+            command(
+                "/component-unload example-scene", "组件 example-scene 已退役"
+            )
+            command(
+                "/component-unload example-theme", "组件 example-theme 已退役"
+            )
+            command("/component-unload lua-model", "组件 lua-model 已退役")
+            command("/component-unload lua-runtime", "组件 lua-runtime 已退役")
             assert digest() == before
             send("\x04")
             deadline = time.monotonic() + 12
             while process.poll() is None and time.monotonic() < deadline:
                 pump()
             assert process.poll() == 0, (process.poll(), visible())
-            assert termios.tcgetattr(slave) == original, "terminal flags not restored"
+            assert (
+                termios.tcgetattr(slave) == original
+            ), "terminal flags not restored"
             assert b"\x1b[?1049l" in output
             print(
-                "PTY PASS: fixed non-Lua app -> late tools/model/Adapter/runtime -> unknown retained scene and independent theme -> lifecycle replacement/offline -> safe unload; host hash unchanged"
+                "PTY PASS: fixed non-Lua app -> late tools/model/Adapter/runtime"
+                " -> unknown retained scene and independent theme"
+                " -> lifecycle replacement/offline -> safe unload; host hash unchanged"
             )
         finally:
             if process.poll() is None:
@@ -412,7 +748,9 @@ def main():
                 for artifact in (target / "deps").glob("*" + package + "*"):
                     if artifact.is_file():
                         artifact.unlink(missing_ok=True)
-                for fingerprint in (target / ".fingerprint").glob(package + "-*"):
+                for fingerprint in (target / ".fingerprint").glob(
+                    package + "-*"
+                ):
                     shutil.rmtree(fingerprint)
 
 

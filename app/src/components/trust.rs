@@ -1,4 +1,7 @@
 //! 用户显式全产品批准；规范路径、独立代次与同步撤销贯穿存活能力
+//!
+//! 持久批准由 storage 锁内更新，active 只缓存本进程已签发租约
+//! 每次调用仍核对磁盘代次；撤权后由 Application 恢复原生权威门面
 use super::*;
 use composition_compat::CapabilityGrant;
 use serde::{Deserialize, Serialize};
@@ -8,12 +11,14 @@ mod storage;
 use storage::{Approval, SavedTrust};
 
 #[derive(Default)]
+/// 本进程活跃租约缓存；持久批准的权威仍是锁内更新的version2文件
 pub(super) struct TrustStore {
     path: Option<PathBuf>,
     saved: SavedTrust,
     active: BTreeMap<PathBuf, (u64, CapabilityGrant)>,
 }
 impl TrustStore {
+    /// 打开严格 version2 持久库；缺失文件视为空批准，非法格式直接失败
     pub fn open(path: PathBuf) -> Result<Self> {
         Ok(Self {
             saved: storage::read(&path)?,
@@ -22,6 +27,7 @@ impl TrustStore {
         })
     }
 
+    /// 绑定规范清单路径与名称；持久写入在进程间锁内重读合并
     pub fn approve(&mut self, path: &Path, name: String) -> Result<()> {
         let path = std::fs::canonicalize(path)?;
         let update = move |saved: &mut SavedTrust| -> Result<()> {
@@ -50,6 +56,7 @@ impl TrustStore {
         Ok(())
     }
 
+    /// 仅对匹配路径/名称的批准签发租约；旧代次先撤销，不因重新批准复活
     pub fn grant(&mut self, path: Option<&Path>, name: &str) -> Result<Option<CapabilityGrant>> {
         let Some(path) = path else {
             return Ok(None);
@@ -83,6 +90,7 @@ impl TrustStore {
         Ok(Some(grant))
     }
 
+    /// 先撤销本进程活跃租约，再提交持久撤权；未知主体返回 Unknown
     pub fn revoke(&mut self, name: &str) -> Result<()> {
         for (path, (_, grant)) in &self.active {
             if self
@@ -117,11 +125,14 @@ impl TrustStore {
 }
 
 impl Manager {
+    /// 读取并替换管理器信任库；路径 I/O 或严格格式错误阻止安装
     pub fn set_trust_file(&self, path: PathBuf) -> Result<()> {
         *self.trust.borrow_mut() = TrustStore::open(path)?;
         Ok(())
     }
 
+    /// 显式批准规范清单路径与主体名称，持久化后返回提示；不会隐式加载组件
+    /// 路径、清单或持久化失败返回原错误，不能由项目正文调用来自授信任
     pub async fn approve_full_product(&self, path: &Path) -> Result<String> {
         let path = std::fs::canonicalize(path)?;
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
@@ -135,6 +146,8 @@ impl Manager {
         ))
     }
 
+    /// 实时撤销主体及子委托能力，再恢复被替换的原生状态权威门面
+    /// 不重建稳定引擎；恢复失败以 PartialEffects 表达已撤权但清理未完成
     pub async fn revoke_full_product(&self, name: &str) -> Result<String> {
         self.trust.borrow_mut().revoke(name)?;
         self.restore_native_authorities(name).await?;

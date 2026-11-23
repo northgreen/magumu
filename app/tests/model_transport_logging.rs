@@ -1,8 +1,10 @@
+//! 真实回环HTTP区分传输、SSE协议及正常完成；哨兵验证最终诊断脱敏
 use std::{
     io::{Read, Write},
     net::TcpListener,
     process::Command,
 };
+/// extra_length 模拟声明长度大于实际正文；不修改任何给定SSE字节
 fn run(body: &str, extra_length: usize) -> Vec<serde_json::Value> {
     let success = body.contains("[DONE]");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -34,14 +36,51 @@ fn run(body: &str, extra_length: usize) -> Vec<serde_json::Value> {
                 }
             }
         }
-        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nX-Request-Id: PRIVATE_HEADER_SENTINEL\r\nConnection: close\r\n\r\n",body.len()+extra_length).as_bytes()).unwrap();
+        let header = format!(
+            concat!(
+                "HTTP/1.1 200 OK\r\n",
+                "Content-Type: text/event-stream\r\n",
+                "Content-Length: {}\r\n",
+                "X-Request-Id: PRIVATE_HEADER_SENTINEL\r\n",
+                "Connection: close\r\n\r\n"
+            ),
+            body.len() + extra_length
+        );
+        socket.write_all(header.as_bytes()).unwrap();
         socket.write_all(&body).unwrap();
         socket.flush().unwrap();
     });
     let directory = tempfile::tempdir().unwrap();
     let logs = directory.path().join("logs");
     let config = directory.path().join("config.json");
-    std::fs::write(&config,serde_json::json!({"version":2,"roles":[{"name":"reader","system_prompt":"PRIVATE_SYSTEM_SENTINEL","tools":[]}],"providers":[{"name":"local","adapter":"openai-chat-completions","endpoint":format!("http://{address}/PRIVATE_URL_SENTINEL"),"api_key_env":"TRANSPORT_TEST_KEY","models":[{"name":"test","model":"local-test","context_length":32768,"max_output_tokens":4096,"output_limit":4096}]}]}).to_string()).unwrap();
+    let configuration = serde_json::json!({
+        "version": 2,
+        "roles": [
+            {
+                "name": "reader",
+                "system_prompt": "PRIVATE_SYSTEM_SENTINEL",
+                "tools": []
+            }
+        ],
+        "providers": [
+            {
+                "name": "local",
+                "adapter": "openai-chat-completions",
+                "endpoint": format!("http://{address}/PRIVATE_URL_SENTINEL"),
+                "api_key_env": "TRANSPORT_TEST_KEY",
+                "models": [
+                    {
+                        "name": "test",
+                        "model": "local-test",
+                        "context_length": 32768,
+                        "max_output_tokens": 4096,
+                        "output_limit": 4096
+                    }
+                ]
+            }
+        ]
+    });
+    std::fs::write(&config, configuration.to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
         .args([
             "--memory",
@@ -156,7 +195,12 @@ fn invalid_sse_payload_logs_only_the_parser_stage() {
 #[test]
 fn complete_sse_stream_records_verified_completion_not_just_http_success() {
     let events = run(
-        "data: {\"choices\":[{\"delta\":{\"content\":\"PRIVATE_BODY_SENTINEL\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        concat!(
+            "data: {\"choices\":[{\"delta\":{",
+            "\"content\":\"PRIVATE_BODY_SENTINEL\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        ),
         0,
     );
     assert!(

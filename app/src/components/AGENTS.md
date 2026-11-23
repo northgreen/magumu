@@ -1,5 +1,7 @@
 # 应用模块管理
 
+`loading.rs`中的ModuleActivation固定准备时的代码/目录/契约，每次激活克隆输入；工厂闭包只转交activate，后者按代码执行、Continue处理、契约注册、对象发布、entry调用的顺序运行。Backend代次Scope独立于发现门面，旧实例持有原代码租约
+
 同一Application中的可信装配入口；不暴露给模型工具或普通扩展
 
 管理服务和命令通过derive(Component)/install装配，inject字段生成依赖列表和受检客户端，inputs不当用户JSON格式。loading.rs将清单Definition放入同一PreparedAssembly::native，再生成core Component；保留未知契约/Continue/自发布与受限目录，factory/entry仍是运行时协议，不能强行归为Rust静态字段

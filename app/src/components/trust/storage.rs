@@ -1,4 +1,7 @@
 //! 原子持久批准；跨进程锁内重读合并，逐调用核对批准代次
+//!
+//! 严格版本/重复键检查复用 Config 解析器，不记录密钥或清单正文
+//! version2 文件是批准权威，锁文件串行写者，临时文件失败后回收
 use super::*;
 use std::{
     fs::File,
@@ -7,15 +10,22 @@ use std::{
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 规范清单路径下的主体批准身份；代次用于逐调用撤权检查
 pub(super) struct Approval {
+    /// 清单声明的主体名称
     pub name: String,
+    /// 本次批准代次，不随同名主体重新批准复用
     pub generation: u64,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// 严格version2持久信任文档；不接受开发旧版或未知字段
 pub(super) struct SavedTrust {
+    /// 必须为2
     pub version: u32,
+    /// 全库单调写入代次
     pub generation: u64,
+    /// 规范清单路径到明确批准的映射
     pub full_product: BTreeMap<PathBuf, Approval>,
 }
 impl Default for SavedTrust {
@@ -28,6 +38,7 @@ impl Default for SavedTrust {
     }
 }
 
+/// 有界读取严格库，缺失视为空批准；格式/代次错误不能回退为默认信任
 pub(super) fn read(path: &Path) -> Result<SavedTrust> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -63,6 +74,7 @@ pub(super) fn read(path: &Path) -> Result<SavedTrust> {
     Ok(saved)
 }
 
+/// 进程间锁内重读、应用更新并原子替换；I/O失败不报告成功
 pub(super) fn edit<F>(path: &Path, update: F) -> Result<SavedTrust>
 where
     F: FnOnce(&mut SavedTrust) -> Result<()>,
@@ -125,6 +137,7 @@ fn save(path: &Path, saved: &SavedTrust) -> Result<()> {
     result
 }
 
+/// 签发逐调用读盘核对的批准租约，读取失败等同撤权，不使用mtime缓存
 pub(super) fn persistent_grant(
     file: PathBuf,
     subject: PathBuf,

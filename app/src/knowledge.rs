@@ -1,10 +1,17 @@
-//! 应用独立state知识库。配置位置改变不会改变项目库身份。
+//! 应用独立 state 知识库的路径装配，不拥有业务 Snapshot
+//!
+//! Git common-dir 或 JJ repo 决定共享仓库身份；配置路径不改变该身份
+//! 后台维护由 agent::knowledge 显式启动，本模块只打开存储
 pub mod commands;
 use crate::sources::UserDirectories;
 use next_agent::{knowledge::KnowledgeRuntime, *};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+/// 按 workspace 的仓库身份打开 KnowledgeRuntime
+///
+/// memory 使用内存 SQLite；否则创建私有状态目录并使用仓库摘要命名数据库
+/// 路径、目录或数据库错误直接返回；不迁移 Journal 或启动后台任务
 pub fn open(
     directories: &UserDirectories,
     workspace: &Path,

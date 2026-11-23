@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """隔离 HOME 的真实终端：来源查询、重载与失败后保留旧代次，不发模型请求"""
+
 import fcntl
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ BINARY = ROOT / "target/debug/next-agents"
 
 
 def main():
+    """使用合成HOME/项目验证来源查询与重载保旧，最终回收宿主和PTY。"""
     with tempfile.TemporaryDirectory(prefix="next-source-pty-") as temporary:
         root = Path(temporary)
         project = root / "project"
@@ -27,10 +29,14 @@ def main():
         global_root.mkdir(parents=True)
         rule = global_root / "AGENTS.md"
         rule.write_text("GLOBAL_PRIVATE_BODY", encoding="utf-8")
-        (project / "AGENTS.md").write_text("PROJECT_PRIVATE_BODY", encoding="utf-8")
+        (project / "AGENTS.md").write_text(
+            "PROJECT_PRIVATE_BODY", encoding="utf-8"
+        )
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 160, 0, 0))
+        fcntl.ioctl(
+            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 160, 0, 0)
+        )
         screen = pyte.Screen(160, 45)
         stream = pyte.ByteStream(screen)
 
@@ -47,11 +53,23 @@ def main():
             "TERM": "xterm-256color",
         }
         process = subprocess.Popen(
-            [str(BINARY), "--demo", "--memory", "--log-dir", str(root / "log"),
-             "--log-level", "debug", "--trust-project",
-             "--workspace", str(project)],
-            stdin=slave, stdout=slave, stderr=slave,
-            env=environment, preexec_fn=child,
+            [
+                str(BINARY),
+                "--demo",
+                "--memory",
+                "--log-dir",
+                str(root / "log"),
+                "--log-level",
+                "debug",
+                "--trust-project",
+                "--workspace",
+                str(project),
+            ],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            env=environment,
+            preexec_fn=child,
         )
 
         def visible():
@@ -74,7 +92,9 @@ def main():
                 if marker in visible():
                     return
                 if process.poll() is not None:
-                    raise AssertionError((marker, process.returncode, visible()))
+                    raise AssertionError(
+                        (marker, process.returncode, visible())
+                    )
             log = root / "log/diagnostic.jsonl"
             tail = log.read_text().splitlines()[-15:] if log.exists() else []
             raise AssertionError((marker, visible(), tail))
@@ -95,14 +115,23 @@ def main():
             deadline = time.monotonic() + 0.2
             while time.monotonic() < deadline:
                 pump()
-            if log.read_text().count('"event":"source_command_started"') == before:
+            if (
+                log.read_text().count('"event":"source_command_started"')
+                == before
+            ):
                 os.write(master, b"\r")
             deadline = time.monotonic() + 12
-            while log.read_text().count('"event":"source_command_started"') <= before:
+            while (
+                log.read_text().count('"event":"source_command_started"')
+                <= before
+            ):
                 assert time.monotonic() < deadline, (text, visible())
                 pump()
             until(marker)
-            assert log.read_text().count('"event":"source_command_started"') > before
+            assert (
+                log.read_text().count('"event":"source_command_started"')
+                > before
+            )
 
         try:
             until("Builder")

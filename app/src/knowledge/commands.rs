@@ -1,4 +1,7 @@
 //! 费用和后台状态只在显式命令中读库，绘制和收键路径不访问SQLite。
+//!
+//! 依赖 KnowledgeRuntime、命令目录和 Desktop；只读投影维护状态到组件自有 Buffer
+//! 花费与任务状态以知识库为准，此门面不启用后台工作或修改费用记录
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
@@ -18,6 +21,7 @@ struct KnowledgeCommands {
 }
 #[component_interface(namespace = "app", name = "knowledge_commands", version = 1)]
 impl KnowledgeCommands {
+    /// 表示只读状态命令已经注册；本方法不读取 SQLite
     pub fn ready(&self) -> composition_compat::Result<()> {
         Ok(())
     }
@@ -28,6 +32,7 @@ struct Handler {
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl Handler {
+    /// 显式读取维护状态并更新专用 Buffer；查询错误保留为业务 Result
     pub async fn invoke(
         &self,
         request: command_registry::Invocation,
@@ -107,6 +112,8 @@ async fn activate(
         .await?;
     Ok(instance)
 }
+/// 在 owner 生命周期内注册只读知识状态视图；装配错误映射为 Protocol
+/// 不启用维护任务，不在收键或绘制路径读取 SQLite
 pub async fn install(
     application: &Application,
     owner: &GuestContext,

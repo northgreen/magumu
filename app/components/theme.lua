@@ -1,4 +1,5 @@
 -- 主题只提供数据；空List与Option显式保留，不使用JSON载荷
+-- snapshot返回名义Theme值，配色提交和revision权威仍在宿主Appearance
 return function(ctx)
     local function list(items)
         return setmetatable(items or {}, {__composition_list = true})

@@ -1,5 +1,10 @@
 //! 语言发现入口的候选描述必须先验证；旧工厂和实例始终固定原代次
+//!
+//! 依赖 Prepared 与 Backend 公开客户端；仅检查描述，不替换发现或重跑业务脚本
+//! 预检 Scope 显式关闭，长期代码代次租约由加载器和 host::language 持有
 use super::*;
+/// 在短Scope中校验Backend契约、Description和语言身份，不准备业务脚本
+/// 成功或失败都关闭Scope，候选错误不能触发旧工厂重激活
 pub(super) async fn preflight(application: &Application, prepared: &Prepared) -> Result<()> {
     let ComponentTarget::Backend { language, version } = &prepared.config.target else {
         return Ok(());

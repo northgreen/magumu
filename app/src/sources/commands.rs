@@ -1,4 +1,7 @@
 //! 来源命令复用全局命令目录和普通 Buffer；不绕过快捷键/窗口框架。
+//!
+//! 注入 SourceService、命令目录与 Desktop；Buffer 归命令组件而非短调用 Scope
+//! 配置状态来自启动清单，指令代次来自 Store；错误时不覆盖旧展示内容
 use super::service::{self, SourceServiceClient};
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
@@ -18,6 +21,7 @@ struct SourceCommands {
 }
 #[component_interface(namespace = "app", name = "source_commands", version = 1)]
 impl SourceCommands {
+    /// 初始化注册完成后提供的就绪方法，无来源读取副作用
     pub fn ready(&self) -> composition_compat::Result<()> {
         Ok(())
     }
@@ -28,6 +32,7 @@ struct SourceHandler {
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl SourceHandler {
+    /// 显式来源命令才读取服务；重载失败作为业务错误返回，旧 Buffer 不覆盖
     pub async fn invoke(
         &self,
         request: command_registry::Invocation,
@@ -95,6 +100,8 @@ async fn activate(
     tracing::debug!(event = "source_commands_ready", "来源命令已注册");
     Ok(instance)
 }
+/// 将来源命令和展示 Buffer 归入 UI owner；装配失败返回 Protocol
+/// UI 所有者退役时回收注册与处理器，不把命令暴露为模型工具
 pub async fn install(
     app: &composition_host::Application,
     owner: &GuestContext,

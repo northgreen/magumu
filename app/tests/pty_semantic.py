@@ -8,6 +8,7 @@ Git配置及伪密钥均隔离；仅监听127.0.0.1，不访问付费服务。
 固定宿主：NEXT_AGENTS_PTY_BINARY=/tmp/host python3 app/tests/pty_semantic.py
 可选NEXT_SEMANTIC_EVIDENCE指定JSON证据路径（默认只打印，不保留临时目录）。
 """
+
 import hashlib
 import json
 import math
@@ -19,8 +20,14 @@ import tempfile
 import time
 
 from fixtures.semantic_pty_support import (
-    FACT, GIT_BODY, GIT_NEEDLE, NOTE, QUERY,
-    Loopback, Terminal, environment,
+    FACT,
+    GIT_BODY,
+    GIT_NEEDLE,
+    NOTE,
+    QUERY,
+    Loopback,
+    Terminal,
+    environment,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,14 +42,22 @@ INTER_KEY_SECONDS = 0.015
 
 
 def semantic_model(origin, operation, dimensions):
+    """构造完整受限语义模型配置，端点仅来自本地回环夹具。"""
     return {
-        "provider": "local", "endpoint": origin + "/" + operation,
-        "model": "embedding-local" if operation == "embeddings"
-        else "rerank-local",
-        "interface": "knowledge.semantic/v1", "dimensions": dimensions,
-        "generation": 1, "timeout_ms": 12000, "max_input_bytes": 4096,
-        "window_ms": 86400000, "window_tokens": 65536,
-        "window_money_micros": 0, "price_per_million_micros": 0,
+        "provider": "local",
+        "endpoint": origin + "/" + operation,
+        "model": (
+            "embedding-local" if operation == "embeddings" else "rerank-local"
+        ),
+        "interface": "knowledge.semantic/v1",
+        "dimensions": dimensions,
+        "generation": 1,
+        "timeout_ms": 12000,
+        "max_input_bytes": 4096,
+        "window_ms": 86400000,
+        "window_tokens": 65536,
+        "window_money_micros": 0,
+        "price_per_million_micros": 0,
     }
 
 
@@ -50,74 +65,125 @@ def configuration(origin, checker=False):
     """关闭阶段也显式填写完整knowledge，独立于retrieval开关。"""
     config = {
         "version": 2,
-        "roles": [{
-            "name": "reader", "system_prompt": "本地生产语义PTY验收",
-            "tools": ["ctx_memory", "ctx_search", "ctx_expand", "ctx_note"],
-            "write": True, "confirm_write": False,
-        }],
-        "providers": [{
-            "name": "local", "adapter": "openai-chat-completions",
-            "endpoint": origin + "/chat",
-            "api_key_env": "NEXT_SEMANTIC_FIXTURE_KEY", "max_concurrent": 2,
-            "models": [{
-                "name": "chat", "model": "frontend-condition" if checker
-                else "frontend-semantic",
-                "context_length": 65536, "max_output_tokens": 4096,
-            }, {
-                "name": "maintenance", "model": "maintenance",
-                "context_length": 65536, "max_output_tokens": 1024,
-            }],
-        }],
+        "roles": [
+            {
+                "name": "reader",
+                "system_prompt": "本地生产语义PTY验收",
+                "tools": ["ctx_memory", "ctx_search", "ctx_expand", "ctx_note"],
+                "write": True,
+                "confirm_write": False,
+            }
+        ],
+        "providers": [
+            {
+                "name": "local",
+                "adapter": "openai-chat-completions",
+                "endpoint": origin + "/chat",
+                "api_key_env": "NEXT_SEMANTIC_FIXTURE_KEY",
+                "max_concurrent": 2,
+                "models": [
+                    {
+                        "name": "chat",
+                        "model": (
+                            "frontend-condition"
+                            if checker
+                            else "frontend-semantic"
+                        ),
+                        "context_length": 65536,
+                        "max_output_tokens": 4096,
+                    },
+                    {
+                        "name": "maintenance",
+                        "model": "maintenance",
+                        "context_length": 65536,
+                        "max_output_tokens": 1024,
+                    },
+                ],
+            }
+        ],
         "knowledge": {
-            "enabled": checker, "model": "local/maintenance",
-            "schedule_ms": 800, "lease_ms": 120000,
-            "window_ms": 86400000, "max_request_tokens": 16384,
-            "window_tokens": 2097152, "window_money_micros": 0,
+            "enabled": checker,
+            "model": "local/maintenance",
+            "schedule_ms": 800,
+            "lease_ms": 120000,
+            "window_ms": 86400000,
+            "max_request_tokens": 16384,
+            "window_tokens": 2097152,
+            "window_money_micros": 0,
             "price_per_million_micros": 0,
         },
         "retrieval": {
-            "embedding": None, "rerank": None, "git": None,
+            "embedding": None,
+            "rerank": None,
+            "git": None,
             "conditions": [],
         },
     }
     if checker:
-        config["retrieval"]["conditions"] = [{
-            "checker": "http_status", "interface": "builtin",
-            "tools": ["http.head"], "http_origins": [origin],
-            "timeout_ms": 2000, "interval_ms": 800,
-        }]
+        config["retrieval"]["conditions"] = [
+            {
+                "checker": "http_status",
+                "interface": "builtin",
+                "tools": ["http.head"],
+                "http_origins": [origin],
+                "timeout_ms": 2000,
+                "interval_ms": 800,
+            }
+        ]
     else:
-        config["retrieval"].update({
-            "embedding": semantic_model(origin, "embeddings", 2),
-            "rerank": semantic_model(origin, "rerank", 1),
-            "git": {
-                "limit": 10, "before_unix_seconds": 1800000000,
-                "timeout_ms": 3000,
-            },
-        })
+        config["retrieval"].update(
+            {
+                "embedding": semantic_model(origin, "embeddings", 2),
+                "rerank": semantic_model(origin, "rerank", 1),
+                "git": {
+                    "limit": 10,
+                    "before_unix_seconds": 1800000000,
+                    "timeout_ms": 3000,
+                },
+            }
+        )
     return config
 
 
 def create_commit(root, project):
     """真实Git子进程只在临时项目内工作，作者与时间固定，无shell。"""
     env = environment(root)
-    env.update({
-        "GIT_AUTHOR_DATE": "2026-11-22T00:00:00Z",
-        "GIT_COMMITTER_DATE": "2026-11-22T00:00:00Z",
-    })
+    env.update(
+        {
+            "GIT_AUTHOR_DATE": "2026-11-22T00:00:00Z",
+            "GIT_COMMITTER_DATE": "2026-11-22T00:00:00Z",
+        }
+    )
 
     def git(*arguments):
         result = subprocess.run(
-            ["git", "-C", str(project), *arguments], env=env,
-            text=True, capture_output=True, timeout=10, check=True,
+            ["git", "-C", str(project), *arguments],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=10,
+            check=True,
         )
         return result.stdout.strip()
 
     git("init", "--quiet")
-    git("-c", "user.name=PTY Fixture", "-c", "user.email=pty@local",
-        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-        "commit", "--allow-empty", "--quiet", "-m", GIT_NEEDLE,
-        "-m", GIT_BODY)
+    git(
+        "-c",
+        "user.name=PTY Fixture",
+        "-c",
+        "user.email=pty@local",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "commit",
+        "--allow-empty",
+        "--quiet",
+        "-m",
+        GIT_NEEDLE,
+        "-m",
+        GIT_BODY,
+    )
     return git("rev-parse", "HEAD")
 
 
@@ -127,7 +193,8 @@ def observe_quiet(terminal, fixture, seconds, expected):
         terminal.pump()
         fixture.check()
         assert len(fixture.requests) == expected, (
-            "显式关闭后台期间出现额外HTTP", fixture.requests,
+            "显式关闭后台期间出现额外HTTP",
+            fixture.requests,
         )
         assert terminal.process.poll() is None, terminal.visible()
 
@@ -148,7 +215,11 @@ def input_samples(terminal, label, gate=None):
     deadline = start + 5
     while len(observed) < SAMPLE_COUNT:
         now = time.perf_counter()
-        assert now < deadline, ("持续输入丢键/未重绘", label, terminal.visible())
+        assert now < deadline, (
+            "持续输入丢键/未重绘",
+            label,
+            terminal.visible(),
+        )
         if len(sent) < SAMPLE_COUNT and now >= (
             start + len(sent) * INTER_KEY_SECONDS
         ):
@@ -175,8 +246,10 @@ def percentiles(samples):
     ordered = sorted(samples)
     return {
         "count": len(samples),
-        **{f"p{n}_ms": round(ordered[math.ceil(len(ordered) * n / 100) - 1], 3)
-           for n in (50, 95, 99)},
+        **{
+            f"p{n}_ms": round(ordered[math.ceil(len(ordered) * n / 100) - 1], 3)
+            for n in (50, 95, 99)
+        },
         "max_ms": round(max(samples), 3),
         "samples_ms": [round(value, 3) for value in samples],
     }
@@ -187,9 +260,10 @@ def entries(root):
     assert len(databases) == 1, databases
     with sqlite3.connect(databases[0].as_uri() + "?mode=ro", uri=True) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 3
-        return [json.loads(row[0]) for row in db.execute(
-            "SELECT payload FROM entries ORDER BY id"
-        )]
+        return [
+            json.loads(row[0])
+            for row in db.execute("SELECT payload FROM entries ORDER BY id")
+        ]
 
 
 def semantic_and_git(root, fixture, evidence):
@@ -214,8 +288,11 @@ def semantic_and_git(root, fixture, evidence):
             lambda: len(terminal.snapshot()["agents"]) == 2,
             "真实命令创建第二个agent",
         )
-        reader = next(agent for agent in terminal.snapshot()["agents"].values()
-                      if agent["name"] == "SemanticReader")
+        reader = next(
+            agent
+            for agent in terminal.snapshot()["agents"].values()
+            if agent["name"] == "SemanticReader"
+        )
         assert writer["id"] != reader["id"]
         assert writer["session"] != reader["session"]
         terminal.send("\x1b[1;3B")
@@ -224,9 +301,11 @@ def semantic_and_git(root, fixture, evidence):
         for index, expected_path in enumerate(
             ("/embeddings", "/embeddings", "/rerank")
         ):
+
             def pending():
                 fixture.check()
                 return len(fixture.gates) > index
+
             terminal.until(pending, expected_path + "真实远端挂起")
             path, gate = fixture.gates[index]
             assert path == expected_path, fixture.gates
@@ -238,8 +317,10 @@ def semantic_and_git(root, fixture, evidence):
         runs = list(terminal.snapshot()["runs"].values())
         assert {run["agent"] for run in runs} == {writer["id"], reader["id"]}
         evidence["cross_agent_fact"] = {
-            "writer_agent": writer["id"], "writer_session": writer["session"],
-            "reader_agent": reader["id"], "reader_session": reader["session"],
+            "writer_agent": writer["id"],
+            "writer_session": writer["session"],
+            "reader_agent": reader["id"],
+            "reader_session": reader["session"],
             "writer_completed_before_reader_creation": True,
             "reader_first_http_contains_fact": False,
             "reader_tool_result": FACT,
@@ -247,8 +328,9 @@ def semantic_and_git(root, fixture, evidence):
         evidence["screens"]["cross_agent_search"] = terminal.visible()
         fixture.check()
         assert len(fixture.requests) == 7, fixture.requests
-        semantic_requests = [body for path, body in fixture.requests
-                             if path == "/embeddings"]
+        semantic_requests = [
+            body for path, body in fixture.requests if path == "/embeddings"
+        ]
         assert [body["input"] for body in semantic_requests] == [FACT, QUERY]
         evidence["semantic_http_input_rounds"] = rounds
         all_samples = [sample for row in rounds for sample in row["samples_ms"]]
@@ -283,37 +365,54 @@ def registered_checker(root, fixture, evidence):
     disabled = configuration(fixture.origin, checker=True)
     disabled["knowledge"]["enabled"] = False
     terminal = Terminal(
-        root, project, BINARY, disabled,
+        root,
+        project,
+        BINARY,
+        disabled,
     )
     try:
         terminal.wait_text("Builder")
         observe_quiet(terminal, fixture, 0.5, 10)
-        terminal.submit("write the explicitly registered external-condition note")
+        terminal.submit(
+            "write the explicitly registered external-condition note"
+        )
         terminal.wait_text("PTY_NOTE_PENDING_OK")
         terminal.completed(1)
         assert len(fixture.requests) == 12, fixture.requests
-        before = next(entry for entry in entries(root) if entry["content"] == NOTE)
+        before = next(
+            entry for entry in entries(root) if entry["content"] == NOTE
+        )
         assert before["state"] == "Pending", before
         # 注册存在且note已Pending；跨两个未来调度周期仍没有HEAD或维护模型请求。
         observe_quiet(terminal, fixture, 1.8, 12)
-        assert not any(path == "/condition-ready" for path, _ in fixture.requests)
+        assert not any(
+            path == "/condition-ready" for path, _ in fixture.requests
+        )
         terminal.close()
     finally:
         terminal.dispose()
 
     # 只在显式配置开启后重启；保留同一个Journal/session，不重新写note或重放工具。
     terminal = Terminal(
-        root, project, BINARY, configuration(fixture.origin, checker=True),
+        root,
+        project,
+        BINARY,
+        configuration(fixture.origin, checker=True),
     )
     try:
         terminal.wait_text("Builder")
 
         def observed_pending():
             fixture.check()
-            return any(path == "/condition-ready" and body["status"] == 503
-                       for path, body in fixture.requests)
+            return any(
+                path == "/condition-ready" and body["status"] == 503
+                for path, body in fixture.requests
+            )
+
         terminal.until(observed_pending, "真实HEAD观测未成立条件")
-        pending = next(entry for entry in entries(root) if entry["content"] == NOTE)
+        pending = next(
+            entry for entry in entries(root) if entry["content"] == NOTE
+        )
         assert pending["state"] == "Pending", pending
         assert pending["id"] == before["id"]
         assert fixture.chats["frontend-condition"] == 2, "重启不能重放前台模型"
@@ -321,14 +420,21 @@ def registered_checker(root, fixture, evidence):
 
         def surfaced():
             fixture.check()
-            return any(entry["content"] == NOTE and entry["state"] == "Ready"
-                       for entry in entries(root))
+            return any(
+                entry["content"] == NOTE and entry["state"] == "Ready"
+                for entry in entries(root)
+            )
+
         terminal.until(surfaced, "外部HTTP信号使持久note Ready")
-        after = next(entry for entry in entries(root) if entry["content"] == NOTE)
+        after = next(
+            entry for entry in entries(root) if entry["content"] == NOTE
+        )
         assert after["revision"] == before["revision"] + 1, after
         assert "204" in after["verification"]["Verified"]["evidence"], after
-        assert any(path == "/condition-ready" and body["status"] == 204
-                   for path, body in fixture.requests)
+        assert any(
+            path == "/condition-ready" and body["status"] == 204
+            for path, body in fixture.requests
+        )
         terminal.submit("read the now ready note from its actual tool result")
         terminal.wait_text("PTY_REGISTERED_CHECKER_READY_OK")
         terminal.completed(2)
@@ -337,7 +443,8 @@ def registered_checker(root, fixture, evidence):
         assert len(fixture.gates) == 3, "checker阶段不装配embedding/rerank"
         evidence["screens"]["registered_checker"] = terminal.visible()
         evidence["condition_transition"] = {
-            "before": before["state"], "after": after["state"],
+            "before": before["state"],
+            "after": after["state"],
             "disabled_pending_http_requests": 0,
             "revision": after["revision"],
             "evidence": after["verification"]["Verified"]["evidence"],
@@ -348,25 +455,32 @@ def registered_checker(root, fixture, evidence):
 
 
 def main():
+    """按阶段验证语义/Git/checker与输入延迟，固定宿主摘要并回收临时数据。"""
     assert BINARY.is_file(), f"主agent需先构建宿主：{BINARY}"
     digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
     evidence = {
-        "date": "2026-11-23", "host_sha256": digest,
+        "date": "2026-11-23",
+        "host_sha256": digest,
         "measurement": "PTY write -> pyte VT screen, 15ms paced keys",
         "scope": "Linux small-scale, 24 idle + 72 in-flight key samples",
         "screens": {},
     }
     fixture = Loopback()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-semantic-pty-") as temporary:
+        with tempfile.TemporaryDirectory(
+            prefix="next-semantic-pty-"
+        ) as temporary:
             root = Path(temporary)
             semantic_and_git(root / "semantic", fixture, evidence)
             registered_checker(root / "condition", fixture, evidence)
             fixture.check()
             assert hashlib.sha256(BINARY.read_bytes()).hexdigest() == digest
             evidence["requests"] = [
-                {"path": path, "model": body.get("model"),
-                 "status": body.get("status")}
+                {
+                    "path": path,
+                    "model": body.get("model"),
+                    "status": body.get("status"),
+                }
                 for path, body in fixture.requests
             ]
             evidence["frontend_chat_counts"] = fixture.chats

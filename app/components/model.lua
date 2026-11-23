@@ -1,4 +1,5 @@
 -- 直接发送名义事件和Result；tokens接收结构化TokenInput
+-- 每次generate先检查Text的业务Result，再显式发送Finished作为流终态
 return function(ctx)
     return ctx:object(ctx:describe('agent.model_64656d6f/v2'), {
         tokens = function(args)

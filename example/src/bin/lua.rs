@@ -1,4 +1,7 @@
-//! cargo run -p example --bin lua
+//! Rust/LuaJIT 双向调用与同线程资源回收示例
+//!
+//! LocalExecutor 拥有回调端点，core 拥有依赖和逆操作，脚本只获明确 inject 服务
+//! cargo run -p example --bin lua；先关闭 runtime，再关闭 executor 并断言归零
 use composition_compat::{
     Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor, Result, Value,
 };
@@ -11,6 +14,7 @@ use std::{
     thread,
 };
 
+/// 将示例固定服务表转换为公开 Definition，不访问私有内核模块
 fn definition(
     name: &str,
     backend: &str,
@@ -26,6 +30,7 @@ fn definition(
         provide: provide.iter().map(|s| (*s).into()).collect(),
     }
 }
+/// 事件示例的纯数据协议；只有订阅请求携带回调句柄
 fn request(op: &str, callback: Option<Value>) -> Value {
     let mut map = BTreeMap::from([("op".into(), Value::String(op.into()))]);
     if let Some(callback) = callback {
@@ -33,6 +38,7 @@ fn request(op: &str, callback: Option<Value>) -> Value {
     }
     Value::Map(map.into())
 }
+/// 依次装配、调用、退役和替换，断言线程身份与真实清理效果
 async fn demo() -> Result<()> {
     let owner = thread::current().id();
     let executor = LocalExecutor::new();
@@ -105,6 +111,7 @@ async fn demo() -> Result<()> {
                                 ))
                             }
                             "fire" => {
+                                // 先复制句柄并结束 RefCell 借用，再 await 跨语言回调
                                 let callbacks =
                                     entries.borrow().values().cloned().collect::<Vec<_>>();
                                 for callback in &callbacks {
@@ -210,6 +217,7 @@ async fn demo() -> Result<()> {
             .string()?
             .contains("LuaJIT")
     );
+    // 逆操作仍需调用端点，必须先让 core 清理完监听再关闭执行器
     runtime.shutdown().await?;
     assert!(callbacks.borrow().is_empty());
     assert!(log.borrow().iter().any(|s| s == "Lua A cleanup"));

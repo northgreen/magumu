@@ -1,5 +1,10 @@
 //! 在撤下旧Adapter之前验证候选工厂，避免坏描述使既有模型进入Failed状态
+//!
+//! 依赖 Prepared 的受限目录与当前 Provider 定义；预检只 describe/open，不生成
+//! 短 Scope 回收候选效果，发现切换与管理记录由 transaction/Manager 负责
 use super::*;
+/// 以短Scope检查describe/open与既有Provider兼容性，正常返回前等待Scope关闭
+/// 不运行模型generate；预检或清理失败原样返回，旧Adapter尚未撤下
 pub(super) async fn preflight(
     application: &Application,
     prepared: &Prepared,

@@ -1,4 +1,7 @@
 //! 指令装饰器：冻结来源后复用完整原生上下文服务，不另建恢复或压缩管线。
+//!
+//! 依赖可信来源服务和同一 Application；请求以 Projection 的工作区为准
+//! 只增补本次请求的 system/来源元数据，历史、取消与预算权威仍归 ContextService
 use super::service::SourceServiceClient;
 use composition_compat::{ExportObject, GuestContext, ObjectRef, component_interface};
 use next_agent::{
@@ -13,6 +16,7 @@ use next_agent::{
 };
 
 #[derive(composition_host::Component)]
+/// 完整 context/v2 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
 pub struct InstructionContext {
     #[inject]
     sources: SourceServiceClient,
@@ -21,6 +25,8 @@ pub struct InstructionContext {
 }
 #[component_interface(namespace = "agent", name = "context", version = 2)]
 impl InstructionContext {
+    /// 按 Projection 中的冻结工作区选择来源，先固定快照再构建模型上下文
+    /// 返回同一快照的 inventory；来源错误在业务 Result 中返回，桥接错误外传
     pub async fn project(
         &self,
         mut input: Projection,
@@ -46,6 +52,7 @@ impl InstructionContext {
         }))
     }
 
+    /// 将恢复范围原样交给原生服务，保留墓碑及来源授权错误
     pub fn expand(
         &self,
         input: RecoveryRead,
@@ -53,10 +60,12 @@ impl InstructionContext {
         self.native().expand(input)
     }
 
+    /// 原样转交历史检索，不触发指令读取或绕过原文可见性
     pub fn search(&self, input: HistorySearch) -> composition_compat::Result<Vec<HistoryHit>> {
         self.native().search(input)
     }
 
+    /// 使用原 caller 与取消对象执行 Historian，保留原生服务预算与取消语义
     pub async fn historian(
         &self,
         context: GuestContext,
@@ -66,6 +75,7 @@ impl InstructionContext {
         self.native().historian(context, input, control).await
     }
 
+    /// 使用原 caller 与取消对象执行压缩，保留空摘要、来源删除与取消错误
     pub async fn compress(
         &self,
         context: GuestContext,
@@ -81,6 +91,8 @@ impl InstructionContext {
     }
 }
 
+/// 校验完整原生契约后安装装饰器；契约不一致返回 Configuration
+/// 装配失败返回 Protocol，已发布快照不会因此重载
 pub async fn install(application: &Application) -> Result<()> {
     // 每次装配校验完整契约，防止装饰器覆盖恢复/Historian方法或改变ABI。
     if InstructionContext::contract() != next_agent::components::context::contract() {

@@ -1,4 +1,7 @@
-//! 显式 reload 整批读取、验证后一次发布；失败时 Rc 指向的旧快照保持不变。
+//! 指令来源发现、预算检查与单线程快照发布
+//!
+//! Loader 读取可信祖先链，Store 持有已发布 Rc；请求不从磁盘拼接新正文
+//! reload 整批读取、验证后一次发布；失败时旧 Rc、generation 和 digest 不变
 use super::{SourceError, SourceErrorKind, SourceResult, configuration::digest, files::read_text};
 use next_agent::instructions::{InstructionSection, InstructionSnapshot, InstructionSource};
 use std::{
@@ -10,14 +13,19 @@ use std::{
 
 const TOTAL_LIMIT: usize = 8 * 1024 * 1024;
 #[derive(Clone, Debug)]
+/// 一次宿主选择的工作树与活动目录，不从模型输入推断活动目录
 pub struct ProjectScope {
+    /// 最近的 Git/JJ 边界，找不到时采用 workspace
     pub root: PathBuf,
+    /// 已规范化的 agent 工作区
     pub workspace: PathBuf,
+    /// 已规范化且位于 workspace 下的活动目录
     pub active: PathBuf,
     /// 只能由可信宿主设置；项目文件无此字段。
     pub trusted: bool,
 }
 impl ProjectScope {
+    /// 规范化目录并发现项目根；越界、嵌套仓库或不存在目录返回 InvalidScope
     pub fn discover(workspace: &Path, active: &Path, trusted: bool) -> SourceResult<Self> {
         let workspace = canonical_directory(workspace)?;
         let active = canonical_directory(active)?;
@@ -52,11 +60,15 @@ fn canonical_directory(path: &Path) -> SourceResult<PathBuf> {
         .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidScope, path))
 }
 #[derive(Clone, Debug)]
+/// 从全局目录和一个明确项目作用域构建指令快照的读取器
 pub struct InstructionLoader {
+    /// 全局 AGENTS.md 及 APPEND_SYSTEM.md 所在目录
     pub global: PathBuf,
+    /// 项目祖先链及宿主授予的读取信任
     pub project: ProjectScope,
 }
 impl InstructionLoader {
+    /// 读取来源并以调用方给定代次冻结；文件或累计预算失败不返回部分正文
     pub fn load(&self, generation: u64) -> SourceResult<InstructionSnapshot> {
         self.load_using(generation, None)
     }
@@ -213,6 +225,9 @@ impl Draft {
     }
 }
 #[derive(Clone)]
+/// 共享发布权的指令存储；克隆句柄共享主快照和已发现作用域
+///
+/// Rc/RefCell 限于 LocalSet，所有借用在同步方法内结束，不跨 await
 pub struct InstructionStore {
     loader: InstructionLoader,
     current: Rc<RefCell<Published>>,
@@ -226,6 +241,7 @@ struct ScopedSnapshot {
     snapshot: Rc<InstructionSnapshot>,
 }
 impl InstructionStore {
+    /// 首次加载 generation=1；任何来源错误均不创建可用存储
     pub fn open(loader: InstructionLoader) -> SourceResult<Self> {
         let primary = Rc::new(loader.load(1)?);
         let current = Rc::new(RefCell::new(Published {
@@ -234,12 +250,13 @@ impl InstructionStore {
         }));
         Ok(Self { loader, current })
     }
-    /// 不跨 await 持有 RefCell 借用；每次请求持有自己的 Rc 直到提交结束。
+    /// 返回当前主快照的 Rc，不读盘；请求持有该 Rc 直到提交结束
     pub fn snapshot(&self) -> Rc<InstructionSnapshot> {
         self.current.borrow().primary.clone()
     }
     /// 由宿主在 agent 创建/切换工作区时显式准备独立来源。
     /// 同仓库其他 worktree/jj workspace 不继承当前工作树的项目批准。
+    /// 返回独立存储；目录、信任边界或来源预算失败通过 SourceError 返回
     pub fn for_workspace(&self, workspace: &Path, active: &Path) -> SourceResult<Self> {
         let mut project = ProjectScope::discover(workspace, active, false)?;
         project.trusted = self.loader.project.trusted && project.root == self.loader.project.root;
@@ -250,6 +267,7 @@ impl InstructionStore {
     }
     /// 新 agent/workspace 第一次使用时只发现该祖先链；后续请求使用已发布值。
     /// active 必须由宿主明确选择，读取工具不会调用此方法改变活动目录。
+    /// 未命中时同步读取并缓存，失败不缓存；最多保留 128 个附加作用域
     pub fn snapshot_for(
         &self,
         workspace: &Path,
@@ -285,6 +303,9 @@ impl InstructionStore {
         });
         Ok(snapshot)
     }
+    /// 重新读取主来源及全部已发现作用域，然后一次替换已发布集合
+    ///
+    /// 代次溢出、任一读取或预算错误均保留整批旧快照；在途 Rc 不变
     pub fn reload(&self) -> SourceResult<Rc<InstructionSnapshot>> {
         let generation =
             self.snapshot().generation.checked_add(1).ok_or_else(|| {
@@ -303,6 +324,7 @@ impl InstructionStore {
                 })
             })
             .collect::<SourceResult<Vec<_>>>()?;
+        // 所有 fallible 工作结束后才取得可变借用，防止部分作用域先发布
         *self.current.borrow_mut() = Published {
             primary: next.clone(),
             scoped,

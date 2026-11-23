@@ -1,4 +1,5 @@
 -- 内容只声明结构与语义高亮组；每个固定DTO保留名义身份
+-- Desktop持有Buffer和节点修订，ActionRegistry路由原节点身份；组件不保存第二份UI状态
 return function(ctx)
     -- 所有几何/节点字段均为无符号整数，Lua number不隐式冒充u64
     local function unsigned(value)
