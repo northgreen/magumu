@@ -502,6 +502,10 @@ pub(super) async fn prepare(
         state.borrow_mut().message = format!("配色更新失败（保留原主题）：{error}");
     }
     crate::render::begin_prepare(&mut state.borrow_mut(), area);
+    // 工具展示会推进正文generation；先完成依赖，再捕获Markdown投影批次。
+    // 本轮产生的卡片必须随正文一起提交，不能把自己的准备结果当成外部失效。
+    crate::render::content::prepare_tools(state).await?;
+    super::tool_presenters::prepare(application, root, state, changes).await?;
     let markdown = crate::render::content::markdown_sources(&state.borrow());
     let generation = state.borrow().content_generation;
     // 批次租约保护大正文和本批被淘汰的结果；结束投影即释放，不残留在全局缓存
@@ -518,11 +522,9 @@ pub(super) async fn prepare(
     if !preparation.accepts() {
         return Ok(());
     }
-    crate::render::content::prepare_tools(state).await?;
     if state.borrow().content_generation != generation {
         return Ok(());
     }
-    super::tool_presenters::prepare(application, root, state, changes).await?;
     let revision = *changes.borrow();
     let plans = {
         let state = state.borrow();
