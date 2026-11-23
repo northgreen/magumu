@@ -52,6 +52,8 @@ impl ContextBuilder {
                 ),
             ),
         ];
+        // 投影可在摘要两侧保留历史；逐项绑定绝对来源，派生说明不参与降级。
+        let mut source_indices = vec![None; messages.len()];
         let summary = session
             .summaries
             .iter()
@@ -77,17 +79,17 @@ impl ContextBuilder {
         let start = summary.map(|s| s.end).unwrap_or(0);
         if let Some(summary) = summary {
             // 未显式回收的用户正文仍保留；回收只改投影，原文由Journal持有。
-            messages.extend(
-                session.messages[..start]
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, m)| *index < summary.start || m.role == "user")
-                    .map(|(index, message)| {
-                        session
-                            .recovery
-                            .project_message(index, message, expose_sources, &hidden)
-                    }),
-            );
+            for (index, message) in session.messages[..start].iter().enumerate() {
+                if index < summary.start || message.role == "user" {
+                    messages.push(session.recovery.project_message(
+                        index,
+                        message,
+                        expose_sources,
+                        &hidden,
+                    ));
+                    source_indices.push(Some(index));
+                }
+            }
             messages.push(Message::text(
                 "assistant",
                 format!(
@@ -95,6 +97,7 @@ impl ContextBuilder {
                     summary.start, summary.end, summary.text
                 ),
             ));
+            source_indices.push(None);
         }
         if summary.is_none()
             && let Some(compartment) = session.recovery.compartments.last()
@@ -113,8 +116,9 @@ impl ContextBuilder {
                     compartment.text,
                 ),
             ));
+            source_indices.push(None);
         }
-        let history_offset = messages.len();
+        source_indices.extend((start..session.messages.len()).map(Some));
         messages.extend(
             session.messages[start..]
                 .iter()
@@ -137,11 +141,15 @@ impl ContextBuilder {
             if tokens <= self.budget()? * 4 / 5 {
                 break;
             }
-            for (position, (message, source)) in messages.iter_mut().zip(&originals).enumerate() {
-                if message.role != "tool" || position < history_offset {
+            for ((message, source), index) in
+                messages.iter_mut().zip(&originals).zip(&source_indices)
+            {
+                let Some(index) = *index else {
+                    continue;
+                };
+                if message.role != "tool" {
                     continue;
                 }
-                let index = start + position - history_offset;
                 if index < fresh_start {
                     message.content = project_tool(source, index, limit)?;
                 }
@@ -153,11 +161,15 @@ impl ContextBuilder {
             if tokens <= self.budget()? {
                 break;
             }
-            for (position, (message, source)) in messages.iter_mut().zip(&originals).enumerate() {
-                if position < history_offset || message.role != "assistant" {
+            for ((message, source), index) in
+                messages.iter_mut().zip(&originals).zip(&source_indices)
+            {
+                let Some(index) = *index else {
+                    continue;
+                };
+                if message.role != "assistant" {
                     continue;
                 }
-                let index = start + position - history_offset;
                 if index >= fresh_start.saturating_sub(1) || source.content.len() <= limit + 256 {
                     continue;
                 }
@@ -173,12 +185,14 @@ impl ContextBuilder {
             if tokens <= self.budget()? {
                 break;
             }
-            for (position, (message, source)) in messages.iter_mut().zip(&originals).enumerate() {
-                if position >= history_offset && message.role == "tool" {
-                    let index = start + position - history_offset;
-                    if index >= fresh_start {
-                        message.content = project_tool(source, index, limit)?;
-                    }
+            for ((message, source), index) in
+                messages.iter_mut().zip(&originals).zip(&source_indices)
+            {
+                let Some(index) = *index else {
+                    continue;
+                };
+                if message.role == "tool" && index >= fresh_start {
+                    message.content = project_tool(source, index, limit)?;
                 }
             }
             tokens = model.tokens(&serde_json::to_string(&messages)?) + tools_cost;

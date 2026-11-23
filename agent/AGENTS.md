@@ -66,4 +66,6 @@ ctx工具须列入角色白名单，命名由宿主保留。Historian生成在Ac
 
 自动压缩与显式Historian在生成前共用compression_sources的连续闭合后缀：排除最后一个含墓碑的工具组及此前历史，剩余范围保留绝对ordinal与原始digest。空范围自动压缩返回None，显式计划返回SourceDeleted；不能只在发布阶段拒绝墓碑。本地search先用locate验证来源，与expand统一拒绝墓碑和变更来源，包含未装配knowledge的ctx_search路径
 
+非零起点摘要之前保留的历史与摘要之后的历史共用预算降级；投影逐项绑定绝对ordinal，宿主规则、摘要与层说明没有原始ordinal且不参与历史降级。不能用摘要后的位置偏移屏蔽摘要前的长助手正文或工具结果
+
 运行 `cargo test -p next_agent`、工作区严格 Clippy 和 app PTY 测试。测试使用脚本模型及本地回环 HTTP，不在缺少明确用户配置时请求付费模型。保持配置严格，准确描述输出限制、合作式取消与恢复行为

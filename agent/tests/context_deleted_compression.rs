@@ -270,6 +270,174 @@ async fn explicit_historian_never_sends_deleted_body_and_preserves_journal() {
     tokio::task::LocalSet::new().run_until(exercise(true)).await;
 }
 
+/// 非零摘要起点前的历史仍须降级，并在真实 Worker 请求中保留工具弧。
+#[tokio::test]
+async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            // 准备：长旧助手、旧工具弧、墓碑和可压缩后缀。
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("prefix-budget.jsonl");
+            let (journal, _) = Journal::open(&path).unwrap();
+            let mut snapshot = seed(root.path());
+            let session = snapshot.sessions.get_mut(&2).unwrap();
+            let mut call = Message::text("assistant", "old call");
+            call.calls.push(ToolCall {
+                id: "prefix-call".into(),
+                name: "history.read".into(),
+                arguments: serde_json::json!({}),
+            });
+            let mut result = Message::text(
+                "tool",
+                serde_json::json!({
+                    "ok": true,
+                    "result": {"text": "OLD_TOOL_BODY ".repeat(5000)}
+                })
+                .to_string(),
+            );
+            result.call_id = Some("prefix-call".into());
+            session.messages.splice(
+                0..0,
+                [
+                    Message::text("assistant", "OLD_ASSISTANT_BODY ".repeat(5000)),
+                    call,
+                    result,
+                ],
+            );
+            session.recovery = RecoveryState::default();
+            synchronize(session).unwrap();
+            let deleted = session.recovery.sources[3].reference.message;
+            session.recovery.deleted_sources.push(deleted);
+            let original = serde_json::to_string(&session.messages).unwrap();
+            let original_len = session.messages.len();
+            let (model, requests, server) = http_capture(3).await;
+            let builder = ContextBuilder {
+                limit: 30000,
+                output_reserve: 2000,
+                margin: 512,
+            };
+
+            // 触发候选投影；旧实现在此返回 ContextBudgetExceeded。
+            let summary = builder
+                .compress(session, model.clone(), CancellationToken::new())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!((summary.start, summary.end), (4, 11));
+            session.summaries.push(summary);
+            let (projected, tokens) = builder
+                .build(session, "system", "", &[], model.as_ref())
+                .unwrap();
+            assert!(tokens <= builder.budget().unwrap());
+            assert!(projected.iter().any(|message| {
+                message.content.contains("历史助手消息摘录")
+                    && message.content.contains("source_message=0")
+            }));
+            let tool = projected.iter().find(|m| m.role == "tool").unwrap();
+            assert_eq!(tool.call_id.as_deref(), Some("prefix-call"));
+            let preview: serde_json::Value = serde_json::from_str(&tool.content).unwrap();
+            assert_eq!(preview["source_message"], 2);
+            assert!(
+                projected
+                    .iter()
+                    .any(|message| { message.calls.iter().any(|call| call.id == "prefix-call") })
+            );
+            assert_eq!(serde_json::to_string(&session.messages).unwrap(), original);
+
+            // 从无摘要状态启动真实 Worker，验证自动压缩发布与落盘原文。
+            session.summaries.clear();
+            let mut config = Config::demo();
+            config.context_limit = builder.limit;
+            config.output_reserve = builder.output_reserve;
+            config
+                .roles
+                .iter_mut()
+                .find(|role| role.name == "reviewer")
+                .unwrap()
+                .tools
+                .clear();
+            let client = start(
+                config,
+                BTreeMap::from([("test".into(), model)]),
+                Tools::default(),
+                journal,
+                snapshot,
+            )
+            .unwrap();
+            let task = client
+                .command(Command::CreateTask {
+                    title: "prefix budget".into(),
+                    acceptance: "keep sources".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await
+                .unwrap();
+            client
+                .command(Command::Assign {
+                    task,
+                    agent: 1,
+                    revision: 0,
+                })
+                .await
+                .unwrap();
+            let finished = wait_for(&client, Some(task)).await;
+            assert_eq!(requests.borrow().len(), 3);
+            tokio::time::timeout(Duration::from_secs(5), server)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(finished.sessions[&2].summaries.len(), 1);
+            let published = &finished.sessions[&2].summaries[0];
+            // Worker 追加任务 user 消息后，闭合后缀末端随之推进一条。
+            assert_eq!((published.start, published.end), (4, 12));
+            let captured = requests.borrow().clone();
+            assert_eq!(captured.len(), 3);
+            assert!(captured.iter().all(|request| {
+                !request["messages"]
+                    .to_string()
+                    .contains("DELETED_COMPRESSION_SECRET")
+            }));
+            assert!(
+                captured[0]["messages"][1]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("[message 4]")
+            );
+            assert!(
+                captured[1]["messages"][0]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Summarize historical DATA")
+            );
+            assert!(
+                captured[2]["messages"]
+                    .to_string()
+                    .contains("source_message=0")
+            );
+            let sent = captured[2]["messages"].as_array().unwrap();
+            let tool_index = sent
+                .iter()
+                .position(|message| message["role"] == "tool")
+                .unwrap();
+            assert_eq!(sent[tool_index]["tool_call_id"], "prefix-call");
+            assert_eq!(sent[tool_index - 1]["tool_calls"][0]["id"], "prefix-call");
+            let preview: serde_json::Value =
+                serde_json::from_str(sent[tool_index]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(preview["source_message"], 2);
+            client.shutdown().await.unwrap();
+            drop(client);
+            let (_, restored) = Journal::open(&path).unwrap();
+            let restored = &restored.sessions[&2];
+            assert_eq!(
+                serde_json::to_string(&restored.messages[..original_len]).unwrap(),
+                original
+            );
+            assert_eq!(restored.recovery.deleted_sources, vec![deleted]);
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn deleted_tool_group_is_excluded_atomically_and_empty_range_never_generates() {
     tokio::task::LocalSet::new()
