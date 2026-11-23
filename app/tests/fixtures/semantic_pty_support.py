@@ -119,15 +119,8 @@ class Terminal:
     def completed(self, count):
         """屏幕回复出现后仍等Journal真实完成，避免新任务抢先提交。"""
         def ready():
-            if not self.journal.exists():
-                return False
-            for line in reversed(self.journal.read_bytes().splitlines()):
-                try:
-                    snapshot = json.loads(line)
-                    break
-                except json.JSONDecodeError:
-                    continue
-            else:
+            snapshot = self.snapshot()
+            if snapshot is None:
                 return False
             runs = list(snapshot.get("runs", {}).values())
             assert all(run["state"] not in ("Failed", "Cancelled")
@@ -136,6 +129,17 @@ class Terminal:
                 run["state"] == "Completed" for run in runs
             )
         self.until(ready, f"{count}个真实Run完成")
+
+    def snapshot(self):
+        """只读最后完整Journal记录，不改动生产会话或持久知识。"""
+        if not self.journal.exists():
+            return None
+        for line in reversed(self.journal.read_bytes().splitlines()):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                continue
+        return None
 
     def close(self):
         self.send("\x04")
@@ -297,6 +301,10 @@ class Loopback:
                       if payload["kind"] == "Historian" else {"actions": []})
             delta = {"content": json.dumps(result, ensure_ascii=False)}
         else:
+            # /agent创建独立会话；writer的调用不能混入reader的HTTP历史。
+            if model == "frontend-semantic" and self.chats[model] == 2:
+                self.calls[model] = []
+                assert FACT not in json.dumps(request["messages"]), request
             validate_tool_history(request, self.calls[model])
             index = self.chats[model]
             self.chats[model] += 1
@@ -320,20 +328,22 @@ class Loopback:
             }, index)
         if index == 1:
             assert tool_result(request)["entry"]["content"] == FACT
+            return {"content": "PTY_FACT_WRITTEN_OK"}
+        if index == 2:
             return call(request, "ctx_search", {
                 "query": QUERY, "sources": ["memory"],
             }, index)
-        if index == 2:
+        if index == 3:
             page = tool_result(request)
             assert len(page["entries"]) == 1, page
             assert page["entries"][0]["content"] == FACT, page
             assert QUERY not in FACT, "必须没有字面命中"
             return {"content": "PTY_SEMANTIC_RESULT_OK"}
-        if index == 3:
+        if index == 4:
             return call(request, "ctx_search", {
                 "query": GIT_NEEDLE, "sources": ["git_commit"],
             }, index)
-        if index == 4:
+        if index == 5:
             page = tool_result(request)
             assert not page["entries"], page
             assert len(page["hits"]) == 1, page
@@ -347,7 +357,7 @@ class Loopback:
                 "source": hit["source"], "part": "content",
                 "offset": 0, "limit": 8192,
             }, index)
-        assert index == 5, "意外重放前台聊天"
+        assert index == 6, "意外重放前台聊天"
         page = tool_result(request)
         assert GIT_NEEDLE in page["text"] and GIT_BODY in page["text"]
         assert page["source"]["message"] == self.git_oid

@@ -202,7 +202,24 @@ def semantic_and_git(root, fixture, evidence):
         observe_quiet(terminal, fixture, 1.0, 0)
         evidence["idle_input"] = percentiles(input_samples(terminal, "IDLE"))
         assert not fixture.requests, "空闲输入不能触发模型/维护请求"
-        terminal.submit("record a fact and explicitly retrieve semantic evidence")
+        terminal.submit("record a shared project fact and finish")
+        terminal.wait_text("PTY_FACT_WRITTEN_OK")
+        terminal.completed(1)
+        writer = next(iter(terminal.snapshot()["agents"].values()))
+        assert len(fixture.requests) == 2, fixture.requests
+        # 通过真实命令创建独立reader，Alt+Down选择它；不改Snapshot或知识库。
+        terminal.submit("/agent SemanticReader reader")
+        terminal.wait_text("SemanticReader")
+        terminal.until(
+            lambda: len(terminal.snapshot()["agents"]) == 2,
+            "真实命令创建第二个agent",
+        )
+        reader = next(agent for agent in terminal.snapshot()["agents"].values()
+                      if agent["name"] == "SemanticReader")
+        assert writer["id"] != reader["id"]
+        assert writer["session"] != reader["session"]
+        terminal.send("\x1b[1;3B")
+        terminal.submit("retrieve unseen shared project semantic evidence")
         rounds = []
         for index, expected_path in enumerate(
             ("/embeddings", "/embeddings", "/rerank")
@@ -217,9 +234,19 @@ def semantic_and_git(root, fixture, evidence):
             rounds.append({"path": path, **percentiles(samples)})
             gate.set()
         terminal.wait_text("PTY_SEMANTIC_RESULT_OK")
-        terminal.completed(1)
+        terminal.completed(2)
+        runs = list(terminal.snapshot()["runs"].values())
+        assert {run["agent"] for run in runs} == {writer["id"], reader["id"]}
+        evidence["cross_agent_fact"] = {
+            "writer_agent": writer["id"], "writer_session": writer["session"],
+            "reader_agent": reader["id"], "reader_session": reader["session"],
+            "writer_completed_before_reader_creation": True,
+            "reader_first_http_contains_fact": False,
+            "reader_tool_result": FACT,
+        }
+        evidence["screens"]["cross_agent_search"] = terminal.visible()
         fixture.check()
-        assert len(fixture.requests) == 6, fixture.requests
+        assert len(fixture.requests) == 7, fixture.requests
         semantic_requests = [body for path, body in fixture.requests
                              if path == "/embeddings"]
         assert [body["input"] for body in semantic_requests] == [FACT, QUERY]
@@ -231,17 +258,17 @@ def semantic_and_git(root, fixture, evidence):
             assert stats["p95_ms"] <= 500, stats
             assert stats["p99_ms"] <= 750, stats
             assert stats["max_ms"] <= 2000, stats
-        observe_quiet(terminal, fixture, 0.5, 6)
+        observe_quiet(terminal, fixture, 0.5, 7)
         terminal.submit("retrieve the original git archive and expand its body")
         terminal.wait_text("PTY_GIT_EXPANDED_OK")
-        terminal.completed(2)
+        terminal.completed(3)
         fixture.check()
-        assert fixture.chats["frontend-semantic"] == 6
-        assert len(fixture.requests) == 9, fixture.requests
+        assert fixture.chats["frontend-semantic"] == 7
+        assert len(fixture.requests) == 10, fixture.requests
         assert len(fixture.gates) == 3, "Git原文检索不能触发额外语义HTTP"
         assert len(entries(root)) == 1
         assert entries(root)[0]["content"] == FACT, "Git档案不能变成Memory"
-        observe_quiet(terminal, fixture, 0.5, 9)
+        observe_quiet(terminal, fixture, 0.5, 10)
         evidence["screens"]["semantic_and_git"] = terminal.visible()
         evidence["git_oid"] = fixture.git_oid
         evidence["disabled_background_requests"] = 0
@@ -260,15 +287,15 @@ def registered_checker(root, fixture, evidence):
     )
     try:
         terminal.wait_text("Builder")
-        observe_quiet(terminal, fixture, 0.5, 9)
+        observe_quiet(terminal, fixture, 0.5, 10)
         terminal.submit("write the explicitly registered external-condition note")
         terminal.wait_text("PTY_NOTE_PENDING_OK")
         terminal.completed(1)
-        assert len(fixture.requests) == 11, fixture.requests
+        assert len(fixture.requests) == 12, fixture.requests
         before = next(entry for entry in entries(root) if entry["content"] == NOTE)
         assert before["state"] == "Pending", before
         # 注册存在且note已Pending；跨两个未来调度周期仍没有HEAD或维护模型请求。
-        observe_quiet(terminal, fixture, 1.8, 11)
+        observe_quiet(terminal, fixture, 1.8, 12)
         assert not any(path == "/condition-ready" for path, _ in fixture.requests)
         terminal.close()
     finally:
