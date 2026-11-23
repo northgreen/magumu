@@ -125,7 +125,7 @@ client.shutdown().await?;
 
 stamp返回操作结果，不承诺即时省token。队列保存在Journal，下一请求边界先等待原文检查点确认，再按输入预算1/8（至少1024字节）的尾部窗口、最新工具弧及刚恢复正文保护策略重建。操作有 `Pending/Applied/Rejected` 状态；原文未落盘或还在保护窗口时保持Pending。回收只替换正文为恢复锚点，工具调用/结果骨架不删除。刚恢复的原文保护直到完整模型响应，失败、截断或取消不会消费该保护
 
-`session.recovery.stats` 区分原文、受保护、pending和applied的保守UTF-8字节量，并提供实际project输入计数、硬预算、投影revision和重建原因。Applied内容量不等于净省token，锚点也计入模型输入。`ctx_search` 当前是可替换的会话本地字面检索，不提供跨项目知识、向量或付费rerank；知识FTS可复用 `HistoryHit/SourceRef` 接口
+`session.recovery.stats` 区分原文、受保护、pending和applied的保守UTF-8字节量，并提供实际project输入计数、硬预算、投影revision和重建原因。Applied内容量不等于净省token，锚点也计入模型输入。`ctx_search` 组合会话原文与独立项目知识FTS；显式配置`retrieval`可使用embedding/rerank、Git提交档案及条件组件，默认不发语义HTTP。类型、来源授权、note作用域与当前投影已可见条目在候选截断和远端调用前过滤，更新revision或回收对应结果后可再次检索。配置和费用合同见[知识指南](../app/KNOWLEDGE.md)
 
 显式压缩命令在Actor外运行两层Historian，无工具、共用模型配额，并沿应用取消。`HistorianPlan/generate_compartments` 支持1..4层和独立层预算，所有层直接引用原文范围。发布重新检查source revision、完整工具弧、digest、generation和预算；全部层、摘要来源和对应pending操作一起发布。失败/截断/取消不推进覆盖范围。不会自动启动付费后台定时维护
 

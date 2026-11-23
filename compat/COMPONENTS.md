@@ -202,10 +202,10 @@ Lua激活签名是`function(ctx, inputs)`。完整装配返回一个自描述Obj
 `approve_graph_control(owner)`签发Object，再作为明确的能力委托给扩展。
 普通Kernel和manifest不会自动获得管理能力，也不能自行声明trusted
 
-`GraphControlClient`支持`inspect/define/prepare/difference/discard/mount/retire/grant/revoke`。
-此管理器不按`agent.`、`app.`或`ui.`名称禁止新定义，但只管理自身创建的实例，
-尚未接管现存Coordinator/Desktop。revision只覆盖本控制器，不冒充整个Runtime的全局
-事务版本。候选绑定定义时的revision，过期mount会拒绝；
+`GraphControlClient`支持`inspect/define/prepare/difference/discard/mount/replace/retire/grant/revoke`。
+管理器不按`agent.`、`app.`或`ui.`名称禁止新定义；显式可信全产品批准可替换现有产品策略。
+revision覆盖本控制器，发现切换还校验旧provider epoch和完整导出集合。
+候选绑定定义时的revision，过期mount或replace会拒绝；
 撤销祖先授权会立即使现有Object和子委托失效，正在编译的请求也在发布前复核。
 撤销管理权不会销毁已挂载的产品状态
 
@@ -213,8 +213,11 @@ Lua激活签名是`function(ctx, inputs)`。完整装配返回一个自描述Obj
 
 客户端方法返回外层调用`Result`和内层`GraphReply<T>`，内层保留结构化
 `Revoked/RevisionConflict/ProviderConflict/Faulted/InvalidOperation/Assembly`分支，不能用错误文本识别撤权。
-管理器尚不提供多组件发现原子切换、replace、authority导入导出或可信全产品profile，
-不能将新增实例管理等同于无重放替换事务
+replace先在隔离realm激活完整候选，再原子切换整批发现和附属注册；失败不重跑旧工厂。
+状态权威必须同时声明`composition.authority_<name>/v1`，经quiesce/drain、领域版本校验、
+export/import、cutover/resume迁移；正常失败同步abort恢复旧权威。内置Coordinator、Desktop、
+Journal策略保留稳定单写者；未知领域自行提供版本化状态合同。候选UI使用独立草稿，
+不将文件或网络等外部初始化副作用冒称可回滚。批准与撤销见[可信扩展指南](../app/components/OPENNESS.md)
 
 | 场景 | 位置 |
 |---|---|

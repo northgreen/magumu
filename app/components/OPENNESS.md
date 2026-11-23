@@ -38,7 +38,7 @@
 
 `full_product`不保证任意现有服务都已设计为可热替换的状态权威。改变一个注入依赖会触发core对依赖组件的正常退役/重激活
 
-尤其`CoordinatorAssembly`直接注入Journal并在退役时关闭Actor；运行中直接替换`agent.journal/v2`会影响调度Actor。现有内置连续性覆盖Coordinator/Desktop门面，不覆盖Journal存储策略下的Actor生命周期。需要无中断持久化切换时，应先给该路径提供稳定状态边界及迁移合同；不能把接口身份开放等同于这项能力已经具备
+`CoordinatorAssembly`硬依赖稳定`agent.journal_storage/v2`，文件、独占锁及最后成功序号归该权威；正常检查点通过短Scope发现可替换的`agent.journal/v2`策略。替换必须同时提供`composition.authority_journal/v1`，校验`journal-v2026`领域版本并转交导入的原服务，不能重建原文件或重放Run。在途append先排空，冻结期间后续检查点等待当前策略；append已经开始就不重试写入。失败导入同步恢复旧策略，Actor与storage保持原代次。根退役时沿Coordinator清理上下文直接向稳定storage确认最后落盘，随后释放独占锁
 
 已签发对象和回调保留原主体授权链。撤销后旧对象立即拒绝，即使转交其他调用者也不能恢复。撤销不等于销毁状态，资源回收仍须完成；Faulted不得强制卸载代码
 
@@ -53,6 +53,6 @@ cargo test -p next-agents --test openness_concurrency -- --nocapture
 
 较长本地观察可设置`NEXT_OPENNESS_MAINTENANCE_ROUNDS=10000`与`NEXT_OPENNESS_SEARCH_ROUNDS=6000`：每个维护进程执行一万轮，四个检索主体各执行六千轮；父测试超时或断言失败仍回收两个子进程
 
-第一套测试固定测试宿主后才构建外部Lua/native，校验真实生产契约调用、未知状态迁移、原生文件提交和撤权。第二套由父测试实际启动两个维护子进程，同时保持Coordinator的四个真实agent/Run与四个受管检索主体；检索完成后取消一个Run、正常完成其余三个，校验无重放、租约争用、实时撤权、检索延迟分布与清理
+第一套测试固定测试宿主后才构建外部Lua/native，校验真实生产契约调用、未知状态迁移、原生文件提交和撤权；另以append/import双门控验证运行中Journal切换、冻结期间排队、失败恢复、严格递增序号和无重复落盘。第二套由父测试实际启动两个维护子进程，同时保持Coordinator的四个真实agent/Run与四个受管检索主体；检索完成后取消一个Run、正常完成其余三个，校验无重放、租约争用、实时撤权、检索延迟分布与清理
 
 测试仅使用临时目录及本地模型，不访问用户数据库或付费接口。日志中的scopes/endpoints/code_owners统计分别来自关闭前core空树、执行器端点和代码owner；原生测试另断言live_instances归零。有限轮次观察不代表无限时长稳定性保证
