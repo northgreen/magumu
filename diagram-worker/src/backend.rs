@@ -6,8 +6,6 @@ use unicode_width::UnicodeWidthStr;
 
 /// 单次 Mermaid 原始源码的 UTF-8 字节上限
 pub const MAX_SOURCE: usize = 8192;
-const MAX_STATEMENTS: usize = 64;
-const MAX_TOKENS: usize = 512;
 
 /// 检查源码字节、安全策略、复杂度、选项及头部，返回首个显式拒绝原因
 ///
@@ -20,7 +18,7 @@ pub fn validate(request: &Request) -> Result<(), Failure> {
     if unsafe_source(source) {
         return Err(Failure::UnsafeSource);
     }
-    if complex_source(source) {
+    if super::complexity::exceeds_budget(source) {
         return Err(Failure::ComplexityBudget);
     }
     if invalid_options(&request.options) {
@@ -49,19 +47,6 @@ fn unsafe_source(source: &str) -> bool {
         ]
         .iter()
         .any(|part| lower.contains(part))
-}
-fn complex_source(source: &str) -> bool {
-    // 不推测节点数：语句/标点/词元的保守上界同时限制节点、边和嵌套输入
-    source.lines().count() > MAX_STATEMENTS
-        || source.split(';').count() > MAX_STATEMENTS
-        || source.split_whitespace().count() > MAX_TOKENS
-        || source
-            .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .filter(|token| !token.is_empty())
-            .count()
-            > 64
-        || source.matches("--").count() + source.matches("->").count() > 128
-        || source.chars().filter(|c| "-{}[]()".contains(*c)).count() > 512
 }
 fn invalid_options(options: &super::Options) -> bool {
     options.max_columns == 0

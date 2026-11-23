@@ -225,3 +225,31 @@ async fn diagram_budgets_cancel_stale_and_safety() {
     .await;
     assert_eq!(reply.failure, Some(Failure::StaleGeneration));
 }
+
+#[tokio::test]
+async fn verbose_wire_mapping_renders_with_default_host_budgets() {
+    let generation = Generation::default();
+    let current = generation.next();
+    let source = include_str!("fixtures/wire_mapping.mmd");
+    let reply = diagram::prepare(
+        request(source, current),
+        generation,
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(reply.failure, None, "{reply:?}");
+    let text = reply
+        .rows
+        .iter()
+        .map(|row| row.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for label in [
+        "composition_compat",
+        "composition_native",
+        "Capability",
+        "payload",
+    ] {
+        assert!(text.contains(label), "missing {label}: {text}");
+    }
+}

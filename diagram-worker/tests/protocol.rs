@@ -43,3 +43,20 @@ fn cargo_worker_reports_syntax_failure_without_partial_grid() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"NEXT-DIAGRAM/1\nERR syntax\n");
 }
+
+#[test]
+fn cargo_worker_renders_wire_mapping_with_verbose_labels() {
+    let source = include_str!("fixtures/wire_mapping.mmd");
+    let output = worker(format!("NEXT-DIAGRAM/1\n{source}").as_bytes());
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("NEXT-DIAGRAM/1\nOK\n"), "{text}");
+    for label in [
+        "composition_compat",
+        "composition_native",
+        "Capability",
+        "payload",
+    ] {
+        assert!(text.contains(label), "missing {label}: {text}");
+    }
+}
