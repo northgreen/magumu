@@ -59,6 +59,8 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 ## 生命周期与权限
 
+各产品接口、未知状态迁移示例与热替换边界见[可信扩展与状态连续性](OPENNESS.md)
+
 ### 完整装配与可信profile
 
 `assembly.definition`直接采用`composition_compat::assembly::AssemblyDefinition`：name、factory（backend/version/source/backend_options/limits）、input Shape、types、requires/provides Contract及children。每个child携带自己的definition和inputs，支持不同语言与多层子图。`target.inputs`为按input Shape检查的纯数据，不能自造Object/Handle；能力经宿主授予。Assembly的依赖和入口只在definition声明，外层requires必须为空、entry必须省略；外层path保留清单字段但不会作为工厂源码读取
