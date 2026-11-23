@@ -5,10 +5,20 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CapabilityGrant {
     live: Arc<AtomicBool>,
     parent: Option<Arc<CapabilityGrant>>,
+    external: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
+}
+
+impl std::fmt::Debug for CapabilityGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CapabilityGrant")
+            .field("live", &self.live.load(Ordering::Acquire))
+            .field("external", &self.external.is_some())
+            .finish()
+    }
 }
 
 impl Default for CapabilityGrant {
@@ -16,17 +26,36 @@ impl Default for CapabilityGrant {
         Self {
             live: Arc::new(AtomicBool::new(true)),
             parent: None,
+            external: None,
         }
     }
 }
 
 impl CapabilityGrant {
+    /// 同步检查持久授权，失败即永久关闭该令牌
+    pub fn checked<F>(check: F) -> Result<Self>
+    where
+        F: Fn() -> Result<()> + Send + Sync + 'static,
+    {
+        let grant = Self {
+            external: Some(Arc::new(check)),
+            ..Self::default()
+        };
+        grant.check()?;
+        Ok(grant)
+    }
     pub fn check(&self) -> Result<()> {
         if !self.live.load(Ordering::Acquire) {
             return Err(Error::CapabilityRevoked);
         }
         if let Some(parent) = &self.parent {
             parent.check()?;
+        }
+        if let Some(check) = &self.external
+            && let Err(error) = check()
+        {
+            self.revoke();
+            return Err(error);
         }
         Ok(())
     }
@@ -41,6 +70,7 @@ impl CapabilityGrant {
         Ok(Self {
             live: Arc::new(AtomicBool::new(true)),
             parent: Some(Arc::new(self.clone())),
+            external: None,
         })
     }
 }

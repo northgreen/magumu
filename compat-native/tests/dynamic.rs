@@ -6,6 +6,8 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 #[path = "dynamic/fixture.rs"]
 mod fixture;
+#[path = "dynamic/revocation.rs"]
+mod revocation;
 #[path = "dynamic/scenarios.rs"]
 mod scenarios;
 
@@ -115,6 +117,7 @@ fn client(ctx: GuestContext, saved: Saved, name: String) -> LocalFuture<Result<E
 }
 
 async fn run_scenarios(path: PathBuf, automatic_path: PathBuf) {
+    revocation::check(&path).await;
     let library = unsafe { NativeLibrary::open_versioned(&path) }.unwrap();
     let automatic_library = unsafe { NativeLibrary::open_versioned(automatic_path) }.unwrap();
     let interfaces = Interfaces::default();

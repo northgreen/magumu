@@ -1,49 +1,52 @@
-//! 用户显式全产品批准；持久主体是规范清单路径，撤销令牌不依赖重载或重启
+//! 用户显式全产品批准；规范路径、独立代次与同步撤销贯穿存活能力
 use super::*;
 use composition_compat::CapabilityGrant;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+#[cfg(test)]
+mod process_tests;
+mod storage;
+use storage::{Approval, SavedTrust};
 
 #[derive(Default)]
 pub(super) struct TrustStore {
     path: Option<PathBuf>,
-    approved: BTreeMap<PathBuf, String>,
-    active: BTreeMap<PathBuf, CapabilityGrant>,
+    saved: SavedTrust,
+    active: BTreeMap<PathBuf, (u64, CapabilityGrant)>,
 }
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SavedTrust {
-    version: u32,
-    full_product: BTreeMap<PathBuf, String>,
-}
-
 impl TrustStore {
     pub fn open(path: PathBuf) -> Result<Self> {
-        let approved = match std::fs::read_to_string(&path) {
-            Ok(source) => {
-                let saved: SavedTrust = serde_json::from_str(&source)?;
-                if saved.version != 1 {
-                    return Err(Error::Configuration("不支持的可信profile版本".into()));
-                }
-                saved.full_product
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(error) => return Err(error.into()),
-        };
         Ok(Self {
+            saved: storage::read(&path)?,
             path: Some(path),
-            approved,
             active: BTreeMap::new(),
         })
     }
 
     pub fn approve(&mut self, path: &Path, name: String) -> Result<()> {
         let path = std::fs::canonicalize(path)?;
-        let mut approved = self.approved.clone();
-        approved.insert(path, name);
-        self.save(&approved)?;
-        self.approved = approved;
+        let update = move |saved: &mut SavedTrust| -> Result<()> {
+            if saved
+                .full_product
+                .get(&path)
+                .is_some_and(|approval| approval.name == name)
+            {
+                return Ok(());
+            }
+            let generation = saved
+                .generation
+                .checked_add(1)
+                .ok_or_else(|| Error::Configuration("信任代次耗尽".into()))?;
+            saved
+                .full_product
+                .insert(path, Approval { name, generation });
+            Ok(())
+        };
+        if let Some(file) = &self.path {
+            self.saved = storage::edit(file, update)?;
+        } else {
+            update(&mut self.saved)?;
+            self.saved.generation += 1;
+        }
         Ok(())
     }
 
@@ -51,70 +54,65 @@ impl TrustStore {
         let Some(path) = path else {
             return Ok(None);
         };
-        let path = std::fs::canonicalize(path)?;
-        if self
-            .approved
-            .get(&path)
-            .is_none_or(|approved| approved != name)
-        {
-            return Ok(None);
+        if let Some(file) = &self.path {
+            self.saved = storage::read(file)?;
         }
-        let grant = self.active.entry(path).or_default().clone();
-        grant.check().map_err(bridge)?;
+        let path = std::fs::canonicalize(path)?;
+        let Some(approval) = self
+            .saved
+            .full_product
+            .get(&path)
+            .filter(|approval| approval.name == name)
+        else {
+            return Ok(None);
+        };
+        let generation = approval.generation;
+        if let Some((old_generation, grant)) = self.active.get(&path) {
+            if *old_generation == generation {
+                grant.check().map_err(bridge)?;
+                return Ok(Some(grant.clone()));
+            }
+            grant.revoke();
+        }
+        let grant = if let Some(file) = &self.path {
+            storage::persistent_grant(file.clone(), path.clone(), name.into(), generation)?
+        } else {
+            CapabilityGrant::default()
+        };
+        self.active.insert(path, (generation, grant.clone()));
         Ok(Some(grant))
     }
 
     pub fn revoke(&mut self, name: &str) -> Result<()> {
-        let paths = self
-            .approved
-            .iter()
-            .filter(|(_, approved)| *approved == name)
-            .map(|(path, _)| path.clone())
-            .collect::<BTreeSet<_>>();
-        if paths.is_empty() {
-            return Err(Error::Unknown(format!("可信主体：{name}")));
-        }
-        for path in &paths {
-            if let Some(grant) = self.active.remove(path) {
+        for (path, (_, grant)) in &self.active {
+            if self
+                .saved
+                .full_product
+                .get(path)
+                .is_some_and(|approval| approval.name == name)
+            {
                 grant.revoke();
             }
-            self.approved.remove(path);
         }
-        // 即使磁盘失败也不恢复已撤销能力；错误会明确返回给用户
-        self.save(&self.approved)
-    }
-
-    fn save(&self, approved: &BTreeMap<PathBuf, String>) -> Result<()> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let source = serde_json::to_vec_pretty(&SavedTrust {
-            version: 1,
-            full_product: approved.clone(),
-        })?;
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let result = (|| -> Result<()> {
-            use std::io::Write;
-            let mut file = options.open(&temporary)?;
-            file.write_all(&source)?;
-            file.sync_all()?;
-            std::fs::rename(&temporary, path)?;
+        let update = |saved: &mut SavedTrust| -> Result<()> {
+            let before = saved.full_product.len();
+            saved
+                .full_product
+                .retain(|_, approval| approval.name != name);
+            if before == saved.full_product.len() {
+                return Err(Error::Unknown(format!("可信主体：{name}")));
+            }
             Ok(())
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(temporary);
+        };
+        if let Some(file) = &self.path {
+            self.saved = storage::edit(file, update)?;
+        } else {
+            update(&mut self.saved)?;
+            self.saved.generation += 1;
         }
-        result
+        self.active
+            .retain(|path, _| self.saved.full_product.contains_key(path));
+        Ok(())
     }
 }
 
@@ -125,9 +123,12 @@ impl Manager {
     }
 
     pub async fn approve_full_product(&self, path: &Path) -> Result<String> {
-        let source = loading::read_text(path, 2 * 1024 * 1024).await?;
+        let path = std::fs::canonicalize(path)?;
+        let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
         let config = ComponentConfig::parse(&source, path.parent().unwrap_or(Path::new(".")))?;
-        self.trust.borrow_mut().approve(path, config.name.clone())?;
+        self.trust
+            .borrow_mut()
+            .approve(&path, config.name.clone())?;
         Ok(format!(
             "已明确批准 {} 的full_product权限；可用/component-revoke {}实时撤销",
             config.name, config.name

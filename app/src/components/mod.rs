@@ -199,9 +199,10 @@ impl Manager {
         *self.credential_protector.borrow_mut() = Some(protect);
     }
     pub async fn load_file(&self, path: &Path) -> Result<String> {
-        let source = loading::read_text(path, 2 * 1024 * 1024).await?;
+        let path = std::fs::canonicalize(path)?;
+        let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
         let manifest = ComponentConfig::parse(&source, path.parent().unwrap_or(Path::new(".")))?;
-        self.load(manifest, Some(path.into())).await
+        self.load(manifest, Some(path)).await
     }
     pub async fn reload(&self, name: &str) -> Result<String> {
         let (config, origin) = {
