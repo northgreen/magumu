@@ -95,9 +95,10 @@ fn assign_colors(theme: &mut Theme) {
 fn assign_surfaces(theme: &mut Theme) {
     for (name, fg, bg, effects) in [
         ("ui.surface", "text", Some("base"), vec![]),
-        ("ui.topbar", "subtext1", Some("mantle"), vec![]),
-        ("ui.statusbar", "text", Some("surface0"), vec![]),
-        ("ui.mode", "base", Some("lavender"), vec![Effect::Bold]),
+        // 栏位共用最深底色，以蓝色模式块建立清晰、固定的视觉锚点。
+        ("ui.topbar", "subtext1", Some("crust"), vec![]),
+        ("ui.statusbar", "text", Some("crust"), vec![]),
+        ("ui.mode", "base", Some("blue"), vec![Effect::Bold]),
         ("ui.backdrop", "overlay0", None, vec![Effect::Dim]),
         ("user.surface", "text", Some("mantle"), vec![]),
         ("tool.surface", "text", Some("surface0"), vec![]),
@@ -132,6 +133,34 @@ fn assign_surfaces(theme: &mut Theme) {
         theme
             .groups
             .insert(format!("text.{name}"), style(None, None, vec![effect]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catppuccin_bars_use_deep_surfaces_and_blue_mode_blocks() {
+        for flavor in ["latte", "frappe", "macchiato", "mocha"] {
+            let theme = builtin_theme(flavor).unwrap();
+            for group in ["ui.topbar", "ui.statusbar"] {
+                assert_eq!(
+                    theme.groups[group],
+                    style(
+                        Some(if group == "ui.topbar" { "subtext1" } else { "text" }),
+                        Some("crust"),
+                        vec![],
+                    ),
+                    "{flavor}: {group}",
+                );
+            }
+            assert_eq!(
+                theme.groups["ui.mode"],
+                style(Some("base"), Some("blue"), vec![Effect::Bold]),
+                "{flavor}: mode",
+            );
+        }
     }
 }
 
