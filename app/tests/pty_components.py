@@ -200,6 +200,11 @@ def main():
                     + json.dumps(str(ROOT / "tui"))
                     + "\n"
                 )
+                manifest.write(
+                    "\n[dependencies.next_tool_presenter]\npath="
+                    + json.dumps(str(ROOT / "tool-presenter"))
+                    + "\n"
+                )
             (package / "lib.rs").write_text(source)
             build = subprocess.Popen(
                 [

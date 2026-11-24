@@ -77,7 +77,12 @@ async fn formal(library: PathBuf, consumer: PathBuf, directory: &Path) {
             entry: None,
         };
         manager.load(config.clone(), None).await.unwrap();
-        let output = directory.join(format!("{prefix}.jsonl"));
+        let filename = if prefix == "First:" {
+            "first.jsonl"
+        } else {
+            "second.jsonl"
+        };
+        let output = directory.join(filename);
         let prepared = observer::Observer::prepare_portable(observer::ObserverInputs {
             path: output.display().to_string(),
         })
