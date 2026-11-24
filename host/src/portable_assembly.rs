@@ -173,7 +173,7 @@ impl Drop for InstallGuard {
     }
 }
 
-async fn wait_graph(
+pub(crate) async fn wait_graph(
     app: &Application,
     root: composition_core::FiberId,
     expected_nodes: usize,

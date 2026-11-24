@@ -7,6 +7,11 @@
   inject字段生成同一Dependency描述及resolve，input只接收可信宿主参数。
   install/install_in复用core挂载；多接口检查返回集合，初始化部分失败保留原回执清理。
   动态清单用PreparedAssembly::native保留Continue/自发布和受限Interfaces，不另建容器
+- shared_assembly.rs：PortableAssembly到同一ComponentAssembly的适配；
+  prepare_component_module冻结完整工厂和子工厂，激活只按requires授予能力。
+  effects保留初始化结果和undo，with_children挂真实core子树并等待整树Active。
+  外置业务输出用language::bind_value保护业务代次并保留origin，
+  工厂代码owner必须独立于短准备Scope；不增设服务目录或模块Runtime
 - portable_assembly.rs：prepare_assembly校验并冻结全子图的编译工厂及inputs；
   PreparedGraph.assembly复用PreparedAssembly挂载，真实core父子所有权和逐阶段Continue，
   最终Object集合与提供声明精确一致。install_in等待整棵子图Active并回收失败的新子图，

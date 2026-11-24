@@ -16,9 +16,11 @@ pub trait ComponentAssembly: Sized + 'static {
 }
 type Factory = dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Vec<Object>>>;
 type NativeFactory = dyn Fn(GuestContext, Value) -> LocalFuture<Result<Effect>>;
+type EffectFactory = dyn Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Effect>>;
 #[derive(Clone)]
 enum ActivationFactory {
     Objects(Rc<Factory>),
+    Effects(Rc<EffectFactory>),
     Native {
         definition: Definition,
         factory: Rc<NativeFactory>,
@@ -30,6 +32,7 @@ pub struct PreparedAssembly {
     contracts: Vec<Contract>,
     dependencies: Vec<Contract>,
     factory: ActivationFactory,
+    children: Vec<PreparedAssembly>,
 }
 impl PreparedAssembly {
     /// 检查非空导出、唯一身份并去重相同依赖；冲突指纹返回错误
@@ -64,7 +67,31 @@ impl PreparedAssembly {
             contracts,
             dependencies: required.into_values().collect(),
             factory: ActivationFactory::Objects(Rc::new(factory)),
+            children: Vec::new(),
         })
+    }
+    /// 完整结果及初始化回执共用同一边界，输出失败仍交内核清理
+    pub fn effects<F>(
+        contracts: Vec<Contract>,
+        dependencies: Vec<Contract>,
+        factory: F,
+    ) -> Result<Self>
+    where
+        F: Fn(GuestContext, LocalExecutor) -> LocalFuture<Result<Effect>> + 'static,
+    {
+        let mut prepared = Self::new(contracts, dependencies, |_, _| {
+            Box::pin(async { Ok(Vec::new()) })
+        })?;
+        prepared.factory = ActivationFactory::Effects(Rc::new(factory));
+        Ok(prepared)
+    }
+    /// 子图归真实core所有权管理；安装等待整树就绪
+    pub fn with_children(mut self, children: Vec<Self>) -> Self {
+        self.children = children;
+        self
+    }
+    fn node_count(&self) -> usize {
+        1 + self.children.iter().map(Self::node_count).sum::<usize>()
     }
     /// 准备时固定的完整导出集合
     pub fn contracts(&self) -> &[Contract] {
@@ -102,6 +129,7 @@ impl PreparedAssembly {
                 definition,
                 factory: Rc::new(factory),
             },
+            children: Vec::new(),
         })
     }
     /// 向指定目录登记契约并建立core定义，不激活；目录冲突返回错误
@@ -113,58 +141,39 @@ impl PreparedAssembly {
         for contract in self.contracts.iter().chain(&self.dependencies) {
             interfaces.declare_contract(contract.clone())?;
         }
+        let children = self
+            .children
+            .iter()
+            .map(|child| child.component(executor.clone(), interfaces.clone()))
+            .collect::<Result<Vec<_>>>()?;
         let loader = Loader::new(executor.clone(), interfaces);
-        match &self.factory {
-            ActivationFactory::Native {
-                definition,
-                factory,
-            } => {
-                let factory = factory.clone();
-                loader.native(definition.clone(), move |owner, value| {
-                    factory(owner, value)
-                })
-            }
-            ActivationFactory::Objects(factory) => {
-                let provided = self
-                    .contracts
-                    .iter()
-                    .map(|c| c.interface.key())
-                    .collect::<Vec<_>>();
-                let expected = provided
-                    .iter()
-                    .cloned()
-                    .collect::<std::collections::BTreeSet<_>>();
-                let definition = Definition {
-                    name: format!("assembly:{}", provided[0]),
-                    backend: "native".into(),
-                    source: String::new(),
-                    inject: self
-                        .dependencies
-                        .iter()
-                        .map(|c| c.interface.key())
-                        .collect(),
-                    provide: provided,
-                };
-                let factory = factory.clone();
-                loader.native(definition, move |owner, _| {
-                    let (factory, executor, expected) =
-                        (factory.clone(), executor.clone(), expected.clone());
-                    Box::pin(async move {
-                        let objects = factory(owner.clone(), executor.clone()).await?;
-                        let actual = objects
-                            .iter()
-                            .map(|object| object.contract().interface.key())
-                            .collect::<std::collections::BTreeSet<_>>();
-                        if actual != expected || objects.len() != expected.len() {
-                            return Err(Error::InvalidContract("工厂返回接口与声明不一致".into()));
-                        }
-                        for object in objects {
-                            owner.provide_object(&executor, object).await?;
-                        }
-                        Ok(Effect::read(Value::Null))
-                    })
-                })
-            }
+        let definition = match &self.factory {
+            ActivationFactory::Native { definition, .. } => definition.clone(),
+            _ => self.definition(),
+        };
+        let (factory, expected) = (self.factory.clone(), self.contracts.clone());
+        loader.native(definition, move |owner, input| {
+            Box::pin(activate_factory(
+                factory.clone(),
+                owner,
+                input,
+                executor.clone(),
+                expected.clone(),
+                children.clone(),
+            ))
+        })
+    }
+    fn definition(&self) -> Definition {
+        Definition {
+            name: format!("assembly:{}", self.contracts[0].interface.key()),
+            backend: "native".into(),
+            source: String::new(),
+            inject: self
+                .dependencies
+                .iter()
+                .map(|c| c.interface.key())
+                .collect(),
+            provide: self.contracts.iter().map(|c| c.interface.key()).collect(),
         }
     }
 }
@@ -208,6 +217,10 @@ impl InstalledComponent {
     }
 }
 impl Application {
+    /// 在应用根挂载已冻结的本地或模块装配，等待整棵子图Active
+    pub async fn install_prepared(&self, prepared: PreparedAssembly) -> Result<InstalledComponent> {
+        self.install_prepared_in(&self.root()?, prepared).await
+    }
     /// 在应用根准备并安装类型化组件，返回前等待Active
     pub async fn install<T: ComponentAssembly>(
         &self,
@@ -244,7 +257,7 @@ impl Application {
             }
         }
         let names = match &prepared.factory {
-            ActivationFactory::Objects(_) => prepared
+            ActivationFactory::Objects(_) | ActivationFactory::Effects(_) => prepared
                 .contracts
                 .iter()
                 .map(|c| c.interface.key())
@@ -253,10 +266,74 @@ impl Application {
         };
         let definition = prepared.component(self.executor(), self.interfaces())?;
         let component = self.mount_in(parent, definition).await?;
+        if let Err(error) =
+            crate::portable_assembly::wait_graph(self, component, prepared.node_count()).await
+        {
+            self.retire(component).await?;
+            return Err(error);
+        }
         Ok(InstalledComponent {
             component,
             interfaces: names,
             application: self.clone(),
         })
+    }
+}
+
+async fn spawn_children(
+    owner: &GuestContext,
+    children: Vec<composition_core::Component>,
+) -> Result<()> {
+    for child in children {
+        owner.spawn(child, owner.view()).await?;
+    }
+    Ok(())
+}
+/// 工厂闭包仅转交捕获；原生自发布和受检对象结果保持各自边界
+async fn activate_factory(
+    factory: ActivationFactory,
+    owner: GuestContext,
+    input: Value,
+    executor: LocalExecutor,
+    expected: Vec<Contract>,
+    children: Vec<composition_core::Component>,
+) -> Result<Effect> {
+    spawn_children(&owner, children).await?;
+    let effect = match factory {
+        ActivationFactory::Native { factory, .. } => return factory(owner, input).await,
+        ActivationFactory::Effects(factory) => factory(owner.clone(), executor.clone()).await?,
+        ActivationFactory::Objects(factory) => {
+            let objects = factory(owner.clone(), executor.clone()).await?;
+            Effect::read(Value::List(
+                objects.into_iter().map(Value::Object).collect(),
+            ))
+        }
+    };
+    Ok(publish_effect(owner, executor, expected, effect).await)
+}
+async fn publish_effect(
+    owner: GuestContext,
+    executor: LocalExecutor,
+    contracts: Vec<Contract>,
+    effect: Effect,
+) -> Effect {
+    let value = async {
+        let value =
+            composition_compat::portable::assembly::check_exports(effect.value?, &contracts)?;
+        let Value::List(objects) = value else {
+            unreachable!()
+        };
+        for value in objects {
+            let Value::Object(object) = value else {
+                return Err(Error::ValueType("local component export"));
+            };
+            owner.provide_object(&executor, object).await?;
+        }
+        Ok(Value::Null)
+    }
+    .await;
+    Effect {
+        value,
+        undo: effect.undo,
     }
 }

@@ -25,7 +25,9 @@ impl Fixture {
         let host = std::env::current_exe().unwrap();
         Self {
             directory: tempfile::tempdir().unwrap(),
-            target: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target"),
+            target: std::env::var_os("CARGO_TARGET_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target")),
             packages: Vec::new(),
             hash: Sha256::digest(std::fs::read(&host).unwrap()).to_vec(),
             host,

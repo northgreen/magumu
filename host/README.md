@@ -31,6 +31,36 @@ prepare只校验和固定身份，不执行业务方法；真正激活时才解�
 服务发现不会隐式迁移业务状态。稳定状态权威使用显式冻结、排空和连续性协议，
 保留原服务签发者，不通过复制Rc或重放Run重建状态
 
+## 同源Rust组件装配
+
+`#[component(portable)]`实现`PortableAssembly`，宿主自动适配为
+`ComponentAssembly`，内置路径仍使用`install::<SharedComponent>(inputs)`。
+可部署数据、组件自有state和能力依赖分别声明，接口及依赖不会再维护两份
+
+外置路径先用现有NativeLibrary/Loader把模块根发布为受管Object，
+通过声明该模块根依赖的Scope取得对象，再调用：
+
+```text
+let prepared = app.prepare_component_module(
+    module_object,
+    preparation_scope.context(),
+    inputs.into_value()?,
+).await?;
+preparation_scope.close().await?;
+let installed = app.install_prepared(prepared).await?;
+```
+
+模块根的代码owner应是独立服务代次，不是短暂的准备Scope。
+准备只验证输入、冻结动态身份与子工厂，不初始化业务。
+激活时宿主仅解析声明的依赖，以完整类型化能力传入模块；
+模块根不获应用全目录。多接口共用一个业务实例和组件owner。
+`PreparedAssembly::with_children`使用真实core父子关系；安装等待整树Active，
+失败回收新树，Faulted不强行移除。业务对象增加激活代次保护并保留原origin
+
+接口/输入语法见[双部署指南](../compat/PORTABLE.md)，
+完整运行测试见`compat-native/tests/shared.rs`。
+原宿主私有`Rc<Ui>`输入继续走非portable装配，不参与跨ABI序列化
+
 ## 代次与清理
 
 Object的owner负责执行代码存活，origin标识原签发者；Scope负责调用资源记账。
