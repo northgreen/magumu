@@ -105,7 +105,7 @@ impl CallContext {
     pub(crate) fn callback(&self, handler: CallbackHandler) -> Result<Callback> {
         self.0.callback(handler)
     }
-    /// 异步宿主计时；同一SDK通道不可同时发出重叠等待
+    /// 异步宿主计时；后端为共享通道上的并发等待非阻塞排队
     pub async fn sleep(&self, milliseconds: u64) -> Result<()> {
         self.0.sleep(milliseconds).await
     }

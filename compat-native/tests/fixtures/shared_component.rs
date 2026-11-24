@@ -8,6 +8,7 @@ use composition_compat::{
     },
 };
 use std::{cell::Cell, rc::Rc};
+use std::{future::Future, task::Poll};
 
 #[derive(Default)]
 struct State {
@@ -127,6 +128,11 @@ fn children(inputs: &GreeterInputs) -> Result<Vec<PreparedComponent>> {
 }
 #[component_interface(namespace = "dual", name = "greeter", version = 1, portable)]
 impl Greeter {
+    pub async fn parallel(&self, context: CallContext) -> Result<(String, String)> {
+        let left = self.echo.in_context(context.clone());
+        let right = self.echo.in_context(context);
+        pair(left.echo("left".into(), 1), right.echo("right".into(), 2)).await
+    }
     pub async fn delayed(&self, context: CallContext) -> Result<CallEffect<u64>> {
         self.state.started.set(true);
         context.sleep(30).await?;
@@ -181,6 +187,33 @@ impl Greeter {
         let callback = self.callback(context.clone())?;
         callback.call(&context, "self".to_string()).await
     }
+}
+async fn pair<A, B>(left: A, right: B) -> Result<(String, String)>
+where
+    A: Future<Output = Result<(String, u64)>>,
+    B: Future<Output = Result<(String, u64)>>,
+{
+    let (mut left, mut right) = (Box::pin(left), Box::pin(right));
+    let (mut a, mut b) = (None, None);
+    std::future::poll_fn(|cx| {
+        if a.is_none()
+            && let Poll::Ready(value) = left.as_mut().poll(cx)
+        {
+            a = Some(value);
+        }
+        if b.is_none()
+            && let Poll::Ready(value) = right.as_mut().poll(cx)
+        {
+            b = Some(value);
+        }
+        if a.is_none() || b.is_none() {
+            return Poll::Pending;
+        }
+        let left = a.take().unwrap();
+        let right = b.take().unwrap();
+        Poll::Ready(left.and_then(|left| right.map(|right| (left.0, right.0))))
+    })
+    .await
 }
 impl Greeter {
     fn resource(&self, output: f64) -> Result<CallEffect<f64>> {

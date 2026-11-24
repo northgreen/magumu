@@ -16,6 +16,10 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
   from_component只构造ComponentModule/v1根。CallContext按实例domain检查能力，
   自调用和宿主调用都通过受管$invoke_shared转交真实caller，回执仍归core。
   常见Error用版本化二进制错误信封保留分类，低层原生文本错误保持NativeRemote。
+  同一中立CallContext内的Host请求用异步Mutex非阻塞排队，不创建反应器；
+  低层Host仍是单待恢复槽，不能把busy限制泄漏给并发中立客户端。
+  未转交宿主且业务放弃的guest目标仍由SDK对象表保留至实例销毁；
+  不能宣称此场景已具备Rust引用计数回收，阶段六须单列驻留压力验收。
   factory的create/describe/prepare不执行业务initialize；子图由host装配。
   tests/shared.rs在固定宿主后晚编译同一源码，同时验收内置和FFI，
   失败清理在子进程中保留Faulted代码，退出后才删除测试映像

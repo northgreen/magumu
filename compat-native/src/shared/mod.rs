@@ -19,11 +19,14 @@ use std::rc::Rc;
 impl Host {
     /// 为本次SDK调用构造中立上下文；不创建Tokio或Application
     pub fn call_context(&self) -> CallContext {
-        CallContext::new(NativeBackend(self.clone()))
+        CallContext::new(NativeBackend(
+            self.clone(),
+            Rc::new(tokio::sync::Mutex::new(())),
+        ))
     }
 }
 #[derive(Clone)]
-struct NativeBackend(Host);
+struct NativeBackend(Host, Rc<tokio::sync::Mutex<()>>);
 impl CallBackend for NativeBackend {
     fn invoke(
         &self,
@@ -32,12 +35,16 @@ impl CallBackend for NativeBackend {
         arguments: Vec<Value>,
     ) -> LocalFuture<Result<Value>> {
         let host = self.0.clone();
+        let channel = self.1.clone();
         Box::pin(async move {
             let capability = codec::encode(capability, host.domain())?;
             let args = arguments
                 .into_iter()
                 .map(|v| codec::encode(v, host.domain()))
                 .collect::<Result<Vec<_>>>()?;
+            // Host只有一个待恢复槽；中立客户端的并发调用非阻塞排队，
+            // 不把SDK的busy限制泄漏成业务语义差异。Mutex不创建反应器
+            let _channel = channel.lock().await;
             let output = match capability {
                 capability @ (Wire::Host(_) | Wire::Guest(_)) => {
                     host.call(
@@ -54,6 +61,8 @@ impl CallBackend for NativeBackend {
         })
     }
     fn publish(&self, contract: Contract, handler: CallHandler) -> Result<ServiceObject> {
+        // TODO: 为未转交宿主且被放弃的guest目标增加可释放的本地租约，
+        // 同时保持已转交对象和undo所需代码的保活，不能按请求结束批量forget
         let expected = contract.clone();
         let wire = self
             .0
@@ -86,10 +95,12 @@ impl CallBackend for NativeBackend {
     }
     fn sleep(&self, milliseconds: u64) -> LocalFuture<Result<()>> {
         let host = self.0.clone();
+        let channel = self.1.clone();
         Box::pin(async move {
             if milliseconds > 86_400_000 {
                 return Err(Error::InvalidOperation("计时超过24小时".into()));
             }
+            let _channel = channel.lock().await;
             host.sleep(milliseconds).await.map_err(error::decode)
         })
     }

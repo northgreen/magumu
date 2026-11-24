@@ -195,6 +195,10 @@ async fn exercise(library: &NativeLibrary, external: bool) {
         "deployment external={external}"
     );
     assert_eq!(client.own_callback().await.unwrap(), "returned:self");
+    assert_eq!(
+        client.parallel().await.unwrap(),
+        ("echo:left".into(), "echo:right".into())
+    );
     callbacks(&app, &scope, &client).await;
     revoke(&app, &scope).await;
     let reference: ServiceRef<Counter> = client.counter().await.unwrap();
