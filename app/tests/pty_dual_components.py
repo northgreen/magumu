@@ -289,6 +289,7 @@ def run(terminal, root, package, frozen):
         "date": "2026-11-24",
         "host": str(BINARY),
         "sha256": frozen,
+        "host_links_dual_implementation": False,
         "first_manifest": first_manifest,
         "second_manifest": second_manifest,
         "calls": [before, after],
@@ -307,6 +308,9 @@ def run(terminal, root, package, frozen):
 def main():
     """不启动模型服务器；隔离HOME/Journal，结束回收唯一编译产物"""
     frozen = hashlib.sha256(BINARY.read_bytes()).hexdigest()
+    # 真实产品也必须事先不含待加载的正式业务；元数据bin不是产品宿主。
+    symbols = subprocess.check_output(["nm", "-C", str(BINARY)]).decode()
+    assert "composition_dual_components::" not in symbols
     with tempfile.TemporaryDirectory(prefix="dual-manager-") as temporary:
         root = Path(temporary)
         package = "dual_pty_" + root.name.replace("-", "_")
