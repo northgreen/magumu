@@ -33,6 +33,7 @@ pub(super) async fn prepare(
     config: ComponentConfig,
     grant: Option<composition_compat::CapabilityGrant>,
     capabilities: Vec<(String, Object)>,
+    migrations: &[migration::Migration],
 ) -> Result<Prepared> {
     config.validate_for_profile(grant.is_some())?;
     let authority_scope = if let Some(grant) = &grant {
@@ -64,7 +65,7 @@ pub(super) async fn prepare(
     } = &config.target
     {
         if config.backend == ComponentBackend::Native {
-            return native_assembly::prepare(
+            let mut prepared = native_assembly::prepare(
                 application,
                 config.clone(),
                 definition,
@@ -73,7 +74,17 @@ pub(super) async fn prepare(
                 authority_scope,
                 capabilities,
             )
-            .await;
+            .await?;
+            if let Some(mut assembly) = prepared.native_graph.take() {
+                for migration in migrations {
+                    assembly = migration.retain_inputs(assembly);
+                }
+                prepared.component = assembly
+                    .component(application.executor(), prepared.interfaces.clone())
+                    .map_err(bridge)?;
+                prepared.native_graph = Some(assembly);
+            }
+            return Ok(prepared);
         }
         let graph = application
             .prepare_assembly(*definition.clone(), inputs.clone())
@@ -103,9 +114,14 @@ pub(super) async fn prepare(
                 .grant_capability(name.clone(), object.clone())
                 .map_err(bridge)?;
         }
-        let component = graph
+        let mut assembly = graph
             .assembly(application, interfaces.clone())
-            .and_then(|assembly| assembly.component(application.executor(), interfaces.clone()))
+            .map_err(bridge)?;
+        for migration in migrations {
+            assembly = migration.retain_inputs(assembly);
+        }
+        let component = assembly
+            .component(application.executor(), interfaces.clone())
             .map_err(bridge)?;
         return Ok(Prepared {
             _authority_scope: authority_scope.map(|(scope, _, _)| scope),
@@ -256,6 +272,10 @@ pub(super) async fn prepare(
         },
     )
     .map_err(bridge)?;
+    let mut assembly = assembly;
+    for migration in migrations {
+        assembly = migration.retain_inputs(assembly);
+    }
     let component = assembly
         .component(assembly_executor, assembly_interfaces)
         .map_err(bridge)?;

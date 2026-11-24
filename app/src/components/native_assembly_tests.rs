@@ -341,6 +341,7 @@ async fn exercise(library: PathBuf, directory: &Path) {
         config(&library, "one"),
         None,
         Vec::new(),
+        &[],
     )
     .await
     .unwrap();

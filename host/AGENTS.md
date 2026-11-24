@@ -43,6 +43,8 @@
   宿主同时校验主体、revision、服务及continuity的原始签发者和完整契约。
   正常迁移/发现提交失败须等待所有已冻结权威abort后返回，Drop仅兜底调用者取消；
   不能一项恢复失败就跳过其余项
+  retain_inputs将已导入状态的调用Scope绑定到真实候选工厂，覆盖保存的委托能力
+  及旧树异步清理；Manager和Graph都须在生成core组件前接入，不能随迁移观察结束释放
 - authority/recovery.rs：Application登记稳定状态的弱引用；撤权后在隔离realm装配可信原生门面，
   通过完整发现批次替换旧入口，再回收旧门面。不能提前retire旧绑定后用expected=None发布，
   core仍保留旧预约的完整导出校验。恢复不重建Coordinator/Desktop引擎，不重放Run

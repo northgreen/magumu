@@ -12,6 +12,7 @@ pub struct Transition {
     source: Object,
     old_scope: Scope,
     staged: Option<(Scope, Object)>,
+    inputs: Rc<RefCell<Option<Scope>>>,
     frozen: bool,
     revision: u64,
 }
@@ -54,6 +55,7 @@ impl Transition {
                 source,
                 old_scope: scope,
                 staged: None,
+                inputs: Rc::new(RefCell::new(None)),
                 frozen: false,
                 revision: status.revision,
             });
@@ -66,15 +68,34 @@ impl Transition {
         (format!("authority:{}", self.name), self.source.clone())
     }
 
+    /// 让导入调用的委托租约随真实候选工厂保活至整树清理结束。
+    ///
+    /// 状态服务会保存输入能力；迁移观察结束不能关闭其调用Scope。
+    /// 此保活只延长资源责任，不更改调用者目录或撤权检查。
+    pub fn retain_inputs(&self, assembly: crate::PreparedAssembly) -> crate::PreparedAssembly {
+        assembly.retain(self.inputs.clone())
+    }
+
     /// 在候选view解析新门面，依次冻结、排空、导出、验证、导入
     ///
     /// 任何阶段失败仍保留解除旧冻结责任；调用方须等待abort再返回普通失败
     pub async fn transfer(&mut self, view: composition_core::View) -> Result<()> {
+        let discovery = self
+            .application
+            .scope_view(
+                "authority.candidate-discovery",
+                vec![self.protocol.clone()],
+                view.clone(),
+            )
+            .await?;
+        let candidate = discovery.require(&self.protocol).await?;
+        // 保存输入的资源Scope不能依赖候选发现：提供者退役会先冻结依赖者，
+        // 但旧门面的逆操作仍须使用已导入能力。只让工厂清理边界释放它。
         let scope = self
             .application
-            .scope_view("authority.candidate", vec![self.protocol.clone()], view)
+            .scope_view("authority.candidate-inputs", vec![], view)
             .await?;
-        let candidate = scope.require(&self.protocol).await?;
+        discovery.close().await?;
         self.frozen = true;
         self.source
             .invoke(
@@ -140,6 +161,7 @@ impl Transition {
             ));
         }
         self.frozen = false;
+        *self.inputs.borrow_mut() = Some(scope.clone());
         Ok(())
     }
 

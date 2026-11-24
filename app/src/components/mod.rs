@@ -309,6 +309,7 @@ impl Manager {
             config,
             grant.clone(),
             capabilities,
+            &migrations,
         )
         .await?;
         let providers = self

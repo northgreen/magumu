@@ -53,10 +53,11 @@ impl ControlState {
             let (name, object) = transition.capability();
             directory.grant_capability(name, object)?;
         }
-        let definition = graph
-            .graph
-            .assembly(app, directory)?
-            .component(app.executor(), app.interfaces())?;
+        let mut assembly = graph.graph.assembly(app, directory)?;
+        for transition in &transitions {
+            assembly = transition.retain_inputs(assembly);
+        }
+        let definition = assembly.component(app.executor(), app.interfaces())?;
         let realm = RealmId::new();
         let mut staging = View::default();
         for (name, _) in &graph.providers {
