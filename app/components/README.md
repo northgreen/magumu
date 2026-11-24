@@ -63,7 +63,31 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 ### 完整装配与可信profile
 
-`assembly.definition`直接采用`composition_compat::assembly::AssemblyDefinition`：name、factory（backend/version/source/backend_options/limits）、input Shape、types、requires/provides Contract及children。每个child携带自己的definition和inputs，支持不同语言与多层子图。`target.inputs`为按input Shape检查的纯数据，不能自造Object/Handle；能力经宿主授予。Assembly的依赖和入口只在definition声明，外层requires必须为空、entry必须省略；外层path保留清单字段但不会作为工厂源码读取
+`assembly.definition`直接采用`composition_compat::assembly::AssemblyDefinition`：name、factory（backend/version/source/backend_options/limits）、input Shape、types、requires/provides Contract及children。每个child携带自己的definition和inputs，支持不同语言与多层子图。`target.inputs`为按input Shape检查的纯数据，不能自造Object/Handle；能力经宿主授予。Assembly的依赖和入口只在definition声明，外层requires必须为空、entry必须省略。语言工厂的源码来自definition，外层path不作语言源码读取；`backend=native`的完整Rust组件则从外层path加载动态库
+
+### 同源 Rust 组件
+
+同一份业务、接口和依赖声明可以通过 `Application::install` 内置安装，
+也可以由仅调用 `Module::from_component` 的 cdylib 薄包部署。
+现有 `/component-load`、`/component-reload`、`/component-unload`
+直接管理原生完整装配，无需另一个安装器、服务目录或配置版本
+
+清单使用 `backend=native`、`backend_version=1` 和
+`target.kind=assembly`，外层 `path` 指向平台动态库。
+Manager 核对完整 `ComponentModule/v1` 工厂及冻结的
+`definition/inputs`；`rust-component` 只是工厂描述中的部署标识，
+不是需要预装的语言 Backend。普通 `service` 目标不能代替完整组件工厂
+
+普通 JSON 输入保持原数据语义；包含 Record、Variant、Bytes 或需要区分
+有符号／无符号整数时，使用严格 `$composition_input` version 1 封装。
+封装由 `AssemblyInstance` 或 `assembly::input_json` 自动生成，
+不要把名义 Record 改成普通 Map。未知版本、重复或多余字段、越界值和
+嵌套能力都拒绝；详细预算见[组件输入](../../compat/README.md)
+
+可直接运行的三层 Echo/Greeter 示例、正式清单生成和平台产物名称见
+[共享双部署组件](../../dual-components/README.md)。真实工具展示器的
+唯一业务和协议位于[工具展示组件](../../tool-presenter/README.md)，
+对应薄包为 `tool-presenter-module`；TUI 仍按原工具代次校验展示绑定
 
 同一owner可发布多个接口，实际发布集合必须与声明完全一致。所有子孙节点属于真实core所有权树；Backend发现替换不重建已有工厂，显式重载Assembly才创建新的实例
 
@@ -92,3 +116,9 @@ Backend发现入口和编译工厂分离：入口替换或卸载只影响新的�
 ## 验证
 
 `python3 app/tests/pty_components.py`固定并启动app后才编译原生模型/面板，再同路径编译并加载第二版，检查真实回复、动态命令、卸载、终端恢复及宿主SHA256不变。测试只用本地工具链，不调用付费服务
+
+`python3 app/tests/pty_dual_components.py`晚编译正式共享组件和只读观察者，
+验证名义输入、真实 Greeter→Echo→Child 业务、输入变化后的替换及代码租约归零。
+`pty_runtime_manager.py`同时验证真实回环模型请求不因原生装配替换而重放。
+物理映像、RSS 和分配验收独立见
+[固定宿主与跨 ABI 实测](../../compat-native/tests/performance/README.md)

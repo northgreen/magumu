@@ -50,6 +50,14 @@ preparation_scope.close().await?;
 let installed = app.install_prepared(prepared).await?;
 ```
 
+产品Manager的native清单使用同一个`target.kind=assembly`及
+`target.definition`、`target.inputs`，`path`指向完整组件cdylib。
+`prepare_component_module_checked`在创建业务实例之前将模块实际整树
+依赖、导出、输入形状与清单核对；清单不能少报后代或隐藏宿主控制依赖。
+`PreparedAssembly::register_contracts`先登记整树契约再复制受限目录，
+`wait_ready`等待真实所有权子树全部Active，供产品候选事务共用。
+工厂对象不是业务服务，不可用普通单对象目标直接发布。
+
 模块根的代码owner应是独立服务代次，不是短暂的准备Scope。
 准备只验证输入、冻结动态身份与子工厂，不初始化业务。
 激活时宿主仅解析声明的依赖，以完整类型化能力传入模块；

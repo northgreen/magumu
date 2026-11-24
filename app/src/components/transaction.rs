@@ -78,6 +78,12 @@ impl Manager {
                 .await
                 .map_err(bridge)?;
         }
+        if let Some(graph) = &prepared.native_graph {
+            graph
+                .wait_ready(&self.application, id)
+                .await
+                .map_err(bridge)?;
+        }
         let mut batch = Vec::new();
         for (key, expected) in changes {
             let candidate = runtime

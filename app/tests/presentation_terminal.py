@@ -33,12 +33,16 @@ class Terminal:
         self.resize(160, 60, notify=False)
         config_path = root / "config.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
+        native_temporary = root / "native-tmp"
+        native_temporary.mkdir()
         environment = {
             "PATH": os.environ.get("PATH", os.defpath),
             "HOME": str(root / "home"),
             "XDG_CONFIG_HOME": str(root / "global"),
             "XDG_STATE_HOME": str(root / "state"),
             "XDG_CACHE_HOME": str(root / "cache"),
+            # 故障映像也只归本夹具；先等待宿主退出，再由根TempDir回收。
+            "TMPDIR": str(native_temporary),
             "TERM": "xterm-256color",
             "COLORTERM": "truecolor",
         }

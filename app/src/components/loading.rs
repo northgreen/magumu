@@ -3,7 +3,7 @@
 //! prepare阶段建立候选与工厂，不直接替换当前服务。原生模块是可信代码；
 //! 其他语言经开放Backend准备，授予目录始终由requires收紧，不能继承加载命令的私有能力
 use super::*;
-use composition_compat::{Definition, Effect, Value as Wire};
+use composition_compat::{Definition, Effect, ExportObject, Value as Wire};
 #[derive(Clone)]
 /// 未发布候选；保留 authority Scope 与原生库，直到候选/在途对象租约释放
 pub(super) struct Prepared {
@@ -11,6 +11,10 @@ pub(super) struct Prepared {
     pub _authority_scope: Option<composition_host::Scope>,
     /// 完整Assembly候选图；单模块候选为None
     pub graph: Option<composition_host::portable_assembly::PreparedGraph>,
+    /// 完整Rust模块装配；与语言子图共用候选发布和真实树就绪检查
+    pub native_graph: Option<composition_host::PreparedAssembly>,
+    /// 模块代码owner独立于准备调用，冻结工厂及旧代次对象固定此租约
+    pub _module_scope: Option<composition_host::Scope>,
     /// 语言工厂预检入口；原生候选不需要
     pub probe: Option<composition_compat::Endpoint>,
     /// requires收紧且可能附加撤权检查的目录
@@ -59,6 +63,18 @@ pub(super) async fn prepare(
         definition, inputs, ..
     } = &config.target
     {
+        if config.backend == ComponentBackend::Native {
+            return native_assembly::prepare(
+                application,
+                config.clone(),
+                definition,
+                inputs.clone(),
+                grant,
+                authority_scope,
+                capabilities,
+            )
+            .await;
+        }
         let graph = application
             .prepare_assembly(*definition.clone(), inputs.clone())
             .await
@@ -94,6 +110,8 @@ pub(super) async fn prepare(
         return Ok(Prepared {
             _authority_scope: authority_scope.map(|(scope, _, _)| scope),
             graph: Some(graph),
+            native_graph: None,
+            _module_scope: None,
             probe: None,
             interfaces,
             config,
@@ -117,6 +135,13 @@ pub(super) async fn prepare(
         // library 随 Prepared 及其工厂保留，返回对象继续固定对应代码映像
         let library = unsafe { composition_native::NativeLibrary::open_versioned(&config.path) }
             .map_err(bridge)?;
+        if library.contract().interface
+            == composition_compat::portable::factory::ComponentModule::interface_id()
+        {
+            return Err(Error::Configuration(
+                "ComponentModule/v1必须使用assembly目标及显式definition/inputs".into(),
+            ));
+        }
         if library.contract().interface.key() != name {
             return Err(Error::Configuration(
                 "原生模块提供的接口身份与目标不一致".into(),
@@ -238,6 +263,8 @@ pub(super) async fn prepare(
     Ok(Prepared {
         _authority_scope: authority_scope.map(|(scope, _, _)| scope),
         graph: None,
+        native_graph: None,
+        _module_scope: None,
         probe,
         interfaces: probe_interfaces,
         config,

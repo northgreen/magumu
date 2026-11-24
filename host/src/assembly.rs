@@ -33,6 +33,7 @@ pub struct PreparedAssembly {
     dependencies: Vec<Contract>,
     factory: ActivationFactory,
     children: Vec<PreparedAssembly>,
+    retained: Vec<Rc<dyn std::any::Any>>,
 }
 impl PreparedAssembly {
     /// 检查非空导出、唯一身份并去重相同依赖；冲突指纹返回错误
@@ -68,6 +69,7 @@ impl PreparedAssembly {
             dependencies: required.into_values().collect(),
             factory: ActivationFactory::Objects(Rc::new(factory)),
             children: Vec::new(),
+            retained: Vec::new(),
         })
     }
     /// 完整结果及初始化回执共用同一边界，输出失败仍交内核清理
@@ -90,8 +92,53 @@ impl PreparedAssembly {
         self.children = children;
         self
     }
+    /// 让宿主资源随工厂和真实所有权树存活，包括旧代次的异步清理及Faulted。
+    ///
+    /// 此方法只保活，不授予目录或调用权限；例如独立代码Scope不能在候选
+    /// 提交后因管理记录被替换而提前释放。资源在最后一份工厂释放后析构。
+    pub fn retain<T: 'static>(mut self, resource: T) -> Self {
+        self.retained.push(Rc::new(resource));
+        self
+    }
     fn node_count(&self) -> usize {
         1 + self.children.iter().map(Self::node_count).sum::<usize>()
+    }
+    /// 等待冻结装配的完整真实所有权树就绪，不以根Active替代子树验收。
+    pub async fn wait_ready(&self, app: &Application, root: FiberId) -> Result<()> {
+        crate::portable_assembly::wait_graph(app, root, self.node_count()).await
+    }
+
+    /// 先核对整树契约再登记到唯一目录，供复制受限目录之前调用。
+    pub fn register_contracts(&self, interfaces: &Interfaces) -> Result<()> {
+        let mut contracts = BTreeMap::new();
+        self.collect_contracts(&mut contracts)?;
+        for (name, contract) in &contracts {
+            if let Ok(previous) = interfaces.describe(name)
+                && previous.fingerprint()? != contract.fingerprint()?
+            {
+                return Err(Error::ContractMismatch(name.clone()));
+            }
+        }
+        for contract in contracts.into_values() {
+            interfaces.declare_contract(contract)?;
+        }
+        Ok(())
+    }
+
+    fn collect_contracts(&self, contracts: &mut BTreeMap<String, Contract>) -> Result<()> {
+        for contract in self.contracts.iter().chain(&self.dependencies) {
+            let name = contract.interface.key();
+            if let Some(previous) = contracts.get(&name)
+                && previous.fingerprint()? != contract.fingerprint()?
+            {
+                return Err(Error::ContractMismatch(name));
+            }
+            contracts.insert(name, contract.clone());
+        }
+        for child in &self.children {
+            child.collect_contracts(contracts)?;
+        }
+        Ok(())
     }
     /// 准备时固定的完整导出集合
     pub fn contracts(&self) -> &[Contract] {
@@ -130,6 +177,7 @@ impl PreparedAssembly {
                 factory: Rc::new(factory),
             },
             children: Vec::new(),
+            retained: Vec::new(),
         })
     }
     /// 向指定目录登记契约并建立core定义，不激活；目录冲突返回错误
@@ -152,7 +200,10 @@ impl PreparedAssembly {
             _ => self.definition(),
         };
         let (factory, expected) = (self.factory.clone(), self.contracts.clone());
+        let retained = self.retained.clone();
         loader.native(definition, move |owner, input| {
+            // core在整树清理/移除前持有工厂，代码Scope因此覆盖每个旧回执。
+            let _retained = &retained;
             Box::pin(activate_factory(
                 factory.clone(),
                 owner,

@@ -12,4 +12,8 @@
 
 Lua清单显式使用backend_version=2；lua-runtime.json的target.version=2对应Backend/Factory结构化协议，native引导加载器自身仍为backend_version=1。用户配置JSON在宿主边界转换为Data，不作为语言describe/prepare载荷
 
+完整Rust组件使用既有native assembly清单，外层path实际加载cdylib；工厂和
+名义inputs从同源声明生成，不手抄依赖。输入封装严格保留Record/Variant和整数
+类别，不能用Data转换擦除名义身份。运行时仍由原Manager和Application装配
+
 这里是面向用户可加载的可信代码，不是恶意脚本沙箱。路径相对清单文件；requires是明确服务槽授予，禁止使用宿主控制接口。组件退役撤销命令和临时浮窗，保留用户Buffer最后内容及用户窗口

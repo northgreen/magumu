@@ -524,6 +524,12 @@ fn guest_object(
     executor: LocalExecutor,
     owner: composition_core::ActivationOwner,
 ) -> Result<Object> {
+    // 工厂依赖只在该业务激活及其逆操作存活期间有效；普通方法传入的能力
+    // 仍由模块显式保留/释放，不能按任意请求结束批量撤销。
+    use composition_compat::ExportObject;
+    use composition_compat::portable::factory::ComponentFactory;
+    let activation_factory =
+        contract.fingerprint()? == ComponentFactory::contract().fingerprint()?;
     let fingerprint = contract.fingerprint()?;
     if session
         .descriptors
@@ -560,10 +566,17 @@ fn guest_object(
         Box::pin(async move {
             let _lease = lease;
             let scope = session.scope.clone();
+            let first = scope.borrow().next;
             let arguments = args
                 .into_iter()
                 .map(|v| encode(v, &mut scope.borrow_mut()))
                 .collect::<Result<_>>()?;
+            let last = scope.borrow().next;
+            if activation_factory && method == "activate" && first != last {
+                session
+                    .retain_activation_inputs(&ctx, &executor, first, last)
+                    .await?;
+            }
             let id = session.id();
             session
                 .run(

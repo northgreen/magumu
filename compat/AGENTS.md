@@ -46,8 +46,13 @@ portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值�
   输入Shape和名义types、requires/provides完整Contract、每节点backend_options及子图
   分别声明。验证限制16层/256节点并拒绝重复提供者，不执行工厂或把inputs塞入语言选项。
   Rust宿主资源输入仍保持独立类型，跨ABI不能传Rc
+  input_json是配置边界的纯值编码：普通JSON保持Data语义，名义值使用严格
+  $composition_input/version=1封装；拒绝重复字段、未知版本、越界和任意能力。
+  编码保留Record/Variant身份、Signed/Unsigned区别及Bytes，不改变输入契约校验
 
 Object.owner是当前调用保护的所属代次，origin是最初签发对象的owner。
+language::bind_value的普通对象/回调调用先pin_live，旧树异步清理期间也立即拒绝
+新请求；内核cleanup仍用旧installed代码，不能让发现切换打断已登记逆操作。
 language::bind_value增加业务保护时必须保留origin，
 不能把宿主授予的真实对象变成身份不明的假代理；相同契约的自建对象仍有自己的origin。
 核对能力签发者用Object.originates_from(Runtime, BindingId)，同时检查Runtime实例；

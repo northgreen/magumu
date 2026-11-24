@@ -118,6 +118,13 @@ pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -
                         let ex = ex.clone();
                         let binding = binding.clone();
                         Box::pin(async move {
+                            // 旧业务树可能仍在排空逆操作；普通旧句柄必须立即
+                            // 拒绝，内核监管的清理继续使用原已安装代码。
+                            let _live = if caller.is_cleanup() {
+                                None
+                            } else {
+                                Some(binding.core_owner().pin_live().await?)
+                            };
                             let args = args
                                 .into_iter()
                                 .map(|v| bind_value(&ex, binding.clone(), v))
@@ -141,12 +148,13 @@ pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -
                 let ex = ex.clone();
                 let owner = owner.clone();
                 Box::pin(async move {
-                    let _lease =
-                        if caller.core.is_cleanup() && caller.identity() == owner.identity() {
-                            None
-                        } else {
-                            Some(owner.pin_installed().await?)
-                        };
+                    let _lease = if !caller.is_cleanup() {
+                        Some(owner.core_owner().pin_live().await?)
+                    } else if caller.identity() == owner.identity() {
+                        None
+                    } else {
+                        Some(owner.pin_installed().await?)
+                    };
                     let value = caller
                         .invoke(endpoint, bind_value(&ex, owner.clone(), input)?)
                         .await

@@ -63,6 +63,20 @@ impl Application {
         caller: GuestContext,
         inputs: Value,
     ) -> Result<PreparedAssembly> {
+        self.prepare_component_module_checked(object, caller, inputs, None)
+            .await
+    }
+
+    /// 清单装配在冻结工厂之前核对整树输入形状、依赖、导出及子节点。
+    ///
+    /// expected不授予能力；每次激活仍只从真实owner解析已声明的依赖。
+    pub async fn prepare_component_module_checked(
+        &self,
+        object: Object,
+        caller: GuestContext,
+        inputs: Value,
+        expected: Option<&AssemblyDefinition>,
+    ) -> Result<PreparedAssembly> {
         if !caller.belongs_to(&self.runtime()) {
             return Err(Error::InvalidDefinition("工厂调用者属于其他Runtime".into()));
         }
@@ -73,6 +87,10 @@ impl Application {
         let client = factory_client(factory.object, caller.clone().into())?;
         let definition = client.describe().await?;
         definition.validate(&inputs)?;
+        if let Some(expected) = expected {
+            expected.validate(&inputs)?;
+            check_child(&definition, expected)?;
+        }
         prepare_remote(client, caller, definition).await
     }
 }
@@ -117,7 +135,12 @@ fn prepare_remote(
     })
 }
 fn check_child(actual: &AssemblyDefinition, expected: &AssemblyDefinition) -> Result<()> {
+    let actual_factory = serde_json::to_value(&actual.factory)
+        .map_err(|error| Error::InvalidDefinition(error.to_string()))?;
+    let expected_factory = serde_json::to_value(&expected.factory)
+        .map_err(|error| Error::InvalidDefinition(error.to_string()))?;
     if actual.input != expected.input
+        || actual_factory != expected_factory
         || actual.types != expected.types
         || actual.children.len() != expected.children.len()
         || actual.requires.len() != expected.requires.len()
@@ -137,9 +160,61 @@ fn check_child(actual: &AssemblyDefinition, expected: &AssemblyDefinition) -> Re
     }
     // 校验完整冻结后缀，不能让每个子工厂重置16层/256节点预算
     for (actual, expected) in actual.children.iter().zip(&expected.children) {
+        if !same_data(&actual.inputs, &expected.inputs) {
+            return Err(Error::InvalidDefinition("子工厂输入与清单不匹配".into()));
+        }
         check_child(&actual.definition, &expected.definition)?;
     }
     Ok(())
+}
+
+/// 纯数据结构比较保留Record/Variant名义身份，不接受能力或隐式数值转换。
+fn same_data(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Integer(a), Value::Integer(b)) => a == b,
+        (Value::Unsigned(a), Value::Unsigned(b)) => a == b,
+        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::String(a), Value::String(b)) => a == b,
+        (Value::Bytes(a), Value::Bytes(b)) => a == b,
+        (Value::List(a), Value::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_data(a, b))
+        }
+        (Value::Map(a), Value::Map(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_data(a, b)))
+        }
+        (
+            Value::Record {
+                type_name: a_name,
+                fields: a,
+            },
+            Value::Record {
+                type_name: b_name,
+                fields: b,
+            },
+        ) => {
+            a_name == b_name
+                && a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_data(a, b)))
+        }
+        (
+            Value::Variant {
+                type_name: a_name,
+                case: a_case,
+                value: a,
+            },
+            Value::Variant {
+                type_name: b_name,
+                case: b_case,
+                value: b,
+            },
+        ) => a_name == b_name && a_case == b_case && same_data(a, b),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -185,5 +260,57 @@ mod tests {
             Err(Error::InvalidDefinition(_))
         ));
         check_child(&expected, &expected).unwrap();
+    }
+
+    #[test]
+    fn declared_child_inputs_and_factory_selection_are_frozen() {
+        let expected = definition(vec![child(definition(Vec::new()))]);
+        let mut changed = expected.clone();
+        changed.children[0].inputs = Value::String("changed".into());
+        assert!(matches!(
+            check_child(&changed, &expected),
+            Err(Error::InvalidDefinition(_))
+        ));
+        let mut changed = expected.clone();
+        changed.children[0].definition.factory.backend = "lua".into();
+        assert!(matches!(
+            check_child(&changed, &expected),
+            Err(Error::InvalidDefinition(_))
+        ));
+    }
+
+    #[test]
+    fn nominal_input_comparison_preserves_records_and_variant_identity() {
+        let fields =
+            std::collections::BTreeMap::from([("value".into(), Value::String("input".into()))]);
+        let record = Value::Record {
+            type_name: "inputs".into(),
+            fields: fields.into(),
+        };
+        assert!(same_data(&record, &record));
+        assert!(!same_data(&record, &Value::Map(Default::default())));
+        let variant = Value::Variant {
+            type_name: "choice".into(),
+            case: "selected".into(),
+            value: Box::new(record),
+        };
+        assert!(same_data(&variant, &variant));
+        let Value::Variant {
+            mut case,
+            type_name,
+            value,
+        } = variant.clone()
+        else {
+            unreachable!()
+        };
+        case.push_str("_other");
+        assert!(!same_data(
+            &variant,
+            &Value::Variant {
+                type_name,
+                case,
+                value
+            }
+        ));
     }
 }

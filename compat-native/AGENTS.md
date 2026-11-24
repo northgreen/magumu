@@ -21,10 +21,16 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
   未转交宿主且业务放弃的guest目标仍由SDK对象表保留至实例销毁；
   不能宣称此场景已具备Rust引用计数回收，阶段六须单列驻留压力验收。
   factory的create/describe/prepare不执行业务initialize；子图由host装配。
-  tests/shared.rs在固定宿主后晚编译同一源码，同时验收内置和FFI，
+  tests/shared.rs直接引用dual-components正式业务crate，
+  fixtures/shared_component.rs只保留旧测试角色名的显式别名。
+  固定宿主后晚编译引用同一业务crate的薄模块，同时验收内置和FFI，
   失败清理在子进程中保留Faulted代码，退出后才删除测试映像
 - loader/mod.rs：可信库加载、版本检查、实例/代码租约、宿主回调调度与回执执行
 - loader/codec.rs：动态Value/Wire转换，能力只解析已委托的实例内ID
+- loader/shared_calls.rs：完整ComponentFactory/v1的activate输入能力在初始化前
+  向真实caller登记释放回执，业务及嵌套回执清理完成后才移除本次授予的ID。
+  同实例父子依赖不会在宿主表形成永久Session环；故障清理仍保留能力与代码。
+  普通方法的能力不按请求结束批量撤销
 - examples/host.rs：固定宿主；examples/module为独立构建模块及Lua客户端
 
 语言VM可以用Host.forget_guest撤销本实例生成的派生对象，target0不得移除。模块销毁显式clear calls/undos/objects以打断闭包捕获Host形成的本地Rc环；不能用此路径掩盖failed inverse，Faulted Session仍保留代码

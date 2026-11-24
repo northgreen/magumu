@@ -16,6 +16,9 @@ mod loading;
 mod migration;
 #[cfg(test)]
 mod migration_tests;
+mod native_assembly;
+#[cfg(test)]
+mod native_assembly_tests;
 mod service;
 #[cfg(test)]
 #[path = "../../../test-support/language.rs"]
@@ -165,8 +168,7 @@ impl Manager {
             let position = pending
                 .iter()
                 .position(|manifest| {
-                    manifest
-                        .load_dependencies()
+                    native_assembly::load_dependencies(manifest)
                         .iter()
                         .all(|required| !interfaces.contains(required))
                 })
@@ -193,7 +195,7 @@ impl Manager {
             let before = needed.len();
             for module in manifests {
                 if module.interfaces().iter().any(|name| needed.contains(name)) {
-                    needed.extend(module.load_dependencies());
+                    needed.extend(native_assembly::load_dependencies(module));
                 }
             }
             if needed.len() == before {
@@ -317,7 +319,7 @@ impl Manager {
             .collect::<Vec<_>>();
         adapters::preflight(&self.application, &prepared, &providers).await?;
         languages::preflight(&self.application, &prepared).await?;
-        for required in prepared.config.load_dependencies() {
+        for required in native_assembly::load_dependencies(&prepared.config) {
             if self
                 .application
                 .provider(&required)

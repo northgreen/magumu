@@ -12,6 +12,11 @@
   effects保留初始化结果和undo，with_children挂真实core子树并等待整树Active。
   外置业务输出用language::bind_value保护业务代次并保留origin，
   工厂代码owner必须独立于短准备Scope；不增设服务目录或模块Runtime
+  prepare_component_module_checked先核对清单与工厂的完整冻结树，包含后代输入
+  和工厂选择；PreparedAssembly.register_contracts在复制受限目录前核对并登记
+  整树契约，wait_ready等待真实所有权子树，不以根Active替代后代就绪
+  PreparedAssembly.retain让代码Scope随真实工厂及整树清理存活；Manager替换记录
+  不能提前关闭旧代码Scope。Faulted工厂仍保留该资源，不强行清空
 - portable_assembly.rs：prepare_assembly校验并冻结全子图的编译工厂及inputs；
   PreparedGraph.assembly复用PreparedAssembly挂载，真实core父子所有权和逐阶段Continue，
   最终Object集合与提供声明精确一致。install_in等待整棵子图Active并回收失败的新子图，

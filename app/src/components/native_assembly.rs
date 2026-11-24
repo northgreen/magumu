@@ -1,0 +1,130 @@
+//! native完整组件只改变部署入口，清单、权限和候选提交仍由Manager负责。
+use super::*;
+use composition_compat::{CapabilityGrant, ExportObject, Interfaces};
+use composition_compat::{assembly::AssemblyDefinition, portable::factory::ComponentModule};
+use composition_host::{PreparedAssembly, Scope};
+use composition_native::NativeLibrary;
+
+type Authority = Option<(Scope, Object, Object)>;
+
+/// 代码Scope不发布业务接口；create/describe/prepare只能建立冻结工厂。
+pub(super) async fn prepare(
+    app: &Application,
+    config: ComponentConfig,
+    definition: &AssemblyDefinition,
+    inputs: Wire,
+    grant: Option<CapabilityGrant>,
+    authority: Authority,
+    capabilities: Vec<(String, Object)>,
+) -> Result<Prepared> {
+    // SAFETY: 沿用用户显式native清单加载可信代码的边界，不是沙箱。
+    let library = unsafe { NativeLibrary::open_versioned(&config.path) }.map_err(bridge)?;
+    let expected = ComponentModule::contract();
+    if library.contract().fingerprint().map_err(bridge)?
+        != expected.fingerprint().map_err(bridge)?
+    {
+        return Err(Error::Configuration(
+            "native assembly需要ComponentModule/v1工厂".into(),
+        ));
+    }
+    let module_scope = app
+        .scope_root(format!("module.code:{}", config.name), vec![])
+        .await
+        .map_err(bridge)?;
+    let factory = prepare_factory(app, &library, &module_scope, definition, inputs);
+    let prepared = factory.await?.retain(module_scope.clone());
+    prepared
+        .register_contracts(&app.interfaces())
+        .map_err(bridge)?;
+    let interfaces = directory(app, &config, grant, &authority, capabilities)?;
+    let component = prepared
+        .component(app.executor(), interfaces.clone())
+        .map_err(bridge)?;
+    Ok(Prepared {
+        _authority_scope: authority.map(|(scope, _, _)| scope),
+        _module_scope: Some(module_scope),
+        graph: None,
+        native_graph: Some(prepared),
+        probe: None,
+        interfaces,
+        config,
+        component,
+        library: Some(library),
+    })
+}
+
+async fn prepare_factory(
+    app: &Application,
+    library: &NativeLibrary,
+    owner: &Scope,
+    definition: &AssemblyDefinition,
+    inputs: Wire,
+) -> Result<PreparedAssembly> {
+    let object = library
+        .object(&app.executor(), owner.context())
+        .map_err(bridge)?;
+    let caller = app
+        .scope_root("module.prepare", vec![])
+        .await
+        .map_err(bridge)?;
+    let expected = Some(definition);
+    let prepared = app
+        .prepare_component_module_checked(object, caller.context(), inputs, expected)
+        .await;
+    caller.close().await.map_err(bridge)?;
+    prepared.map_err(bridge)
+}
+
+fn directory(
+    app: &Application,
+    config: &ComponentConfig,
+    grant: Option<CapabilityGrant>,
+    authority: &Authority,
+    capabilities: Vec<(String, Object)>,
+) -> Result<Interfaces> {
+    let mut names = config.interfaces();
+    names.extend(load_dependencies(config));
+    let interfaces = app.interfaces().restricted(&names).map_err(bridge)?;
+    let interfaces = match grant {
+        Some(grant) => interfaces.guarded(grant).map_err(bridge)?,
+        None => interfaces,
+    };
+    if let Some((_, graph, product)) = authority {
+        interfaces
+            .grant_capability("graph".into(), graph.clone())
+            .map_err(bridge)?;
+        interfaces
+            .grant_capability("product".into(), product.clone())
+            .map_err(bridge)?;
+    }
+    for (name, object) in capabilities {
+        interfaces.grant_capability(name, object).map_err(bridge)?;
+    }
+    Ok(interfaces)
+}
+
+/// ComponentModule是代码工厂而非注册语言Backend；不虚构rust-component服务。
+pub(super) fn load_dependencies(config: &ComponentConfig) -> Vec<String> {
+    if config.backend != ComponentBackend::Native {
+        return config.load_dependencies();
+    }
+    let ComponentTarget::Assembly { definition, .. } = &config.target else {
+        return config.load_dependencies();
+    };
+    let mut names = std::collections::BTreeSet::new();
+    collect_dependencies(definition, &mut names);
+    for provided in config.interfaces() {
+        names.remove(&provided);
+    }
+    names.into_iter().collect()
+}
+
+fn collect_dependencies(
+    definition: &AssemblyDefinition,
+    names: &mut std::collections::BTreeSet<String>,
+) {
+    names.extend(definition.requires.iter().map(|c| c.interface.key()));
+    for child in &definition.children {
+        collect_dependencies(&child.definition, names);
+    }
+}
