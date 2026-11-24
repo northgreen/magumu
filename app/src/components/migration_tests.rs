@@ -230,6 +230,8 @@ async fn check_migration() {
     )
     .unwrap();
     manager.load_file(&coordinator).await.unwrap();
+    // Manager已释放迁移观察者，保存的状态输入仍须有真实活跃caller。
+    assert_eq!(import_scopes(&app).await, 1);
     assert_ne!(
         app.provider("agent.coordinator/v2").await.unwrap().unwrap(),
         old
@@ -259,6 +261,7 @@ async fn check_migration() {
     manager.approve_full_product(&desktop_path).await.unwrap();
     let old_desktop = app.provider("ui.desktop/v2").await.unwrap().unwrap();
     manager.load_file(&desktop_path).await.unwrap();
+    assert_eq!(import_scopes(&app).await, 2);
     assert_ne!(
         app.provider("ui.desktop/v2").await.unwrap().unwrap(),
         old_desktop
@@ -309,4 +312,17 @@ async fn check_migration() {
     client.shutdown().await.unwrap();
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+async fn import_scopes(app: &Application) -> usize {
+    app.status()
+        .await
+        .unwrap()
+        .fibers
+        .iter()
+        .filter(|fiber| {
+            fiber.name == "authority.candidate-inputs"
+                && fiber.state == composition_core::FiberState::Active
+        })
+        .count()
 }
