@@ -2,7 +2,7 @@
 //! 判断框采用完整多行方框与菱形角，参考beautiful-mermaid的视觉约定
 //! 不复制其实现；特殊形状和特殊边仍走原后端完整路径
 use super::cells::Canvas;
-use super::flowchart_layout::{separate_subgraph_titles, source_connection};
+use super::flowchart_layout::{horizontal_entry, separate_subgraph_titles, source_connection};
 use figurehead::core::{
     Database, Direction, EdgeType, LayoutAlgorithm, NodeShape, Parser, wrap_label,
 };
@@ -120,7 +120,7 @@ fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
         *occurrence += 1;
         let mut adjusted = edge.clone();
         adjust_endpoints(&mut adjusted, &layout);
-        let mut points = route(&adjusted, db.direction());
+        let mut points = route(&adjusted, horizontal_entry(&adjusted, &layout)?);
         if ensure_clear(&points, &layout, db).is_err() {
             points = super::detour::route(&points, &layout, db)?;
         }
@@ -227,7 +227,7 @@ fn adjust_endpoints(
 }
 
 /// 以布局的分叉/合流坐标生成正交线段
-fn route(edge: &PositionedEdge, direction: Direction) -> Vec<Point> {
+fn route(edge: &PositionedEdge, horizontal: bool) -> Vec<Point> {
     let mut raw = edge.waypoints.clone();
     if raw.len() < 2 {
         return raw;
@@ -235,7 +235,6 @@ fn route(edge: &PositionedEdge, direction: Direction) -> Vec<Point> {
     if raw.len() == 2 {
         let from = raw[0];
         let to = raw[1];
-        let horizontal = matches!(direction, Direction::LeftRight | Direction::RightLeft);
         if let (Some(j), Some(m)) = (edge.junction, edge.merge_junction) {
             raw = if horizontal {
                 vec![from, (j.0, from.1), (j.0, m.1), (m.0, m.1), (m.0, to.1), to]
