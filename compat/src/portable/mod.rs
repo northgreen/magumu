@@ -12,12 +12,23 @@ use std::{rc::Rc, sync::Arc};
 pub type CodeOwner = composition_core::ActivationOwner;
 
 /// 外部传输内的能力标识；只能由签发它的后端解码，不能兑换为宿主目录权限
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TransportCapability {
     domain: u64,
     target: u64,
     guest: bool,
     contract: Option<Arc<Contract>>,
+    lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
+}
+impl std::fmt::Debug for TransportCapability {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransportCapability")
+            .field("domain", &self.domain)
+            .field("target", &self.target)
+            .field("guest", &self.guest)
+            .field("contract", &self.contract)
+            .finish_non_exhaustive()
+    }
 }
 impl TransportCapability {
     /// 后端适配器签发实例内标识；宿主装配不接受此值作为普通数据输入
@@ -27,7 +38,20 @@ impl TransportCapability {
             target,
             guest,
             contract: contract.map(Arc::new),
+            lease: None,
         }
+    }
+    /// 后端附加本地引用租约；仅在所属二进制内保活，不穿过 ABI
+    pub fn with_lease<T>(mut self, lease: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.lease = Some(lease);
+        self
+    }
+    /// 后端恢复自己附加的租约；类型不匹配时不提供任何权限
+    pub fn lease<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.lease.clone()?.downcast().ok()
     }
     /// 检查实例归属后取得目标和方向；跨实例重用被明确拒绝
     pub fn target(&self, domain: u64) -> Result<(u64, bool)> {

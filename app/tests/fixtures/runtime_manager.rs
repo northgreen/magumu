@@ -8,7 +8,12 @@ use std::rc::Rc;
 
 /// 将冻结实例输入保存为只读值的完整装配服务
 pub struct RuntimePanel(String);
-#[component_interface(namespace = "runtime", name = "measurement", version = 1, portable)]
+#[component_interface(
+    namespace = "runtime",
+    name = "measurement",
+    version = 1,
+    portable
+)]
 impl RuntimePanel {
     /// 返回工厂冻结的实例输入
     pub fn label(&self) -> composition_compat::Result<String> {
@@ -17,7 +22,9 @@ impl RuntimePanel {
 }
 impl PortableAssembly for RuntimePanel {
     type Inputs = String;
-    fn prepare_portable(label: String) -> composition_compat::Result<PreparedComponent> {
+    fn prepare_portable(
+        label: String,
+    ) -> composition_compat::Result<PreparedComponent> {
         PreparedComponent::new(
             label.clone(),
             vec![Self::contract()],
@@ -26,7 +33,8 @@ impl PortableAssembly for RuntimePanel {
             move |context, _| {
                 let label = label.clone();
                 Box::pin(async move {
-                    let object = context.publish(Rc::new(RuntimePanel(label)))?;
+                    let object =
+                        context.publish(Rc::new(RuntimePanel(label)))?;
                     Ok(CallEffect::read(Value::List(vec![object.into_value()])))
                 })
             },

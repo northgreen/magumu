@@ -4,7 +4,7 @@
 
 ## 模块导航
 
-- `src/lib.rs`：仅保留四个过程宏的语法入口与统一错误输出
+- `src/lib.rs`：仅保留五个过程宏的语法入口与统一错误输出
 - `src/value_identity.rs`：稳定 DTO 身份解析与属性拒绝规则
 - `src/value/`：`mod.rs` 装配派生；`fields.rs` 共享字段模型和描述/解码片段；`record.rs` 与 `enumeration.rs` 分别生成记录和分支转换。递归描述先占位再展开，不经 JSON
 - `src/interface/`：`parse.rs`校验身份、方法名和receiver；
@@ -17,6 +17,9 @@
 
 assembly.rs的derive(Component)由composition_host重导出，
 生成ComponentAssembly和同名Inputs；字段必须显式inject/input，只允许具体具名结构体。
+assembly/options.rs先校验完整属性组合，assembly/fields.rs生成同一字段模型；
+本地和portable生成具名激活方法，保留Self关联生命周期函数的解析上下文，
+工厂闭包只克隆并转交冻结输入及依赖元组，不在闭包内重新解析身份。
 inject(identity=inputs.foo())在prepare求值一次，
 声明和每次激活resolve共用同一Dependency；生成局部变量使用字段序号，
 避免前导下划线/同名组合冲突。inputs要求Clone+'static，不要求Send/Serialize；
@@ -30,9 +33,17 @@ native.rs中的native_interface生成composition_native::typed::NativeExport，�
 component_interface的portable选项生成完整PortableExport与同语义Client，
 签名使用CallContext/CallEffect/ServiceRef/Callback；宿主私有类型编译拒绝，
 不筛方法。可卸载代码不使用Contract/descriptor/fingerprint静态堆缓存。
+参数与输出生成PortableValue约束，Rust解析别名后递归检查容器；
+DTO显式派生PortableValue逐字段/枚举分支建立证明，普通ComponentValue
+仍可使用本地Endpoint/ObjectRef。portable_value.rs只生成类型证明，
+不改变wire身份或值转换。不能只依赖token黑名单判断跨部署签名。
 interface/shared.rs负责桥及客户端，旧本地接口生成保持原行为。
+export_owned生成具名dispatch_owned桥，保留caller、代码owner及执行器，
+错误到CallEffect和本地undo的转换不放在对象工厂捕获闭包内。
 Component的portable选项在同一字段模型上转交portable_assembly.rs，
 state只在激活构造，input_name固定Inputs名义身份；输入Shape和依赖同源。
+inject解析结果使用按字段序号生成的独立绑定，构造时显式映射原字段，
+不得让业务字段名遮蔽inputs/context/dependencies/provided等控制变量。
 initialize返回Result<CallEffect<Self>>，同步exports只发布具名处理器，
 children表达式产生宿主管理的PreparedComponent子图，不在模块开Runtime
 

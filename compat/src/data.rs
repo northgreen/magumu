@@ -183,7 +183,9 @@ fn into_json(data: Data, depth: usize) -> Result<serde_json::Value> {
             serde_json::Value::Number(number)
         }
         Data::String(v) => serde_json::Value::String(v),
-        Data::Bytes(_) => return Err(Error::ValueType("JSON has no bytes type")),
+        Data::Bytes(_) => {
+            return Err(Error::ValueType("JSON has no bytes type"));
+        }
         Data::List(values) => {
             let mut output = Vec::with_capacity(values.len());
             for value in values {

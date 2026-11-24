@@ -5,7 +5,7 @@ pub(crate) mod error;
 mod tests;
 use crate::{
     Wire,
-    sdk::{Host, Inverse, Module, NativeEffect},
+    sdk::{Host, Inverse, Module, NativeEffect, NativeFuture},
 };
 use composition_compat::{
     ComponentValue, Contract, Error, LocalFuture, Result, Value,
@@ -14,19 +14,17 @@ use composition_compat::{
         PortableExport, ServiceObject,
     },
 };
+use futures_util::lock::Mutex;
 use std::rc::Rc;
 
 impl Host {
     /// 为本次SDK调用构造中立上下文；不创建Tokio或Application
     pub fn call_context(&self) -> CallContext {
-        CallContext::new(NativeBackend(
-            self.clone(),
-            Rc::new(tokio::sync::Mutex::new(())),
-        ))
+        CallContext::new(NativeBackend(self.clone(), Rc::new(Mutex::new(()))))
     }
 }
 #[derive(Clone)]
-struct NativeBackend(Host, Rc<tokio::sync::Mutex<()>>);
+struct NativeBackend(Host, Rc<Mutex<()>>);
 impl CallBackend for NativeBackend {
     fn invoke(
         &self,
@@ -37,61 +35,50 @@ impl CallBackend for NativeBackend {
         let host = self.0.clone();
         let channel = self.1.clone();
         Box::pin(async move {
-            let capability = codec::encode(capability, host.domain())?;
+            let mut encoding = codec::Encoding::default();
+            let capability = encoding.encode(capability, host.domain())?;
             let args = arguments
                 .into_iter()
-                .map(|v| codec::encode(v, host.domain()))
+                .map(|v| encoding.encode(v, host.domain()))
                 .collect::<Result<Vec<_>>>()?;
             // Host只有一个待恢复槽；中立客户端的并发调用非阻塞排队，
-            // 不把SDK的busy限制泄漏成业务语义差异。Mutex不创建反应器
+            // 不把SDK的busy限制泄漏成业务语义差异。使用无runtime的锁，
+            // 避免Tokio协作预算在宿主线程登记模块TLS析构器而钉住映像。
             let _channel = channel.lock().await;
             let output = match capability {
                 capability @ (Wire::Host(_) | Wire::Guest(_)) => {
-                    host.call(
+                    host.call_exported(
                         0,
-                        "$invoke_shared",
+                        "$invoke_shared".into(),
                         vec![capability, Wire::String(method), Wire::List(args)],
+                        encoding.0,
                     )
                     .await
                 }
                 _ => return Err(Error::ValueType("call capability")),
             }
             .map_err(error::decode)?;
-            codec::decode(output, host.domain())
+            codec::decode_owned(output, &host)
         })
     }
     fn publish(&self, contract: Contract, handler: CallHandler) -> Result<ServiceObject> {
-        // TODO: 为未转交宿主且被放弃的guest目标增加可释放的本地租约，
-        // 同时保持已转交对象和undo所需代码的保活，不能按请求结束批量forget
         let expected = contract.clone();
         let wire = self
             .0
             .object(contract, move |host, method, args| {
-                let (handler, contract) = (handler.clone(), expected.clone());
-                Box::pin(async move {
-                    dispatch(host, contract, handler, method, args)
-                        .await
-                        .map_err(error::encode)
-                })
+                dispatch_native(host, expected.clone(), handler.clone(), method, args)
             })
             .map_err(Error::NativeRemote)?;
-        ServiceObject::from_value(codec::decode(wire, self.0.domain())?)
+        self.0.claim_local(&wire);
+        ServiceObject::from_value(codec::decode_owned(wire, &self.0)?)
     }
     fn callback(&self, handler: CallbackHandler) -> Result<Callback> {
         let wire = self
             .0
-            .callback(move |host, value| {
-                let handler = handler.clone();
-                Box::pin(async move {
-                    let value = codec::decode(value, host.domain()).map_err(error::encode)?;
-                    let effect = handler(host.call_context(), value)
-                        .await
-                        .map_err(error::encode)?;
-                    Ok(erase(effect, host))
-                })
-            })
+            .callback(move |host, value| dispatch_callback(host, value, handler.clone()))
             .map_err(Error::NativeRemote)?;
-        Callback::from_value(codec::decode(wire, self.0.domain())?)
+        self.0.claim_local(&wire);
+        Callback::from_value(codec::decode_owned(wire, &self.0)?)
     }
     fn sleep(&self, milliseconds: u64) -> LocalFuture<Result<()>> {
         let host = self.0.clone();
@@ -105,6 +92,32 @@ impl CallBackend for NativeBackend {
         })
     }
 }
+fn dispatch_callback(
+    host: Host,
+    value: Wire,
+    handler: CallbackHandler,
+) -> NativeFuture<NativeEffect> {
+    Box::pin(async move {
+        let value = codec::decode_owned(value, &host).map_err(error::encode)?;
+        let effect = handler(host.call_context(), value)
+            .await
+            .map_err(error::encode)?;
+        Ok(erase(effect, host))
+    })
+}
+fn dispatch_native(
+    host: Host,
+    contract: Contract,
+    handler: CallHandler,
+    method: String,
+    args: Vec<Wire>,
+) -> NativeFuture<NativeEffect> {
+    Box::pin(async move {
+        dispatch(host, contract, handler, method, args)
+            .await
+            .map_err(error::encode)
+    })
+}
 async fn dispatch(
     host: Host,
     contract: Contract,
@@ -114,7 +127,7 @@ async fn dispatch(
 ) -> Result<NativeEffect> {
     let values = args
         .into_iter()
-        .map(|v| codec::decode(v, host.domain()))
+        .map(|v| codec::decode_owned(v, &host))
         .collect::<Result<Vec<_>>>()?;
     contract.check_arguments(&method, &values)?;
     let effect = handler(host.call_context(), method.clone(), values).await?;
@@ -125,10 +138,14 @@ async fn dispatch(
     Ok(erase(effect, host))
 }
 fn erase(effect: CallEffect<Value>, host: Host) -> NativeEffect {
+    let mut encoding = codec::Encoding::default();
     let value = effect
         .value
-        .and_then(|v| codec::encode(v, host.domain()))
+        .and_then(|v| encoding.encode(v, host.domain()))
         .map_err(error::encode);
+    if value.is_ok() {
+        host.stage_exports(encoding.0);
+    }
     let undo = effect.undo.map(|undo| {
         Box::new(move |cleanup: Host| {
             Box::pin(async move {
@@ -148,16 +165,12 @@ impl Module {
     }
     /// 导出完整portable接口；无法支持的方法已在声明处拒绝，不筛除方法
     pub fn from_shared<T: PortableExport>(object: Rc<T>) -> Self {
-        Self::new(T::contract(), move |host, method, args| {
-            let object = object.clone();
-            Box::pin(async move {
-                let handler: CallHandler = Rc::new(move |context, method, args| {
-                    object.clone().dispatch_shared(context, method, args)
-                });
-                dispatch(host, T::contract(), handler, method, args)
-                    .await
-                    .map_err(error::encode)
-            })
+        let handler: CallHandler = Rc::new(move |context, method, args| {
+            object.clone().dispatch_shared(context, method, args)
+        });
+        let contract = T::contract();
+        Self::new(contract.clone(), move |host, method, args| {
+            dispatch_native(host, contract.clone(), handler.clone(), method, args)
         })
     }
 }

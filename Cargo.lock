@@ -340,6 +340,7 @@ dependencies = [
  "composition_host",
  "composition_lua",
  "core",
+ "futures-util",
  "libloading",
  "proptest",
  "rmp-serde",

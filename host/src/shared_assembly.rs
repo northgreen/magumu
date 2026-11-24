@@ -1,7 +1,7 @@
 //! 同源Rust装配与完整模块工厂的宿主适配，始终使用Application原目录和core树
 use crate::{Application, ComponentAssembly, PreparedAssembly};
 use composition_compat::{
-    Effect, Error, GuestContext, LocalFuture, Object, Result, Value,
+    Effect, Error, GuestContext, LocalExecutor, LocalFuture, Object, Result, Value,
     assembly::AssemblyDefinition,
     portable::{
         CallContext, ServiceObject,
@@ -27,16 +27,22 @@ fn prepare_local(prepared: PreparedComponent) -> Result<PreparedAssembly> {
     let dependencies = prepared.definition().requires.clone();
     Ok(
         PreparedAssembly::effects(contracts, dependencies, move |owner, executor| {
-            let prepared = prepared.clone();
-            Box::pin(async move {
-                let dependencies = resolve_dependencies(&owner, prepared.definition()).await?;
-                let context = CallContext::local(owner.clone(), owner.clone(), executor.clone());
-                let effect = prepared.activate(context, dependencies).await?;
-                Ok(effect.into_local(owner.core_owner(), executor))
-            })
+            Box::pin(activate_local(prepared.clone(), owner, executor))
         })?
         .with_children(children),
     )
+}
+
+/// 按声明解析依赖，激活回执仍记入真实业务owner。
+async fn activate_local(
+    prepared: PreparedComponent,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> Result<Effect> {
+    let dependencies = resolve_dependencies(&owner, prepared.definition()).await?;
+    let context = CallContext::local(owner.clone(), owner.clone(), executor.clone());
+    let effect = prepared.activate(context, dependencies).await?;
+    Ok(effect.into_local(owner.core_owner(), executor))
 }
 async fn resolve_dependencies(
     owner: &GuestContext,
@@ -116,23 +122,33 @@ fn prepare_remote(
         let requires = definition.requires.clone();
         Ok(
             PreparedAssembly::effects(provides, requires, move |owner, executor| {
-                let (factory, definition) = (factory.clone(), definition.clone());
-                Box::pin(async move {
-                    let dependencies = resolve_dependencies(&owner, &definition).await?;
-                    let args = dependencies
-                        .into_iter()
-                        .map(ServiceObject::into_value)
-                        .collect();
-                    let output = factory.in_context(owner.clone()).activate(args).await?;
-                    // 代码租约仍由NativeLibrary持有；外层保护绑定真实业务代次
-                    let output =
-                        composition_compat::language::bind_value(&executor, owner, output)?;
-                    Ok(Effect::read(output))
-                })
+                Box::pin(activate_remote(
+                    factory.clone(),
+                    definition.clone(),
+                    owner,
+                    executor,
+                ))
             })?
             .with_children(prepared_children),
         )
     })
+}
+
+/// 先调用冻结工厂，再将输出绑定到真实业务代次；代码租约不变。
+async fn activate_remote(
+    factory: ComponentFactoryClient,
+    definition: AssemblyDefinition,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> Result<Effect> {
+    let dependencies = resolve_dependencies(&owner, &definition).await?;
+    let args = dependencies
+        .into_iter()
+        .map(ServiceObject::into_value)
+        .collect();
+    let output = factory.in_context(owner.clone()).activate(args).await?;
+    let output = composition_compat::language::bind_value(&executor, owner, output)?;
+    Ok(Effect::read(output))
 }
 fn check_child(actual: &AssemblyDefinition, expected: &AssemblyDefinition) -> Result<()> {
     let actual_factory = serde_json::to_value(&actual.factory)

@@ -50,7 +50,8 @@ async fn observe(instance: Observer, context: CallContext) -> Result<CallEffect<
         "event": "observed",
         "text": text,
         "number": number,
-        "greeter_live": instance.greeter.in_context(context.clone()).live().await?,
+        "greeter_live": instance.greeter.in_context(context.clone())
+            .live().await?,
         "greeter_initializing": instance.greeter.in_context(context.clone())
             .initializing().await?,
         "echo_live": instance.audit.in_context(context.clone()).live().await?,
@@ -62,8 +63,10 @@ async fn observe(instance: Observer, context: CallContext) -> Result<CallEffect<
     let path = instance.path.clone();
     Ok(CallEffect::new(
         instance,
-        Box::new(move |_| {
-            Box::pin(async move { record(&path, serde_json::json!({"event": "released"})) })
-        }),
+        Box::new(move |_| Box::pin(released(path))),
     ))
+}
+
+async fn released(path: String) -> Result<()> {
+    record(&path, serde_json::json!({"event": "released"}))
 }

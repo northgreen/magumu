@@ -84,7 +84,13 @@ fn project_with(
         ..Default::default()
     }
 }
-#[derive(Clone, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "ui.tool_presenter.request", version = 2)]
 #[serde(deny_unknown_fields)]
 /// 不包含执行能力的工具结果快照
@@ -107,6 +113,7 @@ pub struct Request {
     serde::Serialize,
     serde::Deserialize,
     composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.tool_presenter.mode", version = 2)]
 #[serde(rename_all = "snake_case")]
@@ -118,7 +125,12 @@ pub enum Mode {
     Detail,
 }
 /// 将展示器绑定到宿主签发的原工具代次；名称本身不能证明来源
-#[derive(serde::Serialize, serde::Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "ui.tool_presenter.registration", version = 2)]
 pub struct Registration {

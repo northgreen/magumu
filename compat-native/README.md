@@ -41,8 +41,14 @@ composition_native::export_module!(module);
 
 固定宿主后晚编译模块、同源内置对照和失败回执测试：
 `cargo test -p composition_native --test shared`。
-源码在`tests/fixtures/shared_component.rs`，两条路径使用同一个生成Client。
-此夹具同时编译内置对照实现；完全未知实现的宿主隔离测试仍见`tests/dynamic.rs`
+正式业务源码在`../dual-components/src/lib.rs`，两条路径使用同一个生成Client。
+`tests/fixtures/shared_component.rs`仅提供旧测试角色名的别名，
+`../dual-components-module/src/lib.rs`仅提供cdylib薄入口。
+`shared`测试包含内置对照，不能作为宿主未知实现的证明。
+`tests/fixed_product.rs`固定未知宿主后晚编译正式工具展示器薄入口，
+检查宿主SHA-256、最终符号及Linux物理映像释放；两个测试入口共享进程级锁，
+避免默认并行测试污染全进程映像计数。
+通用未知模块场景另见`tests/dynamic.rs`。以上物理观测的平台边界为Linux（2026）
 
 `Module::from_shared`只导出完整portable接口对象；
 `Module::from_component`还导出同源输入、依赖、多接口、初始化和子图工厂。

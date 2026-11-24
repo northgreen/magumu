@@ -123,7 +123,9 @@ impl Contract {
             });
         }
         match value {
-            Value::Float(v) if !v.is_finite() => return Err(Error::ValueType("finite float")),
+            Value::Float(v) if !v.is_finite() => {
+                return Err(Error::ValueType("finite float"));
+            }
             Value::List(v) => {
                 for value in v {
                     Self::check_dynamic(value, path, depth + 1)?;

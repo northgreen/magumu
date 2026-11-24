@@ -172,7 +172,10 @@ def main():
                         {
                             "name": "local",
                             "adapter": "openai-chat-completions",
-                            "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions",
+                            "endpoint": (
+                                f"http://127.0.0.1:{server.server_port}"
+                                "/v1/chat/completions"
+                            ),
                             "models": [
                                 {
                                     "name": "runtime",
@@ -304,7 +307,8 @@ def main():
                         json.dumps(evidence, ensure_ascii=False, indent=2)
                     )
                 print(
-                    "PASS: 固定产品SHA256/真实本地SSE/Manager完整原生装配load+reload+unload/无重放/终端恢复"
+                    "PASS: 固定产品SHA256/真实本地SSE/"
+                    "Manager完整原生装配load+reload+unload/无重放/终端恢复"
                 )
             finally:
                 terminal.dispose()

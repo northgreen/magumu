@@ -8,6 +8,8 @@ use crate::{
     wire::{Request, Response},
 };
 mod codec;
+#[cfg(all(test, unix))]
+mod delegation_tests;
 #[cfg(test)]
 mod frame_tests;
 mod shared_calls;
@@ -168,7 +170,8 @@ impl Session {
                         continue;
                     }
                     if method == "$release" {
-                        scope.borrow_mut().handles.remove(&target);
+                        let removed = { scope.borrow_mut().handles.remove(&target) };
+                        drop(removed);
                         response = self.checked_step(&Request::Resume {
                             request: id,
                             result: Ok(Wire::Null),
@@ -202,9 +205,14 @@ impl Session {
                         }
                         None => Err(Error::Closed),
                     };
-                    let result = result
-                        .and_then(|v| encode(v, &mut scope.borrow_mut()))
-                        .map_err(|e| e.to_string());
+                    let result = match result {
+                        Ok(value) => {
+                            self.encode_delegated(value, &context, &scope, &executor)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    }
+                    .map_err(|e| e.to_string());
                     response = self.checked_step(&Request::Resume {
                         request: id,
                         result,
@@ -397,6 +405,14 @@ impl NativeLibrary {
     pub fn contract(&self) -> &Contract {
         &self.contract
     }
+    /// 版本化加载的独占物理映像路径，供逐代观测卸载；不代表调用权限
+    ///
+    /// 普通 `open` 不创建私有副本，因此返回 `None`
+    pub fn image_path(&self) -> Option<&Path> {
+        self.artifact
+            .as_ref()
+            .map(|artifact| artifact.as_ref().as_ref())
+    }
     /// 统计仍被对象、调用、逆操作或故障钉住的实例，不包含已释放的弱引用
     pub fn live_instances(&self) -> usize {
         self.sessions
@@ -439,13 +455,11 @@ impl Backend for NativeLibrary {
         let library = self.clone();
         let executor = executor.clone();
         executor.clone().endpoint(move |ctx, _| {
-            let library = library.clone();
-            let executor = executor.clone();
-            Box::pin(async move {
-                let object = library.object(&executor, ctx.clone())?;
-                ctx.provide_object(&executor, object).await?;
-                Ok(Effect::read(Value::Null))
-            })
+            Box::pin(shared_calls::provide_root(
+                library.clone(),
+                executor.clone(),
+                ctx,
+            ))
         })
     }
 }
@@ -462,32 +476,13 @@ fn guest_callback(
 ) -> Result<Endpoint> {
     let lease = guest_lease(&session, target, "callable".into())?;
     executor.clone().endpoint(move |ctx, value| {
-        let lease = lease.clone();
-        let session = lease.session.clone();
-        let executor = executor.clone();
-        let owner = owner.clone();
-        Box::pin(async move {
-            let _lease = lease;
-            let _pin = owner.pin().await?;
-            let scope = session.scope.clone();
-            let value = encode(value, &mut scope.borrow_mut())?;
-            let id = session.id();
-            session
-                .run(
-                    ctx,
-                    Request::Start {
-                        request: id,
-                        target,
-                        method: "$call".into(),
-                        arguments: vec![value],
-                    },
-                    scope,
-                    executor,
-                    owner,
-                )
-                .await
-                .or_else(|error| Ok(Effect::failed(error, None)))
-        })
+        Box::pin(shared_calls::invoke_callback(
+            lease.clone(),
+            ctx,
+            value,
+            executor.clone(),
+            owner.clone(),
+        ))
     })
 }
 fn guest_lease(session: &Rc<Session>, target: u64, fingerprint: String) -> Result<Rc<GuestLease>> {
@@ -524,75 +519,19 @@ fn guest_object(
     executor: LocalExecutor,
     owner: composition_core::ActivationOwner,
 ) -> Result<Object> {
-    // 工厂依赖只在该业务激活及其逆操作存活期间有效；普通方法传入的能力
-    // 仍由模块显式保留/释放，不能按任意请求结束批量撤销。
-    use composition_compat::ExportObject;
-    use composition_compat::portable::factory::ComponentFactory;
-    let activation_factory =
-        contract.fingerprint()? == ComponentFactory::contract().fingerprint()?;
-    let fingerprint = contract.fingerprint()?;
-    if session
-        .descriptors
-        .borrow()
-        .get(&target)
-        .is_some_and(|s| s != &fingerprint)
-    {
-        return Err(Error::ContractMismatch("原生对象身份的描述发生变化".into()));
-    }
-    session.descriptors.borrow_mut().insert(target, fingerprint);
-    let existing = session
-        .objects
-        .borrow()
-        .get(&target)
-        .and_then(Weak::upgrade);
-    let lease = existing.unwrap_or_else(|| {
-        let lease = Rc::new(GuestLease {
-            session: session.clone(),
-            target,
-        });
-        session
-            .objects
-            .borrow_mut()
-            .insert(target, Rc::downgrade(&lease));
-        lease
-    });
+    // 所有能力委托归真实 caller 的清理作用域，允许跨请求保存，
+    // 但不要求关闭整个 Application 才能打断同实例回传的 Session 环。
+    let lease = guest_lease(&session, target, contract.fingerprint()?)?;
     let export = executor.clone();
     let object_owner = owner.clone();
     Object::export_owner(&export, owner, contract, move |ctx, method, args| {
-        let lease = lease.clone();
-        let session = lease.session.clone();
-        let executor = executor.clone();
-        let owner = object_owner.clone();
-        Box::pin(async move {
-            let _lease = lease;
-            let scope = session.scope.clone();
-            let first = scope.borrow().next;
-            let arguments = args
-                .into_iter()
-                .map(|v| encode(v, &mut scope.borrow_mut()))
-                .collect::<Result<_>>()?;
-            let last = scope.borrow().next;
-            if activation_factory && method == "activate" && first != last {
-                session
-                    .retain_activation_inputs(&ctx, &executor, first, last)
-                    .await?;
-            }
-            let id = session.id();
-            session
-                .run(
-                    ctx,
-                    Request::Start {
-                        request: id,
-                        target,
-                        method,
-                        arguments,
-                    },
-                    scope,
-                    executor,
-                    owner,
-                )
-                .await
-                .or_else(|error| Ok(Effect::failed(error, None)))
-        })
+        Box::pin(shared_calls::invoke_object(
+            lease.clone(),
+            ctx,
+            method,
+            args,
+            executor.clone(),
+            object_owner.clone(),
+        ))
     })
 }

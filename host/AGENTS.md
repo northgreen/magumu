@@ -6,8 +6,12 @@
 - assembly.rs：ComponentAssembly/PreparedAssembly/InstalledComponent；Component派生的
   inject字段生成同一Dependency描述及resolve，input只接收可信宿主参数。
   install/install_in复用core挂载；多接口检查返回集合，初始化部分失败保留原回执清理。
+  install_prepared_in在根Active交接后继续保留ScopeLease，覆盖后代等待和显式错误清理；
+  交付句柄或清理完成才解除，Drop仅request_dispose，Faulted仍保留真实树和回执
   动态清单用PreparedAssembly::native保留Continue/自发布和受限Interfaces，不另建容器
 - shared_assembly.rs：PortableAssembly到同一ComponentAssembly的适配；
+  工厂闭包只克隆并转交activate_local/activate_remote，具名实现按原顺序
+  解析依赖、调用工厂并绑定业务owner，初始化回执仍由真实调用方记账。
   prepare_component_module冻结完整工厂和子工厂，激活只按requires授予能力。
   effects保留初始化结果和undo，with_children挂真实core子树并等待整树Active。
   外置业务输出用language::bind_value保护业务代次并保留origin，

@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-fn writer_rejects_oversized_null_and_repeated_output_without_partial_acceptance() {
+fn writer_rejects_invalid_output_without_partial_acceptance() {
     let mut output = FrameOutput::default();
     let user = (&mut output as *mut FrameOutput).cast();
     let bytes = [0x92, 2, 0xc0];

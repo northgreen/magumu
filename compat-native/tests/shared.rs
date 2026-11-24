@@ -216,7 +216,8 @@ async fn exercise(library: &NativeLibrary, external: bool) {
     };
     assert_eq!(counter_object.owner_identity(), business_owner);
     let code_owner = if external {
-        let identity = composition_compat::portable::factory::ComponentModule::interface_id();
+        use composition_compat::portable::factory::ComponentModule;
+        let identity = ComponentModule::interface_id();
         app.provider(&identity.key()).await.unwrap().unwrap()
     } else {
         business_owner

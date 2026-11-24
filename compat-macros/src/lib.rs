@@ -6,6 +6,7 @@ mod assembly;
 mod interface;
 mod native;
 mod portable_assembly;
+mod portable_value;
 mod value;
 mod value_identity;
 
@@ -52,6 +53,17 @@ pub fn native_interface(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_derive(ComponentValue, attributes(component_value))]
 pub fn derive_value(input: TokenStream) -> TokenStream {
     value::expand(parse_macro_input!(input as DeriveInput))
+        .unwrap_or_else(|error| error.into_compile_error())
+        .into()
+}
+
+/// 逐字段证明 DTO 可在内置与独立模块间传输。
+///
+/// 与 ComponentValue 同时派生；所有结构体字段和枚举分支都须满足
+/// PortableValue。类型别名及嵌套容器由 Rust trait 约束递归检查。
+#[proc_macro_derive(PortableValue)]
+pub fn derive_portable_value(input: TokenStream) -> TokenStream {
+    portable_value::expand(parse_macro_input!(input as DeriveInput))
         .unwrap_or_else(|error| error.into_compile_error())
         .into()
 }

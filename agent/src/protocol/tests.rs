@@ -3,6 +3,46 @@ use super::*;
 use composition_compat::{Shape, Value};
 
 #[test]
+fn portable_tool_execution_uses_mapped_wire_fields() {
+    fn proven<T: PortableValue>() {}
+    proven::<ToolExecution>();
+    proven::<<serde_json::Value as ProtocolField>::Wire>();
+    proven::<<Option<serde_json::Value> as ProtocolField>::Wire>();
+    proven::<<Option<ApprovalSource> as ProtocolField>::Wire>();
+    proven::<<Option<Error> as ProtocolField>::Wire>();
+
+    let original = ToolExecution {
+        tool_session: Some("session".into()),
+        tool_generation: 7,
+        approval: Some(ApprovalSource::Rule {
+            scope: ApprovalScope::Agent(9),
+            id: 3,
+        }),
+        id: "call".into(),
+        run: 4,
+        agent: 9,
+        name: "test".into(),
+        arguments: serde_json::json!({"limit": u64::MAX, "null": null}),
+        state: "failed".into(),
+        output: Some(serde_json::json!([true, {"text": "data"}])),
+        error: Some(Error::Knowledge(next_knowledge::Error::Timeout {
+            operation: "checker".into(),
+            millis: 42,
+        })),
+        progress: "done".into(),
+        started_ms: 11,
+        finished_ms: Some(12),
+    };
+    let value = original.clone().into_value().unwrap();
+    let Value::Record { type_name, fields } = &value else {
+        panic!("tool execution must keep its nominal record")
+    };
+    assert_eq!(type_name, "agent.tool_execution/v1");
+    assert!(matches!(fields["arguments"], Value::Map(_)));
+    assert_eq!(ToolExecution::from_value(value).unwrap(), original);
+}
+
+#[test]
 fn structured_errors_preserve_every_inspectable_field() {
     let errors = [
         Error::Conflict {

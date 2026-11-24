@@ -212,7 +212,9 @@ pub(crate) fn from_lua(
                 Value::Map(map.into())
             }
         }
-        _ => return Err(mlua::Error::external("unsupported cross-language value")),
+        _ => {
+            return Err(mlua::Error::external("unsupported cross-language value"));
+        }
     })
 }
 
@@ -275,7 +277,9 @@ pub(crate) fn to_lua(
             table.set_metatable(Some(tag))?;
             mlua::Value::Table(table)
         }
-        Value::Float(_) => return Err(mlua::Error::external("non-finite float")),
+        Value::Float(_) => {
+            return Err(mlua::Error::external("non-finite float"));
+        }
         Value::String(v) => mlua::Value::String(lua.create_string(v)?),
         Value::Bytes(v) => mlua::Value::UserData(lua.create_userdata(Bytes(v))?),
         Value::Handle(v) => mlua::Value::UserData(lua.create_userdata(Handle(v))?),

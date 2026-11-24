@@ -149,7 +149,16 @@ pub trait SourceAuthority {
 }
 
 /// 保留存储、授权、租约、预算和取消边界的业务错误
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "knowledge.error", version = 1)]
 pub enum Error {
     /// 当前实现不支持请求的能力

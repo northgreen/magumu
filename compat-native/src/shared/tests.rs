@@ -1,6 +1,9 @@
 //! 中立能力只在原实例中使用；已知对象Shape不退化为Dynamic
 use super::*;
-use composition_compat::{ExportObject, Shape, portable::factory::ComponentFactory};
+use composition_compat::{
+    ExportObject, Shape,
+    portable::{ServiceRef, factory::ComponentFactory},
+};
 
 #[test]
 fn transport_checks_instance_and_preserves_known_object_contract() {
@@ -20,10 +23,9 @@ fn transport_checks_instance_and_preserves_known_object_contract() {
         Err(Error::InvalidOperation(_))
     ));
     assert!(matches!(codec::encode(value, 41), Ok(Wire::Host(cap)) if cap.id == 7));
-    let shape =
-        <composition_compat::portable::ServiceRef<ComponentFactory> as ComponentValue>::shape(
-            &mut std::collections::BTreeMap::new(),
-        );
+    let shape = <ServiceRef<ComponentFactory> as ComponentValue>::shape(
+        &mut std::collections::BTreeMap::new(),
+    );
     assert_eq!(shape, Shape::Object(contract.interface));
 }
 #[test]
@@ -36,5 +38,9 @@ fn nested_callbacks_keep_their_direction_without_data_encoding_fallback() {
     let Wire::List(values) = codec::encode(value, 1).unwrap() else {
         panic!("list")
     };
-    assert!(matches!(&values[0], Wire::Guest(cap) if cap.id == 9 && cap.contract.is_none()));
+    let Wire::Guest(cap) = &values[0] else {
+        panic!("guest capability")
+    };
+    assert_eq!(cap.id, 9);
+    assert!(cap.contract.is_none());
 }

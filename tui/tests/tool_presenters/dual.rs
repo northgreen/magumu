@@ -40,7 +40,8 @@ async fn install(fixture: &Fixture, library: &NativeLibrary, external: bool) -> 
         })
         .await
         .unwrap();
-        let name = composition_compat::portable::factory::ComponentModule::interface_id().key();
+        use composition_compat::portable::factory::ComponentModule;
+        let name = ComponentModule::interface_id().key();
         let scope = app
             .scope_root("presenter.prepare", vec![name.clone()])
             .await

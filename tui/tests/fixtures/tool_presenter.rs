@@ -40,7 +40,10 @@ async fn present(mut args: Vec<Wire>) -> Result<NativeEffect, String> {
     Ok(NativeEffect::read(Document::text(label).into_wire()?))
 }
 
-async fn activate(host: Host, mut args: Vec<Wire>) -> Result<NativeEffect, String> {
+async fn activate(
+    host: Host,
+    mut args: Vec<Wire>,
+) -> Result<NativeEffect, String> {
     let Wire::Host(registry) = args.remove(0) else {
         return Err("registry capability required".into());
     };

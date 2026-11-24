@@ -317,12 +317,21 @@ impl Application {
         };
         let definition = prepared.component(self.executor(), self.interfaces())?;
         let component = self.mount_in(parent, definition).await?;
+        // mount只保护根Active之前；交付整树句柄前持续保留取消回收责任。
+        // 显式失败清理也可能被取消，只有清理完成或成功交付才能解除。
+        let guard = crate::ScopeLease {
+            runtime: self.runtime(),
+            id: component,
+            released: std::cell::Cell::new(false),
+        };
         if let Err(error) =
             crate::portable_assembly::wait_graph(self, component, prepared.node_count()).await
         {
             self.retire(component).await?;
+            guard.released.set(true);
             return Err(error);
         }
+        guard.released.set(true);
         Ok(InstalledComponent {
             component,
             interfaces: names,
@@ -351,7 +360,9 @@ async fn activate_factory(
 ) -> Result<Effect> {
     spawn_children(&owner, children).await?;
     let effect = match factory {
-        ActivationFactory::Native { factory, .. } => return factory(owner, input).await,
+        ActivationFactory::Native { factory, .. } => {
+            return factory(owner, input).await;
+        }
         ActivationFactory::Effects(factory) => factory(owner.clone(), executor.clone()).await?,
         ActivationFactory::Objects(factory) => {
             let objects = factory(owner.clone(), executor.clone()).await?;

@@ -135,9 +135,8 @@ pub(super) async fn prepare(
         // library 随 Prepared 及其工厂保留，返回对象继续固定对应代码映像
         let library = unsafe { composition_native::NativeLibrary::open_versioned(&config.path) }
             .map_err(bridge)?;
-        if library.contract().interface
-            == composition_compat::portable::factory::ComponentModule::interface_id()
-        {
+        use composition_compat::portable::factory::ComponentModule;
+        if library.contract().interface == ComponentModule::interface_id() {
             return Err(Error::Configuration(
                 "ComponentModule/v1必须使用assembly目标及显式definition/inputs".into(),
             ));

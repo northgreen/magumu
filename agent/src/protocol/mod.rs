@@ -14,7 +14,7 @@
 //! 内层 crate::Result 则是成功传输的业务结果。agent.error/v1 是后者的
 //! 具名枚举，不能把它转成外层错误，否则会丢失 Conflict 等可检查字段。
 use crate::*;
-use composition_compat::{ComponentValue, Data};
+use composition_compat::{ComponentValue, Data, PortableValue};
 use std::{collections::BTreeMap, path::PathBuf};
 
 mod fields;
@@ -27,10 +27,12 @@ use fields::ProtocolField;
 
 /// 固定记录的独立 wire DTO；关联类型让开放 JSON 字段明确成为 Data。
 macro_rules! wire_struct {
-    ($module:ident, $domain:ident, $name:literal, {$($field:ident: $ty:ty),* $(,)?}) => {
+    ($(#[$proof:meta])* $module:ident, $domain:ident, $name:literal,
+     {$($field:ident: $ty:ty),* $(,)?}) => {
         mod $module {
             use super::*;
             #[derive(ComponentValue)]
+            $(#[$proof])*
             #[component_value(name = $name, version = 1)]
             pub(super) struct Dto {
                 $(pub(super) $field: <$ty as ProtocolField>::Wire,)*
@@ -57,13 +59,14 @@ macro_rules! wire_struct {
 }
 /// 分组声明三种枚举分支，生成严格的名义分支和完整字段，不解析文本标签。
 macro_rules! wire_enum {
-    ($module:ident, $domain:ident, $name:literal,
+    ($(#[$proof:meta])* $module:ident, $domain:ident, $name:literal,
      units [$($unit:ident),* $(,)?],
      tuples [$($tuple:ident($tuple_field:ident: $ty:ty)),* $(,)?],
      records [$($record:ident {$($field:ident: $field_ty:ty),* $(,)?}),* $(,)?]) => {
         mod $module {
             use super::*;
             #[derive(ComponentValue)]
+            $(#[$proof])*
             #[component_value(name = $name, version = 1)]
             pub(super) enum Dto {
                 $($unit,)*

@@ -3,7 +3,9 @@
 use super::*;
 pub(super) fn encode(value: Value, scope: &mut Scope) -> Result<Wire> {
     Ok(match value {
-        Value::Transport(_) => return Err(Error::ValueType("decoded host capability")),
+        Value::Transport(_) => {
+            return Err(Error::ValueType("decoded host capability"));
+        }
         Value::Null => Wire::Null,
         Value::Bool(v) => Wire::Bool(v),
         Value::Integer(v) => Wire::Integer(v),

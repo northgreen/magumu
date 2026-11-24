@@ -51,7 +51,7 @@ async fn verify_lua_lifecycle() {
 }
 
 #[tokio::test]
-async fn forged_binding_is_rejected_and_broken_presenter_only_causes_ui_fallback() {
+async fn forged_binding_is_rejected_and_broken_presenter_falls_back() {
     tokio::task::LocalSet::new()
         .run_until(verify_broken_presenter())
         .await;
@@ -136,7 +136,7 @@ async fn verify_slow_presenter() {
 }
 
 #[tokio::test]
-async fn late_native_replacement_does_not_replay_tools_and_keeps_code_until_handles_drop() {
+async fn late_native_replacement_keeps_code_without_replaying_tools() {
     tokio::task::LocalSet::new()
         .run_until(verify_native_replacement())
         .await;

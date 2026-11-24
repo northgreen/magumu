@@ -8,6 +8,8 @@ mod component;
 mod fixture;
 #[path = "../../tests/fixtures/dual_observer.rs"]
 mod observer;
+#[path = "native_revocation_tests.rs"]
+mod revocation;
 
 #[test]
 fn formal_native_subtree_releases_replaced_code_without_shutdown() {
@@ -39,43 +41,17 @@ fn formal_native_subtree_releases_replaced_code_without_shutdown() {
 }
 
 async fn formal(library: PathBuf, consumer: PathBuf, directory: &Path) {
-    use composition_dual_components::{
-        Deployment, DeploymentInputs, EchoClient, EchoInputs, GreeterInputs,
-    };
+    use composition_dual_components::EchoClient;
     let app = Application::new();
     app.start().await.unwrap();
     let manager = Manager::install(app.clone(), Tools::default())
         .await
         .unwrap();
+    let mut previous_code = None;
+    #[cfg(target_os = "linux")]
+    let mut previous_images = std::collections::BTreeSet::new();
     for prefix in ["First:", "Second:"] {
-        let prepared = Deployment::prepare_portable(DeploymentInputs {
-            greeter: GreeterInputs {
-                prefix: prefix.into(),
-            },
-            echo: EchoInputs {
-                greeter_name: "greeter".into(),
-                suffix: "!".into(),
-                fail_initialize: false,
-                fail_cleanup: false,
-                with_child: true,
-            },
-        })
-        .unwrap();
-        let config = ComponentConfig {
-            name: "formal".into(),
-            backend: ComponentBackend::Native,
-            backend_version: 1,
-            backend_options: serde_json::json!({}),
-            limits: Default::default(),
-            path: library.clone(),
-            target: ComponentTarget::Assembly {
-                definition: Box::new(prepared.definition().clone()),
-                inputs: prepared.inputs().clone(),
-                ui: false,
-            },
-            requires: vec![],
-            entry: None,
-        };
+        let config = formal_config(&library, prefix);
         manager.load(config.clone(), None).await.unwrap();
         let filename = if prefix == "First:" {
             "first.jsonl"
@@ -112,9 +88,59 @@ async fn formal(library: PathBuf, consumer: PathBuf, directory: &Path) {
             client.greet("PTY".into()).await.unwrap().0,
             format!("{prefix}PTY!")
         );
+        let binding = app.provider("dual.echo/v1").await.unwrap().unwrap();
         drop(client);
         scope.close().await.unwrap();
+
+        // 新代保持Active时独立等待旧代清理，不能借最终卸载冲掉泄漏。
+        if let Some(code) = previous_code.take() {
+            released_while_active(&app, &manager, code, binding).await;
+            #[cfg(target_os = "linux")]
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while !mapped_native_images().is_disjoint(&previous_images) {
+                    let actual = app.provider("dual.echo/v1").await.unwrap();
+                    assert_eq!(actual, Some(binding));
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("旧映像应在新代Active时释放");
+            #[cfg(target_os = "linux")]
+            assert!(
+                mapped_native_images().is_disjoint(&previous_images),
+                "旧映像仍驻留: old={previous_images:?} current={:?}",
+                mapped_native_images()
+            );
+            let scope = app
+                .scope_root("formal.after-cleanup", vec!["dual.echo/v1".into()])
+                .await
+                .unwrap();
+            let client = EchoClient::new(
+                scope.require("dual.echo/v1").await.unwrap(),
+                scope.context(),
+            )
+            .unwrap();
+            let greeting = client.greet("PTY".into()).await.unwrap().0;
+            assert_eq!(greeting, "Second:PTY!");
+            drop(client);
+            scope.close().await.unwrap();
+        }
+        previous_code = Some(
+            manager.records.borrow()["formal"]
+                .prepared
+                .library
+                .as_ref()
+                .unwrap()
+                .clone(),
+        );
+        assert!(previous_code.as_ref().unwrap().live_instances() > 0);
+        #[cfg(target_os = "linux")]
+        {
+            previous_images = mapped_formal_images(&library);
+            assert_eq!(previous_images.len(), 1, "当前正式业务唯一映像");
+        }
     }
+    drop(previous_code);
     manager.unload("formal").await.unwrap();
     let result = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         while !manager.list().await.unwrap().retained_code.is_empty() {
@@ -125,6 +151,90 @@ async fn formal(library: PathBuf, consumer: PathBuf, directory: &Path) {
     assert!(result.is_ok(), "{:?}", app.status().await.unwrap());
     app.shutdown().await.unwrap();
     assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+/// 准备完整正式子图；只变更输入前缀，不在宿主测试里复制业务契约。
+fn formal_config(library: &Path, prefix: &str) -> ComponentConfig {
+    use composition_dual_components::{Deployment, DeploymentInputs, EchoInputs, GreeterInputs};
+    let prepared = Deployment::prepare_portable(DeploymentInputs {
+        greeter: GreeterInputs {
+            prefix: prefix.into(),
+        },
+        echo: EchoInputs {
+            greeter_name: "greeter".into(),
+            suffix: "!".into(),
+            fail_initialize: false,
+            fail_cleanup: false,
+            with_child: true,
+        },
+    })
+    .unwrap();
+    ComponentConfig {
+        name: "formal".into(),
+        backend: ComponentBackend::Native,
+        backend_version: 1,
+        backend_options: serde_json::json!({}),
+        limits: Default::default(),
+        path: library.into(),
+        target: ComponentTarget::Assembly {
+            definition: Box::new(prepared.definition().clone()),
+            inputs: prepared.inputs().clone(),
+            ui: false,
+        },
+        requires: vec![],
+        entry: None,
+    }
+}
+
+async fn released_while_active(
+    app: &Application,
+    manager: &Manager,
+    old: composition_native::NativeLibrary,
+    binding: composition_core::BindingId,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let inventory = manager.list().await.unwrap();
+            let current = inventory.modules.iter().find(|m| m.name == "formal");
+            let current = current.unwrap();
+            assert_eq!(current.state, inventory::ModuleState::Active);
+            assert!(current.native_instances > 0);
+            let actual = app.provider("dual.echo/v1").await.unwrap();
+            assert_eq!(actual, Some(binding));
+            if old.live_instances() == 0 && inventory.retained_code.is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("新代Active期间旧代码应独立完成异步清理");
+    assert_eq!(old.live_instances(), 0);
+    assert!(old.try_close().is_ok());
+}
+
+#[cfg(target_os = "linux")]
+fn mapped_formal_images(source: &Path) -> std::collections::BTreeSet<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let expected = Sha256::digest(std::fs::read(source).unwrap());
+    mapped_native_images()
+        .into_iter()
+        .filter(|path| {
+            let bytes = std::fs::read(path);
+            bytes.is_ok_and(|bytes| Sha256::digest(bytes) == expected)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn mapped_native_images() -> std::collections::BTreeSet<PathBuf> {
+    std::fs::read_to_string("/proc/self/maps")
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains("composition-module-"))
+        .filter_map(|line| line.split_whitespace().nth(5))
+        .map(PathBuf::from)
+        .collect()
 }
 
 #[test]

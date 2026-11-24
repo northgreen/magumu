@@ -10,16 +10,24 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
   防止Serde缓冲枚举内容后恢复位置数组；共享契约Serde定义变化时同步这里的
   原生读取形状和全变体测试。合法arguments/List/Tuple仍为array
 - sdk.rs：模块端单线程future轮询、独立请求恢复、Host能力调用和一次性逆操作回执
+- sdk/targets.rs：本地目标租约、导出批次与安全点回收。
+  编码全体递归值和全部参数期间只保留本地租约，不逐元素提交Export；
+  排队调用取消或部分编码失败直接丢弃批次。批次经Host通道转交Module，
+  sdk/entry.rs完成整条Response的二进制编码后才提交导出并调用writer。
+  整帧编码失败不提交导出，但已登记业务undo仍保留，ABI故障仍须钉住实例。
+  sdk/entry.rs同时提供ABI工厂宏；sdk::step和export_module公开路径不变
 - portable.rs：自动导出宏生成的数据方法到SDK的适配，拒绝直接搬运GuestContext/LocalUndo
 - typed.rs：NativeValue、Callback/RemoteObject及Published对象/回调、EffectValue；native_interface生成NativeExport，Host作为受控能力注入
 - shared/：正式portable接口的完整Value/Wire适配，from_shared不筛除方法，
   from_component只构造ComponentModule/v1根。CallContext按实例domain检查能力，
   自调用和宿主调用都通过受管$invoke_shared转交真实caller，回执仍归core。
   常见Error用版本化二进制错误信封保留分类，低层原生文本错误保持NativeRemote。
-  同一中立CallContext内的Host请求用异步Mutex非阻塞排队，不创建反应器；
+  同一中立CallContext内的Host请求用futures异步Mutex非阻塞排队；
+  不使用会在poll时登记模块TLS的Tokio同步原语，避免钉住宿主线程上的映像。
   低层Host仍是单待恢复槽，不能把busy限制泄漏给并发中立客户端。
-  未转交宿主且业务放弃的guest目标仍由SDK对象表保留至实例销毁；
-  不能宣称此场景已具备Rust引用计数回收，阶段六须单列驻留压力验收。
+  模块本地能力持有独立租约；未导出且本地引用归零的guest目标在下一次
+  step安全点回收，不等待实例销毁。宿主导出引用与本地租约分别追踪，
+  Release只撤销对应导出，不能销毁仍被模块本地能力持有的目标。
   factory的create/describe/prepare不执行业务initialize；子图由host装配。
   tests/shared.rs直接引用dual-components正式业务crate，
   fixtures/shared_component.rs只保留旧测试角色名的显式别名。
@@ -27,10 +35,14 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
   失败清理在子进程中保留Faulted代码，退出后才删除测试映像
 - loader/mod.rs：可信库加载、版本检查、实例/代码租约、宿主回调调度与回执执行
 - loader/codec.rs：动态Value/Wire转换，能力只解析已委托的实例内ID
-- loader/shared_calls.rs：完整ComponentFactory/v1的activate输入能力在初始化前
+- loader/shared_calls.rs：activate及普通方法参数、宿主返回能力都在传递时
   向真实caller登记释放回执，业务及嵌套回执清理完成后才移除本次授予的ID。
   同实例父子依赖不会在宿主表形成永久Session环；故障清理仍保留能力与代码。
-  普通方法的能力不按请求结束批量撤销
+  普通方法的能力不按请求结束批量撤销。登记闭包持有本批ID的待接收守卫；
+  endpoint创建失败、实时撤权或core未执行时，最后闭包引用释放即回滚本批。
+  core接受后闭包随运行时工作保留，取消观察不抢先删除；实际执行登记时
+  守卫交给undo，只有caller清理才能释放。Faulted不回滚，不重写原授权链。
+  对象调用装配闭包只克隆并转交具名invoke_object实现
 - examples/host.rs：固定宿主；examples/module为独立构建模块及Lua客户端
 
 语言VM可以用Host.forget_guest撤销本实例生成的派生对象，target0不得移除。模块销毁显式clear calls/undos/objects以打断闭包捕获Host形成的本地Rc环；不能用此路径掩盖failed inverse，Faulted Session仍保留代码
@@ -49,7 +61,12 @@ Capability.contract和Complete.receipt必须显式存在，不能让Option缺字
 create无外部副作用，destroy不得跨ABI panic；
 export_module捕获unwind但不能防止abort或内存破坏
 
-Root对象、派生对象、在途请求和逆操作持有Session/库租约。GuestLease按模块target去重，最后引用释放后发送Release；模块target描述不能中途变更。Host能力表属于模块实例，显式release或销毁释放，不能把数字ID当成跨实例授权。根对象target=0保留到Session销毁
+Root对象、派生对象、在途请求和逆操作持有Session/库租约。
+GuestLease按模块target去重，最后宿主引用释放后发送Release；模块target
+描述不能中途变更。模块本地租约独立于宿主导出引用，Release后本地调用仍有效。
+Host能力表属于模块实例；显式release、真实caller作用域清理或实例销毁释放
+委托，不在单次请求结束时清空跨请求能力。不能把数字ID当成跨实例授权。
+根对象target=0保留到Session销毁；Faulted清理必须钉住能力和代码
 
 结果解码和输出契约错误必须保留模块回执。逆操作失败、ABI故障或损坏响应必须保留Session和代码，try_close不能越过残留实例。不得把故障钉住当成正常资源泄漏而强制清空；实际无法安全自动恢复时保留到进程退出
 

@@ -24,10 +24,12 @@ mod json;
 mod kernel;
 pub mod language;
 pub mod portable;
+mod portable_value;
 pub use json::{json_decode, json_encode};
+pub use portable_value::PortableValue;
 mod object;
 pub use composition_compat_macros::{
-    Component, ComponentValue, component_interface, native_interface,
+    Component, ComponentValue, PortableValue, component_interface, native_interface,
 };
 pub use convert::{ComponentValue, ExportObject, ObjectRef, TypedEffect};
 pub use kernel::Kernel;

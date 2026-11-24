@@ -28,6 +28,9 @@ ContractDescriptor构造时完整校验并冻结类型图及规范指纹，
 portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值没有自动卸载析构，避免描述图跨每次映像加载遗留。宿主本地固定接口的描述缓存与此边界区分
 - `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
+- `portable_value.rs`：PortableValue及容器传递证明，DTO用同名派生逐字段
+  检查；Callback/ServiceRef支持双部署，Endpoint/ObjectRef只保留本地转换。
+  Value保持显式Dynamic协议，不承诺把传输能力转换成本地专用句柄。
 - `portable/`：显式双部署的CallContext、CallEffect、ServiceRef/Callback和完整
   ComponentModule/ComponentFactory v1。内部直接Value；Transport分支只在模块内部
   表示实例能力，宿主ABI解码必须恢复Object/Endpoint，数据输入及Lua/缓存拒绝裸标识。
@@ -46,7 +49,8 @@ portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值�
   输入Shape和名义types、requires/provides完整Contract、每节点backend_options及子图
   分别声明。验证限制16层/256节点并拒绝重复提供者，不执行工厂或把inputs塞入语言选项。
   Rust宿主资源输入仍保持独立类型，跨ABI不能传Rc
-  input_json是配置边界的纯值编码：普通JSON保持Data语义，名义值使用严格
+  assembly/input_json.rs是配置边界的纯值编码，公开路径仍为
+  assembly::input_json：普通JSON保持Data语义，名义值使用严格
   $composition_input/version=1封装；拒绝重复字段、未知版本、越界和任意能力。
   编码保留Record/Variant身份、Signed/Unsigned区别及Bytes，不改变输入契约校验
 

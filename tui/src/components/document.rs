@@ -400,7 +400,7 @@ mod native_tests {
         assert!(serialized["foreground"].is_null() && serialized["background"].is_null());
     }
     #[test]
-    fn native_payload_counter_matches_actual_json_including_blocks_and_escaping() {
+    fn native_payload_counter_matches_json_with_blocks_and_escaping() {
         for alignment in [
             None,
             Some(Alignment::Left),

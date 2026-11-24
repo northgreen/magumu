@@ -67,7 +67,7 @@ mod contract_tests {
         );
     }
     #[tokio::test]
-    async fn generated_presenter_uses_the_same_readonly_projection_as_the_native_fast_path() {
+    async fn generated_and_native_presenters_have_equal_readonly_projection() {
         let execution = ToolExecution {
             tool_session: None,
             tool_generation: 1,

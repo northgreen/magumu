@@ -7,8 +7,17 @@ use composition_compat::{Contract, Error, ExportObject, Shape, Value, ValueMap};
 use composition_host::Application;
 use composition_native::NativeLibrary;
 
+// /proc/self/maps是进程级观察；两个入口必须覆盖构建、运行及最终断言。
+// 辅助函数不再充当test入口，避免物理门禁递归获取同一把锁。
+static PRODUCT_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn fixed_unknown_host_consumes_official_presenter() {
+    let _isolation = PRODUCT_GATE.lock().unwrap();
+    consume_official_presenter();
+}
+
+fn consume_official_presenter() {
     let mut fixture = fixture::Fixture::new();
     // 检查最终链接产物，不以Cargo曾编译过哪些dev-dependency判断未知性。
     let symbols = std::process::Command::new("nm")
@@ -58,8 +67,9 @@ fn fixed_unknown_host_consumes_official_presenter() {
 /// 显式物理卸载门禁与功能验收分开；保留全部20轮观测后再拒绝驻留
 #[test]
 fn official_presenter_physical_unload_gate() {
+    let _isolation = PRODUCT_GATE.lock().unwrap();
     assert!(std::env::var_os("RUNTIME_PROJECT_MODE").is_none());
-    fixed_unknown_host_consumes_official_presenter();
+    consume_official_presenter();
     assert_eq!(
         residency()["mapped_images"],
         0,
@@ -233,9 +243,10 @@ async fn exercise(path: &std::path::Path, round: usize) {
     }
     assert_eq!(library.live_instances(), 0);
     assert!(library.try_close().is_ok());
+    let resources = residency();
     println!(
-        "UNKNOWN_ROUND {round} fingerprint={fingerprint} instances=0 endpoints=0 {}",
-        residency()
+        "UNKNOWN_ROUND {round} fingerprint={fingerprint} \
+         instances=0 endpoints=0 {resources}"
     );
 }
 /// 内核映射观测不等同于NativeLibrary代码租约计数

@@ -52,12 +52,21 @@ wire_struct!(interaction, Interaction, "agent.interaction", {
 wire_struct!(mail, Mail, "agent.mail", {
     id: Id, from: Id, to: Id, task: Option<Id>, reply_to: Option<Id>, text: String,
 });
-wire_struct!(tool_execution, ToolExecution, "agent.tool_execution", {
+wire_struct!(#[derive(PortableValue)]
+tool_execution, ToolExecution, "agent.tool_execution", {
     tool_session: Option<String>, tool_generation: u64,
     approval: Option<ApprovalSource>, id: String, run: Id, agent: Id, name: String,
     arguments: serde_json::Value, state: String, output: Option<serde_json::Value>,
     error: Option<Error>, progress: String, started_ms: u64, finished_ms: Option<u64>,
 });
+// 证明跟随真实 DTO：JSON 字段经 ProtocolField 转为 Data，
+// approval/error 则递归检查各自的 wire DTO，不要求业务 JSON 实现证明。
+impl PortableValue for ToolExecution {
+    fn __check_portable_fields() {
+        fn check<T: PortableValue>() {}
+        check::<tool_execution::Dto>();
+    }
+}
 wire_struct!(snapshot, Snapshot, "agent.snapshot", {
     approval: ApprovalPolicy, sequence: u64, next_id: Id,
     agents: BTreeMap<Id, Agent>, tasks: BTreeMap<Id, Task>,

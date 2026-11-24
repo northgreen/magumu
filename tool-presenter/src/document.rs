@@ -1,7 +1,13 @@
 //! 工具展示与 TUI 共用的拥有型文档协议，不依赖窗口或主题实现
 
 #[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.document", version = 2)]
 #[serde(default, deny_unknown_fields)]
@@ -17,7 +23,13 @@ pub struct Document {
     pub pages: Vec<Vec<DocumentLine>>,
 }
 #[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.document.style", version = 2)]
 #[serde(default, deny_unknown_fields)]
@@ -36,7 +48,13 @@ pub struct DocumentStyle {
     pub remove: u16,
 }
 #[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.document.span", version = 2)]
 #[serde(default, deny_unknown_fields)]
@@ -48,7 +66,13 @@ pub struct DocumentSpan {
     pub style: DocumentStyle,
 }
 #[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.document.line", version = 2)]
 #[serde(default, deny_unknown_fields)]
@@ -62,7 +86,13 @@ pub struct DocumentLine {
     pub alignment: Option<String>,
 }
 #[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.document.item", version = 2)]
 #[serde(default, deny_unknown_fields)]
@@ -74,7 +104,12 @@ pub struct DocumentItem {
     pub style: DocumentStyle,
 }
 #[derive(
-    Clone, Debug, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.document.block", version = 2)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

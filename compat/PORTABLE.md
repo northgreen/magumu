@@ -1,5 +1,173 @@
 # Rust 组件双部署
 
+portable 方法的所有参数和结果（含 CallEffect 内值）必须实现
+`PortableValue`。标量、Data、Bytes 以及标准容器已有实现；容器要求其
+元素也可移植。业务 DTO 使用 `#[derive(ComponentValue, PortableValue)]`，
+每个字段及枚举分支均经类型检查，不依赖签名文本黑名单。
+类型别名不会改变证明。普通 ComponentValue 的本地 Endpoint / ObjectRef
+支持保持不变；可移植能力使用 Callback / ServiceRef。
+
+```rust
+use composition_compat::{ComponentValue, PortableValue};
+use composition_compat::portable::{Callback, ServiceRef};
+#[derive(ComponentValue, PortableValue)]
+struct Request<T> { callbacks: Vec<Option<Callback>>, payload: T }
+#[derive(ComponentValue, PortableValue)]
+enum Reply<T> { Empty, Data { payload: T } }
+#[derive(ComponentValue, PortableValue)]
+struct Chain<T> { value: T, next: Option<Box<Chain<T>>> }
+fn prove<T: PortableValue>() {}
+prove::<Request<String>>();
+prove::<Reply<Vec<Option<u64>>>>();
+prove::<Chain<String>>();
+```
+
+判定依据是实际类型，不禁止碰巧同名的合法别名：
+
+```rust
+use composition_compat::{Result, component_interface};
+type Endpoint = composition_compat::portable::Callback;
+struct Api;
+#[component_interface(namespace="check", name="alias", version=1, portable)]
+impl Api {
+    pub fn relay(&self, callback: Endpoint) -> Result<Endpoint> { Ok(callback) }
+}
+```
+
+普通本地接口继续接受原句柄及其 DTO，不强加 portable 证明：
+
+```rust
+use composition_compat::{
+    ComponentValue, Endpoint, ObjectRef, Result, component_interface,
+};
+struct Target;
+#[component_interface(namespace="check", name="target", version=1)]
+impl Target { pub fn ready(&self) -> Result<()> { Ok(()) } }
+#[derive(ComponentValue)]
+struct LocalDto { callback: Endpoint, service: ObjectRef<Target> }
+struct LocalApi;
+#[component_interface(namespace="check", name="local_api", version=1)]
+impl LocalApi {
+    pub fn relay(&self, value: LocalDto) -> Result<LocalDto> { Ok(value) }
+}
+```
+
+泛型 DTO 只为可移植的具体实例提供证明：
+
+```compile_fail,E0277
+use composition_compat::{ComponentValue, PortableValue, Endpoint};
+#[derive(ComponentValue, PortableValue)]
+struct Request<T> { value: Vec<Option<T>> }
+fn prove<T: PortableValue>() {}
+prove::<Request<Endpoint>>();
+```
+
+显式派生也不能为本地能力伪造证明：
+
+```compile_fail
+use composition_compat::{ComponentValue, PortableValue, Endpoint};
+type Local = Endpoint;
+#[derive(ComponentValue, PortableValue)]
+struct Invalid { callbacks: Vec<Option<Local>> }
+```
+
+```compile_fail
+use composition_compat::{ComponentValue, PortableValue, Endpoint};
+type Local = Endpoint;
+#[derive(ComponentValue, PortableValue)]
+enum Invalid { Empty, Callback { value: Option<Vec<Local>> } }
+```
+
+```compile_fail
+use composition_compat::{
+    ComponentValue, PortableValue, ObjectRef, Result, component_interface,
+};
+struct LocalApi;
+#[component_interface(namespace="check", name="local", version=1)]
+impl LocalApi { pub fn ready(&self) -> Result<()> { Ok(()) } }
+type Local = ObjectRef<LocalApi>;
+#[derive(ComponentValue, PortableValue)]
+struct Invalid { objects: Vec<Option<Local>> }
+```
+
+## 类型边界回归（2026）
+
+别名不能让本地端点进入参数：
+
+```compile_fail
+use composition_compat::{Endpoint, Result, component_interface};
+type Local = Endpoint;
+struct Api;
+#[component_interface(namespace="check", name="alias_arg", version=1, portable)]
+impl Api {
+    pub fn accept(&self, value: Local) -> Result<()> { Ok(()) }
+}
+```
+
+别名不能让本地端点进入返回值：
+
+```compile_fail
+use composition_compat::{Endpoint, Result, component_interface};
+type Local = Endpoint;
+struct Api;
+#[component_interface(namespace="check", name="alias_out", version=1, portable)]
+impl Api {
+    pub fn produce(&self) -> Result<Local> { unreachable!() }
+}
+```
+
+对象别名不能进入嵌套参数或返回值：
+
+```compile_fail
+use composition_compat::{ObjectRef, Result, component_interface};
+struct LocalApi;
+#[component_interface(namespace="check", name="local", version=1)]
+impl LocalApi { pub fn ready(&self) -> Result<()> { Ok(()) } }
+type Local = ObjectRef<LocalApi>;
+struct Api;
+#[component_interface(namespace="test", name="object_arg", version=1, portable)]
+impl Api {
+    pub fn accept(&self, value: Vec<Option<Local>>) -> Result<()> { Ok(()) }
+}
+```
+
+```compile_fail
+use composition_compat::{ObjectRef, Result, component_interface};
+struct LocalApi;
+#[component_interface(namespace="check", name="local", version=1)]
+impl LocalApi { pub fn ready(&self) -> Result<()> { Ok(()) } }
+type Local = ObjectRef<LocalApi>;
+struct Api;
+#[component_interface(namespace="test", name="object_out", version=1, portable)]
+impl Api {
+    pub fn produce(&self) -> Result<Option<Vec<Local>>> { Ok(None) }
+}
+```
+
+普通 DTO 仍能用于本地接口，但不能隐式成为 portable 参数或输出：
+
+```compile_fail
+use composition_compat::{ComponentValue, Endpoint, Result, component_interface};
+#[derive(ComponentValue)]
+struct Dto { value: Vec<Option<Endpoint>> }
+struct Api;
+#[component_interface(namespace="check", name="dto_arg", version=1, portable)]
+impl Api {
+    pub fn accept(&self, value: Dto) -> Result<()> { Ok(()) }
+}
+```
+
+```compile_fail
+use composition_compat::{ComponentValue, Endpoint, Result, component_interface};
+#[derive(ComponentValue)]
+struct Dto { value: Option<Vec<Endpoint>> }
+struct Api;
+#[component_interface(namespace="check", name="dto_out", version=1, portable)]
+impl Api {
+    pub fn produce(&self) -> Result<Dto> { unreachable!() }
+}
+```
+
 `component_interface(..., portable)` 与 `#[component(portable)]` 显式选择
 可部署边界。同一业务 crate 只声明一次方法、依赖和输入；内置安装与独立
 cdylib 入口复用这份声明。业务 crate 不依赖动态加载器

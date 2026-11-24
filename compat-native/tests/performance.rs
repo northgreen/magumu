@@ -7,7 +7,7 @@ mod allocator;
 mod fixture;
 #[path = "performance/service.rs"]
 mod service;
-use composition_compat::{ComponentValue, ExportObject};
+use composition_compat::{ComponentValue, ExportObject, portable::factory::ComponentModule};
 use composition_host::{Application, ComponentAssembly};
 use composition_native::{NativeLibrary, Wire, codec};
 use service::{Echo, EchoClient, EchoInputs};
@@ -23,7 +23,8 @@ fn local_ffi_codec_and_twenty_unloads() {
          fn module() -> composition_native::sdk::Module {{\n\
          composition_native::sdk::Module::from_component::<Echo>() }}\n\
          composition_native::export_module!(module);\n\
-         #[unsafe(no_mangle)] pub extern \"C\" fn measure_stat(i: usize) -> u64 {{\n\
+         #[unsafe(no_mangle)]\n\
+         pub extern \"C\" fn measure_stat(i: usize) -> u64 {{\n\
          allocator::snapshot()[i] }}\n\
          #[unsafe(no_mangle)] pub extern \"C\" fn measure_reset() {{\n\
          allocator::reset_peak(); }}",
@@ -143,7 +144,7 @@ async fn install(
         })
         .await
         .unwrap();
-        let name = composition_compat::portable::factory::ComponentModule::interface_id().key();
+        let name = ComponentModule::interface_id().key();
         let scope = app.scope_root("prepare", vec![name.clone()]).await.unwrap();
         let prepared = app
             .prepare_component_module(
