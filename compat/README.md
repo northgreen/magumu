@@ -41,6 +41,33 @@ Bytes、List、字符串键Map、名义Record/Variant、可调用Handle和Object
 进程内传递有所有权的值与句柄，不传语言对象指针；
 JSON用于描述发现，不是进程内值传递的强制编码
 
+### 装配配置输入（2026）
+
+JSON装配清单的`inputs`使用`assembly::input_json`，由
+`#[serde(with = "composition_compat::assembly::input_json")]`直接序列化Value，
+不手写宏生成的Record/Variant。输出始终使用显式v1封装，例如正有符号整数：
+
+```json
+{"$composition_input":{"version":1,"value":{"kind":"Integer","value":7}}}
+```
+
+`kind`覆盖Null、Bool、Integer、Unsigned、Float、String、Bytes、List、Map、
+Record及Variant。Bytes的value是0至255的整数数组；Record的value包含
+`type_name`和`fields`，Variant包含`type_name`、`case`和递归的`value`。
+Map的value及Record.fields映射到同样带标签的子值。名义身份、字节、浮点与
+正整数的有符号种类均保留。目标AssemblyDefinition仍按原Shape/types检查
+字段集合、名义身份及数值位宽；编码不提供绕过输入契约的通道
+
+普通JSON继续作为Data读取，非负整数为Unsigned；其中kind/type_name只是文本。
+根对象出现保留键`$composition_input`就只能是完整封装，格式错误直接拒绝。
+真实Map若含该键，使用上述serde入口编码为带标签Map即可，无歧义
+
+所有能力（Object、Handle、Transport）及伪造能力标签都拒绝，宿主授权能力仍走
+独立注入。封装版本、所有DTO字段、整数范围及重复JSON字段严格检查。
+逻辑值最多32层、65536节点；单段字符串/字节/名称/键最多1MiB，累计最多16MiB。
+JSON表示另限256层和120万个节点（字节数组元素也计数）；外层JSON解析器的
+嵌套限制继续有效。序列化与反序列化执行相同预算，不扩大语言选项Data的能力
+
 ## 自描述对象与自动导出
 
 ### 稳定 DTO 与受限动态数据

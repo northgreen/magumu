@@ -3,84 +3,14 @@ mod blocks;
 mod history;
 mod sizing;
 use crate::scene::text::{Line, Span, Style};
-pub use blocks::DocumentBlock;
+use blocks::BlockExt;
 pub use blocks::ToolRef;
 pub(crate) use blocks::{NativeBlock, NativeTable};
 use next_agent::{Error, Result};
+pub use next_tool_presenter::document::{
+    Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
+};
 use ratatui::{layout::Alignment, style::Modifier};
-#[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
-)]
-#[component_value(name = "ui.document", version = 2)]
-#[serde(default, deny_unknown_fields)]
-/// 严格拥有型内容协议；blocks与lines/items/pages互斥，总载荷最多8MiB
-pub struct Document {
-    /// 文本、卡片和表格块；最多4096块、8层、65536源行
-    pub blocks: Vec<DocumentBlock>,
-    /// 无块模式的逻辑正文行
-    pub lines: Vec<DocumentLine>,
-    /// 可选列表条目，最多4096项
-    pub items: Vec<DocumentItem>,
-    /// 可选分页，最多256页；每页最多65536源行
-    pub pages: Vec<Vec<DocumentLine>>,
-}
-#[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
-)]
-#[component_value(name = "ui.document.style", version = 2)]
-#[serde(default, deny_unknown_fields)]
-/// 语义样式输入；内容不能携带具体颜色，实际样式由独立主题解析
-pub struct DocumentStyle {
-    /// 按顺序组合的语义高亮组，最多16个
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub groups: Vec<String>,
-    /// 保留字段，任何Some值均拒绝，不接受命名色绕过主题
-    pub foreground: Option<String>,
-    /// 保留字段，必须为None
-    pub background: Option<String>,
-    /// 支持的文字效果位，转换为text.*语义组
-    pub add: u16,
-    /// 必须为零；移除效果由主题赋值控制
-    pub remove: u16,
-}
-#[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
-)]
-#[component_value(name = "ui.document.span", version = 2)]
-#[serde(default, deny_unknown_fields)]
-/// 一段原文及其语义样式；转换时清理终端控制字符
-pub struct DocumentSpan {
-    /// 原始UTF-8文本
-    pub text: String,
-    /// 片段样式，覆盖行基础样式
-    pub style: DocumentStyle,
-}
-#[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
-)]
-#[component_value(name = "ui.document.line", version = 2)]
-#[serde(default, deny_unknown_fields)]
-/// 逻辑源行，不包含窗口宽度或折行后坐标
-pub struct DocumentLine {
-    /// 按原文顺序排列的片段
-    pub spans: Vec<DocumentSpan>,
-    /// 整行基础样式
-    pub style: DocumentStyle,
-    /// None或left/center/right，其他值拒绝
-    pub alignment: Option<String>,
-}
-#[derive(
-    Clone, Debug, Default, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
-)]
-#[component_value(name = "ui.document.item", version = 2)]
-#[serde(default, deny_unknown_fields)]
-/// 列表中的只读显示条目，不携带可执行回调
-pub struct DocumentItem {
-    /// 条目原文
-    pub text: String,
-    /// 条目语义样式
-    pub style: DocumentStyle,
-}
 pub(crate) struct NativeDocument {
     pub blocks: Vec<NativeBlock>,
     pub lines: Vec<Line<'static>>,
@@ -191,8 +121,12 @@ impl NativeDocument {
         })
     }
 }
-impl DocumentStyle {
-    pub(crate) fn capture(style: Style) -> Self {
+pub(crate) trait StyleExt: Sized {
+    fn capture(style: Style) -> Self;
+    fn native(self) -> Result<Style>;
+}
+impl StyleExt for DocumentStyle {
+    fn capture(style: Style) -> Self {
         Self {
             groups: style.groups.as_ref().clone(),
             ..Self::default()
@@ -228,8 +162,12 @@ impl DocumentStyle {
         Ok(style.add_modifier(add))
     }
 }
-impl DocumentLine {
-    pub(crate) fn capture(line: Line<'static>) -> Self {
+pub(crate) trait LineExt: Sized {
+    fn capture(line: Line<'static>) -> Self;
+    fn native(self) -> Result<Line<'static>>;
+}
+impl LineExt for DocumentLine {
+    fn capture(line: Line<'static>) -> Self {
         Self {
             spans: line
                 .spans
@@ -272,9 +210,16 @@ impl DocumentLine {
         Ok(line)
     }
 }
-impl Document {
+/// 宿主侧投影；共享协议不依赖窗口或宿主样式实现
+pub(crate) trait DocumentExt: Sized {
+    fn tool_blocks(self) -> Result<Vec<NativeBlock>>;
+    fn check_payload(&self) -> Result<()>;
+    fn native(self) -> Result<NativeDocument>;
+    fn capture(projection: crate::render::content::Projection) -> Self;
+}
+impl DocumentExt for Document {
     /// 工具卡片中的列表/分页是只读展示；在计算池转成块，绘制时不再解析颜色或JSON
-    pub(crate) fn tool_blocks(self) -> Result<Vec<NativeBlock>> {
+    fn tool_blocks(self) -> Result<Vec<NativeBlock>> {
         let native = self.native()?;
         if native.blocks.iter().any(|block| block.depth() >= 8) {
             return Err(Error::InvalidOutput(
@@ -299,7 +244,7 @@ impl Document {
         }])
     }
     /// 上界内直接传递本地结果；接近载荷上限时才计算精确JSON大小，保持外部协议限制一致
-    pub(crate) fn check_payload(&self) -> Result<()> {
+    fn check_payload(&self) -> Result<()> {
         blocks::validate(self)?;
         if !self.blocks.is_empty() {
             if sizing::document_size(self) > 8_388_608 {
@@ -344,23 +289,7 @@ impl Document {
         }
         Ok(())
     }
-    /// 按str::lines构造无样式正文，不在此执行预算校验或控制字符清理
-    pub fn text(text: &str) -> Self {
-        Self {
-            lines: text
-                .lines()
-                .map(|text| DocumentLine {
-                    spans: vec![DocumentSpan {
-                        text: text.into(),
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                })
-                .collect(),
-            ..Default::default()
-        }
-    }
-    pub(crate) fn native(self) -> Result<NativeDocument> {
+    fn native(self) -> Result<NativeDocument> {
         self.check_payload()?;
         if self.lines.len() > 65_536
             || self.items.len() > 4096
@@ -402,7 +331,7 @@ impl Document {
             pages,
         })
     }
-    pub(crate) fn capture(projection: crate::render::content::Projection) -> Self {
+    fn capture(projection: crate::render::content::Projection) -> Self {
         Self {
             blocks: projection
                 .blocks

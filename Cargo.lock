@@ -277,6 +277,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "composition_dual_components"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+]
+
+[[package]]
+name = "composition_dual_components_module"
+version = "0.1.0"
+dependencies = [
+ "composition_dual_components",
+ "composition_native",
+]
+
+[[package]]
 name = "composition_host"
 version = "0.1.0"
 dependencies = [
@@ -321,6 +336,7 @@ name = "composition_native"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_dual_components",
  "composition_host",
  "composition_lua",
  "core",
@@ -565,9 +581,13 @@ name = "example"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_dual_components",
  "composition_host",
  "composition_lua",
+ "composition_native",
  "core",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -1291,6 +1311,7 @@ name = "next-agents"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_dual_components",
  "composition_host",
  "composition_native",
  "core",
@@ -1365,6 +1386,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "next_tool_presenter"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "libc",
+ "next_agent",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tree-sitter-bash",
+ "tree-sitter-highlight",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-lua",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
+name = "next_tool_presenter_module"
+version = "0.1.0"
+dependencies = [
+ "composition_native",
+ "next_tool_presenter",
+]
+
+[[package]]
 name = "next_tui"
 version = "0.1.0"
 dependencies = [
@@ -1378,6 +1427,7 @@ dependencies = [
  "libc",
  "next_agent",
  "next_diagram_worker",
+ "next_tool_presenter",
  "pulldown-cmark",
  "ratatui",
  "serde",
@@ -1386,14 +1436,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "tree-sitter-bash",
- "tree-sitter-highlight",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-lua",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
  "unicode-segmentation",
  "unicode-width 0.2.3",
  "windows-sys 0.61.2",

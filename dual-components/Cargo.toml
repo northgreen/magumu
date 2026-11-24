@@ -1,0 +1,7 @@
+[package]
+name = "composition_dual_components"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_compat.workspace = true

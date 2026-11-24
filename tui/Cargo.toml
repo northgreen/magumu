@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+next_tool_presenter = { path = "../tool-presenter" }
 next_agent.workspace = true
 composition_host.workspace = true
 composition_core.workspace = true
@@ -19,14 +20,6 @@ unicode-segmentation.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 pulldown-cmark.workspace = true
-tree-sitter-highlight.workspace = true
-tree-sitter-rust.workspace = true
-tree-sitter-lua.workspace = true
-tree-sitter-python.workspace = true
-tree-sitter-javascript.workspace = true
-tree-sitter-typescript.workspace = true
-tree-sitter-json.workspace = true
-tree-sitter-bash.workspace = true
 next_diagram_worker = { workspace = true, features = ["component"] }
 libc.workspace = true
 

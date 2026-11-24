@@ -10,6 +10,7 @@
 
 - `framework/`：与业务无关的 Desktop、Buffer、Window、Tab、分割树、锚定浮窗、层级、模态、焦点与命中；契约见该目录 AGENTS.md
 - `components/`：与agent共用Application的Desktop/Terminal/Input/Bridge、编辑、内容与命令能力；公开/受限Desktop接口属于同一core组件，约束见该目录AGENTS.md
+- `../tool-presenter/`：真实只读工具展示、拥有型Document协议与代码着色的共享实现；内置与FFI共用同一生成客户端，TUI保留宿主原生转换与权限目录。`../tool-presenter-module/`只导出完整组件工厂
 - `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
 - `render.rs`：prepare负责内容/候选/视口更新，render仅接受只读Ui，按Desktop布局绘制，不await服务或写入状态
 - `diagram/`：独立Mermaid renderer、结构化DTO、源码切换与受限纯Rust worker；生命周期/预算见该目录AGENTS.md，用户指南MERMAID.md。构建应用时同时构建next-diagram-worker并放在可执行文件旁

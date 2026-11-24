@@ -4,45 +4,6 @@ use super::*;
 const MAX_BLOCKS: usize = 4096;
 const MAX_LINES: usize = 65_536;
 
-/// 文本块与卡片共享样式行；卡片只增加布局，不改变正文内容
-#[derive(
-    Clone, Debug, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
-)]
-#[component_value(name = "ui.document.block", version = 2)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum DocumentBlock {
-    /// 无额外容器装饰的逻辑行
-    Text {
-        /// 逻辑源行
-        lines: Vec<DocumentLine>,
-    },
-    /// 共享背景与内边距的卡片，子块不增加独立宿主卡片
-    Card {
-        /// 卡片自身正文
-        #[serde(default)]
-        lines: Vec<DocumentLine>,
-        /// 嵌套子块，受总深度与块数限制
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        blocks: Vec<DocumentBlock>,
-        /// 卡片基础语义样式
-        #[serde(default)]
-        style: DocumentStyle,
-        /// 四边内边距，默认1，最多4单元格
-        #[serde(default = "default_padding")]
-        padding: u16,
-    },
-    /// 保留列/单元格语义的表格，窄窗口可转字段列表
-    Table {
-        /// 非空表头，最多32列
-        headings: Vec<DocumentLine>,
-        /// 最多4096行，每行列数必须与表头一致
-        rows: Vec<Vec<DocumentLine>>,
-    },
-}
-fn default_padding() -> u16 {
-    1
-}
-
 /// 已校验的块；宽度属于Window，因此转换时尚不折行
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(crate) struct NativeBlock {
@@ -147,7 +108,12 @@ impl NativeBlock {
         }
     }
 }
-impl DocumentBlock {
+pub(crate) trait BlockExt: Sized {
+    fn lines(&self) -> impl Iterator<Item = &DocumentLine>;
+    fn native(self) -> Result<NativeBlock>;
+    fn capture(block: NativeBlock) -> Self;
+}
+impl BlockExt for DocumentBlock {
     fn lines(&self) -> impl Iterator<Item = &DocumentLine> {
         let (lines, rows): (&[DocumentLine], &[Vec<DocumentLine>]) = match self {
             Self::Text { lines } | Self::Card { lines, .. } => (lines, &[]),
@@ -155,7 +121,7 @@ impl DocumentBlock {
         };
         lines.iter().chain(rows.iter().flatten())
     }
-    pub(super) fn native(self) -> Result<NativeBlock> {
+    fn native(self) -> Result<NativeBlock> {
         if let Self::Table { headings, rows } = self {
             return Ok(NativeBlock {
                 table: Some(std::sync::Arc::new(NativeTable {
@@ -213,7 +179,7 @@ impl DocumentBlock {
             ..Default::default()
         })
     }
-    pub(super) fn capture(block: NativeBlock) -> Self {
+    fn capture(block: NativeBlock) -> Self {
         if let Some(table) = block.table {
             return Self::Table {
                 headings: table

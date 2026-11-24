@@ -79,6 +79,25 @@ Greeter 依赖 demo.echo/v1，提供 demo.greeter/v1
 cargo test -p example --bin components
 ```
 
+## 同一业务内置／原生模块双部署
+
+```sh
+cargo run -p example --bin dual_components -- builtin
+cargo build -p composition_dual_components_module
+cargo run -p example --features native --bin dual_components -- \
+  ffi "${CARGO_TARGET_DIR:-$PWD/target}/debug/libcomposition_dual_components_module.so"
+cargo run -p example --bin dual_components -- manifest \
+  "${CARGO_TARGET_DIR:-$PWD/target}/debug/libcomposition_dual_components_module.so" \
+  /tmp/dual-components.json
+```
+
+独立入口 [`dual_components.rs`](src/bin/dual_components.rs) 复用正式共享业务
+crate，两种部署共用同一个 `EchoClient` 消费者。Echo 依赖 Greeter，覆盖异步、
+回调、返回对象、多接口、子图与逆操作清理。`manifest` 从同源工厂生成包含
+完整声明与输入的 Manager 清单，随后可在 TUI 中执行
+`/component-load /tmp/dual-components.json`。原 components 手动／声明式对照
+保持独立，完整指南见[共享双部署组件](../dual-components/README.md)
+
 ## Rust 与嵌入式 LuaJIT 同线程协作
 
 ```sh

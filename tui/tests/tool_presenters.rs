@@ -1,4 +1,6 @@
 //! 展示只影响UI；四个场景独立验证卸载、坏数据、超时负缓存和原生代码租约
+#[path = "tool_presenters/dual.rs"]
+mod dual;
 #[path = "tool_presenters/fixture.rs"]
 mod fixture;
 #[path = "tool_presenters/native.rs"]

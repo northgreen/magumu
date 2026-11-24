@@ -1,14 +1,16 @@
 //! 运行中宿主之后才编译；通过公开DTO和稳定ABI注册未知展示实现
-use composition_compat::{Contract, InterfaceId, Method, Shape};
+use composition_compat::{Contract, ExportObject, InterfaceId, Method, Shape};
 use composition_native::{Wire, sdk::{Module, NativeEffect}, typed::NativeValue};
-use next_tui::components::{Document, tool_presenters::{self, Mode, Registration, Request}};
+use next_tool_presenter::{document::Document, Mode, Registration, Request, ToolPresenter};
 use std::collections::BTreeMap;
 fn module() -> Module {
     let descriptor = Contract {
         interface: InterfaceId { namespace: "late".into(), name: "presenter".into(), major: 1 },
         types: BTreeMap::new(),
         methods: BTreeMap::from([("activate".into(), Method {
-            arguments: vec![Shape::Object(tool_presenters::contract().interface), Shape::Dynamic],
+            arguments: vec![Shape::Object(InterfaceId {
+                namespace: "ui".into(), name: "tool_presenters".into(), major: 2,
+            }), Shape::Dynamic],
             output: Shape::Null,
         })]),
     };
@@ -17,7 +19,7 @@ fn module() -> Module {
             return Err("registry capability required".into());
         };
         let binding = args.remove(0);
-        let handler = host.object(tool_presenters::presenter_contract(), |_, _, mut args| Box::pin(async move {
+        let handler = host.object(ToolPresenter::contract(), |_, _, mut args| Box::pin(async move {
             let request = Request::from_wire(args.remove(0))?;
             request.validate().map_err(|error| error.to_string())?;
             let label = match request.mode {

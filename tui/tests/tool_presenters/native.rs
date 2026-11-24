@@ -50,14 +50,32 @@ pub(super) async fn compile_presenter(directory: &Path, spec: &ToolSpec, version
         .replace("TOOL_NAME", &format!("{:?}", spec.name))
         .replace("TOOL_GENERATION", &spec.generation.to_string())
         .replace("NATIVE_DISPLAY_VERSION", version);
-    tokio::task::spawn_blocking(move || compile_module(&root, &directory, &source))
+    tokio::task::spawn_blocking(move || compile_module(&root, &directory, &source, false))
         .await
         .unwrap()
 }
-fn compile_module(root: &Path, directory: &Path, source: &str) -> PathBuf {
+pub(super) async fn compile_shared(directory: &Path) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_owned();
+    let directory = directory.to_owned();
+    let source = include_str!("../../../tool-presenter-module/src/lib.rs");
+    tokio::task::spawn_blocking(move || compile_module(&root, &directory, source, true))
+        .await
+        .unwrap()
+}
+fn compile_module(root: &Path, directory: &Path, source: &str, shared: bool) -> PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
     let artifacts = BuildArtifacts {
-        target: root.join("target/debug"),
-        package: format!("late_tool_presenter_fixture_{}", std::process::id()),
+        target: target.join("debug"),
+        package: format!(
+            "late_tool_presenter_fixture_{}_{}",
+            std::process::id(),
+            if shared { "shared" } else { "legacy" }
+        ),
     };
     let manifest = format!(
         r#"[package]
@@ -70,7 +88,7 @@ path="module.rs"
 [dependencies]
 composition_native={{path={:?}}}
 composition_compat={{path={:?}}}
-next_tui={{path={:?}}}
+next_tool_presenter={{path={:?}}}
 [profile.dev]
 debug=0
 incremental=false
@@ -78,20 +96,38 @@ incremental=false
         artifacts.package,
         root.join("compat-native"),
         root.join("compat"),
-        root.join("tui")
+        root.join("tool-presenter")
     );
     std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
     std::fs::write(directory.join("module.rs"), source).unwrap();
-    let output = std::process::Command::new("cargo")
+    if shared {
+        let lint = std::process::Command::new("rtk")
+            .args(["cargo", "clippy", "--offline", "--manifest-path"])
+            .arg(directory.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target)
+            .args(["--", "-D", "warnings"])
+            .output()
+            .unwrap();
+        assert!(
+            lint.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&lint.stdout),
+            String::from_utf8_lossy(&lint.stderr)
+        );
+    }
+    let output = std::process::Command::new("rtk")
+        .arg("cargo")
         .args(["build", "--offline", "--manifest-path"])
         .arg(directory.join("Cargo.toml"))
         .arg("--target-dir")
-        .arg(root.join("target"))
+        .arg(&target)
         .output()
         .unwrap();
     assert!(
         output.status.success(),
-        "{}",
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     let name = format!(

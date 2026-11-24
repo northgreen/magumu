@@ -2,7 +2,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 static CONTENT: AtomicU64 = AtomicU64::new(0);
 static MARKDOWN: AtomicU64 = AtomicU64::new(0);
-static HIGHLIGHT: AtomicU64 = AtomicU64::new(0);
 static LAYOUT: AtomicU64 = AtomicU64::new(0);
 static PAINT: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +23,7 @@ pub fn snapshot() -> Snapshot {
     Snapshot {
         content: CONTENT.load(Ordering::Relaxed),
         markdown: MARKDOWN.load(Ordering::Relaxed),
-        highlight: HIGHLIGHT.load(Ordering::Relaxed),
+        highlight: next_tool_presenter::highlight_count(),
         layout: LAYOUT.load(Ordering::Relaxed),
         paint: PAINT.load(Ordering::Relaxed),
     }
@@ -34,9 +33,6 @@ pub(crate) fn content() {
 }
 pub(crate) fn markdown() {
     MARKDOWN.fetch_add(1, Ordering::Relaxed);
-}
-pub(crate) fn highlight() {
-    HIGHLIGHT.fetch_add(1, Ordering::Relaxed);
 }
 pub(crate) fn layout() {
     LAYOUT.fetch_add(1, Ordering::Relaxed);

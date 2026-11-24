@@ -4,7 +4,9 @@ pub mod bindings;
 mod defaults;
 mod preparation;
 mod registration;
-use super::document::{Document, NativeBlock};
+#[cfg(test)]
+use super::document::Document;
+use super::document::{DocumentExt, NativeBlock};
 use composition_compat::{
     ComponentValue, Contract, ExportObject, GuestContext, InterfaceId, Object, ObjectRef,
     TypedEffect, Value, component_interface,
@@ -17,6 +19,9 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio::sync::watch;
 /// 工具展示器目录接口，不授予工具execute能力
 pub const INTERFACE: &str = "ui.tool_presenters/v2";
+pub use next_tool_presenter::{
+    Mode, Registration, Request, ToolPresenter, ToolPresenterClient, ToolPresenterInputs,
+};
 #[cfg(test)]
 mod contract_tests {
     use super::*;
@@ -91,7 +96,7 @@ mod contract_tests {
             items: vec![],
             pages: vec![],
         });
-        let output = ToolPresenter.project(request).await.unwrap();
+        let output = ToolPresenter::default().project(request).await.unwrap();
         assert_eq!(
             serde_json::to_value(&output).unwrap(),
             serde_json::to_value(&expected).unwrap()
@@ -100,30 +105,10 @@ mod contract_tests {
     }
 }
 pub use registration::PresenterRegistryClient as ToolPresenterRegistryClient;
-/// 默认展示实现与外部展示器共用同一协议；本地投影仍直接调用blocks，不引入额外RPC
-pub struct ToolPresenter;
-#[component_interface(namespace = "ui", name = "tool_presenter", version = 2)]
-impl ToolPresenter {
-    /// 在计算池校验只读请求并构造Document；不读目标文件或重新执行原工具
-    ///
-    /// 请求版本/内容标识或输出预算无效返回InvalidOperation，原始执行记录不变
-    pub async fn project(&self, request: Request) -> composition_compat::Result<Document> {
-        tokio::task::spawn_blocking(move || {
-            request.validate().map_err(foreign)?;
-            let document = Document::capture(crate::render::content::Projection {
-                blocks: Self::blocks(&request.execution, request.mode),
-                lines: vec![],
-                items: vec![],
-                pages: vec![],
-            });
-            document.check_payload().map_err(foreign)?;
-            Ok(document)
-        })
-        .await
-        .map_err(foreign)?
-    }
+trait ToolPresenterExt {
+    fn blocks(source: &ToolExecution, mode: Mode) -> Vec<NativeBlock>;
 }
-impl ToolPresenter {
+impl ToolPresenterExt for ToolPresenter {
     fn blocks(source: &ToolExecution, mode: Mode) -> Vec<NativeBlock> {
         defaults::project(source, mode == Mode::Detail)
     }
@@ -156,55 +141,6 @@ struct Entry {
 impl super::registrations::OwnedRegistration for Entry {
     fn identity(&self) -> composition_core::BindingId {
         self.owner.identity()
-    }
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-#[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.tool_presenter.registration", version = 2)]
-/// 将展示器绑定到宿主签发的原工具代次；名称本身不足以证明来源
-pub struct Registration {
-    /// 原工具名称
-    pub tool: String,
-    /// 工具提供者generation，不是展示请求版本
-    pub generation: u64,
-}
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-#[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.tool_presenter.request", version = 2)]
-/// 不包含执行能力的工具结果快照
-pub struct Request {
-    /// 必须为2，与组件major保持一致
-    pub version: u32,
-    /// 紧凑卡片或完整详情
-    pub mode: Mode,
-    /// 只读快照的内容标识，不是授权令牌；缓存还必须区分提供者代次和mode
-    pub content_version: String,
-    /// 原Run/call/session/generation对应的只读执行记录
-    pub execution: ToolExecution,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.tool_presenter.mode", version = 2)]
-/// 独立缓存的展示模式；失败回退不改变工具终态
-pub enum Mode {
-    /// 会话内折叠卡片
-    Compact,
-    /// 详情预览，允许格式化完整RAW记录
-    Detail,
-}
-impl Request {
-    /// 校验version=2及非空、最多128字节的内容标识，失败返回Protocol
-    pub fn validate(&self) -> Result<()> {
-        if self.version != 2 {
-            return Err(bridge("未知展示请求版本"));
-        }
-        if self.content_version.is_empty() || self.content_version.len() > 128 {
-            return Err(bridge("展示内容版本无效"));
-        }
-        Ok(())
     }
 }
 #[derive(Clone)]

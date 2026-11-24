@@ -13,6 +13,10 @@ members = [
     "example",
     "knowledge",
     "diagram-worker",
+    "dual-components",
+    "dual-components-module",
+    "tool-presenter",
+    "tool-presenter-module",
 ]
 resolver = "3"
 

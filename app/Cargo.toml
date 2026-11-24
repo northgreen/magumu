@@ -22,3 +22,4 @@ tracing-appender.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+composition_dual_components = { path = "../dual-components" }

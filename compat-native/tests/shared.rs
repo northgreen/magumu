@@ -13,11 +13,13 @@ use std::sync::{
 mod component;
 #[path = "dynamic/fixture.rs"]
 mod fixture;
+#[path = "shared/product.rs"]
+mod product;
 use component::*;
 
 fn inputs() -> GreeterInputs {
     GreeterInputs {
-        echo_name: "echo".into(),
+        greeter_name: "greeter".into(),
         suffix: "!".into(),
         fail_initialize: false,
         fail_cleanup: false,
@@ -34,7 +36,14 @@ fn same_component_runs_builtin_and_late_compiled_ffi() {
         composition_native::sdk::Module::from_component::<Greeter>()\n\
         }\ncomposition_native::export_module!(module);"
     );
-    let (path, _) = fixture.build("shared", &source);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let dependency = format!(
+        "composition_dual_components={{path={:?}}}\n",
+        root.join("dual-components"),
+    );
+    let (path, _) = fixture.build_with_dependencies("shared", &source, &dependency);
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "isolated_shared", "--ignored", "--nocapture"])
         .env("SHARED_MODULE", path)

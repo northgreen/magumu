@@ -1,5 +1,8 @@
 //! Buffer能力的方法边界。每次调用先核对原内容所有者和绑定，再做一次明确操作
-use super::{authority::Authority, document::Document};
+use super::{
+    authority::Authority,
+    document::{Document, DocumentExt},
+};
 use crate::framework::*;
 use composition_compat::{
     Contract, Error, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef, Result,

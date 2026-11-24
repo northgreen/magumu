@@ -1,0 +1,11 @@
+[package]
+name = "next_tool_presenter_module"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+composition_native = { path = "../compat-native" }
+next_tool_presenter = { path = "../tool-presenter" }

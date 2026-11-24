@@ -16,6 +16,8 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 ## 项目组成
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
 - `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
+- `dual-components/`：Echo/Greeter、多接口与子图的同源可部署业务；`dual-components-module/` 为其 cdylib 薄入口
+- `tool-presenter/`：真实工具展示和 Document 协议的同源实现；`tool-presenter-module/` 为其 cdylib 薄入口
 - `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
 - `host/`：agent与TUI共享的Application组合根、服务装配和调用作用域；包名composition_host
 - `compat-macros/`：目标语言无关的ComponentValue派生及component_interface对象/客户端生成；包名composition_compat_macros

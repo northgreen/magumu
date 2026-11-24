@@ -3,9 +3,6 @@ mod cache;
 #[cfg(test)]
 mod diagram_tests;
 mod highlight;
-pub(crate) fn code(source: &str, language: &str) -> Vec<Line<'static>> {
-    highlight::code(source, language)
-}
 use super::safe;
 use crate::components::document::{NativeBlock, NativeTable};
 use crate::scene::text::{Line, Span, Style};

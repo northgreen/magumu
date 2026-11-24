@@ -20,4 +20,12 @@ Scope 并明确检查 StaleActivation，不能只对已关闭 Scope 调用来证
 保持接口/实现、手动装配、声明式装配、共同调用验证的分段顺序，避免为消除
 少量对照代码而引入隐藏装配过程的策略抽象。只使用公开 API
 
+`src/bin/dual_components.rs` 是独立双部署示例，不修改 components.rs 的手动/
+声明式对照。业务唯一来源是 dual-components；builtin 静态 install，ffi
+通过可选 native feature 使用 NativeLibrary 和 prepare_component_module。
+两者共用无部署分支的 EchoClient 消费者，验证回调/对象/异步/多接口/子图/
+回执及关闭归零。dual_components/manifest.rs 从正式 PreparedComponent 的
+AssemblyDefinition 和 inputs 生成 Manager native assembly 清单，使用实际
+绝对动态库路径；不能手抄契约或用 JSON 伪造对象能力
+
 `src/bin/lua.rs` 是 Rust/LuaJIT 协作示例，脚本位于 `lua/`。运行 `cargo run -p example --bin lua`。在一个 LocalSet 中使用 Runtime::new_local 和兼容层 LocalExecutor；原生回调捕获 Rc 并断言所属线程。保留嵌入式 LuaJIT 的 `jit.version` 断言及关闭后资源归零检查。原 Rust 示例保持为默认二进制

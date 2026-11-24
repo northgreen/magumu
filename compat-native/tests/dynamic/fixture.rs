@@ -36,7 +36,18 @@ impl Fixture {
 
     /// 用独有包名前缀离线构建未知模块并复制到私有目录，随后核对宿主未变
     /// 根 target 中仅本 fixture 的包产物归自己回收，依赖缓存保持共享
+    #[allow(dead_code, reason = "各集成测试按需选择普通或共享依赖构建")]
     pub fn build(&mut self, label: &str, source: &str) -> (PathBuf, String) {
+        self.build_with_dependencies(label, source, "")
+    }
+
+    /// 共享业务测试显式引用正式 crate，不复制业务源码到模块
+    pub fn build_with_dependencies(
+        &mut self,
+        label: &str,
+        source: &str,
+        dependencies: &str,
+    ) -> (PathBuf, String) {
         // 随机临时目录名给包和库建立独有前缀，不会清理其他测试的模块。
         let suffix = self.directory.path().file_name().unwrap().to_string_lossy();
         let package = format!("native_review_{}_{}", suffix.trim_start_matches('.'), label);
@@ -55,6 +66,7 @@ path="module.rs"
 [dependencies]
 composition_native={{path={native:?}}}
 composition_compat={{path={compat:?}}}
+{dependencies}
 [profile.dev]
 debug=0
 incremental=false
