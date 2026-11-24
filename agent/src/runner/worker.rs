@@ -264,6 +264,7 @@ impl Worker {
             self.send(WorkerEvent::Request {
                 run: self.run,
                 record: RequestRecord {
+                    usage: None,
                     instructions: prepared.instructions.clone(),
                     finish: None,
                     model: prepared.model_name.clone(),
@@ -381,6 +382,14 @@ impl Worker {
                         output,
                     })
                     .await?
+                }
+                ModelEvent::UsageDetails(usage) => {
+                    usage.validate()?;
+                    self.send(WorkerEvent::UsageDetails {
+                        run: self.run,
+                        usage,
+                    })
+                    .await?;
                 }
             }
         }

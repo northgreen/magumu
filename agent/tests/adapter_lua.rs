@@ -36,11 +36,11 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
           local request=args[1]
           assert(request.output_limit.case=='some')
           assert(tostring(request.output_limit.value)=='128')
-          args[2]:push(ctx:variant('agent.model_event/v1','Text',{{
+          args[2]:push(ctx:variant('agent.model_event/v2','Text',{{
             text=config.provider.name..':'..config.model.model..':'..
               config.model.parameters.style
           }}))
-          args[2]:push(ctx:variant('agent.model_event/v1','Finished',{{}}))
+          args[2]:push(ctx:variant('agent.model_event/v2','Finished',{{}}))
           return ctx:variant('Result','ok',nil)
         end
         }})return ctx:variant('Result','ok',model)end
@@ -107,6 +107,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
             models[alias]
                 .generate(
                     ModelRequest {
+                        cache_key: None,
                         messages: vec![],
                         tools: vec![],
                         output_limit: Some(128),
@@ -147,6 +148,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
                 models["first/fast"]
                     .generate(
                         ModelRequest {
+                            cache_key: None,
                             messages: vec![],
                             tools: vec![tool],
                             output_limit: Some(128)

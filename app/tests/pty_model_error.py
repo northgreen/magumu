@@ -19,6 +19,18 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def usage_frame():
+    """合成供应商用量，仅验证协议与显示，不代表真实服务命中率。"""
+    return "\n\ndata: " + json.dumps({"choices": [], "usage": {
+        "prompt_tokens": 100,
+        "completion_tokens": 4,
+        "prompt_tokens_details": {
+            "cached_tokens": 60,
+            "cache_write_tokens": 10,
+        },
+    }})
+
+
 class Model(BaseHTTPRequestHandler):
     """用model标签选择HTTP错误、length截断或成功回复，不请求外网。"""
 
@@ -29,6 +41,8 @@ class Model(BaseHTTPRequestHandler):
         request = json.loads(
             self.rfile.read(int(self.headers["Content-Length"]))
         )
+        assert len(request.get("prompt_cache_key", "")) == 64
+        assert request.get("stream_options") == {"include_usage": True}
         if request["model"] == "truncated-model":
             assert (
                 request.get("max_tokens") == 8192
@@ -47,6 +61,7 @@ class Model(BaseHTTPRequestHandler):
                 + json.dumps(
                     {"choices": [{"delta": {}, "finish_reason": "length"}]}
                 )
+                + usage_frame()
                 + "\n\ndata: [DONE]\n\n"
             ).encode()
             content_type = "text/event-stream"
@@ -67,6 +82,8 @@ class Model(BaseHTTPRequestHandler):
                 + json.dumps(
                     {"choices": [{"delta": {"content": "模型已连接"}}]}
                 )
+                + usage_frame()
+                + usage_frame()
                 + "\n\ndata: [DONE]\n\n"
             ).encode()
             content_type = "text/event-stream"
@@ -104,6 +121,10 @@ def main(truncated=False):
                         "name": "local",
                         "adapter": "openai-chat-completions",
                         "endpoint": endpoint,
+                        "options": {"prompt_cache": {
+                            "key_mode": "enabled",
+                            "stream_usage": True,
+                        }},
                         "models": [
                             {
                                 "name": "bad",
@@ -261,6 +282,13 @@ def main(truncated=False):
                     )
                 )
                 until(lambda: "模型已连接".encode() in visible())
+                until(lambda: "缓存 60/100 · 写 10".encode() in visible())
+                completed = next(
+                    run for run in snapshot()["runs"].values()
+                    if run["state"] == "Completed"
+                )
+                assert completed["input_tokens"] == 100
+                assert completed["requests"][-1]["usage"]["cache_read"] == 60
                 assert any(
                     r["state"] == "Failed" for r in snapshot()["runs"].values()
                 )

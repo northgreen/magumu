@@ -543,13 +543,13 @@ def main():
                         tokens = function() return ctx:integer('1024', false) end,
                         generate = function(args)
                             count = count + 1
-                            local reply = args[2]:push(ctx:variant('agent.model_event/v1', 'Text', {
+                            local reply = args[2]:push(ctx:variant('agent.model_event/v2', 'Text', {
                                 text = 'LANGUAGE_MODEL_"""
                     + label
                     + """:' .. count
                             }))
                             if reply.case ~= 'ok' then return reply end
-                            return args[2]:push(ctx:variant('agent.model_event/v1', 'Finished', {}))
+                            return args[2]:push(ctx:variant('agent.model_event/v2', 'Finished', {}))
                         end,
                     })
                 end"""

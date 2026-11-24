@@ -43,6 +43,7 @@ async fn generate(model: &HttpModel, cancel: CancellationToken) -> Result<()> {
     model
         .generate(
             ModelRequest {
+                cache_key: None,
                 messages: vec![Message::text("user", "local test")],
                 tools: vec![],
                 output_limit: Some(100),

@@ -29,11 +29,17 @@ use fields::ProtocolField;
 macro_rules! wire_struct {
     ($(#[$proof:meta])* $module:ident, $domain:ident, $name:literal,
      {$($field:ident: $ty:ty),* $(,)?}) => {
+        wire_struct!($(#[$proof])* $module, $domain, $name, version = 1,
+            {$($field: $ty),*});
+    };
+    ($(#[$proof:meta])* $module:ident, $domain:ident, $name:literal,
+     version = $version:literal,
+     {$($field:ident: $ty:ty),* $(,)?}) => {
         mod $module {
             use super::*;
             #[derive(ComponentValue)]
             $(#[$proof])*
-            #[component_value(name = $name, version = 1)]
+            #[component_value(name = $name, version = $version)]
             pub(super) struct Dto {
                 $(pub(super) $field: <$ty as ProtocolField>::Wire,)*
             }
@@ -63,11 +69,21 @@ macro_rules! wire_enum {
      units [$($unit:ident),* $(,)?],
      tuples [$($tuple:ident($tuple_field:ident: $ty:ty)),* $(,)?],
      records [$($record:ident {$($field:ident: $field_ty:ty),* $(,)?}),* $(,)?]) => {
+        wire_enum!($(#[$proof])* $module, $domain, $name, version = 1,
+            units [$($unit),*],
+            tuples [$($tuple($tuple_field: $ty)),*],
+            records [$($record {$($field: $field_ty),*}),*]);
+    };
+    ($(#[$proof:meta])* $module:ident, $domain:ident, $name:literal,
+     version = $version:literal,
+     units [$($unit:ident),* $(,)?],
+     tuples [$($tuple:ident($tuple_field:ident: $ty:ty)),* $(,)?],
+     records [$($record:ident {$($field:ident: $field_ty:ty),* $(,)?}),* $(,)?]) => {
         mod $module {
             use super::*;
             #[derive(ComponentValue)]
             $(#[$proof])*
-            #[component_value(name = $name, version = 1)]
+            #[component_value(name = $name, version = $version)]
             pub(super) enum Dto {
                 $($unit,)*
                 $($tuple { $tuple_field: <$ty as ProtocolField>::Wire },)*
@@ -122,6 +138,7 @@ macro_rules! identity_field {
 }
 pub(crate) use {identity_field, wire_enum, wire_struct};
 identity_field!(RecoveryState);
+identity_field!(ModelUsage);
 
 /// 工具/API 的原始 JSON 业务值进入数据协议；能力和二进制不会伪装成 JSON。
 pub fn data(value: serde_json::Value) -> composition_compat::Result<Data> {

@@ -319,6 +319,11 @@ impl ContextBuilder {
         let mut text = String::new();
         for content in chunks {
             let request = ModelRequest {
+                cache_key: crate::prompt_cache_scope(
+                    &session.recovery.project.id,
+                    session.id,
+                    "compression",
+                ),
                 messages: vec![
                     Message::text(
                         "system",

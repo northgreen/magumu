@@ -24,6 +24,10 @@
 - `model.rs`：演示和脚本模型、OpenAI 兼容 HTTP SSE；分片 UTF-8、工具 JSON 处理及传输安全名称映射
 - ModelConfig.output_limit省略/null默认模型max_output_tokens，能力也未声明时才不发max_tokens；output_reserve独立计算输入预算，默认已声明模型最大输出或4096。ModelEvent.End(ModelFinish)保存reason(stop/length/tool_use/content_filter/error/aborted)和有限长raw_reason，经Worker写入Run.requests[].finish与Message.finish，历史恢复与UI保留原因；日志只固定分类。异常结束保留部分正文、不执行工具、不保存截断摘要。旧Finished与仅[DONE]端点按有无工具推断正常原因，raw_reason为空
 - `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、头值或模型正文。reqwest的decode=true不等同于压缩错误
+- `prompt_cache.rs`：Provider.options的严格缓存策略、持久会话摘要键及供应商用量。
+  默认short；未知代理不自动发送专有键或usage选项。缓存不参与权限和预算，
+  不隐式预热。UsageDetails为绝对快照，Coordinator逐请求替换后更新Run总量，
+  未报告read/write为None；用途与Provider/远端模型隔离，不记录缓存键。
 - `model_timeouts.rs`：模型timeouts严格配置，connect_ms/response_headers_ms/read_idle_ms分别默认30s/180s/180s，显式null禁用该项，禁止0与不可表示时限；不设置请求总超时，逐块空闲等待重置计时。超时使用ModelTimeout+明确阶段，不把它降成含糊的Model字符串
 - `components/model_budget.rs`：独立于实现语言的实际请求配额，普通生成、压缩和独立客户端共用每模型信号量，排队可取消
 - `components/provider_budget.rs`：生产聊天与语义能力共用Provider槽。每次permit的取消观察者归短作用域，先唤醒再close，不能让父调用无限wait阻止子Scope排空

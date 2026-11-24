@@ -13,6 +13,31 @@ mod conversation;
 mod tool_details;
 mod tool_preview;
 
+/// 只显示当前agent最近请求的供应商事实，不把估算或缺失指标当命中。
+fn cache_status(ui: &Ui) -> String {
+    let usage = ui
+        .agent()
+        .and_then(|agent| {
+            ui.snapshot
+                .runs
+                .values()
+                .rev()
+                .find(|run| run.agent == agent.id)
+        })
+        .and_then(|run| run.requests.last())
+        .and_then(|request| request.usage.as_ref());
+    let Some(usage) = usage else {
+        return "缓存 —".into();
+    };
+    let read = usage
+        .cache_read
+        .map_or_else(|| "—".into(), |n| n.to_string());
+    let write = usage
+        .cache_write
+        .map_or_else(|| "—".into(), |n| n.to_string());
+    format!("缓存 {read}/{} · 写 {write}", usage.input)
+}
+
 pub(crate) struct Projection {
     pub blocks: Vec<crate::components::document::NativeBlock>,
     pub lines: Vec<Line<'static>>,
@@ -179,7 +204,7 @@ pub(crate) fn build(
             ))
         }
         BufferKind::Status => Projection::text(format!(
-            "{}\n[{}] {} · {} · Enter send · Alt+1–4 views · Ctrl+W windows · Ctrl+D exit",
+            "{}\n[{}] {} · {} · {} · Enter send · Alt+1–4 views · Ctrl+W windows · Ctrl+D exit",
             ui.keymaps
                 .hint(&ui.input_state)
                 .unwrap_or_else(|| ui.message.clone()),
@@ -195,7 +220,8 @@ pub(crate) fn build(
                     },
                     ui.snapshot.approval.rule_count(a.id)
                 ))
-                .unwrap_or_else(|| "无agent".into())
+                .unwrap_or_else(|| "无agent".into()),
+            cache_status(ui)
         )),
         BufferKind::Agents => {
             let items = ui

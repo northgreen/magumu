@@ -41,6 +41,9 @@ impl TokenInput {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 /// 已构造的请求输入；调用方在Provider层解析模型默认值，适配器只编码最终输出上限
 pub struct ModelRequest {
+    /// 持久会话缓存身份；None 不发送会话键。最终按 Provider/模型再次隔离。
+    #[serde(default)]
+    pub cache_key: Option<String>,
     /// 已完成权限过滤和预算投影的消息
     pub messages: Vec<Message>,
     /// 本次模型可见工具定义，不替代执行时授权
@@ -52,6 +55,8 @@ pub struct ModelRequest {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum ModelEvent {
+    /// 供应商报告的绝对用量快照，包含缓存分项；重复快照不应重复累加。
+    UsageDetails(crate::ModelUsage),
     /// 正文增量，可在后续异常终态时保留
     Text(String),
     /// 已解析的工具调用
@@ -216,6 +221,8 @@ impl Model for ScriptedModel {
 /// 内置 Chat Completions SSE 适配器，分阶段限时并保留明确终态错误
 #[derive(Clone)]
 pub struct HttpModel {
+    cache: crate::PromptCacheConfig,
+    provider: String,
     client: reqwest::Client,
     endpoint: String,
     model: String,
@@ -255,6 +262,8 @@ impl HttpModel {
         }
         let client = builder.build().map_err(|e| Error::Model(e.to_string()))?;
         Ok(Self {
+            cache: crate::PromptCacheConfig::default(),
+            provider: config.name.clone(),
             client,
             endpoint: config.endpoint.clone(),
             model: config.model.clone(),
@@ -335,6 +344,11 @@ impl Model for HttpModel {
     }
 }
 impl HttpModel {
+    /// 配置 Adapter 的缓存兼容能力，不改变连接池或生成参数。
+    pub fn with_prompt_cache(mut self, cache: crate::PromptCacheConfig) -> Self {
+        self.cache = cache;
+        self
+    }
     pub(crate) fn for_model(mut self, model: String, parameters: serde_json::Value) -> Self {
         self.model = model;
         self.parameters = parameters;
@@ -396,6 +410,12 @@ impl HttpModel {
                 .collect::<Vec<_>>();
             body["tools"] = json!(tools);
         }
+        self.cache.apply(
+            &mut body,
+            &self.endpoint,
+            &self.provider,
+            request.cache_key.as_deref(),
+        )?;
         let mut http = self.client.post(&self.endpoint).json(&body);
         if let Some(key) = &self.key {
             http = http.bearer_auth(key);
@@ -620,13 +640,21 @@ impl SseParser {
                     .into(),
             ));
         }
-        if let Some(usage) = value.get("usage") {
-            let _ = events
-                .send(ModelEvent::Usage {
-                    input: usage["prompt_tokens"].as_u64().unwrap_or(0),
-                    output: usage["completion_tokens"].as_u64().unwrap_or(0),
-                })
-                .await;
+        if let Some(usage) = value.get("usage")
+            && let Some(usage) = crate::ModelUsage::parse(usage)?
+        {
+            tracing::debug!(
+                event = "model_usage",
+                input_tokens = usage.input,
+                output_tokens = usage.output,
+                cache_read_tokens = usage.cache_read,
+                cache_write_tokens = usage.cache_write,
+                "收到供应商用量快照"
+            );
+            events
+                .send(ModelEvent::UsageDetails(usage))
+                .await
+                .map_err(|_| Error::Cancelled)?;
         }
         let delta = &value["choices"][0]["delta"];
         if let Some(reason) = value["choices"][0]["finish_reason"].as_str() {
@@ -793,6 +821,8 @@ mod error_tests {
                         .unwrap();
                 });
                 let model = HttpModel {
+                    cache: Default::default(),
+                    provider: "test".into(),
                     parameters: serde_json::json!({}),
                     timeouts: Default::default(),
                     client: reqwest::Client::new(),
@@ -804,6 +834,7 @@ mod error_tests {
                 let error = model
                     .generate(
                         ModelRequest {
+                            cache_key: None,
                             messages: vec![],
                             tools: vec![],
                             output_limit: Some(1),

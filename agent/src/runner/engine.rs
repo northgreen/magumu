@@ -31,6 +31,10 @@ pub(crate) enum WorkerEvent {
         input: u64,
         output: u64,
     },
+    UsageDetails {
+        run: Id,
+        usage: crate::ModelUsage,
+    },
     Prepare {
         run: Id,
         catalog: Vec<ToolSpec>,
@@ -203,8 +207,25 @@ impl Engine {
             }
             WorkerEvent::Usage { run, input, output } => {
                 if let Some(r) = self.snapshot.runs.get_mut(&run) {
-                    r.input_tokens += input;
-                    r.output_tokens += output;
+                    r.input_tokens = r.input_tokens.saturating_add(input);
+                    r.output_tokens = r.output_tokens.saturating_add(output);
+                }
+                self.publish(EventKind::Changed);
+            }
+            WorkerEvent::UsageDetails { run, usage } => {
+                if let Some(r) = self.snapshot.runs.get_mut(&run)
+                    && let Some(request) = r.requests.last_mut()
+                {
+                    // SSE用量是本次请求的绝对快照；重复或更新帧替换旧事实。
+                    let previous = request.usage.replace(usage.clone());
+                    r.input_tokens = r
+                        .input_tokens
+                        .saturating_sub(previous.as_ref().map_or(0, |u| u.input))
+                        .saturating_add(usage.input);
+                    r.output_tokens = r
+                        .output_tokens
+                        .saturating_sub(previous.as_ref().map_or(0, |u| u.output))
+                        .saturating_add(usage.output);
                 }
                 self.publish(EventKind::Changed);
             }
@@ -571,6 +592,11 @@ impl Engine {
             instructions: None,
             binding_revision: a.revision,
             request: ModelRequest {
+                cache_key: crate::prompt_cache_scope(
+                    &session.recovery.project.id,
+                    session.id,
+                    "conversation",
+                ),
                 messages,
                 tools,
                 output_limit,

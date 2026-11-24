@@ -246,6 +246,9 @@ pub struct Run {
 /// 与实际模型请求同时冻结的审计元数据，不重新读取提示词文件
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RequestRecord {
+    /// 最近一次供应商绝对用量；旧历史或未报告用量时为 None。
+    #[serde(default)]
+    pub usage: Option<crate::ModelUsage>,
     /// 与实际请求同一次冻结的来源元数据；不在发送后重新读取文件。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<crate::instructions::InstructionInventory>,

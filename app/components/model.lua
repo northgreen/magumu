@@ -8,11 +8,11 @@ return function(ctx)
             return ctx:integer(tostring(size), false)
         end,
         generate = function(args)
-            local reply = args[2]:push(ctx:variant('agent.model_event/v1', 'Text', {
+            local reply = args[2]:push(ctx:variant('agent.model_event/v2', 'Text', {
                 text = 'Lua组件模型已完成请求'
             }))
             if reply.case ~= 'ok' then return reply end
-            return args[2]:push(ctx:variant('agent.model_event/v1', 'Finished', {}))
+            return args[2]:push(ctx:variant('agent.model_event/v2', 'Finished', {}))
         end,
     })
 end

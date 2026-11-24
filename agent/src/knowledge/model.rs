@@ -46,6 +46,7 @@ impl HostModel {
             "其他维护无适用修改时返回空actions。不可虚构证据或来源"
         );
         let mut request = ModelRequest {
+            cache_key: None,
             messages: vec![
                 Message::text("system", system),
                 Message::text("user", payload.to_string()),
@@ -137,6 +138,13 @@ impl HostModel {
                             usage = Some(Usage {
                                 input_tokens: input,
                                 output_tokens: output,
+                            });
+                        }
+                        ModelEvent::UsageDetails(value) => {
+                            value.validate().map_err(model_error)?;
+                            usage = Some(Usage {
+                                input_tokens: value.input,
+                                output_tokens: value.output,
                             });
                         }
                         ModelEvent::End(finish) => {

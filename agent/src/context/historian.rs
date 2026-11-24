@@ -103,6 +103,11 @@ pub async fn generate_compartments(
             *budget,
             builder.budget()?,
             cancel.child_token(),
+            crate::prompt_cache_scope(
+                &plan.session.recovery.project.id,
+                plan.session.id,
+                &format!("historian-level-{}", index + 1),
+            ),
         )
         .await?;
         output.push(Compartment {
@@ -133,8 +138,10 @@ async fn generate_layer(
     budget: usize,
     input_budget: usize,
     cancel: CancellationToken,
+    cache_key: Option<String>,
 ) -> Result<String> {
     let request = ModelRequest {
+        cache_key,
         messages: vec![
             Message::text(
                 "system",

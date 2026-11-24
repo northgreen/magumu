@@ -34,7 +34,7 @@ fn changed_contracts_publish_v2_and_named_fields() {
     let model = components::model::contract("protocol");
     assert_eq!(
         model.methods["generate"].arguments[0],
-        Shape::Ref("agent.model_request/v1".into())
+        Shape::Ref("agent.model_request/v2".into())
     );
     assert_eq!(
         model.methods["tokens"].arguments[0],
@@ -45,7 +45,7 @@ fn changed_contracts_publish_v2_and_named_fields() {
     };
     assert_eq!(fields["arguments"], Shape::Dynamic);
     let observer = components::model::ModelObserver::contract();
-    let Shape::Variant(events) = &observer.types["agent.model_event/v1"] else {
+    let Shape::Variant(events) = &observer.types["agent.model_event/v2"] else {
         panic!("固定事件")
     };
     let Shape::Record(text) = &events["Text"] else {
@@ -57,10 +57,20 @@ fn changed_contracts_publish_v2_and_named_fields() {
 #[test]
 fn fixed_dtos_reject_old_json_unknown_fields_and_wrong_identity() {
     let request = ModelRequest {
+        cache_key: None,
         messages: vec![],
         tools: vec![],
         output_limit: None,
     };
+    let mut old = request.clone().into_value().unwrap();
+    let Value::Record {
+        ref mut type_name, ..
+    } = old
+    else {
+        panic!("model request must be a record");
+    };
+    *type_name = "agent.model_request/v1".into();
+    assert!(ModelRequest::from_value(old).is_err());
     assert!(ModelRequest::from_value(Value::String("{}".into())).is_err());
     let mut value = request.into_value().unwrap();
     let Value::Record { ref mut fields, .. } = value else {

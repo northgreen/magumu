@@ -95,6 +95,7 @@ impl AdapterFactory {
 impl AdapterFactory {
     fn open_model(&self, request: OpenRequest) -> Result<HttpModel> {
         validate(&openai_descriptor(), &request.provider)?;
+        let cache = crate::PromptCacheConfig::from_options(&request.provider.options)?;
         let settings = HttpModelSettings {
             name: request.provider.name,
             endpoint: request.provider.endpoint,
@@ -117,7 +118,9 @@ impl AdapterFactory {
                 entry.insert(HttpModel::new(&settings)?).clone()
             }
         };
-        Ok(model.for_model(request.model.model, request.model.parameters))
+        Ok(model
+            .for_model(request.model.model, request.model.parameters)
+            .with_prompt_cache(cache))
     }
 }
 /// Provider 装配时打开一个模型客户端的类型化输入
@@ -179,7 +182,19 @@ pub fn openai_descriptor() -> Descriptor {
 fn empty_options_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
-        "properties": {},
+        "properties": {
+            "prompt_cache": {
+                "type": "object",
+                "properties": {
+                    "retention": {"type":"string", "enum":["none","short","long"]},
+                    "key_mode": {"type":"string", "enum":["auto","enabled","disabled"]},
+                    "long_retention": {"type":"boolean"},
+                    "anthropic_control": {"type":"boolean"},
+                    "stream_usage": {"type":"boolean"}
+                },
+                "additionalProperties": false
+            }
+        },
         "additionalProperties": false,
     })
 }

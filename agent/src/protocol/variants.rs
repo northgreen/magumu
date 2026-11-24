@@ -1,7 +1,7 @@
 //! 枚举协议保留业务错误字段及所有可检查终态
 // units 是无载荷分支，tuples 将 Rust 单值分支映射为有名字的 wire 字段，
 // records 保留具名多字段分支；三组最终由同一个 wire_enum 生成具名 Dto。
-// 例如 ModelEvent::Text(String) 编码为 agent.model_event/v1 的 Text{text}，
+// 例如 ModelEvent::Text(String) 编码为 agent.model_event/v2 的 Text{text}，
 // 而非由 serde 的外部标签或 JSON 文本推断。未知分支/缺失字段直接拒绝。
 // Error 是普通业务载荷：ModelHttp.status/retry_after_ms 必须无损保留，
 // 才能由 Provider 决定重试；编码失败才是外层 composition_compat::Error。
@@ -36,8 +36,9 @@ units [], tuples [], records [
 ]);
 wire_enum!(stop_reason, StopReason, "agent.stop_reason",
     units [Stop, Length, ToolUse, ContentFilter, Error, Aborted], tuples [], records []);
-wire_enum!(model_event, ModelEvent, "agent.model_event",
-    units [Finished], tuples [Text(text: String), Call(call: ToolCall), End(finish: ModelFinish)],
+wire_enum!(model_event, ModelEvent, "agent.model_event", version = 2,
+    units [Finished], tuples [Text(text: String), Call(call: ToolCall),
+        End(finish: ModelFinish), UsageDetails(usage: ModelUsage)],
     records [Usage { input: u64, output: u64 }]);
 wire_enum!(#[derive(PortableValue)]
 timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",

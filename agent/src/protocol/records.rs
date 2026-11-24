@@ -36,7 +36,8 @@ wire_struct!(run, Run, "agent.run", {
     tools: Vec<ToolSpec>, text: String, error: Option<Error>, steps: usize,
     input_tokens: u64, output_tokens: u64, requests: Vec<RequestRecord>,
 });
-wire_struct!(request_record, RequestRecord, "agent.request_record", {
+wire_struct!(request_record, RequestRecord, "agent.request_record", version = 2, {
+    usage: Option<ModelUsage>,
     instructions: Option<crate::instructions::InstructionInventory>,
     finish: Option<ModelFinish>, model: String, system_prompt: String,
     tools: Vec<ToolSpec>, context_revision: u64, runtime_context: String,
@@ -119,7 +120,8 @@ wire_struct!(approval_rule, ApprovalRule, "agent.approval_rule", {
 wire_struct!(approval_policy, ApprovalPolicy, "agent.approval_policy", {
     workspace: ApprovalSettings, agents: BTreeMap<Id, ApprovalSettings>,
 });
-wire_struct!(model_request, ModelRequest, "agent.model_request", {
+wire_struct!(model_request, ModelRequest, "agent.model_request", version = 2, {
+    cache_key: Option<String>,
     messages: Vec<Message>, tools: Vec<ToolSpec>, output_limit: Option<usize>,
 });
 wire_struct!(model_finish, ModelFinish, "agent.model_finish", {

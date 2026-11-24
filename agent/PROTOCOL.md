@@ -34,7 +34,15 @@
 
 ## 固定 DTO 与开放字段
 
-固定类型使用稳定身份，例如 `agent.command/v1`、`agent.snapshot/v1`、`agent.error/v1`、`agent.model_request/v1`。DTO 初始版本与调用接口主版本独立，不能用 Rust 模块路径充当名义身份。字段与变体须精确匹配，未知或缺失字段、错误名义身份及未知分支直接拒绝
+固定类型使用稳定身份，例如 `agent.command/v1`、`agent.snapshot/v1`、
+`agent.error/v1`、`agent.model_request/v2`。DTO版本与调用接口主版本独立，
+不能用Rust模块路径充当身份。字段和变体精确匹配，未知或缺失字段、
+错误身份及未知分支直接拒绝
+
+模型请求v2增加可空cache_key，模型事件v2增加UsageDetails(ModelUsage)，
+请求记录v2增加可空usage。ModelUsage/v1的input为含缓存的总输入，
+output为输出，cache_read/cache_write为可空指标；无指标不能伪造零命中。
+旧DTO不作内部转换，原生组件须重编译；Journal缺失usage按None恢复
 
 错误分支保留 `Conflict.expected/actual`、`ModelTimeout.phase/timeout_ms`、`ModelHttp.status/message/retry_after_ms`、`CommandFailed.code/stdout/stderr/truncated`、`PartialEffects.message` 等完整字段。模型事件保留 `End.finish.reason/raw_reason`；异常终态与取消不会被转为成功
 
@@ -62,10 +70,10 @@ Lua 通用代理直接接收 Record/Variant。下例发出模型事件并返回�
 ```lua
 local request, observer = args[1], args[2]
 assert(request.output_limit.case == 'some')
-observer:push(ctx:variant('agent.model_event/v1', 'Text', {
+observer:push(ctx:variant('agent.model_event/v2', 'Text', {
   text = '实际模型回复'
 }))
-observer:push(ctx:variant('agent.model_event/v1', 'Finished', {}))
+observer:push(ctx:variant('agent.model_event/v2', 'Finished', {}))
 return ctx:variant('Result', 'ok', nil)
 ```
 

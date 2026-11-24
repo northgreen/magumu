@@ -49,6 +49,7 @@ async fn application_stop_unblocks_a_model_observer_under_backpressure() {
             let (tx, _receiver) = tokio::sync::mpsc::channel(1);
             let task = tokio::task::spawn_local(model.generate(
                 ModelRequest {
+                    cache_key: None,
                     messages: vec![],
                     tools: vec![],
                     output_limit: Some(100),

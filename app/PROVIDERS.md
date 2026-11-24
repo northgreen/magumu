@@ -53,9 +53,64 @@ output_reserve独立用于上下文输入预算，不控制模型输出。省略
 
 结束原因使用统一ModelFinish，reason为stop、length、tool_use、content_filter、error或aborted；raw_reason保留供应商原始原因（最多128字符，不写入诊断日志）。Adapter通过ModelEvent.End发布，持久化到每次Run请求的finish与助手历史消息的finish。正常stop/tool_use允许继续，length/content_filter/error明确未完整结束，aborted表示取消；部分正文保留，不执行异常结束的工具调用，不自动重放。旧组件仅发Finished时按有无工具归一为tool_use/stop，仅[DONE]的HTTP端点也推断原因，raw_reason为空。截断摘要不能成为检查点
 
-parameters由Adapter的参数Schema校验。内置Chat Completions支持temperature、top_p、frequency_penalty、presence_penalty、seed、stop；不能在parameters里覆盖messages、tools、stream、model、鉴权或超时。Provider的options同样由Adapter发布的Schema校验，内置组件当前只接受空对象
+parameters由Adapter的参数Schema校验。内置Chat Completions支持temperature、top_p、frequency_penalty、presence_penalty、seed、stop；不能在parameters里覆盖messages、tools、stream、model、鉴权或超时。Provider的options由Adapter发布的Schema校验，内置组件接受下述prompt_cache对象
 
 未知字段、重复身份、未知选项、无效Schema或输出预算错误都在发布前拒绝，不以供应商静默忽略作为校验通过
+
+## Prompt Cache
+
+缓存标记由 Adapter 组装，不保存回答、不缓存授权决定，也不减少上下文预算。
+用法放在 Provider 的 `options` 中，不放入模型的生成参数：
+
+```json
+"options": {
+  "prompt_cache": {
+    "retention": "short",
+    "key_mode": "auto",
+    "long_retention": false,
+    "anthropic_control": false,
+    "stream_usage": true
+  }
+}
+```
+
+- `retention`：`none / short / long`，默认 `short`，参照 Pi 的缺省策略
+- `key_mode`：`auto` 只自动识别 HTTPS 官方 `api.openai.com:443`；
+  `enabled` 用于已确认支持 `prompt_cache_key` 的代理；`disabled` 不发送该键
+- `long_retention`：代理已确认支持长期保留。官方主机自动支持；
+  请求 `long` 而未声明能力时退为短期，诊断记录是否实际启用长期
+- `anthropic_control`：仅用于支持 Anthropic 风格断点的 Chat Completions
+  兼容端点。标记首条系统规则、最后一个工具定义和最后一条非空会话消息；
+  不是新增原生 Anthropic Messages Adapter
+- `stream_usage`：是否发送 `stream_options.include_usage`。省略时仅官方端点、
+  已启用缓存键或显式断点的端点默认发送；未知代理默认不新增该字段
+
+OpenAI 风格长期字段是 `prompt_cache_retention: "24h"`；
+Anthropic 兼容断点是 `ephemeral`，长期使用 `ttl: "1h"`。
+`none` 只关闭客户端缓存标记，不能禁止供应商自身的透明自动缓存。
+上述枚举和布尔字段不接受 null，未知字段和错类型在发布前拒绝。
+
+会话键从持久项目域、Session、用途和 Provider/远端模型生成有界摘要。
+它不包含原始路径、正文或密钥，不使用每次变化的 Run ID；
+重试、同会话多轮请求和 Journal 恢复保持稳定。
+对话、压缩和 Historian 各层分别隔离。
+没有显式会话身份的独立调用和知识维护不猜测身份，不发送会话键。
+直接 Rust 模型调用可使用 `with_prompt_cache` 设置兼容策略。
+
+状态栏显示最近请求的“缓存 读取/总输入 · 写 写入”。`—` 表示供应商未报告，
+不是零命中。请求记录的 `usage` 保存总输入、输出、缓存读取和写入，
+随 Journal 恢复；Run 总输入包含缓存，不重复计算缓存分项。
+重复 SSE 用量帧按同一次请求的绝对快照替换，不累加两次。
+支持标准 `prompt_tokens_details.cached_tokens`、DeepSeek 的
+`prompt_cache_hit_tokens`、Kimi 的顶层 `cached_tokens`，以及详情中的
+`cache_write_tokens`。不记录原始响应或缓存键，只有固定诊断标签和用量。
+
+`dist` 的 DeepSeek 示例仅启用用量帧，不强发 OpenAI 专属缓存键；
+DeepSeek 透明前缀缓存仍由服务端决定。
+发送标记不等于命中：最小前缀、容量、保留期和实际 token 由供应商决定。
+当前消息顺序不为命中率重排，变化的运行环境仍可能让后续历史前缀失效；
+不会冻结实时权限或删除上下文来伪造稳定前缀。
+不启动缓存预热、保活或其他额外付费请求。
 
 ## 超时、配额与重试
 
@@ -113,7 +168,7 @@ API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约�
 
 以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data，不构造组件JSON封包。内置Adapter、Provider.adapter_version及Adapter目标version的默认主版本为2；配置根仍为2，Backend版本仍为1。原生模块须重编译为MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
 
-ModelEvent保持Text、Call、Usage、Finished；API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
+ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保留给已有模型实现，UsageDetails是带缓存分项的绝对快照。API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
 
 凭据仅向获授Provider配置的Adapter开放，不进入公开目录或日志。Adapter属于受信组件；进程内原生模块不是恶意代码沙箱，Lua仅拥有requires明确授予的服务目录，不借调用者私有目录扩大能力
 
