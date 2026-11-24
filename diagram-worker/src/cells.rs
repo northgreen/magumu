@@ -27,12 +27,32 @@ impl Canvas {
     /// 写入文字；越界返回失败，绝不静默裁掉标签
     pub fn text(&mut self, mut x: usize, y: usize, text: &str) -> Result<(), ()> {
         let row = self.rows.get_mut(y).ok_or(())?;
+        let end = x.checked_add(text.width()).ok_or(())?;
+        if end > row.len()
+            || row.get(x).is_some_and(String::is_empty)
+            || row.get(end).is_some_and(String::is_empty)
+        {
+            return Err(());
+        }
+        // unicode-width也会把跨字素的阿拉伯连字合并计宽；把这些字素
+        // 存在同一个显示单元中，保证整串测宽与写入推进一致。
+        let mut units: Vec<String> = Vec::new();
         for glyph in text.graphemes(true) {
+            if let Some(previous) = units.last_mut() {
+                let joined = format!("{previous}{glyph}");
+                if joined.width() != previous.width() + glyph.width() {
+                    *previous = joined;
+                    continue;
+                }
+            }
+            units.push(glyph.into());
+        }
+        for glyph in units {
             let width = glyph.width();
             if width == 0 || x + width > row.len() {
                 return Err(());
             }
-            row[x] = glyph.into();
+            row[x] = glyph;
             self.connections[y][x..x + width].fill(0);
             for cell in &mut row[x + 1..x + width] {
                 cell.clear();
@@ -45,8 +65,24 @@ impl Canvas {
     /// 根据邻接位合并直线、转角与分叉，避免后画的边抹掉先画的边
     pub fn line(&mut self, x: usize, y: usize, mask: u8) -> Result<(), ()> {
         let cell = self.rows.get_mut(y).and_then(|r| r.get_mut(x)).ok_or(())?;
+        // 线条不能拆开宽字；调用方必须改道，不能发布列坐标漂移的结果。
+        if cell.is_empty() || cell.width() > 1 {
+            return Err(());
+        }
         // 端点的单向位不能从│或─反推，否则下次合并会多出假分支
         let connection = &mut self.connections[y][x];
+        // text绘制的框线尚无邻接记录；跨子图侧边时保留原边框笔画。
+        if *connection == 0 {
+            *connection = match cell.as_str() {
+                "│" => 3,
+                "─" => 12,
+                "╔" | "┌" | "╭" => 10,
+                "╗" | "┐" | "╮" => 6,
+                "╚" | "└" | "╰" => 9,
+                "╝" | "┘" | "╯" => 5,
+                _ => 0,
+            };
+        }
         *connection |= mask;
         *cell = match *connection {
             1..=3 => "│",
@@ -99,5 +135,24 @@ mod tests {
         let text = canvas.finish();
         assert_eq!(text, "中文é │");
         assert_eq!(text.width(), 7);
+    }
+
+    #[test]
+    fn partial_wide_cell_overwrites_are_rejected() {
+        let mut canvas = Canvas::new(5, 1);
+        canvas.text(1, 0, "中文").unwrap();
+        assert!(canvas.line(1, 0, 3).is_err());
+        assert!(canvas.line(2, 0, 3).is_err());
+        assert!(canvas.text(2, 0, "x").is_err());
+        assert!(canvas.text(1, 0, "x").is_err());
+        assert_eq!(canvas.finish(), " 中文");
+    }
+
+    #[test]
+    fn contextual_ligatures_use_the_whole_strings_width() {
+        let mut canvas = Canvas::new(5, 1);
+        canvas.text(0, 0, "لالا").unwrap();
+        canvas.text(4, 0, "│").unwrap();
+        assert_eq!(canvas.finish(), "لالا  │");
     }
 }

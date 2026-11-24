@@ -57,14 +57,15 @@ fn screenshot_labels_have_closed_multiline_decision_and_compact_grid() {
         rows.iter().map(|s| s.width()).max().unwrap() <= 60,
         "{text}"
     );
-    std::fs::write("/tmp/next-diagram-compact-review.txt", text).unwrap();
 }
 
 #[test]
 fn directions_splits_merges_cycles_and_subgraphs_keep_every_arrow() {
     for direction in ["TD", "BT", "LR", "RL"] {
         let source = format!(
-            "flowchart {direction}\n A[开始] --> B{{判断}}\n B -->|是| C[处理]\n B -->|否| D[跳过]\n C --> E[结束]\n D --> E\n E --> A"
+            "flowchart {direction}\n A[开始] --> B{{判断}}\n \
+             B -->|是| C[处理]\n B -->|否| D[跳过]\n \
+             C --> E[结束]\n D --> E\n E --> A"
         );
         let text = render(&source);
         assert_eq!(arrows(&text), 5, "{direction}\n{text}");
@@ -73,13 +74,16 @@ fn directions_splits_merges_cycles_and_subgraphs_keep_every_arrow() {
         }
     }
     let text = render(
-        "flowchart TD\n subgraph group[分组]\n A[开始] --> B{判断}\n B --> A\n end\n B --> C[结束]",
+        "flowchart TD\n subgraph group[分组]\n A[开始] --> B{判断}\n \
+         B --> A\n end\n B --> C[结束]",
     );
     assert_eq!(arrows(&text), 3, "{text}");
     assert!(text.contains("分组"));
     assert!(text.contains('╔') && text.contains('╝'));
     let nested = render(
-        "flowchart TD\n subgraph outer[外层]\n direction LR\n subgraph inner[内层]\n direction BT\n X[起点] --> Y[终点]\n end\n Y --> Z{完成}\n end",
+        "flowchart TD\n subgraph outer[外层]\n direction LR\n \
+         subgraph inner[内层]\n direction BT\n X[起点] --> Y[终点]\n \
+         end\n Y --> Z{完成}\n end",
     );
     assert_eq!(arrows(&nested), 2, "{nested}");
     assert!(
@@ -110,7 +114,9 @@ fn complex_graphemes_and_source_collision_round_trip_across_backends() {
 #[test]
 fn explicit_breaks_and_long_labels_remain_inside_complete_frames() {
     let text = render(
-        "flowchart TD\n A{第一行<br/>第二行<br/>abcdefghijklmnopqrstuvwxyz0123456789} --> B[完成]",
+        "flowchart TD\n \
+         A{第一行<br/>第二行<br/>abcdefghijklmnopqrstuvwxyz0123456789} \
+         --> B[完成]",
     );
     assert!(text.contains("第一行") && text.contains("第二行"), "{text}");
     assert!(text.contains("abcdefghijklmnopqrstuvwxyz0123"), "{text}");

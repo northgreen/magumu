@@ -2,6 +2,7 @@
 //! 判断框采用完整多行方框与菱形角，参考beautiful-mermaid的视觉约定
 //! 不复制其实现；特殊形状和特殊边仍走原后端完整路径
 use super::cells::Canvas;
+use super::flowchart_layout::{separate_subgraph_titles, source_connection};
 use figurehead::core::{
     Database, Direction, EdgeType, LayoutAlgorithm, NodeShape, Parser, wrap_label,
 };
@@ -50,12 +51,34 @@ fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
     let mut layout = FlowchartLayoutAlgorithm::with_config(config)
         .layout(db)
         .map_err(|_| ())?;
+    separate_subgraph_titles(&mut layout);
     // 上游的总尺寸不总包含循环边通道，分配前纳入所有路由坐标
     for edge in &layout.edges {
         for &(x, y) in &edge.waypoints {
             layout.width = layout.width.max(x + 2);
             layout.height = layout.height.max(y + 2);
         }
+    }
+    // 上游的节点布局不为边标签保留外侧空间；只扩充所需的有界空白，
+    // 最终仍按请求预算检查完整网格，不裁掉长标签。
+    let labels: Vec<_> = db.edges().filter_map(|e| e.label.as_deref()).collect();
+    let label_width = labels
+        .iter()
+        .flat_map(|s| s.lines())
+        .map(UnicodeWidthStr::width)
+        .max()
+        .unwrap_or(0);
+    let label_height = labels.iter().map(|s| s.lines().count()).max().unwrap_or(0);
+    if !labels.is_empty() {
+        let last_x = layout
+            .edges
+            .iter()
+            .flat_map(|e| &e.waypoints)
+            .map(|p| p.0)
+            .max()
+            .unwrap_or(0);
+        layout.width = layout.width.max(last_x + label_width + 2);
+        layout.height += label_height.saturating_sub(1);
     }
     // 分配前检查，避免先建立超预算画布再回退
     if layout.width > 512 || layout.height > 512 || layout.width * layout.height > 65_536 {
@@ -102,6 +125,7 @@ fn paint(db: &FlowchartDatabase) -> Result<String, ()> {
             points = super::detour::route(&points, &layout, db)?;
         }
         stroke(&mut canvas, &points)?;
+        source_connection(&mut canvas, &adjusted, &layout)?;
         routes.push((data, points));
     }
     // 线先于箭头与标签，保证合流不会擦掉箭头
@@ -259,6 +283,15 @@ fn ensure_clear(
         {
             return Err(());
         }
+        for s in &layout.subgraphs {
+            if a.0.min(b.0) < s.x + s.width
+                && a.0.max(b.0) >= s.x
+                && a.1.min(b.1) <= s.y
+                && a.1.max(b.1) >= s.y
+            {
+                return Err(());
+            }
+        }
     }
     Ok(())
 }
@@ -347,14 +380,28 @@ fn arrow(c: &mut Canvas, points: &[Point]) -> Result<(), ()> {
 }
 
 fn edge_label(c: &mut Canvas, points: &[Point], label: &str) -> Result<(), ()> {
+    let lines: Vec<_> = label.lines().collect();
+    let width = lines.iter().map(|line| line.width()).max().unwrap_or(0);
     // 从目标端向源端找空位，让分叉标签靠近各自分支
     for pair in points.windows(2).rev() {
         let (a, b) = (pair[0], pair[1]);
         for y in a.1.min(b.1)..=a.1.max(b.1) {
             for x in a.0.min(b.0)..=a.0.max(b.0) {
-                for (cx, cy) in [(x + 1, y), (x, y.saturating_sub(1)), (x, y + 1)] {
-                    if c.vacant(cx, cy, label.width()) {
-                        return c.text(cx, cy, label);
+                for (cx, cy) in [
+                    (x + 1, y),
+                    (x, y.saturating_sub(lines.len())),
+                    (x, y + 1),
+                    (x, y + 2),
+                ] {
+                    if lines
+                        .iter()
+                        .enumerate()
+                        .all(|(row, _)| c.vacant(cx, cy + row, width))
+                    {
+                        for (row, line) in lines.iter().enumerate() {
+                            c.text(cx, cy + row, line)?;
+                        }
+                        return Ok(());
                     }
                 }
             }

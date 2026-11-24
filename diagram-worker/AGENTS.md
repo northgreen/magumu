@@ -6,7 +6,10 @@
 `backend.rs`拥有源码预算、Unicode占位还原、布局及网格校验；
 普通中文不编码；复合字素采用源中不存在的等显示宽度单码点保护。
 `flowchart.rs`复用上游严格解析与布局，自绘常用节点与普通边；
+`flowchart_layout.rs`补标题外侧通道并保留退让锚点的源端连接位。
 `cells.rs`按显示列存字素，`detour.rs`在有界网格中避开真实节点。
+子图标题行不可穿越；宽字头和续列不能被线条或半格文字拆开。
+跨字素连字按整串宽度存储；多行边标签逐行放入完整空白矩形。
 子图合成布局节点不是业务节点，跨边必须绑定原始成员，不能依赖迭代顺序。
 特殊形状/边与其他类型保留完整上游绘制路径，不做输出字符串删空白补丁。
 `complexity.rs`排除引号、节点标签、边标签和注释后检查结构预算。
@@ -18,6 +21,7 @@ flowchart/graph额外限制不同候选标识符和subgraph嵌套，语法仍由
 
 `tests/protocol.rs`使用CARGO_BIN_EXE运行当包产物核验协议/CJK/拒绝坏输入。
 `tests/compact.rs`通过相同真实worker检查几何、箭头和多类型字素恢复。
+`tests/geometry.rs`检查跨子图标题、反向分叉、连字及多行边标签。
 宿主集成进程测试串行运行，避免不同测试争用全局两个worker槽位。
 `tests/diagram.rs`保留真实core类型矩阵与所有原断言，
 dev-dependencies仅在测试时加载宿主/TUI；独立cargo check --bin不加载它们。

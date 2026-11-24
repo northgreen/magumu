@@ -10,6 +10,7 @@ mod data;
 mod detour;
 mod diagnostics;
 mod flowchart;
+mod flowchart_layout;
 #[doc(hidden)]
 pub mod platform;
 pub use backend::{MAX_SOURCE, render_in_worker, validate, validate_grid};

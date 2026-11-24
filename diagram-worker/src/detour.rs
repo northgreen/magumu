@@ -38,6 +38,12 @@ pub(super) fn route(
             }
         }
     }
+    // 从侧边跨越子图边框，完整标题行不可穿越。
+    for s in &layout.subgraphs {
+        for x in s.x..s.x + s.width {
+            blocked[s.y * w + x] = true;
+        }
+    }
     let origin = start.1 * w + start.0;
     let target = end.1 * w + end.0;
     if blocked[origin] || blocked[target] {

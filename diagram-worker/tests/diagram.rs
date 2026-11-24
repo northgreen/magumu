@@ -4,6 +4,9 @@ use next_tui::diagram::{self, Failure, Generation, Options, Request};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthStr;
 
+// 宿主worker槽位是进程级资源；独立场景互斥，场景内部仍走真实调度。
+static HOST_WORKERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn request(source: &str, generation: u64) -> Request {
     Request {
         source: source.into(),
@@ -46,6 +49,7 @@ const MATRIX: &[(&str, &str, &str)] = &[
 ];
 #[tokio::test]
 async fn diagram_core_matrix_and_exact_graphemes() {
+    let _workers = HOST_WORKERS.lock().await;
     tokio::task::LocalSet::new()
         .run_until(async {
             assert!(std::path::Path::new(env!("CARGO_BIN_EXE_next-diagram-worker")).exists());
@@ -173,6 +177,7 @@ async fn diagram_core_matrix_and_exact_graphemes() {
 }
 #[tokio::test]
 async fn diagram_budgets_cancel_stale_and_safety() {
+    let _workers = HOST_WORKERS.lock().await;
     let generation = Generation::default();
     let current = generation.next();
     for (source, expected) in [
@@ -233,6 +238,7 @@ async fn diagram_budgets_cancel_stale_and_safety() {
 
 #[tokio::test]
 async fn verbose_wire_mapping_renders_with_default_host_budgets() {
+    let _workers = HOST_WORKERS.lock().await;
     let generation = Generation::default();
     let current = generation.next();
     let source = include_str!("fixtures/wire_mapping.mmd");
