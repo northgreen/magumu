@@ -90,8 +90,8 @@ fn prepare_remote(
         for (child, expected) in children.into_iter().zip(&definition.children) {
             let client = factory_client(child.object, caller.clone().into())?;
             let actual = client.describe().await?;
-            check_child(&actual, &expected.definition)?;
             actual.validate(&expected.inputs)?;
+            check_child(&actual, &expected.definition)?;
             prepared_children.push(prepare_remote(client, caller.clone(), actual).await?);
         }
         let provides = definition.provides.clone();
@@ -135,5 +135,55 @@ fn check_child(actual: &AssemblyDefinition, expected: &AssemblyDefinition) -> Re
             return Err(Error::ContractMismatch(b.interface.key()));
         }
     }
+    // 校验完整冻结后缀，不能让每个子工厂重置16层/256节点预算
+    for (actual, expected) in actual.children.iter().zip(&expected.children) {
+        check_child(&actual.definition, &expected.definition)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use composition_compat::{
+        Data, Shape,
+        assembly::{AssemblyFactory, AssemblyInstance},
+    };
+    use std::collections::BTreeMap;
+
+    fn definition(children: Vec<AssemblyInstance>) -> AssemblyDefinition {
+        AssemblyDefinition {
+            name: "frozen".into(),
+            factory: AssemblyFactory {
+                backend: "rust-component".into(),
+                version: 1,
+                source: String::new(),
+                backend_options: Data::Map(BTreeMap::new()),
+                limits: composition_compat::language::Limits::default(),
+            },
+            input: Shape::Null,
+            types: BTreeMap::new(),
+            requires: Vec::new(),
+            provides: Vec::new(),
+            children,
+        }
+    }
+    fn child(definition: AssemblyDefinition) -> AssemblyInstance {
+        AssemblyInstance {
+            definition: Box::new(definition),
+            inputs: Value::Null,
+        }
+    }
+    #[test]
+    fn a_child_factory_cannot_replace_the_frozen_descendant_tree() {
+        let expected = definition(vec![child(definition(Vec::new()))]);
+        let actual = definition(vec![child(expected.clone())]);
+        expected.validate(&Value::Null).unwrap();
+        actual.validate(&Value::Null).unwrap();
+        assert!(matches!(
+            check_child(&actual, &expected),
+            Err(Error::InvalidDefinition(_))
+        ));
+        check_child(&expected, &expected).unwrap();
+    }
 }
