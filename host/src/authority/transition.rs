@@ -96,6 +96,8 @@ impl Transition {
             .scope_view("authority.candidate-inputs", vec![], view)
             .await?;
         discovery.close().await?;
+        // import可能保存能力后返回错误；失败候选的逆操作也需要同一租约。
+        *self.inputs.borrow_mut() = Some(scope.clone());
         self.frozen = true;
         self.source
             .invoke(
@@ -161,7 +163,6 @@ impl Transition {
             ));
         }
         self.frozen = false;
-        *self.inputs.borrow_mut() = Some(scope.clone());
         Ok(())
     }
 
