@@ -40,12 +40,9 @@ impl InstructionContext {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(Err(error.into_agent_error())),
         };
-        input.system = format!(
-            "[instruction snapshot generation={} digest={}]\n{}",
-            snapshot.generation,
-            snapshot.digest,
-            snapshot.prompt_for_role(&input.system).assemble()
-        );
+        // generation/digest属于审计清单，不能随重载观测值改变系统前缀。
+        // 真正的指令正文变化仍由物化器签名立即触发新代次。
+        input.system = snapshot.prompt_for_role(&input.system).assemble();
         Ok(self.native().project(input).await?.map(|mut output| {
             output.instructions = Some(snapshot.inventory());
             output

@@ -647,6 +647,12 @@ impl Ui {
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
             },
+            "/ctx-flush" => Command::FlushContext {
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
+            },
             "/worktree" => Command::CreateWorkspace {
                 root: self
                     .agent()

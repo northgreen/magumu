@@ -11,6 +11,9 @@
 每次attempt的observer.cancelled必须等待本地取消token，完成后显式唤醒，再关闭attempt Scope。原请求取消观察位于父作用域，不能直接用attempt调用方身份无限转发等待，否则该等待会反过来阻止attempt清理。活跃取消测试同时检查HTTP连接EOF和根关闭端点归零
 - model_budget.rs：配额属于应用，不能在原生Model适配器中单独限流而漏掉外部服务；每次短ModelScope获得配额回执并在请求结束释放，压缩与生成共用；根关闭也唤醒模型观察者和背压发送
 - context.rs：ContextPipeline的project与compress；Coordinator只给出不可变输入，耗时工作在事件循环外完成。投影使用原有字节保守预算，并核对真实ModelProvider计数；摘要走同一个模型服务和并发上限
+- 默认project的context_projected/v2返回结构化物化候选；Coordinator核对
+  revision/lease/取消后提交。回收若改变可见性，旧候选必须拒绝重建。
+  原文与cache分别持久化，None仅表示外部上下文实现不使用默认物化。
 - context.rs另提供expand/search/historian的ComponentValue契约。expand/search输入必须是调用者已授权的不可变Session，不自行打开存储；HistorianWork不产生隐式定时任务，显式调用共用模型配额、取消和调用作用域，发布由Coordinator持有的revision/generation检查完成
 - 显式Historian任务登记在Coordinator.historians，每Session仅一项；/rebuild取消并失效旧代次，关闭等待任务取消、模型请求和Scope回收完成，不能把任务从spawn_local丢出去后只等待前台Run
 - control.rs：只导出取消观察对象，CancellationToken不跨语言；调用结束显式触发子token并排空观察等待

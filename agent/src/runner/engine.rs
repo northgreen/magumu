@@ -41,6 +41,8 @@ pub(crate) enum WorkerEvent {
         reply: oneshot::Sender<Result<Prepared>>,
     },
     ContextBuilt {
+        materialization_epoch: u64,
+        materialization: Option<Box<ContextMaterialization>>,
         run: Id,
         revision: u64,
         binding_revision: u64,
@@ -174,6 +176,14 @@ impl Engine {
                 {
                     // 只有完整响应证明模型消费了恢复结果；传输失败/取消保留保护。
                     let session = self.snapshot.agents[&execution.agent].session;
+                    if let Some(cached) = self
+                        .snapshot
+                        .sessions
+                        .get_mut(&session)
+                        .and_then(|session| session.recovery.materialized.as_mut())
+                    {
+                        cached.last_used_ms = crate::now_ms();
+                    }
                     self.snapshot
                         .sessions
                         .get_mut(&session)
@@ -239,6 +249,8 @@ impl Engine {
                 self.confirm(reply, result);
             }
             WorkerEvent::ContextBuilt {
+                materialization_epoch,
+                materialization,
                 run,
                 revision,
                 binding_revision,
@@ -262,11 +274,49 @@ impl Engine {
                             actual: session.context_revision,
                         });
                     }
+                    if session.recovery.materialization_epoch != materialization_epoch {
+                        return Err(Error::Conflict {
+                            expected: materialization_epoch,
+                            actual: session.recovery.materialization_epoch,
+                        });
+                    }
                     if self.controls[&run].cancel.is_cancelled() {
                         return Err(Error::Cancelled);
                     }
                     let session = agent.session;
                     let budget = self.builder(&agent.model).budget()?;
+                    let protection = self.projection_protection(&agent.model)?;
+                    if materialization
+                        .as_ref()
+                        .is_some_and(|view| view.reason != MaterializationReason::PrefixReplay)
+                    {
+                        let state = self.snapshot.sessions.get_mut(&session).unwrap();
+                        let previous = state.recovery.revision;
+                        // 规则/模型/历史发布已要求改写前缀时，让pending回收
+                        // 共用这个边界；一旦可见性改变，拒绝旧候选并重建。
+                        if state
+                            .recovery
+                            .operations
+                            .iter()
+                            .any(|operation| matches!(operation.status, ProjectionStatus::Pending))
+                        {
+                            state.recovery.rebuild(
+                                &state.messages,
+                                state.messages.len(),
+                                &protection,
+                                true,
+                                "materialization_boundary_after_journal_confirmation",
+                            );
+                        }
+                        if previous != state.recovery.revision {
+                            let expected = state.context_revision;
+                            state.context_revision = expected.saturating_add(1);
+                            return Err(Error::Conflict {
+                                expected,
+                                actual: state.context_revision,
+                            });
+                        }
+                    }
                     let stats = &mut self
                         .snapshot
                         .sessions
@@ -281,6 +331,33 @@ impl Engine {
                         .get_mut(&session)
                         .unwrap()
                         .context_tokens = tokens;
+                    if let Some(mut candidate) = materialization {
+                        // 版本/执行权检查全部通过后才接收物化候选，不能让
+                        // 异步旧投影覆盖/rebuild或来源删除后的会话状态。
+                        candidate.last_used_ms = crate::now_ms();
+                        tracing::debug!(
+                            event = "context_materialization",
+                            session,
+                            epoch = candidate.epoch,
+                            reason = candidate.reason.key(),
+                            source_count = candidate.source_count,
+                            tokens,
+                            "提交会话物化投影"
+                        );
+                        let recovery =
+                            &mut self.snapshot.sessions.get_mut(&session).unwrap().recovery;
+                        recovery.materialization_epoch = candidate.epoch;
+                        recovery.materialized = Some(*candidate);
+                    } else {
+                        // 外部投影器可以退出默认物化；不能让旧缓存继续延后
+                        // 它的回收策略。硬预算失败同样不能保留可直接重放的旧视图。
+                        self.snapshot
+                            .sessions
+                            .get_mut(&session)
+                            .unwrap()
+                            .recovery
+                            .materialized = None;
+                    }
                     self.snapshot.runs.get_mut(&run).unwrap().prompt = prompt;
                     self.controls.get_mut(&run).unwrap().knowledge_visible = knowledge_visible;
                     Ok(())
@@ -703,6 +780,7 @@ impl Engine {
         let session = agent.session;
         let project = ProjectIdentity::session_workspace(&agent.workspace);
         let protection = self.projection_protection(&agent.model)?;
+        let pressure_budget = self.builder(&agent.model).budget()?;
         let session = self.snapshot.sessions.get_mut(&session).unwrap();
         if session.recovery.sources.is_empty() && session.recovery.project.id.is_empty() {
             session.recovery.project = project;
@@ -727,12 +805,42 @@ impl Engine {
                 }
             }
         }
+        let appended_bytes = session.recovery.materialized.as_ref().map_or(0, |cached| {
+            session
+                .messages
+                .iter()
+                .skip(cached.source_count)
+                .fold(0usize, |total, message| {
+                    let calls = message.calls.iter().fold(0usize, |bytes, call| {
+                        bytes.saturating_add(call.arguments.to_string().len())
+                    });
+                    total
+                        .saturating_add(message.content.len())
+                        .saturating_add(calls)
+                        .saturating_add(256)
+                })
+        });
+        let reclaim_allowed = session
+            .recovery
+            .materialized
+            .as_ref()
+            .is_none_or(|cached| cached.expired(crate::now_ms()))
+            || session
+                .recovery
+                .stats
+                .measured_input_tokens
+                .saturating_add(appended_bytes)
+                > pressure_budget * 4 / 5;
         session.recovery.rebuild(
             &session.messages,
             session.messages.len(),
             &protection,
-            true,
-            "request_boundary_after_journal_confirmation",
+            reclaim_allowed,
+            if reclaim_allowed {
+                "materialization_boundary_after_journal_confirmation"
+            } else {
+                "cache_stable_deferred_reclaim"
+            },
         );
         if let Some(runtime) = &self.knowledge {
             runtime.ingest(&self.snapshot)?;

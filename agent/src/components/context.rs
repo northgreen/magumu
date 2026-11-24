@@ -71,8 +71,10 @@ pub struct Projection {
 }
 /// 构造完成的模型视图；发布前仍须核对 session/agent/lease 修订
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_projected", version = 1)]
+#[component_value(name = "agent.context_projected", version = 2)]
 pub struct Projected {
+    /// 默认投影器返回的物化候选；外部实现可明确不使用此机制。
+    pub materialization: Option<ContextMaterialization>,
     /// 保留完整工具配对的投影消息
     pub messages: Vec<Message>,
     /// 保守估算与提供者计数取较大值
@@ -294,13 +296,15 @@ pub async fn historian(
 }
 async fn project_native(application: &Application, input: Projection) -> Result<Projected> {
     // 保留UTF-8字节保守预算；提供者计数更大时采用实际值，不能放松硬预算
-    let (messages, estimate) = input.builder.build(
+    let projected = input.builder.materialize(
         &input.session,
         &input.system,
         &input.live,
         &input.tools,
         &DemoModel,
+        &input.model,
     )?;
+    let messages = projected.messages;
     let measured = super::model::count(
         application,
         &input.model,
@@ -310,11 +314,12 @@ async fn project_native(application: &Application, input: Projection) -> Result<
     .saturating_add(
         super::model::count(application, &input.model, TokenInput::Tools(input.tools)).await?,
     );
-    let tokens = estimate.max(measured);
+    let tokens = projected.tokens.max(measured);
     if tokens > input.builder.budget()? {
         return Err(Error::ContextBudgetExceeded);
     }
     Ok(Projected {
+        materialization: Some(projected.materialization),
         messages,
         tokens,
         instructions: None,

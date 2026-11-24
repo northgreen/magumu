@@ -117,6 +117,7 @@ fn context_probe(
                 &DemoModel,
             )
             .map(|(messages, tokens)| components::context::Projected {
+                materialization: None,
                 messages,
                 tokens,
                 instructions: None,

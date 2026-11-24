@@ -34,7 +34,7 @@
 
 ## 固定 DTO 与开放字段
 
-固定类型使用稳定身份，例如 `agent.command/v1`、`agent.snapshot/v1`、
+固定类型使用稳定身份，例如 `agent.command/v2`、`agent.snapshot/v1`、
 `agent.error/v1`、`agent.model_request/v2`。DTO版本与调用接口主版本独立，
 不能用Rust模块路径充当身份。字段和变体精确匹配，未知或缺失字段、
 错误身份及未知分支直接拒绝
@@ -43,6 +43,13 @@
 请求记录v2增加可空usage。ModelUsage/v1的input为含缓存的总输入，
 output为输出，cache_read/cache_write为可空指标；无指标不能伪造零命中。
 旧DTO不作内部转换，原生组件须重编译；Journal缺失usage按None恢复
+
+`agent.recovery_state/v2`增加物化候选和单调代次；
+`agent.context_projected/v2`返回可空`materialization`。
+`agent.command/v2`增加可信用户的FlushContext，不向模型工具开放此入口。
+物化中的来源坐标、规则/工具/可见性签名和`MaterializationReason`均为
+结构化协议字段，不使用日志文本推导状态。ContextBuilt的候选提交仍须
+通过Coordinator的revision、lease、取消和持久化约束
 
 错误分支保留 `Conflict.expected/actual`、`ModelTimeout.phase/timeout_ms`、`ModelHttp.status/message/retry_after_ms`、`CommandFailed.code/stdout/stderr/truncated`、`PartialEffects.message` 等完整字段。模型事件保留 `End.finish.reason/raw_reason`；异常终态与取消不会被转为成功
 

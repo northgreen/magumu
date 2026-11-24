@@ -77,7 +77,7 @@ portable_wire!(
     ModelTimeoutPhase => timeout_phase,
     Error => error,
 );
-wire_enum!(command, Command, "agent.command",
+wire_enum!(command, Command, "agent.command", version = 2,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role)],
 records [
@@ -85,7 +85,7 @@ records [
     AddApprovalRule { scope: ApprovalScope, tool: String, pattern: String },
     RemoveApprovalRule { scope: ApprovalScope, id: Id },
     ClearApprovalRules { scope: ApprovalScope },
-    RebuildContext { agent: Id }, CancelCurrent { agent: Id },
+    RebuildContext { agent: Id }, FlushContext { agent: Id }, CancelCurrent { agent: Id },
     CreateWorkspace { root: PathBuf, destination: PathBuf },
     SetAgentEnabled { agent: Id, enabled: bool }, UnloadTool { name: String },
     CreateAgent { name: String, role: String, model: String, workspace: PathBuf },

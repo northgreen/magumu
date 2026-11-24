@@ -152,122 +152,168 @@ async fn history_read_recovers_an_original_message_by_projection_reference() {
 }
 #[tokio::test]
 async fn failed_optional_compression_does_not_abort_an_in_budget_reply() {
-    tokio::task::LocalSet::new().run_until(scenario()).await;
-
-    async fn scenario() {
-        let root = tempfile::tempdir().unwrap();
-        let mut config = Config::demo();
-        config.context_limit = 10000;
-        config.output_reserve = 1024;
-        config.roles[1].tools.clear();
-        let mut snapshot = Snapshot {
-            next_id: 2,
-            ..Default::default()
-        };
-        snapshot.agents.insert(
-            1,
-            Agent {
-                id: 1,
-                name: "reader".into(),
-                role: "reviewer".into(),
-                model: "test".into(),
-                workspace: root.path().into(),
-                session: 2,
-                current: None,
-                queue: vec![],
-                revision: 0,
-                enabled: true,
-            },
-        );
-        snapshot.sessions.insert(
-            2,
-            Session {
-                recovery: RecoveryState::default(),
-                id: 2,
-                messages: (0..7)
-                    .map(|_| Message::text("assistant", "history ".repeat(125)))
-                    .collect(),
-                summaries: vec![],
-                context_tokens: 0,
-                context_revision: 0,
-            },
-        );
-        let original = snapshot.sessions[&2].messages.clone();
-        let requests = Rc::new(RefCell::new(Vec::new()));
-        let model = RecordingModel {
-            requests: requests.clone(),
-            scripted: ScriptedModel(RefCell::new(VecDeque::from([
-                Err(Error::Model("summary temporarily unavailable".into())),
-                Ok(vec![
-                    ModelEvent::Text("FINAL_REPLY_AFTER_SUMMARY_FAILURE".into()),
-                    ModelEvent::Finished,
-                ]),
-            ]))),
-        };
-        let path = root.path().join("journal.jsonl");
-        let (journal, _) = Journal::open(&path).unwrap();
-        let client = start(
-            config,
-            BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
-            Tools::default(),
-            journal,
-            snapshot,
-        )
-        .unwrap();
-        let t = task(&client, 1, "continue").await;
-        let s = wait(&client, t, |t| {
-            t.state == TaskState::AwaitingReview || t.state == TaskState::Failed
-        })
+    tokio::task::LocalSet::new()
+        .run_until(optional_compression_scenario(false))
         .await;
-        assert_eq!(s.tasks[&t].state, TaskState::AwaitingReview);
-        assert!(
-            s.tasks[&t]
-                .result
-                .as_ref()
-                .unwrap()
-                .contains("FINAL_REPLY_AFTER_SUMMARY_FAILURE")
-        );
-        assert!(
-            s.notices
-                .iter()
-                .any(|n| n.contains("summary temporarily unavailable")),
-            "压缩失败应保留具体错误：{:?}",
-            s.notices
-        );
-        assert!(s.sessions[&2].summaries.is_empty());
-        assert_eq!(&s.sessions[&2].messages[..original.len()], &original);
-        {
-            let requests = requests.borrow();
-            assert_eq!(requests.len(), 2, "摘要和正常回复各调用一次，无重放");
-            assert!(requests[0].tools.is_empty());
-            assert!(
-                requests[0].messages[0]
-                    .content
-                    .contains("Summarize historical DATA")
-            );
-            for message in &original {
-                assert!(requests[0].messages[1].content.contains(&message.content));
-            }
-            let consumed = requests[1]
-                .messages
-                .iter()
-                .filter(|message| message.role == "assistant")
-                .cloned()
-                .collect::<Vec<_>>();
-            assert_eq!(consumed, original, "回复仍消费完整历史原文");
-        }
-        client.shutdown().await.unwrap();
-        let (_, restored) = Journal::open(&path).unwrap();
-        assert!(
-            restored
-                .notices
-                .iter()
-                .any(|notice| { notice.contains("summary temporarily unavailable") })
-        );
-        assert!(restored.sessions[&2].summaries.is_empty());
-        assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);
-        assert_eq!(restored.tasks[&t].result, s.tasks[&t].result);
+}
+#[tokio::test]
+async fn stable_prefix_does_not_retry_failed_summary_after_a_small_tool_step() {
+    tokio::task::LocalSet::new()
+        .run_until(optional_compression_scenario(true))
+        .await;
+}
+
+async fn optional_compression_scenario(with_tool: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = Config::demo();
+    config.context_limit = if with_tool { 16000 } else { 10000 };
+    config.output_reserve = 1024;
+    config.roles[1].tools.clear();
+    if with_tool {
+        config.roles[1].tools.push("history.read".into());
     }
+    let mut snapshot = Snapshot {
+        next_id: 2,
+        ..Default::default()
+    };
+    snapshot.agents.insert(
+        1,
+        Agent {
+            id: 1,
+            name: "reader".into(),
+            role: "reviewer".into(),
+            model: "test".into(),
+            workspace: root.path().into(),
+            session: 2,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
+    );
+    snapshot.sessions.insert(
+        2,
+        Session {
+            recovery: RecoveryState::default(),
+            id: 2,
+            messages: (0..if with_tool { 10 } else { 7 })
+                // M0/M1本身也占预算；保持完整原文位于软阈值与硬上限之间。
+                .map(|_| {
+                    Message::text(
+                        "assistant",
+                        "history ".repeat(if with_tool { 125 } else { 115 }),
+                    )
+                })
+                .collect(),
+            summaries: vec![],
+            context_tokens: 0,
+            context_revision: 0,
+        },
+    );
+    let original = snapshot.sessions[&2].messages.clone();
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let mut script = VecDeque::from([Err(Error::Model("summary temporarily unavailable".into()))]);
+    if with_tool {
+        script.push_back(Ok(vec![
+            ModelEvent::Call(ToolCall {
+                id: "small-history-read".into(),
+                name: "history.read".into(),
+                arguments: json!({
+                    "run": 4,
+                    "message_start": 0,
+                    "message_limit": 1,
+                    "limit": 1,
+                }),
+            }),
+            ModelEvent::Finished,
+        ]));
+    }
+    script.push_back(Ok(vec![
+        ModelEvent::Text("FINAL_REPLY_AFTER_SUMMARY_FAILURE".into()),
+        ModelEvent::Finished,
+    ]));
+    let model = RecordingModel {
+        requests: requests.clone(),
+        scripted: ScriptedModel(RefCell::new(script)),
+    };
+    let path = root.path().join("journal.jsonl");
+    let (journal, _) = Journal::open(&path).unwrap();
+    let client = start(
+        config,
+        BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+        Tools::default(),
+        journal,
+        snapshot,
+    )
+    .unwrap();
+    let t = task(&client, 1, "continue").await;
+    let s = wait(&client, t, |t| {
+        t.state == TaskState::AwaitingReview || t.state == TaskState::Failed
+    })
+    .await;
+    assert_eq!(
+        s.tasks[&t].state,
+        TaskState::AwaitingReview,
+        "task error: {:?}; notices: {:?}",
+        s.tasks[&t].error,
+        s.notices
+    );
+    assert!(
+        s.tasks[&t]
+            .result
+            .as_ref()
+            .unwrap()
+            .contains("FINAL_REPLY_AFTER_SUMMARY_FAILURE")
+    );
+    assert!(
+        s.notices
+            .iter()
+            .any(|n| n.contains("summary temporarily unavailable")),
+        "压缩失败应保留具体错误：{:?}",
+        s.notices
+    );
+    assert!(s.sessions[&2].summaries.is_empty());
+    assert_eq!(&s.sessions[&2].messages[..original.len()], &original);
+    {
+        let requests = requests.borrow();
+        assert_eq!(
+            requests.len(),
+            if with_tool { 3 } else { 2 },
+            "摘要仅尝试一次，正常工具后不重试摘要或重放生成"
+        );
+        assert!(requests[0].tools.is_empty());
+        assert!(
+            requests[0].messages[0]
+                .content
+                .contains("Summarize historical DATA")
+        );
+        for message in &original {
+            assert!(requests[0].messages[1].content.contains(&message.content));
+        }
+        let consumed = requests[1]
+            .messages
+            .iter()
+            .filter(|message| message.role == "assistant")
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(consumed, original, "回复仍消费完整历史原文");
+        if with_tool {
+            let first = &requests[1].messages;
+            let second = &requests[2].messages;
+            assert_eq!(&first[..first.len() - 1], &second[..first.len() - 1]);
+        }
+    }
+    client.shutdown().await.unwrap();
+    let (_, restored) = Journal::open(&path).unwrap();
+    assert!(
+        restored
+            .notices
+            .iter()
+            .any(|notice| { notice.contains("summary temporarily unavailable") })
+    );
+    assert!(restored.sessions[&2].summaries.is_empty());
+    assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);
+    assert_eq!(restored.tasks[&t].result, s.tasks[&t].result);
 }
 #[tokio::test]
 async fn empty_model_generation_fails_explicitly_instead_of_completing_silently() {

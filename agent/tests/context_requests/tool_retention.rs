@@ -147,7 +147,7 @@ async fn observe_retention(historian: bool, keep_a: bool) {
     assert_retention(
         &snapshot.sessions[&2],
         keep_a,
-        "request_boundary_after_journal_confirmation",
+        "materialization_boundary_after_journal_confirmation",
     );
     println!(
         "HTTP retention: historian={historian}, keep_a={keep_a}, \
@@ -205,13 +205,13 @@ async fn historian_publication_uses_retention_before_next_prepare_http() {
 }
 
 #[tokio::test]
-async fn ctx_reduce_http_next_request_keeps_policy_results_and_journal_originals() {
+async fn ctx_reduce_http_defers_until_idle_then_keeps_policy_results_and_journal_originals() {
     tokio::task::LocalSet::new().run_until(async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::task::spawn_local(async move {
             let mut requests = Vec::new();
-            for step in 0..2 {
+            for step in 0..3 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 requests.push(read_http(&mut socket).await);
                 let delta = if step == 0 {
@@ -257,20 +257,32 @@ async fn ctx_reduce_http_next_request_keeps_policy_results_and_journal_originals
             api_key_env: None,
             timeouts: Default::default(),
         }).unwrap();
+        let models = BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]);
         let client = start(
-            settings,
-            BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]),
+            settings.clone(),
+            models.clone(),
             Tools::default(), journal, seeded,
         ).unwrap();
+        let deferred = run_task(&client).await;
+        assert!(deferred.sessions[&2].recovery.operations.iter().all(|operation| {
+            matches!(operation.status, ProjectionStatus::Pending)
+        }));
+        client.shutdown().await.unwrap();
+        let (journal, mut reopened) = Journal::open(&path).unwrap();
+        reopened.sessions.get_mut(&2).unwrap().recovery.materialized
+            .as_mut().unwrap().last_used_ms = 0;
+        let client = start(settings, models, Tools::default(), journal, reopened).unwrap();
         let snapshot = run_task(&client).await;
         let requests = tokio::time::timeout(
             std::time::Duration::from_secs(10), server,
         ).await.unwrap().unwrap();
         client.shutdown().await.unwrap();
         let first = requests[0]["messages"].to_string();
-        let next = requests[1]["messages"].to_string();
+        let stable = requests[1]["messages"].to_string();
+        let next = requests[2]["messages"].to_string();
         for marker in ["A_OLD_RESULT", "B_OLD_RESULT", "B_RECENT_RESULT"] {
             assert!(first.contains(marker));
+            assert!(stable.contains(marker), "未到物化边界必须保持已发送前缀");
             assert!(!next.contains(marker));
         }
         assert!(next.contains("A_RECENT_SLOT0"));
@@ -280,8 +292,8 @@ async fn ctx_reduce_http_next_request_keeps_policy_results_and_journal_originals
         let (_, reopened) = Journal::open(&path).unwrap();
         assert_eq!(digest(&reopened.sessions[&2].messages[..13]), raw);
         assert_retention(&reopened.sessions[&2], true,
-            "request_boundary_after_journal_confirmation");
-        println!("HTTP next request: requests=2, ctx_reduce=9, \
+            "materialization_boundary_after_journal_confirmation");
+        println!("HTTP idle materialization: requests=3, ctx_reduce=9, \
             A slots retained, B reclaimed, reopened Journal original digest unchanged");
     }).await;
 }

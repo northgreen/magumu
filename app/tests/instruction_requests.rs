@@ -198,7 +198,7 @@ async fn actual_requests() {
     assert!(!old_system.contains("TASK_DATA_ONLY"));
     assert!(!old_system.contains("GLOBAL_APPEND_SHADOWED"));
     assert!(
-        first["messages"][1]["content"]
+        first["messages"].as_array().unwrap().last().unwrap()["content"]
             .as_str()
             .unwrap()
             .contains("TASK_DATA_ONLY")
@@ -233,7 +233,7 @@ async fn actual_requests() {
     assert_eq!(old_run.requests[0].system_prompt, old_system);
     let provenance = old_run.requests[0].instructions.as_ref().unwrap();
     assert_eq!(provenance.generation, 1);
-    assert!(old_system.contains(&provenance.digest));
+    assert!(!old_system.contains(&provenance.digest));
     assert!(
         provenance
             .sources
@@ -248,7 +248,7 @@ async fn actual_requests() {
         .to_owned();
     assert!(new_system.contains("GLOBAL_NEW"));
     assert!(!new_system.contains("GLOBAL_OLD"));
-    assert!(new_system.contains("generation=2"));
+    assert!(!new_system.contains("instruction snapshot generation="));
     let second_snapshot = completed(&client, second_task).await;
     let second_record = &second_snapshot
         .runs
@@ -262,6 +262,9 @@ async fn actual_requests() {
         provenance.digest
     );
     verify_recovery_adapter(&app, &project).await;
+    // 同内容重载可以推进审计代次，但不能改变模型系统正文或M0/M1。
+    let reloaded = sources.reload_instructions().await.unwrap().unwrap();
+    assert!(reloaded.generation > 2);
     // 失败重载不能把已读成功的全局文件半发布。
     write(&global.join("AGENTS.md"), "NOT_PUBLISHED");
     fs::write(project.join("AGENTS.md"), [0xff]).unwrap();
@@ -281,6 +284,23 @@ async fn actual_requests() {
         new_system
     );
     let final_snapshot = completed(&client, third_task).await;
+    let third_record = &final_snapshot
+        .runs
+        .values()
+        .find(|run| run.task == third_task)
+        .unwrap()
+        .requests[0];
+    assert_eq!(
+        third_record.instructions.as_ref().unwrap().generation,
+        reloaded.generation
+    );
+    let previous = second["messages"].as_array().unwrap();
+    let current = third["messages"].as_array().unwrap();
+    assert_eq!(
+        &previous[..previous.len() - 1],
+        &current[..previous.len() - 1],
+        "审计元数据改变不能破坏已经物化的前缀"
+    );
     assert_eq!(
         final_snapshot
             .runs

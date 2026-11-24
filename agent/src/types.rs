@@ -549,6 +549,11 @@ pub enum Command {
         /// 目标 Agent ID
         agent: Id,
     },
+    /// 在空闲边界请求重新物化，保留原文、摘要和pending回收队列。
+    FlushContext {
+        /// 目标Agent，不允许中途切换正在生成的请求。
+        agent: Id,
+    },
     /// 请求取消 agent 当前任务尝试
     ///
     /// 命令确认不代表 Run 已收尾，须通过快照或事件观察结束状态
@@ -699,6 +704,7 @@ impl Command {
             Self::RemoveApprovalRule { .. } => "RemoveApprovalRule",
             Self::ClearApprovalRules { .. } => "ClearApprovalRules",
             Self::RebuildContext { .. } => "RebuildContext",
+            Self::FlushContext { .. } => "FlushContext",
             Self::CancelCurrent { .. } => "CancelCurrent",
             Self::CreateWorkspace { .. } => "CreateWorkspace",
             Self::SetAgentEnabled { .. } => "SetAgentEnabled",

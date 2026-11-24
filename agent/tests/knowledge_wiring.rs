@@ -452,7 +452,7 @@ async fn production_visibility(first_get: bool) {
                         }),
                         true,
                     ),
-                    (tool("ctx_search", query), true),
+                    (tool("ctx_search", query.clone()), true),
                     (json!({"content":"checked"}), false),
                 ],
                 move |index| {
@@ -478,7 +478,14 @@ async fn production_visibility(first_get: bool) {
             let mut search_config = config();
             // 回收保护随预算计算；小预算让旧结果退出保护而不制造巨量Journal。
             search_config.context_limit = 50_000;
-            let client = boot(search_config, &url, knowledge, journal, snapshot).await;
+            let client = boot(
+                search_config.clone(),
+                &url,
+                knowledge.clone(),
+                journal,
+                snapshot,
+            )
+            .await;
             let task = assign(&client).await;
             let snapshot = complete(&client, task).await;
             server.await.unwrap();
@@ -519,23 +526,89 @@ async fn production_visibility(first_get: bool) {
             let recovered = requests.borrow().last().unwrap()["messages"]
                 .as_array()
                 .unwrap()
-                .last()
+                .iter()
+                .rev()
+                .find(|message| message["role"] == "tool")
                 .unwrap()["content"]
                 .as_str()
                 .unwrap()
                 .to_owned();
             let recovered = recovered.split_once('\n').unwrap().1;
             let recovered: Value = serde_json::from_str(recovered).unwrap();
-            assert_eq!(recovered["result"]["entries"], outputs[4]["entries"]);
+            assert_eq!(
+                recovered["result"]["entries"],
+                json!([]),
+                "缓存窗口内未回收的记录仍在可见集合，不能重复返回"
+            );
             let session = &snapshot.sessions[&50];
             for message in [5, 9, 11] {
-                assert!(session.recovery.hidden(message));
+                assert!(!session.recovery.hidden(message));
             }
             assert!(snapshot.tools.iter().all(|tool| tool.error.is_none()));
             client.shutdown().await.unwrap();
             client.application().shutdown().await.unwrap();
+            drop(client);
+            let snapshot = knowledge_after_idle(
+                &journal_path,
+                search_config,
+                knowledge,
+                query,
+                outputs[4]["entries"].clone(),
+            )
+            .await;
+            for message in [5, 9, 11] {
+                assert!(snapshot.sessions[&50].recovery.hidden(message));
+            }
         })
         .await;
+}
+
+/// 在合法空闲重建边界回收旧结果，再验证同一revision可以重新命中。
+async fn knowledge_after_idle(
+    path: &std::path::Path,
+    configuration: Config,
+    knowledge: KnowledgeRuntime,
+    query: Value,
+    expected: Value,
+) -> Snapshot {
+    let (journal, mut snapshot) = Journal::open(path).unwrap();
+    snapshot
+        .sessions
+        .get_mut(&50)
+        .unwrap()
+        .recovery
+        .materialized
+        .as_mut()
+        .unwrap()
+        .last_used_ms = 0;
+    let (url, requests, server) = endpoint(vec![
+        (tool("ctx_search", query), true),
+        (json!({"content":"idle refresh checked"}), false),
+    ])
+    .await;
+    let client = boot(configuration, &url, knowledge, journal, snapshot).await;
+    let task = assign(&client).await;
+    let snapshot = complete(&client, task).await;
+    server.await.unwrap();
+    let last = requests.borrow().last().unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "tool")
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let payload = last
+        .strip_prefix("[source ")
+        .and_then(|_| last.split_once('\n').map(|(_, body)| body))
+        .unwrap_or(&last);
+    let value: Value = serde_json::from_str(payload).unwrap();
+    assert_eq!(value["result"]["entries"], expected);
+    client.shutdown().await.unwrap();
+    client.application().shutdown().await.unwrap();
+    snapshot
 }
 
 #[tokio::test]

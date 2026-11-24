@@ -34,10 +34,13 @@ def usage_frame():
 class Model(BaseHTTPRequestHandler):
     """用model标签选择HTTP错误、length截断或成功回复，不请求外网。"""
 
+    request_count = 0
+
     def log_message(self, format, *args):
         pass
 
     def do_POST(self):
+        Model.request_count += 1
         request = json.loads(
             self.rfile.read(int(self.headers["Content-Length"]))
         )
@@ -289,6 +292,19 @@ def main(truncated=False):
                 )
                 assert completed["input_tokens"] == 100
                 assert completed["requests"][-1]["usage"]["cache_read"] == 60
+                os.write(master, b"\x1b[18~")
+                until(lambda: "物化代次".encode() in visible()
+                      and b"M0" in visible() and b"M1" in visible())
+                os.write(master, b"\x1b")
+                until(lambda: "物化代次".encode() not in visible())
+                before_flush = Model.request_count
+                os.write(master, b"/ctx-flush \r")
+                until(lambda: all(
+                    session["recovery"].get("materialized") is None
+                    for session in snapshot().get("sessions", {}).values()
+                ))
+                assert Model.request_count == before_flush
+                assert len(snapshot()["runs"]) == 2, "刷新不能创建或重放Run"
                 assert any(
                     r["state"] == "Failed" for r in snapshot()["runs"].values()
                 )

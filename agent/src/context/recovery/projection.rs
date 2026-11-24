@@ -4,6 +4,7 @@ use super::*;
 impl RecoveryState {
     /// 显式/rebuild恢复全部可见性；稳定来源和Journal原文保持不变。
     pub fn reset_projection(&mut self) {
+        self.materialized = None;
         self.operations.clear();
         self.compartments.clear();
         self.restored.clear();

@@ -96,14 +96,15 @@ fn chat_delta(chat: u32, request: &Value) -> Value {
             delta["content"] = json!("padding ".repeat(700));
             delta
         }
-        3 => call(
+        3 => json!({"content":"REDUCTION_QUEUED"}),
+        4 => call(
             "ctx_search",
             json!({
                 "query": "unmatched semantic query",
                 "sources": ["memory"],
             }),
         ),
-        4 => {
+        5 => {
             let output = request["messages"]
                 .as_array()
                 .unwrap()
@@ -128,7 +129,7 @@ fn chat_delta(chat: u32, request: &Value) -> Value {
 }
 async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
     let mut chat = 0;
-    for _ in 0..7 {
+    for _ in 0..8 {
         let (mut socket, _) = listener.accept().await.unwrap();
         let (path, request) = read(&mut socket).await;
         counter.set(counter.get() + 1);
@@ -162,7 +163,7 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
                 let frame = json!({
                     "choices": [{
                         "delta": delta,
-                        "finish_reason": if chat < 4 { "tool_calls" } else { "stop" },
+                        "finish_reason": if matches!(chat, 1 | 2 | 4) { "tool_calls" } else { "stop" },
                     }],
                     "usage": {
                         "prompt_tokens": 30,
@@ -179,7 +180,7 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
             _ => panic!("未授权端点{path}"),
         }
     }
-    assert_eq!(chat, 4);
+    assert_eq!(chat, 5);
 }
 fn configuration(base: &str) -> Config {
     let mut config = Config::demo();
@@ -227,9 +228,6 @@ async fn until_complete(client: &Client, task: Id) -> u32 {
                 .unwrap();
         responses += 1;
         if snapshot.tasks[&task].state == TaskState::AwaitingReview {
-            assert!(snapshot.runs.values().any(
-                |run| run.text == format!("{}SEMANTIC_INTEGRATION_OK", "padding ".repeat(700))
-            ));
             return responses;
         }
         assert_ne!(
@@ -314,7 +312,47 @@ async fn check_application() {
         .await
         .unwrap();
 
-    // 断言：下一次实际聊天请求必须携带语义证据，等待期间输入持续可用。
+    // 缓存窗口只排队；明确刷新后再检索，不能假定ctx_reduce立刻回收。
+    until_complete(&client, task).await;
+    let queued = client.snapshot().await.unwrap();
+    let queued_session = &queued.sessions[&queued.agents[&agent].session];
+    assert!(!queued_session.recovery.hidden(3));
+    assert!(
+        queued
+            .runs
+            .values()
+            .any(|run| run.text == format!("{}REDUCTION_QUEUED", "padding ".repeat(700)))
+    );
+    let raw_digest = digest(&queued_session.messages);
+    let before_flush = seen.get();
+    client
+        .command(Command::FlushContext { agent })
+        .await
+        .unwrap();
+    let flushed = client.snapshot().await.unwrap();
+    let state = &flushed.sessions[&flushed.agents[&agent].session];
+    assert_eq!(digest(&state.messages), raw_digest);
+    assert!(state.recovery.materialized.is_none());
+    assert_eq!(seen.get(), before_flush, "flush本身不能发起模型或语义请求");
+    let task = client
+        .command(Command::CreateTask {
+            title: "retrieve after flush".into(),
+            acceptance: "semantic evidence".into(),
+            parent: None,
+            dependencies: vec![],
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::Assign {
+            agent,
+            task,
+            revision: 0,
+        })
+        .await
+        .unwrap();
+
+    // 断言：实际聊天请求携带语义证据；在途embedding时Actor仍响应输入。
     let responses = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         until_complete(&client, task),
@@ -323,6 +361,12 @@ async fn check_application() {
     .unwrap();
     assert!(responses > 5);
     let snapshot = client.snapshot().await.unwrap();
+    assert!(
+        snapshot
+            .runs
+            .values()
+            .any(|run| run.text == "SEMANTIC_INTEGRATION_OK")
+    );
     let session = &snapshot.sessions[&snapshot.agents[&agent].session];
     assert!(session.recovery.hidden(3));
     assert_eq!(runtime.status().unwrap().spending.recorded_input_tokens, 13);

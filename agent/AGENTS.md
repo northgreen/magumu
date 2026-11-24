@@ -36,6 +36,11 @@
 - `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell
 - `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
+- `context/materialization*`：默认project以M0/M1与原文坐标重放稳定前缀，
+  实时运行数据只在尾部。摘要追加软刷新M1，旧摘要修改/删除/规则/工具/
+  模型/预算/来源变化必须重建；普通Pending回收等物化边界，硬预算与删除
+  不延后。候选提交复核revision/lease/取消；回收导致可见性变化则重做旧候选。
+  缓存仅保存改写片段，不能复制全部原文或按正文/call_id反查来源。
 - `context/recovery*`：Project/Session/Message/Part/Call稳定来源、分页、pending/applied/rejected投影账本及原文校验；`context/historian.rs`提供有取消的多层生成，`instructions.rs`接收宿主冻结指令，不读取Config或磁盘
 - `context/recovery/protection.rs`：ProjectionProtection v1按预算窗口、精确工具名最近调用数与恢复来源生成去重保护集合；owner/slot定位调用，选中即保护整批弧。Config.tool_retention严格接受0..1024整数映射，默认空表；runner的projection_protection为Prepare/Historian共同来源，不扩大ContextBuilder硬预算，也不撤销已applied操作
 - `runner/context_tools.rs`：ctx工具的JSON边缘与逐消息实时归属检查；本地字面检索返回稳定HistoryHit供知识FTS接入

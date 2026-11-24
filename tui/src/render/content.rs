@@ -13,6 +13,30 @@ mod conversation;
 mod tool_details;
 mod tool_preview;
 
+/// 显式摘要详情同时展示物化代次与回收状态，不把Applied字节误称净省token。
+fn context_summary(session: &next_agent::Session) -> String {
+    let stats = &session.recovery.stats;
+    let mut output = format!(
+        "待回收 {} 字节 · 已应用 {} 字节 · 投影修订 {}\n",
+        stats.pending_tokens, stats.applied_tokens, session.recovery.revision,
+    );
+    if let Some(view) = &session.recovery.materialized {
+        output.push_str(&format!(
+            "物化代次 {} · {} · 历史边界 {}\n\nM0\n{}\n\nM1\n{}\n\n",
+            view.epoch,
+            view.reason.key(),
+            view.source_count,
+            view.m0,
+            view.m1,
+        ));
+    } else {
+        output.push_str("尚未物化\n\n");
+    }
+    output.push_str("摘要原记录\n");
+    output.push_str(&serde_json::to_string_pretty(&session.summaries).unwrap_or_default());
+    output
+}
+
 /// 只显示当前agent最近请求的供应商事实，不把估算或缺失指标当命中。
 fn cache_status(ui: &Ui) -> String {
     let usage = ui
@@ -399,7 +423,7 @@ pub(crate) fn build(
             agent
                 .and_then(|id| ui.snapshot.agents.get(&id))
                 .and_then(|a| ui.snapshot.sessions.get(&a.session))
-                .map(|s| serde_json::to_string_pretty(&s.summaries).unwrap_or_default())
+                .map(context_summary)
                 .unwrap_or_default(),
         ),
         BufferKind::Prompt => Projection::text(

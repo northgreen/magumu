@@ -188,8 +188,14 @@ pub struct ProjectionStats {
 
 /// 可持久化的派生视图账本；原始正文仍由 Session/Journal 持有
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "agent.recovery_state", version = 1)]
+#[component_value(name = "agent.recovery_state", version = 2)]
 pub struct RecoveryState {
+    /// 最近一次提交的物化代次，显式清空投影也不复用旧代次。
+    #[serde(default)]
+    pub materialization_epoch: u64,
+    /// 已物化的模型投影；原文独立保留，旧历史缺失时首次请求重新物化。
+    #[serde(default)]
+    pub materialized: Option<super::ContextMaterialization>,
     /// 已删除稳定消息身份，覆盖摘要/恢复/检索各路径
     #[serde(default)]
     pub deleted_sources: Vec<u64>,

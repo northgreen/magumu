@@ -51,6 +51,7 @@ impl Worker {
             match crate::components::context::project(&self.client.application(), input).await {
                 Ok(value) => value,
                 Err(Error::ContextBudgetExceeded) => crate::components::context::Projected {
+                    materialization: None,
                     messages: vec![Message::text(
                         "system",
                         format!("{}\n{}", prepared.system, prepared.live),
@@ -62,22 +63,28 @@ impl Worker {
             };
         let messages = projected.messages;
         let tokens = projected.tokens;
+        let compression_opportunity = projected
+            .materialization
+            .as_ref()
+            .is_none_or(|view| view.reason != crate::MaterializationReason::PrefixReplay);
         prepared.instructions = projected.instructions;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::ContextBuilt {
+            materialization_epoch: prepared.session.recovery.materialization_epoch,
             run: self.run,
             revision: prepared.session.context_revision,
             binding_revision: prepared.binding_revision,
             prompt: messages[0].content.clone(),
             tokens,
             knowledge_visible: crate::knowledge::visible_entries(&messages, &prepared.session),
+            materialization: projected.materialization.map(Box::new),
             reply: tx,
         })
         .await?;
         rx.await.map_err(|_| Error::Interrupted)??;
         prepared.request.messages = messages;
         prepared.over_budget = tokens > prepared.builder.budget()?;
-        prepared.compress = tokens > prepared.builder.budget()? * 4 / 5;
+        prepared.compress = compression_opportunity && tokens > prepared.builder.budget()? * 4 / 5;
         Ok(prepared)
     }
     pub async fn execute(self) {
@@ -271,11 +278,7 @@ impl Worker {
                     system_prompt: request.messages[0].content.clone(),
                     tools: request.tools.clone(),
                     context_revision: prepared.session.context_revision,
-                    runtime_context: request
-                        .messages
-                        .get(1)
-                        .map(|m| m.content.clone())
-                        .unwrap_or_default(),
+                    runtime_context: crate::runtime_context_message(&prepared.live).content,
                 },
             })
             .await?;

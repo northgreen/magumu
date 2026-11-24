@@ -3,6 +3,33 @@ use crate::coordinator::{Engine, Input};
 use crate::*;
 
 impl Engine {
+    /// Flush只失效派生缓存；不撤销pending操作，也不重新执行任何模型或工具。
+    fn flush_context(&mut self, agent: Id) -> Result<Id> {
+        let owner = self
+            .snapshot
+            .agents
+            .get(&agent)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        if owner.current.is_some() {
+            return Err(Error::InvalidTransition(
+                "只能在agent空闲时刷新上下文".into(),
+            ));
+        }
+        let session = owner.session;
+        let state = self.snapshot.sessions.get_mut(&session).unwrap();
+        let revision = state
+            .context_revision
+            .checked_add(1)
+            .ok_or_else(|| Error::InvalidTransition("上下文修订号耗尽".into()))?;
+        if let Some(job) = self.historians.get(&session) {
+            job.cancel.cancel();
+        }
+        state.recovery.materialized = None;
+        state.recovery.stats.rebuild_reason = "explicit_flush_requested".into();
+        state.context_revision = revision;
+        self.publish(EventKind::Changed);
+        Ok(agent)
+    }
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
         match command {
             Command::SetYolo { scope, enabled } => self.set_yolo(scope, enabled),
@@ -71,6 +98,7 @@ impl Engine {
                 self.publish(EventKind::Changed);
                 Ok(agent)
             }
+            Command::FlushContext { agent } => self.flush_context(agent),
             Command::CancelCurrent { agent } => {
                 let task = self
                     .snapshot

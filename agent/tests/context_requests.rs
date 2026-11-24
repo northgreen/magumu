@@ -330,7 +330,7 @@ async fn local_expand_and_reduce_report_typed_deleted_source_without_knowledge()
 }
 
 #[tokio::test]
-async fn stamp_applies_at_request_boundary_and_restart_expands_without_replay() {
+async fn stamp_waits_for_idle_boundary_and_restart_expands_without_replay() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -350,20 +350,20 @@ async fn stamp_applies_at_request_boundary_and_restart_expands_without_replay() 
                     .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
             );
             assert!(
-                !requests.borrow()[1]
+                requests.borrow()[1]
                     .messages
                     .iter()
                     .any(|message| message.content.contains("ORIGINAL_SENTINEL"))
             );
             assert!(matches!(
                 snapshot.sessions[&2].recovery.operations[0].status,
-                ProjectionStatus::Applied { .. }
+                ProjectionStatus::Pending
             ));
             assert_eq!(snapshot.tools.len(), 1);
             client.shutdown().await.unwrap();
             drop(client);
 
-            let (journal, recovered) = Journal::open(&path).unwrap();
+            let (journal, mut recovered) = Journal::open(&path).unwrap();
             assert!(
                 recovered.sessions[&2].messages[0]
                     .content
@@ -373,6 +373,16 @@ async fn stamp_applies_at_request_boundary_and_restart_expands_without_replay() 
                 call("ctx_expand"),
                 vec![ModelEvent::Text("恢复已观察".into()), ModelEvent::Finished],
             ]);
+            // 模拟真实会话空闲到期，不等待五分钟，也不改任何原文/回收记录。
+            recovered
+                .sessions
+                .get_mut(&2)
+                .unwrap()
+                .recovery
+                .materialized
+                .as_mut()
+                .unwrap()
+                .last_used_ms = 0;
             let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
             let snapshot = run_task(&client).await;
             assert!(
@@ -408,51 +418,117 @@ async fn stamp_applies_at_request_boundary_and_restart_expands_without_replay() 
 /// 回环服务器抓供应商真实HTTP正文，不能只证明内存投影函数返回了某个值。
 #[tokio::test]
 async fn loopback_http_observes_drop_then_exact_expansion() {
-    tokio::task::LocalSet::new().run_until(async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::task::spawn_local(async move {
-            let mut requests = Vec::new();
-            for name in [Some("ctx_reduce"), Some("ctx_expand"), None] {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let request = read_http(&mut socket).await;
-                requests.push(request);
-                let delta = match name {
-                    Some(name) => json!({"tool_calls": [{
-                        "index": 0, "id": format!("{name}-call"), "type": "function",
-                        "function": {"name": name, "arguments": json!({
-                            "session": 2, "message": 901, "part": "content", "limit": 8192,
-                        }).to_string()}
-                    }]}),
-                    None => json!({"content": "验证结束"}),
-                };
-                let frame = json!({"choices": [{"delta": delta,
-                    "finish_reason": if name.is_some() { "tool_calls" } else { "stop" }
-                }]});
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {frame}\n\ndata: [DONE]\n\n",
-                );
-                socket.write_all(response.as_bytes()).await.unwrap();
-            }
-            requests
-        });
-        let root = tempfile::tempdir().unwrap();
-        let http = HttpModel::new(&HttpModelSettings {
-            name: "test".into(), endpoint: format!("http://{address}/v1/chat/completions"),
-            model: "local-fixture".into(), api_key_env: None, timeouts: Default::default(),
-        }).unwrap();
-        let models = BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]);
-        let client = start(config(), models, Tools::default(), Journal::memory(),
-            seed(root.path(), Snapshot::default())).unwrap();
-        let snapshot = run_task(&client).await;
-        let requests = server.await.unwrap();
-        assert!(requests[0]["messages"].to_string().contains("ORIGINAL_SENTINEL"));
-        assert!(!requests[1]["messages"].to_string().contains("ORIGINAL_SENTINEL"));
-        assert!(requests[2]["messages"].to_string().contains("ORIGINAL_SENTINEL"));
-        assert_eq!(snapshot.sessions[&2].recovery.sources[0].reference.message, 901);
-        assert_eq!(snapshot.sessions[&2].messages[0].content.matches("ORIGINAL_SENTINEL").count(), 1);
-        client.shutdown().await.unwrap();
-    }).await;
+    tokio::task::LocalSet::new()
+        .run_until(loopback_projection_scenario())
+        .await;
+}
+
+async fn loopback_projection_scenario() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::task::spawn_local(async move {
+        let mut requests = Vec::new();
+        for name in [Some("ctx_reduce"), None, Some("ctx_expand"), None] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_http(&mut socket).await;
+            requests.push(request);
+            let delta = match name {
+                Some(name) => json!({"tool_calls": [{
+                    "index": 0, "id": format!("{name}-call"), "type": "function",
+                    "function": {"name": name, "arguments": json!({
+                        "session": 2, "message": 901, "part": "content", "limit": 8192,
+                    }).to_string()}
+                }]}),
+                None => json!({"content": "验证结束"}),
+            };
+            let frame = json!({"choices": [{"delta": delta,
+                "finish_reason": if name.is_some() { "tool_calls" } else { "stop" }
+            }]});
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {frame}\n\ndata: [DONE]\n\n",
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+        requests
+    });
+    let root = tempfile::tempdir().unwrap();
+    let http = HttpModel::new(&HttpModelSettings {
+        name: "test".into(),
+        endpoint: format!("http://{address}/v1/chat/completions"),
+        model: "local-fixture".into(),
+        api_key_env: None,
+        timeouts: Default::default(),
+    })
+    .unwrap();
+    let models = BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]);
+    let path = root.path().join("idle-projection.jsonl");
+    let (journal, empty) = Journal::open(&path).unwrap();
+    let client = start(
+        config(),
+        models.clone(),
+        Tools::default(),
+        journal,
+        seed(root.path(), empty),
+    )
+    .unwrap();
+    let first = run_task(&client).await;
+    assert!(matches!(
+        first.sessions[&2].recovery.operations[0].status,
+        ProjectionStatus::Pending
+    ));
+    client.shutdown().await.unwrap();
+    let (journal, mut recovered) = Journal::open(&path).unwrap();
+    recovered
+        .sessions
+        .get_mut(&2)
+        .unwrap()
+        .recovery
+        .materialized
+        .as_mut()
+        .unwrap()
+        .last_used_ms = 0;
+    let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
+    let snapshot = run_task(&client).await;
+    let requests = server.await.unwrap();
+    assert!(
+        requests[0]["messages"]
+            .to_string()
+            .contains("ORIGINAL_SENTINEL")
+    );
+    let prefix = requests[0]["messages"].as_array().unwrap();
+    let next = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(
+        &prefix[..prefix.len() - 1],
+        &next[..prefix.len() - 1],
+        "真实HTTP中只有尾部运行状态和新增消息可以变化"
+    );
+    assert!(
+        requests[1]["messages"]
+            .to_string()
+            .contains("ORIGINAL_SENTINEL")
+    );
+    assert!(
+        !requests[2]["messages"]
+            .to_string()
+            .contains("ORIGINAL_SENTINEL")
+    );
+    assert!(
+        requests[3]["messages"]
+            .to_string()
+            .contains("ORIGINAL_SENTINEL")
+    );
+    assert_eq!(
+        snapshot.sessions[&2].recovery.sources[0].reference.message,
+        901
+    );
+    assert_eq!(
+        snapshot.sessions[&2].messages[0]
+            .content
+            .matches("ORIGINAL_SENTINEL")
+            .count(),
+        1
+    );
+    client.shutdown().await.unwrap();
 }
 
 async fn read_http(socket: &mut tokio::net::TcpStream) -> serde_json::Value {

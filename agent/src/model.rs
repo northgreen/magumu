@@ -146,7 +146,9 @@ impl Model for DemoModel {
         Box::pin(async move {
             let last = request
                 .messages
-                .last()
+                .iter()
+                .rev()
+                .find(|message| !message.content.starts_with("Runtime context ("))
                 .cloned()
                 .unwrap_or_else(|| Message::text("user", ""));
             if last.role == "user" && request.tools.iter().any(|t| t.name == "fs.list") {

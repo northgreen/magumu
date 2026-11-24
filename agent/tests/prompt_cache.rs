@@ -131,6 +131,7 @@ async fn provider_scenario() {
 
 struct RecordingModel {
     keys: Rc<RefCell<Vec<Option<String>>>>,
+    requests: Rc<RefCell<Vec<ModelRequest>>>,
 }
 impl Model for RecordingModel {
     fn generate(
@@ -139,6 +140,7 @@ impl Model for RecordingModel {
         events: tokio::sync::mpsc::Sender<ModelEvent>,
         _: CancellationToken,
     ) -> LocalFuture<Result<()>> {
+        self.requests.borrow_mut().push(request.clone());
         self.keys.borrow_mut().push(request.cache_key);
         Box::pin(async move {
             let usage = ModelUsage {
@@ -199,7 +201,11 @@ async fn recovery_scenario() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("journal.jsonl");
     let keys = Rc::new(RefCell::new(Vec::new()));
-    let model = Rc::new(RecordingModel { keys: keys.clone() }) as Rc<dyn Model>;
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let model = Rc::new(RecordingModel {
+        keys: keys.clone(),
+        requests: requests.clone(),
+    }) as Rc<dyn Model>;
     let models = BTreeMap::from([("test".into(), model)]);
     let (journal, snapshot) = Journal::open(&path).unwrap();
     let client = start(
@@ -238,5 +244,16 @@ async fn recovery_scenario() {
     let client = start(Config::demo(), models, Tools::default(), journal, snapshot).unwrap();
     run_task(&client, agent).await;
     assert_eq!(keys.borrow()[0], keys.borrow()[2], "恢复不能生成新的缓存键");
+    {
+        let requests = requests.borrow();
+        for pair in requests.windows(2) {
+            let previous = &pair[0].messages;
+            assert_eq!(
+                &previous[..previous.len() - 1],
+                &pair[1].messages[..previous.len() - 1],
+                "跨Run和恢复复用的必须是实际前缀，不只是同一个缓存键"
+            );
+        }
+    }
     client.shutdown().await.unwrap();
 }
