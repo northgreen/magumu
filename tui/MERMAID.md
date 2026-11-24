@@ -49,7 +49,26 @@ flowchart LR
 
 其他图类型明确返回 `Unsupported` 并显示源码。复杂语法依赖固定后端；解析器报告跳过语句或警告时拒绝部分成功，不能用缺节点的图替代完整源码。指令、脚本、链接和不安全控制字符不执行；输入中的 HTML 不作为 HTML 渲染
 
-中文、ZWJ emoji、组合字素先变为 ASCII 占位再还原，按 `unicode-width` 显示列保持后端坐标。为避免上游字符画布丢字，非 ASCII 标签可能留有额外空白，不宣称与浏览器排版相同
+中文等单码点宽字直接参与显示列测量。ZWJ emoji、组合字素使用源码中
+未出现的等宽单码点占位，渲染后恢复完整字素，不追加占位空白。
+孤立零宽字素明确返回 `InvalidSource`，不输出列坐标漂移的图
+
+flowchart/graph 中仅含矩形、圆角矩形、判断节点及普通箭头/无箭头实线的图，
+复用固定后端的严格解析和分层布局，由 worker 自有显示列画布绘制。
+判断框使用完整多行边框与 `◇` 角；标签保留 `<br>` 换行，按30显示列折行。
+纵向层间距为3行，横向为6列以容纳分支标签；分叉、合流、循环边与嵌套
+子图保留。路由遇到节点时在有界网格内正交绕行，边标签只占未使用单元格，
+放不下完整标签或路由时返回 `GridBudget`，不覆盖边框或截掉标签
+
+其他形状、特殊边及其他图类型继续使用原后端完整绘制路径，仍使用等宽
+字素保护；这些路径的形状和间距保留上游行为，不承诺统一紧凑排版
+
+视觉参考（2026-11-24）：Pi Mermaid 扩展调用的
+[beautiful-mermaid 1.1.3](https://github.com/lukilabs/beautiful-mermaid)，
+尤其 `src/ascii/shapes/diamond.ts` 的多行方框菱形角约定。
+该项目为MIT许可，Copyright (c) 2026 Craft Docs。
+本实现自行编写Rust画布和绘制逻辑，没有复制其TypeScript实现，也不引入
+Node、浏览器或宿主线程布局
 
 ## 预算与取消
 
@@ -78,7 +97,7 @@ flowchart LR
 ## 本地验证
 
 ```sh
-cargo test -p next_diagram_worker
+cargo test -p next_diagram_worker -- --test-threads=1
 cargo test -p next_tui --test diagram_desktop
 cargo test -p next_tui --lib diagram
 cargo clippy -p next_tui --all-targets -- -D warnings
@@ -89,6 +108,12 @@ sh app/tests/packaged_diagram.sh
 ```
 
 PTY需要pyte，依赖见app/tests/requirements.txt。合成夹具核验基础VT与裁剪；应用级pty_presentation使用隔离HOME、临时Journal和本地HTTP，实际agent SSE先输出未闭合源码、再闭合为flowchart与mindmap，检查主题/源码切换、80列窗口、Unsupported错误与原文。应用启动后才编译未知原生renderer，同路径重编译替换和卸载均不改变宿主hash、不重放模型/工具。其内嵌Cargo须由调用方持有集成锁，详见应用README。7列网格和宽字素裁剪由精确布局测试覆盖
+
+worker 的 `tests/compact.rs` 使用 Cargo 产物验证截图同类夹具的尺寸、
+判断框两侧显示列、分叉/合流箭头、四方向循环与独立方向的嵌套子图，
+并跨类型检查中文、emoji、组合字素和占位撞源。
+`tests/diagram.rs` 同时经真实组件调用按宿主默认预算渲染该夹具。
+这些进程测试串行运行，避免不同测试争用宿主全局两个worker槽位
 
 平台验收边界（2026-11-23）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。完整独立worker通过`x86_64-pc-windows-gnu`与`aarch64-apple-darwin`目标的`cargo check`，不带ring/agent/TUI依赖。macOS交叉检查使用已安装的clang编译psm汇编，无需Apple SDK：
 

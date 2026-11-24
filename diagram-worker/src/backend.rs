@@ -74,39 +74,39 @@ fn supported_header(source: &str) -> bool {
     .contains(&header)
 }
 
-/// 上游使用字符画布，会丢ZWJ和组合字符；先变成ASCII占位，最后按显示列还原
-/// 占位额外空白保留后端坐标，不能简单替换后让右侧连线左移
+/// 单码点宽字直接交给上游；复合字素使用等显示宽度的单码点占位
+/// 占位不在源码出现，且每种字素复用身份，避免改变Unicode节点引用
 fn protect_graphemes(source: &str) -> (String, Vec<(String, String)>) {
     let mut encoded = String::new();
     let mut substitutions = Vec::new();
     let mut tokens = std::collections::BTreeMap::<String, String>::new();
-    let mut nonce = 0;
-    let mut graphemes = source.graphemes(true).peekable();
-    while let Some(grapheme) = graphemes.next() {
-        if grapheme.is_ascii() {
+    let mut nonce = 0u32;
+    for grapheme in source.graphemes(true) {
+        if grapheme.is_ascii()
+            || grapheme.chars().count() == 1
+                && grapheme.chars().next().is_some_and(char::is_alphanumeric)
+        {
             encoded.push_str(grapheme);
             continue;
         }
-        let mut run = grapheme.to_owned();
-        while graphemes.peek().is_some_and(|next| !next.is_ascii()) {
-            run.push_str(graphemes.next().expect("peeked grapheme"));
-        }
+        let run = grapheme.to_owned();
         // 相同Unicode标识符必须复用占位，否则重复引用会变成不同节点
         if let Some(token) = tokens.get(&run) {
             encoded.push_str(token);
             continue;
         }
         let token = loop {
-            let token = format!(
-                "QZ{nonce:06}ZQ{}",
-                "Z".repeat(run.width().saturating_sub(10))
-            );
+            let base = if run.width() == 2 { 0x20000 } else { 0x100 };
+            let character = char::from_u32(base + nonce).expect("8192字节源码不可能耗尽占位区");
             nonce += 1;
-            if !source.contains(&token) {
+            let token = character.to_string();
+            // 字母占位也可用在上游要求标识符的位置；PUA不满足此约束
+            if character.is_alphabetic() && token.width() == run.width() && !source.contains(&token)
+            {
                 break token;
             }
         };
-        let replacement = format!("{run}{}", " ".repeat(token.len() - run.width()));
+        let replacement = run.clone();
         tokens.insert(run, token.clone());
         encoded.push_str(&token);
         substitutions.push((token, replacement));
@@ -123,11 +123,25 @@ pub fn render_in_worker(request: &Request) -> Reply {
         return Reply::failed(request, failure, "Mermaid输入或预算不受支持，保留源码");
     }
     let now = std::time::Instant::now();
+    // 孤立的零宽字素不能独立占终端单元格；明确拒绝，不能还原后列漂移
+    if request
+        .source
+        .graphemes(true)
+        .any(|g| !g.is_ascii() && !(1..=2).contains(&g.width()))
+    {
+        return Reply::failed(
+            request,
+            Failure::InvalidSource,
+            "Mermaid含不支持显示宽度的字素",
+        );
+    }
     let (encoded, substitutions) = protect_graphemes(&request.source);
     let result = std::panic::catch_unwind(|| super::diagnostics::render(&encoded));
     let mut text = match result {
         Ok(Ok(text)) => text,
-        Ok(Err(_)) => return Reply::failed(request, Failure::InvalidSource, "Mermaid语法无法布局"),
+        Ok(Err(failure)) => {
+            return Reply::failed(request, failure, "Mermaid语法或显示网格无法布局");
+        }
         Err(_) => return Reply::failed(request, Failure::Backend, "Mermaid后端布局失败"),
     };
     if now.elapsed().as_millis() > request.options.timeout_ms as u128 {
@@ -170,5 +184,24 @@ pub fn validate_grid(request: &Request, text: String) -> Reply {
         source_detail: false,
         failure: None,
         diagnostic: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholders_are_source_disjoint_and_display_width_preserving() {
+        let source = "flowchart LR\n 中文👩‍💻éĀ𠀀 --> 中文👩‍💻éĀ𠀀";
+        let (mut encoded, substitutions) = protect_graphemes(source);
+        assert_eq!(encoded.width(), source.width());
+        for (token, glyph) in substitutions {
+            assert!(!source.contains(&token));
+            assert_eq!(token.width(), glyph.width());
+            assert_eq!(encoded.matches(&token).count(), 2);
+            encoded = encoded.replace(&token, &glyph);
+        }
+        assert_eq!(encoded, source);
     }
 }

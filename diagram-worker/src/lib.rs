@@ -4,9 +4,12 @@
 //! worker_main 负责单次标准输入/输出协议，backend 负责有界布局；请求代次、
 //! 进程启动、超时取消及 kill+wait 回收由宿主管理，不在布局函数中操作宿主进程
 mod backend;
+mod cells;
 mod complexity;
 mod data;
+mod detour;
 mod diagnostics;
+mod flowchart;
 #[doc(hidden)]
 pub mod platform;
 pub use backend::{MAX_SOURCE, render_in_worker, validate, validate_grid};
@@ -14,7 +17,7 @@ pub use data::{Failure, Options, Reply, Request, Row};
 use std::io::{Read, Write};
 
 /// 布局实现及 Unicode 处理策略的缓存身份
-pub const BACKEND: &str = "figurehead/ba20125c/unicode-grapheme-v1/structure-v2";
+pub const BACKEND: &str = "figurehead/ba20125c/cell-flowchart-v2/structure-v2";
 /// 标准输入和输出的版本握手前缀；须逐字节匹配
 pub const PROTOCOL: &str = "NEXT-DIAGRAM/1\n";
 

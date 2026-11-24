@@ -1,0 +1,7 @@
+flowchart TD
+ A["build(session, system, live, tools, model)"] --> B["固定两条：<br/>system = 宿主规则 + 角色提示词<br/>user = Runtime context<br/>实时状态 / 任务 / 权限 / 收件"]
+ B --> C{"存在 active 摘要 且 start==0 且 digest 匹配？"}
+ C -->|否| D["从 0 起拼原文"]
+ C -->|是| E["追加：早先 user 原文<br/>+ Historical notes（非指令）"]
+ D --> F["完成"]
+ E --> F

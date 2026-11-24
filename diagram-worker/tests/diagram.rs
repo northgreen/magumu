@@ -12,6 +12,11 @@ fn request(source: &str, generation: u64) -> Request {
     }
 }
 const MATRIX: &[(&str, &str, &str)] = &[
+    (
+        "compact",
+        include_str!("fixtures/context_projection.mmd"),
+        "固定两条：",
+    ),
     ("TD", "flowchart TD\n A[Start] --> B[End]", "Start"),
     ("BT", "flowchart BT\n A[Start] --> B[End]", "Start"),
     ("LR", "flowchart LR\n A[Start] --> B[End]", "Start"),
