@@ -8,6 +8,16 @@
 
 共享版本和依赖写入根 Cargo.toml，不添加成员级 Cargo.lock
 
-src/bin/components.rs使用component_interface、derive(Component)与composition_host公开API，串联Echo与依赖它的Greeter，展示inject一次声明依赖、input传入prefix、install创建/装配及类型化调用。运行cargo run -p example --bin components；必须实际断言返回值、显式关闭调用Scope和Application，并检查执行器端点归零。跨服务调用使用注入caller和生成客户端in_context，不误用装配者的资源身份
+`src/bin/components.rs` 用同一组 Echo/Greeter 接口分别展示手动和声明式装配。
+`run_manual` 显式使用 provide/provide_with、依赖解析与具名创建工厂；
+`run_declarative` 使用 derive(Component)、inject/input 与 install。
+两段独立 Application，共用类型化调用、依赖替换与关闭验证。
+运行 `cargo run -p example --bin components`，自动测试使用
+`cargo test -p example --bin components`。
+必须断言真实回复、替换后新回复以及端点归零；旧对象换代测试使用活跃的新
+Scope 并明确检查 StaleActivation，不能只对已关闭 Scope 调用来证明失效。
+跨服务调用使用注入 caller 和生成客户端 in_context，保留资源记账身份。
+保持接口/实现、手动装配、声明式装配、共同调用验证的分段顺序，避免为消除
+少量对照代码而引入隐藏装配过程的策略抽象。只使用公开 API
 
 `src/bin/lua.rs` 是 Rust/LuaJIT 协作示例，脚本位于 `lua/`。运行 `cargo run -p example --bin lua`。在一个 LocalSet 中使用 Runtime::new_local 和兼容层 LocalExecutor；原生回调捕获 Rc 并断言所属线程。保留嵌入式 LuaJIT 的 `jit.version` 断言及关闭后资源归零检查。原 Rust 示例保持为默认二进制
