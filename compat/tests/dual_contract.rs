@@ -18,6 +18,24 @@ impl Greeter {
         Ok(text)
     }
 }
+struct PortableEcho;
+#[component_interface(namespace = "dual_baseline", name = "echo", version = 1, portable)]
+impl PortableEcho {
+    pub fn echo(&self, text: String, number: u64) -> Result<(String, u64)> {
+        Ok((text, number))
+    }
+}
+struct PortableGreeter;
+#[component_interface(namespace = "dual_baseline", name = "greeter", version = 1, portable)]
+impl PortableGreeter {
+    pub fn greet(
+        &self,
+        _caller: composition_compat::portable::CallContext,
+        text: String,
+    ) -> Result<composition_compat::portable::CallEffect<String>> {
+        Ok(composition_compat::portable::CallEffect::read(text))
+    }
+}
 fn expected(name: &str, method: &str, arguments: Vec<Shape>, output: Shape) -> Contract {
     Contract {
         interface: InterfaceId {
@@ -48,6 +66,14 @@ fn echo_and_greeter_fingerprints_match_independent_protocols() {
     );
     assert_eq!(
         Greeter::contract().fingerprint().unwrap(),
+        greeter.fingerprint().unwrap()
+    );
+    assert_eq!(
+        PortableEcho::contract().fingerprint().unwrap(),
+        echo.fingerprint().unwrap()
+    );
+    assert_eq!(
+        PortableGreeter::contract().fingerprint().unwrap(),
         greeter.fingerprint().unwrap()
     );
     assert_eq!(

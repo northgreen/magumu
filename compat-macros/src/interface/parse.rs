@@ -9,14 +9,21 @@ pub(super) struct Identity {
     pub namespace: LitStr,
     pub name: LitStr,
     pub version: LitInt,
+    pub portable: bool,
 }
 
 pub(super) fn identity(args: TokenStream, item: &ItemImpl) -> syn::Result<Identity> {
     let mut namespace = None;
     let mut name = None;
     let mut version = None;
+    let mut portable = false;
     let parser = syn::meta::parser(|meta| {
-        if meta.path.is_ident("namespace") {
+        if meta.path.is_ident("portable") {
+            if portable {
+                return Err(meta.error("重复portable选项"));
+            }
+            portable = true;
+        } else if meta.path.is_ident("namespace") {
             namespace = Some(meta.value()?.parse::<LitStr>()?);
         } else if meta.path.is_ident("name") {
             name = Some(meta.value()?.parse::<LitStr>()?);
@@ -33,6 +40,7 @@ pub(super) fn identity(args: TokenStream, item: &ItemImpl) -> syn::Result<Identi
         namespace: namespace.ok_or_else(error)?,
         name: name.ok_or_else(error)?,
         version: version.ok_or_else(error)?,
+        portable,
     };
     if identity.version.base10_parse::<u32>()? == 0 {
         return Err(syn::Error::new_spanned(

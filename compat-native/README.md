@@ -18,6 +18,36 @@ cargo build --offline --manifest-path compat-native/examples/module/Cargo.toml -
 
 宿主会发现 `demo.greeter/v1`，运行 Lua 客户端并检查新 Record 及 `u64::MAX`，最后输出“已清理全部模块实例”。模块独立 Cargo workspace 只用于示范单独构建，产物仍通过 `--target-dir target` 复用构建目录
 
+## 同一组件内置或外置
+
+共享业务crate使用`component_interface(..., portable)`和
+`#[component(portable)]`，只声明一次业务方法、输入与依赖。
+详见[中立接口与输入边界](../compat/PORTABLE.md)
+
+cdylib薄入口仅选择共享组件；以下摘录中的`shared`是业务crate：
+
+```text
+fn module() -> composition_native::sdk::Module {
+    composition_native::sdk::Module::from_component::<shared::Greeter>()
+}
+composition_native::export_module!(module);
+```
+
+`create`和ABI`Describe`只构造/读取模块工厂，不执行业务初始化。
+宿主通过现有`NativeLibrary`取得受管模块根Object，再调用
+`Application::prepare_component_module`读取完整装配描述，
+使用`install_prepared`或`install_prepared_in`挂到同一个core所有权树。
+依赖只在激活时按冻结契约授予；子图仍由宿主挂载，不建立第二个Runtime
+
+固定宿主后晚编译模块、同源内置对照和失败回执测试：
+`cargo test -p composition_native --test shared`。
+源码在`tests/fixtures/shared_component.rs`，两条路径使用同一个生成Client。
+此夹具同时编译内置对照实现；完全未知实现的宿主隔离测试仍见`tests/dynamic.rs`
+
+`Module::from_shared`只导出完整portable接口对象；
+`Module::from_component`还导出同源输入、依赖、多接口、初始化和子图工厂。
+没有portable声明的宿主私有方法不能借此出口跨库，编译时明确拒绝
+
 ## 自动导出普通数据方法
 
 ```rust,ignore
@@ -43,7 +73,8 @@ Cargo 库类型为 `cdylib`。类型转换、类型描述和方法分派由通�
 
 `Module::from_export` 自动导出不依赖宿主 GuestContext、
 不返回本地 TypedEffect 的数据方法。其契约只包含实际支持的方法，
-不把不可调用的方法伪装成可用。带宿主能力或外部副作用的方法使用下面的 SDK；
+不把不可调用的方法伪装成可用。完整双部署使用上述中立接口；
+特殊低层原生模块可使用下面的 SDK；
 不能把本地 GuestContext、Future 或 LocalUndo 按 Rust ABI 搬到另一个库
 
 ## 能力、异步与副作用

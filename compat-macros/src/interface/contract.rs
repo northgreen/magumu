@@ -9,6 +9,7 @@ pub(super) fn identity(identity: &Identity) -> TokenStream {
         namespace,
         name,
         version,
+        ..
     } = identity;
     quote! {
         ::composition_compat::InterfaceId {
@@ -23,13 +24,20 @@ pub(super) fn declarations(
     portable_descriptions: &[TokenStream],
 ) -> TokenStream {
     let root = self::identity(identity);
-    let full = contract(quote!(contract), &root, descriptions, true);
+    let full = contract(quote!(contract), &root, descriptions, !identity.portable);
     let portable = contract(
         quote!(portable_contract),
         &root,
         portable_descriptions,
         false,
     );
+    if identity.portable {
+        return quote! {
+            fn interface_id() -> ::composition_compat::InterfaceId { #root }
+            #portable
+            #full
+        };
+    }
     // ObjectRef<T>::shape 仅查询 interface_id；若改为 T::contract 会无限展开自引用对象
     quote! {
         fn interface_id() -> ::composition_compat::InterfaceId {

@@ -28,6 +28,12 @@ ContractDescriptor构造时完整校验并冻结类型图及规范指纹，
 portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值没有自动卸载析构，避免描述图跨每次映像加载遗留。宿主本地固定接口的描述缓存与此边界区分
 - `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros
+- `portable/`：显式双部署的CallContext、CallEffect、ServiceRef/Callback和完整
+  ComponentModule/ComponentFactory v1。内部直接Value；Transport分支只在模块内部
+  表示实例能力，宿主ABI解码必须恢复Object/Endpoint，数据输入及Lua/缓存拒绝裸标识。
+  业务能力接口必须完整生成，不能用portable_contract的纯数据子集冒充。
+  客户端只换实际caller，派生代码仍归原owner；无隐藏Runtime或全目录解析。
+  用法见PORTABLE.md，同源运行验收见compat-native/tests/shared.rs
 - `data.rs`：公开Data受限动态数据树及Bytes字段包装；逐分支直接转Value，Data拒绝所有能力/名义值、非有限浮点及超过64层嵌套。from_json/into_json仅为显式外部JSON边界，Bytes转JSON报错，不作隐式编码
 - `containers.rs`：标准集合/定长数组/共享数据指针及平台整数转换；HashMap固定排序，Set拒绝重复，usize/isize以u64/i64描述并检查本机范围，Rc/Arc不保留跨语言指针身份
 - `kernel.rs`：通用Object形式的上下文、View、受管子组件、任务和流；不是语言专属绑定

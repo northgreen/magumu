@@ -355,6 +355,10 @@ impl Contract {
             (Shape::Object(expected), Value::Object(object)) => {
                 &object.contract().interface == expected
             }
+            (Shape::Object(expected), Value::Transport(cap)) => {
+                cap.contract().is_some_and(|c| &c.interface == expected)
+            }
+            (Shape::Callable, Value::Transport(cap)) => cap.contract().is_none(),
             _ => false,
         };
         if matches { Ok(()) } else { Err(invalid()) }

@@ -50,8 +50,15 @@ struct Channel {
 /// 同一通道只允许一个未完成的宿主请求；克隆共享该限制。取消等待不会自动
 /// 释放已委托的能力，VM/模块的清理路径须负责 release 或实例级销毁
 #[derive(Clone)]
-pub struct Host(Rc<RefCell<Channel>>, Rc<RefCell<BTreeMap<u64, Handler>>>);
+pub struct Host(
+    Rc<RefCell<Channel>>,
+    Rc<RefCell<BTreeMap<u64, Handler>>>,
+    u64,
+);
 impl Host {
+    pub(crate) fn domain(&self) -> u64 {
+        self.2
+    }
     /// 撤销本模块派生对象的表项；根 target=0 不受影响，不执行对象逆操作
     pub fn forget_guest(&self, target: u64) {
         if target != 0 {
@@ -162,6 +169,7 @@ struct Call {
 }
 /// 实例只在所属线程访问；对象与回执均有不重复的实例内身份
 pub struct Module {
+    domain: u64,
     contract: Contract,
     objects: Rc<RefCell<BTreeMap<u64, Handler>>>,
     calls: BTreeMap<u64, Call>,
@@ -186,6 +194,10 @@ impl Module {
         handler: impl Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect> + 'static,
     ) -> Self {
         Self {
+            domain: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
             contract,
             objects: Rc::new(RefCell::new(BTreeMap::from([(
                 0,
@@ -250,7 +262,7 @@ impl Module {
                 let Some(handler) = self.objects.borrow().get(&target).cloned() else {
                     return failure("未知对象");
                 };
-                let host = Host(Rc::default(), self.objects.clone());
+                let host = Host(Rc::default(), self.objects.clone(), self.domain);
                 let future = handler(host.clone(), method, arguments);
                 self.calls.insert(request, Call { host, future });
                 self.poll(request)
@@ -275,7 +287,7 @@ impl Module {
                 let Some(undo) = self.undos.remove(&receipt) else {
                     return failure("未知或已消费回执");
                 };
-                let host = Host(Rc::default(), self.objects.clone());
+                let host = Host(Rc::default(), self.objects.clone(), self.domain);
                 let future = undo(host.clone());
                 self.calls.insert(
                     request,

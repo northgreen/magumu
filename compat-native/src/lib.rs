@@ -7,6 +7,7 @@ pub mod codec;
 mod loader;
 mod portable;
 pub mod sdk;
+mod shared;
 pub mod typed;
 pub use composition_compat::native_interface;
 mod wire;

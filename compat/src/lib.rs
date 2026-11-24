@@ -3,6 +3,7 @@
 //! 声明由Interfaces映射到唯一服务槽，Loader准备工厂，GuestContext受管调用。
 //! 真实!Send对象留在LocalSet；跨边界仅传值和能力句柄，不隐式迁移业务状态
 #![doc = include_str!("../README.md")]
+#![doc = include_str!("../PORTABLE.md")]
 #![doc = include_str!("../../compat-macros/README.md")]
 extern crate self as composition_compat;
 pub mod assembly;
@@ -22,9 +23,12 @@ mod interface;
 mod json;
 mod kernel;
 pub mod language;
+pub mod portable;
 pub use json::{json_decode, json_encode};
 mod object;
-pub use composition_compat_macros::{ComponentValue, component_interface, native_interface};
+pub use composition_compat_macros::{
+    Component, ComponentValue, component_interface, native_interface,
+};
 pub use convert::{ComponentValue, ExportObject, ObjectRef, TypedEffect};
 pub use kernel::Kernel;
 mod resources;

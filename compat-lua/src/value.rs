@@ -228,6 +228,9 @@ pub(crate) fn to_lua(
         return Err(mlua::Error::external("value depth exceeded"));
     }
     Ok(match value {
+        Value::Transport(_) => {
+            return Err(mlua::Error::external("未解码的模块内部能力"));
+        }
         Value::Null => mlua::Value::UserData(lua.create_userdata(Null)?),
         Value::Bool(v) => mlua::Value::Boolean(v),
         Value::Integer(v) => {

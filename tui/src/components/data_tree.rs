@@ -122,7 +122,7 @@ pub(crate) fn hash_protocol(value: &Value, state: &mut impl std::hash::Hasher) -
             case.hash(state);
             hash_protocol(value, state)?;
         }
-        Value::Object(_) | Value::Handle(_) => {
+        Value::Object(_) | Value::Handle(_) | Value::Transport(_) => {
             return Err(composition_compat::Error::ValueType("data cache key"));
         }
     }

@@ -44,6 +44,8 @@ pub enum Value {
     },
     /// 自描述对象能力，不是实现的裸引用
     Object(crate::Object),
+    /// 模块内部的实例能力；宿主值边界拒绝未解码的外部标识
+    Transport(crate::portable::TransportCapability),
 }
 impl Value {
     /// 返回值里的可调用能力继承签发租约，转交第三方也不能越过撤销

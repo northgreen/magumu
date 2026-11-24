@@ -12,6 +12,7 @@ pub(super) struct Method<'a> {
     pub output: &'a Type,
     pub effect: bool,
     pub contextual: bool,
+    pub neutral: bool,
     pub await_call: Option<TokenStream>,
 }
 
@@ -27,6 +28,7 @@ impl<'a> Method<'a> {
             output,
             effect,
             contextual: false,
+            neutral: false,
             await_call: signature.asyncness.map(|_| quote!(.await)),
         };
         method.arguments(signature);
@@ -38,10 +40,11 @@ impl<'a> Method<'a> {
             let FnArg::Typed(argument) = argument else {
                 unreachable!()
             };
-            if is_context(&argument.ty) {
+            if is_context(&argument.ty) || is_neutral(&argument.ty) {
                 // _context 是调用器传入的实际 caller，不是对象代码 owner
                 self.call_args.push(quote!(_context.clone()));
                 self.contextual = true;
+                self.neutral = is_neutral(&argument.ty);
                 continue;
             }
             let binding = format_ident!("argument_{index}");
@@ -88,6 +91,11 @@ impl<'a> Method<'a> {
     }
 }
 
+fn is_neutral(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path) if path.path.segments.last()
+        .is_some_and(|segment| segment.ident == "CallContext"))
+}
+
 fn is_context(ty: &Type) -> bool {
     matches!(
         ty,
@@ -121,7 +129,7 @@ fn result_type(ty: &Type) -> syn::Result<(&Type, bool)> {
     };
     if let Type::Path(path) = inner {
         let last = path.path.segments.last().unwrap();
-        if last.ident == "TypedEffect"
+        if (last.ident == "TypedEffect" || last.ident == "CallEffect")
             && let PathArguments::AngleBracketed(args) = &last.arguments
             && let Some(GenericArgument::Type(output)) = args.args.first()
         {

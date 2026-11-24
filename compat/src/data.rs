@@ -123,7 +123,11 @@ fn from_value(value: Value, depth: usize) -> Result<Data> {
             }
             Data::Map(output)
         }
-        Value::Object(_) | Value::Handle(_) | Value::Record { .. } | Value::Variant { .. } => {
+        Value::Object(_)
+        | Value::Handle(_)
+        | Value::Transport(_)
+        | Value::Record { .. }
+        | Value::Variant { .. } => {
             return Err(Error::ValueType(
                 "Data without capabilities or nominal values",
             ));

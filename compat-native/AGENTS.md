@@ -12,6 +12,13 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
 - sdk.rs：模块端单线程future轮询、独立请求恢复、Host能力调用和一次性逆操作回执
 - portable.rs：自动导出宏生成的数据方法到SDK的适配，拒绝直接搬运GuestContext/LocalUndo
 - typed.rs：NativeValue、Callback/RemoteObject及Published对象/回调、EffectValue；native_interface生成NativeExport，Host作为受控能力注入
+- shared/：正式portable接口的完整Value/Wire适配，from_shared不筛除方法，
+  from_component只构造ComponentModule/v1根。CallContext按实例domain检查能力，
+  自调用和宿主调用都通过受管$invoke_shared转交真实caller，回执仍归core。
+  常见Error用版本化二进制错误信封保留分类，低层原生文本错误保持NativeRemote。
+  factory的create/describe/prepare不执行业务initialize；子图由host装配。
+  tests/shared.rs在固定宿主后晚编译同一源码，同时验收内置和FFI，
+  失败清理在子进程中保留Faulted代码，退出后才删除测试映像
 - loader/mod.rs：可信库加载、版本检查、实例/代码租约、宿主回调调度与回执执行
 - loader/codec.rs：动态Value/Wire转换，能力只解析已委托的实例内ID
 - examples/host.rs：固定宿主；examples/module为独立构建模块及Lua客户端

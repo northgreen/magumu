@@ -122,8 +122,12 @@ pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -
                                 .into_iter()
                                 .map(|v| bind_value(&ex, binding.clone(), v))
                                 .collect::<Result<_>>()?;
-                            let value = object.invoke(&caller, &method, args).await?;
-                            Ok(Effect::read(bind_value(&ex, binding, value)?))
+                            let value = object
+                                .invoke(&caller, &method, args)
+                                .await
+                                .and_then(|value| bind_value(&ex, binding, value));
+                            // 内层调用已登记回执；外层代理只转交结果和原错误分类
+                            Ok(Effect { value, undo: None })
                         })
                     },
                 )?
@@ -145,8 +149,9 @@ pub fn bind_value(executor: &LocalExecutor, owner: GuestContext, value: Value) -
                         };
                     let value = caller
                         .invoke(endpoint, bind_value(&ex, owner.clone(), input)?)
-                        .await?;
-                    Ok(Effect::read(bind_value(&ex, owner, value)?))
+                        .await
+                        .and_then(|value| bind_value(&ex, owner, value));
+                    Ok(Effect { value, undo: None })
                 })
             })?)
         }

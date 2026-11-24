@@ -5,6 +5,7 @@ use syn::{DeriveInput, ItemImpl, parse_macro_input};
 mod assembly;
 mod interface;
 mod native;
+mod portable_assembly;
 mod value;
 mod value_identity;
 
@@ -23,7 +24,7 @@ mod value_tests;
 /// prepare固定身份和Dependency，激活才解析、调用具名初始化及导出函数；
 /// 宏不执行工厂、不扩大依赖权限，也不迁移旧实例状态。
 /// 未知选项、字段歧义或不完整多接口声明产生编译诊断
-#[proc_macro_derive(Component, attributes(inject, input, component))]
+#[proc_macro_derive(Component, attributes(inject, input, state, component))]
 pub fn derive_component(input: TokenStream) -> TokenStream {
     assembly::expand(parse_macro_input!(input as DeriveInput))
         .unwrap_or_else(|error| error.into_compile_error())

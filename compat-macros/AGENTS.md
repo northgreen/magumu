@@ -27,6 +27,15 @@ quote!内部同样按普通Rust代码分行，重复字段Shape和参数解码�
 
 native.rs中的native_interface生成composition_native::typed::NativeExport，使用NativeValue转换普通数据/能力，Host参数注入而非外部反序列化，EffectValue保持回执。该宏同样不包含业务语言绑定
 
+component_interface的portable选项生成完整PortableExport与同语义Client，
+签名使用CallContext/CallEffect/ServiceRef/Callback；宿主私有类型编译拒绝，
+不筛方法。可卸载代码不使用Contract/descriptor/fingerprint静态堆缓存。
+interface/shared.rs负责桥及客户端，旧本地接口生成保持原行为。
+Component的portable选项在同一字段模型上转交portable_assembly.rs，
+state只在激活构造，input_name固定Inputs名义身份；输入Shape和依赖同源。
+initialize返回Result<CallEffect<Self>>，同步exports只发布具名处理器，
+children表达式产生宿主管理的PreparedComponent子图，不在模块开Runtime
+
 `ComponentValue`为结构体、元组结构体、枚举和具体泛型实例生成语言无关类型描述与值转换。
 默认名义类型名称来自完整Rust类型名；具体DTO可声明
 `#[component_value(name="demo.request",version=1)]`固定wire身份demo.request/v1，

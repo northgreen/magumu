@@ -4,6 +4,7 @@ mod contract;
 mod dispatch;
 mod method;
 mod parse;
+mod shared;
 
 use std::collections::BTreeSet;
 
@@ -20,22 +21,38 @@ struct Methods {
     arms: Vec<TokenStream>,
     portable_arms: Vec<TokenStream>,
     clients: Vec<TokenStream>,
+    shared_arms: Vec<TokenStream>,
 }
 
 pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<TokenStream> {
     let identity = parse::identity(args, &item)?;
     let client_name = parse::client_name(&item)?;
-    let methods = methods(&mut item)?;
+    let methods = methods(&mut item, identity.portable)?;
     let ty = &item.self_ty;
     let contract = contract::declarations(
         &identity,
         &methods.descriptions,
         &methods.portable_descriptions,
     );
-    let dispatch = dispatch::local(&methods.arms);
+    let dispatch = if identity.portable {
+        shared::local(&methods.shared_arms)
+    } else {
+        dispatch::local(&methods.arms)
+    };
     let portable_dispatch = dispatch::portable(&methods.portable_arms);
-    let export = dispatch::export();
-    let client = client::declaration(&client_name, ty, &methods.clients);
+    let export = if identity.portable {
+        quote! {}
+    } else {
+        dispatch::export()
+    };
+    let client = if identity.portable {
+        shared::client(&client_name, ty, &methods.clients)
+    } else {
+        client::declaration(&client_name, ty, &methods.clients)
+    };
+    let shared = identity
+        .portable
+        .then(|| shared::implementation(ty, &methods.shared_arms));
     Ok(quote! {
         #item
         impl ::composition_compat::ExportObject for #ty {
@@ -45,10 +62,11 @@ pub(crate) fn expand(args: TokenStream, mut item: ItemImpl) -> syn::Result<Token
             #export
         }
         #client
+        #shared
     })
 }
 
-fn methods(item: &mut ItemImpl) -> syn::Result<Methods> {
+fn methods(item: &mut ItemImpl, portable: bool) -> syn::Result<Methods> {
     let mut labels = BTreeSet::new();
     let mut methods = Methods::default();
     for member in &mut item.items {
@@ -65,7 +83,11 @@ fn methods(item: &mut ItemImpl) -> syn::Result<Methods> {
             .iter()
             .filter(|attribute| attribute.path().is_ident("doc"))
             .collect::<Vec<_>>();
-        let method = Method::parse(&method.sig, label)?;
+        let signature = &method.sig;
+        let method = Method::parse(signature, label)?;
+        if portable {
+            shared::validate(&method, signature)?;
+        }
         methods.push(&method, &docs);
     }
     Ok(methods)
@@ -81,5 +103,6 @@ impl Methods {
         self.descriptions.push(description);
         self.arms.push(dispatch::local_arm(method));
         self.clients.push(client::method(method, docs));
+        self.shared_arms.push(shared::arm(method));
     }
 }

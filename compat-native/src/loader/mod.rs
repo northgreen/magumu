@@ -10,6 +10,7 @@ use crate::{
 mod codec;
 #[cfg(test)]
 mod frame_tests;
+mod shared_calls;
 use codec::{decode, encode};
 use composition_compat::{
     Backend, Contract, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor, Object,
@@ -142,6 +143,16 @@ impl Session {
                     method,
                     arguments,
                 } => {
+                    if target == 0 && method == "$invoke_shared" {
+                        let result = self
+                            .invoke_guest(&context, arguments, &scope, &executor, &owner)
+                            .await;
+                        response = self.checked_step(&Request::Resume {
+                            request: id,
+                            result,
+                        })?;
+                        continue;
+                    }
                     if target == 0 && method == "$sleep" {
                         let result = match arguments.as_slice() {
                             [Wire::Unsigned(ms)] if *ms <= 86_400_000 => {
@@ -203,7 +214,7 @@ impl Session {
                     // 解码失败也不能丢回执；先保留失败结果，再构造同 Session
                     // 上的一次性 undo，让内核登记清理后才向调用者暴露错误
                     let value = result
-                        .map_err(Error::NativeRemote)
+                        .map_err(crate::shared::error::decode)
                         .and_then(|v| decode(v, &self, &scope, &executor, &owner));
                     let undo = receipt.map(|receipt| {
                         let session = self.clone();
