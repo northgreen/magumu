@@ -412,6 +412,7 @@ fn privileged(name: &str) -> bool {
         || [
             "agent.coordinator",
             "agent.coordinator_engine",
+            "agent.context_inspection",
             "agent.policy",
             "agent.journal",
             "agent.workspace",

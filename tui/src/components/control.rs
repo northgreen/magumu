@@ -10,6 +10,7 @@ use composition_compat::{
 use next_agent::{Application, Error};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
+mod inspection;
 pub(super) const INTERFACE: &str = "ui.desktop_control/v2";
 #[cfg(test)]
 mod contract_tests {
@@ -222,28 +223,20 @@ impl Control {
         super::desktop::touch(&self.changes);
         Ok(())
     }
-    pub fn command(
+    pub async fn command(
         &self,
         request: CommandInput,
     ) -> composition_compat::Result<next_agent::Result<InputReply>> {
+        if let Err(error) = validate_input_target(&self.state.borrow(), &request) {
+            return Ok(Err(error));
+        }
+        if request.text.split_whitespace().next() == Some("/inspect") {
+            return Ok(inspection::execute(self, request).await);
+        }
         let mut state = self.state.borrow_mut();
-        let output = if state.desktop.focused().map(|id| id.0) != request.window
-            || state
-                .desktop
-                .focused()
-                .and_then(|id| state.desktop.window(id))
-                .map(|window| window.buffer.0)
-                != request.buffer
-            || state.agent().map(|agent| agent.id) != request.agent
-        {
-            Err(Error::InvalidTransition(
-                "命令目标窗口已变化，内容保留在输入历史".into(),
-            ))
-        } else {
-            state
-                .command(request.text)
-                .map(|command| reply(&state, command))
-        };
+        let output = state
+            .command(request.text)
+            .map(|command| reply(&state, command));
         Ok(output)
     }
     pub async fn dispatch(
@@ -588,6 +581,22 @@ fn validate_command_target(
     {
         return Err(Error::InvalidTransition(
             "命令目标已变化，结果未提交".into(),
+        ));
+    }
+    Ok(())
+}
+fn validate_input_target(state: &Ui, request: &CommandInput) -> next_agent::Result<()> {
+    if state.desktop.focused().map(|id| id.0) != request.window
+        || state
+            .desktop
+            .focused()
+            .and_then(|id| state.desktop.window(id))
+            .map(|window| window.buffer.0)
+            != request.buffer
+        || state.agent().map(|agent| agent.id) != request.agent
+    {
+        return Err(Error::InvalidTransition(
+            "命令目标窗口已变化，内容保留在输入历史".into(),
         ));
     }
     Ok(())

@@ -70,6 +70,46 @@ Run ID、任务、lease、工作区、实时允许工具和收件箱只出现在
 
 ## 诊断与恢复
 
+### 检视下一次上下文
+
+```text
+/inspect context
+/inspect context -- 临时追加的user正文
+/inspect context --page 2
+/inspect context --page 2 -- 临时追加的user正文
+```
+
+检视调用当前安装的上下文组件，展示模型、冻结修订、输入计数/预算、输出上限、
+M0/M1物化决策、按顺序的消息、调用配对和模型可见工具Schema。
+这是Adapter之前的统一上下文，不是带鉴权头的HTTP字节转储。
+供应商工具名编码、缓存参数等仍由Adapter处理。
+
+只读检查不会创建Task/Run、把临时正文写入会话、执行工具、生成摘要、
+预热缓存或提交物化/回收。待回收操作在副本中模拟，
+显示“将应用”不表示真实账本已变化。
+可选正文最多2MiB，只作为临时user消息；不会解析并创建真实任务。
+没有活动任务时，未来Task/lease/Run身份明确未知，不拿上次执行冒充下一次。
+活动请求的尚未提交流式正文、在途工具结果不属于当前会话历史。
+实际发送前仍会重新检查规则、来源、授权与预算。
+
+需要摘要或超硬预算时明确提示，不能用空消息或旧请求冒充可发送候选；
+检查本身不会调用摘要模型，因此无法预测摘要生成后的最终正文。
+检视包含正常的token计数调用；自定义计数器的行为仍由其组件契约负责。
+自定义计数方法应及时返回；关闭UI会排空已经接受的组件调用，
+不会强制丢弃未知实现的资源回执。
+
+Esc关闭预览。每页最多64KiB正文或4096个换行，显示总字节和页数，
+不静默截断；大量空行也不能绕过窗口准备预算。
+`--page`每次重新冻结快照，应核对修订；等待期间切换窗口/agent或修改输入，
+迟到结果不会覆盖新目标。
+控制字符以码点转义展示，不执行ANSI，也不静默删掉原文信息。
+完整私有规则只显示在本地预览，不自动导出文件或写入诊断日志。
+临时正文仍会出现在本地预览和普通UI输入历史里，不会写进Session/Journal。
+
+Rust用户可以调用`Client::inspect_context(ContextInspectionRequest)`，
+返回结构化`ContextInspection`。底层`agent.context_inspection/v1`是可信用户
+管理能力，普通扩展不能通过requires获得，不注册成模型工具。
+
 诊断事件 `context_materialization` 记录 epoch、固定 reason、来源数量和输入计数，
 不记录正文、路径、缓存键或完整错误串。原因包括 `prefix_replay`、
 `system_changed`、`tools_changed`、`visibility_changed`、`history_published`、

@@ -16,6 +16,12 @@ pub(crate) enum Input {
     Command(Command, oneshot::Sender<Result<Id>>),
     PreparedLua(Box<PreparedLua>),
     Snapshot(oneshot::Sender<Snapshot>),
+    /// 仅冻结读输入；投影在Actor外等待，不经过命令确认/检查点写入。
+    Inspect {
+        agent: Id,
+        catalog: Vec<ToolSpec>,
+        reply: oneshot::Sender<Result<crate::runner::InspectionSeed>>,
+    },
     DurableSnapshot(oneshot::Sender<Result<Snapshot>>),
     Worker(crate::runner::WorkerEvent),
     Stop(
@@ -94,6 +100,32 @@ impl Client {
     /// 读取单写者当前内存快照，不等待持久化；Actor 消失为 Interrupted
     pub async fn snapshot(&self) -> Result<Snapshot> {
         crate::components::coordinator::snapshot(self).await
+    }
+    /// 只读检视下一次统一上下文候选，不创建Run或执行摘要；未来ID明确未知。
+    /// 临时正文最多2MiB，投影失败记录在report.problem而非退回旧请求。
+    /// 未知目标或持续变化返回业务错误；报告包含私有提示词，不应写入诊断日志。
+    pub async fn inspect_context(
+        &self,
+        input: ContextInspectionRequest,
+    ) -> Result<ContextInspection> {
+        crate::components::inspection::inspect(self, input).await
+    }
+    /// 检视组件内部通道，目录读取与异步投影不能在Actor内反向等待自己。
+    pub(crate) async fn raw_inspection_seed(
+        &self,
+        agent: Id,
+    ) -> Result<crate::runner::InspectionSeed> {
+        let catalog = crate::components::catalog::snapshot(&self.application).await?;
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(Input::Inspect {
+                agent,
+                catalog,
+                reply,
+            })
+            .await
+            .map_err(|_| Error::Interrupted)?;
+        receiver.await.map_err(|_| Error::Interrupted)?
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
         let (tx, rx) = oneshot::channel();
@@ -511,6 +543,13 @@ fn start_host_with_knowledge(
             lifetime.outcome = Some(Ok(()));
             return;
         }
+        if let Err(error) =
+            crate::components::inspection::install(&application, engine.client.clone()).await
+        {
+            let _ = ready.send(Some(Err(error)));
+            lifetime.outcome = Some(Ok(()));
+            return;
+        }
         if let Some(journal) = &engine.journal {
             let (writer, task) =
                 crate::checkpoint::start(journal.clone(), engine.client.tx.clone());
@@ -587,6 +626,13 @@ fn start_host_with_knowledge(
                         engine.snapshot.components = components;
                     }
                     let _ = reply.send(engine.snapshot.clone());
+                }
+                Input::Inspect {
+                    agent,
+                    catalog,
+                    reply,
+                } => {
+                    let _ = reply.send(engine.inspection_seed(agent, catalog));
                 }
                 Input::DurableSnapshot(reply) => {
                     let result = engine.synchronize_sources();

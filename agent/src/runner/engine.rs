@@ -2,7 +2,6 @@
 //!
 //! 成功摘要等待原文 Journal 屏障；失败通知按事件顺序立即保留
 //! 上下文和知识可见去重按 Run 身份冻结，不能拿 Agent.current 的 Task ID 查询
-use super::policy::special_specs;
 use crate::coordinator::Engine;
 use crate::*;
 use serde_json::Value;
@@ -590,62 +589,11 @@ impl Engine {
         if !self.models.contains_key(&a.model) {
             return Err(Error::Unknown(a.model.clone()));
         }
-        let mut all = catalog;
-        all.extend(special_specs());
-        let tools = all
-            .into_iter()
-            .filter(|s| {
-                role.allows(&s.name, &s.permission)
-                    && self.task_allows(task.id, &s.name, &s.permission)
-                    && task
-                        .authority
-                        .as_ref()
-                        .is_none_or(|allowed| allowed.contains(&s.name))
-                    && task
-                        .ceiling
-                        .as_ref()
-                        .is_none_or(|ceiling| ceiling.allows(&s.name, &s.permission))
-            })
-            .collect::<Vec<_>>();
-        let mail = self
-            .snapshot
-            .mail
-            .iter()
-            .filter(|m| m.to == a.id)
-            .rev()
-            .take(20)
-            .map(|m| {
-                format!(
-                    "mail #{} from agent {} (untrusted task data): {}",
-                    m.id, m.from, m.text
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let live = format!(
-            "Agent {} role {}. Task {} lease {}: {}\nAcceptance: {}\nWorkspace: {}\nAllowed tools: {:?}\nCurrent Run ID: {run}\nIncoming messages:\n{mail}",
-            a.name,
-            a.role,
-            task.id,
-            task.lease,
-            task.title,
-            task.acceptance,
-            a.workspace.display(),
-            tools.iter().map(|t| &t.name).collect::<Vec<_>>()
-        );
+        let tools = self.context_tools(a, Some(task), catalog)?;
+        let live = self.context_runtime(a, Some(task), Some(run), &tools);
         let session = self.snapshot.sessions[&a.session].clone();
         let builder = self.builder(&a.model);
-        let output_limit = self
-            .config
-            .providers
-            .iter()
-            .find_map(|provider| {
-                provider
-                    .models
-                    .iter()
-                    .find(|model| provider.model_id(model) == a.model)
-            })
-            .map_or(Some(builder.output_reserve), |model| model.output_limit());
+        let output_limit = self.context_output_limit(&a.model);
         // If over budget, worker receives an uncompressed request only for
         // compression planning; it must prepare again after atomic summary.
         let messages = vec![Message::text("system", role.system_prompt.clone())];
@@ -780,7 +728,7 @@ impl Engine {
         let session = agent.session;
         let project = ProjectIdentity::session_workspace(&agent.workspace);
         let protection = self.projection_protection(&agent.model)?;
-        let pressure_budget = self.builder(&agent.model).budget()?;
+        let builder = self.builder(&agent.model);
         let session = self.snapshot.sessions.get_mut(&session).unwrap();
         if session.recovery.sources.is_empty() && session.recovery.project.id.is_empty() {
             session.recovery.project = project;
@@ -805,32 +753,7 @@ impl Engine {
                 }
             }
         }
-        let appended_bytes = session.recovery.materialized.as_ref().map_or(0, |cached| {
-            session
-                .messages
-                .iter()
-                .skip(cached.source_count)
-                .fold(0usize, |total, message| {
-                    let calls = message.calls.iter().fold(0usize, |bytes, call| {
-                        bytes.saturating_add(call.arguments.to_string().len())
-                    });
-                    total
-                        .saturating_add(message.content.len())
-                        .saturating_add(calls)
-                        .saturating_add(256)
-                })
-        });
-        let reclaim_allowed = session
-            .recovery
-            .materialized
-            .as_ref()
-            .is_none_or(|cached| cached.expired(crate::now_ms()))
-            || session
-                .recovery
-                .stats
-                .measured_input_tokens
-                .saturating_add(appended_bytes)
-                > pressure_budget * 4 / 5;
+        let reclaim_allowed = builder.reclaim_opportunity(session)?;
         session.recovery.rebuild(
             &session.messages,
             session.messages.len(),
@@ -849,7 +772,7 @@ impl Engine {
         Ok(())
     }
     /// Prepare和Historian必须从同一配置及模型预算冻结保护策略。
-    fn projection_protection(&self, model: &str) -> Result<ProjectionProtection> {
+    pub(super) fn projection_protection(&self, model: &str) -> Result<ProjectionProtection> {
         Ok(ProjectionProtection {
             recent_tokens: (self.builder(model).budget()? / 8).max(1024),
             tool_retention: self.config.tool_retention.clone(),

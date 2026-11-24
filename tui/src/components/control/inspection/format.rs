@@ -1,0 +1,248 @@
+//! 面向人的上下文分页；仅保留选中页，不能为翻页重复复制整份大历史。
+use next_agent::{ContextInspection, Error, Result};
+use std::fmt::{self, Write};
+const PAGE_BYTES: usize = 65_536;
+const PAGE_BREAKS: usize = 4096;
+
+struct PageWriter {
+    wanted: usize,
+    current: usize,
+    used: usize,
+    breaks: usize,
+    total: usize,
+    text: String,
+}
+impl PageWriter {
+    fn new(wanted: usize) -> Self {
+        Self {
+            wanted,
+            current: 1,
+            used: 0,
+            breaks: 0,
+            total: 0,
+            text: String::new(),
+        }
+    }
+    fn print(&mut self, args: fmt::Arguments<'_>) -> Result<()> {
+        self.write_fmt(args)
+            .map_err(|_| Error::Protocol("检视内容排版失败".into()))
+    }
+    fn write_segment(&mut self, mut text: &str) -> fmt::Result {
+        while !text.is_empty() {
+            if self.used == PAGE_BYTES || self.breaks == PAGE_BREAKS {
+                self.current += 1;
+                self.used = 0;
+                self.breaks = 0;
+            }
+            let mut end = text.len().min(PAGE_BYTES - self.used);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == 0 {
+                self.current += 1;
+                self.used = 0;
+                self.breaks = 0;
+                continue;
+            }
+            // 空行也有布局成本，不能用几万个换行绕过有界窗口准备。
+            if let Some((index, _)) = text[..end]
+                .match_indices('\n')
+                .nth(PAGE_BREAKS - self.breaks - 1)
+            {
+                end = index + 1;
+            }
+            if self.current == self.wanted {
+                self.text.push_str(&text[..end]);
+            }
+            self.total = self.total.saturating_add(end);
+            self.used += end;
+            self.breaks += text[..end].bytes().filter(|byte| *byte == b'\n').count();
+            text = &text[end..];
+        }
+        Ok(())
+    }
+}
+impl Write for PageWriter {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let mut start = 0;
+        for (index, character) in text.char_indices() {
+            if character.is_control() && !matches!(character, '\n' | '\t') {
+                self.write_segment(&text[start..index])?;
+                // 展示原始控制符的码点，既不执行ANSI，也不静默丢掉原文信息。
+                write!(self, "\\u{{{:04x}}}", character as u32)?;
+                start = index + character.len_utf8();
+            }
+        }
+        self.write_segment(&text[start..])
+    }
+}
+
+pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<String> {
+    let mut writer = PageWriter::new(wanted);
+    let task = report
+        .task
+        .map_or_else(|| "尚未确定".into(), |id| id.to_string());
+    let run = report
+        .run
+        .map_or_else(|| "尚未确定".into(), |id| id.to_string());
+    let tokens = report
+        .tokens
+        .map_or_else(|| "不可用".into(), |count| count.to_string());
+    writer.print(format_args!(
+        "Agent #{} · Session #{} · 模型 {} · 修订 {}\nTask {} · Run {}\n",
+        report.agent, report.session, report.model, report.revision, task, run,
+    ))?;
+    writer.print(format_args!(
+        "输入计数（预算用）：{} / {} · 将应用回收：{}项（仅模拟）\n",
+        tokens, report.input_budget, report.would_apply,
+    ))?;
+    if let Some(view) = &report.materialization {
+        writer.print(format_args!(
+            "候选物化代次 {} · {}（未提交）\n",
+            view.epoch,
+            view.reason.key()
+        ))?;
+    }
+    for warning in &report.warnings {
+        writer.print(format_args!("提示：{warning}\n"))?;
+    }
+    if report.would_compress {
+        writer.print(format_args!(
+            "实际发送前可能先摘要；检视没有调用摘要模型，之后的上下文仍待确定\n"
+        ))?;
+    }
+    if let Some(error) = &report.problem {
+        writer.print(format_args!("无法准备：{error}\n"))?;
+    }
+    if let Some(request) = &report.request {
+        writer.print(format_args!(
+            "\n输出上限：{} · 会话缓存身份：{}\n\n消息（{}条，按实际顺序）\n",
+            request
+                .output_limit
+                .map_or_else(|| "由供应商决定".into(), |limit| limit.to_string()),
+            if request.cache_key.is_some() {
+                "已确定，不展示键"
+            } else {
+                "尚未确定或不使用"
+            },
+            request.messages.len(),
+        ))?;
+        for (index, message) in request.messages.iter().enumerate() {
+            let section = match index {
+                1 if report.materialization.is_some()
+                    && message.content.starts_with("<session-history>") =>
+                {
+                    " · M0"
+                }
+                2 if report.materialization.is_some()
+                    && message.content.starts_with("<session-history-since>") =>
+                {
+                    " · M1"
+                }
+                _ => "",
+            };
+            writer.print(format_args!(
+                "\n===== [{index}] {}{section} =====\n",
+                message.role
+            ))?;
+            writer
+                .write_str(&message.content)
+                .map_err(|_| Error::Protocol("检视正文失败".into()))?;
+            writer.print(format_args!("\n"))?;
+            if let Some(call) = &message.call_id {
+                writer.print(format_args!("tool_call_id: {call}\n"))?;
+            }
+            for call in &message.calls {
+                writer.print(format_args!(
+                    "调用 {} · {}\n{}\n",
+                    call.id,
+                    call.name,
+                    serde_json::to_string_pretty(&call.arguments)?
+                ))?;
+            }
+        }
+        writer.print(format_args!("\n工具定义（{}个）\n", request.tools.len()))?;
+        for tool in &request.tools {
+            writer.print(format_args!(
+                "\n{}\n{}\ninput schema:\n{}\n",
+                tool.name,
+                tool.description,
+                serde_json::to_string_pretty(&tool.input)?
+            ))?;
+        }
+    } else {
+        writer.print(format_args!(
+            "没有通过投影校验的可发送候选；这不是空上下文，也没有退回旧请求\n"
+        ))?;
+    }
+    if let Some(inventory) = &report.instructions {
+        writer.print(format_args!(
+            "\n指令来源（审计元数据，不写入system）\n{}\n",
+            serde_json::to_string_pretty(inventory)?
+        ))?;
+    }
+    if wanted > writer.current {
+        return Err(Error::InvalidArguments(format!(
+            "检视只有{}页",
+            writer.current
+        )));
+    }
+    Ok(format!(
+        "只读统一上下文预览（Adapter之前，不是HTTP封包；控制字符转义显示）\n\
+         第 {wanted}/{} 页 · 共 {} 字节；没有发送生成请求或提交回收\n\
+         Esc关闭；/inspect context --page N 翻页（重新冻结快照，请核对修订）\n\n{}",
+        writer.current, writer.total, writer.text,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn large_unicode_pages_are_bounded_and_reconstruct_without_data_loss() {
+        let original = "中文🙂 abc\n".repeat(30_000);
+        let mut first = PageWriter::new(1);
+        first.write_str(&original).unwrap();
+        assert!(first.current > 1);
+        assert!(first.text.len() <= PAGE_BYTES);
+        let mut restored = String::new();
+        for page in 1..=first.current {
+            let mut output = PageWriter::new(page);
+            output.write_str(&original).unwrap();
+            assert!(output.text.len() <= PAGE_BYTES);
+            restored.push_str(&output.text);
+        }
+        assert_eq!(restored, original);
+    }
+    #[test]
+    fn exact_page_boundary_does_not_create_a_phantom_page() {
+        let mut output = PageWriter::new(1);
+        output.write_str(&"x".repeat(PAGE_BYTES)).unwrap();
+        output.write_str("").unwrap();
+        assert_eq!(output.current, 1);
+        output.write_str("中").unwrap();
+        assert_eq!(output.current, 2);
+    }
+    #[test]
+    fn terminal_controls_are_displayed_as_codepoints_not_executed_or_dropped() {
+        let mut output = PageWriter::new(1);
+        output
+            .write_str("\u{1b}]52;c;clipboard\u{7}\n\t尾部")
+            .unwrap();
+        assert_eq!(output.text, "\\u{001b}]52;c;clipboard\\u{0007}\n\t尾部");
+        assert!(!output.text.contains('\u{1b}'));
+    }
+    #[test]
+    fn many_empty_lines_are_paged_without_exhausting_window_layout_limits() {
+        let text = "\n".repeat(PAGE_BREAKS * 2 + 1);
+        let mut combined = String::new();
+        for page in 1..=3 {
+            let mut output = PageWriter::new(page);
+            output.write_str(&text).unwrap();
+            assert_eq!(output.current, 3);
+            assert!(output.text.len() <= PAGE_BREAKS);
+            combined.push_str(&output.text);
+        }
+        assert_eq!(combined, text);
+    }
+}

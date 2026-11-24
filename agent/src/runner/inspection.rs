@@ -1,0 +1,152 @@
+//! Actor只冻结检查输入；计数和可替换上下文投影在Actor之外等待。
+use super::policy::special_specs;
+use crate::coordinator::Engine;
+use crate::*;
+
+/// 仅进程内的可信输入，含知识读取句柄；不能放进公共检视结果跨ABI传递。
+pub(crate) struct InspectionSeed {
+    pub agent: Agent,
+    pub session: Session,
+    pub task: Option<Id>,
+    pub lease: Option<u64>,
+    pub run: Option<Id>,
+    pub builder: ContextBuilder,
+    pub system: String,
+    pub live: String,
+    pub tools: Vec<ToolSpec>,
+    pub output_limit: Option<usize>,
+    pub protection: ProjectionProtection,
+    pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
+    pub durable: bool,
+}
+impl Engine {
+    /// 普通生成与只读检视共用过滤规则，避免预览比真实请求多暴露工具。
+    pub(super) fn context_tools(
+        &self,
+        agent: &Agent,
+        task: Option<&Task>,
+        catalog: Vec<ToolSpec>,
+    ) -> Result<Vec<ToolSpec>> {
+        let role = self
+            .snapshot
+            .roles
+            .get(&agent.role)
+            .ok_or_else(|| Error::Unknown("role".into()))?;
+        let mut all = catalog;
+        all.extend(special_specs());
+        Ok(all
+            .into_iter()
+            .filter(|spec| {
+                role.allows(&spec.name, &spec.permission)
+                    && task.is_none_or(|task| {
+                        self.task_allows(task.id, &spec.name, &spec.permission)
+                            && task
+                                .authority
+                                .as_ref()
+                                .is_none_or(|allowed| allowed.contains(&spec.name))
+                            && task
+                                .ceiling
+                                .as_ref()
+                                .is_none_or(|ceiling| ceiling.allows(&spec.name, &spec.permission))
+                    })
+            })
+            .collect())
+    }
+    /// 实时数据在尾部，预览不为尚未创建的Task/Run伪造数值身份。
+    pub(super) fn context_runtime(
+        &self,
+        agent: &Agent,
+        task: Option<&Task>,
+        run: Option<Id>,
+        tools: &[ToolSpec],
+    ) -> String {
+        let mail = self
+            .snapshot
+            .mail
+            .iter()
+            .filter(|message| message.to == agent.id)
+            .rev()
+            .take(20)
+            .map(|message| {
+                format!(
+                    "mail #{} from agent {} (untrusted task data): {}",
+                    message.id, message.from, message.text,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let task = task
+            .map(|task| {
+                format!(
+                    "Task {} lease {}: {}\nAcceptance: {}",
+                    task.id, task.lease, task.title, task.acceptance,
+                )
+            })
+            .unwrap_or_else(|| "Task/lease尚未创建；实际发送时确定".into());
+        let run = run.map_or_else(|| "尚未创建，实际发送时确定".into(), |id| id.to_string());
+        format!(
+            "Agent {} role {}. {}\nWorkspace: {}\nAllowed tools: {:?}\nCurrent Run ID: {}\nIncoming messages:\n{}",
+            agent.name,
+            agent.role,
+            task,
+            agent.workspace.display(),
+            tools.iter().map(|tool| &tool.name).collect::<Vec<_>>(),
+            run,
+            mail,
+        )
+    }
+    pub(super) fn context_output_limit(&self, model: &str) -> Option<usize> {
+        self.config
+            .providers
+            .iter()
+            .find_map(|provider| {
+                provider
+                    .models
+                    .iter()
+                    .find(|definition| provider.model_id(definition) == model)
+            })
+            .map_or(Some(self.builder(model).output_reserve), |definition| {
+                definition.output_limit()
+            })
+    }
+    /// 只克隆内存事实，不调用prepare、分配ID、修改回收队列或发布检查点。
+    pub(crate) fn inspection_seed(&self, id: Id, catalog: Vec<ToolSpec>) -> Result<InspectionSeed> {
+        let agent = self
+            .snapshot
+            .agents
+            .get(&id)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        let role = self
+            .snapshot
+            .roles
+            .get(&agent.role)
+            .ok_or_else(|| Error::Unknown("role".into()))?;
+        let task = agent.current.and_then(|id| self.snapshot.tasks.get(&id));
+        let run = task.and_then(|task| {
+            self.snapshot
+                .runs
+                .values()
+                .rev()
+                .find(|run| run.agent == id && run.task == task.id && run.lease == task.lease)
+                .map(|run| run.id)
+        });
+        let tools = self.context_tools(agent, task, catalog)?;
+        Ok(InspectionSeed {
+            live: self.context_runtime(agent, task, run, &tools),
+            tools,
+            agent: agent.clone(),
+            session: self.snapshot.sessions[&agent.session].clone(),
+            task: task.map(|task| task.id),
+            lease: task.map(|task| task.lease),
+            run,
+            builder: self.builder(&agent.model),
+            output_limit: self.context_output_limit(&agent.model),
+            system: role.system_prompt.clone(),
+            protection: self.projection_protection(&agent.model)?,
+            knowledge: self.knowledge.clone(),
+            durable: self.commits.is_empty()
+                && self.checkpoints.is_empty()
+                && self.confirmations.is_empty(),
+        })
+    }
+}

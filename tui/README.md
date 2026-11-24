@@ -121,6 +121,10 @@ cargo run -p next-agents -- --memory
 /unload lua.greet
 /compress
 /rebuild
+/ctx-flush
+/inspect context
+/inspect context --page 2
+/inspect context -- 临时user正文
 ```
 
 收件箱用 y/n 处理授权，自由文本问题使用 `/answer`。请求显示 agent、任务及精确参数。已取消或过期请求的迟到回答会被拒绝

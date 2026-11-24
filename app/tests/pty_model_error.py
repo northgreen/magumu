@@ -305,6 +305,16 @@ def main(truncated=False):
                 ))
                 assert Model.request_count == before_flush
                 assert len(snapshot()["runs"]) == 2, "刷新不能创建或重放Run"
+                before_inspect = snapshot()
+                os.write(master, b"/inspect context -- PTY_INSPECT_DRAFT\r")
+                until(lambda: b"INSPECT CONTEXT" in visible()
+                      and "没有发送生成请求或提交回收".encode() in visible())
+                assert "只读统一上下文预览".encode() in visible()
+                assert Model.request_count == before_flush
+                assert snapshot()["sessions"] == before_inspect["sessions"]
+                assert snapshot()["runs"] == before_inspect["runs"]
+                os.write(master, b"\x1b")
+                until(lambda: b"INSPECT CONTEXT" not in visible())
                 assert any(
                     r["state"] == "Failed" for r in snapshot()["runs"].values()
                 )
@@ -315,7 +325,7 @@ def main(truncated=False):
                 print(
                     f"PTY PASS: {'length truncation with null output limit' if truncated else 'HTTP 400'}"
                     " visible in conversation -> switch model"
-                    " -> real streamed reply"
+                    " -> real streamed reply -> readonly context inspection"
                 )
             finally:
                 if process.poll() is None:

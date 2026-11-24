@@ -11,6 +11,10 @@
 - bridge.rs：Command/Snapshot/Event直接转交agent客户端；受管订阅先注册清理后发布，关闭UI不关闭agent，清理关闭流、等待泵并回收Scope
 - action_registry.rs/action_dispatch.rs：独立ui.actions/v2；Descriptor和Invocation含明确字段，动作实现归提供者，动态args保持无能力数据树并逐调用校验Schema。DispatchTarget捕获Window/Buffer/owner/handler及命令generation；准备、租约后复核、执行、返回校验、提交分开，不能把await后的检查挪到前面。可信本地操作不RPC；扩展后台任务同视图非重入，queued与真实core调用busy分别回收。action_dispatch/file_completion.rs固定原编辑文本、光标及Buffer revision，迟到补全不覆盖新草稿
 - command_registry.rs/builtin_commands.rs：ui.commands/v2与受限ui.command_control/v2；公共回调只允许Execution::Notice，不能凭Builtin分支或像命令JSON的文本取得业务权限。/yolo、/approve仍走统一命令→动作→Coordinator写盘确认
+- control/inspection.rs：/inspect context在Actor外调用私有检视能力，
+  等待时不持Ui借用，返回复核原Window/Buffer/revision/agent。
+  排版在计算池，每页最多64KiB/4096换行，只保留选中页；控制符转义，
+  不发送生成、压缩、预热请求或提交回收。不要把历史RequestRecord当下一次预览。
 
 全局命令Notice允许装配期间主动切焦点，但仍检查原窗口/Buffer绑定及命令generation；业务结果提交另核对当前焦点与agent。提示不能获得业务操作权限，关闭或重绑原窗口后迟到提示仍拒绝
 - keymap.rs/keymap_buffer.rs：独立ui.keymaps/v2返回Config；定义权威在keymap/registry.rs，Desktop只持编译快照与InputState。局部绑定只限获授Buffer命名空间及buffer_view Hydra

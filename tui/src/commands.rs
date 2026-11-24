@@ -98,6 +98,11 @@ commands![
     ("/load", "工具.json", "加载 Lua 工具定义"),
     ("/unload", "工具名称", "卸载动态工具"),
     ("/compress", "", "压缩当前 agent 的上下文"),
+    (
+        "/inspect",
+        "context [--page N] [-- 临时正文]",
+        "只读检视即将发送的统一上下文"
+    ),
     ("/rebuild", "", "停用摘要并从原始历史重建"),
     (
         "/ctx-flush",

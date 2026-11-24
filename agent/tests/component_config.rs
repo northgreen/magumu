@@ -105,6 +105,18 @@ fn adapter_factories_cannot_be_replaced_as_generic_services_or_granted_to_arbitr
     assert!(parse(input).is_ok());
 }
 use serde_json::{Value, json};
+#[test]
+fn context_inspection_is_a_private_capability_not_an_ordinary_extension_grant() {
+    let mut input = manifest();
+    input["requires"] = json!([components::inspection::INTERFACE]);
+    assert!(parse(input).is_err());
+    let mut input = manifest();
+    input["target"] = json!({
+        "kind":"service",
+        "interface":components::inspection::INTERFACE,
+    });
+    assert!(parse(input).is_err());
+}
 fn manifest() -> Value {
     json!({
         "name": "model",

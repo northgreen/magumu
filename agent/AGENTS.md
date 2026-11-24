@@ -41,6 +41,10 @@
   模型/预算/来源变化必须重建；普通Pending回收等物化边界，硬预算与删除
   不延后。候选提交复核revision/lease/取消；回收导致可见性变化则重做旧候选。
   缓存仅保存改写片段，不能复制全部原文或按正文/call_id反查来源。
+- `inspection.rs`/`runner/inspection.rs`：可信只读检视。Actor只冻结输入，
+  使用正常生成共用的工具过滤/runtime/预算；同一project在Actor外执行。
+  回收与来源同步仅在副本模拟，前后核对目标/修订/物化代次/角色和工具。
+  不生成、不落盘、不分配业务ID；不能用旧请求或空上下文代替投影错误。
 - `context/recovery*`：Project/Session/Message/Part/Call稳定来源、分页、pending/applied/rejected投影账本及原文校验；`context/historian.rs`提供有取消的多层生成，`instructions.rs`接收宿主冻结指令，不读取Config或磁盘
 - `context/recovery/protection.rs`：ProjectionProtection v1按预算窗口、精确工具名最近调用数与恢复来源生成去重保护集合；owner/slot定位调用，选中即保护整批弧。Config.tool_retention严格接受0..1024整数映射，默认空表；runner的projection_protection为Prepare/Historian共同来源，不扩大ContextBuilder硬预算，也不撤销已applied操作
 - `runner/context_tools.rs`：ctx工具的JSON边缘与逐消息实时归属检查；本地字面检索返回稳定HistoryHit供知识FTS接入

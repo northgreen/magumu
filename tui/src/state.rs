@@ -233,6 +233,20 @@ impl Ui {
     pub(crate) fn approval_help(&mut self, text: String) -> Result<()> {
         self.help_document(251, "APPROVAL", text)
     }
+    pub(crate) fn context_inspection_help(&mut self, text: String) -> Result<()> {
+        self.help_document(252, "INSPECT CONTEXT", text)?;
+        if let Some(window) = self.desktop.focused() {
+            let viewport = self
+                .desktop
+                .viewport_mut(window)
+                .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+            // 检视是自上而下的有界文档，不继承对话窗口的自动跟尾策略。
+            viewport.follow = false;
+            viewport.scroll = 0;
+            viewport.horizontal = 0;
+        }
+        Ok(())
+    }
     fn help_document(&mut self, key: u8, title: &str, text: String) -> Result<()> {
         use crate::framework::FloatPlacement;
         let buffer = if let Some(id) = self.shared_buffers.get(&key) {

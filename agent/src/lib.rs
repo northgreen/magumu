@@ -11,6 +11,7 @@ pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings
 mod context;
 mod coordinator;
 mod dispatch;
+mod inspection;
 pub mod instructions;
 mod journal;
 mod lua;
@@ -31,6 +32,7 @@ pub use composition_host::Application;
 pub use config::*;
 pub use context::*;
 pub use coordinator::*;
+pub use inspection::{ContextInspection, ContextInspectionRequest, InspectionMaterialization};
 pub use journal::*;
 pub use lua::*;
 pub use model::*;

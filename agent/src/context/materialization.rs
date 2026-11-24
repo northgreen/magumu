@@ -212,6 +212,35 @@ fn count_tokens(messages: &[Message], tools: &[ToolSpec], model: &dyn Model) -> 
 }
 
 impl ContextBuilder {
+    /// 默认生成和只读检视共用回收机会；判断本身不修改会话。
+    pub(crate) fn reclaim_opportunity(&self, session: &Session) -> Result<bool> {
+        let appended_bytes = session.recovery.materialized.as_ref().map_or(0, |cached| {
+            session
+                .messages
+                .iter()
+                .skip(cached.source_count)
+                .fold(0usize, |total, message| {
+                    let calls = message.calls.iter().fold(0usize, |bytes, call| {
+                        bytes.saturating_add(call.arguments.to_string().len())
+                    });
+                    total
+                        .saturating_add(message.content.len())
+                        .saturating_add(calls)
+                        .saturating_add(256)
+                })
+        });
+        Ok(session
+            .recovery
+            .materialized
+            .as_ref()
+            .is_none_or(|cached| cached.expired(crate::now_ms()))
+            || session
+                .recovery
+                .stats
+                .measured_input_tokens
+                .saturating_add(appended_bytes)
+                > self.budget()? * 4 / 5)
+    }
     /// 使用不可变的会话快照构造候选；不提交账本，不改变原文或扩大预算。
     pub(crate) fn materialize(
         &self,

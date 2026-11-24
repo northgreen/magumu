@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod context;
 pub mod control;
 pub mod coordinator;
+pub mod inspection;
 pub mod journal;
 pub mod model;
 pub mod model_budget;

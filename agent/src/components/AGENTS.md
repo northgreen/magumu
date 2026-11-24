@@ -14,6 +14,8 @@
 - 默认project的context_projected/v2返回结构化物化候选；Coordinator核对
   revision/lease/取消后提交。回收若改变可见性，旧候选必须拒绝重建。
   原文与cache分别持久化，None仅表示外部上下文实现不使用默认物化。
+- inspection.rs发布私有agent.context_inspection/v1，依赖当前ContextService；
+  只读API不调用prepare或Coordinator.confirm，普通requires必须拒绝。
 - context.rs另提供expand/search/historian的ComponentValue契约。expand/search输入必须是调用者已授权的不可变Session，不自行打开存储；HistorianWork不产生隐式定时任务，显式调用共用模型配额、取消和调用作用域，发布由Coordinator持有的revision/generation检查完成
 - 显式Historian任务登记在Coordinator.historians，每Session仅一项；/rebuild取消并失效旧代次，关闭等待任务取消、模型请求和Scope回收完成，不能把任务从spawn_local丢出去后只等待前台Run
 - control.rs：只导出取消观察对象，CancellationToken不跨语言；调用结束显式触发子token并排空观察等待
