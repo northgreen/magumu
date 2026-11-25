@@ -2,10 +2,40 @@
 //!
 //! 公共catalog只返回Schema。control必须由宿主显式授予；Reader只能读取
 //! 绑定时冻结的单段配置，不能接受任意namespace查询或借新实例复活旧授权。
+//!
+//! 配置字段必须显式标记，不能隐式从类型推导目录依赖：
+//! ```compile_fail
+//! use composition_config::ConfigRef;
+//! use composition_host::Component;
+//! #[derive(Component)]
+//! struct Missing { settings: ConfigRef<()> }
+//! ```
+//! 不接受容器包裹配置字段：
+//! ```compile_fail
+//! use composition_config::ConfigRef;
+//! use composition_host::Component;
+//! #[derive(Component)]
+//! struct Wrapped { #[config] settings: Option<ConfigRef<()>> }
+//! ```
+//! 本地字段不能使用任意名称查询：
+//! ```compile_fail
+//! use composition_config::ConfigRef;
+//! use composition_host::Component;
+//! #[derive(Component)]
+//! struct Named { #[config(namespace = "other")] settings: ConfigRef<()> }
+//! ```
+//! portable字段必须明确声明能力槽，不能夹进纯数据input：
+//! ```compile_fail
+//! use composition_config::ConfigRef;
+//! use composition_host::Component;
+//! #[derive(Component)]
+//! #[component(portable)]
+//! struct MissingSlot { #[config] settings: ConfigRef<()> }
+//! ```
 use crate::{Application, Component};
 use composition_compat::{
-    ComponentValue, Data, ExportObject, GuestContext, LocalExecutor, Object, ObjectRef,
-    TypedEffect, component_interface,
+    Data, ExportObject, GuestContext, LocalExecutor, Object, TypedEffect, component_interface,
+    portable::ServiceRef,
 };
 use composition_config::{CompiledDefinition, Definition, Error, ErrorKind, Result};
 use composition_core::ActivationOwner;
@@ -20,21 +50,18 @@ pub const CATALOG: &str = "configuration.catalog/v1";
 /// 受限注册/绑定入口，普通组件不能仅凭类型可见取得它。
 pub const CONTROL: &str = "configuration.control/v1";
 
-/// 某次绑定的不可变配置，不包含其他配置段或当前环境变量值。
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "configuration.snapshot", version = 1)]
-pub struct ConfigurationSnapshot {
-    /// 发布的定义身份。
-    pub definition: String,
-    /// 包含说明的Schema指纹。
-    pub fingerprint: String,
-    /// 原注册修订，不随同名替换改变。
-    pub revision: u64,
-    /// 本段配置的纯数据值。
-    pub value: Data,
-}
+pub use composition_config::protocol::{
+    ConfigurationBinder, ConfigurationBinderClient, ConfigurationReader, ConfigurationReaderClient,
+    ConfigurationSnapshot,
+};
+pub use composition_config::{ConfigBinding, ConfigRef, ConfigSnapshot};
+mod binding;
+mod slot;
+use binding::GrantedBinding;
+pub use slot::export_binder_slot;
 struct Entry {
     owner: ActivationOwner,
+    publication: Option<composition_core::Publication>,
     definition: Definition,
     compiled: CompiledDefinition,
     revision: u64,
@@ -53,12 +80,19 @@ pub struct ConfigurationCatalog {
 #[component_interface(namespace = "configuration", name = "catalog", version = 1)]
 impl ConfigurationCatalog {
     /// 返回当前已注册的Schema；不读取文件、调用模型或返回实例配置。
-    pub fn definitions(&self) -> composition_compat::Result<Vec<Definition>> {
+    pub fn definitions(&self, caller: GuestContext) -> composition_compat::Result<Vec<Definition>> {
+        let own_batch = caller.view().publication();
         Ok(self
             .directory
             .entries
             .borrow()
             .values()
+            .filter(|entry| {
+                entry.publication.as_ref().is_none_or(|batch| {
+                    batch.is_visible()
+                        || own_batch.as_ref().is_some_and(|own| own.same_batch(batch))
+                })
+            })
             .map(|entry| entry.definition.clone())
             .collect())
     }
@@ -89,6 +123,10 @@ impl ConfigurationControl {
         };
         let owner = caller.core_owner();
         let _lease = owner.pin_live().await?;
+        let publication = caller.view().publication();
+        if let Some(batch) = &publication {
+            batch.require_live_owner(owner.identity());
+        }
         if self.directory.entries.borrow().contains_key(&definition.id) {
             return Ok(TypedEffect::read(Err(failure(
                 ErrorKind::Conflict,
@@ -109,6 +147,7 @@ impl ConfigurationControl {
             key.clone(),
             Rc::new(Entry {
                 owner,
+                publication,
                 definition,
                 compiled,
                 revision,
@@ -134,13 +173,13 @@ impl ConfigurationControl {
         ))
     }
 
-    /// 给实际调用者绑定一段配置；只有持有control的可信装配方可以签发。
-    /// Reader的代码属于配置服务，权限有效期同时受签发者与接收者代次限制。
-    pub async fn bind(
+    /// 签发固定一段配置的Binder；此受限入口仅供可信宿主使用。
+    /// 不提前绑定临时安装Scope，实际消费者由Binder.activate取得。
+    pub async fn binder(
         &self,
         caller: GuestContext,
         definition: String,
-    ) -> composition_compat::Result<Result<ObjectRef<ConfigurationReader>>> {
+    ) -> composition_compat::Result<Result<ServiceRef<ConfigurationBinder>>> {
         let entry = self.directory.entries.borrow().get(&definition).cloned();
         let Some(entry) = entry else {
             return Ok(Err(failure(
@@ -150,33 +189,18 @@ impl ConfigurationControl {
             )));
         };
         let _publisher = entry.owner.pin_live().await?;
-        let consumer = caller.core_owner();
-        let _consumer = consumer.pin_live().await?;
-        let object = Rc::new(ConfigurationReader { entry, consumer }).export_owned(
+        let _issuer = caller.core_owner().pin_live().await?;
+        let binder = ConfigurationBinder::new(GrantedBinding {
+            entry,
+            code: self.code.clone(),
+            executor: self.executor.clone(),
+        });
+        let object = Rc::new(binder).export_owned(
             &self.executor,
             self.code.clone(),
-            ConfigurationReader::interface_id(),
+            ConfigurationBinder::interface_id(),
         )?;
-        Ok(Ok(ObjectRef::new(object)?))
-    }
-}
-/// 已获授单段配置的读取句柄，不包含名称查询、枚举其他配置或写入方法。
-pub struct ConfigurationReader {
-    entry: Rc<Entry>,
-    consumer: ActivationOwner,
-}
-#[component_interface(namespace = "configuration", name = "reader", version = 1)]
-impl ConfigurationReader {
-    /// 返回绑定时的快照；注册者或接收者退役后拒绝旧句柄。
-    pub async fn read(&self) -> composition_compat::Result<ConfigurationSnapshot> {
-        let _publisher = self.entry.owner.pin_live().await?;
-        let _consumer = self.consumer.pin_live().await?;
-        Ok(ConfigurationSnapshot {
-            definition: self.entry.definition.id.clone(),
-            fingerprint: self.entry.compiled.fingerprint().into(),
-            revision: self.entry.revision,
-            value: self.entry.value.clone(),
-        })
+        Ok(Ok(ServiceRef::new(object.into())?))
     }
 }
 fn failure(kind: ErrorKind, definition: &str, constraint: &str) -> Error {
@@ -200,8 +224,13 @@ fn prepare(definition: Definition, value: Data) -> Result<(Definition, CompiledD
     Ok((definition, compiled, value))
 }
 #[derive(Component)]
-#[component(contracts=vec![ConfigurationCatalog::contract(), ConfigurationControl::contract()],
-    exports=export_services)]
+#[component(
+    contracts = vec![
+        ConfigurationCatalog::contract(),
+        ConfigurationControl::contract(),
+    ],
+    exports = export_services,
+)]
 struct ConfigurationAssembly {}
 fn export_services(
     _instance: Rc<ConfigurationAssembly>,

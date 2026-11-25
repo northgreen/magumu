@@ -1,5 +1,6 @@
 //! 应用边界服务：配置与指令来源，以及按仓库身份隔离的知识库
 //!
 //! 运行时与界面状态分别由 agent/host 和 TUI 持有；本库只提供宿主装配入口
+pub mod configuration;
 pub mod knowledge;
 pub mod sources;

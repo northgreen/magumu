@@ -95,7 +95,7 @@ async fn check_git() {
     )]);
     let client = start_with_knowledge(
         app.clone(),
-        settings,
+        settings.agent,
         models,
         Tools::default(),
         Journal::memory(),

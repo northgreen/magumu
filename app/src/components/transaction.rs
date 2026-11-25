@@ -5,6 +5,44 @@
 use super::*;
 use composition_core::{DiscoveryChange, FiberId, RealmId, Runtime, View};
 
+/// 配置声明和业务发现使用同一个屏障；准备阶段冻结旧身份，不能各自提交。
+pub(super) struct CandidatePublication {
+    view: View,
+    expected: BTreeMap<String, Option<composition_core::BindingId>>,
+}
+impl CandidatePublication {
+    pub(super) async fn prepare(
+        application: &Application,
+        config: &ComponentConfig,
+        parent: Option<&GuestContext>,
+    ) -> Result<Self> {
+        let destination = parent.map_or_else(View::default, GuestContext::view);
+        let mut expected = BTreeMap::new();
+        for interface in config.interfaces() {
+            // 新接口的契约稍后由代码准备阶段登记；当前不存在即冻结为None。
+            let binding = if application.interfaces().describe(&interface).is_ok() {
+                let key = application
+                    .interfaces()
+                    .service_key(&interface)
+                    .map_err(bridge)?;
+                application
+                    .runtime()
+                    .provider(key, destination.clone())
+                    .await
+                    .map_err(|error| bridge(error.into()))?
+            } else {
+                None
+            };
+            expected.insert(interface, binding);
+        }
+        let view = destination.stage_publication(expected.values().filter_map(|id| *id).collect());
+        Ok(Self { view, expected })
+    }
+    pub(super) fn view(&self) -> View {
+        self.view.clone()
+    }
+}
+
 struct CandidateGuard {
     runtime: Runtime,
     root: Option<FiberId>,
@@ -33,11 +71,12 @@ impl Manager {
         parent: Option<&GuestContext>,
         grant: Option<&composition_compat::CapabilityGrant>,
         migrations: &mut [migration::Migration],
+        publication: CandidatePublication,
     ) -> Result<Committed> {
         let runtime = self.application.runtime();
         let destination = parent.map_or_else(View::default, GuestContext::view);
         let realm = RealmId::new();
-        let mut staging = destination.clone();
+        let mut staging = publication.view;
         let mut changes = Vec::new();
         for interface in prepared.config.interfaces() {
             let key = self
@@ -45,19 +84,14 @@ impl Manager {
                 .interfaces()
                 .service_key(&interface)
                 .map_err(bridge)?;
-            let expected = runtime
-                .provider(key, destination.clone())
-                .await
-                .map_err(|error| bridge(error.into()))?;
+            let expected = publication
+                .expected
+                .get(&interface)
+                .copied()
+                .ok_or_else(|| Error::Protocol("候选导出集合在准备后改变".into()))?;
             staging = staging.isolate_service(key, realm);
             changes.push((key, expected));
         }
-        staging = staging.stage_publication(
-            changes
-                .iter()
-                .filter_map(|(_, expected)| *expected)
-                .collect(),
-        );
         let id = if let Some(parent) = parent {
             self.application
                 .mount_in_view(parent, prepared.component.clone(), staging.clone())

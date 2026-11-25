@@ -161,7 +161,18 @@ Provider模型不允许被完整Model目标覆盖，防止绕过Provider策略�
 
 API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约构造器见`next_agent::components::adapter::contract`。宿主加载组件时预先声明契约，Lua可用ctx:describe发现，无须逐模型编写语言绑定
 
-- describe() → 结构化Descriptor：capabilities以及options/parameters两份严格JSON Schema数据树。capabilities包含input（当前统一消息需要text）、tools布尔值、token_count（Conservative或Exact）、authentication鉴权方式名称数组；不支持工具的Adapter收到工具请求会明确拒绝，未声明鉴权能力不能配置api_key_env。Schema根必须是type=object且additionalProperties=false，使用agent支持的严格Schema子集
+- describe() → 结构化Descriptor，包含capabilities及options/parameters两份标准Schema。
+  Schema使用Draft-07，根必须是type=object且additionalProperties=false。
+  配置段与字段必须有description；默认值和示例通过同一套配置门禁。
+  capabilities包含input（当前统一消息需要text）、tools布尔值、
+  token_count（Conservative或Exact）和authentication鉴权方式数组。
+  不支持工具的Adapter会拒绝工具请求；没有鉴权能力时不能配置api_key_env
+
+内置Chat Completions的Schema直接进入应用导出包。
+外置Adapter可在代码旁的配置发布物中提供adapter_options_schema和
+model_parameters_schema，让离线JSONLS也能查看专属字段。
+两者必须成对提供，并与实际describe结果完全一致；发布前预检拒绝不一致的候选。
+详见[配置注册与导出](CONFIGURATION.md)
 - open(OpenRequest) → `Result<api.model_client/v2对象, Error>`：请求含provider和model字段；只创建受管客户端，不执行生成
 - 客户端generate(ModelRequest, observer) → `Result<(), Error>`，保留业务错误分支及完整字段
 - 客户端tokens(TokenInput) → u64：输入为Text、Messages或Tools；不能计算时使用保守估算，不伪称精确tokenizer

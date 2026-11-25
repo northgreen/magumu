@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+composition_config.workspace = true
+tempfile.workspace = true
 next_knowledge = { path = "../knowledge" }
 next_agent.workspace = true
 next_tui.workspace = true
@@ -23,3 +25,6 @@ tracing-appender.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 composition_dual_components = { path = "../dual-components" }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

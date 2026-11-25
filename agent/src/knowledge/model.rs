@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct HostModel {
     pub application: Application,
-    pub config: Config,
+    pub budget: MaintenanceModelBudget,
 }
 impl MaintenanceModel for HostModel {
     fn generate(
@@ -28,7 +28,9 @@ impl HostModel {
             return Err(knowledge::Error::Denied);
         }
         let payload = serde_json::json!({
-            "kind":input.kind,"entries":input.entries,"prefix":input.prefix
+            "kind": input.kind,
+            "entries": input.entries,
+            "prefix": input.prefix
         });
         let historian_prefix = if input.kind == next_knowledge::JobKind::Historian {
             Some(input.prefix.clone().ok_or(knowledge::Error::Denied)?)
@@ -70,31 +72,8 @@ impl HostModel {
             .checked_sub(input_tokens)
             .filter(|tokens| *tokens > 0)
             .ok_or(knowledge::Error::Budget)?;
-        let configured = self
-            .config
-            .providers
-            .iter()
-            .find_map(|provider| {
-                provider
-                    .models
-                    .iter()
-                    .find(|model| provider.model_id(model) == input.model)
-                    .map(|model| model.output_limit())
-            })
-            .flatten()
-            .unwrap_or(self.config.output_reserve);
-        let context_length = self
-            .config
-            .providers
-            .iter()
-            .find_map(|provider| {
-                provider
-                    .models
-                    .iter()
-                    .find(|model| provider.model_id(model) == input.model)
-                    .map(|model| model.context_length)
-            })
-            .unwrap_or(self.config.context_limit);
+        let configured = self.budget.output_limit;
+        let context_length = self.budget.context_length;
         let measured_input = usize::try_from(input_tokens).map_err(|_| knowledge::Error::Budget)?;
         let remaining = context_length
             .checked_sub(measured_input)
@@ -119,7 +98,9 @@ impl HostModel {
         loop {
             tokio::select! {
                 biased;
-                _ = cancel.cancelled() => return Err(knowledge::Error::Cancelled),
+                _ = cancel.cancelled() => {
+                    return Err(knowledge::Error::Cancelled);
+                }
                 value = &mut work, if result.is_none() => {
                     result = Some(value);
                 }
@@ -129,7 +110,9 @@ impl HostModel {
                     };
                     match event {
                         ModelEvent::Text(delta) => {
-                            if text.len().saturating_add(delta.len()) > output_bytes {
+                            if text.len().saturating_add(delta.len())
+                                > output_bytes
+                            {
                                 return Err(knowledge::Error::Budget);
                             }
                             text.push_str(&delta);
@@ -154,7 +137,9 @@ impl HostModel {
                             finished = true;
                         }
                         ModelEvent::Finished => finished = true,
-                        ModelEvent::Call(_) => return Err(knowledge::Error::Denied),
+                        ModelEvent::Call(_) => {
+                            return Err(knowledge::Error::Denied);
+                        }
                     }
                 }
             }

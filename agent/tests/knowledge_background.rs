@@ -148,7 +148,7 @@ async fn boot_with_config(
     app.start().await.unwrap();
     let client = start_with_knowledge(
         app,
-        config,
+        config.agent,
         BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
         Tools::default(),
         journal,
@@ -217,7 +217,7 @@ async fn maintenance_rejects_text_exceeding_the_requested_output_limit() {
             let background = KnowledgeBackground::start(
                 runtime.clone(),
                 client.clone(),
-                config,
+                config.knowledge_settings(),
                 root.path().into(),
             )
             .await
@@ -294,7 +294,7 @@ async fn enabled_http_historian_consumes_projection_and_restarts_without_duplica
             let background = KnowledgeBackground::start(
                 runtime.clone(),
                 client.clone(),
-                config(true),
+                config(true).knowledge_settings(),
                 root.path().into(),
             )
             .await
@@ -461,7 +461,7 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
             let background = KnowledgeBackground::start(
                 runtime.clone(),
                 client.clone(),
-                config(true),
+                config(true).knowledge_settings(),
                 root.path().into(),
             )
             .await

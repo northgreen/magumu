@@ -11,6 +11,8 @@
   传递，包含授权来源、模型超时与知识错误；不要求业务 JSON 实现证明，
   不改变已有 wire 身份、字段及指纹
 - `config.rs`/`config/providers.rs`：严格版本2 JSON，providers分离连接策略与模型身份/预算；无旧格式转换。提示词路径相对配置文件解析，显式工具白名单和权限标志。context_limit/output_reserve仅是直接注入本地模型的程序内测试默认值，不接受对应磁盘字段；Provider模型预算始终来自Model定义
+- `config/declarations.rs::AgentSettings`是角色、Provider、调度、检索与Lua工具字段/默认/文档的唯一声明；`Config`仅flatten组合它和其他所有者段，Deref保留借用字段访问。移动字段须经`config.agent`。Schema从同一类型派生，程序内测试预算serde/schema均skip；Reader apply保留已注入预算
+- `coordinator::Engine`及内部启动只接收AgentSettings；start/start_in_application是校验后拆开Config的便利入口，start_with_knowledge显式接收AgentSettings。知识后台使用KnowledgeSettings投影，不持有全局Config
 - `config/document.rs`：分层前的统一JSON解析器，所有嵌套对象（包括开放options）拒绝重复键。Config::parse/load共用；显式文件加载只读至多2MiB常规UTF-8，自动发现和信任根由宿主负责
 - `instructions.rs`：InstructionSnapshot/Source/Section/Inventory/Scope结构化ComponentValue DTO；system_for_role固定全局/项目→role→append，宿主规则由ContextBuilder先加，task仍为user/data。来源文件读取不进agent库；外部上下文适配器通过公开compress_with_output_limit桥复用原生压缩
 - `coordinator.rs`：有界客户端命令通道、单写者业务状态和权限辅助方法

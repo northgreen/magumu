@@ -8,19 +8,23 @@ pub struct Bindings {
     legacy: BTreeMap<String, String>,
     config: Option<crate::keymap::Config>,
 }
+pub(crate) const LEGACY_ACTIONS: &[(&str, &str)] = &[
+    ("send", "edit.submit"),
+    ("newline", "edit.newline"),
+    ("cancel", "ui.cancel"),
+    ("quit", "ui.quit"),
+    ("agents", "ui.view.agents"),
+    ("tasks", "ui.view.tasks"),
+    ("inbox", "ui.view.inbox"),
+    ("runtime", "ui.view.runtime"),
+    ("palette", "ui.detail.palette"),
+];
 fn legacy_action(action: &str) -> Result<&'static str> {
-    Ok(match action {
-        "send" => "edit.submit",
-        "newline" => "edit.newline",
-        "cancel" => "ui.cancel",
-        "quit" => "ui.quit",
-        "agents" => "ui.view.agents",
-        "tasks" => "ui.view.tasks",
-        "inbox" => "ui.view.inbox",
-        "runtime" => "ui.view.runtime",
-        "palette" => "ui.detail.palette",
-        _ => return Err(Error::Configuration(format!("unknown key action {action}"))),
-    })
+    LEGACY_ACTIONS
+        .iter()
+        .find(|(name, _)| *name == action)
+        .map(|(_, action)| *action)
+        .ok_or_else(|| Error::Configuration(format!("unknown key action {action}")))
 }
 impl Bindings {
     /// 解析JSON键位，合并默认规则并实际编译验证；非法定义返回配置/JSON错误

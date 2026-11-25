@@ -21,11 +21,13 @@ mod value_tests;
 
 /// 生成装配声明；准备和激活阶段由 host 的公开 API 执行
 ///
-/// 只接受具体具名结构体，每个字段须显式标记inject或input。
+/// 只接受具体具名结构体，字段显式标记inject/input/state/config。
+/// config字段使用`ConfigRef<T>`，本地Inputs接收`ConfigBinding<T>`；
+/// portable config(identity=...)通过明确的requires能力槽接收Binder。
 /// prepare固定身份和Dependency，激活才解析、调用具名初始化及导出函数；
 /// 宏不执行工厂、不扩大依赖权限，也不迁移旧实例状态。
 /// 未知选项、字段歧义或不完整多接口声明产生编译诊断
-#[proc_macro_derive(Component, attributes(inject, input, state, component))]
+#[proc_macro_derive(Component, attributes(inject, input, state, config, component))]
 pub fn derive_component(input: TokenStream) -> TokenStream {
     assembly::expand(parse_macro_input!(input as DeriveInput))
         .unwrap_or_else(|error| error.into_compile_error())

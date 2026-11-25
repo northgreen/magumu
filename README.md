@@ -51,6 +51,20 @@ agent与TUI的实际调用已接入同一个[应用组件宿主](host/README.md)
 
 独立项目知识组件提供SQLite事实、意图、primer及授权检索，后台维护默认关闭。需要宿主显式装配，不随`--memory`演示自动启动；使用与数据删除边界见[项目知识指南](knowledge/README.md)
 
+## 配置与编辑器文档
+
+组件发布的JSON Schema同时提供字段约束和中文说明；导出与检查不会启动模型请求。
+
+```sh
+cargo run -p next-agents -- config schema --out dist/schema/application.schema.json
+cargo run -p next-agents -- config docs --out dist/reference
+cargo run -p next-agents -- config check --config app/config.example.json
+```
+
+关联JSONLS后可获得字段补全、悬浮说明和诊断。
+第三方配置、离线发布物与读取授权见[配置指南](app/CONFIGURATION.md)。
+打包脚本同时安装Schema和中文参考，组件开发入口见[配置基础库](config/README.md)。
+
 ## 组件组合示例
 
 ```sh

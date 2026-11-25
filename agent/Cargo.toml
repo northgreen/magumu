@@ -4,12 +4,14 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+composition_config.workspace = true
 next_knowledge = { path = "../knowledge" }
 regex = "1"
 composition_core.workspace = true
 composition_compat.workspace = true
 composition_host.workspace = true
 serde.workspace = true
+schemars.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["fs", "process", "net", "io-util"] }
 tokio-util.workspace = true

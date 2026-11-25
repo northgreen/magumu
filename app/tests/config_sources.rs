@@ -141,6 +141,23 @@ fn intermediate_layers_check_shape_and_final_layer_checks_cross_field_invariants
     );
 }
 #[test]
+fn schema_range_errors_in_lower_layer_cannot_be_hidden_by_project_override() {
+    let temp = tempfile::tempdir().unwrap();
+    let selection = selection(temp.path());
+    write(
+        &selection.directories.config.join("config.json"),
+        r#"{"max_steps":0}"#,
+    );
+    write(
+        &selection.project.join(".next-agents/config.json"),
+        r#"{"max_steps":32}"#,
+    );
+    assert_eq!(
+        load_config(&selection).unwrap_err().kind,
+        SourceErrorKind::InvalidConfig
+    );
+}
+#[test]
 fn explicit_cli_then_environment_each_select_one_file() {
     let temp = tempfile::tempdir().unwrap();
     let mut selection = selection(temp.path());

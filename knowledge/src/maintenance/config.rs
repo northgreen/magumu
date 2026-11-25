@@ -19,7 +19,7 @@ impl Clock for SystemClock {
     }
 }
 /// 持久化配置严格拒绝未知字段；token与微货币额度为不同字段
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "knowledge.maintenance_config", version = 2)]
 pub struct MaintenanceConfig {
@@ -28,19 +28,28 @@ pub struct MaintenanceConfig {
     /// 每类工作独立开关
     #[serde(default)]
     pub jobs: MaintenanceJobs,
-    /// 显式维护模型身份；纯免费条件检查可为空
+    /// 显式维护模型身份；纯免费条件检查可为空，启用付费工作时必须非空，
+    /// 条件依赖由 validate_config 核对
     pub model: String,
     /// 两条调度通道各自的周期，单位毫秒
+    #[schemars(range(min = 1, max = YEAR_MS))]
     pub schedule_ms: u64,
     /// 租约时长，心跳间隔为其三分之一
+    #[schemars(range(min = 3, max = YEAR_MS))]
     pub lease_ms: u64,
     /// 费用预留桶的毫秒窗口
+    #[schemars(range(min = 1, max = YEAR_MS))]
     pub window_ms: u64,
     /// 单次发起前预留的 token 总量
+    #[schemars(range(min = 1, max = SQLITE_MAX))]
     pub max_request_tokens: u64,
-    /// 窗口内所有请求的 token 预留硬上限
+    /// 窗口内所有请求的 token 预留硬上限；须不少于 max_request_tokens，
+    /// 跨字段关系由 validate_config 校验
+    #[schemars(range(min = 1, max = SQLITE_MAX))]
     pub window_tokens: u64,
-    /// 窗口内微货币预留上限，None 不检查货币额度
+    /// 窗口内微货币预留上限，None 不检查货币额度；有值时必须提供报价，
+    /// 此依赖由 validate_config 校验
+    #[schemars(range(max = SQLITE_MAX))]
     pub window_money_micros: Option<u64>,
     /// 每百万token的微货币单位；按输入、输出、推理、缓存中的最高报价预留
     pub price_per_million_micros: Option<u64>,
@@ -75,17 +84,19 @@ impl MaintenanceConfig {
         Ok(config)
     }
 }
+const YEAR_MS: u64 = 366 * 24 * 60 * 60 * 1000;
+const SQLITE_MAX: u64 = i64::MAX as u64;
+
 pub(crate) fn validate_config(config: &MaintenanceConfig) -> Result<()> {
-    const YEAR_MS: u64 = 366 * 24 * 60 * 60 * 1000;
     if !(1..=YEAR_MS).contains(&config.schedule_ms)
         || !(3..=YEAR_MS).contains(&config.lease_ms)
         || !(1..=YEAR_MS).contains(&config.window_ms)
         || config.max_request_tokens == 0
         || config.window_tokens < config.max_request_tokens
-        || config.window_tokens > i64::MAX as u64
+        || config.window_tokens > SQLITE_MAX
         || config
             .window_money_micros
-            .is_some_and(|limit| limit > i64::MAX as u64)
+            .is_some_and(|limit| limit > SQLITE_MAX)
         || (config.enabled && config.needs_model() && config.model.is_empty())
     {
         return Err(Error::Invalid("维护时间窗、模型或token限额无效".into()));
@@ -97,7 +108,7 @@ pub(crate) fn validate_config(config: &MaintenanceConfig) -> Result<()> {
 }
 
 /// 总开关仍默认关闭；启用后可单独停用每项工作，未知字段和非bool拒绝。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 #[component_value(name = "knowledge.maintenance_jobs", version = 1)]
 pub struct MaintenanceJobs {

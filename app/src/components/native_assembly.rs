@@ -7,18 +7,23 @@ use composition_native::NativeLibrary;
 
 type Authority = Option<(Scope, Object, Object)>;
 
+/// 已核对声明摘要的不可变映像，以及未改变的用户清单。
+pub(super) struct NativeSource {
+    pub config: ComponentConfig,
+    pub library: NativeLibrary,
+}
+
 /// 代码Scope不发布业务接口；create/describe/prepare只能建立冻结工厂。
 pub(super) async fn prepare(
     app: &Application,
-    config: ComponentConfig,
+    source: NativeSource,
     definition: &AssemblyDefinition,
     inputs: Wire,
     grant: Option<CapabilityGrant>,
     authority: Authority,
     capabilities: Vec<(String, Object)>,
 ) -> Result<Prepared> {
-    // SAFETY: 沿用用户显式native清单加载可信代码的边界，不是沙箱。
-    let library = unsafe { NativeLibrary::open_versioned(&config.path) }.map_err(bridge)?;
+    let NativeSource { config, library } = source;
     let expected = ComponentModule::contract();
     if library.contract().fingerprint().map_err(bridge)?
         != expected.fingerprint().map_err(bridge)?
@@ -41,6 +46,9 @@ pub(super) async fn prepare(
         .component(app.executor(), interfaces.clone())
         .map_err(bridge)?;
     Ok(Prepared {
+        _configuration_scope: None,
+        backend_options: None,
+        adapter_schemas: None,
         _authority_scope: authority.map(|(scope, _, _)| scope),
         _module_scope: Some(module_scope),
         graph: None,

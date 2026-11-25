@@ -29,7 +29,7 @@ async fn production_checker_rechecks_pending_without_waiting_for_hanging_model()
             let background = KnowledgeBackground::start(
                 runtime.clone(),
                 client.clone(),
-                config,
+                config.knowledge_settings(),
                 root.path().into(),
             )
             .await
@@ -174,7 +174,7 @@ async fn production_notes_only_accepts_empty_model_and_sends_no_model_http() {
             let background = KnowledgeBackground::start(
                 runtime.clone(),
                 client.clone(),
-                config,
+                config.knowledge_settings(),
                 root.path().into(),
             )
             .await
@@ -317,7 +317,7 @@ async fn production_job_switches_skip_http_and_paid_failures_still_surface_notes
                 let background = KnowledgeBackground::start(
                     runtime.clone(),
                     client.clone(),
-                    config,
+                    config.knowledge_settings(),
                     root.path().into(),
                 )
                 .await

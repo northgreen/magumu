@@ -32,15 +32,19 @@ impl FieldParts {
                 attr.path().is_ident("input")
                     || attr.path().is_ident("inject")
                     || attr.path().is_ident("state")
+                    || attr.path().is_ident("config")
             })
             .collect::<Vec<_>>();
         if attrs.len() != 1 {
             return Err(syn::Error::new_spanned(
                 field,
-                "每个字段必须明确标记一次input或inject",
+                "每个字段必须明确标记一次input、inject、state或config",
             ));
         }
         let attr = attrs[0];
+        if attr.path().is_ident("config") {
+            return self.config(field, attr, index, portable);
+        }
         if attr.path().is_ident("state") {
             return self.state(field, attr, portable);
         }
@@ -48,6 +52,67 @@ impl FieldParts {
             return self.input(field, attr, portable);
         }
         self.inject(field, attr, index, portable)
+    }
+
+    fn config(
+        &mut self,
+        field: &Field,
+        attr: &syn::Attribute,
+        index: usize,
+        portable: bool,
+    ) -> syn::Result<()> {
+        let ty = config_type(field)?;
+        let name = field.ident.as_ref().unwrap();
+        if !portable {
+            if !matches!(attr.meta, syn::Meta::Path(_)) {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "本地config使用Inputs中的单段ConfigBinding，不接受选项",
+                ));
+            }
+            self.inputs.push(quote! {
+                /// 宿主授予的单段Binder；真实激活后才绑定Reader。
+                pub #name: ::composition_config::ConfigBinding<#ty>
+            });
+            self.construct.push(quote! { #name });
+            self.resolve.push(quote! {
+                let #name = inputs.#name.resolve(&owner).await?;
+            });
+            return Ok(());
+        }
+        let identity =
+            expression_option(attr, "identity", "portable config只接受一个identity表达式")?;
+        let identity = identity.ok_or_else(|| {
+            syn::Error::new_spanned(
+                attr,
+                "portable config需要identity指定明确的Binder依赖能力槽",
+            )
+        })?;
+        let binding = format_ident!("__configuration_{index}");
+        self.bindings.push(quote! {
+            let #binding = ::composition_compat::Dependency::<
+                ::composition_config::protocol::ConfigurationBinderClient
+            >::at(#identity)?;
+        });
+        self.dependencies
+            .push(quote! { #binding.contract().clone() });
+        self.parameters.push(quote! { #binding });
+        self.parameter_types.push(quote! {
+            ::composition_compat::Dependency<
+                ::composition_config::protocol::ConfigurationBinderClient
+            >
+        });
+        self.arguments.push(quote! { #binding.clone() });
+        self.resolve.push(quote! {
+            let #name = ::composition_config::ConfigRef::<#ty>::activate(
+                ::composition_compat::portable::assembly::dependency::<
+                    ::composition_config::protocol::ConfigurationBinderClient
+                >(&dependencies, context.clone(), #binding.contract())?,
+                context.clone(),
+            ).await?;
+        });
+        self.construct.push(quote! { #name });
+        Ok(())
     }
 
     fn state(&mut self, field: &Field, attr: &syn::Attribute, portable: bool) -> syn::Result<()> {
@@ -129,6 +194,23 @@ impl FieldParts {
         self.construct.push(quote! { #name: #resolved });
         Ok(())
     }
+}
+
+/// config字段只接受明确的ConfigRef<T>，不猜测别名或容器内部语义。
+fn config_type(field: &Field) -> syn::Result<&syn::Type> {
+    if let syn::Type::Path(path) = &field.ty
+        && let Some(segment) = path.path.segments.last()
+        && segment.ident == "ConfigRef"
+        && let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments
+        && arguments.args.len() == 1
+        && let syn::GenericArgument::Type(ty) = &arguments.args[0]
+    {
+        return Ok(ty);
+    }
+    Err(syn::Error::new_spanned(
+        &field.ty,
+        "config字段必须使用ConfigRef<T>",
+    ))
 }
 
 /// state/inject选项共用严格的单表达式解析，不接受重复或未知选项。

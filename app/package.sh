@@ -4,6 +4,7 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 PROFILE=${NEXT_AGENTS_PROFILE:-release}
 DEST=${1:?请指定独立的安装目录}
+case "$DEST" in /*) ;; *) DEST="$(pwd)/$DEST" ;; esac
 TARGET=${CARGO_TARGET_DIR:-"$ROOT/target"}
 case "$PROFILE" in
     dev) ARTIFACT=debug ;;
@@ -43,9 +44,22 @@ with_build_lock sh -eu -c '
         app/src/lib.rs app/src/main.rs
     rtk proxy cargo build --profile "$1" \
         -p next-agents -p next_diagram_worker --bins
+    STAGE=$(rtk proxy mktemp -d)
+    trap '\''rtk proxy rm -rf "$STAGE"'\'' EXIT
+    trap '\''exit 130'\'' HUP INT TERM
+    rtk proxy cargo run --profile "$1" -p next-agents -- \
+        config schema --out "$STAGE/schema/application.schema.json"
+    for SECTION in agent theme knowledge keymap startup; do
+        rtk proxy cargo run --profile "$1" -p next-agents -- \
+            config schema --component "$SECTION" \
+            --out "$STAGE/schema/$SECTION.schema.json"
+    done
+    rtk proxy cargo run --profile "$1" -p next-agents -- \
+        config docs --out "$STAGE/reference"
     rtk proxy mkdir -p "$3"
     rtk proxy cp "$2/next-agents" "$3/"
     rtk proxy cp "$2/next-diagram-worker" "$3/"
     rtk proxy cp "$4/app/config.example.json" "$3/"
+    rtk proxy cp -R "$STAGE/schema" "$STAGE/reference" "$3/"
 ' package "$PROFILE" "$TARGET/$ARTIFACT" "$DEST" "$ROOT"
-printf '应用与worker已写入：%s\n' "$DEST"
+printf '应用、worker、Schema与配置参考已写入：%s\n' "$DEST"

@@ -7,6 +7,8 @@ mod approval_commands;
 mod bindings;
 pub mod command_syntax;
 mod commands;
+/// TUI 自有主题和键位声明，不初始化界面。
+pub mod configuration;
 mod editor;
 pub mod keymap;
 mod keys;

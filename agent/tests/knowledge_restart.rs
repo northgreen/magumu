@@ -68,7 +68,7 @@ async fn start(root: &std::path::Path, url: &str) -> (Client, KnowledgeRuntime, 
     application.start().await.unwrap();
     let client = start_with_knowledge(
         application,
-        config.clone(),
+        config.agent.clone(),
         BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
         Tools::default(),
         journal,
@@ -163,7 +163,7 @@ async fn restart_replays_receipt_and_identical_prefix_costs_exactly_one_http_req
                 let background = KnowledgeBackground::start(
                     runtime.clone(),
                     client.clone(),
-                    config,
+                    config.knowledge_settings(),
                     directory.path().into(),
                 )
                 .await

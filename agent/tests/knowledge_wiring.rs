@@ -238,7 +238,7 @@ async fn boot(
     app.start().await.unwrap();
     start_with_knowledge(
         app,
-        config,
+        config.agent,
         http(endpoint),
         Tools::default(),
         journal,
@@ -881,10 +881,14 @@ async fn disabled_background_has_zero_http_and_strict_config_is_checked() {
                 seed(root.path()),
             )
             .await;
-            let background =
-                KnowledgeBackground::start(knowledge, client.clone(), config(), root.path().into())
-                    .await
-                    .unwrap();
+            let background = KnowledgeBackground::start(
+                knowledge,
+                client.clone(),
+                config().knowledge_settings(),
+                root.path().into(),
+            )
+            .await
+            .unwrap();
             assert!(
                 tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
                     .await

@@ -1,15 +1,19 @@
 //! HTTP模型分阶段超时；null代表该阶段没有时限，不设置请求总时限
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-/// 分阶段毫秒时限，None 显式禁用该项；没有请求总超时
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// 分阶段毫秒时限，None 显式禁用该项；没有请求总超时。
+/// 平台 Instant 的可表示上限由 ModelTimeouts::validate 在运行时核对
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelTimeouts {
     /// 建立连接，默认 30 秒
+    #[schemars(range(min = 1))]
     pub connect_ms: Option<u64>,
     /// 等待响应头，默认 180 秒
+    #[schemars(range(min = 1))]
     pub response_headers_ms: Option<u64>,
     /// 相邻响应块之间的空闲上限，默认 180 秒，每块重置
+    #[schemars(range(min = 1))]
     pub read_idle_ms: Option<u64>,
 }
 impl Default for ModelTimeouts {

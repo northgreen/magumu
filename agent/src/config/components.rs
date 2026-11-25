@@ -6,10 +6,20 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+const MAX_BACKEND: usize = 100;
+const MAX_NAME: usize = 64;
+const MAX_REQUIRES: usize = 32;
+const MAX_ALIAS: usize = 128;
+const MAX_PATH_BYTES: usize = 4096;
+pub(super) const MAX_COMPONENTS: usize = 64;
+
 /// 语言后端标识；保持开放字符串，不把语言名单写死在 agent
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(transparent)]
-pub struct ComponentBackend(std::borrow::Cow<'static, str>);
+pub struct ComponentBackend(
+    #[schemars(length(min = 1, max = MAX_BACKEND), regex(pattern = r"^[A-Za-z0-9._-]+$"))]
+    std::borrow::Cow<'static, str>,
+);
 impl ComponentBackend {
     /// Lua 后端名称，具体实现须由宿主装配
     #[allow(non_upper_case_globals)]
@@ -23,15 +33,19 @@ impl ComponentBackend {
     }
 }
 /// 装配目标决定固定业务契约或开放服务契约，不改变模块信任级别
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(transform = super::schema::describe_kind)]
 pub enum ComponentTarget {
     /// 完整声明子图；实例输入不与解释器选项混用
     Assembly {
         /// 显式声明的完整所有权子图
         definition: Box<composition_compat::assembly::AssemblyDefinition>,
-        /// 实例输入，不是解释器选项
+        /// 实例输入，不是解释器选项；开放纯数据及名义值封装由
+        /// assembly::input_json 解码，再按 definition.input/types 的
+        /// Contract::check_arguments 校验；不允许能力对象
         #[serde(with = "composition_compat::assembly::input_json")]
+        #[schemars(with = "serde_json::Value")]
         inputs: composition_compat::Value,
         /// 是否应用 UI 能力限制
         #[serde(default)]
@@ -40,22 +54,33 @@ pub enum ComponentTarget {
     /// 提供显式语言后端工厂
     Backend {
         /// 被支持的语言名
+        #[schemars(
+            length(min = 1, max = MAX_BACKEND),
+            regex(pattern = r"^[A-Za-z0-9._-]+$")
+        )]
         language: String,
         /// 后端协议 major
         #[serde(default = "adapter_version")]
+        #[schemars(range(min = 1))]
         version: u32,
     },
     /// 提供 Provider 选择的 API type 工厂
     Adapter {
         /// API type 身份
+        #[schemars(
+            length(min = 1, max = MAX_ALIAS),
+            regex(pattern = r"^[A-Za-z0-9._-]+$")
+        )]
         api_type: String,
         /// Adapter 工厂协议 major
         #[serde(default = "default_adapter_major")]
+        #[schemars(range(min = 1))]
         version: u32,
     },
     /// 提供完整模型服务，不覆盖 Provider 模型身份
     Model {
-        /// 本地模型别名
+        /// 本地模型别名，最多 128 UTF-8 字节；字节预算由 validate 核对
+        #[schemars(length(min = 1, max = MAX_ALIAS))]
         alias: String,
     },
     /// 提供固定的上下文管线服务
@@ -83,29 +108,41 @@ fn adapter_version() -> u32 {
 fn default_adapter_major() -> u32 {
     crate::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
-/// 严格组件清单；所有权、依赖和目标契约在装配前验证
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// 严格组件清单；所有权、依赖和目标契约在装配前验证。
+/// 信任授权、native 的空选项/限制、Assembly 整图依赖/入口及工具代次，
+/// 由 ComponentConfig::validate_for_profile 和宿主装配边界核对
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentConfig {
     /// 组件实例名称
+    #[schemars(
+        length(min = 1, max = MAX_NAME),
+        regex(pattern = r"^[A-Za-z0-9._-]+$")
+    )]
     pub name: String,
     /// 加载语言后端，不决定信任授权
     pub backend: ComponentBackend,
     /// 解释器后端协议 major
     #[serde(default = "adapter_version")]
+    #[schemars(range(min = 1))]
     pub backend_version: u32,
-    /// 由后端解释的选项
+    /// 由后端 Description.options 的 OptionsSchema 校验的纯数据选项；
+    /// 原生引导后端只接受空对象，由 validate_for_profile 核对
     #[serde(default = "backend_options")]
+    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
     pub backend_options: serde_json::Value,
     /// 调用的指令/时间/内存等限制
     #[serde(default)]
     pub limits: composition_compat::language::Limits,
-    /// 相对配置来源解析的模块路径
+    /// 相对配置来源解析的模块路径，最多 4096 UTF-8 字节；
+    /// 字节预算由 validate_for_profile 核对
+    #[schemars(length(min = 1, max = MAX_PATH_BYTES))]
     pub path: PathBuf,
     /// 导出目标与契约
     pub target: ComponentTarget,
     /// 模块显式业务依赖，Assembly 由其整图声明
     #[serde(default)]
+    #[schemars(length(max = MAX_REQUIRES), extend("uniqueItems" = true))]
     pub requires: Vec<String>,
     /// 可选入口导出；Assembly 不重复声明
     #[serde(default)]
@@ -209,7 +246,7 @@ impl ComponentConfig {
         }
         if self.backend_version == 0
             || self.backend.as_str().is_empty()
-            || self.backend.as_str().len() > 100
+            || self.backend.as_str().len() > MAX_BACKEND
             || !self
                 .backend
                 .as_str()
@@ -223,14 +260,14 @@ impl ComponentConfig {
             .validate()
             .map_err(|error| Error::Configuration(error.to_string()))?;
         if self.name.is_empty()
-            || self.name.len() > 64
+            || self.name.len() > MAX_NAME
             || !self
                 .name
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
             || self.path.as_os_str().is_empty()
-            || self.path.to_string_lossy().len() > 4096
-            || self.requires.len() > 32
+            || self.path.to_string_lossy().len() > MAX_PATH_BYTES
+            || self.requires.len() > MAX_REQUIRES
         {
             return Err(Error::Configuration("无效组件名称、路径或依赖数量".into()));
         }
@@ -262,7 +299,7 @@ impl ComponentConfig {
             ComponentTarget::Backend { language, version } => {
                 if language == "native"
                     || language.is_empty()
-                    || language.len() > 100
+                    || language.len() > MAX_BACKEND
                     || !language
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
@@ -272,13 +309,13 @@ impl ComponentConfig {
                 }
             }
             ComponentTarget::Model { alias } => {
-                if alias.is_empty() || alias.len() > 128 {
+                if alias.is_empty() || alias.len() > MAX_ALIAS {
                     return Err(Error::Configuration("无效组件模型别名".into()));
                 }
             }
             ComponentTarget::Adapter { api_type, version } => {
                 if api_type.is_empty()
-                    || api_type.len() > 128
+                    || api_type.len() > MAX_ALIAS
                     || !api_type
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
@@ -457,7 +494,7 @@ fn validate_interface(name: &str) -> Result<()> {
     Ok(())
 }
 pub(super) fn validate_list(components: &[ComponentConfig]) -> Result<()> {
-    if components.len() > 64 {
+    if components.len() > MAX_COMPONENTS {
         return Err(Error::Configuration("组件清单最多64项".into()));
     }
     let mut names = BTreeSet::new();

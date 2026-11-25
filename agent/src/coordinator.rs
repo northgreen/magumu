@@ -2,6 +2,7 @@
 //!
 //! Worker在Actor之外等待模型和工具，不能让本循环等待会反向请求授权的服务。
 //! 快照表示当前内存事实；命令/批准的成功确认仍须经过有序检查点落盘
+use crate::declarations::AgentSettings;
 use crate::*;
 use std::collections::BTreeMap;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -222,7 +223,7 @@ pub(crate) struct Engine {
     pub deferred_workers: Vec<crate::runner::WorkerEvent>,
     pub finalizing: bool,
     pub snapshot: Snapshot,
-    pub config: Config,
+    pub config: AgentSettings,
     pub models: Models,
     pub tools: Tools,
     pub journal: Option<crate::components::journal::JournalClient>,
@@ -256,10 +257,11 @@ pub fn start(
     journal: Journal,
     snapshot: Snapshot,
 ) -> Result<Client> {
+    config.validate()?;
     start_host(
         Application::new(),
         true,
-        config,
+        config.agent,
         models,
         tools,
         journal,
@@ -278,12 +280,21 @@ pub fn start_in_application(
     journal: Journal,
     snapshot: Snapshot,
 ) -> Result<Client> {
-    start_host(application, false, config, models, tools, journal, snapshot)
+    config.validate()?;
+    start_host(
+        application,
+        false,
+        config.agent,
+        models,
+        tools,
+        journal,
+        snapshot,
+    )
 }
 /// 可信宿主显式选择知识库；原有程序内调用不隐式访问用户state。
 pub fn start_with_knowledge(
     application: Application,
-    config: Config,
+    config: AgentSettings,
     models: Models,
     tools: Tools,
     journal: Journal,
@@ -304,7 +315,7 @@ pub fn start_with_knowledge(
 fn start_host(
     application: Application,
     owns_host: bool,
-    config: Config,
+    config: AgentSettings,
     models: Models,
     tools: Tools,
     journal: Journal,
@@ -325,7 +336,7 @@ fn start_host(
 fn start_host_with_knowledge(
     application: Application,
     owns_host: bool,
-    config: Config,
+    config: AgentSettings,
     models: Models,
     tools: Tools,
     journal: Journal,

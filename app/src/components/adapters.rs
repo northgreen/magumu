@@ -53,6 +53,14 @@ pub(super) async fn preflight(
         )
         .map_err(bridge)?;
         let descriptor = factory.describe().await.map_err(bridge)?;
+        if let Some(published) = &prepared.adapter_schemas
+            && (published.options != descriptor.options
+                || published.parameters != descriptor.parameters)
+        {
+            return Err(Error::Configuration(
+                "Adapter代码描述与离线配置Schema不一致".into(),
+            ));
+        }
         descriptor.validate()?;
         for provider in providers.iter().filter(|provider| {
             provider.adapter == *api_type && provider.adapter_version == *version

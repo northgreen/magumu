@@ -268,7 +268,7 @@ pub struct RequestRecord {
     pub runtime_context: String,
 }
 /// 版本化工具声明；同名新注册不能满足旧 generation 的授权
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ToolSpec {
     /// 精确工具名，也用于角色白名单匹配
     pub name: String,
@@ -286,7 +286,7 @@ pub struct ToolSpec {
     pub parallel: bool,
 }
 /// 角色和任务继承上限共同约束的工具能力等级
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub enum Permission {
     /// 只读数据
     Read,

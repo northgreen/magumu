@@ -8,6 +8,13 @@ fn rejects_ambiguous_fields_and_invalid_assembly_options() {
         parse_quote! {struct Bad{#[inject]#[input]client:Client}},
         parse_quote! {struct Bad{#[inject(other=1)]client:Client}},
         parse_quote! {struct Bad{#[input(default)]value:String}},
+        parse_quote! {struct Bad{settings:ConfigRef<Config>}},
+        parse_quote! {struct Bad{#[config]settings:Option<ConfigRef<Config>>}},
+        parse_quote! {struct Bad{#[config]settings:ConfigRef<Config, Other>}},
+        parse_quote! {struct Bad{#[config(namespace="other")]c:ConfigRef<C>}},
+        parse_quote! {
+            #[component(portable)]struct Bad{#[config]c:ConfigRef<C>}
+        },
         parse_quote! {struct Bad<T>{#[input]value:T}},
         parse_quote! {struct Bad(String);},
         parse_quote! {enum Bad{One}},

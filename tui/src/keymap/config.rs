@@ -8,8 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.config", version = 2)]
 /// 用户文件及注册贡献的键位定义；协议DTO版本与文件version不是同一字段
+#[derive(schemars::JsonSchema)]
 pub struct Config {
     /// 文件版本，必须为1
+    #[schemars(extend("const" = 1))]
     pub version: u32,
     /// 半截序列超时毫秒数；None不自动超时，Some(0)无效
     #[serde(default)]
@@ -44,6 +46,7 @@ impl Default for Config {
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.mode", version = 2)]
 /// 模式定义；继承按声明顺序查找，当前模式优先于父模式
+#[derive(schemars::JsonSchema)]
 pub struct Mode {
     /// 未匹配键的处理；None沿继承链查找
     pub input: Option<InputBehavior>,
@@ -57,6 +60,7 @@ pub struct Mode {
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.input_behavior", version = 2)]
 /// 未绑定普通键的宿主处理方式
+#[derive(schemars::JsonSchema)]
 pub enum InputBehavior {
     /// 送入当前可编辑内容
     Text,
@@ -70,6 +74,7 @@ pub enum InputBehavior {
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.buffer_rule", version = 2)]
 /// 一个Buffer语义键的局部规则；不使用临时数值BufferId匹配
+#[derive(schemars::JsonSchema)]
 pub struct BufferRule {
     /// 主模式前参与匹配的附加模式
     #[serde(default)]
@@ -88,6 +93,7 @@ pub struct BufferRule {
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.hydra", version = 2)]
 /// 有作用域和退出策略的临时键层
+#[derive(schemars::JsonSchema)]
 pub struct Hydra {
     /// 状态栏提示标题
     pub title: String,
@@ -109,6 +115,7 @@ fn consume() -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 /// 一条有限键序列，目标恰为action/hydra/mode/consume/unbind之一
+#[derive(schemars::JsonSchema)]
 pub struct Binding {
     /// 所有已指定条件必须同时满足
     pub when: When,
@@ -163,6 +170,7 @@ impl Default for Binding {
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "ui.keymap.when", version = 2)]
 /// 可选上下文条件；None不限制该维度，不构成业务权限
+#[derive(schemars::JsonSchema)]
 pub struct When {
     /// 是否为可编辑Buffer
     pub editable: Option<bool>,

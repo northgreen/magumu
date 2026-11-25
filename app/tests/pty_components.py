@@ -504,7 +504,7 @@ def main():
                 len(snapshots()["runs"]) == baseline_runs + 4
             ), "Adapter replacement replayed a Run"
             build("adapter", "Bad")
-            command("/component-reload late-api", "InvalidArguments")
+            command("/component-reload late-api", "配置InvalidValue [adapter.parameters]")
             send("verify failed adapter rollback\r")
             until(
                 lambda: sum(

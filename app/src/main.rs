@@ -3,6 +3,7 @@
 //! 单线程 LocalSet 承载非 Send 组件；业务状态由 Coordinator/Journal 持有
 //! 无界面等待和 TUI 共用关闭路径，诊断守卫最后释放，早于 main 的 process::exit
 use next_agent::*;
+use next_agents::configuration;
 use next_agents::sources::{
     self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope, UserDirectories,
 };
@@ -21,6 +22,9 @@ async fn main() {
 }
 /// 装配前的配置错误直接返回；启动后的结果与 Application 关闭结果一起检查
 async fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("config") {
+        return configuration::command(std::env::args().skip(2));
+    }
     let mut config_path = None;
     let mut trust_project = false;
     let mut trust_components = Vec::new();
@@ -61,7 +65,7 @@ async fn run() -> Result<()> {
             }
             "--no-log" => no_log = true,
             "--keys" => {
-                bindings = next_tui::Bindings::parse(&std::fs::read_to_string(
+                bindings = configuration::parse_keymap(&std::fs::read_to_string(
                     args.next()
                         .ok_or_else(|| Error::Configuration("--keys path".into()))?,
                 )?)?
@@ -94,6 +98,7 @@ async fn run() -> Result<()> {
             "--help" | "-h" => {
                 println!(concat!(
                     "next-agents [--config FILE | --demo] [--workspace PATH]\n",
+                    "配置工具：next-agents config schema|docs|check（不启动业务）\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
                     "[--prompt TEXT] [--trust-project]\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
@@ -109,14 +114,14 @@ async fn run() -> Result<()> {
             _ => return Err(Error::Configuration(format!("unknown option {arg}"))),
         }
     }
-    if memory && journal_path.is_some() {
-        return Err(Error::Configuration(
-            "--memory and --journal are mutually exclusive".into(),
-        ));
+    configuration::LaunchSettings {
+        memory,
+        journal: journal_path.clone(),
+        no_log,
+        log_directory: log_directory.clone(),
+        log_level: log_level.clone(),
     }
-    if no_log && log_directory.is_some() {
-        return Err(Error::Configuration("--no-log 与 --log-dir 互斥".into()));
-    }
+    .validate()?;
     let directories = UserDirectories::discover()?;
     let project = ProjectScope::discover(&workspace, &workspace, trust_project)?;
     let selection = ConfigSelection {
@@ -134,6 +139,11 @@ async fn run() -> Result<()> {
     } else {
         sources::load_config(&selection)?
     };
+    // 与编辑器导出使用同一Schema；任何业务组件、日志或维护任务启动前完成。
+    configuration::discovery::catalog(&loaded.document)?
+        .compile()?
+        .validate(&loaded.document)
+        .map_err(|error| Error::Configuration(error.to_string()))?;
     if config_sources {
         println!(
             "{}",
@@ -198,7 +208,9 @@ async fn run() -> Result<()> {
             .map_err(|e| Error::Protocol(e.to_string()))?;
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
         sources::context::install(&application).await?;
-        let config = loaded.config;
+        let configuration = configuration::install(&application, &loaded.document).await?;
+        let config = configuration.bootstrap(loaded.config).await?;
+        config.validate()?;
         let theme = config.theme.clone();
         // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
         diagnostics.protect_model_credentials(&config)?;
@@ -206,6 +218,7 @@ async fn run() -> Result<()> {
             BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
         let tools = Tools::in_application(application.clone());
         let manager = components::Manager::install(application.clone(), tools.clone()).await?;
+        manager.set_configuration(&loaded.document)?;
         manager.set_trust_file(directories.state.join("component-trust.json"))?;
         for path in &trust_components {
             manager.approve_full_product(path).await?;
@@ -263,10 +276,10 @@ async fn run() -> Result<()> {
         let manifests = config.components.clone();
         let provider_definitions = config.providers.clone();
         let knowledge = next_agents::knowledge::open(&directories, &workspace, memory)?;
-        let background_config = config.clone();
+        let background_config = config.knowledge_settings();
         let client = start_with_knowledge(
             application.clone(),
-            config,
+            config.agent,
             models,
             tools,
             journal,

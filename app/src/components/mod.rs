@@ -9,6 +9,8 @@ mod assembly_ownership_tests;
 mod assembly_tests;
 mod commands;
 #[cfg(test)]
+mod configuration_tests;
+#[cfg(test)]
 mod failure_tests;
 mod inventory;
 mod languages;
@@ -34,6 +36,7 @@ use composition_compat::Contract;
 use composition_compat::{GuestContext, Object, Value as Wire};
 use loading::Prepared;
 use next_agent::*;
+use next_agents::configuration;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -56,6 +59,7 @@ pub struct Manager {
     credential_protector: RefCell<Option<CredentialProtector>>,
     client: RefCell<Option<Client>>,
     providers: RefCell<BTreeMap<String, ProviderConfig>>,
+    settings: RefCell<BTreeMap<String, serde_json::Value>>,
     application: Application,
     tools: Tools,
     records: RefCell<BTreeMap<String, Record>>,
@@ -73,12 +77,23 @@ impl Manager {
     /// 将管理服务装配进 application 并返回共享管理器；装配错误返回 Protocol
     /// 不自动加载清单，服务与受管根最终由 Application 关闭回收
     pub async fn install(application: Application, tools: Tools) -> Result<Rc<Self>> {
+        if application
+            .provider(composition_host::configuration::CONTROL)
+            .await
+            .map_err(bridge)?
+            .is_none()
+        {
+            composition_host::configuration::install(&application)
+                .await
+                .map_err(bridge)?;
+        }
         let manager = Rc::new(Self {
             graph_authority: composition_host::graph::GraphAuthority::new(application.clone()),
             trust: Default::default(),
             credential_protector: RefCell::new(None),
             client: RefCell::new(None),
             providers: Default::default(),
+            settings: Default::default(),
             application: application.clone(),
             tools,
             records: RefCell::new(BTreeMap::new()),
@@ -93,6 +108,23 @@ impl Manager {
             .await
             .map_err(bridge)?;
         Ok(manager)
+    }
+    /// 冻结启动实例设置；只提取 settings，不保存全局配置。
+    pub fn set_configuration(&self, document: &serde_json::Value) -> Result<()> {
+        let mut settings = BTreeMap::new();
+        for component in document
+            .get("components")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let (config, value) = configuration::discovery::component_envelope(component)?;
+            if let Some(value) = value {
+                settings.insert(config.name, value);
+            }
+        }
+        *self.settings.borrow_mut() = settings;
+        Ok(())
     }
     /// 记录已挂载 Desktop 的所有者；后续 UI 清单在该生命周期下装配
     pub fn set_ui(&self, context: GuestContext) {
@@ -220,8 +252,10 @@ impl Manager {
     pub async fn load_file(&self, path: &Path) -> Result<String> {
         let path = std::fs::canonicalize(path)?;
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
-        let manifest = ComponentConfig::parse(&source, path.parent().unwrap_or(Path::new(".")))?;
-        self.load(manifest, Some(path)).await
+        let document = Config::parse_document(&source)?;
+        let (mut manifest, settings) = configuration::discovery::component_envelope(&document)?;
+        manifest.resolve(path.parent().unwrap_or(Path::new(".")));
+        self.load_configured(manifest, Some(path), settings).await
     }
     /// 按管理名称重载；有来源路径时重读清单，否则重用启动配置
     /// 未知名称返回 Unknown，其他错误及提交语义与 load_file 相同
@@ -240,6 +274,15 @@ impl Manager {
         }
     }
     async fn load(&self, config: ComponentConfig, origin: Option<PathBuf>) -> Result<String> {
+        let settings = self.settings.borrow().get(&config.name).cloned();
+        self.load_configured(config, origin, settings).await
+    }
+    async fn load_configured(
+        &self,
+        config: ComponentConfig,
+        origin: Option<PathBuf>,
+        settings: Option<serde_json::Value>,
+    ) -> Result<String> {
         // 锁跨候选准备到提交；所有 RefCell 内容先复制，避免借用跨服务 await
         let _operation = self.operations.lock().await;
         let grant = self
@@ -290,6 +333,9 @@ impl Manager {
         } else {
             None
         };
+        let publication =
+            transaction::CandidatePublication::prepare(&self.application, &config, parent.as_ref())
+                .await?;
         let mut migrations =
             migration::Migration::discover(&self.application, &config.interfaces())
                 .await
@@ -299,19 +345,51 @@ impl Manager {
                 "authority状态迁移需要显式full_product批准".into(),
             ));
         }
-        let capabilities = migrations
+        let backend_id =
+            configuration::discovery::backend_id(config.backend.as_str(), config.backend_version);
+        let backend = self
+            .records
+            .borrow()
+            .values()
+            .filter_map(|record| record.prepared.backend_options.as_ref())
+            .find(|definition| definition.id == backend_id)
+            .cloned();
+        configuration::discovery::check_backend_options(&config, backend.as_ref())?;
+        let candidate = configuration::discovery::discover(&config, settings.as_ref())?;
+        let backend_options = candidate
+            .as_ref()
+            .and_then(|candidate| candidate.backend_options.clone());
+        let expected_code = candidate
+            .as_ref()
+            .map(|candidate| candidate.source_sha256.clone());
+        let adapter_schemas = candidate
+            .as_ref()
+            .and_then(|candidate| candidate.adapter.clone());
+        let configured = if let Some(candidate) = candidate {
+            Some(configuration::grant(&self.application, candidate, publication.view()).await?)
+        } else {
+            None
+        };
+        let mut capabilities: Vec<_> = migrations
             .iter()
             .map(migration::Migration::capability)
             .collect();
-        let prepared = loading::prepare(
+        if let Some((_, binder)) = &configured {
+            capabilities.push(("configuration".into(), binder.clone()));
+        }
+        let mut prepared = loading::prepare(
             &self.application,
             &self.graph_authority,
             config,
             grant.clone(),
             capabilities,
             &migrations,
+            expected_code.as_deref(),
         )
         .await?;
+        prepared._configuration_scope = configured.map(|(scope, _)| scope);
+        prepared.backend_options = backend_options;
+        prepared.adapter_schemas = adapter_schemas;
         let providers = self
             .providers
             .borrow()
@@ -319,7 +397,13 @@ impl Manager {
             .cloned()
             .collect::<Vec<_>>();
         adapters::preflight(&self.application, &prepared, &providers).await?;
-        languages::preflight(&self.application, &prepared).await?;
+        let instances = self
+            .records
+            .borrow()
+            .values()
+            .map(|record| record.prepared.config.clone())
+            .collect::<Vec<_>>();
+        languages::preflight(&self.application, &prepared, &instances).await?;
         for required in native_assembly::load_dependencies(&prepared.config) {
             if self
                 .application
@@ -338,7 +422,13 @@ impl Manager {
         }
         // 迁移已冻结旧权威；提交失败必须逐一 abort，恢复失败不能伪报无副作用
         let committed = self
-            .commit_prepared(&prepared, parent.as_ref(), grant.as_ref(), &mut migrations)
+            .commit_prepared(
+                &prepared,
+                parent.as_ref(),
+                grant.as_ref(),
+                &mut migrations,
+                publication,
+            )
             .await;
         let committed = match committed {
             Ok(committed) => committed,
@@ -357,6 +447,11 @@ impl Manager {
         let registration = self.register(&prepared.config).await;
         let registration_error = registration.as_ref().err().cloned();
         let registration = registration.unwrap_or(None);
+        if let Some(settings) = settings {
+            self.settings.borrow_mut().insert(name.clone(), settings);
+        } else {
+            self.settings.borrow_mut().remove(&name);
+        }
         let previous = self.records.borrow_mut().remove(&name);
         if let Some(previous) = previous {
             self.retain_code(previous);

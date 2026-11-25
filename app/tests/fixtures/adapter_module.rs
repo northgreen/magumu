@@ -21,9 +21,15 @@ fn descriptor() -> adapter::Descriptor {
             token_count: adapter::TokenCounting::Conservative,
             authentication: vec![],
         },
-        options: serde_json::json!({"type":"object","additionalProperties":false}),
+        options: serde_json::json!({
+            "description":"测试Adapter不接受连接选项。",
+            "type":"object","additionalProperties":false
+        }),
         parameters: serde_json::json!({
-            "type":"object", "properties":{"temperature":{"type":"number"}},
+            "description":"测试模型生成参数。",
+            "type":"object", "properties":{"temperature":{
+                "description":"采样温度，直接传给测试模型。", "type":"number"
+            }},
             "additionalProperties":false,
         }),
     }

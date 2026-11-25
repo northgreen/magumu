@@ -61,10 +61,8 @@ impl Agents {
             cancelled: cancelled.clone(),
             release: release.clone(),
         });
-        let config = Config {
-            max_per_model: 4,
-            ..Config::demo()
-        };
+        let mut config = Config::demo();
+        config.max_per_model = 4;
         let client = start_in_application(
             app.clone(),
             config,

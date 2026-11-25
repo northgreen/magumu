@@ -3,9 +3,13 @@
 包名composition_host；必须在Tokio LocalSet中创建，Application持有一个core Runtime、一个compat LocalExecutor和统一Interfaces目录。agent、TUI和宿主扩展共享同一个Application，不在子系统中私建Runtime
 
 - lib.rs：Application组合根、Service注册、Scope调用上下文及明确的异步退役/关闭
-- configuration.rs：公开Schema目录、受限登记/绑定和限域Reader。Schema编译在
-  计算池完成后复核注册者代次；undo只移除同一注册revision。Reader保留真实
-  注册者与接收者身份，退役后不能从新Scope复活旧能力；目录不返回有效配置值
+- configuration.rs：公开Schema目录、受限登记和单段Binder签发。Schema编译在
+  计算池完成后复核注册者代次；undo只移除同一注册revision。
+  configuration/binding.rs在受管调用中取得实际消费者，不把临时安装Scope当消费代次；
+  Reader保留真实注册者和接收者，退役后不能从新Scope复活旧能力。
+  configuration/slot.rs把已授予Binder导出为明确的portable依赖槽，转发保留真实caller。
+  通用协议在composition_config::protocol，通过便携宏生成唯一契约；host重导出。
+  目录不返回有效配置值；这里只支持注册初值快照，不声称支持候选原子热发布
 - assembly.rs：ComponentAssembly/PreparedAssembly/InstalledComponent；Component派生的
   inject字段生成同一Dependency描述及resolve，input只接收可信宿主参数。
   install/install_in复用core挂载；多接口检查返回集合，初始化部分失败保留原回执清理。

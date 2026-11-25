@@ -180,20 +180,24 @@ pub fn openai_descriptor() -> Descriptor {
 }
 /// 连接与认证由 Provider 字段承载，内置 Adapter 不接受额外连接选项。
 fn empty_options_schema() -> serde_json::Value {
+    let mut cache = serde_json::to_value(
+        schemars::generate::SchemaSettings::draft07()
+            .into_generator()
+            .into_root_schema_for::<crate::PromptCacheConfig>(),
+    )
+    .expect("Schema is JSON data");
+    let definitions = cache
+        .as_object_mut()
+        .unwrap()
+        .remove("definitions")
+        .unwrap_or_else(|| serde_json::json!({}));
+    cache.as_object_mut().unwrap().remove("$schema");
     serde_json::json!({
+        "description":"Chat Completions专属连接选项；地址、凭据和超时由Provider公共字段控制。",
         "type": "object",
+        "definitions":definitions,
         "properties": {
-            "prompt_cache": {
-                "type": "object",
-                "properties": {
-                    "retention": {"type":"string", "enum":["none","short","long"]},
-                    "key_mode": {"type":"string", "enum":["auto","enabled","disabled"]},
-                    "long_retention": {"type":"boolean"},
-                    "anthropic_control": {"type":"boolean"},
-                    "stream_usage": {"type":"boolean"}
-                },
-                "additionalProperties": false
-            }
+            "prompt_cache": cache
         },
         "additionalProperties": false,
     })
@@ -201,16 +205,18 @@ fn empty_options_schema() -> serde_json::Value {
 /// 仅声明可以透传的生成参数，模型名、消息和输出限制由宿主管理。
 fn openai_parameters_schema() -> serde_json::Value {
     serde_json::json!({
+        "description":"模型生成参数，随下一请求生效；具体数值可用范围仍受所选供应商和模型约束。",
         "type": "object",
         "properties": {
-            "temperature": { "type": "number" },
-            "top_p": { "type": "number" },
-            "frequency_penalty": { "type": "number" },
-            "presence_penalty": { "type": "number" },
-            "seed": { "type": "integer" },
+            "temperature": { "type": "number", "description":"采样温度；省略时使用服务端默认值。" },
+            "top_p": { "type": "number", "description":"核采样概率；省略时使用服务端默认值。" },
+            "frequency_penalty": { "type": "number", "description":"按词频施加的重复惩罚；省略时不额外指定。" },
+            "presence_penalty": { "type": "number", "description":"按已出现词施加的重复惩罚；省略时不额外指定。" },
+            "seed": { "type": "integer", "description":"供应商支持时使用的采样种子，不保证跨模型确定性。" },
             "stop": {
+                "description":"遇到任一停止字符串时结束生成；省略时使用模型默认策略。",
                 "type": "array",
-                "items": { "type": "string" },
+                "items": { "type": "string", "description":"停止字符串，按供应商原协议传递。" },
             },
         },
         "additionalProperties": false,
@@ -224,9 +230,14 @@ pub fn validate(descriptor: &Descriptor, provider: &ProviderConfig) -> Result<()
     if provider.api_key_env.is_some() && descriptor.capabilities.authentication.is_empty() {
         return Err(Error::Configuration("Adapter未声明凭据接入能力".into()));
     }
-    crate::schema::validate(&descriptor.options, &provider.options)?;
+    configuration_schema("adapter.options", &descriptor.options)?
+        .validate(&provider.options)
+        .map_err(configuration_error)?;
+    let parameters = configuration_schema("adapter.parameters", &descriptor.parameters)?;
     for model in &provider.models {
-        crate::schema::validate(&descriptor.parameters, &model.parameters)?;
+        parameters
+            .validate(&model.parameters)
+            .map_err(configuration_error)?;
     }
     Ok(())
 }
@@ -250,10 +261,21 @@ impl Descriptor {
                 "Adapter选项和参数Schema须为拒绝未知字段的object".into(),
             ));
         }
-        crate::schema::check_schema(&self.options)?;
-        crate::schema::check_schema(&self.parameters)?;
+        configuration_schema("adapter.options", &self.options)?;
+        configuration_schema("adapter.parameters", &self.parameters)?;
         Ok(())
     }
+}
+fn configuration_schema(
+    id: &str,
+    schema: &serde_json::Value,
+) -> Result<composition_config::CompiledDefinition> {
+    composition_config::Definition::new(id, schema.clone())
+        .and_then(|definition| definition.compile())
+        .map_err(configuration_error)
+}
+fn configuration_error(error: composition_config::Error) -> Error {
+    Error::Configuration(error.to_string())
 }
 /// 在 application 安装内置工厂并登记客户端/观察者契约，不启动生成
 ///

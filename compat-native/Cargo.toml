@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+sha2.workspace = true
 composition_compat.workspace = true
 composition_core.workspace = true
 serde.workspace = true
@@ -15,9 +16,12 @@ libloading = "0.8"
 tempfile.workspace = true
 
 [dev-dependencies]
+composition_config.workspace = true
 composition_dual_components = { path = "../dual-components" }
 composition_host = { path = "../host" }
 proptest = "1.10"
 serde_json.workspace = true
 composition_lua.workspace = true
-sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

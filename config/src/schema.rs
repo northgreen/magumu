@@ -86,6 +86,12 @@ pub struct CompiledDefinition {
     fingerprint: String,
 }
 impl CompiledDefinition {
+    /// 从当前冻结Schema取得文件层合成策略，不重新编译或复制整个Schema。
+    pub fn merge_policy(&self) -> crate::MergePolicy {
+        crate::MergePolicy {
+            schema: self.schema.clone(),
+        }
+    }
     /// 返回声明名称，不含配置实例值。
     pub fn id(&self) -> &str {
         &self.id

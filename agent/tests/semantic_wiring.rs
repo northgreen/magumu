@@ -269,7 +269,7 @@ async fn check_application() {
         .unwrap();
     let client = start_with_knowledge(
         app.clone(),
-        config.clone(),
+        config.agent.clone(),
         models,
         Tools::default(),
         Journal::memory(),
@@ -277,10 +277,14 @@ async fn check_application() {
         runtime.clone(),
     )
     .unwrap();
-    let background =
-        KnowledgeBackground::start(runtime.clone(), client.clone(), config, root.path().into())
-            .await
-            .unwrap();
+    let background = KnowledgeBackground::start(
+        runtime.clone(),
+        client.clone(),
+        config.knowledge_settings(),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     assert_eq!(seen.get(), 0, "显式搜索前零语义/维护HTTP");
 

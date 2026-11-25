@@ -21,9 +21,10 @@ impl KnowledgeBackground {
     pub async fn start(
         runtime: KnowledgeRuntime,
         client: Client,
-        config: Config,
+        config: KnowledgeSettings,
         workspace: std::path::PathBuf,
     ) -> Result<Self> {
+        config.validate()?;
         // 等待Coordinator发布所有模型和唯一共享预算，再允许第一项后台请求。
         client.wait_ready().await?;
         if config.retrieval.embedding.is_some() || config.retrieval.rerank.is_some() {
@@ -59,14 +60,14 @@ impl KnowledgeBackground {
         {
             *runtime.maintenance_error.borrow_mut() = Some(error);
         }
-        let enabled = config.knowledge.enabled;
+        let enabled = config.maintenance.enabled;
         if enabled
-            && config.knowledge.needs_model()
+            && config.maintenance.needs_model()
             && client
                 .application()
                 .interfaces()
                 .describe(&crate::components::model::interface(
-                    &config.knowledge.model,
+                    &config.maintenance.model,
                 ))
                 .is_err()
         {
@@ -74,7 +75,7 @@ impl KnowledgeBackground {
                 "knowledge.model未引用已装配模型".into(),
             ));
         }
-        *runtime.maintenance_config.borrow_mut() = config.knowledge.clone();
+        *runtime.maintenance_config.borrow_mut() = config.maintenance.clone();
         let runner = Rc::new(
             MaintenanceRunner::new(
                 runtime.store.clone(),
@@ -82,7 +83,7 @@ impl KnowledgeBackground {
                 format!("host:{}:{}", std::process::id(), crate::now_ms()),
                 Rc::new(super::model::HostModel {
                     application: client.application(),
-                    config: config.clone(),
+                    budget: config.model_budget,
                 }),
                 Some(Rc::new(super::conditions::Conditions {
                     application: client.application(),
@@ -90,7 +91,7 @@ impl KnowledgeBackground {
                     bindings: config.retrieval.conditions.clone(),
                 })),
                 Rc::new(SystemClock),
-                config.knowledge.clone(),
+                config.maintenance.clone(),
             )
             .map_err(bridge)?,
         );
@@ -107,7 +108,7 @@ impl KnowledgeBackground {
                 client,
                 runner.clone(),
                 cancel.clone(),
-                config.knowledge.schedule_ms,
+                config.maintenance.schedule_ms,
             )))
         } else {
             None

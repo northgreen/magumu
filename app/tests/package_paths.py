@@ -13,9 +13,27 @@ SCRIPT = Path(__file__).resolve().parents[1] / "package.ps1"
 COMMAND = """
 $ErrorActionPreference = 'Stop'
 function cargo {
-    if (($args -join ' ') -notmatch
+    $Command = $args -join ' '
+    if ($Command -match
         '^build --profile (dev|release) -p next-agents -p next_diagram_worker --bins$') {
-        throw 'unexpected cargo arguments'
+        $global:LASTEXITCODE = 0
+        return
+    }
+    # PowerShell函数把--当成解析分隔符，不把它留在$args；真实native cargo仍接收它。
+    if ($Command -notmatch '^run --profile (dev|release) -p next-agents config (schema|docs) ') {
+        throw "unexpected cargo arguments: $Command"
+    }
+    $OutputIndex = [Array]::IndexOf($args, '--out')
+    if ($OutputIndex -lt 0 -or $OutputIndex + 1 -ge $args.Count) {
+        throw 'configuration export requires an explicit output path'
+    }
+    $Output = $args[$OutputIndex + 1]
+    if ($args -contains 'docs') {
+        New-Item -ItemType Directory -Force -Path $Output | Out-Null
+        Set-Content -LiteralPath (Join-Path $Output 'configuration.md') -Value 'reference'
+    } else {
+        New-Item -ItemType Directory -Force -Path (Split-Path $Output) | Out-Null
+        Set-Content -LiteralPath $Output -Value '{"description":"test schema"}'
     }
     $global:LASTEXITCODE = 0
 }
@@ -94,7 +112,7 @@ class PackagePaths(unittest.TestCase):
         self.assertTrue(destination.is_dir(), result.stdout)
         self.assertEqual(
             sorted(p.name for p in destination.iterdir()),
-            ["config.example.json", *BINARIES],
+            sorted(["config.example.json", "schema", "reference", *BINARIES]),
         )
         self.assertEqual(
             json.loads((destination / "config.example.json").read_text()),
@@ -102,6 +120,12 @@ class PackagePaths(unittest.TestCase):
         )
         for binary in BINARIES:
             self.assertEqual((destination / binary).read_text(), binary)
+        self.assertEqual(
+            sorted(path.name for path in (destination / "schema").iterdir()),
+            [f"{section}.schema.json" for section in
+             ["agent", "application", "keymap", "knowledge", "startup", "theme"]],
+        )
+        self.assertIn("reference", (destination / "reference/configuration.md").read_text())
 
     def test_no_shell_string_execution(self):
         # 静态合同：参数原样传递，禁止拼接shell命令字符串。
@@ -111,6 +135,8 @@ class PackagePaths(unittest.TestCase):
         self.assertIn("& cargo build --profile $Profile", source)
         self.assertIn("'next-agents.exe', 'next-diagram-worker.exe'", source)
         self.assertIn("Copy-Item -LiteralPath", source)
+        self.assertIn("-p next-agents -- config schema", source)
+        self.assertIn("-p next-agents -- config docs", source)
 
 
 if __name__ == "__main__":

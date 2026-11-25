@@ -53,6 +53,7 @@ pub(super) fn fixture() -> (Agent, Session, Task, Snapshot) {
         sessions: BTreeMap::from([(2, session.clone())]),
         tasks: BTreeMap::from([(3, running.clone()), (5, task(5, TaskState::Queued))]),
         roles: Config::demo()
+            .agent
             .roles
             .into_iter()
             .map(|role| (role.name.clone(), role))

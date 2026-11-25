@@ -64,8 +64,16 @@ async fn readers_are_scoped_and_metadata_never_contains_effective_values() {
 
             // 可信装配方持有control对象，在消费者的真实上下文签发，只交付Reader。
             let factory = ConfigurationControlClient::new(object, consumer.context()).unwrap();
-            let bound = factory.bind("first".into()).await.unwrap().unwrap();
+            let binder = factory.binder("first".into()).await.unwrap().unwrap();
+            let binder = ConfigurationBinderClient::new(binder.object, consumer.context()).unwrap();
+            let bound = binder.activate().await.unwrap();
             let reader_object = bound.object.clone();
+            let composition_compat::Value::Object(raw_reader) = reader_object.clone().into_value()
+            else {
+                panic!("本地Reader必须保留真实Object");
+            };
+            let issuer = app.provider(CATALOG).await.unwrap().unwrap();
+            assert!(raw_reader.originates_from(&app.runtime(), issuer));
             let reader = ConfigurationReaderClient::new(bound.object, consumer.context()).unwrap();
             assert_eq!(reader.read().await.unwrap().value, value("SECRET_FIRST"));
 
@@ -116,11 +124,19 @@ async fn invalid_registration_and_conflicts_leave_the_original_configuration_int
                     .kind,
                 ErrorKind::Conflict
             );
-            let bound = control.bind("settings".into()).await.unwrap().unwrap();
+            let binder = control.binder("settings".into()).await.unwrap().unwrap();
+            let binder = ConfigurationBinderClient::new(binder.object, scope.context()).unwrap();
+            let bound = binder.activate().await.unwrap();
             let object = bound.object.clone();
             let reader = ConfigurationReaderClient::new(bound.object, scope.context()).unwrap();
             assert_eq!(reader.read().await.unwrap().value, value("original"));
             scope.close().await.unwrap();
+            let (replacement, _, new_control) = controller(&app, "new-publisher").await;
+            new_control
+                .register(definition("settings"), value("new-instance"))
+                .await
+                .unwrap()
+                .unwrap();
             let fresh = app.scope_root("stale-check", vec![]).await.unwrap();
             let stale = ConfigurationReaderClient::new(object, fresh.context()).unwrap();
             assert!(
@@ -128,6 +144,7 @@ async fn invalid_registration_and_conflicts_leave_the_original_configuration_int
                 "新调用者不能借同名对象复活旧Reader"
             );
             fresh.close().await.unwrap();
+            replacement.close().await.unwrap();
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
         })

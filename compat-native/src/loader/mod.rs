@@ -362,10 +362,44 @@ impl NativeLibrary {
     /// # Safety
     /// 模块必须可信，且遵守与open相同的ABI契约
     pub unsafe fn open_versioned(path: impl AsRef<Path>) -> Result<Self> {
+        // SAFETY: 信任和ABI要求由本方法的调用者承担。
+        unsafe { Self::open_versioned_inner(path.as_ref(), None) }
+    }
+    /// 先冻结并核对代码映像摘要，再加载任何模块入口或静态初始化代码。
+    /// 摘要只绑定声明和字节，不是作者签名，也不使原生模块成为沙箱。
+    /// # Safety
+    /// 模块必须可信，且遵守与open相同的ABI契约。
+    pub unsafe fn open_versioned_checked(
+        path: impl AsRef<Path>,
+        expected_sha256: &str,
+    ) -> Result<Self> {
+        if expected_sha256.len() != 64
+            || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Error::NativeProtocol("模块代码摘要格式无效".into()));
+        }
+        // SAFETY: 摘要核对不替代调用者对原生代码的信任。
+        unsafe { Self::open_versioned_inner(path.as_ref(), Some(expected_sha256)) }
+    }
+    unsafe fn open_versioned_inner(path: &Path, expected: Option<&str>) -> Result<Self> {
         use std::io::Read;
-        let path = path.as_ref();
-        let mut source =
-            std::fs::File::open(path).map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        let initial =
+            std::fs::metadata(path).map_err(|error| Error::NativeProtocol(error.to_string()))?;
+        if !initial.is_file() || initial.len() > 64 * 1024 * 1024 {
+            return Err(Error::NativeProtocol(
+                "模块须为不超过64MiB的常规文件".into(),
+            ));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+        }
+        let mut source = options
+            .open(path)
+            .map_err(|error| Error::NativeProtocol(error.to_string()))?;
         let metadata = source
             .metadata()
             .map_err(|error| Error::NativeProtocol(error.to_string()))?;
@@ -396,6 +430,27 @@ impl NativeLibrary {
             return Err(Error::NativeProtocol("复制期间模块文件发生变化".into()));
         }
         let image = image.into_temp_path();
+        if let Some(expected) = expected {
+            use sha2::{Digest, Sha256};
+            let mut frozen = std::fs::File::open(&image)
+                .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+            let mut digest = Sha256::new();
+            let mut buffer = [0u8; 65536];
+            loop {
+                let count = frozen
+                    .read(&mut buffer)
+                    .map_err(|error| Error::NativeProtocol(error.to_string()))?;
+                if count == 0 {
+                    break;
+                }
+                digest.update(&buffer[..count]);
+            }
+            if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(expected) {
+                return Err(Error::NativeProtocol(
+                    "模块冻结映像与配置声明摘要不一致".into(),
+                ));
+            }
+        }
         // SAFETY: 调用者对源模块的信任覆盖其私有副本，映像随后由租约保活
         let mut library = unsafe { Self::open(&image) }?;
         library.artifact = Some(Rc::new(image));

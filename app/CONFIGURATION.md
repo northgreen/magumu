@@ -36,7 +36,7 @@
 每份文件的 `components[].path` 与 `roles[].system_prompt_file` 先按该来源文件目录解析，再参与合并。CLI 相对路径仍相对启动目录，不因 `--workspace` 改变。自动来源的符号链接不能逃逸已批准根；提示词也受该根限制
 
 ```sh
-cargo run -p next-agents -- --config app/config.example.json
+cargo run -p next-agents -- --config dist/config.example.json
 cargo run -p next-agents -- --trust-project --memory
 cargo run -p next-agents -- --demo --memory --no-log
 ```
@@ -71,3 +71,130 @@ cargo run -p next-agents -- --instruction-sources
 查询后退出，不启动模型、日志或 Journal。TUI 使用 `/config-sources`、`/instruction-sources` 和 `/instructions-reload`，结果显示在普通可滚动 Buffer 中
 
 来源列出 loaded/missing/untrusted/shadowed、文件路径、相对路径基准、摘要与胜出键；指令还显示字节数与 generation。配置查询显示启动时已应用的配置，不输出值、API key 或文件正文；这些路径本身仍可能包含私人信息，分享前应审阅
+
+## Schema与编辑器文档
+
+配置Schema同时包含字段类型、约束和中文说明。工具在业务启动之前执行，
+不会创建agent、Task、Run或知识维护任务。
+
+```sh
+next-agents config schema --out config.schema.json
+next-agents config docs --out configuration-reference
+next-agents config check --config app/config.example.json
+next-agents config schema --component agent --out agent.schema.json
+next-agents config schema --config app/config.example.json --out selected.schema.json
+next-agents config schema --component keymap --out keymap.schema.json
+next-agents config check --component keymap --config app/keys.example.json
+next-agents config schema --component startup --out startup.schema.json
+```
+
+schema和docs省略--out时输出到标准输出；文档目录中的文件为configuration.md。
+输出采用原子替换，写入失败不使用半份文件覆盖上一个有效结果。
+check失败返回非零状态，不进入TUI。
+
+配置文件根部可以添加本地关联：
+
+```json
+{
+  "$schema": "./config.schema.json",
+  "version": 2
+}
+```
+
+这里只展示关联字段，不是完整可运行配置，其余字段参考 app/config.example.json。
+也可以用编辑器json.schemas关联，不修改配置文件。
+JSONLS据Schema显示属性补全、悬浮说明、默认值提示和静态诊断。
+
+$schema仅是编辑器元数据，运行时不会访问该URI或据此加载代码。
+Schema 导出只包含声明，不将实例值或环境变量值填入文档。
+默认导出内置集合；--config 只明确选择要发现的组件集合，并校验选定配置。
+角色、Provider、调度与检索声明归 agent；theme、knowledge 各自独立。
+keymap 是 TUI 的独立 version1 文件；startup 是 CLI 日志/Journal 设置投影，
+可用 config check --component startup --config FILE 检查，不是新增的启动文件入口。
+内置启动设置通过受管 Reader 读取，再投影到已有启动 DTO。
+
+相对路径仍按配置字段的来源文件解释，不按Schema文件位置解释。
+Schema中的default是注解，实际默认行为来自配置类型，显式null不被通用默认替换。
+业务状态、权限、服务可用性和可信路径检查仍由运行时执行。
+Schema采用明确的Draft-07配置档，本地包包含全部引用，不依赖远程Schema。
+
+## 组件自己的设置与发布物
+
+组件清单可以包含 settings 对象。其字段完全由组件发布，不需要向中央 Config
+添加字段；其他未知清单字段仍拒绝。相对代码路径仍按清单或配置来源解析。
+
+```json
+{
+  "name": "greeting",
+  "backend": "lua",
+  "backend_version": 2,
+  "path": "./greeting.lua",
+  "target": {"kind": "service", "interface": "example.greeting/v1"},
+  "settings": {"greeting": "你好"}
+}
+```
+
+发布者在代码完整路径后追加 .config.json，随 Rust/Lua/FFI 产物一起部署。
+例如 greeting.lua.config.json；实例文件不重复填写 Schema。
+发布物严格接受 version、backend、interface、source_sha256、schema，
+以及仅 Backend 可用的 backend_options_schema。
+Adapter可成对提供adapter_options_schema和model_parameters_schema，
+同一份Schema用于离线字段文档与运行时校验，必须与实际describe完全一致。
+source_sha256 是代码原始字节的
+SHA-256；backend 和 interface 必须匹配候选声明。
+
+```json
+{
+  "version": 1,
+  "backend": "lua",
+  "interface": "example.greeting/v1",
+  "source_sha256": "填写发布代码的64位SHA-256摘要",
+  "schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "description": "问候组件的设置；修改随组件重载生效。",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["greeting"],
+    "properties": {
+      "greeting": {"type": "string", "description": "实际返回的问候文字。"}
+    }
+  }
+}
+```
+
+发现只读取发布物与代码摘要，不调用 initialize、模型或后台任务。
+原生代码真正加载/构造时仍是可信代码执行边界，不是沙箱。
+代码变更必须同步更新发布物摘要；无效 Schema、缺说明、错误实例值在激活前拒绝。
+未提供 settings 时按空对象校验；缺必填设置仍失败。
+
+每个实例只获得 configuration Binder 能力，不获得 configuration.control。
+Lua 可用 ctx:capability('configuration'):activate() 得到 Reader，再用
+reader:read().value 取得自己的设置；Rust/FFI 使用同一结构化 Binder/Reader 协议。
+读取不需要配置段名称；子图只能委托已获授的同一能力。
+旧 Reader 固定旧实例和修订，不会因为同名替换读到新实例值。
+
+Backend 的 backend_options_schema 描述其语言实例 backend_options，按语言名和
+协议 major 绑定；不与业务 settings 混用。非空选项必须有对应 Backend 的发布声明。
+空对象的实际默认处理及底层资源限制仍由 Backend 执行。
+
+```sh
+next-agents config schema --config config.json --out selected.schema.json
+next-agents config schema --config config.json --component component.greeting
+next-agents config docs --config config.json --component component.greeting
+next-agents config check --config config.json
+```
+
+完整包按组件隔离 definitions，同名定义不覆盖。集合或发布物变化后应重新导出。
+导出不会把实例 settings 写入 Schema、参考或日志。
+组件重载沿用已有候选预检/切换入口；其他文件配置仍需重启，
+不承诺任意设置的 live 更新。权限、跨字段约束和服务可用性仍有具名运行时检查。
+配置目录与业务发现共享core发布屏障：初始化中的声明仅本候选批次可见，
+公共目录在成功cutover时才公开；失败保留旧声明、Reader及实例。
+Rust和原生FFI还会在加载前核对冻结代码映像摘要，拒绝与发布物不匹配的字节。
+
+文件层合成使用Schema结构：普通对象逐键合成，数组、标量、null和
+oneOf/anyOf选择值整体替换。高亮style换成link因而不会残留旧字段，
+不再由配置加载器硬编码主题组路径。
+
+`app/package.sh`及`app/package.ps1`同时导出并安装schema/与reference/。
+打包在复制产物前完成文档生成，失败不安装半份Schema。

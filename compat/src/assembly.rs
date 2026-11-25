@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod input_json;
 
 /// 所有名称在prepare前已具体化；动态身份不能在激活时再次求值
-#[derive(Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.definition", version = 1)]
 pub struct AssemblyDefinition {
@@ -26,32 +28,41 @@ pub struct AssemblyDefinition {
 }
 
 /// backend是开放身份，不使用业务target或语言枚举；options只包含后端配置数据
-#[derive(Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.factory", version = 1)]
 pub struct AssemblyFactory {
     /// 后端开放名称，不是语言枚举
     pub backend: String,
     /// 后端协议主版本，必须非零
+    #[schemars(range(min = 1))]
     pub version: u32,
     /// 交给该后端编译的源码
     pub source: String,
-    /// Map根纯数据配置，不能包含对象或实例能力
+    /// Map 根纯数据配置，不能包含对象或实例能力；实际字段由后端
+    /// Description.options 的 OptionsSchema 经 Description::check 校验
     #[serde(with = "data_json")]
+    #[schemars(with = "BTreeMap<String, serde_json::Value>")]
     pub backend_options: Data,
     /// 后端必须明确支持的执行限制
     pub limits: language::Limits,
 }
 
 /// 子图的实例输入随定义冻结，所有权由真实core父子树管理
-#[derive(Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, ComponentValue, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.assembly.instance", version = 1)]
 pub struct AssemblyInstance {
     /// 子节点的完整定义
     pub definition: Box<AssemblyDefinition>,
-    /// 按子节点input校验的实例值；能力只允许宿主显式注入
+    /// 按子节点 definition.input/types 组成的 Contract 校验实例值；
+    /// JSON 是 input_json 的纯数据或名义封装，能力只允许宿主显式注入
     #[serde(with = "input_json")]
+    #[schemars(with = "serde_json::Value")]
     pub inputs: Value,
 }
 

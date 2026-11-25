@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+schemars.workspace = true
 next_tool_presenter = { path = "../tool-presenter" }
 next_agent.workspace = true
 composition_host.workspace = true

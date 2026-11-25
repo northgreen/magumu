@@ -300,6 +300,7 @@ version = "0.1.0"
 dependencies = [
  "composition_compat_macros",
  "core",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -391,11 +392,13 @@ name = "composition_native"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_config",
  "composition_dual_components",
  "composition_host",
  "composition_lua",
  "core",
  "futures-util",
+ "libc",
  "libloading",
  "proptest",
  "rmp-serde",
@@ -1494,10 +1497,12 @@ name = "next-agents"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_config",
  "composition_dual_components",
  "composition_host",
  "composition_native",
  "core",
+ "libc",
  "next_agent",
  "next_knowledge",
  "next_tui",
@@ -1517,6 +1522,7 @@ name = "next_agent"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_config",
  "composition_host",
  "composition_lua",
  "composition_native",
@@ -1527,6 +1533,7 @@ dependencies = [
  "nix",
  "regex",
  "reqwest",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -1561,6 +1568,7 @@ dependencies = [
  "composition_host",
  "futures-util",
  "rusqlite",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -1614,6 +1622,7 @@ dependencies = [
  "proptest",
  "pulldown-cmark",
  "ratatui",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

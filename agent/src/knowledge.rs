@@ -10,6 +10,9 @@ mod model;
 mod search;
 #[cfg(test)]
 mod search_budget_tests;
+mod settings;
+#[cfg(test)]
+mod settings_tests;
 mod visibility;
 pub(crate) use visibility::visible_entries;
 pub mod semantic;
@@ -22,6 +25,7 @@ pub(crate) mod tools;
 
 use crate::*;
 pub use background::KnowledgeBackground;
+pub use settings::{KnowledgeSettings, MaintenanceModelBudget};
 
 /// 可信宿主的维护与费用观测；不包含知识正文或原文凭据
 #[derive(Clone, composition_compat::ComponentValue)]

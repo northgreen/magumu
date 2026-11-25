@@ -1,5 +1,7 @@
 //! 独立项目知识、授权检索与显式启用的后台维护；不拥有原始会话
 mod component;
+/// 知识配置声明，不初始化数据库或后台任务。
+pub mod configuration;
 mod maintenance;
 mod metrics;
 mod mutations;

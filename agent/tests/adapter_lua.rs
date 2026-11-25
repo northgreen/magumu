@@ -23,8 +23,10 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
           }})
           return ctx:record('agent.adapter_descriptor/v1',{{
             capabilities=capabilities,
-            options={{type='object',additionalProperties=false}},
-            parameters={{type='object',properties={{style={{type='string'}}}},additionalProperties=false}}
+            options={{description='不接受连接选项',type='object',additionalProperties=false}},
+            parameters={{description='模型参数',type='object',
+              properties={{style={{description='返回文本的风格',type='string'}}}},
+              additionalProperties=false}}
           }})
         end,
         open=function(args)

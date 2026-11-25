@@ -1,8 +1,9 @@
-//! 严格配置分层与来源追踪，最终 Config 是运行时启动的唯一输入
+//! 严格配置分层与来源追踪；先发现组件声明，再校验并构造启动 DTO
 //!
 //! 每层依赖受信文件读取与 Config 校验；路径先按声明文件解析，再合并
 //! 只合并已出现的键；数组整体替换，null 保留给严格类型检查
 use super::{SourceError, SourceErrorKind, SourceResult, UserDirectories, files::read_text};
+use crate::configuration::discovery;
 use next_agent::Config;
 use serde_json::Value;
 use std::{
@@ -41,6 +42,8 @@ pub struct ConfigSource {
 #[derive(Clone, Debug)]
 /// 启动时冻结的有效配置及覆盖来源；重载指令不会修改它
 pub struct ConfigSnapshot {
+    /// 来源合成后的配置正文，不含加载提示词后的运行时扩展，供同一Schema校验。
+    pub document: Value,
     /// 已通过 version2 严格校验并载入角色提示词的配置
     pub config: Config,
     /// 按加载顺序记录的内置、显式或自动探测来源
@@ -54,8 +57,15 @@ impl ConfigSnapshot {
         let config = Config::demo();
         let value = serde_json::to_value(&config).expect("demo serializes");
         let mut winners = BTreeMap::new();
-        record_winners(&value, "", Path::new("<builtin>"), &mut winners);
+        record_winners(
+            &value,
+            "",
+            Path::new("<builtin>"),
+            &mut winners,
+            builtin_merge_policy(),
+        );
         Self {
+            document: value.clone(),
             config,
             winners,
             sources: vec![ConfigSource {
@@ -74,6 +84,7 @@ impl ConfigSnapshot {
 /// 重复键、未知字段、版本、路径边界或提示词读取失败返回 SourceError
 pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> {
     let mut state = ConfigSnapshot::demo();
+    let merge_policy = builtin_merge_policy();
     let explicit = selection
         .explicit
         .as_ref()
@@ -84,17 +95,24 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        merged = load_layer(path, base, &mut state)?;
+        merged = load_layer(path, base, &mut state, merge_policy)?;
     } else {
         apply_optional(
             &selection.directories.config.join("config.json"),
             &selection.directories.config,
             &mut merged,
             &mut state,
+            merge_policy,
         )?;
         let path = selection.project.join(".next-agents/config.json");
         if selection.project_trusted {
-            apply_optional(&path, &selection.project, &mut merged, &mut state)?;
+            apply_optional(
+                &path,
+                &selection.project,
+                &mut merged,
+                &mut state,
+                merge_policy,
+            )?;
         } else {
             state.sources.push(ConfigSource {
                 logical_path: path.clone(),
@@ -105,6 +123,8 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
             });
         }
     }
+    validate_document(&merged, Path::new("effective-config"), true)?;
+    state.document = merged.clone();
     state.config = decode(&merged, Path::new("effective-config"))?;
     load_prompts(&mut state)?;
     Ok(state)
@@ -114,8 +134,9 @@ fn apply_optional(
     root: &Path,
     merged: &mut Value,
     state: &mut ConfigSnapshot,
+    policy: &composition_config::MergePolicy,
 ) -> SourceResult<()> {
-    let layer = match load_layer(path, root, state) {
+    let layer = match load_layer(path, root, state, policy) {
         Ok(layer) => layer,
         Err(error) if error.kind == SourceErrorKind::Missing => {
             state.sources.push(ConfigSource {
@@ -131,8 +152,9 @@ fn apply_optional(
     };
     // 每层做结构检查，禁止覆盖掩盖未知字段或非法 null；跨字段约束在最终合成后检查。
     let mut candidate = merged.clone();
-    merge(&mut candidate, layer);
-    let shape: Config = serde_json::from_value(candidate.clone())
+    policy.merge(&mut candidate, layer);
+    validate_document(&candidate, path, false)?;
+    let shape: Config = serde_json::from_value(discovery::startup_document(&candidate))
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))?;
     if shape.version != 2 {
         return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
@@ -140,16 +162,35 @@ fn apply_optional(
     *merged = candidate;
     Ok(())
 }
-fn load_layer(path: &Path, root: &Path, state: &mut ConfigSnapshot) -> SourceResult<Value> {
+fn load_layer(
+    path: &Path,
+    root: &Path,
+    state: &mut ConfigSnapshot,
+    policy: &composition_config::MergePolicy,
+) -> SourceResult<Value> {
     let (text, canonical) = read_text(path, root)?;
     let mut layer = Config::parse_document(&text)
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidJson, path))?;
     if !layer.is_object() {
         return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
     }
+    // 仅供编辑器关联：运行时既不下载URI，也不把它解释成加载指令。
+    let reference = layer
+        .as_object_mut()
+        .expect("object checked")
+        .remove("$schema");
+    if let Some(reference) = reference
+        && !reference.as_str().is_some_and(|reference| {
+            !reference.is_empty()
+                && reference.len() <= 4096
+                && !reference.chars().any(char::is_control)
+        })
+    {
+        return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
+    }
     let base = canonical.parent().expect("file has parent");
     resolve_paths(&mut layer, base)?;
-    record_winners(&layer, "", &canonical, &mut state.winners);
+    record_winners(&layer, "", &canonical, &mut state.winners, policy);
     state.sources.push(ConfigSource {
         path: canonical,
         logical_path: path.into(),
@@ -160,7 +201,23 @@ fn load_layer(path: &Path, root: &Path, state: &mut ConfigSnapshot) -> SourceRes
     Ok(layer)
 }
 fn decode(value: &Value, path: &Path) -> SourceResult<Config> {
-    Config::parse(&value.to_string())
+    Config::parse(&discovery::startup_document(value).to_string())
+        .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
+}
+fn validate_document(value: &Value, path: &Path, final_layer: bool) -> SourceResult<()> {
+    discovery::catalog(value)
+        .and_then(|catalog| {
+            if final_layer {
+                catalog.compile()
+            } else {
+                catalog.compile_layer()
+            }
+        })
+        .and_then(|definition| {
+            definition
+                .validate(value)
+                .map_err(|error| next_agent::Error::Configuration(error.to_string()))
+        })
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
 }
 fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
@@ -200,29 +257,14 @@ fn load_prompts(state: &mut ConfigSnapshot) -> SourceResult<()> {
     }
     Ok(())
 }
-fn merge(base: &mut Value, layer: Value) {
-    merge_field(base, layer, "");
-}
-fn merge_field(base: &mut Value, layer: Value, path: &str) {
-    // 高亮assignment是不可分的声明；Style→Link不能遗留旧颜色或效果。
-    if path.starts_with("/theme/overrides/groups/") {
-        *base = layer;
-        return;
-    }
-    if let (Some(base), Some(layer)) = (base.as_object_mut(), layer.as_object()) {
-        for (key, value) in layer {
-            merge_field(
-                base.entry(key.clone()).or_insert(Value::Null),
-                value.clone(),
-                &format!("{path}/{key}"),
-            );
-        }
-    } else {
-        *base = layer;
-    }
-}
-fn record_winners(value: &Value, key: &str, path: &Path, winners: &mut BTreeMap<String, PathBuf>) {
-    if key.starts_with("/theme/overrides/groups/") {
+fn record_winners(
+    value: &Value,
+    key: &str,
+    path: &Path,
+    winners: &mut BTreeMap<String, PathBuf>,
+    policy: &composition_config::MergePolicy,
+) {
+    if policy.is_atomic(key) {
         winners.insert(key.into(), path.into());
         return;
     }
@@ -230,7 +272,7 @@ fn record_winners(value: &Value, key: &str, path: &Path, winners: &mut BTreeMap<
     if let Some(object) = value.as_object() {
         for (name, value) in object {
             let name = name.replace('~', "~0").replace('/', "~1");
-            record_winners(value, &format!("{key}/{name}"), path, winners);
+            record_winners(value, &format!("{key}/{name}"), path, winners, policy);
         }
     } else {
         winners.insert(key.into(), path.into());
@@ -239,4 +281,15 @@ fn record_winners(value: &Value, key: &str, path: &Path, winners: &mut BTreeMap<
 pub(super) fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn builtin_merge_policy() -> &'static composition_config::MergePolicy {
+    static POLICY: std::sync::OnceLock<composition_config::MergePolicy> =
+        std::sync::OnceLock::new();
+    POLICY.get_or_init(|| {
+        crate::configuration::Catalog::builtin()
+            .and_then(|catalog| catalog.compile())
+            .expect("内置Schema必须通过注册门禁")
+            .merge_policy()
+    })
 }

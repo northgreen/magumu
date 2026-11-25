@@ -1,19 +1,25 @@
 //! Provider只选择组件协议；模型身份与预算独立于连接配置
 use crate::{Error, ModelTimeouts, Result};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 /// 严格 Provider 连接策略；聊天和语义能力复用同一并发槽
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
-    /// 唯一 Provider 名称
+    /// 唯一 Provider 名称；与模型名组合后的别名最多 128 字节，
+    /// 组合约束及唯一性由 ProviderConfig::validate 核对
+    #[schemars(schema_with = "identity_schema")]
     pub name: String,
     /// Adapter API type 名称
+    #[schemars(schema_with = "identity_schema")]
     pub adapter: String,
     /// Adapter 工厂接口 major，不是配置文件根 version。
     #[serde(default = "default_adapter_major")]
+    #[schemars(range(min = 1))]
     pub adapter_version: u32,
-    /// Adapter 解释的连接地址
+    /// Adapter 解释的连接地址，不得全为空白，由 ProviderConfig::validate 核对
+    #[schemars(length(min = 1))]
     pub endpoint: String,
     /// 凭据环境变量名，不保存明文密钥
     pub api_key_env: Option<String>,
@@ -25,51 +31,96 @@ pub struct ProviderConfig {
     pub retry: RetryPolicy,
     /// 跨模型/能力共享的实际请求并发上限
     #[serde(default = "concurrency")]
+    #[schemars(range(min = 1, max = MAX_CONCURRENT))]
     pub max_concurrent: usize,
-    /// 由 Adapter 描述 Schema 严格校验的选项
+    /// 开放纯数据选项，由 Adapter 描述中的 options Schema 严格校验
     #[serde(default = "object")]
+    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
     pub options: serde_json::Value,
     /// 各模型身份和预算
+    #[schemars(length(min = 1))]
     pub models: Vec<ModelConfig>,
 }
 /// 模型能力声明与请求上限，独立于 Provider 的连接策略
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
     /// Provider 内的模型名，用于构成 Provider/Model 别名
+    #[schemars(schema_with = "identity_schema")]
     pub name: String,
-    /// 供应商模型身份
+    /// 供应商模型身份，最多 256 UTF-8 字节且不全为空白；
+    /// 字节上限由 ModelConfig::validate 核对
+    #[schemars(length(min = 1, max = MAX_MODEL_BYTES))]
     pub model: String,
     /// 总上下文 token 容量
+    #[schemars(range(min = MIN_CONTEXT_LENGTH))]
     pub context_length: usize,
     /// 模型声明的最大输出能力
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub max_output_tokens: Option<usize>,
-    /// 显式请求输出上限；None 使用已声明能力
+    /// 显式请求输出上限；省略或 null 使用 max_output_tokens，
+    /// 能力也未声明时由供应商决定；不能超过上下文或已声明输出能力
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub output_limit: Option<usize>,
-    /// 仅用于输入预算，不作为API请求的输出截断参数
+    /// 仅用于输入预算，不作为API请求的输出截断参数；省略或 null
+    /// 使用 max_output_tokens，否则默认 4096。上下文减预留须大于 1024，
+    /// 且预留不能超过已声明输出能力；由 ModelConfig::validate 核对
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub output_reserve: Option<usize>,
-    /// Adapter Schema 校验的模型参数
+    /// 开放纯数据参数，由 Adapter 描述中的 parameters Schema 校验
     #[serde(default = "object")]
+    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
     pub parameters: serde_json::Value,
 }
 /// 有界重试策略；发布任何模型事件后不得重放请求
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RetryPolicy {
     /// 总尝试数，含首次，范围 1..=10
+    #[schemars(range(min = 1, max = MAX_ATTEMPTS))]
     pub max_attempts: u32,
-    /// 首次退避毫秒数
+    /// 首次退避毫秒数；不能超过 max_delay_ms，由 ProviderConfig::validate 核对
+    #[schemars(range(min = 1, max = MAX_RETRY_DELAY_MS))]
     pub initial_delay_ms: u64,
     /// 退避毫秒上限，不持有并发许可
+    #[schemars(range(min = 1, max = MAX_RETRY_DELAY_MS))]
     pub max_delay_ms: u64,
     /// 允许重试的结构化 HTTP 状态码
+    #[schemars(transform = retry_statuses)]
     pub statuses: Vec<u16>,
     /// 是否允许首事件前的传输错误重试
     pub transport_errors: bool,
 }
+const RETRY_STATUSES: &[u16] = &[408, 429, 500, 502, 503, 504];
+const MAX_IDENTITY: usize = 128;
+const MAX_MODEL_BYTES: usize = 256;
+const MAX_CONCURRENT: usize = 1024;
+const MAX_ATTEMPTS: u32 = 10;
+const MAX_RETRY_DELAY_MS: u64 = 3_600_000;
+const INPUT_MARGIN: usize = 1024;
+const MIN_CONTEXT_LENGTH: usize = INPUT_MARGIN + 2;
+
+fn identity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": MAX_IDENTITY,
+        "pattern": "^[A-Za-z0-9._-]+$"
+    })
+}
+fn retry_statuses(schema: &mut schemars::Schema) {
+    schema.insert(
+        "items".into(),
+        serde_json::json!({
+            "type": "integer",
+            "enum": RETRY_STATUSES
+        }),
+    );
+}
+
 fn default_adapter_major() -> u32 {
     crate::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
@@ -92,7 +143,7 @@ impl Default for RetryPolicy {
 }
 fn identity(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= 128
+        && name.len() <= MAX_IDENTITY
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
@@ -111,7 +162,7 @@ impl ModelConfig {
     pub fn validate(&self) -> Result<()> {
         if !identity(&self.name)
             || self.model.trim().is_empty()
-            || self.model.len() > 256
+            || self.model.len() > MAX_MODEL_BYTES
             || self.output_limit.is_some_and(|limit| {
                 limit == 0
                     || limit > self.context_length
@@ -124,7 +175,7 @@ impl ModelConfig {
             || self
                 .context_length
                 .checked_sub(self.output_reserve())
-                .is_none_or(|budget| budget <= 1024)
+                .is_none_or(|budget| budget <= INPUT_MARGIN)
             || !self.parameters.is_object()
         {
             return Err(Error::Configuration(
@@ -144,20 +195,20 @@ impl ProviderConfig {
             || crate::components::adapter::interface(&self.adapter, self.adapter_version).len()
                 > 256
             || self.max_concurrent == 0
-            || self.max_concurrent > 1024
+            || self.max_concurrent > MAX_CONCURRENT
             || self.models.is_empty()
             || !self.options.is_object()
             || self.endpoint.trim().is_empty()
             || self.retry.max_attempts == 0
-            || self.retry.max_attempts > 10
+            || self.retry.max_attempts > MAX_ATTEMPTS
             || self.retry.initial_delay_ms == 0
             || self.retry.initial_delay_ms > self.retry.max_delay_ms
-            || self.retry.max_delay_ms > 3_600_000
+            || self.retry.max_delay_ms > MAX_RETRY_DELAY_MS
             || self
                 .retry
                 .statuses
                 .iter()
-                .any(|status| !matches!(status, 408 | 429 | 500 | 502 | 503 | 504))
+                .any(|status| !RETRY_STATUSES.contains(status))
         {
             return Err(Error::Configuration(
                 "无效Provider身份、配额或重试策略".into(),

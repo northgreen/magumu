@@ -4,15 +4,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 宿主要求的执行限制；后端必须显式声明支持，不能静默忽略
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "composition.language.limits", version = 2)]
 pub struct Limits {
     /// 最大指令数，Some(0)非法
+    #[schemars(range(min = 1))]
     pub instructions: Option<u64>,
     /// 最大墙钟毫秒，范围为1到86_400_000
+    #[schemars(range(min = 1, max = MAX_WALL_TIME_MS))]
     pub wall_time_ms: Option<u64>,
     /// 最大解释器内存，显式值至少1024字节
+    #[schemars(range(min = MIN_MEMORY_BYTES))]
     pub memory_bytes: Option<usize>,
     /// 要求隔离危险全局能力
     #[serde(default)]
@@ -36,6 +39,9 @@ pub enum Capability {
     /// 标准输出限制
     NoStdout,
 }
+const MAX_WALL_TIME_MS: u64 = 86_400_000;
+const MIN_MEMORY_BYTES: usize = 1024;
+
 impl Limits {
     /// 工具执行预设：200万指令、2秒、16MiB、受限全局且禁用stdout
     pub fn tool() -> Self {
@@ -50,8 +56,10 @@ impl Limits {
     /// 检查数值边界，非法限制返回InvalidDefinition
     pub fn validate(&self) -> Result<()> {
         if self.instructions == Some(0)
-            || self.wall_time_ms.is_some_and(|v| v == 0 || v > 86_400_000)
-            || self.memory_bytes.is_some_and(|v| v < 1024)
+            || self
+                .wall_time_ms
+                .is_some_and(|v| v == 0 || v > MAX_WALL_TIME_MS)
+            || self.memory_bytes.is_some_and(|v| v < MIN_MEMORY_BYTES)
         {
             return Err(Error::InvalidDefinition("语言执行限制无效".into()));
         }

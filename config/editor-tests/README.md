@@ -7,7 +7,7 @@ Schema 是字段约束与中文说明的唯一来源，测试直接读取 Rust �
 
 ## 运行
 
-先由主代理在仓库根目录运行 Rust 导出命令：
+先在仓库根目录运行 Rust 导出命令：
 
 ```sh
 cargo run -p composition_config --example schema \
@@ -40,6 +40,18 @@ node verify.mjs /tmp/next-config-schema-probe.json
 
 Schema 请求只由内存 `schemaRequestService` 提供；没有 HTTP 或文件请求回退。
 原始导出文件不会被修改，刷新测试只替换内存副本
+
+完整应用Schema与仓库样例也可以直接验证：
+
+```sh
+cargo run -p next-agents -- config schema \
+  --out /tmp/next-application-schema.json
+node config/editor-tests/application.mjs \
+  /tmp/next-application-schema.json app/config.example.json
+```
+
+该入口检查真实应用样例、版本和数值范围、未知字段、属性补全及中文悬浮，
+仍只读取参数指定的文件，不启动模型或请求远程Schema
 
 ## 依赖与边界
 

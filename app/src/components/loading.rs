@@ -7,6 +7,12 @@ use composition_compat::{Definition, Effect, ExportObject, Value as Wire};
 #[derive(Clone)]
 /// 未发布候选；保留 authority Scope 与原生库，直到候选/在途对象租约释放
 pub(super) struct Prepared {
+    /// 配置注册代次随候选保留，失败或退役后旧 Reader 不能复活。
+    pub _configuration_scope: Option<composition_host::Scope>,
+    /// Backend 发布的选项 Schema，只用于后续实例准备。
+    pub backend_options: Option<composition_config::Definition>,
+    /// 代码发布的Adapter专属Schema，预检必须与实际describe完全一致。
+    pub adapter_schemas: Option<configuration::discovery::AdapterSchemas>,
     /// 持有主体控制能力的根Scope，不能早于候选释放
     pub _authority_scope: Option<composition_host::Scope>,
     /// 完整Assembly候选图；单模块候选为None
@@ -34,6 +40,7 @@ pub(super) async fn prepare(
     grant: Option<composition_compat::CapabilityGrant>,
     capabilities: Vec<(String, Object)>,
     migrations: &[migration::Migration],
+    expected_code: Option<&str>,
 ) -> Result<Prepared> {
     config.validate_for_profile(grant.is_some())?;
     let authority_scope = if let Some(grant) = &grant {
@@ -67,7 +74,10 @@ pub(super) async fn prepare(
         if config.backend == ComponentBackend::Native {
             let mut prepared = native_assembly::prepare(
                 application,
-                config.clone(),
+                native_assembly::NativeSource {
+                    config: config.clone(),
+                    library: native_library(&config.path, expected_code)?,
+                },
                 definition,
                 inputs.clone(),
                 grant,
@@ -94,12 +104,15 @@ pub(super) async fn prepare(
         graph
             .register_contracts(&application.interfaces())
             .map_err(bridge)?;
+        let mut allowed = config.interfaces();
+        allowed.extend(native_assembly::load_dependencies(&config));
+        let interfaces = application
+            .interfaces()
+            .restricted(&allowed)
+            .map_err(bridge)?;
         let interfaces = match &grant {
-            Some(grant) => application
-                .interfaces()
-                .guarded(grant.clone())
-                .map_err(bridge)?,
-            None => application.interfaces(),
+            Some(grant) => interfaces.guarded(grant.clone()).map_err(bridge)?,
+            None => interfaces,
         };
         if let Some((_, graph, product)) = &authority_scope {
             interfaces
@@ -124,6 +137,9 @@ pub(super) async fn prepare(
             .component(application.executor(), interfaces.clone())
             .map_err(bridge)?;
         return Ok(Prepared {
+            _configuration_scope: None,
+            backend_options: None,
+            adapter_schemas: None,
             _authority_scope: authority_scope.map(|(scope, _, _)| scope),
             graph: Some(graph),
             native_graph: None,
@@ -149,8 +165,7 @@ pub(super) async fn prepare(
         // SAFETY: 此入口仅接收宿主或用户显式加载的可信原生模块
         // 模块必须遵守稳定 C ABI、对象线程与回调生命周期契约；不是沙箱
         // library 随 Prepared 及其工厂保留，返回对象继续固定对应代码映像
-        let library = unsafe { composition_native::NativeLibrary::open_versioned(&config.path) }
-            .map_err(bridge)?;
+        let library = native_library(&config.path, expected_code)?;
         use composition_compat::portable::factory::ComponentModule;
         if library.contract().interface == ComponentModule::interface_id() {
             return Err(Error::Configuration(
@@ -195,6 +210,16 @@ pub(super) async fn prepare(
     } else {
         String::new()
     };
+    if let Some(expected) = expected_code
+        && library.is_none()
+    {
+        use sha2::{Digest, Sha256};
+        if !format!("{:x}", Sha256::digest(source.as_bytes())).eq_ignore_ascii_case(expected) {
+            return Err(Error::Configuration(
+                "实际编译源码与配置声明摘要不一致".into(),
+            ));
+        }
+    }
     let mut allowed = config.requires.clone();
     allowed.push(name.clone());
     let interfaces = global.restricted(&allowed).map_err(bridge)?;
@@ -280,6 +305,9 @@ pub(super) async fn prepare(
         .component(assembly_executor, assembly_interfaces)
         .map_err(bridge)?;
     Ok(Prepared {
+        _configuration_scope: None,
+        backend_options: None,
+        adapter_schemas: None,
         _authority_scope: authority_scope.map(|(scope, _, _)| scope),
         graph: None,
         native_graph: None,
@@ -400,7 +428,24 @@ impl ModuleActivation {
     }
 }
 
-/// 只读取常规 UTF-8 文件，额外读取一字节识别超限；不截断源码或清单
+/// 加载与配置声明匹配的独占可信原生映像。
+fn native_library(
+    path: &Path,
+    expected: Option<&str>,
+) -> Result<composition_native::NativeLibrary> {
+    // SAFETY: 仅接收可信原生组件；摘要核对发生在dlopen及入口调用之前。
+    unsafe {
+        match expected {
+            Some(expected) => {
+                composition_native::NativeLibrary::open_versioned_checked(path, expected)
+            }
+            None => composition_native::NativeLibrary::open_versioned(path),
+        }
+    }
+    .map_err(bridge)
+}
+
+/// 只读取常规UTF-8文件，额外读取一字节识别超限，不截断源码或清单。
 pub(super) async fn read_text(path: &std::path::Path, limit: u64) -> Result<String> {
     use tokio::io::AsyncReadExt;
     if !tokio::fs::metadata(path).await?.is_file() {

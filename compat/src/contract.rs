@@ -20,15 +20,21 @@ impl std::fmt::Display for ValuePath<'_> {
     }
 }
 
+const INTEGER_BITS: &[u8] = &[8, 16, 32, 64];
+const FLOAT_BITS: &[u8] = &[32, 64];
+
 /// 跨语言名义接口身份；根名称与非零主版本一起参与指纹
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceId {
     /// 非空ASCII命名空间，允许字母数字及._-
+    #[schemars(length(min = 1), regex(pattern = r"^[A-Za-z0-9._-]+$"))]
     pub namespace: String,
     /// 与命名空间使用相同字符规则的接口名
+    #[schemars(length(min = 1), regex(pattern = r"^[A-Za-z0-9._-]+$"))]
     pub name: String,
     /// 非零协议主版本，不是实现版本
+    #[schemars(range(min = 1))]
     pub major: u32,
 }
 impl InterfaceId {
@@ -52,8 +58,9 @@ impl InterfaceId {
     }
 }
 /// 严格协议形状；名义类型通过Ref指向Contract.types，递归值限制64层
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
+#[schemars(transform = describe_shape_tags)]
 pub enum Shape {
     /// 有限数值、有限深度的动态值，不跳过基础合法性检查
     Dynamic,
@@ -66,11 +73,13 @@ pub enum Shape {
         /// true使用有符号整数分支
         signed: bool,
         /// 只接受8、16、32、64
+        #[schemars(extend("enum" = INTEGER_BITS))]
         bits: u8,
     },
     /// 有限浮点值
     Float {
         /// 只接受32或64，32位额外检查可表示范围
+        #[schemars(extend("enum" = FLOAT_BITS))]
         bits: u8,
     },
     /// UTF-8字符串
@@ -94,8 +103,29 @@ pub enum Shape {
     /// 指定根接口的Object能力；类型化客户端还会核对完整指纹
     Object(InterfaceId),
 }
+// serde 的 kind/value 没有独立 Rust 字段；说明取自变体的 Rust 文档。
+fn describe_shape_tags(schema: &mut schemars::Schema) {
+    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) else {
+        return;
+    };
+    for branch in branches {
+        let Some(description) = branch.get("description").cloned() else {
+            continue;
+        };
+        for key in ["kind", "value"] {
+            if let Some(field) = branch
+                .get_mut("properties")
+                .and_then(|v| v.get_mut(key))
+                .and_then(|v| v.as_object_mut())
+            {
+                field.insert("description".into(), description.clone());
+            }
+        }
+    }
+}
+
 /// 一个方法的外部参数顺序与返回形状，不含宿主注入参数
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Method {
     /// 按位置排列的外部参数
@@ -103,8 +133,9 @@ pub struct Method {
     /// 成功返回值形状
     pub output: Shape,
 }
-/// 可发现的完整接口描述；可变描述每次公开校验都重新验证类型图
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// 可发现的完整接口描述；可变描述每次公开校验都重新验证类型图。
+/// Ref 存在性、纯别名环、类型深度和非空方法名称由 Contract::validate 核对
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Contract {
     /// 根名义接口身份
@@ -112,6 +143,7 @@ pub struct Contract {
     /// 名义DTO及递归引用图
     pub types: BTreeMap<String, Shape>,
     /// 按wire名称索引的方法，不允许空集合或空名称
+    #[schemars(extend("minProperties" = 1))]
     pub methods: BTreeMap<String, Method>,
 }
 impl Contract {
@@ -180,10 +212,10 @@ impl Contract {
             return Err(Error::InvalidContract("类型描述嵌套超过64层".into()));
         }
         match shape {
-            Shape::Integer { bits, .. } if ![8, 16, 32, 64].contains(bits) => {
+            Shape::Integer { bits, .. } if !INTEGER_BITS.contains(bits) => {
                 return Err(Error::InvalidContract("不支持的整数位宽".into()));
             }
-            Shape::Float { bits } if ![32, 64].contains(bits) => {
+            Shape::Float { bits } if !FLOAT_BITS.contains(bits) => {
                 return Err(Error::InvalidContract("不支持的浮点位宽".into()));
             }
             Shape::Ref(name) if !self.types.contains_key(name) => {

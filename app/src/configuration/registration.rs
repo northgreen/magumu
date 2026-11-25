@@ -1,0 +1,169 @@
+//! 可信装配入口持有控制面；组件只取得自己的一段 Binder。
+use super::{Catalog, configuration_error, discovery::Candidate};
+use composition_compat::{Data, Object, Value};
+use composition_config::{ConfigBinding, ConfigRef, JsonSchema};
+use composition_host::{
+    Application, Scope,
+    configuration::{self, CONTROL, ConfigurationControlClient},
+};
+use next_agent::{Error, Result};
+use serde::de::DeserializeOwned;
+use serde_json::Value as Json;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
+pub struct InstalledConfiguration {
+    _scope: Scope,
+    agent: ConfigRef<next_agent::declarations::AgentSettings>,
+    theme: ConfigRef<next_agent::theme::ThemeConfig>,
+    knowledge: ConfigRef<next_knowledge::MaintenanceConfig>,
+}
+impl InstalledConfiguration {
+    /// 从真实配置服务读取所属段，投影到既有启动便利 DTO；只在启动调用一次。
+    pub async fn bootstrap(&self, mut config: next_agent::Config) -> Result<next_agent::Config> {
+        let loaded_roles = config.roles.clone();
+        self.agent
+            .read()
+            .await
+            .map_err(bridge)?
+            .value
+            .apply(&mut config);
+        config.theme = self.theme.read().await.map_err(bridge)?.value;
+        config.knowledge = self.knowledge.read().await.map_err(bridge)?.value;
+        // 提示词正文由来源加载器按可信根加载，不能被未展开的文件引用覆盖。
+        for role in &mut config.roles {
+            if role.system_prompt_file.is_some() {
+                let loaded = loaded_roles
+                    .iter()
+                    .find(|loaded| {
+                        loaded.name == role.name
+                            && loaded.system_prompt_file == role.system_prompt_file
+                    })
+                    .ok_or_else(|| Error::Configuration("提示词来源与配置 Reader 不一致".into()))?;
+                role.system_prompt.clone_from(&loaded.system_prompt);
+            }
+        }
+        Ok(config)
+    }
+}
+
+/// 为内置声明安装服务；仅在启动使用，配置值不写入公开目录。
+pub async fn install(app: &Application, document: &Json) -> Result<InstalledConfiguration> {
+    configuration::install(app).await.map_err(bridge)?;
+    let scope = app
+        .scope_root("configuration.application", vec![CONTROL.into()])
+        .await
+        .map_err(bridge)?;
+    let control = controller(&scope).await?;
+    let catalog = Catalog::builtin()?;
+    for id in ["agent", "theme", "knowledge"] {
+        let definition = catalog.definition(id).expect("builtin declaration").clone();
+        let value = if id == "agent" {
+            agent_value(document, &definition)?
+        } else {
+            match document.get(id) {
+                Some(value) => value.clone(),
+                None if id == "theme" => {
+                    serde_json::to_value(next_agent::theme::ThemeConfig::default())?
+                }
+                None => serde_json::to_value(next_knowledge::MaintenanceConfig::default())?,
+            }
+        };
+        control
+            .register(definition, Data::from_json(value).map_err(bridge)?)
+            .await
+            .map_err(bridge)?
+            .map_err(|error| Error::Configuration(format!("内置配置{id}注册失败：{error}")))?;
+    }
+    let agent = resolve(&control, &scope, "agent").await?;
+    let theme = resolve(&control, &scope, "theme").await?;
+    let knowledge = resolve(&control, &scope, "knowledge").await?;
+    Ok(InstalledConfiguration {
+        _scope: scope,
+        agent,
+        theme,
+        knowledge,
+    })
+}
+
+async fn resolve<T: JsonSchema + DeserializeOwned>(
+    control: &ConfigurationControlClient,
+    scope: &Scope,
+    id: &str,
+) -> Result<ConfigRef<T>> {
+    let binder = control
+        .binder(id.into())
+        .await
+        .map_err(bridge)?
+        .map_err(configuration_error)?;
+    ConfigBinding::new(binder.object)
+        .map_err(bridge)?
+        .resolve(&scope.context())
+        .await
+        .map_err(bridge)
+}
+
+/// 每个候选独立注册身份和 owner，旧 Reader 不会转向同名新实例。
+/// 返回的 Scope 必须随 Prepared 保留；失败丢弃候选会自动撤回注册。
+pub async fn grant(
+    app: &Application,
+    mut candidate: Candidate,
+    view: composition_core::View,
+) -> Result<(Scope, Object)> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+    candidate.definition.id = format!("{}.{}", candidate.definition.id, generation);
+    let scope = app
+        .scope_view("configuration.candidate", vec![CONTROL.into()], view)
+        .await
+        .map_err(bridge)?;
+    let control = controller(&scope).await?;
+    // 元数据直到同一publication批次成功才可见，失败撤回不修改旧实例。
+    let id = candidate.definition.id.clone();
+    control
+        .register(
+            candidate.definition,
+            Data::from_json(candidate.settings).map_err(bridge)?,
+        )
+        .await
+        .map_err(bridge)?
+        .map_err(configuration_error)?;
+    let binder = control
+        .binder(id)
+        .await
+        .map_err(bridge)?
+        .map_err(configuration_error)?;
+    let Value::Object(object) = binder.object.into_value() else {
+        return Err(Error::Protocol("本地配置 Binder 不是对象".into()));
+    };
+    // 工厂和派生Reader保活注册Scope，不能只由Manager记录延长其生命周期。
+    let object = object
+        .retain(&app.executor(), scope.context(), scope.clone())
+        .map_err(bridge)?;
+    Ok((scope, object))
+}
+
+async fn controller(scope: &Scope) -> Result<ConfigurationControlClient> {
+    ConfigurationControlClient::new(
+        scope.require(CONTROL).await.map_err(bridge)?,
+        scope.context(),
+    )
+    .map_err(bridge)
+}
+fn agent_value(document: &Json, definition: &composition_config::Definition) -> Result<Json> {
+    let schema = definition
+        .schema
+        .clone()
+        .into_json()
+        .expect("Schema is JSON");
+    let mut value = serde_json::Map::new();
+    for key in schema["properties"].as_object().unwrap().keys() {
+        if let Some(field) = document.get(key) {
+            value.insert(key.clone(), field.clone());
+        }
+    }
+    Ok(Json::Object(value))
+}
+fn bridge(error: composition_compat::Error) -> Error {
+    Error::Protocol(format!("配置装配：{error}"))
+}
