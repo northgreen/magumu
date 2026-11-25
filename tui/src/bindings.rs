@@ -70,7 +70,7 @@ impl Bindings {
                 if action == "send" {
                     local.action = Some(
                         match name.as_str() {
-                            "candidates" => "candidate.accept",
+                            "candidates" => "candidate.submit",
                             "palette" => "palette.submit",
                             _ => "edit.submit",
                         }

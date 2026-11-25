@@ -147,6 +147,7 @@ pub(crate) async fn install(application: &Application) -> Result<()> {
         return Ok(());
     }
     let locks = Rc::new(RefCell::new(BTreeMap::<PathBuf, Arc<Mutex<()>>>::new()));
+    super::path_catalog::install(application).await?;
     application
         .install::<WorkspaceService>(WorkspaceServiceInputs { locks })
         .await

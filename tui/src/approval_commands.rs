@@ -1,123 +1,95 @@
-//! 用户批准策略命令；正则保留原始文本，不做shell引号或反斜杠解码
-use crate::Ui;
+//! 批准命令共享语法及UTF-8范围；正则从RawTail原样读取，不做引号解码
+use crate::{Ui, command_syntax::ParsedCommand};
 use next_agent::{ApprovalScope, Command, Error, Result};
-fn word(input: &str) -> (&str, &str) {
-    let input = input.trim_start();
-    let end = input.find(char::is_whitespace).unwrap_or(input.len());
-    (&input[..end], input[end..].trim_start())
+fn value<'a>(parsed: &'a ParsedCommand, id: &str) -> Option<&'a str> {
+    parsed
+        .arguments
+        .iter()
+        .find(|arg| arg.id == id)
+        .map(|arg| arg.value.as_str())
 }
-fn scope(ui: &Ui, input: &str) -> Result<(ApprovalScope, String)> {
-    let (first, rest) = word(input);
-    let (scope, rest) = match first {
-        "--workspace" => (ApprovalScope::Workspace, rest),
-        "--agent" => {
-            let (id, rest) = word(rest);
-            let id = id
-                .parse()
-                .map_err(|_| Error::InvalidArguments("--agent需要数字ID".into()))?;
-            if !ui.snapshot.agents.contains_key(&id) {
-                return Err(Error::Unknown("agent".into()));
-            }
-            (ApprovalScope::Agent(id), rest)
-        }
-        _ => (
-            ApprovalScope::Agent(
-                ui.agent()
-                    .ok_or_else(|| Error::Unknown("当前agent".into()))?
-                    .id,
-            ),
-            input,
-        ),
+fn scope(ui: &Ui, parsed: &ParsedCommand) -> Result<ApprovalScope> {
+    if value(parsed, "--workspace").is_some() {
+        return Ok(ApprovalScope::Workspace);
+    }
+    let id = if let Some(id) = value(parsed, "agentID") {
+        id.parse()
+            .map_err(|_| Error::InvalidArguments("--agent需要数字ID".into()))?
+    } else {
+        ui.agent()
+            .ok_or_else(|| Error::Unknown("当前agent".into()))?
+            .id
     };
-    Ok((scope, rest.to_owned()))
+    if !ui.snapshot.agents.contains_key(&id) {
+        return Err(Error::Unknown("agent".into()));
+    }
+    Ok(ApprovalScope::Agent(id))
 }
 pub(crate) fn command(ui: &mut Ui, input: &str) -> Result<Option<Command>> {
-    let (name, rest) = word(input);
+    let name = input.split_whitespace().next().unwrap_or("");
+    let syntax = crate::commands::builtin_syntax(name)
+        .ok_or_else(|| Error::InvalidArguments("未知批准命令".into()))?;
+    let parsed = syntax.parse(input).map_err(Error::InvalidArguments)?;
+    let scope = scope(ui, &parsed)?;
     if name == "/yolo" {
-        let (action, rest) = word(rest);
-        let (action, rest) = if action.is_empty() || action.starts_with("--") {
-            (
-                "status",
-                input
-                    .trim_start()
-                    .strip_prefix("/yolo")
-                    .unwrap()
-                    .trim_start(),
-            )
-        } else {
-            (action, rest)
-        };
-        let (scope, tail) = scope(ui, rest)?;
-        if !tail.is_empty() {
-            return Err(Error::InvalidArguments(
-                "/yolo [on|off|status] [--agent ID|--workspace]".into(),
-            ));
-        }
-        return match action {
-            "on" | "off" => Ok(Some(Command::SetYolo {
-                scope,
-                enabled: action == "on",
-            })),
-            "status" => {
-                let settings = ui.snapshot.approval.settings(&scope);
-                let enabled = match scope {
-                    ApprovalScope::Agent(id) => ui.snapshot.approval.yolo(id),
-                    ApprovalScope::Workspace => settings.and_then(|s| s.yolo).unwrap_or(false),
-                };
-                ui.message = format!(
-                    "YOLO {} · {} · 本范围正则规则 {} 条",
-                    if enabled { "开启" } else { "关闭" },
-                    scope.label(),
-                    settings.map_or(0, |s| s.rules.len())
-                );
-                Ok(None)
-            }
-            _ => Err(Error::InvalidArguments("/yolo只接受on、off或status".into())),
-        };
+        return yolo(ui, &parsed, scope);
     }
-    let (scope, rest) = scope(ui, rest)?;
-    let (action, tail) = word(&rest);
-    match action {
-        "add" => {
-            let (tool, pattern) = word(tail);
-            if tool.is_empty() || pattern.is_empty() {
-                return Err(Error::InvalidArguments(
-                    "/approve [--agent ID|--workspace] add TOOL REGEX".into(),
-                ));
-            }
-            Ok(Some(Command::AddApprovalRule {
-                scope,
-                tool: tool.into(),
-                pattern: pattern.into(),
-            }))
-        }
-        "remove" => {
-            let id = tail
-                .parse()
-                .map_err(|_| Error::InvalidArguments("remove需要规则数字ID".into()))?;
-            Ok(Some(Command::RemoveApprovalRule { scope, id }))
-        }
-        "clear" if tail.is_empty() => Ok(Some(Command::ClearApprovalRules { scope })),
-        "" | "list" if tail.is_empty() => {
+    if value(&parsed, "add").is_some() {
+        return Ok(Some(Command::AddApprovalRule {
+            scope,
+            tool: value(&parsed, "TOOL").unwrap().into(),
+            pattern: value(&parsed, "REGEX").unwrap().into(),
+        }));
+    }
+    if value(&parsed, "remove").is_some() {
+        let id = value(&parsed, "规则ID")
+            .unwrap()
+            .parse()
+            .map_err(|_| Error::InvalidArguments("remove需要规则数字ID".into()))?;
+        return Ok(Some(Command::RemoveApprovalRule { scope, id }));
+    }
+    if value(&parsed, "clear").is_some() {
+        return Ok(Some(Command::ClearApprovalRules { scope }));
+    }
+    show_rules(ui, &scope)?;
+    Ok(None)
+}
+fn yolo(ui: &mut Ui, parsed: &ParsedCommand, scope: ApprovalScope) -> Result<Option<Command>> {
+    match value(parsed, "状态").unwrap_or("status") {
+        "on" | "off" => Ok(Some(Command::SetYolo {
+            scope,
+            enabled: value(parsed, "状态") == Some("on"),
+        })),
+        _ => {
             let settings = ui.snapshot.approval.settings(&scope);
-            let document = format!(
-                "自动授权 · {}\n{}",
+            let enabled = match scope {
+                ApprovalScope::Agent(id) => ui.snapshot.approval.yolo(id),
+                ApprovalScope::Workspace => settings.and_then(|s| s.yolo).unwrap_or(false),
+            };
+            ui.message = format!(
+                "YOLO {} · {} · 本范围正则规则 {} 条",
+                if enabled { "开启" } else { "关闭" },
                 scope.label(),
-                settings
-                    .map(|s| s
-                        .rules
-                        .iter()
-                        .map(|r| format!("#{} · {} · {}", r.id, r.tool, r.pattern))
-                        .collect::<Vec<_>>()
-                        .join("\n"))
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "无正则规则".into())
+                settings.map_or(0, |s| s.rules.len())
             );
-            ui.approval_help(document)?;
             Ok(None)
         }
-        _ => Err(Error::InvalidArguments(
-            "/approve [--agent ID|--workspace] add TOOL REGEX | list | remove ID | clear".into(),
-        )),
     }
+}
+fn show_rules(ui: &mut Ui, scope: &ApprovalScope) -> Result<()> {
+    let rules = ui
+        .snapshot
+        .approval
+        .settings(scope)
+        .map(|settings| {
+            settings
+                .rules
+                .iter()
+                .map(|rule| format!("#{} · {} · {}", rule.id, rule.tool, rule.pattern))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .filter(|rules| !rules.is_empty())
+        .unwrap_or_else(|| "无正则规则".into());
+    ui.approval_help(format!("自动授权 · {}\n{rules}", scope.label()))
 }

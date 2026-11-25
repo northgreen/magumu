@@ -220,6 +220,8 @@ impl Ui {
         }
     }
     pub(crate) fn sync_candidates(&mut self) {
+        crate::components::argument_completion::invalidate(self);
+        crate::commands::entities::refresh(self);
         let editor = self
             .desktop
             .focused()

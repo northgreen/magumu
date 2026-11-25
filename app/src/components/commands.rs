@@ -65,7 +65,7 @@ struct ComponentCommands {
     #[inject]
     manager: super::service::ManagerServiceClient,
     #[inject]
-    registry: command_registry::CommandDirectoryClient,
+    registry: command_registry::CommandControlClient,
     #[inject]
     desktop: next_tui::components::DesktopClient,
 }
@@ -79,6 +79,31 @@ impl ComponentCommands {
 struct ManagementCommand {
     manager: super::service::ManagerServiceClient,
     inventory: next_tui::components::BufferClient,
+}
+struct ManagementCompleter {
+    manager: super::service::ManagerServiceClient,
+}
+#[component_interface(namespace = "ui", name = "argument_completer", version = 1)]
+impl ManagementCompleter {
+    pub async fn complete(
+        &self,
+        request: command_registry::CompleteInput,
+    ) -> composition_compat::Result<Result<Vec<command_registry::CompleteValue>>> {
+        Ok(self.manager.list().await?.map(|inventory| {
+            inventory
+                .modules
+                .into_iter()
+                .filter(|module| module.name.starts_with(&request.prefix))
+                .take(100)
+                .map(|module| command_registry::CompleteValue {
+                    revision: module.epoch.unwrap_or(0),
+                    value: module.name.clone(),
+                    label: module.name,
+                    description: format!("组件 · {:?} · {}", module.state, module.id),
+                })
+                .collect()
+        }))
+    }
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl ManagementCommand {
@@ -170,7 +195,11 @@ async fn activate(
         .await?;
     let inventory = next_tui::components::BufferClient::new(buffer.object, owner.clone())?;
     let handler = export_handler(&executor, &owner, instance.manager.clone(), inventory)?;
-    register_commands(&instance.registry, &handler).await?;
+    let completer = Rc::new(ManagementCompleter {
+        manager: instance.manager.clone(),
+    })
+    .export(&executor, owner)?;
+    register_commands(&instance.registry, &handler, &completer).await?;
     Ok(instance)
 }
 
@@ -184,39 +213,75 @@ fn export_handler(
 }
 
 async fn register_commands(
-    registry: &command_registry::CommandDirectoryClient,
+    registry: &command_registry::CommandControlClient,
     handler: &Object,
+    completer: &Object,
 ) -> composition_compat::Result<()> {
     for command in COMMANDS {
         let spec = next_tui::SlashCommand {
+            syntax: command_syntax(command.name),
             name: command.name.into(),
-            usage: command.usage.into(),
+            usage: command_syntax(command.name).usage(),
             description: command.description.into(),
             shortcut: None,
             generation: 0,
         };
         // 注册效果归本次激活所有，退役时由命令目录撤销原代次注册
         registry
-            .register(spec, ObjectRef::new(handler.clone())?)
+            .register_completed(
+                spec,
+                ObjectRef::new(handler.clone())?,
+                ObjectRef::new(completer.clone())?,
+            )
             .await?;
     }
     Ok(())
 }
 
-struct ParsedCommand<'a> {
+struct ParsedCommand {
     method: &'static str,
-    argument: &'a str,
+    argument: String,
 }
 
-impl<'a> ParsedCommand<'a> {
-    fn parse(text: &'a str) -> Result<Self> {
-        let mut words = text.splitn(2, char::is_whitespace);
-        let name = words.next().unwrap_or("");
+fn command_syntax(name: &str) -> next_tui::command_syntax::CommandSyntax {
+    use next_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity, PathBase};
+    if name == "/components" {
+        return CommandSyntax::default();
+    }
+    let kind = if matches!(
+        name,
+        "/component-load" | "/component-trust" | "/provider-load"
+    ) {
+        ArgumentKind::Path {
+            base: PathBase::Cwd,
+            directories: false,
+            extensions: vec!["json".into()],
+        }
+    } else {
+        ArgumentKind::Entity(Entity::Component)
+    };
+    CommandSyntax::sequence(vec![ArgumentSpec::required("目标", kind)])
+}
+
+impl ParsedCommand {
+    fn parse(text: &str) -> Result<Self> {
+        let tokens = next_tui::command_syntax::tokenize(text);
+        let name = tokens
+            .first()
+            .map(|token| token.value.as_str())
+            .unwrap_or("");
         let command = COMMANDS
             .iter()
             .find(|command| command.name == name)
             .ok_or_else(|| Error::InvalidArguments("未知组件管理命令".into()))?;
-        let argument = words.next().unwrap_or("").trim();
+        let parsed = command_syntax(name)
+            .parse(text)
+            .map_err(Error::InvalidArguments)?;
+        let argument = parsed
+            .arguments
+            .first()
+            .map(|argument| argument.value.clone())
+            .unwrap_or_default();
         if !command.usage.is_empty() && argument.is_empty() {
             return Err(Error::InvalidArguments("组件管理命令缺少参数".into()));
         }
@@ -283,7 +348,11 @@ mod tests {
     #[test]
     fn registered_commands_parse_to_their_methods_without_splitting_the_argument() {
         for command in COMMANDS {
-            let input = format!("{}  路径 with spaces/配置.json  ", command.name);
+            if command.name == "/components" {
+                assert!(ParsedCommand::parse("/components extra").is_err());
+                continue;
+            }
+            let input = format!("{}  \"路径 with spaces/配置.json\"  ", command.name);
             let parsed = ParsedCommand::parse(&input).unwrap();
             assert_eq!(parsed.method, command.method);
             assert_eq!(parsed.argument, "路径 with spaces/配置.json");

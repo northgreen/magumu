@@ -9,7 +9,6 @@ use super::{
 use composition_compat::{ComponentValue, GuestContext};
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
-mod file_completion;
 
 /// 排队时固定身份，不能在await后重新从当前焦点推导原目标。
 /// handler身份补足owner身份：同一提供者也可能撤销后重新注册同名动作。
@@ -409,8 +408,9 @@ async fn invoke_builtin(
     match result {
         Ok(crate::actions::Outcome::Done(command)) => Ok(reply(&state.borrow(), command)),
         Ok(crate::actions::Outcome::Submit(text)) => execute_text(app, root, state, text).await,
-        Ok(crate::actions::Outcome::Complete) => {
-            file_completion::complete(app, root, state).await?;
+        Ok(crate::actions::Outcome::Complete) => Ok(reply(&state.borrow(), None)),
+        Ok(crate::actions::Outcome::AcceptCandidate) => {
+            super::argument_completion::accept(app, root, state).await?;
             Ok(reply(&state.borrow(), None))
         }
         Err(error) => {

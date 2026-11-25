@@ -331,8 +331,11 @@ incremental=false
             native_contract = contract("app.native_child")
             lua_contract = contract("app.lua_grandchild")
             grand_source = """return function(ctx,input)
+                local function list(values)
+                    return setmetatable(values, {__composition_list=true})
+                end
                 local native=ctx:require('app.native_child/v1')
-                local commands=ctx:require('ui.commands/v2')
+                local commands=ctx:require('ui.commands/v3')
                 local handler=ctx:object(ctx:describe('ui.command_handler/v2'), {
                     invoke=function()
                         local notice=ctx:variant('ui.command.execution/v2','Notice', {
@@ -341,8 +344,20 @@ incremental=false
                         return ctx:variant('Result','ok',notice)
                     end
                 })
-                commands:register(ctx:record('ui.command.description/v2', {
-                    name='/fullassembly',usage='',description='混合真实孙图',
+                commands:register(ctx:record('ui.command.description/v3', {
+                    syntax=ctx:record('ui.command.syntax/v1', {
+                        routes=list({ctx:record('ui.command.route/v1', {
+                            arguments=list({ctx:record('ui.command.argument_spec/v1', {
+                                id='正文',optional=true,
+                                kind=ctx:variant('ui.command.argument_kind/v1','RawTail', {
+                                    attachments=false
+                                })
+                            })}),
+                            options=list({}),
+                            placement=ctx:variant('ui.command.option_placement/v1','Anywhere',{})
+                        })})
+                    }),
+                    name='/fullassembly',usage='[正文]',description='混合真实孙图',
                     shortcut=ctx:variant('Option','none',nil),generation=ctx:integer('0',false)
                 }),handler)
                 return ctx:object(ctx:describe('app.lua_grandchild/v1'), {get=function() return input end})

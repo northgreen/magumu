@@ -344,12 +344,22 @@ def main():
                             "interface": "late.panel/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v2", "ui.commands/v2"],
+                        "requires": ["ui.desktop/v2", "ui.commands/v3"],
                         "entry": "activate",
                     }
                 )
             )
             command("/component-load " + str(panel_manifest), "NativePanelOne")
+            send("/native-argument na")
+            until(lambda: "晚编译 · 原生值" in visible(), "late native argument candidate")
+            send("\t")
+            until(
+                lambda: '/native-argument "native value"' in visible(),
+                "native completer edited only its argument",
+            )
+            assert "NativePanelOne" in visible()
+            assert "NativeCommandOne" not in visible(), "completion invoked its handler"
+            send("\x03")
             command("/native-probe ", "NativeCommandOne")
             # 原生模块在同一路径重新构建，旧映像租约不能被覆盖或被dlopen复用
             build("model", "Two")

@@ -6,6 +6,7 @@ pub(crate) enum Outcome {
     Done(Option<Command>),
     Submit(String),
     Complete,
+    AcceptCandidate,
 }
 pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descriptor> {
     // 动作清单由提供者声明，不从任何键位定义反推
@@ -50,6 +51,7 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "candidate.up",
         "candidate.down",
         "candidate.accept",
+        "candidate.submit",
         "candidate.dismiss",
         "edit.insert",
         "edit.submit",
@@ -339,7 +341,21 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         "candidate.accept" => {
             let pane = ui.pane();
+            if pane.completion.requires_validation(&pane.editor) {
+                return Ok(Outcome::AcceptCandidate);
+            }
             pane.completion.accept(&mut pane.editor);
+        }
+        "candidate.submit" => {
+            let pane = ui.pane();
+            if pane.completion.intercept_enter(&pane.editor) {
+                if pane.completion.requires_validation(&pane.editor) {
+                    return Ok(Outcome::AcceptCandidate);
+                }
+                pane.completion.accept(&mut pane.editor);
+            } else {
+                return Ok(Outcome::Submit(pane.editor.take()));
+            }
         }
         "candidate.dismiss" => ui.pane().completion.dismiss(),
         "edit.insert" => {

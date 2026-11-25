@@ -15,12 +15,12 @@
 | `ui.surface/v2` | commit接Batch，返回新树revision |
 | `ui.actions/v2` | register接Descriptor；snapshot返回描述列表 |
 | `ui.action_handler/v2` | invoke接Invocation，返回有界提示文本 |
-| `ui.commands/v2` | register接SlashCommand；snapshot返回命令列表 |
-| `ui.command_control/v2` | 注册可信命令，execute接Invocation并返回Result<Execution, AgentError> |
+| `ui.commands/v3` | register/register_completed原子登记SlashCommand.syntax、handler与可选Completer；complete只返回当前参数的值；snapshot返回命令列表 |
+| `ui.command_control/v3` | 注册可信命令及自有Completer，execute接Invocation并返回Result<Execution, AgentError> |
 | `ui.command_handler/v2` | invoke接Invocation并返回Result<Execution, AgentError> |
 | `ui.keymaps/v2` | snapshot返回Config，用户文件仍为严格version1 JSON |
 | `ui.editor/v2` | key接EditorRequest，返回Result<EditorReply, AgentError> |
-| `ui.completion/v2` | filter接Request，返回Result<Vec<Choice>, AgentError> |
+| `ui.completion/v3` | filter接包含v3命令描述的Request，只返回原目录内的Choice引用 |
 | `ui.content_类别/v2` | project接ContentRequest和只读ContentSource，返回Option<Document> |
 | `ui.content_source/v2` | read接Read，返回Result<ReadReply, AgentError> |
 | `ui.highlights/v2` | declare接Vec<Declaration>；snapshot返回声明及未赋值组 |

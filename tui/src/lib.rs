@@ -5,6 +5,7 @@
 mod actions;
 mod approval_commands;
 mod bindings;
+pub mod command_syntax;
 mod commands;
 mod editor;
 pub mod keymap;

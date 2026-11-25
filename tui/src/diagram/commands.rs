@@ -79,6 +79,13 @@ async fn activate(
             crate::SlashCommand {
                 name: "/diagram-source".into(),
                 usage: "[on|off]".into(),
+                syntax: crate::command_syntax::CommandSyntax::sequence(vec![
+                    crate::command_syntax::ArgumentSpec::required(
+                        "状态",
+                        crate::command_syntax::ArgumentKind::Enum(vec!["on".into(), "off".into()]),
+                    )
+                    .optional(),
+                ]),
                 description: "切换Mermaid图表与完整源码".into(),
                 shortcut: None,
                 generation: 0,

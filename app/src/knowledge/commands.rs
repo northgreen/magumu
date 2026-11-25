@@ -103,6 +103,7 @@ async fn activate(
             next_tui::SlashCommand {
                 name: "/knowledge-status".into(),
                 usage: String::new(),
+                syntax: Default::default(),
                 description: "查看维护开关、费用预留、实际usage和错误类型".into(),
                 shortcut: None,
                 generation: 0,

@@ -1429,6 +1429,7 @@ dependencies = [
  "next_agent",
  "next_diagram_worker",
  "next_tool_presenter",
+ "proptest",
  "pulldown-cmark",
  "ratatui",
  "serde",

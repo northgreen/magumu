@@ -10,6 +10,8 @@ use crate::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use next_agent::{Command, Result};
 pub(crate) fn resolve(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Value)> {
+    crate::components::argument_completion::invalidate(ui);
+    crate::commands::entities::refresh(ui);
     ui.sync_actions();
     if let Some(plan) = safety(ui, key) {
         ui.input_state.reset();
@@ -81,7 +83,13 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
             ui.message = reason;
             None
         }
-        Resolution::Target(Target::Action(action, args)) => {
+        Resolution::Target(Target::Action(mut action, args)) => {
+            if action == "candidate.submit" {
+                let pane = ui.pane();
+                if !pane.completion.intercept_enter(&pane.editor) {
+                    action = "edit.submit".into();
+                }
+            }
             if let Some(reason) = ui.unavailable_actions.get(&action) {
                 ui.message = reason.clone();
                 ui.input_state.cancel();
@@ -136,49 +144,9 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
     match crate::actions::execute(ui, &action, &args)? {
         Outcome::Done(command) => Ok(command),
         Outcome::Submit(text) => ui.command(text),
-        Outcome::Complete => {
-            complete_file(ui);
-            Ok(None)
-        }
-    }
-}
-fn complete_file(ui: &mut Ui) {
-    let text = ui.pane().editor.text.clone();
-    let Some(prefix) = text
-        .split_whitespace()
-        .last()
-        .and_then(|word| word.strip_prefix('@'))
-    else {
-        return;
-    };
-    let Some(agent) = ui.agent() else { return };
-    let relative = std::path::Path::new(prefix);
-    let parent = relative
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(std::path::Path::new("."));
-    let Ok(path) = next_agent::resolve(&agent.workspace, &parent.to_string_lossy(), false) else {
-        return;
-    };
-    let name = relative.file_name().unwrap_or_default().to_string_lossy();
-    let Ok(entries) = std::fs::read_dir(path) else {
-        return;
-    };
-    let mut names = entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(name.as_ref())
-        })
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    names.sort();
-    if let Some(found) = names.first() {
-        let replacement = parent.join(found).to_string_lossy().into_owned();
-        let cut = text.len() - prefix.len();
-        ui.pane().editor.text = format!("{}{}", &text[..cut], replacement);
-        ui.pane().editor.cursor = ui.pane().editor.text.len();
+        Outcome::Complete => Ok(None),
+        Outcome::AcceptCandidate => Err(next_agent::Error::InvalidTransition(
+            "异步候选需通过DesktopSession接受".into(),
+        )),
     }
 }

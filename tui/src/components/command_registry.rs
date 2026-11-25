@@ -9,9 +9,14 @@ use next_agent::{Application, Error, Result};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
+mod completer;
+pub use completer::{
+    ArgumentCompleter, ArgumentCompleterClient, CompleteArgument, CompleteInput, CompleteRequest,
+    CompleteValue,
+};
 /// 公开命令目录接口；受限业务执行能力位于独立command_control门面
-pub const INTERFACE: &str = "ui.commands/v2";
-pub(super) const CONTROL: &str = "ui.command_control/v2";
+pub const INTERFACE: &str = "ui.commands/v3";
+pub(super) const CONTROL: &str = "ui.command_control/v3";
 pub use super::builtin_commands::{CommandHandler, CommandHandlerClient};
 /// 返回命令处理器固定契约
 pub fn handler_contract() -> Contract {
@@ -28,7 +33,7 @@ fn control_contract() -> Contract {
 pub struct CommandDirectory {
     registry: Rc<Registry>,
 }
-#[component_interface(namespace = "ui", name = "commands", version = 2)]
+#[component_interface(namespace = "ui", name = "commands", version = 3)]
 impl CommandDirectory {
     /// 返回当前已发布目录及注册generation；候选cutover前不可见
     pub async fn snapshot(&self) -> composition_compat::Result<Vec<SlashCommand>> {
@@ -46,16 +51,56 @@ impl CommandDirectory {
         typed_registration(
             self.registry
                 .clone()
-                .register(caller, spec, callback.object, false)
+                .register(caller, spec, callback.object, None, false)
                 .await?,
         )
     }
+    /// 原子注册本命令语法、提示handler和参数提供者；三个对象共享owner/generation
+    pub async fn register_completed(
+        &self,
+        caller: GuestContext,
+        spec: SlashCommand,
+        callback: ObjectRef<CommandHandler>,
+        completer: ObjectRef<ArgumentCompleter>,
+    ) -> composition_compat::Result<TypedEffect<()>> {
+        typed_registration(
+            self.registry
+                .clone()
+                .register(caller, spec, callback.object, Some(completer.object), false)
+                .await?,
+        )
+    }
+    /// 只读计算当前自有参数的值候选，不调用命令handler
+    pub async fn complete(
+        &self,
+        caller: GuestContext,
+        request: CompleteRequest,
+    ) -> composition_compat::Result<Result<Vec<CompleteValue>>> {
+        Ok(self.registry.complete(caller, request).await)
+    }
 }
-pub(super) struct CommandControl {
+/// 受限注册与执行门面；类型公开不等于目录授权
+pub struct CommandControl {
     registry: Rc<Registry>,
 }
-#[component_interface(namespace = "ui", name = "command_control", version = 2)]
+#[component_interface(namespace = "ui", name = "command_control", version = 3)]
 impl CommandControl {
+    /// 原子登记可信命令及自有参数提供者，回执按同一owner撤销
+    pub async fn register_completed(
+        &self,
+        caller: GuestContext,
+        spec: SlashCommand,
+        callback: ObjectRef<CommandHandler>,
+        completer: ObjectRef<ArgumentCompleter>,
+    ) -> composition_compat::Result<TypedEffect<()>> {
+        typed_registration(
+            self.registry
+                .clone()
+                .register(caller, spec, callback.object, Some(completer.object), true)
+                .await?,
+        )
+    }
+    /// 注册可信宿主命令，可声明宿主路径基准及返回业务结果
     pub async fn register(
         &self,
         caller: GuestContext,
@@ -65,10 +110,11 @@ impl CommandControl {
         typed_registration(
             self.registry
                 .clone()
-                .register(caller, spec, callback.object, true)
+                .register(caller, spec, callback.object, None, true)
                 .await?,
         )
     }
+    /// 在真实调用者上下文执行原注册代次
     pub async fn execute(
         &self,
         caller: GuestContext,
@@ -136,8 +182,8 @@ mod contract_tests {
                 ),
             ]),
         };
-        public.interface.major = 2;
-        control.interface.major = 2;
+        public.interface.major = 3;
+        control.interface.major = 3;
         public.methods.get_mut("register").unwrap().arguments[0] =
             SlashCommand::shape(&mut public.types);
         control.methods.get_mut("register").unwrap().arguments[0] =
@@ -148,6 +194,25 @@ mod contract_tests {
             vec![Invocation::shape(&mut control.types)];
         control.methods.get_mut("execute").unwrap().output =
             Result::<Execution>::shape(&mut control.types);
+        let mut completed = public.methods["register"].clone();
+        completed.arguments.push(composition_compat::Shape::Object(
+            ArgumentCompleter::contract().interface,
+        ));
+        public
+            .methods
+            .insert("register_completed".into(), completed.clone());
+        control
+            .methods
+            .insert("register_completed".into(), completed);
+        let request = CompleteRequest::shape(&mut public.types);
+        let output = Result::<Vec<CompleteValue>>::shape(&mut public.types);
+        public.methods.insert(
+            "complete".into(),
+            Method {
+                arguments: vec![request],
+                output,
+            },
+        );
         assert_eq!(
             contract().fingerprint().unwrap(),
             public.fingerprint().unwrap()
@@ -207,12 +272,14 @@ mod contract_tests {
                                 spec: SlashCommand {
                                     name: "/spoof".into(),
                                     usage: String::new(),
+                                    syntax: Default::default(),
                                     description: "untrusted".into(),
                                     shortcut: None,
                                     generation: 1,
                                 },
                                 owner: owner.core_owner(),
                                 callback,
+                                completer: None,
                                 trusted: false,
                             },
                         )],
@@ -282,12 +349,14 @@ mod contract_tests {
                                 spec: SlashCommand {
                                     name: "/late".into(),
                                     usage: String::new(),
+                                    syntax: Default::default(),
                                     description: "迟到回调".into(),
                                     shortcut: None,
                                     generation: 1,
                                 },
                                 owner: owner.core_owner(),
                                 callback,
+                                completer: None,
                                 trusted: false,
                             },
                         )],
@@ -341,6 +410,7 @@ struct Entry {
     spec: SlashCommand,
     owner: composition_core::ActivationOwner,
     callback: Object,
+    completer: Option<Object>,
     trusted: bool,
 }
 impl super::registrations::OwnedRegistration for Entry {
@@ -390,13 +460,17 @@ fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("命令组件调用失败：{error}"))
 }
 fn validate(spec: &SlashCommand) -> Result<()> {
+    spec.syntax.validate().map_err(Error::Configuration)?;
+    if spec.usage != spec.syntax.usage() {
+        return Err(Error::Configuration("usage必须由syntax生成".into()));
+    }
     if !spec.name.starts_with('/')
         || spec.name.len() < 2
         || spec.name.len() > 40
         || !spec.name[1..]
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || "_-".contains(character))
-        || spec.usage.len() > 256
+        || spec.usage.len() > 8192
         || spec.description.is_empty()
         || spec.description.len() > 256
         || spec.generation != 0
@@ -438,6 +512,10 @@ pub(super) async fn install(
     application
         .interfaces()
         .declare_contract(handler_contract())
+        .map_err(bridge)?;
+    application
+        .interfaces()
+        .declare_contract(ArgumentCompleter::contract())
         .map_err(bridge)?;
     let registry = Rc::new(Registry {
         desktop: RefCell::new(None),
@@ -501,12 +579,59 @@ impl Registry {
         caller: GuestContext,
         mut spec: SlashCommand,
         callback: Object,
+        completer: Option<Object>,
         trusted: bool,
     ) -> composition_compat::Result<Effect> {
         if self.entries.borrow().len() >= 256 {
             return Err(foreign("命令目录最多256项"));
         }
         validate(&spec).map_err(foreign)?;
+        if let Some(completer) = &completer
+            && (completer.fingerprint() != ArgumentCompleter::contract().fingerprint()?
+                || !completer.originates_from(&self.runtime, caller.identity()))
+        {
+            return Err(foreign("参数提供者契约或owner无效"));
+        }
+        if !trusted
+            && spec.syntax.routes.iter().any(|route| {
+                route
+                    .arguments
+                    .iter()
+                    .chain(route.options.iter().filter_map(|o| o.value.as_ref()))
+                    .any(|arg| {
+                        matches!(arg.kind,
+                            crate::command_syntax::ArgumentKind::Path { ref base, .. }
+                            if *base != crate::command_syntax::PathBase::Configuration
+                        )
+                    })
+            })
+        {
+            return Err(foreign("公共命令不能授予宿主文件系统候选源"));
+        }
+        if completer.is_none()
+            && spec.syntax.routes.iter().any(|route| {
+                route
+                    .arguments
+                    .iter()
+                    .chain(
+                        route
+                            .options
+                            .iter()
+                            .filter_map(|option| option.value.as_ref()),
+                    )
+                    .any(|argument| {
+                        matches!(
+                            argument.kind,
+                            crate::command_syntax::ArgumentKind::Path {
+                                base: crate::command_syntax::PathBase::Configuration,
+                                ..
+                            }
+                        )
+                    })
+            })
+        {
+            return Err(foreign("配置相对路径必须由命令自有补全器提供候选"));
+        }
         if callback.fingerprint() != handler_contract().fingerprint()? {
             return Err(composition_compat::Error::ContractMismatch(
                 "ui.command_handler/v2".into(),
@@ -559,6 +684,7 @@ impl Registry {
                 spec,
                 owner: caller.core_owner(),
                 callback,
+                completer,
                 trusted,
             },
             &caller,
@@ -608,6 +734,11 @@ impl Registry {
         if entry.spec.generation != request.generation {
             return Err(Error::InvalidTransition("命令注册代次已变化".into()));
         }
+        entry
+            .spec
+            .syntax
+            .parse(&request.text)
+            .map_err(Error::InvalidArguments)?;
         let _lease = entry
             .owner
             .pin_live()

@@ -1,5 +1,5 @@
 //! 固定app运行后独立编译；公开DTO只定义协议，不把实现编入宿主
-use composition_compat::{Contract, InterfaceId, Method, Shape};
+use composition_compat::{Contract, ExportObject, InterfaceId, Method, Shape};
 use composition_native::{
     Wire,
     sdk::{Host, Module, NativeEffect},
@@ -182,17 +182,38 @@ async fn activate_panel(
         host.call(window, "focus", vec![]).await?;
     } else {
         let spec = SlashCommand {
+            syntax: Default::default(),
             name: "/native-probe".into(),
             usage: "".into(),
             description: "动态原生命令".into(),
             shortcut: None,
             generation: 0,
         };
-        host.call(registry, "register", vec![spec.into_wire()?, handler])
+        host.call(registry, "register", vec![spec.into_wire()?, handler.clone()])
             .await?;
+        register_argument(&host, registry, handler).await?;
         host.call(buffer, "open", vec![Wire::Bool(false)]).await?;
     }
     Ok(NativeEffect::read(Wire::Null))
+}
+async fn register_argument(host: &Host, registry: u64, handler: Wire) -> Result<(), String> {
+    use next_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity};
+    let syntax = CommandSyntax::sequence(vec![ArgumentSpec::required(
+        "原生值", ArgumentKind::Entity(Entity::Custom("late-native".into())),
+    )]);
+    let spec = SlashCommand { name: "/native-argument".into(), usage: syntax.usage(),
+        syntax, description: "晚编译原生参数候选".into(), shortcut: None, generation: 0 };
+    let completer = host.object(command_registry::ArgumentCompleter::contract(), |_, _, mut args| {
+        Box::pin(async move {
+            let input = command_registry::CompleteInput::from_wire(args.remove(0))?;
+            let values = vec![command_registry::CompleteValue { revision: 1,
+                value: "native value".into(), label: "原生值".into(),
+                description: format!("晚编译 · {}", input.parameter) }];
+            Ok(NativeEffect::read(Ok::<_, next_agent::Error>(values).into_wire()?))
+        })
+    })?;
+    host.call(registry, "register_completed", vec![spec.into_wire()?, handler, completer]).await?;
+    Ok(())
 }
 fn module() -> Module {
     let model = std::env::var("FIXTURE_KIND").unwrap_or_default() == "model";
@@ -208,7 +229,7 @@ fn module() -> Module {
                     method(
                         vec![
                             Shape::Object(id("ui", "desktop", 2)),
-                            Shape::Object(id("ui", "commands", 2)),
+                            Shape::Object(id("ui", "commands", 3)),
                         ],
                         Shape::Null,
                     ),

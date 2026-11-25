@@ -45,7 +45,9 @@ pub(super) fn render_completion(frame: &mut Frame, ui: &Ui, rect: Rect) {
             .highlight_symbol("▸ ")
             .highlight_style(theme(ui).style("ui.selected")),
         Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 3),
-        &mut ListState::default().with_selected(Some(selected)),
+        &mut ListState::default().with_selected(
+            (pane.completion.active || candidates[0].edit.is_none()).then_some(selected),
+        ),
     );
     let command = &candidates[selected];
     frame.render_widget(

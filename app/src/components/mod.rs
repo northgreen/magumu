@@ -383,6 +383,9 @@ impl Manager {
         Ok(format!("组件 {name} 已加载"))
     }
     async fn register(&self, config: &ComponentConfig) -> Result<Option<Registration>> {
+        if let ComponentTarget::Model { alias } = &config.target {
+            next_agent::components::model_directory::declare(&self.application, alias).await?;
+        }
         if let ComponentTarget::Tool { spec } = &config.target {
             let registration = self
                 .tools

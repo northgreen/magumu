@@ -69,6 +69,7 @@ pub struct Ui {
         BTreeMap<(crate::framework::BufferId, u16), crate::render::blocks::BlockLayout>,
     >,
     pub(crate) completion_owner: Option<composition_core::BindingId>,
+    pub(crate) native_completion: Option<composition_core::BindingId>,
     pub(crate) commands: Vec<crate::commands::SlashCommand>,
     /// 最近同步的业务权威副本，布局操作不创建业务Run
     pub snapshot: Snapshot,
@@ -428,6 +429,7 @@ impl Ui {
             tool_cards: Default::default(),
             block_layouts: Default::default(),
             completion_owner: None,
+            native_completion: None,
             commands: vec![],
             snapshot,
             selected_agent: 0,
@@ -606,8 +608,12 @@ impl Ui {
         if text.trim().is_empty() {
             return Ok(None);
         }
-        let mut words = text.split_whitespace();
+        let tokens = crate::command_syntax::tokenize(&text);
+        let mut words = tokens.iter().map(|token| token.value.as_str());
         let name = words.next().unwrap_or("");
+        if let Some(syntax) = crate::commands::builtin_syntax(name) {
+            syntax.parse(&text).map_err(Error::InvalidArguments)?;
+        }
         if matches!(name, "/yolo" | "/approve") {
             return crate::approval_commands::command(self, &text);
         }
@@ -682,7 +688,7 @@ impl Ui {
             "/taskdep" => {
                 let dependency = parse(words.next())?;
                 Command::CreateTask {
-                    title: words.collect::<Vec<_>>().join(" "),
+                    title: raw_after(&text, &tokens, 2),
                     acceptance: "User acceptance required".into(),
                     parent: None,
                     dependencies: vec![dependency],
@@ -799,12 +805,12 @@ impl Ui {
                 Command::Rework {
                     task,
                     revision: self.task_revision(task)?,
-                    instruction: words.collect::<Vec<_>>().join(" "),
+                    instruction: raw_after(&text, &tokens, 2),
                 }
             }
             "/answer" => Command::Answer {
                 interaction: parse(words.next())?,
-                answer: words.collect::<Vec<_>>().join(" "),
+                answer: raw_after(&text, &tokens, 2),
             },
             "/send" => Command::Send {
                 from: self
@@ -814,7 +820,7 @@ impl Ui {
                 to: parse(words.next())?,
                 task: None,
                 reply_to: None,
-                text: words.collect::<Vec<_>>().join(" "),
+                text: raw_after(&text, &tokens, 2),
             },
             "/model" => Command::ChangeModel {
                 agent: self
@@ -866,8 +872,8 @@ impl Ui {
             return Ok(text);
         };
         let mut attachments = String::new();
-        for word in text.split_whitespace() {
-            if let Some(relative) = word.strip_prefix('@') {
+        for token in crate::command_syntax::tokenize(&text) {
+            if let Some(relative) = token.value.strip_prefix('@') {
                 if relative.is_empty() {
                     continue;
                 }
@@ -893,4 +899,12 @@ impl Ui {
             .map(|t| t.revision)
             .ok_or_else(|| Error::Unknown(format!("task {id}")))
     }
+}
+
+/// 普通头部按token解释，正文直接截取原始字节，保留内部空白和引号
+fn raw_after(text: &str, tokens: &[crate::command_syntax::Token], index: usize) -> String {
+    tokens
+        .get(index)
+        .map(|token| text[token.range.start..].to_owned())
+        .unwrap_or_default()
 }

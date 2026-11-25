@@ -46,7 +46,7 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
             local p=protocol(ctx)
-            local service=ctx:object(ctx:describe('ui.completion/v2'),{filter=function(args)
+            local service=ctx:object(ctx:describe('ui.completion/v3'),{filter=function(args)
                 local request=args[1]
                 local choices={}
                 for _,command in ipairs(request.commands) do
@@ -57,9 +57,9 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
                         }
                     end
                 end
-                return p.output('ui.completion/v2','filter',{Ok=choices})
+                return p.output('ui.completion/v3','filter',{Ok=choices})
             end})
-            ctx:provide('ui.completion/v2',function() return service end)
+            ctx:provide('ui.completion/v3',function() return service end)
         end"#;
         let provider = application
             .mount(

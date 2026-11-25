@@ -6,11 +6,11 @@ Desktop保存焦点、每个Window的活动Mode、未完成序列和Hydra状态�
 
 ## 命令声明与执行分工
 
-`src/commands.rs` 的内置声明只包含名称、参数用法和说明，由内置命令提供者注册到 `ui.commands/v2`；动态命令也进入同一目录。目录生成的 generation 标识一次注册，和公开接口版本、Action version 分开
+`src/commands.rs` 的内置名称和说明以及 `src/commands/syntax.rs` 的语法由内置提供者注册到 `ui.commands/v3`；usage由语法生成，执行复用同一UTF-8词法范围。动态命令也进入同一目录。目录生成的 generation 标识一次注册，和公开接口版本、Action version 分开
 
 斜杠候选、F9命令面板、命令shortcut共享这些描述。候选和面板只填入命令词，Enter提交后转为 `command:/名称`；shortcut直接触发该动作。Keymap负责输入到动作的映射，Action派发负责固定Window/Buffer和异步调度，命令目录负责按原generation调用处理器，Coordinator确认业务提交
 
-描述、快捷键和普通回调返回的文本都不授予业务权限。公共命令只能返回Notice，受限 `ui.command_control/v2` 注册的内置处理器才可返回Builtin业务操作。回调返回后再次检查注册代次；业务结果入队前复核原Window/Buffer/agent。内置窗口命令允许主动切焦点，没有业务结果时不会误判为迟到提交
+描述、快捷键和普通回调返回的文本都不授予业务权限。公共命令只能返回Notice，受限 `ui.command_control/v3` 注册的内置处理器才可返回Builtin业务操作。回调返回后再次检查注册代次；业务结果入队前复核原Window/Buffer/agent。内置窗口命令允许主动切焦点，没有业务结果时不会误判为迟到提交
 
 外部Action在排队、取得调用租约后、返回提示前分别核对原目标和handler身份；节点的场景owner、树身份和revision在真正调用前复核。处理器可合法更新自己的场景，返回提示不会要求旧节点仍存在，但不能把提示转移到另一个焦点视图。取消等待保留core调用的busy互斥，旧失败只取消原输入generation
 

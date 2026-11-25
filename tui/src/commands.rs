@@ -13,17 +13,21 @@
 //! 返回 Builtin 业务操作需要受限 ui.command_control，不能靠描述、按键绑定
 //! 或返回一段看起来像命令的文本获得宿主权限
 use crate::editor::Editor;
+pub(crate) mod entities;
+mod syntax;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.command.description", version = 2)]
+#[component_value(name = "ui.command.description", version = 3)]
 /// 目录中的拥有型命令描述；名称与generation共同固定候选目标
 pub struct SlashCommand {
     /// 含前导斜杠的唯一命令词
     pub name: String,
-    /// 参数语法展示，不是解析器或权限声明
+    /// 由syntax生成的参数用法；注册时不接受不一致的双重声明
     pub usage: String,
+    /// 参数语法及只读候选源声明，不授予执行能力
+    pub syntax: crate::command_syntax::CommandSyntax,
     /// 面向用户的中文用途说明
     pub description: String,
     /// 可选键序列，由Keymap目录编译为command:动作
@@ -36,81 +40,62 @@ pub struct SlashCommand {
 /// 仅供内置提供者注册的静态元数据，不是执行函数表
 pub(crate) struct CommandTemplate {
     pub name: &'static str,
-    pub usage: &'static str,
     pub description: &'static str,
 }
 macro_rules! commands {
-    ($(($name:literal, $usage:literal, $description:literal)),* $(,)?) => {
+    ($(($name:literal, $description:literal)),* $(,)?) => {
         pub(crate) const COMMANDS: &[CommandTemplate] = &[
             $(CommandTemplate {
                 name: $name,
-                usage: $usage,
                 description: $description,
             }),*
         ];
     };
 }
 commands![
-    (
-        "/yolo",
-        "[on|off|status] [--agent ID|--workspace]",
-        "开关自动批准，默认当前agent"
-    ),
-    (
-        "/approve",
-        "[--agent ID|--workspace] add TOOL REGEX | list | remove ID | clear",
-        "管理按工具参数JSON匹配的自动批准正则"
-    ),
-    ("/keymap", "", "查看当前有效Keymap定义"),
-    (
-        "/theme",
-        "list|select NAME|reload|snapshot|group NAME",
-        "主题选择、重载与来源"
-    ),
-    ("/describe-key", "KEY", "解释按键，不执行动作"),
-    ("/vsplit", "", "左右分割当前窗口，共享 Buffer"),
-    ("/split", "", "上下分割当前窗口，共享 Buffer"),
-    ("/float", "", "当前窗口切换平铺或浮动"),
-    ("/close", "", "关闭当前窗口，保留 Buffer"),
-    ("/tabnew", "", "新建 Tab 展示当前 Buffer"),
-    ("/tabnext", "", "切换到下一个 Tab"),
-    ("/tabprev", "", "切换到上一个 Tab"),
-    ("/buffers", "", "查看 Buffer 和 Window 身份"),
-    ("/buffer", "BufferID", "切换当前窗口展示的 Buffer"),
-    ("/window", "WindowID", "切换窗口焦点"),
-    ("/agent", "名称 角色 [模型] [工作区]", "创建 agent"),
-    ("/task", "任务文本 | 验收条件", "创建未分配任务"),
-    ("/taskdep", "依赖任务ID 任务文本", "创建依赖任务"),
-    ("/assign", "任务ID agentID", "分配任务"),
-    ("/pause", "任务ID", "请求暂停任务"),
-    ("/resume", "任务ID", "恢复已暂停任务"),
-    ("/cancel", "任务ID", "取消任务及子任务"),
-    ("/handoff", "任务ID agentID", "交接任务执行权"),
-    ("/accept", "任务ID", "验收任务结果"),
-    ("/rework", "任务ID 返工要求", "退回任务返工"),
-    ("/answer", "请求ID allow|deny|回答文本", "回答授权或提问"),
-    ("/send", "agentID 消息文本", "向其他 agent 发消息"),
-    ("/model", "模型别名", "切换当前 agent 的模型"),
-    ("/stop", "agentID", "停用 agent 并取消其任务"),
-    ("/start", "agentID", "启用 agent"),
-    ("/worktree", "目标路径", "创建独立版本管理工作区"),
-    ("/role", "角色.json", "加载或更新角色配置"),
-    ("/load", "工具.json", "加载 Lua 工具定义"),
-    ("/unload", "工具名称", "卸载动态工具"),
-    ("/compress", "", "压缩当前 agent 的上下文"),
-    (
-        "/inspect",
-        "context [--page N] [-- 临时正文]",
-        "只读检视即将发送的统一上下文"
-    ),
-    ("/rebuild", "", "停用摘要并从原始历史重建"),
+    ("/yolo", "开关自动批准，默认当前agent"),
+    ("/approve", "管理按工具参数JSON匹配的自动批准正则"),
+    ("/keymap", "查看当前有效Keymap定义"),
+    ("/theme", "主题选择、重载与来源"),
+    ("/describe-key", "解释按键，不执行动作"),
+    ("/vsplit", "左右分割当前窗口，共享 Buffer"),
+    ("/split", "上下分割当前窗口，共享 Buffer"),
+    ("/float", "当前窗口切换平铺或浮动"),
+    ("/close", "关闭当前窗口，保留 Buffer"),
+    ("/tabnew", "新建 Tab 展示当前 Buffer"),
+    ("/tabnext", "切换到下一个 Tab"),
+    ("/tabprev", "切换到上一个 Tab"),
+    ("/buffers", "查看 Buffer 和 Window 身份"),
+    ("/buffer", "切换当前窗口展示的 Buffer"),
+    ("/window", "切换窗口焦点"),
+    ("/agent", "创建 agent"),
+    ("/task", "创建未分配任务"),
+    ("/taskdep", "创建依赖任务"),
+    ("/assign", "分配任务"),
+    ("/pause", "请求暂停任务"),
+    ("/resume", "恢复已暂停任务"),
+    ("/cancel", "取消任务及子任务"),
+    ("/handoff", "交接任务执行权"),
+    ("/accept", "验收任务结果"),
+    ("/rework", "退回任务返工"),
+    ("/answer", "回答授权或提问"),
+    ("/send", "向其他 agent 发消息"),
+    ("/model", "切换当前 agent 的模型"),
+    ("/stop", "停用 agent 并取消其任务"),
+    ("/start", "启用 agent"),
+    ("/worktree", "创建独立版本管理工作区"),
+    ("/role", "加载或更新角色配置"),
+    ("/load", "加载 Lua 工具定义"),
+    ("/unload", "卸载动态工具"),
+    ("/compress", "压缩当前 agent 的上下文"),
+    ("/inspect", "只读检视即将发送的统一上下文"),
+    ("/rebuild", "停用摘要并从原始历史重建"),
     (
         "/ctx-flush",
-        "",
         "保留原文和摘要，下一请求集中物化并应用待回收项"
     ),
-    ("/help", "", "显示命令帮助"),
-    ("/quit", "", "关闭运行时并退出"),
+    ("/help", "显示命令帮助"),
+    ("/quit", "关闭运行时并退出"),
 ];
 /// 构造尚未注册的描述；真正的generation由命令目录分配
 pub(crate) fn builtins() -> Vec<SlashCommand> {
@@ -118,21 +103,33 @@ pub(crate) fn builtins() -> Vec<SlashCommand> {
         .iter()
         .map(|command| SlashCommand {
             name: command.name.into(),
-            usage: command.usage.into(),
+            usage: syntax::builtin(command.name).usage(),
+            syntax: syntax::builtin(command.name),
             description: command.description.into(),
             shortcut: None,
             generation: 0,
         })
         .collect()
 }
+pub(crate) fn builtin_syntax(name: &str) -> Option<crate::command_syntax::CommandSyntax> {
+    COMMANDS
+        .iter()
+        .any(|command| command.name == name)
+        .then(|| syntax::builtin(name))
+}
 
-/// 候选只覆盖首个命令词；参数、多行内容和行中编辑不抢占输入
+/// 命令名与参数共享窗口局部选择；参数菜单默认不主动选中
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Completion {
     pub projection: Option<CandidateProjection>,
     pub catalogue: Vec<SlashCommand>,
     query: String,
+    query_cursor: usize,
     pub selected: usize,
+    pub active: bool,
+    pub values: Vec<(crate::command_syntax::Entity, String, String)>,
+    pub source_key: Option<(u64, Option<next_agent::Id>, String, u64)>,
+    pub path: Option<crate::components::argument_completion::Projection>,
     dismissed: bool,
 }
 #[derive(Clone, PartialEq, Eq)]
@@ -141,18 +138,41 @@ pub(crate) struct CandidateProjection {
     pub cursor: usize,
     pub commands: Vec<SlashCommand>,
 }
+/// 宿主已核验的展示条目；参数编辑不包含执行入口
+#[derive(Clone)]
+pub(crate) struct MenuItem {
+    pub name: String,
+    pub description: String,
+    pub usage: String,
+    pub edit: Option<crate::command_syntax::TextEdit>,
+}
 impl Completion {
-    pub fn candidates(&mut self, editor: &Editor) -> Vec<SlashCommand> {
-        if self.query != editor.text {
+    /// Esc 隐藏当前草稿的菜单后，不再刷新它的后台源；修改文本或光标会恢复。
+    pub fn allows_query(&self, editor: &Editor) -> bool {
+        !self.dismissed || self.query != editor.text || self.query_cursor != editor.cursor
+    }
+    pub fn candidates(&mut self, editor: &Editor) -> Vec<MenuItem> {
+        if self.query != editor.text || self.query_cursor != editor.cursor {
             self.query.clone_from(&editor.text);
+            self.query_cursor = editor.cursor;
             self.selected = 0;
+            self.active = false;
             self.dismissed = false;
         }
-        if self.dismissed
-            || editor.cursor != editor.text.len()
-            || !editor.text.starts_with('/')
-            || editor.text.chars().any(char::is_whitespace)
-        {
+        if self.dismissed || editor.text.contains('\n') {
+            return vec![];
+        }
+        let paths = self.path_candidates(editor);
+        if !paths.is_empty() {
+            return paths;
+        }
+        if !editor.text.starts_with('/') {
+            return vec![];
+        }
+        if editor.text.chars().any(char::is_whitespace) {
+            return self.parameters(editor);
+        }
+        if editor.cursor != editor.text.len() {
             return vec![];
         }
         let candidates = if let Some(projection) = &self.projection {
@@ -178,21 +198,147 @@ impl Completion {
         };
         self.selected = self.selected.min(candidates.len().saturating_sub(1));
         candidates
+            .into_iter()
+            .map(|command| MenuItem {
+                name: command.name,
+                description: command.description,
+                usage: command.usage,
+                edit: None,
+            })
+            .collect()
+    }
+    fn parameters(&self, editor: &Editor) -> Vec<MenuItem> {
+        use crate::command_syntax::{ArgumentKind, tokenize};
+        let tokens = tokenize(&editor.text);
+        let Some(command) = tokens.first().and_then(|token| {
+            self.catalogue
+                .iter()
+                .find(|command| command.name == token.value)
+        }) else {
+            return vec![];
+        };
+        let Some(context) = command.syntax.locate(&editor.text, editor.cursor) else {
+            return vec![];
+        };
+        let mut values = vec![];
+        for kind in &context.kinds {
+            match kind {
+                ArgumentKind::Literal(value) => values.push((value.clone(), "字面量".into())),
+                ArgumentKind::Enum(items) => {
+                    values.extend(items.iter().map(|value| (value.clone(), "枚举".into())))
+                }
+                ArgumentKind::Entity(entity) => values.extend(
+                    self.values
+                        .iter()
+                        .filter(|(source, _, _)| source == entity)
+                        .map(|(_, value, label)| (value.clone(), label.clone())),
+                ),
+                _ => {}
+            }
+        }
+        values.sort();
+        values.dedup_by(|a, b| a.0 == b.0);
+        values
+            .into_iter()
+            .filter(|(value, _)| value.starts_with(&context.prefix))
+            .take(100)
+            .filter_map(|(value, description)| {
+                let edit = context.edit(&editor.text, &value, true).ok()?;
+                Some(MenuItem {
+                    name: value,
+                    description,
+                    usage: command.usage.clone(),
+                    edit: Some(edit),
+                })
+            })
+            .collect()
+    }
+    fn path_candidates(&self, editor: &Editor) -> Vec<MenuItem> {
+        let Some(path) = self
+            .path
+            .as_ref()
+            .filter(|path| path.matches(&editor.text, editor.cursor))
+        else {
+            return vec![];
+        };
+        if !path.values.is_empty() {
+            return path
+                .values
+                .iter()
+                .filter(|value| value.value.starts_with(&path.context().prefix))
+                .filter_map(|value| {
+                    let directory = path.context().kinds.iter().any(|kind| {
+                        matches!(kind, crate::command_syntax::ArgumentKind::Path { .. })
+                    }) && value.value.ends_with(std::path::MAIN_SEPARATOR);
+                    let edit = path
+                        .context()
+                        .edit(&editor.text, &value.value, !directory)
+                        .ok()?;
+                    Some(MenuItem {
+                        name: value.label.clone(),
+                        description: value.description.clone(),
+                        usage: "Tab填入 · Enter执行原草稿".into(),
+                        edit: Some(edit),
+                    })
+                })
+                .collect();
+        }
+        path.entries
+            .iter()
+            .filter_map(|entry| {
+                let value = if path.attachment() {
+                    format!("@{}", entry.value)
+                } else {
+                    entry.value.clone()
+                };
+                let edit = path
+                    .context()
+                    .edit(&editor.text, &value, !entry.directory)
+                    .ok()?;
+                Some(MenuItem {
+                    name: entry.value.clone(),
+                    description: if entry.directory { "目录" } else { "文件" }.into(),
+                    usage: "Tab填入 · 输入前缀缩小范围".into(),
+                    edit: Some(edit),
+                })
+            })
+            .collect()
+    }
+    pub fn intercept_enter(&mut self, editor: &Editor) -> bool {
+        let candidates = self.candidates(editor);
+        !candidates.is_empty() && (self.active || candidates[0].edit.is_none())
+    }
+    pub fn requires_validation(&self, editor: &Editor) -> bool {
+        self.path
+            .as_ref()
+            .is_some_and(|path| path.matches(&editor.text, editor.cursor))
     }
     pub fn dismiss(&mut self) {
         self.dismissed = true;
     }
     pub fn navigate(&mut self, delta: isize, len: usize) {
         if len > 0 {
-            self.selected = (self.selected as isize + delta).rem_euclid(len as isize) as usize;
+            self.selected =
+                if !self.active && delta > 0 && self.query.chars().any(char::is_whitespace) {
+                    0
+                } else {
+                    (self.selected as isize + delta).rem_euclid(len as isize) as usize
+                };
+            self.active = true;
         }
     }
     pub fn accept(&mut self, editor: &mut Editor) {
         let candidates = self.candidates(editor);
         if let Some(command) = candidates.get(self.selected) {
-            // 补全不执行；空格让后续 Enter 明确进入提交路径
-            editor.text = format!("{} ", command.name);
-            editor.cursor = editor.text.len();
+            if let Some(edit) = &command.edit {
+                if let Ok(cursor) = edit.apply(&mut editor.text) {
+                    editor.cursor = cursor;
+                }
+            } else {
+                editor.text = format!("{} ", command.name);
+                editor.cursor = editor.text.len();
+            }
+            self.active = false;
         }
     }
 }

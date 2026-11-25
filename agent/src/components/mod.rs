@@ -8,6 +8,8 @@ pub mod inspection;
 pub mod journal;
 pub mod model;
 pub mod model_budget;
+pub mod model_directory;
+pub mod path_catalog;
 pub mod policy;
 pub mod provider_budget;
 pub mod providers;

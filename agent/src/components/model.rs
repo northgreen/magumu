@@ -182,6 +182,7 @@ fn foreign(error: Error) -> composition_compat::Error {
 pub async fn install(application: &Application, models: Models) -> Result<Models> {
     let mut clients = Models::new();
     for (alias, implementation) in models {
+        super::model_directory::declare(application, &alias).await?;
         let descriptor = contract(&alias);
         if let Ok(previous) = application.interfaces().describe(&interface(&alias)) {
             if previous.fingerprint().map_err(bridge)?

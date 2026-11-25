@@ -85,7 +85,22 @@ async fn activate(
         theme: instance.theme.clone(),
     })
     .export(&executor, owner.clone())?;
+    let completer = Rc::new(theme::ThemeCompleter {
+        theme: instance.theme.clone(),
+    })
+    .export(&executor, owner.clone())?;
     for spec in crate::commands::builtins() {
+        if spec.name == "/theme" {
+            instance
+                .directory
+                .register_completed(
+                    spec,
+                    ObjectRef::new(handler.clone())?,
+                    ObjectRef::new(completer.clone())?,
+                )
+                .await?;
+            continue;
+        }
         instance
             .directory
             .register(spec, ObjectRef::new(handler.clone())?)
@@ -95,7 +110,8 @@ async fn activate(
 }
 
 async fn load_file_command(text: &str) -> Result<Option<Command>> {
-    let mut words = text.split_whitespace();
+    let tokens = crate::command_syntax::tokenize(text);
+    let mut words = tokens.iter().map(|token| token.value.as_str());
     let name = words.next().unwrap_or("");
     if !matches!(name, "/role" | "/load") {
         return Ok(None);

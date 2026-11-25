@@ -7,6 +7,152 @@ use next_tui::{
     components::{DesktopSession, InputAction},
 };
 use std::{collections::BTreeMap, rc::Rc};
+#[tokio::test]
+async fn lua_argument_provider_can_only_supply_values_for_its_live_registration() {
+    tokio::task::LocalSet::new()
+        .run_until(argument_scenario())
+        .await;
+}
+async fn argument_scenario() {
+    use next_tui::components::command_registry as registry;
+    let (application, client, desktop, _root) = setup().await;
+    let mut loader = Loader::new(application.executor(), application.interfaces());
+    loader.backend("lua", composition_lua::LuaJit).unwrap();
+    let source = r#"return function(ctx)
+        local p=protocol(ctx)
+        local commands=ctx:require('ui.commands/v3')
+        local handler=ctx:object(ctx:describe('ui.command_handler/v2'),{
+            invoke=function() error('补全不得执行handler') end,
+        })
+        local completer=ctx:object(ctx:describe('ui.argument_completer/v1'),{
+            complete=function(args)
+                local value=args[1].prefix=='bad' and string.char(27)..'[31m' or 'blue sky'
+                return p.output('ui.argument_completer/v1','complete',{Ok={{
+                    value=value,label='蓝色',description='扩展自有值',revision=1,
+                }}})
+            end,
+        })
+        p.call(commands,'ui.commands/v3','register_completed',{{
+            name='/paint',usage='颜色',description='自有参数候选',
+            syntax={routes={{arguments={{id='颜色',optional=false,
+                kind={kind='Entity',[1]={kind='Custom',[1]='paint'}}}},
+                options={},placement='Anywhere'}}},
+        },handler,completer})
+    end"#;
+    let component = application
+        .mount(
+            loader
+                .load(Definition {
+                    name: "lua-argument".into(),
+                    backend: "lua".into(),
+                    source: support::lua(source),
+                    inject: vec![registry::INTERFACE.into()],
+                    provide: vec![],
+                })
+                .unwrap(),
+            composition_core::View::default(),
+        )
+        .await
+        .unwrap();
+    let scope = application
+        .scope("argument.test", vec![registry::INTERFACE.into()])
+        .await
+        .unwrap();
+    let directory = registry::CommandDirectoryClient::new(
+        scope.require(registry::INTERFACE).await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
+    let generation = directory
+        .snapshot()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|command| command.name == "/paint")
+        .unwrap()
+        .generation;
+    let values = directory
+        .complete(registry::CompleteRequest {
+            text: "/paint b".into(),
+            cursor: 8,
+            generation,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(values[0].value, "blue sky");
+    assert!(matches!(
+        directory
+            .complete(registry::CompleteRequest {
+                text: "/paint bad".into(),
+                cursor: 10,
+                generation,
+            })
+            .await
+            .unwrap(),
+        Err(Error::InvalidOutput(_))
+    ));
+    desktop
+        .dispatch(InputAction::Paste("/paint b".into()))
+        .await
+        .unwrap();
+    desktop
+        .dispatch(InputAction::Prepare {
+            width: 100,
+            height: 30,
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    desktop
+        .dispatch(InputAction::Key(KeyEvent::new(
+            KeyCode::Tab,
+            KeyModifiers::NONE,
+        )))
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        if desktop
+            .inspect()
+            .await
+            .unwrap()
+            .buffers
+            .iter()
+            .any(|buffer| buffer.text == "/paint \"blue sky\" ")
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        desktop
+            .inspect()
+            .await
+            .unwrap()
+            .buffers
+            .iter()
+            .any(|buffer| buffer.text == "/paint \"blue sky\" ")
+    );
+    assert!(desktop.take_action_reply().is_none());
+    application.retire(component).await.unwrap();
+    assert!(
+        directory
+            .complete(registry::CompleteRequest {
+                text: "/paint b".into(),
+                cursor: 8,
+                generation,
+            })
+            .await
+            .unwrap()
+            .is_err()
+    );
+    assert!(client.snapshot().await.unwrap().runs.is_empty());
+    scope.close().await.unwrap();
+    desktop.close().await.unwrap();
+    client.shutdown().await.unwrap();
+    application.shutdown().await.unwrap();
+    assert_eq!(application.executor().live_endpoints(), 0);
+}
 async fn wait_command(
     desktop: &DesktopSession,
     text: &str,
@@ -72,7 +218,7 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
             local desktop=ctx:require('ui.desktop/v2')
             local buffer=desktop:attach('test.commands','命令回调面板')
             buffer:update(buffer:revision(),'尚未执行')
-            local commands=ctx:require('ui.commands/v2')
+            local commands=ctx:require('ui.commands/v3')
             assert(not pcall(function() commands:execute('{}') end),'公开注册目录不能执行宿主命令')
             local forged='{"kind":"Builtin","value":{"command":'
                 ..'{"kind":"CreateTask","value":{"title":"forged",'
@@ -85,8 +231,11 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
                     Ok={kind='Notice',[1]=forged},
                 })
             end})
-            p.call(commands,'ui.commands/v2','register',{{
-                name='/probe',usage='文本',
+            p.call(commands,'ui.commands/v3','register',{{
+                name='/probe',usage='[文本]',
+                syntax={routes={{arguments={{id='文本',
+                    kind={kind='RawTail',attachments=false},optional=true}},
+                    options={},placement='Anywhere'}}},
                 description='动态命令',shortcut='Ctrl+q',
             },handler})
         end"#;
@@ -97,7 +246,7 @@ async fn lua_command_and_shortcut_share_dynamic_catalogue_and_unregister_without
                         name: "lua-commands".into(),
                         backend: "lua".into(),
                         source: support::lua(source),
-                        inject: vec!["ui.desktop/v2".into(), "ui.commands/v2".into()],
+                        inject: vec!["ui.desktop/v2".into(), "ui.commands/v3".into()],
                         provide: vec![],
                     })
                     .unwrap(),

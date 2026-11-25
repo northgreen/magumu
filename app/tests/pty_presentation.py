@@ -348,10 +348,16 @@ def main():
                     record["instructions"]["generation"] == 1
                     for record in records
                 )
-                assert all(
-                    record["instructions"]["digest"] in record["system_prompt"]
-                    for record in records
-                )
+                # inventory中的摘要标识冻结来源；system保留实际正文，不注入摘要噪声。
+                digests = {record["instructions"]["digest"] for record in records}
+                assert len(digests) == 1 and len(next(iter(digests))) == 64
+                for marker in ["ROLE_PRESENTATION", "GLOBAL_PRESENTATION_RULE",
+                               "PROJECT_PRESENTATION_RULE"]:
+                    assert all(marker in record["system_prompt"] for record in records)
+                    assert all(any(message["role"] == "system"
+                                   and marker in message["content"]
+                                   for message in request["messages"])
+                               for request in Model.requests)
                 native = native_renderer(
                     terminal, root, "LateDiagramOne", host_digest
                 )

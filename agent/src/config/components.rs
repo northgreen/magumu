@@ -416,6 +416,8 @@ fn privileged(name: &str) -> bool {
             "agent.policy",
             "agent.journal",
             "agent.workspace",
+            "agent.path_catalog",
+            "agent.model_directory_control",
             "agent.tools",
             "agent.tool_catalog",
             "agent.model_budget",

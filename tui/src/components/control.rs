@@ -26,6 +26,7 @@ mod contract_tests {
         ui.commands.push(crate::commands::SlashCommand {
             name: "/probe".into(),
             usage: String::new(),
+            syntax: Default::default(),
             description: "test".into(),
             shortcut: None,
             generation: 7,
@@ -254,6 +255,12 @@ impl Control {
             return Ok(response);
         }
         let notify = !matches!(input, InputAction::Prepare { .. } | InputAction::State);
+        super::argument_completion::schedule(
+            &self.application,
+            &self.root,
+            &self.state,
+            &self.changes,
+        );
         self.refresh_commands().await?;
         if matches!(
             input,
@@ -396,6 +403,22 @@ impl Control {
             };
         }
         if action.starts_with("command:") {
+            return super::action_dispatch::schedule(
+                &self.application,
+                &self.root,
+                &self.state,
+                &self.changes,
+                action,
+                args,
+            );
+        }
+        if matches!(action.as_str(), "candidate.accept" | "candidate.submit")
+            && self
+                .state
+                .borrow()
+                .pane_ref()
+                .is_some_and(|pane| pane.completion.requires_validation(&pane.editor))
+        {
             return super::action_dispatch::schedule(
                 &self.application,
                 &self.root,

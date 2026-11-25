@@ -129,7 +129,7 @@ pub fn defaults() -> Config {
                 bindings: bindings(&[
                     ("Up", "candidate.up"),
                     ("Down", "candidate.down"),
-                    ("Enter", "candidate.accept"),
+                    ("Enter", "candidate.submit"),
                     ("Tab", "candidate.accept"),
                     ("Esc", "candidate.dismiss"),
                 ]),

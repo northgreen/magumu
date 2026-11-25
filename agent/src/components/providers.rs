@@ -192,6 +192,7 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
             };
             for model in &provider.models {
                 let alias = provider.model_id(model);
+                super::model_directory::declare(application, &alias).await?;
                 if application
                     .provider(&super::model::interface(&alias))
                     .await

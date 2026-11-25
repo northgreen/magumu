@@ -88,6 +88,7 @@ async fn activate(
         let spec = next_tui::SlashCommand {
             name: name.into(),
             usage: String::new(),
+            syntax: Default::default(),
             description: description.into(),
             shortcut: None,
             generation: 0,

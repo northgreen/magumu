@@ -6,7 +6,7 @@ use composition_compat::{
 use next_agent::{Application, Error, Result};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 /// 可替换命令候选策略的稳定接口
-pub const INTERFACE: &str = "ui.completion/v2";
+pub const INTERFACE: &str = "ui.completion/v3";
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,7 +30,7 @@ mod tests {
             )]),
         };
         use composition_compat::ComponentValue;
-        previous.interface.major = 2;
+        previous.interface.major = 3;
         let mut types = BTreeMap::new();
         previous.methods.get_mut("filter").unwrap().arguments = vec![Request::shape(&mut types)];
         previous.methods.get_mut("filter").unwrap().output =
@@ -76,7 +76,7 @@ async fn mark_completion_offline(
 ) -> composition_compat::Result<()> {
     desktop.in_context(context).completion_offline().await
 }
-#[component_interface(namespace = "ui", name = "completion", version = 2)]
+#[component_interface(namespace = "ui", name = "completion", version = 3)]
 impl CompletionPolicy {
     pub fn filter(&self, request: Request) -> composition_compat::Result<Result<Vec<Choice>>> {
         let choices = if request.cursor == request.text.len()
@@ -99,7 +99,7 @@ impl CompletionPolicy {
     }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue)]
-#[component_value(name = "ui.completion.request", version = 2)]
+#[component_value(name = "ui.completion.request", version = 3)]
 #[serde(deny_unknown_fields)]
 /// 固定文本、字节光标和同一目录快照的候选请求
 pub struct Request {
@@ -136,6 +136,27 @@ pub(super) async fn refresh(
     root: &GuestContext,
     state: &Rc<RefCell<Ui>>,
 ) -> Result<()> {
+    {
+        let state = state.borrow();
+        if state.focused_kind() != Some(BufferKind::Editor) {
+            return Ok(());
+        }
+        let editor = &state.pane_ref().unwrap().editor;
+        if !editor.text.starts_with('/')
+            || editor.cursor != editor.text.len()
+            || editor.text.chars().any(char::is_whitespace)
+        {
+            return Ok(());
+        }
+    }
+    let provider = application.provider(INTERFACE).await.map_err(bridge)?;
+    if provider.is_some() && provider == state.borrow().native_completion {
+        // 内置前缀过滤是纯本地操作，不创建Scope或编码整份命令目录。
+        let mut state = state.borrow_mut();
+        state.pane().completion.projection = None;
+        state.completion_owner = provider;
+        return Ok(());
+    }
     let plan = {
         let mut state = state.borrow_mut();
         if state.focused_kind() != Some(BufferKind::Editor) {
@@ -165,12 +186,7 @@ pub(super) async fn refresh(
         empty(&mut state.borrow_mut(), None);
         return Ok(());
     }
-    if application
-        .provider(INTERFACE)
-        .await
-        .map_err(bridge)?
-        .is_none()
-    {
+    if provider.is_none() {
         empty(&mut state.borrow_mut(), Some("候选提供者离线"));
         return Ok(());
     }

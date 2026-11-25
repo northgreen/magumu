@@ -169,7 +169,7 @@ cargo run -p next-agents -- --keys /你的路径/keys.json
 
 明确退出时先恢复终端，随后请求应用根停止并排空已接受操作。界面组件关闭不直接调用agent.shutdown；应用宿主负责最终组件退役和Journal提交。panic hook 与RAII守卫在错误或panic路径恢复raw mode、粘贴模式、备用屏幕和光标，终端恢复不表示业务清理已成功
 
-内容、编辑器、候选策略和命令都通过共享core的[结构化协议](PROTOCOLS.md)调用。`ui.commands/v2`注册的命令会进入同一候选、F9面板和快捷键路由；Tab/Enter补全仍不执行，后续提交才调用处理器。公共处理器只能返回Execution::Notice，不能用Builtin分支或JSON文本伪装调度命令。卸载后撤销注册与临时浮窗，保留用户内容和视图
+内容、编辑器、候选策略和命令都通过共享core的[结构化协议](PROTOCOLS.md)调用。`ui.commands/v3`注册的命令会进入同一候选、F9面板和快捷键路由。命令名Tab/Enter只填词；参数菜单默认没有主动选中项，正常Enter仍提交，Tab或方向键主动选择后Enter才填参数。接受只替换光标所在参数，保留后续文本；支持引号、未闭合引号和Unicode路径。公共处理器只能返回Execution::Notice，不能用Builtin分支或JSON文本伪装调度命令。卸载后撤销注册与临时浮窗，保留用户内容和视图
 
 组件热替换的初始化写入私有UI草稿，提交前不改变旧文本、Surface、用户草稿、窗口焦点或视口。初始化失败丢弃候选；成功时一次切换并保留已有Buffer/Window身份。候选期间用户编辑或窗口状态改变会拒绝提交，保留用户操作与旧提供者，不重放Run。业务历史和宿主输入不由扩展候选覆盖
 

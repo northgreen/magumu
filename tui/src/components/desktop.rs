@@ -149,6 +149,11 @@ impl DesktopSession {
             .map_err(bridge)?;
         state.borrow_mut().native_editor = native_editor;
         super::completion::install(&application, &root.context()).await?;
+        let native_completion = application
+            .provider(super::completion::INTERFACE)
+            .await
+            .map_err(bridge)?;
+        state.borrow_mut().native_completion = native_completion;
         super::providers::install(
             &application,
             &root.context(),
@@ -323,6 +328,7 @@ impl DesktopSession {
     }
     /// 依次关闭服务Scope和UI根Scope，排空其受管资源；不关闭共享agent运行时
     pub async fn close(self) -> Result<()> {
+        super::argument_completion::drain(&self.state).await?;
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;
         self.root.close().await.map_err(bridge)
@@ -425,6 +431,11 @@ pub(super) fn dispatch(
                 crate::actions::Outcome::Done(value) => command = value,
                 crate::actions::Outcome::Submit(text) => command = ui.command(text)?,
                 crate::actions::Outcome::Complete => {}
+                crate::actions::Outcome::AcceptCandidate => {
+                    return Err(next_agent::Error::InvalidTransition(
+                        "异步候选需通过DesktopSession接受".into(),
+                    ));
+                }
             }
         }
     }
