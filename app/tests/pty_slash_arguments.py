@@ -109,6 +109,16 @@ def main():
 
         try:
             until(lambda: "Builder" in visible(), "初始agent")
+            # 选中两个命令中的第二条，再输入字符缩减为一条；绘制可能先于Prepare。
+            text("/task")
+            pause()
+            text("\x1b[A")
+            pause()
+            text("dep")
+            pause()
+            assert process.poll() is None, ("候选缩减不能令绘制越界", visible())
+            until(lambda: "1/1" in visible(), "单候选使用当前列表的选择索引")
+            clear()
             text("/yolo on")
             pause()
             text("\r")

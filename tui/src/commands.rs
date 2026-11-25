@@ -159,6 +159,15 @@ impl Completion {
             self.active = false;
             self.dismissed = false;
         }
+        let candidates = self.matching_candidates(editor);
+        // 所有来源共用选择边界；异步目录和参数候选也可能在文本未变时缩减。
+        self.selected = self.selected.min(candidates.len().saturating_sub(1));
+        if candidates.is_empty() {
+            self.active = false;
+        }
+        candidates
+    }
+    fn matching_candidates(&self, editor: &Editor) -> Vec<MenuItem> {
         if self.dismissed || editor.text.contains('\n') {
             return vec![];
         }
@@ -196,7 +205,6 @@ impl Completion {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        self.selected = self.selected.min(candidates.len().saturating_sub(1));
         candidates
             .into_iter()
             .map(|command| MenuItem {
@@ -391,5 +399,40 @@ mod tests {
         completion.accept(&mut editor);
         assert_eq!(editor.text, "/taskdep ");
         assert!(completion.candidates(&editor).is_empty());
+    }
+
+    #[test]
+    fn parameter_selection_follows_a_shrinking_and_empty_source() {
+        use crate::command_syntax::Entity;
+        let mut editor = Editor::default();
+        editor.insert("/assign ");
+        let mut completion = Completion {
+            catalogue: builtins(),
+            values: vec![
+                (Entity::Task, "1".into(), "first".into()),
+                (Entity::Task, "2".into(), "second".into()),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(completion.candidates(&editor).len(), 2);
+        completion.navigate(1, 2);
+        completion.navigate(1, 2);
+        assert_eq!(completion.selected, 1);
+
+        completion.values.pop();
+        assert_eq!(completion.candidates(&editor).len(), 1);
+        assert_eq!(completion.selected, 0);
+        completion.accept(&mut editor);
+        assert_eq!(editor.text, "/assign 1 ");
+
+        // 同一文本的源归零，也必须清除主动选择，不能让 Enter 沿用旧菜单。
+        editor.text = "/assign ".into();
+        editor.cursor = editor.text.len();
+        completion.candidates(&editor);
+        completion.navigate(1, 1);
+        completion.values.clear();
+        assert!(completion.candidates(&editor).is_empty());
+        assert_eq!(completion.selected, 0);
+        assert!(!completion.active);
     }
 }
