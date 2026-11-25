@@ -423,6 +423,7 @@ fn privileged(name: &str) -> bool {
             "agent.model_budget",
             "agent.provider_budget",
             "knowledge.semantic",
+            "configuration.control",
             "ui.desktop_control",
             "ui.desktop_engine",
             "ui.desktop_control_engine",

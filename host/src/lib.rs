@@ -2,6 +2,7 @@
 //!
 //! Runtime管理生命周期，LocalExecutor持有本线程的实现，Interfaces统一服务身份。
 //! 持有者须在退出LocalSet前显式shutdown；丢弃句柄只提交释放请求，不证明清理完成
+extern crate self as composition_host;
 use composition_compat::{
     Contract, Definition, Effect, Error, GuestContext, Interfaces, Loader, LocalExecutor,
     LocalFuture, Object, Result, Value,
@@ -9,6 +10,7 @@ use composition_compat::{
 use composition_core::{FiberId, FiberState, Runtime, Snapshot, View};
 mod assembly;
 pub mod authority;
+pub mod configuration;
 pub mod graph;
 pub mod language;
 pub mod ownership;
