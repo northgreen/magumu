@@ -28,7 +28,7 @@ async fn run() -> Result<()> {
     let mut config_path = None;
     let mut trust_project = false;
     let mut trust_components = Vec::new();
-    let mut demo = false;
+    let mut requested_model = None;
     let mut config_sources = false;
     let mut instruction_sources = false;
     let mut workspace = std::env::current_dir()?;
@@ -49,7 +49,13 @@ async fn run() -> Result<()> {
                 })?))
             }
             "--trust-project" => trust_project = true,
-            "--demo" => demo = true,
+            "--model" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| Error::Configuration("--model PROVIDER/MODEL".into()))?;
+                next_agent::model_catalog::split_reference(&value)?;
+                requested_model = Some(value);
+            }
             "--config-sources" => config_sources = true,
             "--instruction-sources" => instruction_sources = true,
             "--log-dir" => {
@@ -97,14 +103,15 @@ async fn run() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(concat!(
-                    "next-agents [--config FILE | --demo] [--workspace PATH]\n",
+                    "next-agents [--config FILE] [--workspace PATH]\n",
+                    "[--model PROVIDER/MODEL]（本次启动选择，不改配置）\n",
                     "配置工具：next-agents config schema|docs|check（不启动业务）\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
                     "[--prompt TEXT] [--trust-project]\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
                     "来源：--config-sources · --instruction-sources（查询后退出）\n",
                     "配置：显式 --config > NEXT_AGENTS_CONFIG；否则全局与可信项目分层\n",
-                    "无配置时离线演示，--demo 明确跳过自动配置\n",
+                    "无模型时保留配置引导；--memory 仅禁用磁盘历史\n",
                     "日志：--log-dir PATH · --log-level LEVEL · --no-log\n",
                     "默认日志位于用户状态目录，--memory 不关闭日志\n",
                     "TUI：F9 命令，Alt+1～4 视图，Ctrl+D 退出"
@@ -131,14 +138,7 @@ async fn run() -> Result<()> {
         project: project.root.clone(),
         project_trusted: trust_project,
     };
-    if demo && (selection.explicit.is_some() || selection.environment.is_some()) {
-        return Err(Error::Configuration("--demo 与显式配置互斥".into()));
-    }
-    let loaded = if demo {
-        sources::ConfigSnapshot::demo()
-    } else {
-        sources::load_config(&selection)?
-    };
+    let loaded = sources::load_config(&selection)?;
     // 与编辑器导出使用同一Schema；任何业务组件、日志或维护任务启动前完成。
     configuration::discovery::catalog(&loaded.document)?
         .compile()?
@@ -214,8 +214,7 @@ async fn run() -> Result<()> {
         let theme = config.theme.clone();
         // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
         diagnostics.protect_model_credentials(&config)?;
-        let mut models: Models =
-            BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+        let mut models: Models = BTreeMap::new();
         let tools = Tools::in_application(application.clone());
         let manager = components::Manager::install(application.clone(), tools.clone()).await?;
         manager.set_configuration(&loaded.document)?;
@@ -229,32 +228,7 @@ async fn run() -> Result<()> {
         models.extend(
             next_agent::components::providers::install(&application, &config.providers).await?,
         );
-        for component in &config.components {
-            if let ComponentTarget::Model { alias } = &component.target {
-                models
-                    .entry(alias.clone())
-                    .or_insert_with(|| Rc::new(DemoModel));
-            }
-        }
-        let model = config
-            .providers
-            .first()
-            .and_then(|provider| {
-                provider
-                    .models
-                    .first()
-                    .map(|model| provider.model_id(model))
-            })
-            .or_else(|| {
-                config.components.iter().find_map(|component| {
-                    if let ComponentTarget::Model { alias } = &component.target {
-                        Some(alias.clone())
-                    } else {
-                        None
-                    }
-                })
-            })
-            .unwrap_or_else(|| "demo".into());
+        let model = requested_model.clone().unwrap_or_default();
         if journal_path.is_none() && !memory {
             let root = workspace_root(&workspace)?;
             let hash = root

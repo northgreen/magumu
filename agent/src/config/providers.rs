@@ -39,11 +39,12 @@ pub struct ProviderConfig {
     pub options: serde_json::Value,
     /// 各模型身份和预算
     #[schemars(length(min = 1))]
+    #[schemars(with = "Vec<crate::model_catalog::RawModelDeclaration>")]
     pub models: Vec<ModelConfig>,
 }
 /// 模型能力声明与请求上限，独立于 Provider 的连接策略
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, remote = "Self")]
 pub struct ModelConfig {
     /// Provider 内的模型名，用于构成 Provider/Model 别名
     #[schemars(schema_with = "identity_schema")]
@@ -74,6 +75,29 @@ pub struct ModelConfig {
     #[serde(default = "object")]
     #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
     pub parameters: serde_json::Value,
+}
+impl serde::Serialize for ModelConfig {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+impl<'de> serde::Deserialize<'de> for ModelConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let mut value = super::document::deserialize(deserializer)?;
+        if let Some(object) = value.as_object_mut()
+            && !object.contains_key("name")
+            && let Some(model) = object.get("model").cloned()
+        {
+            object.insert("name".into(), model);
+        }
+        Self::deserialize(value).map_err(D::Error::custom)
+    }
 }
 /// 有界重试策略；发布任何模型事件后不得重放请求
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -160,8 +184,9 @@ impl ModelConfig {
     }
     /// 校验身份、输出/输入预算和参数对象，失败为 Configuration
     pub fn validate(&self) -> Result<()> {
-        if !identity(&self.name)
+        if !crate::model_catalog::valid_model_name(&self.name)
             || self.model.trim().is_empty()
+            || self.model.chars().any(char::is_control)
             || self.model.len() > MAX_MODEL_BYTES
             || self.output_limit.is_some_and(|limit| {
                 limit == 0
@@ -214,16 +239,19 @@ impl ProviderConfig {
                 "无效Provider身份、配额或重试策略".into(),
             ));
         }
-        let mut names = BTreeSet::new();
-        for model in &self.models {
+        let mut names = std::collections::BTreeMap::new();
+        for (index, model) in self.models.iter().enumerate() {
             model.validate()?;
-            if self.model_id(model).len() > 128 {
+            if self.model_id(model).len() > 256 {
                 return Err(Error::Configuration(
-                    "Provider/Model完整身份不能超过128字节".into(),
+                    "Provider/Model完整身份不能超过256字节".into(),
                 ));
             }
-            if !names.insert(&model.name) {
-                return Err(Error::Configuration("Provider内模型名称重复".into()));
+            if let Some(previous) = names.insert(&model.name, index) {
+                return Err(Error::Configuration(format!(
+                    "Provider {}: /models/{previous}/name 与 /models/{index}/name 有效名称重复",
+                    self.name,
+                )));
             }
         }
         Ok(())

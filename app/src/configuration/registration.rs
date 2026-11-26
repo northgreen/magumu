@@ -22,12 +22,16 @@ impl InstalledConfiguration {
     /// 从真实配置服务读取所属段，投影到既有启动便利 DTO；只在启动调用一次。
     pub async fn bootstrap(&self, mut config: next_agent::Config) -> Result<next_agent::Config> {
         let loaded_roles = config.roles.clone();
+        let loaded_catalogs = config.catalogs.clone();
+        let loaded_metadata = config.model_metadata.clone();
         self.agent
             .read()
             .await
             .map_err(bridge)?
             .value
             .apply(&mut config);
+        config.agent.catalogs = loaded_catalogs;
+        config.agent.model_metadata = loaded_metadata;
         config.theme = self.theme.read().await.map_err(bridge)?.value;
         config.knowledge = self.knowledge.read().await.map_err(bridge)?.value;
         // 提示词正文由来源加载器按可信根加载，不能被未展开的文件引用覆盖。
@@ -162,7 +166,29 @@ fn agent_value(document: &Json, definition: &composition_config::Definition) -> 
             value.insert(key.clone(), field.clone());
         }
     }
-    Ok(Json::Object(value))
+    let mut value = Json::Object(value);
+    let metadata = next_agent::model_catalog::resolve_document(&mut value)?;
+    // Reader保存物化能力，不在每次read重新读取外部目录。
+    if let Some(providers) = value.get_mut("providers").and_then(Json::as_array_mut) {
+        for provider in providers {
+            let name = provider["name"].as_str().unwrap_or("").to_owned();
+            if let Some(models) = provider.get_mut("models").and_then(Json::as_array_mut) {
+                for model in models {
+                    let alias = format!("{}/{}", name, model["name"].as_str().unwrap_or(""));
+                    if let Some(metadata) = metadata.get(&alias) {
+                        let fields = serde_json::to_value(&metadata.metadata)?;
+                        for (key, field) in fields.as_object().expect("metadata object") {
+                            if !matches!(key.as_str(), "context_length" | "max_output_tokens") {
+                                model[key] = field.clone();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    value["catalogs"] = serde_json::json!([]);
+    Ok(value)
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("配置装配：{error}"))

@@ -3,4 +3,5 @@
 //! 运行时与界面状态分别由 agent/host 和 TUI 持有；本库只提供宿主装配入口
 pub mod configuration;
 pub mod knowledge;
+pub mod model_catalog;
 pub mod sources;

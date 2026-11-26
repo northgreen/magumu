@@ -426,6 +426,15 @@ pub struct Snapshot {
     /// 当前进程组件诊断，不作为恢复授权依据
     #[serde(default)]
     pub components: Vec<ComponentStatus>,
+    /// 当前启动配置或运行时默认；不作为历史恢复偏好。
+    #[serde(default)]
+    pub default_model: Option<String>,
+    /// configuration、runtime 或 declaration_order。
+    #[serde(default)]
+    pub default_model_source: String,
+    /// 最近身份选择的 requested/resolved/reason，用于终端和 inspect。
+    #[serde(default)]
+    pub model_selections: BTreeMap<Id, BTreeMap<String, String>>,
 }
 /// 组件运行观测，不用于持久化执行权或判断外部副作用是否完成
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -683,6 +692,8 @@ pub enum Command {
     },
     /// 更新实时角色，后续执行和等待授权不得使用旧权限
     UpdateRole(Role),
+    /// 仅修改当前应用实例后续选择与回退的默认模型。
+    SetDefaultModel(String),
     /// 切换 agent 的模型绑定
     ChangeModel {
         /// 目标 Agent ID
@@ -723,6 +734,7 @@ impl Command {
             Self::Send { .. } => "Send",
             Self::UpdateRole(_) => "UpdateRole",
             Self::ChangeModel { .. } => "ChangeModel",
+            Self::SetDefaultModel(_) => "SetDefaultModel",
             Self::Compress { .. } => "Compress",
             Self::RegisterProvider(_) => "RegisterProvider",
         }

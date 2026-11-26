@@ -7,6 +7,10 @@ use serde_json::{Map, Value};
 use std::fmt;
 
 struct Unique(Value);
+/// Serde直接入口同样保留重复键检查，不能先经过普通Value吞掉重复。
+pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+    Unique::deserialize(d).map(|value| value.0)
+}
 impl<'de> Deserialize<'de> for Unique {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         d.deserialize_any(UniqueVisitor)

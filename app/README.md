@@ -19,10 +19,10 @@ cargo build -p next-agents -p next_diagram_worker --bins
 两者须位于同一目录。`sh app/package.sh /path/to/install`构建并复制两者及推荐配置，默认release；`NEXT_AGENTS_PROFILE=dev`选择开发构建。worker缺失会明确错误并显示图表原文
 
 ```sh
-cargo run -p next-agents -- --demo --memory
+cargo run -p next-agents -- --memory
 ```
 
-`--demo` 明确启动离线演示模型；无自动配置时默认也使用演示。输入任务后调用真实的本地目录读取工具并显示结果；演示模型不提供通用推理
+此命令打开调度台；无模型时保留配置引导，生成返回 `NoAvailableModel`。接入方式见[模型目录](MODELS.md)，`--memory` 仅表示使用内存历史
 
 使用 `/agent 审查员 reviewer` 创建第二个 agent；Alt+2 查看和分配任务，Alt+3 处理提问和授权，Alt+1 返回 agent 视图，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4
 
@@ -131,7 +131,7 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 
 ```text
 --config PATH
---demo
+--model PROVIDER/MODEL
 --trust-project
 --config-sources
 --instruction-sources

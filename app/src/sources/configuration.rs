@@ -221,7 +221,11 @@ fn validate_document(value: &Value, path: &Path, final_layer: bool) -> SourceRes
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
 }
 fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
-    for (array, field) in [("roles", "system_prompt_file"), ("components", "path")] {
+    for (array, field) in [
+        ("roles", "system_prompt_file"),
+        ("components", "path"),
+        ("catalogs", "path"),
+    ] {
         let Some(entries) = layer.get_mut(array).and_then(Value::as_array_mut) else {
             continue;
         };

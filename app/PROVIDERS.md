@@ -31,7 +31,7 @@
 }
 ```
 
-用`--config 配置.json`加载，设置密钥环境变量后启动。agent使用稳定名称`primary/fast`，例如`/model primary/fast`；模型的name是本地名称，model是发给API的实际ID。没有配置Provider时可用离线demo模型；指定的Adapter缺失或不兼容时会报错，不退回demo或其他协议
+用`--config 配置.json`加载，设置密钥环境变量后启动。agent使用稳定名称`primary/fast`，例如`/model primary/fast`。字段说明由`config docs`从Schema导出，目录导入和选择见[模型目录](MODELS.md)。无模型生成返回`NoAvailableModel`；Adapter装配和HTTP错误保持原错误
 
 Provider名称与模型本地名称只能包含ASCII字母、数字、点、下划线和横线，组合后的provider/model完整身份最长128字节。Provider名称全局唯一，模型name在Provider内唯一；不把进程内句柄写入业务Journal。运行时载入的Provider下次启动仍需放入配置，缺失模型会明确报错，不做旧别名映射
 

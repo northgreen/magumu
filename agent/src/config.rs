@@ -85,7 +85,7 @@ impl Role {
     }
 }
 /// 严格 version2 启动便利聚合；字段由各所有者定义，未知字段仍拒绝
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// Agent 所有者定义的角色、模型与执行设置，共用原根字段布局。
@@ -106,6 +106,55 @@ pub struct Config {
     pub version: u32,
 }
 const CONFIG_VERSION: u32 = 2;
+impl<'de> serde::Deserialize<'de> for Config {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let mut value = document::deserialize(deserializer)?;
+        let object = value
+            .as_object_mut()
+            .ok_or_else(|| D::Error::custom("配置须为对象"))?;
+        let schema = schemars::schema_for!(declarations::AgentSettings);
+        let keys = schema
+            .get("properties")
+            .and_then(|v| v.as_object())
+            .expect("AgentSettings object schema");
+        let mut agent = serde_json::Map::new();
+        for key in keys.keys() {
+            if let Some(value) = object.remove(key) {
+                agent.insert(key.clone(), value);
+            }
+        }
+        let agent =
+            serde_json::from_value(serde_json::Value::Object(agent)).map_err(D::Error::custom)?;
+        let version = object
+            .remove("version")
+            .ok_or_else(|| D::Error::custom("missing field version"))?;
+        let version = serde_json::from_value(version).map_err(D::Error::custom)?;
+        let theme = match object.remove("theme") {
+            Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
+            None => theme::ThemeConfig::default(),
+        };
+        let knowledge = match object.remove("knowledge") {
+            Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
+            None => next_knowledge::MaintenanceConfig::default(),
+        };
+        let components =
+            serde_json::from_value(object.remove("components").unwrap_or(serde_json::json!([])))
+                .map_err(D::Error::custom)?;
+        if let Some(key) = object.keys().next() {
+            return Err(D::Error::custom(format!("unknown field `{key}`")));
+        }
+        Ok(Self {
+            agent,
+            theme,
+            knowledge,
+            components,
+            version,
+        })
+    }
+}
 pub(super) const MAX_RETENTION: usize = 1024;
 const MAX_LUA_SOURCE_BYTES: usize = 131072;
 
@@ -184,7 +233,26 @@ impl Config {
     ///
     /// 不负责自动发现/项目信任；文件错误为 Io，格式/大小/空提示词为 Configuration
     pub fn load(path: &Path) -> Result<Self> {
-        let mut config = Self::parse(&read_config_text(path)?)?;
+        let mut document = Self::parse_document(&read_config_text(path)?)?;
+        if let Some(catalogs) = document
+            .get_mut("catalogs")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for catalog in catalogs {
+                if let Some(file) = catalog.get("path").and_then(|p| p.as_str())
+                    && Path::new(file).is_relative()
+                {
+                    catalog["path"] = path
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .join(file)
+                        .to_string_lossy()
+                        .into_owned()
+                        .into();
+                }
+            }
+        }
+        let mut config = Self::parse(&document.to_string())?;
         for role in &mut config.roles {
             if let Some(file) = &role.system_prompt_file {
                 if !role.system_prompt.is_empty() {

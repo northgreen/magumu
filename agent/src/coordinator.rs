@@ -17,6 +17,8 @@ pub(crate) enum Input {
     Command(Command, oneshot::Sender<Result<Id>>),
     PreparedLua(Box<PreparedLua>),
     Snapshot(oneshot::Sender<Snapshot>),
+    /// core 目录已完成准备后的当前发布顺序；不改变在途 Run。
+    ModelAvailability(Vec<String>),
     /// 仅冻结读输入；投影在Actor外等待，不经过命令确认/检查点写入。
     Inspect {
         agent: Id,
@@ -68,6 +70,15 @@ impl Client {
         crate::components::coordinator::command(self, command).await
     }
     pub(crate) async fn raw_command(&self, command: Command) -> Result<Id> {
+        let available = crate::components::model_directory::snapshot(&self.application)
+            .await?
+            .into_iter()
+            .map(|entry| entry.alias)
+            .collect();
+        self.tx
+            .send(Input::ModelAvailability(available))
+            .await
+            .map_err(|_| Error::Interrupted)?;
         if let Command::CreateWorkspace { root, destination } = command {
             create_worktree(&workspace_root(&root)?, &destination).await?;
             return Ok(0);
@@ -129,6 +140,15 @@ impl Client {
         receiver.await.map_err(|_| Error::Interrupted)?
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
+        let available = crate::components::model_directory::snapshot(&self.application)
+            .await?
+            .into_iter()
+            .map(|entry| entry.alias)
+            .collect();
+        self.tx
+            .send(Input::ModelAvailability(available))
+            .await
+            .map_err(|_| Error::Interrupted)?;
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::Snapshot(tx))
@@ -225,6 +245,7 @@ pub(crate) struct Engine {
     pub snapshot: Snapshot,
     pub config: AgentSettings,
     pub models: Models,
+    pub available_models: Vec<String>,
     pub tools: Tools,
     pub journal: Option<crate::components::journal::JournalClient>,
     pub checkpoints: Vec<Snapshot>,
@@ -360,11 +381,10 @@ fn start_host_with_knowledge(
     }
     for agent in snapshot.agents.values() {
         if !snapshot.roles.contains_key(&agent.role)
-            || !models.contains_key(&agent.model)
             || !snapshot.sessions.contains_key(&agent.session)
         {
             return Err(Error::Configuration(
-                "recovered agent references missing role/model/session".into(),
+                "recovered agent references missing role/session".into(),
             ));
         }
     }
@@ -399,6 +419,13 @@ fn start_host_with_knowledge(
         snapshot.lua_tools.retain(|d| d.name != definition.name);
         snapshot.lua_tools.push(definition.clone());
     }
+    snapshot.default_model = config.default_model.clone();
+    snapshot.default_model_source = if config.default_model.is_some() {
+        "configuration"
+    } else {
+        "declaration_order"
+    }
+    .into();
     let engine = Engine {
         knowledge,
         historians: BTreeMap::new(),
@@ -416,6 +443,7 @@ fn start_host_with_knowledge(
         snapshot,
         config,
         models,
+        available_models: vec![],
         tools,
         journal: None,
         checkpoints: vec![],
@@ -477,6 +505,23 @@ fn start_host_with_knowledge(
         {
             engine.storage_error = Some(error);
             engine.stopping = true;
+        }
+        if !engine.stopping {
+            match crate::components::model_directory::snapshot(&application).await {
+                Ok(entries) => {
+                    engine.update_model_availability(
+                        entries.into_iter().map(|entry| entry.alias).collect(),
+                    );
+                    let ids = engine.snapshot.agents.keys().copied().collect::<Vec<_>>();
+                    for id in ids {
+                        let _ = engine.resolve_agent_model(id);
+                    }
+                }
+                Err(error) => {
+                    engine.storage_error = Some(error);
+                    engine.stopping = true;
+                }
+            }
         }
         if !engine.stopping
             && let Err(error) = engine.tools.ready().await
@@ -631,6 +676,9 @@ fn start_host_with_knowledge(
                     };
                     let result = engine.storage_error.clone().map_or(result, Err);
                     engine.confirm_command(kind, reply, result);
+                }
+                Input::ModelAvailability(available) => {
+                    engine.update_model_availability(available);
                 }
                 Input::Snapshot(reply) => {
                     if let Ok(components) = engine.lua.status().await {

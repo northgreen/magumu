@@ -69,6 +69,8 @@ impl PortableValue for ToolExecution {
     }
 }
 wire_struct!(snapshot, Snapshot, "agent.snapshot", {
+    default_model: Option<String>, default_model_source: String,
+    model_selections: BTreeMap<Id, BTreeMap<String, String>>,
     approval: ApprovalPolicy, sequence: u64, next_id: Id,
     agents: BTreeMap<Id, Agent>, tasks: BTreeMap<Id, Task>,
     sessions: BTreeMap<Id, Session>, runs: BTreeMap<Id, Run>,

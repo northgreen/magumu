@@ -38,10 +38,10 @@
 ```sh
 cargo run -p next-agents -- --config dist/config.example.json
 cargo run -p next-agents -- --trust-project --memory
-cargo run -p next-agents -- --demo --memory --no-log
+cargo run -p next-agents -- --memory --no-log
 ```
 
-`--demo` 明确跳过自动配置，与 `--config`/`NEXT_AGENTS_CONFIG` 互斥。不配置任何文件时仍保留离线演示入口
+无模型时仍可打开配置引导；生成操作返回 `NoAvailableModel`，不会产生模拟回答。模型目录操作见[模型目录](MODELS.md)，字段说明由 `config docs` 从所属Schema导出
 
 ## 指令文件与请求快照
 

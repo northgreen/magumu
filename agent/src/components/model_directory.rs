@@ -1,7 +1,7 @@
 //! 公开模型别名的只读目录；不从内部接口名称逆解别名，不含连接或凭据
 use crate::{Application, Error, Result};
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object, component_interface};
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 /// 只读目录和受管元数据登记接口；登记不会装配或调用模型
 pub const INTERFACE: &str = "agent.model_directory/v1";
 /// 当前可发现模型及其真实提供者代次
@@ -23,7 +23,7 @@ pub struct ModelDirectory {
     #[input]
     application: Application,
     #[input]
-    aliases: Rc<RefCell<BTreeSet<String>>>,
+    aliases: Rc<RefCell<Vec<String>>>,
 }
 #[component_interface(namespace = "agent", name = "model_directory", version = 1)]
 impl ModelDirectory {
@@ -48,7 +48,7 @@ impl ModelDirectory {
     }
 }
 struct ModelDirectoryControl {
-    aliases: Rc<RefCell<BTreeSet<String>>>,
+    aliases: Rc<RefCell<Vec<String>>>,
 }
 #[component_interface(namespace = "agent", name = "model_directory_control", version = 1)]
 impl ModelDirectoryControl {
@@ -62,7 +62,9 @@ impl ModelDirectoryControl {
                 "模型目录别名无效或超限".into(),
             ));
         }
-        self.aliases.borrow_mut().insert(alias);
+        if !self.aliases.borrow().contains(&alias) {
+            self.aliases.borrow_mut().push(alias);
+        }
         Ok(())
     }
 }
@@ -87,7 +89,7 @@ pub async fn ensure(application: &Application) -> Result<()> {
     application
         .install::<ModelDirectory>(ModelDirectoryInputs {
             application: application.clone(),
-            aliases: Rc::new(RefCell::new(BTreeSet::new())),
+            aliases: Rc::new(RefCell::new(Vec::new())),
         })
         .await
         .map_err(bridge)?;
@@ -112,4 +114,30 @@ pub async fn declare(application: &Application, alias: &str) -> Result<()> {
 }
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(error.to_string())
+}
+
+/// 经 core 查询当前真实提供者；卸载项从可用快照立即移除。
+pub async fn snapshot(application: &Application) -> Result<Vec<Entry>> {
+    ensure(application).await?;
+    let scope = application
+        .scope("model.selection", vec![INTERFACE.into()])
+        .await
+        .map_err(bridge)?;
+    let result = async {
+        let object = scope.require(INTERFACE).await.map_err(bridge)?;
+        ModelDirectoryClient::new(object, scope.context())
+            .map_err(bridge)?
+            .snapshot()
+            .await
+            .map_err(bridge)
+    }
+    .await;
+    let cleanup = scope.close().await.map_err(bridge);
+    match result {
+        Ok(entries) => {
+            cleanup?;
+            Ok(entries)
+        }
+        Err(error) => Err(error),
+    }
 }

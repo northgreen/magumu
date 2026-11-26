@@ -73,7 +73,12 @@ fn usage() -> Error {
     )
 }
 /// 检查与导出只发现声明，不初始化组件、日志或维护任务。
-pub fn command(arguments: impl Iterator<Item = String>) -> Result<()> {
+pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
+    let first = arguments.next().ok_or_else(usage)?;
+    if first == "models" {
+        return crate::model_catalog::command(arguments);
+    }
+    let arguments = std::iter::once(first).chain(arguments);
     let options = Options::parse(arguments)?;
     let standalone = matches!(options.component.as_deref(), Some("keymap" | "startup"));
     if options.action == "check" && standalone {

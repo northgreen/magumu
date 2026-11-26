@@ -5,13 +5,26 @@ use super::*;
 ///
 /// 不包含主题、知识维护或第三方组件设置，不能读取其他组件的配置。
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, remote = "Self")]
 pub struct AgentSettings {
     /// 启动角色；最终合成必须至少一个，权限仍由 Role::validate 检查。
     #[schemars(length(min = 1))]
     pub roles: Vec<Role>,
     /// Provider 连接、Adapter 和模型预算；服务可用性在运行时检查。
     pub providers: Vec<ProviderConfig>,
+    /// 自包含模型元数据目录，启动时冻结；来源冲突须显式解决。
+    #[serde(default)]
+    pub catalogs: Vec<crate::model_catalog::CatalogReference>,
+    /// 新 agent 和缺失模型的默认 provider/model；省略时用声明顺序首项。
+    /// 只按第一个斜杠分隔，目标缺失产生回退，语法错误拒绝。
+    /// 运行时默认仅影响之后的选择，不修改已有 agent 或用户文件。
+    #[serde(default)]
+    #[schemars(regex(pattern = r"^[A-Za-z0-9._-]+/\S(?:[^\x00-\x1F\x7F]*\S)?$"))]
+    pub default_model: Option<String>,
+    /// 已解析能力和逐字段来源；程序内冻结数据，不接受磁盘输入。
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub model_metadata: BTreeMap<String, crate::model_catalog::ResolvedMetadata>,
     /// 同时运行的 agent 数量，正整数；修改需要重启。
     #[serde(default = "parallel")]
     #[schemars(range(min = 1))]
@@ -69,6 +82,9 @@ impl AgentSettings {
         }
         self.validate_roles()?;
         providers::validate(&self.providers)?;
+        if let Some(reference) = &self.default_model {
+            crate::model_catalog::split_reference(reference)?;
+        }
         self.retrieval.validate(&self.providers)?;
         self.validate_tools()
     }
@@ -121,6 +137,9 @@ impl AgentSettings {
         Self {
             roles: demo_roles(),
             providers: vec![],
+            catalogs: vec![],
+            default_model: None,
+            model_metadata: BTreeMap::new(),
             max_agents: parallel(),
             max_per_model: parallel(),
             max_steps: steps(),
@@ -130,6 +149,28 @@ impl AgentSettings {
             retrieval: Default::default(),
             lua_tools: vec![],
         }
+    }
+}
+
+impl serde::Serialize for AgentSettings {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+impl<'de> serde::Deserialize<'de> for AgentSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let mut document = super::document::deserialize(deserializer)?;
+        let metadata =
+            crate::model_catalog::resolve_document(&mut document).map_err(D::Error::custom)?;
+        let mut settings = Self::deserialize(document).map_err(D::Error::custom)?;
+        settings.model_metadata = metadata;
+        Ok(settings)
     }
 }
 

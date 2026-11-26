@@ -763,11 +763,7 @@ impl Ui {
                     .next()
                     .ok_or_else(|| Error::InvalidArguments("role".into()))?
                     .into();
-                let model = words
-                    .next()
-                    .map(str::to_owned)
-                    .or_else(|| self.agent().map(|a| a.model.clone()))
-                    .unwrap_or_else(|| "demo".into());
+                let model = words.next().map(str::to_owned).unwrap_or_default();
                 let workspace = words
                     .next()
                     .map(std::path::PathBuf::from)
@@ -834,16 +830,34 @@ impl Ui {
                 reply_to: None,
                 text: raw_after(&text, &tokens, 2),
             },
-            "/model" => Command::ChangeModel {
-                agent: self
-                    .agent()
-                    .ok_or_else(|| Error::Unknown("agent".into()))?
-                    .id,
-                model: words
+            "/model" => {
+                let model = words
                     .next()
-                    .ok_or_else(|| Error::InvalidArguments("model name".into()))?
-                    .into(),
-            },
+                    .ok_or_else(|| Error::InvalidArguments("model name".into()))?;
+                if model == "default" {
+                    if let Some(model) = words.next() {
+                        Command::SetDefaultModel(model.into())
+                    } else {
+                        self.message = format!(
+                            "默认模型：{} · 来源：{}",
+                            self.snapshot
+                                .default_model
+                                .as_deref()
+                                .unwrap_or("按发布顺序首项"),
+                            self.snapshot.default_model_source
+                        );
+                        return Ok(None);
+                    }
+                } else {
+                    Command::ChangeModel {
+                        agent: self
+                            .agent()
+                            .ok_or_else(|| Error::Unknown("agent".into()))?
+                            .id,
+                        model: model.into(),
+                    }
+                }
+            }
             "/compress" => Command::Compress {
                 agent: self
                     .agent()

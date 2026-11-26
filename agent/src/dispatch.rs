@@ -32,6 +32,13 @@ impl Engine {
     }
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
         match command {
+            Command::SetDefaultModel(model) => {
+                crate::model_catalog::split_reference(&model)?;
+                self.snapshot.default_model = Some(model);
+                self.snapshot.default_model_source = "runtime".into();
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
             Command::SetYolo { scope, enabled } => self.set_yolo(scope, enabled),
             Command::AddApprovalRule {
                 scope,
@@ -120,17 +127,25 @@ impl Engine {
                 workspace,
             } => {
                 if !self.snapshot.roles.contains_key(&role)
-                    || !self.models.contains_key(&model)
                     || name.trim().is_empty()
                     || name.chars().any(char::is_control)
                 {
                     return Err(Error::Configuration(
-                        "unknown role/model or invalid agent name".into(),
+                        "unknown role or invalid agent name".into(),
                     ));
                 }
                 let workspace = workspace_root(&workspace)?;
+                let choice = self.select_model(Some(&model));
+                let model = match &choice {
+                    Ok(choice) => choice.resolved.clone(),
+                    Err(Error::NoAvailableModel) => String::new(),
+                    Err(error) => return Err(error.clone()),
+                };
                 let session = self.id();
                 let id = self.id();
+                if let Ok(choice) = choice {
+                    self.record_model_choice(id, choice);
+                }
                 self.snapshot.sessions.insert(
                     session,
                     Session {
@@ -427,16 +442,18 @@ impl Engine {
                 Ok(0)
             }
             Command::ChangeModel { agent, model } => {
-                if !self.models.contains_key(&model) {
-                    return Err(Error::Unknown(model));
-                }
+                let choice = self.select_model(Some(&model))?;
                 let a = self
                     .snapshot
                     .agents
                     .get_mut(&agent)
                     .ok_or_else(|| Error::Unknown("agent".into()))?;
-                a.model = model;
+                if a.current.is_some() {
+                    return Err(Error::InvalidTransition("切换模型须等待当前Run结束".into()));
+                }
+                a.model = choice.resolved.clone();
                 a.revision += 1;
+                self.record_model_choice(agent, choice);
                 self.publish(EventKind::Changed);
                 Ok(agent)
             }

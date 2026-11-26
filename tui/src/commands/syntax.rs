@@ -106,7 +106,17 @@ pub(super) fn builtin(name: &str) -> S {
             entity("模型", E::Model).optional(),
             path("工作区", true).optional(),
         ],
-        "/model" => vec![entity("模型别名", E::Model)],
+        "/model" => {
+            return S {
+                routes: vec![
+                    route(vec![
+                        literal("default"),
+                        entity("默认模型", E::Model).optional(),
+                    ]),
+                    route(vec![entity("模型别名", E::Model)]),
+                ],
+            };
+        }
         "/assign" | "/handoff" => vec![entity("任务ID", E::Task), entity("agentID", E::Agent)],
         "/pause" | "/resume" | "/cancel" | "/accept" => vec![entity("任务ID", E::Task)],
         "/taskdep" => vec![entity("依赖任务ID", E::Task), raw("任务文本")],

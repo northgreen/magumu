@@ -47,7 +47,7 @@ wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
 wire_enum!(#[derive(PortableValue)]
 error, Error, "agent.error",
-units [ContextBudgetExceeded, Cancelled, Interrupted],
+units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
     PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
     InvalidOutput(message: String), Model(message: String), Io(message: String), PartialEffects(message: String),
@@ -79,7 +79,8 @@ portable_wire!(
 );
 wire_enum!(command, Command, "agent.command", version = 2,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
-    LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role)],
+    LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
+    SetDefaultModel(model: String)],
 records [
     SetYolo { scope: ApprovalScope, enabled: bool },
     AddApprovalRule { scope: ApprovalScope, tool: String, pattern: String },

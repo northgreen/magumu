@@ -17,6 +17,7 @@ mod journal;
 mod lua;
 mod model;
 mod model_diagnostics;
+pub mod model_selection;
 mod model_timeouts;
 mod prompt_cache;
 pub mod protocol;
@@ -57,6 +58,8 @@ pub(crate) fn now_ms() -> u64 {
 pub enum Error {
     /// 配置、声明或装配约束不合法
     Configuration(String),
+    /// 尚无已发布模型；保留配置引导，不创建模拟成功请求。
+    NoAvailableModel,
     /// 请求的业务身份不存在
     Unknown(String),
     /// 乐观版本或预期文件内容不匹配
@@ -169,6 +172,7 @@ impl Error {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Configuration(_) => "Configuration",
+            Self::NoAvailableModel => "NoAvailableModel",
             Self::Unknown(_) => "Unknown",
             Self::Conflict { .. } => "Conflict",
             Self::InvalidTransition(_) => "InvalidTransition",
@@ -204,3 +208,4 @@ impl From<serde_json::Error> for Error {
     }
 }
 pub mod knowledge;
+pub mod model_catalog;

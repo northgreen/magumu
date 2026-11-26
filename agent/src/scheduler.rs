@@ -69,6 +69,16 @@ impl Engine {
         }
     }
     fn start_run(&mut self, agent: Id, task: Id) {
+        if let Err(error) = self.resolve_agent_model(agent) {
+            let owner = self.snapshot.agents.get_mut(&agent).unwrap();
+            owner.queue.retain(|id| *id != task);
+            let task = self.snapshot.tasks.get_mut(&task).unwrap();
+            task.state = TaskState::Failed;
+            task.error = Some(error);
+            task.revision += 1;
+            self.publish(EventKind::Changed);
+            return;
+        }
         let id = self.id();
         let a = self.snapshot.agents[&agent].clone();
         let role = self.snapshot.roles[&a.role].clone();

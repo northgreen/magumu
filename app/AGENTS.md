@@ -30,13 +30,15 @@ HTTP模型在response_headers/response_body阶段以model_transport_error记录�
 
 Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释放；正常及 panic 展开都刷新后台队列。诊断队列饱和允许丢弃，写入失败/丢弃退出时报告计数；不得声称诊断日志具有 Journal 的业务恢复或掉电持久化保证。测试 cargo test -p next-agents --bin next-agents --test logging，覆盖轮转、并发、脱敏、参数和退出刷盘；PTY检查终端无诊断污染及panic日志落盘
 
-默认使用离线 DemoModel，不请求外部服务。真实 HTTP 端点和 API 密钥环境变量名必须显式配置；不得把密钥值写入示例、历史或文档
+生产装配没有隐式DemoModel，--memory仅禁用磁盘历史；无模型保留agent和配置引导，生成任务返回NoAvailableModel且不创建Run。真实HTTP端点和凭据环境变量名必须显式配置
 
 每个Provider可选timeouts对象：connect_ms/response_headers_ms/read_idle_ms，单位正整数毫秒或null无限，省略使用30s/180s/180s。响应头计时含连接过程，流空闲每块重置，不设置HTTP总时限。应用只接受version2的providers结构，不解析旧根models或全局上下文预算。Adapter按组件目标加载，不在app硬编码协议分支。strict配置与真实TLS握手停滞/延迟响应头/停滞流/持续慢流/无限等待取消测试见agent/tests/model_timeouts.rs
 
 `sources/`负责标准config/state/cache目录、严格配置分层、可信指令快照、来源服务及命令。Unix使用绝对XDG目录，macOS用Library，Windows用Known Folder API；新建Unix目录0700，已有目录不改。旧历史只探测提示，不自动迁移
 
-自动配置为内置默认→全局config.json→可信项目.next-agents/config.json；--config优先于NEXT_AGENTS_CONFIG，显式模式仅一个外部配置。每层先拒绝重复键/未知字段，数组整体替换，null仅明确可空字段合法；路径先按各来源文件目录解析再合并。--demo跳过自动配置，--trust-project仅由可信CLI授予当前工作树批准，不接受项目文本自行授权
+自动配置为内置默认→全局config.json→可信项目.next-agents/config.json；--config优先于NEXT_AGENTS_CONFIG，显式模式仅一个外部配置。每层先拒绝重复键/未知字段，数组整体替换，null仅明确可空字段合法；路径先按各来源文件目录解析再合并。--trust-project仅由可信CLI授予当前工作树批准，不接受项目文本自行授权
+
+`model_catalog/`从Pi安装元数据发现1.5.2纯数据manifest v6，先内置目录、再较新models-store缓存、最后models.json覆盖。仅读JSON元数据白名单，不执行JS、命令或认证。`config models import-pi/list/show`为零业务启动CLI；输出原子替换。测试使用合成目录，真实安装验收隔离PI_CODING_AGENT_DIR，避免读取用户凭据
 
 全局AGENTS.md与工作树根到agent.workspace/明确active祖先链累加，APPEND项目优先全局回退，不递归全库。InstructionStore保存Rc不可变快照，SHA-256/generation进入请求system；reload对全部已发现作用域成功后一次发布，错误保留旧版。在途请求及旧RequestRecord不改。每文件2MiB/每作用域8MiB，常规严格UTF-8/BOM、symlink根检查；来源查询不默认输出正文。用户合同见CONFIGURATION.md
 

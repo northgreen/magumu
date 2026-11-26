@@ -80,7 +80,7 @@ commands![
     ("/rework", "退回任务返工"),
     ("/answer", "回答授权或提问"),
     ("/send", "向其他 agent 发消息"),
-    ("/model", "切换当前 agent 的模型"),
+    ("/model", "切换模型；default 查询或设置本实例默认模型"),
     ("/stop", "停用 agent 并取消其任务"),
     ("/start", "启用 agent"),
     ("/worktree", "创建独立版本管理工作区"),

@@ -5,17 +5,17 @@ Rust 多 agent 运行时，提供全屏终端调度台、按角色区分的提�
 ## 运行
 
 ```sh
-# 离线演示，无需 API 密钥和网络
-cargo run -p next-agents -- --demo --memory
+# 无模型时打开配置引导，内存历史不生成模拟回复
+cargo run -p next-agents -- --memory
 
 # 使用角色提示词文件及持久化工作区历史
 cargo run -p next-agents -- --config app/config.example.json
 
 # 无界面冒烟测试
-cargo run -p next-agents -- --demo --memory --headless --prompt "检查当前工作区"
+cargo run -p next-agents -- --config app/config.example.json --memory --headless --prompt "检查当前工作区"
 ```
 
-默认演示模型会调用真实工具并走完整执行链，但不提供通用推理。真实模型接入及恢复方法见[应用指南](app/README.md)
+模型须显式配置；无模型生成返回 `NoAvailableModel`。目录导入、配置说明和接入方法见[应用指南](app/README.md)及[模型目录](app/MODELS.md)
 
 运行诊断默认使用平台用户状态目录，Linux 为
 `~/.local/state/next-agents/logs/diagnostic.jsonl`（可由 XDG 状态目录覆盖）
