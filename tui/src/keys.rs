@@ -44,6 +44,7 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
         BufferKind::Tasks => "tasks",
         BufferKind::Inbox => "inbox",
         BufferKind::Palette => "palette",
+        BufferKind::Buffers => "buffers",
         _ if ui.focused_editable() => "edit",
         _ => "browse",
     };
@@ -123,7 +124,12 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
                         serde_json::json!({"text":character.to_string()}),
                     )),
                     crate::keymap::InputBehavior::Palette => Some((
-                        "palette.insert".into(),
+                        if mode == "buffers" {
+                            "buffers.insert"
+                        } else {
+                            "palette.insert"
+                        }
+                        .into(),
                         serde_json::json!({"text":character.to_string()}),
                     )),
                     _ => None,

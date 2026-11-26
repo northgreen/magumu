@@ -377,16 +377,16 @@ def main():
                     )
                 )
                 terminal.command(
-                    "/component-load " + str(manifest), "LateDiagramOne"
+                    "/component load " + str(manifest), "LateDiagramOne"
                 )
                 evidence["screens"]["late_native_one"] = terminal.visible()
                 native_renderer(terminal, root, "LateDiagramTwo", host_digest)
                 terminal.command(
-                    "/component-reload late-diagram", "LateDiagramTwo"
+                    "/component reload late-diagram", "LateDiagramTwo"
                 )
                 evidence["screens"]["late_native_two"] = terminal.visible()
                 terminal.command(
-                    "/component-unload late-diagram", "组件 late-diagram 已退役"
+                    "/component unload late-diagram", "组件 late-diagram 已退役"
                 )
                 terminal.until(
                     lambda: "LateDiagramTwo" not in terminal.visible()

@@ -7,20 +7,20 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 先`cargo build -p composition_language_lua`构建Lua语言组件，TUI输入：
 
 ```text
-/component-load app/components/lua-runtime.json
-/component-load app/components/model.json
-/component-load app/components/panel.json
-/component-load app/components/tool-presenter.json
-/component-load app/components/scene.json
-/component-load app/components/theme.json
-/component-reload example-panel
-/component-unload example-panel
+/component load app/components/lua-runtime.json
+/component load app/components/model.json
+/component load app/components/panel.json
+/component load app/components/tool-presenter.json
+/component load app/components/scene.json
+/component load app/components/theme.json
+/component reload example-panel
+/component unload example-panel
 /components 
 ```
 
 `model.json`显式注册名为demo的示例模型，产生固定中文回复；生产没有默认演示模型。`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
 
-`/components`显示受管组件的接口、不透明ID、状态、epoch和原生实例数，并单列保留代码租约。底层`app.components/v2.list()`返回类型化Inventory，不返回JSON文本；命令层负责最终文本展示
+`/component list`显示受管组件的接口、不透明ID、状态、epoch和原生实例数，并单列保留代码租约。底层`app.components/v2.list()`返回类型化Inventory，不返回JSON文本；命令层负责最终文本展示
 
 `tool-presenter.json`提供初始fs.read代次的只读屏幕展示，支持Compact/Detail，不重新读取文件；卸载后回退到内置行号/高亮。它通过 `ui.tool_binding_66732e72656164_1/v2` 获得签发的只读绑定，不获得工具execute。已替换该工具时，需按真实ToolSpec同步修改清单和脚本中的generation。完整契约见[工具展示接口](../../tui/TOOL_PRESENTERS.md)
 
@@ -69,7 +69,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 同一份业务、接口和依赖声明可以通过 `Application::install` 内置安装，
 也可以由仅调用 `Module::from_component` 的 cdylib 薄包部署。
-现有 `/component-load`、`/component-reload`、`/component-unload`
+现有 `/component load`、`/component reload`、`/component unload`
 直接管理原生完整装配，无需另一个安装器、服务目录或配置版本
 
 清单使用 `backend=native`、`backend_version=1` 和
@@ -91,7 +91,7 @@ Manager 核对完整 `ComponentModule/v1` 工厂及冻结的
 
 同一owner可发布多个接口，实际发布集合必须与声明完全一致。所有子孙节点属于真实core所有权树；Backend发现替换不重建已有工厂，显式重载Assembly才创建新的实例
 
-普通清单继续限制系统控制能力。用户可在TUI执行`/component-trust /path/manifest.json`或以`--trust-component /path/manifest.json`明确批准全产品权限；批准只登记，不自动加载。批准绑定规范清单路径与name，持久于state/component-trust.json。之后使用`/component-load`加载，`/component-revoke 名称`实时撤销既有对象、目录及子委托能力，保留已挂载状态
+普通清单继续限制系统控制能力。用户可在TUI执行`/component trust /path/manifest.json`或以`--trust-component /path/manifest.json`明确批准全产品权限；批准只登记，不自动加载。批准绑定规范清单路径与name，持久于state/component-trust.json。之后使用`/component load`加载，`/component revoke 名称`实时撤销既有对象、目录及子委托能力，保留已挂载状态
 
 全产品profile允许管理产品服务、策略及图，不固定禁止agent./app./ui.命名空间；仍检查ABI、契约、输入、代次和代码租约。可信脚本可用`ctx:capability('graph')`取得主体专属GraphControl，普通Kernel无此能力
 

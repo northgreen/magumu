@@ -150,7 +150,7 @@ def command(terminal, text, marker):
 
 def inventory(terminal):
     """每次真正刷新，不把旧成功提示或旧画面作为这轮状态"""
-    command(terminal, "/components ", "受管组件清单已更新")
+    command(terminal, "/component list ", "受管组件清单已更新")
     return terminal.visible()
 
 
@@ -192,7 +192,7 @@ def observe(terminal, root, package, observer, phase, expected):
         str(output),
     )
     command(
-        terminal, "/component-load " + str(path), "组件 dual-observer 已加载"
+        terminal, "/component load " + str(path), "组件 dual-observer 已加载"
     )
     terminal.until(output.exists, "真实业务调用证据")
     value = records(output)[0]
@@ -207,7 +207,7 @@ def observe(terminal, root, package, observer, phase, expected):
         "child": "host-owned",
     }, value
     command(
-        terminal, "/component-unload dual-observer", "组件 dual-observer 已退役"
+        terminal, "/component unload dual-observer", "组件 dual-observer 已退役"
     )
     terminal.until(lambda: len(records(output)) == 2, "观察者真实清理回执")
     assert records(output)[1] == {"event": "released"}
@@ -222,7 +222,7 @@ def run(terminal, root, package, frozen):
         root, package, "deployment", library, "First:", "!"
     )
     command(
-        terminal, "/component-load " + str(path), "组件 dual-components 已加载"
+        terminal, "/component load " + str(path), "组件 dual-components 已加载"
     )
     loaded = inventory(terminal)
     first = next(
@@ -245,7 +245,7 @@ def run(terminal, root, package, frozen):
     )
     command(
         terminal,
-        "/component-reload dual-components",
+        "/component reload dual-components",
         "组件 dual-components 已加载",
     )
     reloaded = inventory(terminal)
@@ -266,7 +266,7 @@ def run(terminal, root, package, frozen):
     )
     command(
         terminal,
-        "/component-unload dual-components",
+        "/component unload dual-components",
         "组件 dual-components 已退役",
     )
     # 代码Scope由退役请求异步回收；反复读取真实清单，不能将成功提示当作释放。

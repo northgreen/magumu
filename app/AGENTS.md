@@ -46,7 +46,7 @@ Draft的冻结来源复制与磁盘读取共用reserve总预算校验；全局AP
 
 `sources/context.rs`装饰完整agent.context/v2，复用ContextService的恢复、检索、Historian、模型计数与压缩取消。Projection.workspace来自Coordinator冻结Prepare，不读取额外全量Snapshot或从live猜路径。来源经PromptInstructions按固定顺序组装；Projected与RequestRecord.instructions保留同一次冻结的generation/digest/来源，不重新读盘
 
-默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory禁用磁盘持久化，两者互斥；配置变更需重启，/instructions-reload仅重载指令，不声称Provider或组件图已动态切换
+默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory禁用磁盘持久化，两者互斥；配置变更需重启，/inspect instructions reload仅重载指令，不声称Provider或组件图已动态切换
 
 示例位于 config.example.json、roles/、prompts/、tools/greet.json 和 keys.example.json。提示词路径相对于配置或角色文件，不相对于进程工作目录
 

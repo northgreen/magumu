@@ -29,6 +29,7 @@ pub mod editor;
 mod events;
 mod input;
 mod input_data;
+pub mod instruction_inspector;
 mod providers;
 mod registrations;
 mod scene_actions;

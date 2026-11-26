@@ -8,9 +8,13 @@ use composition_compat::{
 };
 use next_tui::components::{BufferClient, DesktopClient, command_registry};
 use std::rc::Rc;
+#[path = "instruction_document.rs"]
+mod instruction_document;
 
 #[derive(composition_host::Component)]
-#[component(initialize = activate)]
+#[component(contracts = vec![SourceCommands::contract(),
+    next_tui::components::instruction_inspector::InstructionInspector::contract()],
+    exports_async = activate)]
 struct SourceCommands {
     #[inject]
     sources: SourceServiceClient,
@@ -30,6 +34,43 @@ struct SourceHandler {
     sources: SourceServiceClient,
     buffer: BufferClient,
 }
+impl next_tui::components::instruction_inspector::Handler for SourceHandler {
+    fn inspect(
+        &self,
+        reload: bool,
+    ) -> next_tui::components::instruction_inspector::InspectionFuture<'_> {
+        Box::pin(self.show_instructions(reload))
+    }
+}
+impl SourceHandler {
+    async fn show_instructions(
+        &self,
+        reload: bool,
+    ) -> composition_compat::Result<next_agent::Result<String>> {
+        tracing::debug!(event = "source_command_started", "处理指令来源命令");
+        let previous = self.sources.instruction_sources().await?;
+        let old_generation = previous.generation;
+        let inventory = if reload {
+            match self.sources.reload_instructions().await? {
+                Ok(info) => info,
+                Err(error) => return Ok(Err(error.into_agent_error())),
+            }
+        } else {
+            previous
+        };
+        let document = instruction_document::build(inventory, reload.then_some(old_generation));
+        let revision = self.buffer.revision().await?;
+        self.buffer.document(revision, document).await?;
+        self.buffer.open(true).await?;
+        tracing::debug!(event = "source_command_completed", "指令来源视图已发布");
+        Ok(Ok(if reload {
+            "指令已重新读取并发布，后续请求生效"
+        } else {
+            "指令来源视图已更新"
+        }
+        .into()))
+    }
+}
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl SourceHandler {
     /// 显式来源命令才读取服务；重载失败作为业务错误返回，旧 Buffer 不覆盖
@@ -42,13 +83,6 @@ impl SourceHandler {
             "/config-sources" => {
                 service::format_configuration(self.sources.config_sources().await?)
             }
-            "/instruction-sources" => {
-                service::format_instructions(self.sources.instruction_sources().await?)
-            }
-            "/instructions-reload" => match self.sources.reload_instructions().await? {
-                Ok(info) => service::format_instructions(info),
-                Err(error) => return Ok(Err(error.into_agent_error())),
-            },
             _ => {
                 return Ok(Err(next_agent::Error::InvalidArguments(
                     "来源命令不接受参数".into(),
@@ -65,26 +99,22 @@ impl SourceHandler {
     }
 }
 async fn activate(
-    instance: SourceCommands,
+    instance: Rc<SourceCommands>,
     owner: GuestContext,
     executor: LocalExecutor,
-) -> composition_compat::Result<SourceCommands> {
+) -> composition_compat::Result<Vec<composition_compat::Object>> {
     tracing::debug!(event = "source_commands_installing", "注册来源命令");
     let attached = instance
         .desktop
         .attach("app.sources".into(), "配置与指令来源".into())
         .await?;
     let buffer = BufferClient::new(attached.object, owner.clone())?;
-    let handler = Rc::new(SourceHandler {
+    let source = Rc::new(SourceHandler {
         sources: instance.sources.clone(),
         buffer,
-    })
-    .export(&executor, owner)?;
-    for (name, description) in [
-        ("/config-sources", "查看启动配置来源与覆盖键"),
-        ("/instruction-sources", "查看当前指令快照来源"),
-        ("/instructions-reload", "原子重载可信指令来源"),
-    ] {
+    });
+    let handler = source.clone().export(&executor, owner.clone())?;
+    for (name, description) in [("/config-sources", "查看启动配置来源与覆盖键")] {
         let spec = next_tui::SlashCommand {
             name: name.into(),
             usage: String::new(),
@@ -99,7 +129,12 @@ async fn activate(
             .await?;
     }
     tracing::debug!(event = "source_commands_ready", "来源命令已注册");
-    Ok(instance)
+    let inspector =
+        next_tui::components::instruction_inspector::InstructionInspector { handler: source };
+    Ok(vec![
+        instance.export(&executor, owner.clone())?,
+        Rc::new(inspector).export(&executor, owner)?,
+    ])
 }
 /// 将来源命令和展示 Buffer 归入 UI owner；装配失败返回 Protocol
 /// UI 所有者退役时回收注册与处理器，不把命令暴露为模型工具

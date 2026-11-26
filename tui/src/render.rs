@@ -3,12 +3,15 @@
 //! 生产长内容经layout_jobs/scene_jobs计算池准备，paint只复制可见单元格。
 //! 主题/焦点只改变paint键；迟到布局不得覆盖用户最新滚动或丢失旧阅读锚点
 use crate::{framework::WindowId, state::Ui, workspace::BufferKind};
+mod backdrop;
 pub(crate) mod blocks;
+mod chrome;
 mod completion;
 pub(crate) mod content;
 pub(crate) mod layout_jobs;
 pub(crate) mod markdown;
 pub(crate) mod scene_jobs;
+mod separators;
 pub(crate) mod wrapped;
 use crate::scene::text::Line;
 use ratatui::{
@@ -44,11 +47,7 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
             let window = ui.desktop.window(placement.window)?;
             Some((
                 window.buffer,
-                placement
-                    .area
-                    .width
-                    .saturating_sub(border(ui, window))
-                    .max(1),
+                window.content_rect(placement.area).width.max(1),
                 window.viewport.selection,
             ))
         })
@@ -77,11 +76,7 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         {
             continue;
         }
-        let inner = if border(ui, window) > 0 {
-            Block::default().borders(Borders::ALL).inner(placement.area)
-        } else {
-            placement.area
-        };
+        let inner = window.content_rect(placement.area);
         let view = &window.viewport;
         let key = (
             window.buffer,
@@ -140,11 +135,7 @@ pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
             *ui.desktop.viewport_mut(placement.window).unwrap() = viewport;
             let window = ui.desktop.window(placement.window).unwrap();
             let buffer = window.buffer;
-            let width = placement
-                .area
-                .width
-                .saturating_sub(border(ui, window))
-                .max(1);
+            let width = window.content_rect(placement.area).width.max(1);
             let page = window.viewport.selection;
             if ui.desktop.buffer(buffer).unwrap().content.pane.is_none() {
                 let max = paragraph_scroll_limit(ui, placement.window, placement.area);
@@ -170,15 +161,11 @@ pub(crate) fn tool_at(
         .arrange(ui.last_area)
         .into_iter()
         .find(|place| place.window == id)?;
-    let inset = border(ui, window) / 2;
-    if x < place.area.x + inset
-        || y < place.area.y + inset
-        || x >= place.area.right().saturating_sub(inset)
-        || y >= place.area.bottom().saturating_sub(inset)
-    {
+    let inner = window.content_rect(place.area);
+    if !inner.contains((x, y).into()) {
         return None;
     }
-    let width = place.area.width.saturating_sub(inset * 2).max(1);
+    let width = inner.width.max(1);
     let wrapped = ui.wrap_cache.borrow();
     let wrapped = wrapped.get(&(window.buffer, width, window.viewport.selection))?;
     let layouts = ui.block_layouts.borrow();
@@ -187,24 +174,24 @@ pub(crate) fn tool_at(
         return None;
     }
     layout.tool_at_line(
-        wrapped.logical_line(window.viewport.scroll as usize + (y - place.area.y - inset) as usize),
+        wrapped.logical_line(window.viewport.scroll as usize + (y - inner.y) as usize),
     )
 }
 fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Viewport {
     let window = ui.desktop.window(id).unwrap();
     let buffer = &ui.desktop.buffer(window.buffer).unwrap().content;
     let mut view = window.viewport.clone();
-    let border = border(ui, window);
+    let inner = window.content_rect(area);
     if buffer.pane.is_some() {
         let mut editor = buffer.pane.as_ref().unwrap().editor.clone();
         editor.cursor = view.cursor.min(editor.text.len());
         while !editor.text.is_char_boundary(editor.cursor) {
             editor.cursor -= 1;
         }
-        let (_, row) = editor.position(area.width.saturating_sub(border).max(1) as usize);
+        let (_, row) = editor.position(inner.width.max(1) as usize);
         if view.follow {
             view.scroll = row
-                .saturating_sub(area.height.saturating_sub(border).max(1) as usize - 1)
+                .saturating_sub(inner.height.max(1) as usize - 1)
                 .min(u16::MAX as usize) as u16;
         }
         return view;
@@ -212,12 +199,12 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
     if (buffer.kind == BufferKind::Extension && !buffer.items.is_empty())
         || matches!(
             buffer.kind,
-            BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette
+            BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette | BufferKind::Buffers
         )
     {
         view.selection = view.selection.min(buffer.items.len().saturating_sub(1));
-        let width = area.width.saturating_sub(border).max(1);
-        let height = usize::from(area.height.saturating_sub(border));
+        let width = inner.width.max(1);
+        let height = usize::from(inner.height);
         let logical = buffer.items[..view.selection]
             .iter()
             .map(|item| item.text.split('\n').count())
@@ -270,7 +257,7 @@ pub(crate) fn scroll_limit(ui: &Ui, id: WindowId) -> Option<u16> {
         .into_iter()
         .find(|placement| placement.window == id)?
         .area;
-    let width = area.width.saturating_sub(border(ui, window)).max(1);
+    let width = window.content_rect(area).width.max(1);
     // 读取最近已展示画面的边界；新内容在后台排版时，收键不能同步重算整段历史
     Some(
         ui.scroll_bounds
@@ -285,15 +272,15 @@ pub(crate) fn scroll_limit(ui: &Ui, id: WindowId) -> Option<u16> {
 fn paragraph_scroll_limit(ui: &Ui, id: WindowId, area: Rect) -> u16 {
     let window = ui.desktop.window(id).unwrap();
     let view = &window.viewport;
-    let border = border(ui, window);
-    let width = area.width.saturating_sub(border).max(1);
+    let inner = window.content_rect(area);
+    let width = inner.width.max(1);
     let count = ui
         .wrap_cache
         .borrow()
         .get(&(window.buffer, width, view.selection))
         .map_or(0, wrapped::WrappedLines::count);
     count
-        .saturating_sub(area.height.saturating_sub(border) as usize)
+        .saturating_sub(inner.height as usize)
         .min(u16::MAX as usize) as u16
 }
 /// 仅绘制已准备内容，不改变Desktop、候选、内容或光标状态
@@ -311,6 +298,11 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
         return;
     }
     let placements = ui.desktop.arrange(area);
+    separators::draw(
+        frame.buffer_mut(),
+        &ui.desktop.separators(area),
+        theme(ui).style("ui.border.unfocused"),
+    );
     let dim_before = placements.iter().rposition(|placement| {
         placement.floating
             && ui
@@ -323,7 +315,7 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
             continue;
         }
         if dim_before == Some(index) {
-            dim_backdrop(frame.buffer_mut(), area, theme(ui).style("ui.backdrop"));
+            backdrop::dim(frame.buffer_mut(), area, theme(ui).style("ui.backdrop"));
         }
         if placement.floating {
             frame.render_widget(Clear, placement.area);
@@ -332,47 +324,6 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
     }
 }
 
-/// 遮罩只修改本帧的下层单元格；仅执行一次，避免多浮窗反复累乘暗化。
-/// 不触碰源文档、排版缓存或鼠标路由，关闭浮窗的下一帧自然恢复。
-fn dim_backdrop(buffer: &mut ratatui::buffer::Buffer, area: Rect, style: ratatui::style::Style) {
-    for y in area.y..area.bottom() {
-        for x in area.x..area.right() {
-            let cell = &mut buffer[(x, y)];
-            cell.modifier.remove(ratatui::style::Modifier::BOLD);
-            cell.set_style(style);
-        }
-    }
-}
-#[cfg(test)]
-mod backdrop_tests {
-    use super::*;
-    #[test]
-    fn shading_is_frame_local_and_keeps_glyphs_and_background() {
-        use ratatui::{
-            buffer::Buffer,
-            style::{Color, Modifier, Style},
-        };
-        let area = Rect::new(0, 0, 4, 2);
-        let mut frame = Buffer::empty(area);
-        frame[(1, 0)].set_symbol("文").set_style(
-            Style::default()
-                .fg(Color::White)
-                .bg(Color::Blue)
-                .add_modifier(Modifier::BOLD),
-        );
-        let source = frame.clone();
-        dim_backdrop(&mut frame, area, Style::default().fg(Color::DarkGray));
-        assert_eq!(frame[(1, 0)].symbol(), "文");
-        assert_eq!(frame[(1, 0)].bg, Color::Blue);
-        assert_eq!(frame[(1, 0)].fg, Color::DarkGray);
-        assert!(!frame[(1, 0)].modifier.contains(Modifier::BOLD));
-        assert_eq!(
-            source[(1, 0)].fg,
-            Color::White,
-            "原内容与下一帧来源保持不变"
-        );
-    }
-}
 fn refresh_buffers(ui: &mut Ui) {
     let visible = ui
         .desktop
@@ -394,7 +345,8 @@ fn refresh_buffers(ui: &mut Ui) {
         if kind == BufferKind::Extension {
             continue;
         }
-        let projection = project_buffer(ui, id);
+        let mut projection = project_buffer(ui, id);
+        crate::workspace::buffers::preserve_selection(ui, id, &mut projection.items);
         let buffer = ui.desktop.buffer_mut(id).unwrap();
         buffer.content.blocks = projection.blocks;
         buffer.content.lines = projection.lines;
@@ -439,27 +391,13 @@ pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content
             pages: vec![],
         }
     } else {
-        let mut projection = content::build(
+        content::build(
             ui,
             buffer.kind,
             buffer.agent,
             &buffer.query,
             buffer.tool_reference.as_ref(),
-        );
-        let chrome = match buffer.kind {
-            BufferKind::Header => Some("ui.accent"),
-            BufferKind::Status => Some("ui.muted"),
-            _ => None,
-        };
-        if let Some(group) = chrome {
-            for line in &mut projection.lines {
-                line.style = crate::scene::text::Style::group(group);
-                for span in &mut line.spans {
-                    span.style = crate::scene::text::Style::default();
-                }
-            }
-        }
-        projection
+        )
     }
 }
 fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
@@ -491,11 +429,14 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         BufferKind::Diff => " DIFF · Esc关闭 ".into(),
         BufferKind::Summary => " 上下文摘要 · Esc关闭 ".into(),
         BufferKind::Prompt => " 提示词与工具快照 · Esc关闭 ".into(),
-        BufferKind::Buffers => " BUFFERS / WINDOWS · Esc关闭 ".into(),
+        BufferKind::Buffers => format!(
+            " BUFFERS / WINDOWS · 搜索:{} · Enter打开/焦点 · Delete关窗口 · Esc关闭 ",
+            buffer.content.query
+        ),
         _ => buffer.title.clone(),
     };
     if kind == BufferKind::Candidates {
-        completion::render_completion(frame, ui, area);
+        completion::render_completion(frame, ui, area, window.options);
         return;
     }
     let title = if buffer.content.offline {
@@ -508,9 +449,12 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     } else {
         ""
     };
-    let label = format!("{} W{} B{} ", title, id.0, window.buffer.0);
-    let border = border(ui, &window);
-    let block = if border > 0 {
+    let label = if window.options.title {
+        format!("{} W{} B{} ", title, id.0, window.buffer.0)
+    } else {
+        String::new()
+    };
+    let block = if window.options.border {
         panel(ui, &label).border_style(theme(ui).style(if focused {
             "ui.border.focused"
         } else {
@@ -519,18 +463,29 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     } else {
         Block::default().style(theme(ui).style("ui.surface"))
     };
-    let margin = border / 2;
+    let inner = window.content_rect(area);
+    frame.render_widget(block.clone(), area);
+    if matches!(kind, BufferKind::Header | BufferKind::Status) && buffer.content.scene.is_none() {
+        chrome::draw(frame, ui, inner, kind, &buffer.content.lines);
+        return;
+    }
+    if window.options.title && !window.options.border && area.height > 0 {
+        frame.render_widget(
+            Paragraph::new(label).style(theme(ui).style("ui.muted")),
+            Rect::new(area.x, area.y, area.width, 1),
+        );
+    }
     if buffer.content.pane.is_some() {
         let mut editor = buffer.content.pane.as_ref().unwrap().editor.clone();
         editor.cursor = window.viewport.cursor.min(editor.text.len());
         while !editor.text.is_char_boundary(editor.cursor) {
             editor.cursor -= 1;
         }
-        let width = area.width.saturating_sub(border).max(1) as usize;
+        let width = inner.width.max(1) as usize;
         let (col, row) = editor.position(width);
-        let inner = area.height.saturating_sub(border).max(1) as usize;
+        let height = inner.height.max(1) as usize;
         let scroll = if window.viewport.follow {
-            row.saturating_sub(inner - 1).min(u16::MAX as usize) as u16
+            row.saturating_sub(height - 1).min(u16::MAX as usize) as u16
         } else {
             window.viewport.scroll
         };
@@ -553,23 +508,22 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 image.bytes
             ));
         }
-        frame.render_widget(Paragraph::new(input).scroll((scroll, 0)).block(block), area);
+        frame.render_widget(Paragraph::new(input).scroll((scroll, 0)), inner);
         if focused
             && row >= scroll as usize
-            && row < (scroll as usize + inner)
-            && area.width > border
-            && area.height > border
+            && row < (scroll as usize + height)
+            && inner.width > 0
+            && inner.height > 0
         {
             frame.set_cursor_position((
-                area.x + margin + (col as u16).min(area.width.saturating_sub(border + 1)),
-                area.y + margin + (row - scroll as usize) as u16,
+                inner.x + (col as u16).min(inner.width.saturating_sub(1)),
+                inner.y + (row - scroll as usize) as u16,
             ));
         }
         return;
     }
     if buffer.content.scene.is_some() {
-        frame.render_widget(block.clone(), area);
-        scene_jobs::draw(frame, ui, id, block.inner(area));
+        scene_jobs::draw(frame, ui, id, inner);
         return;
     }
     let view = &window.viewport;
@@ -578,7 +532,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
             == (
                 window.buffer,
                 buffer.revision,
-                block.inner(area),
+                inner,
                 view.scroll,
                 view.horizontal,
                 view.selection,
@@ -586,7 +540,6 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 focused,
             )
     {
-        frame.render_widget(block, area);
         for y in cache.cells.area.y..cache.cells.area.bottom() {
             for x in cache.cells.area.x..cache.cells.area.right() {
                 frame.buffer_mut()[(x, y)] = cache.cells[(x, y)].clone();
@@ -595,8 +548,6 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         return;
     }
     // 等待后台新内容时仍保留原单元格；绘制路径不能重新排版或复制全部历史
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
     if let Some(layout) =
         ui.wrap_cache
             .borrow()
@@ -621,16 +572,6 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 frame.buffer_mut()[(x, y)] = cache.cells[(x, y)].clone();
             }
         }
-    }
-}
-pub(crate) fn border(ui: &Ui, window: &crate::framework::Window) -> u16 {
-    let chrome = ui.desktop.buffer(window.buffer).is_some_and(|buffer| {
-        matches!(buffer.content.kind, BufferKind::Header | BufferKind::Status)
-    });
-    if window.options.border && !chrome {
-        2
-    } else {
-        0
     }
 }
 pub(crate) fn document_lines(

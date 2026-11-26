@@ -95,7 +95,7 @@ cargo run -p example --bin dual_components -- manifest \
 crate，两种部署共用同一个 `EchoClient` 消费者。Echo 依赖 Greeter，覆盖异步、
 回调、返回对象、多接口、子图与逆操作清理。`manifest` 从同源工厂生成包含
 完整声明与输入的 Manager 清单，随后可在 TUI 中执行
-`/component-load /tmp/dual-components.json`。原 components 手动／声明式对照
+`/component load /tmp/dual-components.json`。原 components 手动／声明式对照
 保持独立，完整指南见[共享双部署组件](../dual-components/README.md)
 
 ## Rust 与嵌入式 LuaJIT 同线程协作

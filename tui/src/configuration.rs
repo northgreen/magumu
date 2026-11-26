@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 /// 主题文件设置由 TUI 认领；沿用共享磁盘 DTO，不复制样式规则。
 /// 颜色、链接环和 provider 可用性由 Appearance 的具名运行时检查负责。
 pub fn theme_schema() -> serde_json::Value {
+    // 类型化Reader核对完整Schema指纹，说明须由共享DTO声明，不能事后改写。
     schema_for::<next_agent::theme::ThemeConfig>()
 }
 

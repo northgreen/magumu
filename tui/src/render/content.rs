@@ -9,6 +9,7 @@ const ACCENT: &str = "ui.accent";
 const MUTED: &str = "ui.muted";
 use crate::workspace::BufferKind;
 use next_agent::{Id, RunState, TaskState};
+mod chrome;
 mod conversation;
 mod tool_details;
 mod tool_preview;
@@ -72,6 +73,7 @@ pub(crate) struct Projection {
 pub(crate) struct ContentItem {
     pub text: String,
     pub style: Style,
+    pub target: Option<crate::workspace::buffers::Target>,
 }
 #[derive(Default)]
 pub(crate) struct HistoryLines {
@@ -172,6 +174,7 @@ impl ContentItem {
         Self {
             text,
             style: Style::default(),
+            target: None,
         }
     }
     pub fn style(mut self, style: Style) -> Self {
@@ -203,50 +206,7 @@ pub(crate) fn build(
             items: vec![],
             pages: vec![],
         },
-        BufferKind::Header => {
-            let running = ui
-                .snapshot
-                .agents
-                .values()
-                .filter(|a| a.current.is_some())
-                .count();
-            let requests = ui
-                .snapshot
-                .interactions
-                .values()
-                .filter(|i| !i.expired && i.answer.is_none())
-                .count();
-            let tab = ui.desktop.active_tab().and_then(|id| ui.desktop.tab(id));
-            let focused = ui.desktop.focused();
-            Projection::text(format!(
-                "NEXT / AGENTS  {} · {running} running · {requests} requests · seq {}\nTab {} / {} · Window {} · Ctrl+W：分割/浮动/焦点/Tab",
-                tab.map(|t| t.name.as_str()).unwrap_or("无Tab"),
-                ui.snapshot.sequence,
-                tab.map(|t| t.id.0).unwrap_or(0),
-                ui.desktop.tabs().count(),
-                focused.map(|w| w.0).unwrap_or(0)
-            ))
-        }
-        BufferKind::Status => Projection::text(format!(
-            "{}\n[{}] {} · {} · {} · Enter send · Alt+1–4 views · Ctrl+W windows · Ctrl+D exit",
-            ui.keymaps
-                .hint(&ui.input_state)
-                .unwrap_or_else(|| ui.message.clone()),
-            ui.active_mode(),
-            ui.input_state.pending.join(" "),
-            ui.agent()
-                .map(|a| format!(
-                    "YOLO {} · 自动规则 {}",
-                    if ui.snapshot.approval.yolo(a.id) {
-                        "ON"
-                    } else {
-                        "OFF"
-                    },
-                    ui.snapshot.approval.rule_count(a.id)
-                ))
-                .unwrap_or_else(|| "无agent".into()),
-            cache_status(ui)
-        )),
+        BufferKind::Header | BufferKind::Status => chrome::build(ui, kind),
         BufferKind::Agents => {
             let items = ui
                 .snapshot
@@ -449,24 +409,7 @@ pub(crate) fn build(
                 })
                 .unwrap_or_default(),
         ),
-        BufferKind::Buffers => {
-            let mut text = "BUFFERS · /buffer ID 切换当前窗口内容\n".to_owned();
-            for b in ui.desktop.buffers() {
-                let count = ui.desktop.windows().filter(|w| w.buffer == b.id).count();
-                text.push_str(&format!(
-                    "\nB{} · {:?} · {}个视图 · {}",
-                    b.id.0, b.content.kind, count, b.title
-                ));
-            }
-            text.push_str("\n\nWINDOWS · /window ID 切换焦点\n");
-            for w in ui.desktop.windows() {
-                text.push_str(&format!(
-                    "\nW{} · T{} · B{} · {:?}",
-                    w.id.0, w.tab.0, w.buffer.0, w.mode
-                ));
-            }
-            Projection::text(text)
-        }
+        BufferKind::Buffers => crate::workspace::buffers::project(ui, _query),
         _ => Projection::text(String::new()),
     }
 }

@@ -55,10 +55,10 @@ cargo run -p example --bin dual_components -- manifest \
 在已启动的应用 TUI 中：
 
 ```text
-/component-load /tmp/dual-components.json
-/components
-/component-reload dual-components
-/component-unload dual-components
+/component load /tmp/dual-components.json
+/component list
+/component reload dual-components
+/component unload dual-components
 ```
 
 产品根自带 Greeter 依赖提供者，无需预先加载 Lua 示例或安装另一个服务。Manager 仍负责权限、候选发布、所有权和卸载；清单不能自行授予可信权限

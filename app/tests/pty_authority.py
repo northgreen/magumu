@@ -302,7 +302,7 @@ incremental=false
                 )
             )
             command(
-                "/component-load " + str(backend_path),
+                "/component load " + str(backend_path),
                 "组件 unknown-backend 已加载",
             )
             build(["build", "-p", "composition_language_lua"])
@@ -326,7 +326,7 @@ incremental=false
                 )
             )
             command(
-                "/component-load " + str(lua_path), "组件 lua-backend 已加载"
+                "/component load " + str(lua_path), "组件 lua-backend 已加载"
             )
             native_contract = contract("app.native_child")
             lua_contract = contract("app.lua_grandchild")
@@ -405,14 +405,14 @@ incremental=false
             full_path = root / "full.json"
             full_path.write_text(json.dumps(full))
             command(
-                "/component-trust " + str(full_path), "已明确批准 full-assembly"
+                "/component trust " + str(full_path), "已明确批准 full-assembly"
             )
             saved = json.loads(
                 (state / "next-agents/component-trust.json").read_text()
             )
             assert str(full_path.resolve()) in saved["full_product"]
             command(
-                "/component-load " + str(full_path), "组件 full-assembly 已加载"
+                "/component load " + str(full_path), "组件 full-assembly 已加载"
             )
             command(
                 "/fullassembly probe",
@@ -424,13 +424,13 @@ incremental=false
             ] = "return function(ctx,input) error('candidate_atomic_failure') end"
             full_path.write_text(json.dumps(full))
             command(
-                "/component-reload full-assembly", "candidate_atomic_failure"
+                "/component reload full-assembly", "candidate_atomic_failure"
             )
             command(
                 "/fullassembly probe",
                 "Native:child-input + Lua:grandchild-input",
             )
-            command("/component-revoke full-assembly", "已撤销 full-assembly")
+            command("/component revoke full-assembly", "已撤销 full-assembly")
             command("/fullassembly probe", "CapabilityRevoked")
             saved = json.loads(
                 (state / "next-agents/component-trust.json").read_text()

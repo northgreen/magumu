@@ -228,7 +228,7 @@ fn module() -> Module {
                     "activate".into(),
                     method(
                         vec![
-                            Shape::Object(id("ui", "desktop", 2)),
+                            Shape::Object(id("ui", "desktop", 3)),
                             Shape::Object(id("ui", "commands", 3)),
                         ],
                         Shape::Null,
@@ -238,7 +238,7 @@ fn module() -> Module {
                     "activate_keys".into(),
                     method(
                         vec![
-                            Shape::Object(id("ui", "desktop", 2)),
+                            Shape::Object(id("ui", "desktop", 3)),
                             Shape::Object(id("ui", "actions", 2)),
                         ],
                         Shape::Null,
@@ -248,7 +248,7 @@ fn module() -> Module {
                     "activate_scene".into(),
                     method(
                         vec![
-                            Shape::Object(id("ui", "desktop", 2)),
+                            Shape::Object(id("ui", "desktop", 3)),
                             Shape::Object(id("ui", "actions", 2)),
                             Shape::Object(id("ui", "highlights", 2)),
                         ],

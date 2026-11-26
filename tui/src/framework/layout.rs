@@ -116,7 +116,9 @@ impl Tile {
         &self,
         area: Rect,
         min: &impl Fn(WindowId) -> (u16, u16),
+        separator: &impl Fn(WindowId) -> bool,
         out: &mut Vec<(WindowId, Rect)>,
+        lines: &mut Vec<Rect>,
     ) {
         match self {
             Self::Window(id) => out.push((*id, area)),
@@ -126,10 +128,16 @@ impl Tile {
                 first,
                 second,
             } => {
-                let length = match axis {
+                let total = match axis {
                     Axis::Horizontal => area.width,
                     Axis::Vertical => area.height,
                 };
+                let gap = u16::from(
+                    total > 1
+                        && first.windows().into_iter().any(separator)
+                        && second.windows().into_iter().any(separator),
+                );
+                let length = total.saturating_sub(gap);
                 let desired = match size {
                     SplitSize::Percent(p) => {
                         (u32::from(length) * u32::from((*p).min(100)) / 100) as u16
@@ -151,15 +159,21 @@ impl Tile {
                 let (left, right) = match axis {
                     Axis::Horizontal => (
                         Rect::new(area.x, area.y, cut, area.height),
-                        Rect::new(area.x + cut, area.y, length - cut, area.height),
+                        Rect::new(area.x + cut + gap, area.y, length - cut, area.height),
                     ),
                     Axis::Vertical => (
                         Rect::new(area.x, area.y, area.width, cut),
-                        Rect::new(area.x, area.y + cut, area.width, length - cut),
+                        Rect::new(area.x, area.y + cut + gap, area.width, length - cut),
                     ),
                 };
-                first.arrange(left, min, out);
-                second.arrange(right, min, out);
+                if gap > 0 {
+                    lines.push(match axis {
+                        Axis::Horizontal => Rect::new(area.x + cut, area.y, 1, area.height),
+                        Axis::Vertical => Rect::new(area.x, area.y + cut, area.width, 1),
+                    });
+                }
+                first.arrange(left, min, separator, out, lines);
+                second.arrange(right, min, separator, out, lines);
             }
         }
     }

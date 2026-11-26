@@ -16,43 +16,43 @@ struct CommandDefinition {
 // 注册与解析共用同一份定义，避免新增命令时遗漏其管理器方法映射
 const COMMANDS: &[CommandDefinition] = &[
     CommandDefinition {
-        name: "/component-trust",
+        name: "/component",
         method: "trust",
         usage: "清单.json",
         description: "明确批准清单主体的full_product全产品权限（持久）",
     },
     CommandDefinition {
-        name: "/component-revoke",
+        name: "/component",
         method: "revoke",
         usage: "名称",
         description: "实时撤销主体及再委托的全产品能力，保留状态",
     },
     CommandDefinition {
-        name: "/component-load",
+        name: "/component",
         method: "load",
         usage: "清单.json",
         description: "加载或替换可信组件",
     },
     CommandDefinition {
-        name: "/component-reload",
+        name: "/component",
         method: "reload",
         usage: "名称",
         description: "重新加载组件实现",
     },
     CommandDefinition {
-        name: "/component-unload",
+        name: "/component",
         method: "unload",
         usage: "名称",
         description: "退役组件并保留用户数据",
     },
     CommandDefinition {
-        name: "/components",
+        name: "/component",
         method: "list",
         usage: "",
         description: "查看组件及原生代码租约",
     },
     CommandDefinition {
-        name: "/provider-load",
+        name: "/provider",
         method: "provider-load",
         usage: "Provider.json",
         description: "加载Provider及其模型",
@@ -161,6 +161,16 @@ fn format_inventory(inventory: inventory::Inventory) -> String {
             retained.name, retained.native_instances,
         ));
     }
+    lines.push("组件操作".into());
+    for command in COMMANDS {
+        lines.push(format!(
+            "{} {} {} · {}",
+            command.name,
+            subcommand(command),
+            command.usage,
+            command.description,
+        ));
+    }
     lines.join("\n")
 }
 #[cfg(test)]
@@ -217,12 +227,17 @@ async fn register_commands(
     handler: &Object,
     completer: &Object,
 ) -> composition_compat::Result<()> {
-    for command in COMMANDS {
+    for name in ["/component", "/provider"] {
         let spec = next_tui::SlashCommand {
-            syntax: command_syntax(command.name),
-            name: command.name.into(),
-            usage: command_syntax(command.name).usage(),
-            description: command.description.into(),
+            syntax: command_syntax(name),
+            name: name.into(),
+            usage: command_syntax(name).usage(),
+            description: if name == "/component" {
+                "组件列表、加载、重载、卸载与信任授权"
+            } else {
+                "加载Provider及其模型"
+            }
+            .into(),
             shortcut: None,
             generation: 0,
         };
@@ -244,23 +259,41 @@ struct ParsedCommand {
 }
 
 fn command_syntax(name: &str) -> next_tui::command_syntax::CommandSyntax {
-    use next_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity, PathBase};
-    if name == "/components" {
-        return CommandSyntax::default();
-    }
-    let kind = if matches!(
-        name,
-        "/component-load" | "/component-trust" | "/provider-load"
-    ) {
-        ArgumentKind::Path {
-            base: PathBase::Cwd,
-            directories: false,
-            extensions: vec!["json".into()],
-        }
-    } else {
-        ArgumentKind::Entity(Entity::Component)
+    use next_tui::command_syntax::{
+        ArgumentKind as K, ArgumentSpec as A, CommandSyntax, Entity, PathBase, Route,
     };
-    CommandSyntax::sequence(vec![ArgumentSpec::required("目标", kind)])
+    let routes = COMMANDS
+        .iter()
+        .filter(|command| command.name == name)
+        .map(|command| {
+            let sub = subcommand(command);
+            let mut arguments = vec![A::required(sub, K::Literal(sub.into()))];
+            if !command.usage.is_empty() {
+                let kind = if matches!(command.method, "load" | "trust" | "provider-load") {
+                    K::Path {
+                        base: PathBase::Cwd,
+                        directories: false,
+                        extensions: vec!["json".into()],
+                    }
+                } else {
+                    K::Entity(Entity::Component)
+                };
+                arguments.push(A::required(command.usage, kind));
+            }
+            Route {
+                arguments,
+                ..Default::default()
+            }
+        })
+        .collect();
+    CommandSyntax { routes }
+}
+fn subcommand(command: &CommandDefinition) -> &'static str {
+    if command.method == "provider-load" {
+        "load"
+    } else {
+        command.method
+    }
 }
 
 impl ParsedCommand {
@@ -270,16 +303,20 @@ impl ParsedCommand {
             .first()
             .map(|token| token.value.as_str())
             .unwrap_or("");
+        let sub = tokens
+            .get(1)
+            .map(|token| token.value.as_str())
+            .unwrap_or("");
         let command = COMMANDS
             .iter()
-            .find(|command| command.name == name)
+            .find(|command| command.name == name && subcommand(command) == sub)
             .ok_or_else(|| Error::InvalidArguments("未知组件管理命令".into()))?;
         let parsed = command_syntax(name)
             .parse(text)
             .map_err(Error::InvalidArguments)?;
         let argument = parsed
             .arguments
-            .first()
+            .get(1)
             .map(|argument| argument.value.clone())
             .unwrap_or_default();
         if !command.usage.is_empty() && argument.is_empty() {
@@ -348,23 +385,37 @@ mod tests {
     #[test]
     fn registered_commands_parse_to_their_methods_without_splitting_the_argument() {
         for command in COMMANDS {
-            if command.name == "/components" {
-                assert!(ParsedCommand::parse("/components extra").is_err());
+            if command.method == "list" {
+                assert!(ParsedCommand::parse("/component list extra").is_err());
                 continue;
             }
-            let input = format!("{}  \"路径 with spaces/配置.json\"  ", command.name);
+            let input = format!(
+                "{} {}  \"路径 with spaces/配置.json\"  ",
+                command.name,
+                subcommand(command)
+            );
             let parsed = ParsedCommand::parse(&input).unwrap();
             assert_eq!(parsed.method, command.method);
             assert_eq!(parsed.argument, "路径 with spaces/配置.json");
         }
-        let parsed = ParsedCommand::parse("/component-load\t清单.json").unwrap();
+        let parsed = ParsedCommand::parse("/component load\t清单.json").unwrap();
         assert_eq!(parsed.argument, "清单.json");
-        assert_eq!(ParsedCommand::parse("/components").unwrap().argument, "");
+        assert_eq!(
+            ParsedCommand::parse("/component list").unwrap().argument,
+            ""
+        );
     }
 
     #[test]
     fn unknown_commands_and_missing_required_arguments_are_rejected() {
-        for name in ["", "/unknown", "/component-load-extra"] {
+        for name in [
+            "",
+            "/unknown",
+            "/component-load-extra",
+            "/component mystery",
+            "/provider mystery file.json",
+            "/component list extra",
+        ] {
             assert!(ParsedCommand::parse(name).is_err());
         }
         for command in COMMANDS.iter().filter(|command| !command.usage.is_empty()) {

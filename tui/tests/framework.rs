@@ -15,6 +15,7 @@ fn visual_options_are_view_local_and_do_not_create_modal_authority() {
     let options = WindowOptions {
         border: false,
         title: false,
+        separator: true,
         backdrop: Backdrop::Dim,
     };
     desktop.set_window_options(first, options).unwrap();

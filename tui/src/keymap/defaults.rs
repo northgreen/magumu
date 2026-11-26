@@ -137,6 +137,22 @@ pub fn defaults() -> Config {
                 ]),
             },
         ),
+        (
+            "buffers".into(),
+            Mode {
+                input: Some(super::InputBehavior::Palette),
+                extends: vec![],
+                bindings: bindings(&[
+                    ("Enter", "buffers.open"),
+                    ("Delete", "buffers.close"),
+                    ("Backspace", "buffers.backspace"),
+                    ("Up", "ui.select.up"),
+                    ("Down", "ui.select.down"),
+                    ("PageUp", "ui.scroll.page_up"),
+                    ("PageDown", "ui.scroll.page_down"),
+                ]),
+            },
+        ),
     ]);
     let heads = [
         ("w", "ui.window.next", "下一个窗口"),

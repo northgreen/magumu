@@ -163,7 +163,9 @@ impl<B> Desktop<B> {
                     let w = &self.windows[&id];
                     (w.min_width, w.min_height)
                 },
+                &|id| self.windows[&id].options.separator,
                 &mut tiles,
+                &mut vec![],
             );
         }
         let mut rects = tiles.iter().copied().collect::<BTreeMap<_, _>>();
@@ -185,6 +187,23 @@ impl<B> Desktop<B> {
             });
         }
         out
+    }
+    /// 返回布局实际占用的共享分割线；与arrange使用同一分割计算。
+    pub fn separators(&self, area: Rect) -> Vec<Rect> {
+        let mut lines = vec![];
+        if let Some(layout) = self.active.and_then(|id| self.tabs[&id].layout.as_ref()) {
+            layout.arrange(
+                area,
+                &|id| {
+                    let w = &self.windows[&id];
+                    (w.min_width, w.min_height)
+                },
+                &|id| self.windows[&id].options.separator,
+                &mut vec![],
+                &mut lines,
+            );
+        }
+        lines
     }
     /// 按终端列x/行y从顶层命中；遵守模态遮挡，不过滤不可聚焦的鼠标浮层
     pub fn hit_test(&self, area: Rect, x: u16, y: u16) -> Option<WindowId> {

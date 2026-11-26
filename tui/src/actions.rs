@@ -74,6 +74,10 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "palette.up",
         "palette.down",
         "palette.submit",
+        "buffers.insert",
+        "buffers.backspace",
+        "buffers.open",
+        "buffers.close",
     ]
     .into_iter()
     .map(|id| crate::components::action_registry::Descriptor {
@@ -109,6 +113,7 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
         || (id.starts_with("agent.approval.") && ui.focused_kind() != Some(BufferKind::Inbox))
         || (id.starts_with("candidate.") && ui.focused_kind() != Some(BufferKind::Editor))
         || (id.starts_with("palette.") && ui.focused_kind() != Some(BufferKind::Palette))
+        || (id.starts_with("buffers.") && ui.focused_kind() != Some(BufferKind::Buffers))
     {
         return Err(Error::InvalidTransition(format!(
             "动作与焦点Buffer不符：{id}"
@@ -140,9 +145,11 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
 pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
     let valid = match id {
         "ui.tool.details" => tool_reference(args).is_ok(),
-        "edit.insert" | "palette.insert" => args.as_object().is_some_and(|args| {
-            args.len() == 1 && args.get("text").is_some_and(|text| text.is_string())
-        }),
+        "edit.insert" | "palette.insert" | "buffers.insert" => {
+            args.as_object().is_some_and(|args| {
+                args.len() == 1 && args.get("text").is_some_and(|text| text.is_string())
+            })
+        }
         "ui.scroll" => args.as_object().is_some_and(|args| {
             args.len() == 1 && args.get("lines").and_then(|lines| lines.as_i64()).is_some()
         }),
@@ -289,7 +296,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             match ui.focused_kind() {
                 Some(BufferKind::Agents) => ui.navigate_agent(direction),
                 Some(BufferKind::Tasks | BufferKind::Inbox) => ui.navigate(direction),
-                Some(BufferKind::Extension) => {
+                Some(BufferKind::Extension | BufferKind::Buffers) => {
                     if let Some(window) = ui.desktop.focused() {
                         let buffer = ui
                             .desktop
@@ -436,6 +443,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             }
         }
         id if id.starts_with("palette.") => palette(ui, id, args)?,
+        id if id.starts_with("buffers.") => crate::workspace::buffers::action(ui, id, args)?,
         _ => return Err(Error::Unknown(format!("未知动作：{id}"))),
     }
     Ok(Outcome::Done(command))

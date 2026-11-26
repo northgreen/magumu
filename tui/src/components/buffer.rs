@@ -261,6 +261,15 @@ impl BoundBuffer {
         }
         .map_err(foreign)?;
         if floating {
+            ui.desktop
+                .set_window_options(
+                    window,
+                    crate::framework::WindowOptions {
+                        backdrop: crate::framework::Backdrop::Dim,
+                        ..Default::default()
+                    },
+                )
+                .map_err(foreign)?;
             self.temporary_windows().borrow_mut().push(window);
         }
         self.authority.touch();

@@ -32,8 +32,8 @@ Linux产物为`target/debug/libcomposition_language_lua.so`，macOS为`.dylib`�
 ]
 ```
 
-路径相对配置文件；运行时也可依次`/component-load runtime.json`和
-`/component-load model.json`。宿主不在运行时调用Cargo，动态库必须由用户构建并部署。
+路径相对配置文件；运行时也可依次`/component load runtime.json`和
+`/component load model.json`。宿主不在运行时调用Cargo，动态库必须由用户构建并部署。
 配置允许任意合法backend名称，未加载对应语言服务时明确返回UnknownBackend，
 不回退到Lua或静态实现
 

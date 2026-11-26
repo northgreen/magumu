@@ -154,9 +154,9 @@ retry默认max_attempts=1，即不自动重试。次数包含首次，最多10�
 
 放入配置components后，宿主先装配Adapter，再校验和装配Provider，最后启动agent。无界面运行不依赖TUI。原生模块使用backend=native以及动态库路径，不传递Rust ABI
 
-运行中也可先`/component-load Adapter清单.json`，再`/provider-load Provider.json`；后一个文件是上例providers数组中的单个对象，没有额外根包装。新增Provider不会覆盖同名配置，也不会自动切换agent；随后用`/model Provider/Model`选择。运行时密钥引用先登记到宿主脱敏器，再交给Adapter，密钥值不写配置或日志
+运行中也可先`/component load Adapter清单.json`，再`/provider load Provider.json`；后一个文件是上例providers数组中的单个对象，没有额外根包装。新增Provider不会覆盖同名配置，也不会自动切换agent；随后用`/model Provider/Model`选择。运行时密钥引用先登记到宿主脱敏器，再交给Adapter，密钥值不写配置或日志
 
-`/component-reload 名称`替换Adapter，`/component-unload 名称`退役。候选Adapter先在短作用域中验证describe/open和现有模型的参数/客户端契约，成功后才撤下旧实现；预验证不发起模型生成。已开始请求受原代次租约监管，不跨代次重试或重放。卸载后原模型不可调用，不偷偷切到其他实现
+`/component reload 名称`替换Adapter，`/component unload 名称`退役。候选Adapter先在短作用域中验证describe/open和现有模型的参数/客户端契约，成功后才撤下旧实现；预验证不发起模型生成。已开始请求受原代次租约监管，不跨代次重试或重放。卸载后原模型不可调用，不偷偷切到其他实现
 
 Provider模型不允许被完整Model目标覆盖，防止绕过Provider策略；独立的完整Model组件仍可用于不属于Provider的本地能力
 

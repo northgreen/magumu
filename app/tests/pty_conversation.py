@@ -369,13 +369,13 @@ def main():
                     }
                 )
             )
-            send("/component-load " + str(runtime) + "\r")
+            send("/component load " + str(runtime) + "\r")
             until(
                 lambda: "组件 lua-runtime 已加载" in visible(),
                 "load Lua runtime",
             )
             send(
-                "/component-load "
+                "/component load "
                 + str(ROOT / "app/components/tool-presenter.json")
                 + "\r"
             )
@@ -383,7 +383,7 @@ def main():
                 lambda: "文件 source.rs" in visible(),
                 "runnable Lua tool presenter example",
             )
-            send("/component-unload example-tool-presenter\r")
+            send("/component unload example-tool-presenter\r")
             until(
                 lambda: "组件 example-tool-presenter 已退役" in visible()
                 and "路径 source.rs" in visible(),

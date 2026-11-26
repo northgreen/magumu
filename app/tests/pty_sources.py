@@ -16,7 +16,7 @@ import time
 import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = ROOT / "target/debug/next-agents"
+BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
 
 
 def main():
@@ -134,14 +134,14 @@ def main():
 
         try:
             until("Builder")
-            command("/instruction-sources", "generation=1")
+            command("/inspect instructions", "generation=1")
             assert "GLOBAL_PRIVATE_BODY" not in visible()
             assert "PROJECT_PRIVATE_BODY" not in visible()
             rule.write_text("GLOBAL_CHANGED_PRIVATE_BODY", encoding="utf-8")
-            command("/instructions-reload", "generation=2")
+            command("/inspect instructions reload", "generation=2")
             rule.write_bytes(b"\xff")
-            command("/instructions-reload", "InvalidEncoding")
-            command("/instruction-sources", "generation=2")
+            command("/inspect instructions reload", "InvalidEncoding")
+            command("/inspect instructions", "generation=2")
             command("/config-sources", "<builtin>")
             assert not (root / "state").exists()
             log = (root / "log/diagnostic.jsonl").read_text()

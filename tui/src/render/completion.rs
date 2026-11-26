@@ -2,7 +2,12 @@
 use super::*;
 
 /// 候选浮层贴在输入框上方，不改动对话布局或输入光标
-pub(super) fn render_completion(frame: &mut Frame, ui: &Ui, rect: Rect) {
+pub(super) fn render_completion(
+    frame: &mut Frame,
+    ui: &Ui,
+    rect: Rect,
+    options: crate::framework::WindowOptions,
+) {
     let Some(pane) = ui.pane_ref() else {
         return;
     };
@@ -11,25 +16,35 @@ pub(super) fn render_completion(frame: &mut Frame, ui: &Ui, rect: Rect) {
     if candidates.is_empty() {
         return;
     }
-    if rect.height < 4 || rect.width < 4 {
+    let inner = options.content_rect(rect);
+    if inner.height < 2 || inner.width < 1 {
         return;
     }
     // 绘制可能先于 Prepare：使用与这份候选一起重新定位后的选择，
     // 不能把新列表与上一帧 pane 中的索引混用。
     let selected = completion.selected;
     frame.render_widget(Clear, rect);
-    frame.render_widget(
-        panel(
-            ui,
-            &format!(
-                " 斜杠命令 · {}/{} · ↑↓选择 · Tab/Enter填入 · Esc关闭 ",
-                selected + 1,
-                candidates.len()
-            ),
+    let title = if options.title {
+        format!(
+            " 斜杠命令 · {}/{} · ↑↓选择 · Tab/Enter填入 · Esc关闭 ",
+            selected + 1,
+            candidates.len()
         )
-        .style(theme(ui).style("ui.surface")),
-        rect,
-    );
+    } else {
+        String::new()
+    };
+    let block = if options.border {
+        panel(ui, &title)
+    } else {
+        Block::default().style(theme(ui).style("ui.surface"))
+    };
+    frame.render_widget(block, rect);
+    if options.title && !options.border {
+        frame.render_widget(
+            Paragraph::new(title),
+            Rect::new(rect.x, rect.y, rect.width, 1),
+        );
+    }
     let items = candidates
         .iter()
         .map(|command| {
@@ -46,7 +61,7 @@ pub(super) fn render_completion(frame: &mut Frame, ui: &Ui, rect: Rect) {
         List::new(items)
             .highlight_symbol("▸ ")
             .highlight_style(theme(ui).style("ui.selected")),
-        Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 3),
+        Rect::new(inner.x, inner.y, inner.width, inner.height - 1),
         &mut ListState::default()
             .with_selected((completion.active || candidates[0].edit.is_none()).then_some(selected)),
     );
@@ -54,7 +69,7 @@ pub(super) fn render_completion(frame: &mut Frame, ui: &Ui, rect: Rect) {
     frame.render_widget(
         Paragraph::new(format!("用法：{} {}", command.name, command.usage))
             .style(theme(ui).style("ui.muted")),
-        Rect::new(rect.x + 1, rect.y + rect.height - 2, rect.width - 2, 1),
+        Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
     );
 }
 use ratatui::{
@@ -99,7 +114,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(100, 10)).unwrap();
         terminal
             .draw(|frame| {
-                render_completion(frame, &ui, Rect::new(0, 0, 100, 8));
+                render_completion(frame, &ui, Rect::new(0, 0, 100, 8), Default::default());
             })
             .unwrap();
         let text = terminal

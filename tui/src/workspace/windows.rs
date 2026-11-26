@@ -231,6 +231,20 @@ impl Ui {
             .desktop
             .add_tiled(tab, self.shared_buffers[&(BufferKind::Status as u8)], false)
             .map_err(framework_error)?;
+        for window in [id, header, footer] {
+            let chrome = window != id;
+            self.desktop
+                .set_window_options(
+                    window,
+                    WindowOptions {
+                        border: false,
+                        title: !chrome,
+                        separator: !chrome,
+                        backdrop: Backdrop::None,
+                    },
+                )
+                .map_err(framework_error)?;
+        }
         self.desktop
             .set_layout(
                 tab,

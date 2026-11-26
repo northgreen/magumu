@@ -145,11 +145,7 @@ fn document_layout(
         .arrange(ui.last_area)
         .into_iter()
         .find(|place| place.window == window.id)?;
-    let width = place
-        .area
-        .width
-        .saturating_sub(crate::render::border(ui, window))
-        .max(1);
+    let width = window.content_rect(place.area).width.max(1);
     ui.wrap_cache
         .borrow()
         .get(&(window.buffer, width, window.viewport.selection))

@@ -1,5 +1,10 @@
 # 通用窗口框架
 
+WindowOptions的border/title/separator/backdrop只影响画面。Window::content_rect
+统一计算正文坐标；缓存、滚动、命中、光标及Scene均须使用它。共享分割线由
+Tile树预留一行/列，双方separator启用才绘制；Header/Status不参与分割线
+Backdrop::Dim与modal互相独立；多层遮罩只在最高启用层下合成一次
+
 此目录不依赖 next_agent、业务 Snapshot 或角色概念。Desktop<B> 中 B 是宿主自定义内容类型；Ratatui 只提供 Rect，绘制和内容交互由宿主实现
 
 跨语言ID、Viewport、Axis、SplitSize、Anchor、Align、Dimension和FloatPlacement直接派生稳定名义ComponentValue，身份以ui.*为前缀、版本2；usize按受检u64映射，不暴露第三方Rect或Rust内存布局

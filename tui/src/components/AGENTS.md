@@ -4,7 +4,7 @@
 
 ## 固定协议
 
-固定接口统一component_interface及生成Client，结构化业务接口主版本2，直接收发ComponentValue DTO。稳定名义身份显式声明，不能使用Rust路径作为wire身份。接口清单与错误分层见../../PROTOCOLS.md；用户配置的Keymap version仍为1，不与接口major混用
+固定接口统一component_interface及生成Client，直接收发ComponentValue DTO。Window及返回其能力的Buffer/Desktop使用v3，未变化DTO保留原身份；接口主版本逐项见../../PROTOCOLS.md。稳定名义身份显式声明，不能使用Rust路径作为wire身份；用户配置的Keymap version仍为1，不与接口major混用
 
 - desktop.rs/input.rs/control.rs：InputAction/InputReply、布局快照、定向命令直接传DTO；events.rs将Crossterm事件映射为具名字段/枚举，不暴露位标记布局
 - input_data.rs：保留原生KeyEvent/MouseEvent调用体验，在组件边界转换协议；Editor工作区沿用agent无损PathValue

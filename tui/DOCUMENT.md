@@ -1,6 +1,6 @@
 # Buffer内容格式
 
-组件通过 `ui.buffer/v2.document(revision, Document)` 直接提交结构化值，更新必须携带当前 `revision`，不传JSON字符串。稳定名义类型为`ui.document/v2`，完整调用与枚举表示见[结构化协议](PROTOCOLS.md)。Document是保留式显示树的上层适配器；内置对话、Markdown、代码、列表、卡片与工具展示均使用scene的节点、布局和单元格绘制。显示结果与工具原始输出分开，文档不包含可执行终端命令
+组件通过 `ui.buffer/v3.document(revision, Document)` 直接提交结构化值，更新必须携带当前 `revision`，不传JSON字符串。稳定名义类型为`ui.document/v2`，完整调用与枚举表示见[结构化协议](PROTOCOLS.md)。Document是保留式显示树的上层适配器；内置对话、Markdown、代码、列表、卡片与工具展示均使用scene的节点、布局和单元格绘制。显示结果与工具原始输出分开，文档不包含可执行终端命令
 
 ## 样式与块
 

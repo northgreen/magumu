@@ -291,15 +291,15 @@ def main():
                     }
                 )
             )
-            command("/component-load " + str(display_manifest), "NativeToolOne")
+            command("/component load " + str(display_manifest), "NativeToolOne")
             build("tool_display", "Two")
-            command("/component-reload late-tool-view", "NativeToolTwo")
+            command("/component reload late-tool-view", "NativeToolTwo")
             assert snapshots()["tools"][-1]["output"] == tool_output
             assert (
                 len(snapshots()["runs"]) == run_count
             ), "display replacement replayed the tool"
             command(
-                "/component-unload late-tool-view", "组件 late-tool-view 已退役"
+                "/component unload late-tool-view", "组件 late-tool-view 已退役"
             )
             until(
                 lambda: "NativeToolTwo" not in visible(),
@@ -326,7 +326,7 @@ def main():
                 )
             )
             command(
-                "/component-load " + str(model_manifest),
+                "/component load " + str(model_manifest),
                 "组件 late-model 已加载",
             )
             send("verify native model\r")
@@ -352,12 +352,12 @@ def main():
                             "interface": "late.panel/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v2", "ui.commands/v3"],
+                        "requires": ["ui.desktop/v3", "ui.commands/v3"],
                         "entry": "activate",
                     }
                 )
             )
-            command("/component-load " + str(panel_manifest), "NativePanelOne")
+            command("/component load " + str(panel_manifest), "NativePanelOne")
             send("/native-argument na")
             until(lambda: "晚编译 · 原生值" in visible(), "late native argument candidate")
             send("\t")
@@ -371,7 +371,7 @@ def main():
             command("/native-probe ", "NativeCommandOne")
             # 原生模块在同一路径重新构建，旧映像租约不能被覆盖或被dlopen复用
             build("model", "Two")
-            command("/component-reload late-model", "组件 late-model 已加载")
+            command("/component reload late-model", "组件 late-model 已加载")
             send("verify native replacement\r")
             until(
                 lambda: any(
@@ -385,9 +385,9 @@ def main():
                 "new native reply visible",
             )
             build("panel", "Two")
-            command("/component-reload late-panel", "NativePanelTwo")
+            command("/component reload late-panel", "NativePanelTwo")
             command("/native-probe ", "NativeCommandTwo")
-            command("/component-unload late-panel", "组件 late-panel 已退役")
+            command("/component unload late-panel", "组件 late-panel 已退役")
             assert (
                 "NativeCommandTwo" in visible()
             ), "unload removed retained panel content"
@@ -409,12 +409,12 @@ def main():
                             "interface": "late.panel/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v2", "ui.actions/v2"],
+                        "requires": ["ui.desktop/v3", "ui.actions/v2"],
                         "entry": "activate_keys",
                     }
                 )
             )
-            command("/component-load " + str(keys_manifest), "NativePanelKeys")
+            command("/component load " + str(keys_manifest), "NativePanelKeys")
             until(
                 lambda: "组件 late-keys " in visible(),
                 "native key contribution committed",
@@ -425,7 +425,7 @@ def main():
                 "native Action and buffer-local F2 binding",
             )
             send("\x17i")
-            send("/component-unload late-keys\r")
+            send("/component unload late-keys\r")
             until(
                 lambda: "组件 late-keys " in visible()
                 and "内容提供者离线" in visible(),
@@ -456,7 +456,7 @@ def main():
                 )
             )
             command(
-                "/component-load " + str(adapter_manifest),
+                "/component load " + str(adapter_manifest),
                 "组件 late-api 已加载",
             )
             provider_path = directory / "provider.json"
@@ -480,7 +480,7 @@ def main():
                 )
             )
             command(
-                "/provider-load " + str(provider_path), "Provider late 已加载"
+                "/provider load " + str(provider_path), "Provider late 已加载"
             )
             send("/model late/fast\r")
             until(
@@ -499,7 +499,7 @@ def main():
                 "unknown API type used by real agent",
             )
             build("adapter", "AdapterTwo")
-            command("/component-reload late-api", "组件 late-api 已加载")
+            command("/component reload late-api", "组件 late-api 已加载")
             send("verify api replacement\r")
             until(
                 lambda: any(
@@ -512,7 +512,7 @@ def main():
                 len(snapshots()["runs"]) == baseline_runs + 4
             ), "Adapter replacement replayed a Run"
             build("adapter", "Bad")
-            command("/component-reload late-api", "配置InvalidValue [adapter.parameters]")
+            command("/component reload late-api", "配置InvalidValue [adapter.parameters]")
             send("verify failed adapter rollback\r")
             until(
                 lambda: sum(
@@ -525,7 +525,7 @@ def main():
             assert (
                 len(snapshots()["runs"]) == baseline_runs + 5
             ), "failed replacement replayed work"
-            command("/component-unload late-api", "组件 late-api 已退役")
+            command("/component unload late-api", "组件 late-api 已退役")
             # 固定宿主不链接Lua；启动后才构建并载入语言支持组件
             runtime_build = subprocess.run(
                 ["cargo", "build", "-p", "composition_language_lua"],
@@ -586,17 +586,17 @@ def main():
                     }
                 )
             )
-            command("/component-unload late-model", "组件 late-model 已退役")
-            command("/component-load " + str(script_manifest), "UnknownBackend")
+            command("/component unload late-model", "组件 late-model 已退役")
+            command("/component load " + str(script_manifest), "UnknownBackend")
             command(
-                "/component-load " + str(runtime_manifest),
+                "/component load " + str(runtime_manifest),
                 "组件 lua-runtime 已加载",
             )
             command(
-                "/component-load " + str(script_manifest),
+                "/component load " + str(script_manifest),
                 "组件 lua-model 已加载",
             )
-            command("/components ", "受管组件")
+            command("/component list ", "受管组件")
             until(
                 lambda: "native_instances=" in visible()
                 and "epoch=" in visible(),
@@ -630,23 +630,23 @@ def main():
                 ), "language runtime transition replayed a Run"
 
             language_run("LANGUAGE_MODEL_A:1", 6)
-            command("/component-reload lua-runtime", "组件 lua-runtime 已加载")
+            command("/component reload lua-runtime", "组件 lua-runtime 已加载")
             language_run("LANGUAGE_MODEL_A:2", 7)
-            command("/component-unload lua-runtime", "组件 lua-runtime 已退役")
-            command("/components ", "lua-runtime | native_instances=")
+            command("/component unload lua-runtime", "组件 lua-runtime 已退役")
+            command("/component list ", "lua-runtime | native_instances=")
             assert (
                 "保留代码租约" in visible()
             ), "active Lua factory must retain runtime code"
             send("\x17c\x17i")
             language_run("LANGUAGE_MODEL_A:3", 8)
-            command("/component-reload lua-model", "UnknownBackend")
+            command("/component reload lua-model", "UnknownBackend")
             language_run("LANGUAGE_MODEL_A:4", 9)
             command(
-                "/component-load " + str(runtime_manifest),
+                "/component load " + str(runtime_manifest),
                 "组件 lua-runtime 已加载",
             )
             language_source("B")
-            command("/component-reload lua-model", "组件 lua-model 已加载")
+            command("/component reload lua-model", "组件 lua-model 已加载")
             language_run("LANGUAGE_MODEL_B:1", 10)
             native_scene = build("scene", "One")
             native_manifest = directory / "scene-native.json"
@@ -662,7 +662,7 @@ def main():
                             "ui": True,
                         },
                         "requires": [
-                            "ui.desktop/v2",
+                            "ui.desktop/v3",
                             "ui.actions/v2",
                             "ui.highlights/v2",
                         ],
@@ -670,7 +670,7 @@ def main():
                     }
                 )
             )
-            command("/component-load " + str(native_manifest), "NativeSceneOne")
+            command("/component load " + str(native_manifest), "NativeSceneOne")
             until(
                 lambda: any(
                     cell.data == "N" and cell.fg == "b4befe"
@@ -695,9 +695,9 @@ def main():
                 "unknown native node action",
             )
             send("\x17i")
-            command("/component-unload late-scene", "组件 late-scene 已退役")
+            command("/component unload late-scene", "组件 late-scene 已退役")
             command(
-                "/component-load " + str(ROOT / "app/components/scene.json"),
+                "/component load " + str(ROOT / "app/components/scene.json"),
                 "组件 example-scene 已加载",
             )
             until(
@@ -705,7 +705,7 @@ def main():
             )
             send("\x17i")
             command(
-                "/component-load " + str(ROOT / "app/components/theme.json"),
+                "/component load " + str(ROOT / "app/components/theme.json"),
                 "组件 example-theme 已加载",
             )
             until(
@@ -734,13 +734,13 @@ def main():
                 len(snapshots()["runs"]) == baseline_runs + 10
             ), "theme/scene caused a model Run"
             command(
-                "/component-unload example-scene", "组件 example-scene 已退役"
+                "/component unload example-scene", "组件 example-scene 已退役"
             )
             command(
-                "/component-unload example-theme", "组件 example-theme 已退役"
+                "/component unload example-theme", "组件 example-theme 已退役"
             )
-            command("/component-unload lua-model", "组件 lua-model 已退役")
-            command("/component-unload lua-runtime", "组件 lua-runtime 已退役")
+            command("/component unload lua-model", "组件 lua-model 已退役")
+            command("/component unload lua-runtime", "组件 lua-runtime 已退役")
             assert digest() == before
             send("\x04")
             deadline = time.monotonic() + 12

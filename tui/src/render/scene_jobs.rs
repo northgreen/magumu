@@ -10,10 +10,7 @@ use crate::{
     },
 };
 use next_agent::{Error, Result};
-use ratatui::{
-    buffer::Buffer,
-    layout::{Margin, Rect},
-};
+use ratatui::{buffer::Buffer, layout::Rect};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Key {
@@ -103,16 +100,6 @@ fn key(ui: &Ui, window: WindowId, area: Rect) -> Option<Key> {
         focused: ui.desktop.focused() == Some(window.id),
     })
 }
-fn inner(area: Rect, border: bool) -> Rect {
-    if border {
-        area.inner(Margin {
-            horizontal: 1,
-            vertical: 1,
-        })
-    } else {
-        area
-    }
-}
 /// 为可见窗口收集拥有型任务；结果在当前完整key匹配后才更新画面或负缓存
 pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
     {
@@ -153,7 +140,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
                 let window = ui.desktop.window(placement.window)?;
                 let content = &ui.desktop.buffer(window.buffer)?.content;
                 let tree = content.scene.as_ref()?.tree.clone();
-                let rect = inner(placement.area, window.options.border);
+                let rect = window.content_rect(placement.area);
                 let key = key(&ui, window.id, rect)?;
                 if ui.scene_failures.get(&window.id).is_some_and(|failed| {
                     failed.buffer == key.buffer
@@ -209,7 +196,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
         let Some(area) = geometry.get(&window) else {
             continue;
         };
-        if key(&ui, window, inner(*area, view.options.border)).as_ref() != Some(&attempt) {
+        if key(&ui, window, view.content_rect(*area)).as_ref() != Some(&attempt) {
             continue;
         }
         let mut cached = match result {
@@ -249,7 +236,7 @@ pub(crate) fn current_layout(ui: &Ui, window: WindowId) -> Option<Arc<Layout>> {
         .arrange(ui.last_area)
         .into_iter()
         .find(|p| p.window == window)?;
-    let current = key(ui, window, inner(placement.area, view.options.border))?;
+    let current = key(ui, window, view.content_rect(placement.area))?;
     if current.buffer != cached.key.buffer
         || current.revision != cached.key.revision
         || current.area != cached.key.area

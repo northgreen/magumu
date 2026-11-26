@@ -141,7 +141,7 @@ impl Manager {
             .borrow_mut()
             .approve(&path, config.name.clone())?;
         Ok(format!(
-            "已明确批准 {} 的full_product权限；可用/component-revoke {}实时撤销",
+            "已明确批准 {} 的full_product权限；可用/component revoke {}实时撤销",
             config.name, config.name
         ))
     }

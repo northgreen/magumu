@@ -12,7 +12,9 @@ fn geometry(ui: &Ui, area: Rect) -> Geometry {
         .map(|place| {
             (
                 place.window,
-                place.area,
+                ui.desktop
+                    .window(place.window)
+                    .map_or(place.area, |window| window.content_rect(place.area)),
                 ui.desktop
                     .window(place.window)
                     .map(|window| (window.buffer, window.viewport.selection)),
@@ -57,11 +59,7 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
         {
             continue;
         }
-        let width = placement
-            .area
-            .width
-            .saturating_sub(border(ui, window))
-            .max(1);
+        let width = window.content_rect(placement.area).width.max(1);
         let key = (window.buffer, width, window.viewport.selection);
         if !seen.insert(key)
             || ui.document_failures.get(&key) == Some(&buffer.revision)
@@ -188,7 +186,7 @@ fn restore_readers(ui: &mut Ui, job: &Job) {
             (window.buffer == job.key.0
                 && window.viewport.selection == job.key.2
                 && !window.viewport.follow
-                && place.area.width.saturating_sub(border(ui, window)).max(1) == job.key.1)
+                && window.content_rect(place.area).width.max(1) == job.key.1)
                 .then_some((window.id, window.viewport.scroll))
         })
         .collect::<Vec<_>>();

@@ -88,7 +88,10 @@ commands![
     ("/load", "加载 Lua 工具定义"),
     ("/unload", "卸载动态工具"),
     ("/compress", "压缩当前 agent 的上下文"),
-    ("/inspect", "只读检视即将发送的统一上下文"),
+    (
+        "/inspect",
+        "检视上下文和指令来源；instructions reload重新读取并发布后续请求指令"
+    ),
     ("/rebuild", "停用摘要并从原始历史重建"),
     (
         "/ctx-flush",

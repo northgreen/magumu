@@ -4,7 +4,7 @@
 
 ## 可调用入口
 
-使用`/component-trust 清单.json`批准规范路径和name，再以`/component-load`加载。撤权使用`/component-revoke 名称`；批准不自动执行代码
+使用`/component trust 清单.json`批准规范路径和name，再以`/component load`加载。撤权使用`/component revoke 名称`；批准不自动执行代码
 
 信任库只接受严格version2（全局generation及逐主体generation），旧开发版version1明确报配置错误，须移除旧批准文件后重新显式批准。进程间写者持锁重读合并，每次能力调用同步核对持久代次；另一进程撤权无需重载或后台刷新，重新批准也不能复活旧对象。清单先解析为规范路径，再按其父目录绑定相对源码，符号链接入口不能切换源码目录
 

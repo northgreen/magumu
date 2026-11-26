@@ -150,6 +150,8 @@ pub struct WindowOptions {
     pub border: bool,
     /// 是否显示标题；关闭不改变窗口身份或内容。
     pub title: bool,
+    /// 参与平铺共享分割线；两侧均启用时才占用一列或一行。
+    pub separator: bool,
     /// 浮窗遮罩；不授予模态输入，也不会改写背后Buffer的样式。
     pub backdrop: Backdrop,
 }
@@ -158,8 +160,25 @@ impl Default for WindowOptions {
         Self {
             border: true,
             title: true,
+            separator: false,
             backdrop: Backdrop::None,
         }
+    }
+}
+impl Window {
+    /// 所有排版、命中和光标共用的正文矩形，单位为终端单元格。
+    pub fn content_rect(&self, area: Rect) -> Rect {
+        self.options.content_rect(area)
+    }
+}
+impl WindowOptions {
+    /// 依据装饰选项计算正文矩形；Window与候选菜单共用这一坐标合同。
+    pub fn content_rect(self, area: Rect) -> Rect {
+        if self.border {
+            return area.inner(ratatui::layout::Margin::new(1, 1));
+        }
+        let title = u16::from(self.title).min(area.height);
+        Rect::new(area.x, area.y + title, area.width, area.height - title)
     }
 }
 /// 浮窗背后内容的强调策略，具体样式由主题提供。

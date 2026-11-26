@@ -17,15 +17,15 @@ Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产
 加载Lua运行时后可直接运行：
 
 ```text
-/component-load app/components/scene.json
-/component-load app/components/theme.json
+/component load app/components/scene.json
+/component load app/components/theme.json
 ```
 
 scene组件只声明example.panel.*并创建布局；theme组件只提供对应配色。两者互不持有对方的修改权限，也不创建模型任务
 
 ## Surface API
 
-通过 `ui.desktop/v2.attach(key,title)` 取得自己的Buffer，再调用 `buffer.surface()` 返回 `ui.surface/v2` 对象
+通过 `ui.desktop/v3.attach(key,title)` 取得自己的Buffer，再调用 `buffer.surface()` 返回 `ui.surface/v2` 对象
 
 ```text
 surface.revision() → u64

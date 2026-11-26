@@ -1,5 +1,10 @@
 # 窗口框架的 agent 适配
 
+Buffers管理页按Tab窗口和用途内容分区，搜索文本属于管理Buffer；每行保存
+真实Window/Buffer/Tab目标。刷新按身份保持选择，目标消失保留失效项并拒绝操作。
+Enter聚焦窗口或在原父视图打开内容，Delete只关闭窗口，内容保留；动作统一经
+ActionRegistry和buffers模式键位。普通字符用于搜索，选择/搜索状态相互独立
+
 - `mod.rs`：AppBuffer、BufferKind、默认 Tab/窗口装配、每个 agent 的会话/输入/候选 Buffer 身份、共享内容绑定
 - `focus.rs`：窗口焦点与业务选择同步、默认视图切换、agent 切换、编辑器操作缓存
 - `windows.rs`：窗口分割、浮动平铺转换、浮层和 Tab 创建、斜杠布局命令

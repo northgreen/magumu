@@ -149,22 +149,23 @@ impl Ui {
                 .into_iter()
                 .find(|p| p.window == id)
                 .unwrap();
-            let WindowMode::Floating(float) = window.mode else {
+            let WindowMode::Floating(ref float) = window.mode else {
                 return Ok(());
             };
             let Anchor::Window(parent) = float.anchor else {
                 return Ok(());
             };
-            if y <= placement.area.y || y >= placement.area.bottom().saturating_sub(2) {
+            let inner = window.content_rect(placement.area);
+            if !inner.contains((x, y).into()) || y >= inner.bottom().saturating_sub(1) {
                 return Ok(());
             }
             self.focus_window(parent)?;
             let before = self.edit_before();
             let pane = self.pane();
             let count = pane.completion.candidates(&pane.editor).len();
-            let rows = placement.area.height.saturating_sub(3).max(1) as usize;
+            let rows = inner.height.saturating_sub(1).max(1) as usize;
             let offset = pane.completion.selected.saturating_sub(rows - 1);
-            let index = offset + (y - placement.area.y - 1) as usize;
+            let index = offset + (y - inner.y) as usize;
             if index < count {
                 pane.completion.selected = index;
                 pane.completion.accept(&mut pane.editor);
@@ -200,9 +201,10 @@ impl Ui {
             let window = self.desktop.window(id).unwrap();
             let buffer = &self.desktop.buffer(window.buffer).unwrap().content;
             let count = match buffer.kind {
-                BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette => {
-                    Some(buffer.items.len())
-                }
+                BufferKind::Agents
+                | BufferKind::Tasks
+                | BufferKind::Palette
+                | BufferKind::Buffers => Some(buffer.items.len()),
                 BufferKind::Inbox => Some(buffer.pages.len()),
                 _ => None,
             };

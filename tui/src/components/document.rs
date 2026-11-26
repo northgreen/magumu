@@ -114,8 +114,11 @@ impl NativeDocument {
                 .items
                 .into_iter()
                 .map(|i| {
-                    crate::render::content::ContentItem::new(crate::render::safe(&i.text))
-                        .style(i.style)
+                    let mut item =
+                        crate::render::content::ContentItem::new(crate::render::safe(&i.text))
+                            .style(i.style);
+                    item.target = i.target;
+                    item
                 })
                 .collect(),
         })

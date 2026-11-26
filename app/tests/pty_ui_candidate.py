@@ -137,7 +137,7 @@ def main():
             body = """
 return function(ctx)
     local p = protocol(ctx)
-    local buffer = ctx:require('ui.desktop/v2'):attach('pty.candidate', 'PANEL_TITLE')
+    local buffer = ctx:require('ui.desktop/v3'):attach('pty.candidate', 'PANEL_TITLE')
     buffer:update(buffer:revision(), 'UPDATE_LABEL')
     buffer:edit(buffer:revision(), 'EDIT_LABEL')
     local surface = buffer:surface()
@@ -199,7 +199,7 @@ end
                 )
             )
             command(
-                "/component-load " + str(backend), "组件 lua-runtime 已加载"
+                "/component load " + str(backend), "组件 lua-runtime 已加载"
             )
             manifest = root / "panel.json"
             manifest.write_text(
@@ -214,12 +214,12 @@ end
                             "interface": "pty.candidate/v1",
                             "ui": True,
                         },
-                        "requires": ["ui.desktop/v2"],
+                        "requires": ["ui.desktop/v3"],
                     }
                 )
             )
             source("OLD", initial=True)
-            command("/component-load " + str(manifest), "EDIT_OLD")
+            command("/component load " + str(manifest), "EDIT_OLD")
             until(
                 lambda: re.search(r"PANEL_OLD W(\d+) B(\d+)", visible()),
                 "old identity",
@@ -233,14 +233,14 @@ end
             os.kill(process.pid, signal.SIGWINCH)
             until(lambda: "PANEL_OLD" in visible(), "resize before candidate")
             source("FAILED", fail=True)
-            command("/component-reload ui-candidate", "UI_CANDIDATE_FAILURE")
+            command("/component reload ui-candidate", "UI_CANDIDATE_FAILURE")
             assert "EDIT_OLD" in visible()
             assert "EDIT_FAILED" not in visible()
             assert "SURFACE_FAILED" not in visible()
             assert panel_identity("OLD") == old_identity
             assert "PartialEffects" not in visible()
             source("NEW")
-            command("/component-reload ui-candidate", "EDIT_NEW")
+            command("/component reload ui-candidate", "EDIT_NEW")
             until(
                 lambda: re.search(r"PANEL_NEW W(\d+) B(\d+)", visible()),
                 "new identity",

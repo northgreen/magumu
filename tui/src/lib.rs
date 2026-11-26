@@ -7,6 +7,8 @@ mod approval_commands;
 mod bindings;
 pub mod command_syntax;
 mod commands;
+mod context_status;
+pub use context_status::{ContextPart, ContextStatus};
 /// TUI 自有主题和键位声明，不初始化界面。
 pub mod configuration;
 mod editor;

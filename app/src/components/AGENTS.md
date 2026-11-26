@@ -26,7 +26,7 @@
 
 `configuration_tests.rs` 通过真实 Lua 工厂的 configuration Binder 读取未知组件自己的 settings，坏 Schema/缺说明/错值拒绝并保留旧服务身份；成功替换后旧对象不能借同名新实例复活。Prepared 持有独立配置代次 Scope，Manager 不向普通组件传全局字典或配置 control。语言 assembly 的能力目录必须先 restricted，禁止把实例 Binder 写进 Application 共享目录
 
-普通清单禁止宿主控制面；用户显式执行/component-trust 清单.json或--trust-component 清单.json后，该规范清单路径和name获得full_product批准并持久到用户state/component-trust.json。可信profile不限制产品命名空间，仍校验类型/ABI/输入和生命周期。/component-revoke 名称实时撤销目录、已签发对象、嵌套能力和子委托；不卸载状态，不重新激活旧工厂。批准不隐式加载，后续component-load仍走原管理入口
+普通清单禁止宿主控制面；用户显式执行/component trust 清单.json或--trust-component 清单.json后，该规范清单路径和name获得full_product批准并持久到用户state/component-trust.json。可信profile不限制产品命名空间，仍校验类型/ABI/输入和生命周期。/component revoke 名称实时撤销目录、已签发对象、嵌套能力和子委托；不卸载状态，不重新激活旧工厂。批准不隐式加载，后续component load仍走原管理入口
 
 trust.rs及trust/storage.rs只接受严格version2信任库，旧开发格式明确Configuration错误并要求重新批准；无自动升级或默认信任。写者持进程间文件锁后重读合并、原子替换并同步父目录；每次能力调用直接读取持久批准代次，不依赖mtime缓存。批准竞争不得丢失相邻主体或复活已撤权主体。清单加载和批准先canonicalize，再绑定相对源码父目录。trust/process_tests.rs使用真实子进程校验并发和撤权
 

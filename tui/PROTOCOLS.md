@@ -1,6 +1,6 @@
 # TUI结构化协议
 
-固定业务接口使用`ComponentValue`直接传递Record/Variant/List/Map，契约主版本为2。同进程调用不构造JSON封包；原生动态库由compat-native统一编码二进制ABI，不传Rust内存布局
+固定业务接口使用`ComponentValue`直接传递Record/Variant/List/Map，契约主版本按方法及返回能力独立演进，见下表。同进程调用不构造JSON封包；原生动态库由compat-native统一编码二进制ABI，不传Rust内存布局
 
 ## 接口与返回值
 
@@ -9,8 +9,8 @@
 | `ui.input/v2` | `dispatch(InputAction) -> Result<InputReply, AgentError>` |
 | `ui.desktop_control/v2` | dispatch、布局快照、定向命令；commands_changed直接接名称和代次 |
 | `ui.agent_bridge/v2` | Command、Snapshot、Event直接沿agent类型化接口传递 |
-| `ui.desktop/v2` | attach返回`ui.buffer/v2`能力，detach保留原清理责任 |
-| `ui.buffer/v2` | document接Document、keymap接Config；update/edit仍是实际文本 |
+| `ui.desktop/v3` | attach返回`ui.buffer/v3`能力，detach保留原清理责任 |
+| `ui.buffer/v3` | document接Document、keymap接Config；update/edit仍是实际文本 |
 | `ui.window/v3` | viewport返回Viewport；float、set_viewport、split分别接FloatPlacement、Viewport、WindowSplit；options/set_options读写WindowOptions |
 | `ui.surface/v2` | commit接Batch，返回新树revision |
 | `ui.actions/v2` | register接Descriptor；snapshot返回描述列表 |
@@ -38,6 +38,18 @@
 `ui.terminal/v1`、`ui.workspace/v1`、`ui.providers/v1`和`ui.builtin_commands/v1`的方法形状未变化，保持主版本1。接口版本与配置文件version、动作公开version、ABI_VERSION互相独立，不按同一个数值解释
 
 ## DTO与开放数据
+
+`ui.window.options/v1`含必填bool字段border/title/separator和
+`ui.window.backdrop/v1`枚举None/Dim。options/set_options仅操作原Window，
+保留Authority、owner与Buffer绑定校验。border开启占四周一格；关闭时title
+开启占首行；正文统一由Window::content_rect计算。separator只作用平铺树，
+两侧均启用时占一格，Backdrop只合成本帧低层单元格，不获得模态输入权限
+
+Window返回能力升级为v3，返回Window的Buffer和返回Buffer的Desktop一并升级v3；
+其余未变化DTO（Viewport、FloatPlacement等）保留各自v2稳定身份。
+旧v2接口名没有兼容别名。宿主指令页窄接口为application.instruction_inspector/v1，
+inspect(bool reload)返回双层Result，读清单和原子发布仍归宿主来源组件。
+application命名空间沿用已有管理权限限制，普通扩展无法直接取得重载能力
 
 DTO均声明显式稳定名义身份，例如`ui.document/v2`、`ui.scene.batch/v2`、`ui.input.action/v2`，不依赖Rust模块路径。缺字段、多字段、错误名义身份与未知枚举分支明确拒绝，Serde默认值不会成为组件协议的隐式补字段机制
 

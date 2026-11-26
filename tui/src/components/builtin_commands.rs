@@ -9,6 +9,8 @@ mod theme;
 #[derive(composition_host::Component)]
 #[component(initialize=activate)]
 struct BuiltinCommands {
+    #[input]
+    application: Application,
     #[inject]
     directory: registry::CommandControlClient,
     #[inject]
@@ -28,6 +30,7 @@ fn contract() -> composition_compat::Contract {
 }
 /// 宿主内置命令处理器；业务控制和主题管理能力只由可信装配器注入
 pub struct CommandHandler {
+    application: Application,
     control: super::control::ControlClient,
     theme: super::appearance::ThemeManagerClient,
 }
@@ -41,6 +44,19 @@ impl CommandHandler {
         context: GuestContext,
         invocation: registry::Invocation,
     ) -> composition_compat::Result<Result<registry::Execution>> {
+        let words = invocation.text.split_whitespace().collect::<Vec<_>>();
+        if words.starts_with(&["/inspect", "instructions"]) {
+            let reload = match words.as_slice() {
+                ["/inspect", "instructions"] => false,
+                ["/inspect", "instructions", "reload"] => true,
+                _ => {
+                    return Ok(Err(Error::InvalidArguments(
+                        "/inspect instructions [reload]".into(),
+                    )));
+                }
+            };
+            return self.inspect_instructions(context, reload).await;
+        }
         if invocation.text.split_whitespace().next() == Some("/theme") {
             return theme::invoke(&self.theme.in_context(context), &invocation.text).await;
         }
@@ -64,12 +80,53 @@ impl CommandHandler {
         }
     }
 }
+impl CommandHandler {
+    /// 来源服务在Desktop就绪后装配；延迟获取仅限这一条宿主能力。
+    /// 查找Scope不替换命令caller，实际调用和资源记账仍归原调用上下文。
+    async fn inspect_instructions(
+        &self,
+        caller: GuestContext,
+        reload: bool,
+    ) -> composition_compat::Result<Result<registry::Execution>> {
+        let name = "application.instruction_inspector/v1";
+        let scope = self
+            .application
+            .scope_root("ui.instructions.lookup", vec![name.into()])
+            .await?;
+        let result = self.call_inspector(&scope, caller, reload).await;
+        scope.close().await?;
+        result
+    }
+
+    async fn call_inspector(
+        &self,
+        scope: &composition_host::Scope,
+        caller: GuestContext,
+        reload: bool,
+    ) -> composition_compat::Result<Result<registry::Execution>> {
+        let object = scope
+            .require("application.instruction_inspector/v1")
+            .await?;
+        let inspector =
+            super::instruction_inspector::InstructionInspectorClient::new(object, caller)?;
+        Ok(inspector
+            .inspect(reload)
+            .await?
+            .map(registry::Execution::Notice))
+    }
+}
+
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("默认命令组件：{error}"))
 }
 pub(super) async fn install(application: &Application, root: &GuestContext) -> Result<()> {
     application
-        .install_in::<BuiltinCommands>(root, BuiltinCommandsInputs {})
+        .install_in::<BuiltinCommands>(
+            root,
+            BuiltinCommandsInputs {
+                application: application.clone(),
+            },
+        )
         .await
         .map_err(bridge)?;
     Ok(())
@@ -81,6 +138,7 @@ async fn activate(
 ) -> composition_compat::Result<BuiltinCommands> {
     let control = instance.control.clone();
     let handler = Rc::new(CommandHandler {
+        application: instance.application.clone(),
         control,
         theme: instance.theme.clone(),
     })

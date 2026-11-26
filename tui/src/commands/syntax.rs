@@ -66,26 +66,30 @@ pub(super) fn builtin(name: &str) -> S {
         }
         "/inspect" => {
             return S {
-                routes: vec![Route {
-                    arguments: vec![
-                        literal("context"),
-                        literal("--").optional(),
-                        raw("临时正文").optional(),
-                    ],
-                    options: vec![OptionSpec {
-                        name: "--page".into(),
-                        value: Some(A::required(
-                            "N",
-                            K::Integer {
-                                min: 1,
-                                max: u64::MAX,
-                            },
-                        )),
-                        repeatable: false,
-                        exclusive_group: None,
-                    }],
-                    placement: OptionPlacement::Anywhere,
-                }],
+                routes: vec![
+                    Route {
+                        arguments: vec![
+                            literal("context"),
+                            literal("--").optional(),
+                            raw("临时正文").optional(),
+                        ],
+                        options: vec![OptionSpec {
+                            name: "--page".into(),
+                            value: Some(A::required(
+                                "N",
+                                K::Integer {
+                                    min: 1,
+                                    max: u64::MAX,
+                                },
+                            )),
+                            repeatable: false,
+                            exclusive_group: None,
+                        }],
+                        placement: OptionPlacement::Anywhere,
+                    },
+                    route(vec![literal("instructions")]),
+                    route(vec![literal("instructions"), literal("reload")]),
+                ],
             };
         }
         "/theme" => {

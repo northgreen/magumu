@@ -120,6 +120,8 @@ pub struct Ui {
     pub quitting: bool,
     /// 宿主是否启用自动任务分配
     pub auto_assign: bool,
+    /// 上游冻结用量的显示快照；None明确表示未知，UI不自行估算。
+    pub context_status: Option<crate::ContextStatus>,
 }
 impl Ui {
     pub(crate) fn reconcile_input(&mut self) {
@@ -328,6 +330,7 @@ impl Ui {
             crate::BufferKind::Tasks => "tasks",
             crate::BufferKind::Inbox => "inbox",
             crate::BufferKind::Palette => "palette",
+            crate::BufferKind::Buffers => "buffers",
             _ if buffer.content.pane.is_some() => "edit",
             _ => "browse",
         };
@@ -489,6 +492,7 @@ impl Ui {
             message,
             quitting: false,
             auto_assign: false,
+            context_status: None,
         }
     }
     pub(crate) fn set_commands(&mut self, commands: Vec<crate::commands::SlashCommand>) {

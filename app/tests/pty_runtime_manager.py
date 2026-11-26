@@ -255,10 +255,10 @@ def main():
 
                 write_manifest("RuntimeOne")
                 command(
-                    "/component-load " + str(manifest),
+                    "/component load " + str(manifest),
                     "组件 late-runtime 已加载",
                 )
-                command("/components ", "受管组件清单已更新")
+                command("/component list ", "受管组件清单已更新")
                 terminal.until(
                     lambda: inventory_line(), "Manager真实原生树Active"
                 )
@@ -267,9 +267,9 @@ def main():
                 evidence["first"] = first
                 write_manifest("RuntimeTwo")
                 command(
-                    "/component-reload late-runtime", "组件 late-runtime 已加载"
+                    "/component reload late-runtime", "组件 late-runtime 已加载"
                 )
-                command("/components ", "受管组件清单已更新")
+                command("/component list ", "受管组件清单已更新")
                 terminal.until(
                     lambda: inventory_line() and inventory_line() != first,
                     "候选切换并退役旧树",
@@ -278,9 +278,9 @@ def main():
                 evidence["second"] = second
                 evidence["screens"]["reloaded"] = terminal.visible()
                 command(
-                    "/component-unload late-runtime", "组件 late-runtime 已退役"
+                    "/component unload late-runtime", "组件 late-runtime 已退役"
                 )
-                command("/components ", "受管组件清单已更新")
+                command("/component list ", "受管组件清单已更新")
                 terminal.until(
                     lambda: "保留代码租约" in terminal.visible()
                     and "late-runtime |" not in terminal.visible(),

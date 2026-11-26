@@ -1,4 +1,5 @@
 //! agent 业务到通用窗口框架的适配；框架不依赖这些内容类型
+pub(crate) mod buffers;
 mod focus;
 mod input;
 pub(crate) mod scene;
@@ -249,6 +250,20 @@ impl Ui {
                 .desktop
                 .add_tiled(tab, self.agent_buffers[&agent].editor, true)
                 .unwrap();
+            for window in [h, f, sidebar, main, input] {
+                let chrome = window == h || window == f;
+                self.desktop
+                    .set_window_options(
+                        window,
+                        WindowOptions {
+                            border: false,
+                            title: !chrome,
+                            separator: !chrome,
+                            backdrop: Backdrop::None,
+                        },
+                    )
+                    .unwrap();
+            }
             self.desktop.set_minimum(main, 8, 3).unwrap();
             self.desktop.set_minimum(input, 8, 3).unwrap();
             let middle = Tile::split(

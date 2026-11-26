@@ -87,6 +87,10 @@ fn assign_colors(theme: &mut Theme) {
 fn assign_surfaces(theme: &mut Theme) {
     for (name, fg, bg, effects) in [
         ("ui.surface", "text", Some("base"), vec![]),
+        ("ui.topbar", "subtext1", Some("mantle"), vec![]),
+        ("ui.statusbar", "text", Some("surface0"), vec![]),
+        ("ui.mode", "base", Some("lavender"), vec![Effect::Bold]),
+        ("ui.backdrop", "overlay0", None, vec![Effect::Dim]),
         ("user.surface", "text", Some("mantle"), vec![]),
         ("tool.surface", "text", Some("surface0"), vec![]),
         ("ui.title", "lavender", None, vec![Effect::Bold]),

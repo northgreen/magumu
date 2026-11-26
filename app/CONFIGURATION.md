@@ -55,7 +55,7 @@ cargo run -p next-agents -- --memory --no-log
 
 system顺序固定为：宿主协议 → 全局/项目规则 → role section → APPEND section，统一经PromptInstructions组装。task/acceptance/mail/history留在user/data中，规则文本不替代实时权限校验。Projection.workspace来自同次协调器Prepare的结构化工作区，不额外克隆Snapshot；恢复投影、精确expand/search、Historian和压缩取消共用原生上下文服务。每个Journal RequestRecord.instructions保存同次冻结的generation、SHA-256 digest及来源，完整system也进入已有RequestRecord，正文因此可能随会话落盘。诊断日志和默认来源视图不显示正文
 
-显式 `/instructions-reload` 重新读取全部已发现作用域，全部成功后原子发布下一 generation。任一文件失败保留所有旧快照；新请求用新版，在途请求和旧 RequestRecord 不变。首次读取失败不发模型请求。没有后台 watcher；修改磁盘不会自动改变已有快照。修改 Provider/角色等配置仍需重启，不把指令重载宣传成整个组件图事务
+显式 `/inspect instructions reload` 重新读取全部已发现作用域，全部成功后原子发布下一 generation。任一文件失败保留所有旧快照；新请求用新版，在途请求和旧 RequestRecord 不变。首次读取失败不发模型请求。没有后台 watcher；修改磁盘不会自动改变已有快照。修改 Provider/角色等配置仍需重启，不把指令重载宣传成整个组件图事务
 
 每作用域8MiB总预算同时覆盖磁盘读取与冻结全局来源复制，包括最后追加的全局APPEND。首次准备新作用域超限返回`TooLarge`，不缓存候选；reload任一作用域超限保留所有已发布快照及其generation/digest，不截断正文
 
@@ -68,7 +68,7 @@ cargo run -p next-agents -- --config-sources
 cargo run -p next-agents -- --instruction-sources
 ```
 
-查询后退出，不启动模型、日志或 Journal。TUI 使用 `/config-sources`、`/instruction-sources` 和 `/instructions-reload`，结果显示在普通可滚动 Buffer 中
+查询后退出，不启动模型、日志或 Journal。TUI 使用 `/config-sources`、`/inspect instructions` 和 `/inspect instructions reload`；指令页按全局/项目/APPEND分组展示状态、路径、字节和摘要，普通检视只读取冻结清单，reload会重新读取并发布后续请求指令
 
 来源列出 loaded/missing/untrusted/shadowed、文件路径、相对路径基准、摘要与胜出键；指令还显示字节数与 generation。配置查询显示启动时已应用的配置，不输出值、API key 或文件正文；这些路径本身仍可能包含私人信息，分享前应审阅
 

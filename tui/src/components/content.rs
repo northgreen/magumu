@@ -399,6 +399,9 @@ async fn declare_content_groups(
         "ui.accent",
         "ui.muted",
         "ui.backdrop",
+        "ui.topbar",
+        "ui.statusbar",
+        "ui.mode",
         "ui.selected",
         "user.surface",
         "tool.surface",
@@ -665,7 +668,7 @@ pub(super) async fn prepare(
             return Ok(());
         }
         match result {
-            Ok((document, owner)) => {
+            Ok((mut document, owner)) => {
                 let _pin = match owner.pin_live().await {
                     Ok(pin) => pin,
                     Err(_) => {
@@ -678,6 +681,18 @@ pub(super) async fn prepare(
                     continue;
                 }
                 let mut state = state.borrow_mut();
+                if state
+                    .desktop
+                    .buffer(buffer)
+                    .is_none_or(|b| b.revision != expected)
+                {
+                    continue;
+                }
+                crate::workspace::buffers::preserve_selection(
+                    &mut state,
+                    buffer,
+                    &mut document.items,
+                );
                 let Some(target) = state.desktop.buffer_mut(buffer) else {
                     continue;
                 };

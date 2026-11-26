@@ -218,6 +218,36 @@ impl WrappedLines {
             layout.text.insert(id, base.text[&id].clone());
         }
         scene::paint::paint(&self.tree, &layout, theme, &mut cells).expect("同一场景布局");
+        // 行背景属于真实排版矩形，覆盖空白及宽字续列，不向原文补空格。
+        for logical in range {
+            let resolved = self.lines[logical].style.resolve(theme);
+            let selected = self.lines[logical]
+                .style
+                .groups
+                .iter()
+                .any(|group| group == "ui.selected");
+            if resolved.bg.is_none() && !selected {
+                continue;
+            }
+            let first = self.screen_line(logical).saturating_sub(scroll);
+            let last = self
+                .screen_line(logical + 1)
+                .saturating_sub(scroll)
+                .min(area.height as usize);
+            for row in first..last {
+                for x in area.x..area.right() {
+                    let cell = &mut cells[(x, area.y + row as u16)];
+                    if let Some(background) = resolved.bg {
+                        cell.set_bg(background);
+                    }
+                    if selected {
+                        cell.set_style(
+                            ratatui::style::Style::default().add_modifier(resolved.add_modifier),
+                        );
+                    }
+                }
+            }
+        }
         cells
     }
     pub fn visible(&self, scroll: usize, height: usize) -> (std::ops::Range<usize>, u16) {

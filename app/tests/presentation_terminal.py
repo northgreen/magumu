@@ -86,10 +86,7 @@ class Terminal:
             # pyte.resize只改变测试端网格；必须观察宿主按新宽度重画后再输入。
             # 连续缩放不能把旧DiagramStart误当成新一帧已经准备完成。
             self.until(
-                lambda: any(
-                    self.screen.buffer[y][columns - 1].data == "┘"
-                    for y in range(rows)
-                ),
+                lambda: self.screen.buffer[rows - 8][columns - 1].data == "─",
                 f"宿主已按{columns}列重画窗口边界",
             )
 
