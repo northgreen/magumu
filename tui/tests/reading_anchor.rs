@@ -91,10 +91,10 @@ async fn expanding_a_card_above_reader_and_resizing_preserve_the_same_reading_bl
                 .await
                 .unwrap();
             let scope = app
-                .scope_root("anchor.test", vec!["ui.desktop/v2".into()])
+                .scope_root("anchor.test", vec!["ui.desktop/v3".into()])
                 .await
                 .unwrap();
-            let service = scope.require("ui.desktop/v2").await.unwrap();
+            let service = scope.require("ui.desktop/v3").await.unwrap();
             let Value::Object(buffer) = scope
                 .call(
                     &service,

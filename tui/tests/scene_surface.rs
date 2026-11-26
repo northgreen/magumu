@@ -44,10 +44,10 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
                 .await
                 .unwrap();
             let owner = app
-                .scope_root("scroll.content", vec!["ui.desktop/v2".into()])
+                .scope_root("scroll.content", vec!["ui.desktop/v3".into()])
                 .await
                 .unwrap();
-            let service = owner.require("ui.desktop/v2").await.unwrap();
+            let service = owner.require("ui.desktop/v3").await.unwrap();
             let buffer = object(
                 &owner,
                 &service,
@@ -254,12 +254,12 @@ async fn live_surface_renders_layout_and_colors_come_only_from_separate_theme_ca
             let owner = app
                 .scope_root(
                     "scene.content",
-                    vec!["ui.desktop/v2".into(), appearance::HIGHLIGHTS.into()],
+                    vec!["ui.desktop/v3".into(), appearance::HIGHLIGHTS.into()],
                 )
                 .await
                 .unwrap();
             let directory = owner.require(appearance::HIGHLIGHTS).await.unwrap();
-            let service = owner.require("ui.desktop/v2").await.unwrap();
+            let service = owner.require("ui.desktop/v3").await.unwrap();
             let buffer = object(
                 &owner,
                 &service,

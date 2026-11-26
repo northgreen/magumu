@@ -148,7 +148,7 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
         loader.backend("lua", composition_lua::LuaJit).unwrap();
         let source = r#"return function(ctx)
             local p=protocol(ctx)
-            local buffer=ctx:require('ui.desktop/v2'):attach('test.keys','LocalKeys')
+            local buffer=ctx:require('ui.desktop/v3'):attach('test.keys','LocalKeys')
             local actions=ctx:require('ui.actions/v2')
             local handler=ctx:object(ctx:describe('ui.action_handler/v2'),{invoke=function(args)
                 local invocation=args[1]
@@ -160,7 +160,7 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 id='example.probe',description='测试动作',
                 version=1,parameters={kind='Dynamic'},
             },handler})
-            p.call(buffer,'ui.buffer/v2','keymap',{{
+            p.call(buffer,'ui.buffer/v3','keymap',{{
                 version=1,
                 buffers={{
                     buffer='test.keys',
@@ -185,7 +185,7 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 name: "buffer-keymap".into(),
                 backend: "lua".into(),
                 source: support::lua(source),
-                inject: vec!["ui.desktop/v2".into(), "ui.actions/v2".into()],
+                inject: vec!["ui.desktop/v3".into(), "ui.actions/v2".into()],
                 provide: vec![],
             })
             .unwrap();

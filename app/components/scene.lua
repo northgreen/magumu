@@ -47,7 +47,7 @@ return function(ctx)
         })
     end
     groups:declare(list(declarations))
-    local buffer = ctx:require('ui.desktop/v2'):attach('example.scene', '保留式显示树')
+    local buffer = ctx:require('ui.desktop/v3'):attach('example.scene', '保留式显示树')
     local surface = buffer:surface()
     local handler = ctx:object(ctx:describe('ui.action_handler/v2'), {
         invoke = function(args)

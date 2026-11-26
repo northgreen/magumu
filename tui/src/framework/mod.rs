@@ -123,14 +123,62 @@ pub struct Window {
     pub focusable: bool,
     /// 覆盖Buffer标题；None使用内容默认标题
     pub title: Option<String>,
-    /// 是否绘制窗口边框
-    pub border: bool,
+    /// 窗口局部装饰；独立于Buffer内容与焦点/模态语义。
+    pub options: WindowOptions,
     /// 期望最小列数；屏幕不足时允许缩至零
     pub min_width: u16,
     /// 期望最小行数；屏幕不足时允许缩至零
     pub min_height: u16,
     pub(crate) return_focus: Option<WindowId>,
     pub(crate) dock_layout: Option<Tile>,
+}
+/// 窗口的视觉策略；不包含颜色，所有装饰均引用独立主题的高亮组。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[serde(deny_unknown_fields)]
+#[component_value(name = "ui.window.options", version = 1)]
+pub struct WindowOptions {
+    /// 是否保留四周边框；影响正文矩形、鼠标命中和滚动高度。
+    pub border: bool,
+    /// 是否显示标题；关闭不改变窗口身份或内容。
+    pub title: bool,
+    /// 浮窗遮罩；不授予模态输入，也不会改写背后Buffer的样式。
+    pub backdrop: Backdrop,
+}
+impl Default for WindowOptions {
+    fn default() -> Self {
+        Self {
+            border: true,
+            title: true,
+            backdrop: Backdrop::None,
+        }
+    }
+}
+/// 浮窗背后内容的强调策略，具体样式由主题提供。
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+)]
+#[component_value(name = "ui.window.backdrop", version = 1)]
+pub enum Backdrop {
+    /// 不改变背景，适用于补全菜单与非模态短暂提示。
+    None,
+    /// 降低下层画面对比度；从当前帧重新合成，关闭后自动恢复。
+    Dim,
 }
 /// 组织平铺树、浮动栈和页内焦点，不持有业务内容
 #[derive(Clone, Debug, PartialEq, Eq)]

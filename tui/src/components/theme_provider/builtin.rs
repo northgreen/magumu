@@ -75,6 +75,7 @@ fn assign_colors(theme: &mut Theme) {
         ("syntax.plain", "text"),
         ("ui.border.focused", "lavender"),
         ("ui.border.unfocused", "overlay0"),
+        ("ui.backdrop", "overlay0"),
     ] {
         theme
             .groups

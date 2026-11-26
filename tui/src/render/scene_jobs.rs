@@ -153,7 +153,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
                 let window = ui.desktop.window(placement.window)?;
                 let content = &ui.desktop.buffer(window.buffer)?.content;
                 let tree = content.scene.as_ref()?.tree.clone();
-                let rect = inner(placement.area, window.border);
+                let rect = inner(placement.area, window.options.border);
                 let key = key(&ui, window.id, rect)?;
                 if ui.scene_failures.get(&window.id).is_some_and(|failed| {
                     failed.buffer == key.buffer
@@ -209,7 +209,7 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> Result<()> {
         let Some(area) = geometry.get(&window) else {
             continue;
         };
-        if key(&ui, window, inner(*area, view.border)).as_ref() != Some(&attempt) {
+        if key(&ui, window, inner(*area, view.options.border)).as_ref() != Some(&attempt) {
             continue;
         }
         let mut cached = match result {
@@ -249,7 +249,7 @@ pub(crate) fn current_layout(ui: &Ui, window: WindowId) -> Option<Arc<Layout>> {
         .arrange(ui.last_area)
         .into_iter()
         .find(|p| p.window == window)?;
-    let current = key(ui, window, inner(placement.area, view.border))?;
+    let current = key(ui, window, inner(placement.area, view.options.border))?;
     if current.buffer != cached.key.buffer
         || current.revision != cached.key.revision
         || current.area != cached.key.area

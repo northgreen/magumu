@@ -298,6 +298,15 @@ impl Ui {
             .open_float(tab, buffer, FloatPlacement::default(), true)
             .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
         self.desktop
+            .set_window_options(
+                window,
+                crate::framework::WindowOptions {
+                    backdrop: crate::framework::Backdrop::Dim,
+                    ..Default::default()
+                },
+            )
+            .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
+        self.desktop
             .focus(window)
             .map_err(|error| Error::InvalidTransition(format!("{error:?}")))?;
         Ok(())

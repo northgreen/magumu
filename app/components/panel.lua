@@ -1,7 +1,7 @@
 -- 模块自行发布未知契约；固定业务载荷均为明确的Record/Variant
 -- Buffer与命令注册归组件生命周期，退役撤销回调但保留用户最后可见内容
 return function(ctx)
-    local desktop = ctx:require('ui.desktop/v2')
+    local desktop = ctx:require('ui.desktop/v3')
     assert(not pcall(function() desktop:snapshot() end), '扩展不能读取全局草稿快照')
     local buffer = desktop:attach('example.panel', 'Lua扩展面板')
     buffer:update(buffer:revision(), '来自动态Lua组件的面板')

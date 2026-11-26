@@ -398,6 +398,7 @@ async fn declare_content_groups(
         "ui.title",
         "ui.accent",
         "ui.muted",
+        "ui.backdrop",
         "ui.selected",
         "user.surface",
         "tool.surface",

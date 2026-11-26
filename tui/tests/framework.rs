@@ -8,6 +8,33 @@ fn setup() -> (Desktop<String>, BufferId, TabId, WindowId) {
     let window = desktop.add_tiled(tab, buffer, true).unwrap();
     (desktop, buffer, tab, window)
 }
+
+#[test]
+fn visual_options_are_view_local_and_do_not_create_modal_authority() {
+    let (mut desktop, buffer, tab, first) = setup();
+    let options = WindowOptions {
+        border: false,
+        title: false,
+        backdrop: Backdrop::Dim,
+    };
+    desktop.set_window_options(first, options).unwrap();
+    let second = desktop
+        .split(first, Axis::Horizontal, SplitSize::Percent(50))
+        .unwrap();
+    assert_eq!(desktop.window(second).unwrap().options, options);
+    desktop
+        .set_window_options(second, WindowOptions::default())
+        .unwrap();
+    assert_eq!(desktop.window(first).unwrap().options, options);
+    let overlay = desktop
+        .open_float(tab, buffer, FloatPlacement::default(), false)
+        .unwrap();
+    desktop.set_window_options(overlay, options).unwrap();
+    assert_eq!(desktop.modal(), None, "遮罩和模态是不同的策略");
+    assert_ne!(desktop.focused(), Some(overlay));
+    desktop.close_window(overlay).unwrap();
+    assert_eq!(desktop.window(first).unwrap().options, options);
+}
 #[test]
 fn docking_restores_original_slot_when_remaining_layout_is_unchanged() {
     let (mut desktop, _, tab, window) = setup();
@@ -22,7 +49,7 @@ fn docking_restores_original_slot_when_remaining_layout_is_unchanged() {
         desktop.window(second).unwrap().title.as_deref(),
         Some("自定义窗口")
     );
-    assert!(!desktop.window(second).unwrap().border);
+    assert!(!desktop.window(second).unwrap().options.border);
     desktop
         .set_float(second, FloatPlacement::default())
         .unwrap();

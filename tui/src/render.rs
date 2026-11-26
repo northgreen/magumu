@@ -311,14 +311,66 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
         return;
     }
     let placements = ui.desktop.arrange(area);
-    for placement in placements {
+    let dim_before = placements.iter().rposition(|placement| {
+        placement.floating
+            && ui
+                .desktop
+                .window(placement.window)
+                .is_some_and(|window| window.options.backdrop == crate::framework::Backdrop::Dim)
+    });
+    for (index, placement) in placements.into_iter().enumerate() {
         if placement.area.width == 0 || placement.area.height == 0 {
             continue;
+        }
+        if dim_before == Some(index) {
+            dim_backdrop(frame.buffer_mut(), area, theme(ui).style("ui.backdrop"));
         }
         if placement.floating {
             frame.render_widget(Clear, placement.area);
         }
         render_window(frame, ui, placement.window, placement.area);
+    }
+}
+
+/// 遮罩只修改本帧的下层单元格；仅执行一次，避免多浮窗反复累乘暗化。
+/// 不触碰源文档、排版缓存或鼠标路由，关闭浮窗的下一帧自然恢复。
+fn dim_backdrop(buffer: &mut ratatui::buffer::Buffer, area: Rect, style: ratatui::style::Style) {
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            let cell = &mut buffer[(x, y)];
+            cell.modifier.remove(ratatui::style::Modifier::BOLD);
+            cell.set_style(style);
+        }
+    }
+}
+#[cfg(test)]
+mod backdrop_tests {
+    use super::*;
+    #[test]
+    fn shading_is_frame_local_and_keeps_glyphs_and_background() {
+        use ratatui::{
+            buffer::Buffer,
+            style::{Color, Modifier, Style},
+        };
+        let area = Rect::new(0, 0, 4, 2);
+        let mut frame = Buffer::empty(area);
+        frame[(1, 0)].set_symbol("文").set_style(
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
+        );
+        let source = frame.clone();
+        dim_backdrop(&mut frame, area, Style::default().fg(Color::DarkGray));
+        assert_eq!(frame[(1, 0)].symbol(), "文");
+        assert_eq!(frame[(1, 0)].bg, Color::Blue);
+        assert_eq!(frame[(1, 0)].fg, Color::DarkGray);
+        assert!(!frame[(1, 0)].modifier.contains(Modifier::BOLD));
+        assert_eq!(
+            source[(1, 0)].fg,
+            Color::White,
+            "原内容与下一帧来源保持不变"
+        );
     }
 }
 fn refresh_buffers(ui: &mut Ui) {
@@ -451,7 +503,11 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     } else {
         title
     };
-    let title = window.title.as_deref().unwrap_or(&title);
+    let title = if window.options.title {
+        window.title.as_deref().unwrap_or(&title)
+    } else {
+        ""
+    };
     let label = format!("{} W{} B{} ", title, id.0, window.buffer.0);
     let border = border(ui, &window);
     let block = if border > 0 {
@@ -571,7 +627,11 @@ pub(crate) fn border(ui: &Ui, window: &crate::framework::Window) -> u16 {
     let chrome = ui.desktop.buffer(window.buffer).is_some_and(|buffer| {
         matches!(buffer.content.kind, BufferKind::Header | BufferKind::Status)
     });
-    if window.border && !chrome { 2 } else { 0 }
+    if window.options.border && !chrome {
+        2
+    } else {
+        0
+    }
 }
 pub(crate) fn document_lines(
     content: &crate::workspace::AppBuffer,

@@ -229,7 +229,7 @@ impl<B> Desktop<B> {
                 viewport: Viewport::default(),
                 focusable,
                 title: None,
-                border: true,
+                options: WindowOptions::default(),
                 min_width: 1,
                 min_height: 1,
                 return_focus: previous,
@@ -314,7 +314,21 @@ impl<B> Desktop<B> {
             .get_mut(&id)
             .ok_or(FrameworkError::UnknownWindow)?;
         window.title = title;
-        window.border = border;
+        window.options.border = border;
+        Ok(())
+    }
+    /// 替换本窗口的视觉策略；不改变模态、焦点、Buffer和视口。
+    /// 平铺窗口暂存backdrop但不应用，转为浮窗时按其当前策略绘制。
+    pub fn set_window_options(
+        &mut self,
+        id: WindowId,
+        options: WindowOptions,
+    ) -> FrameworkResult<()> {
+        let window = self
+            .windows
+            .get_mut(&id)
+            .ok_or(FrameworkError::UnknownWindow)?;
+        window.options = options;
         Ok(())
     }
     /// 从原窗口复制视口和装饰后分割；此后视口独立，浮窗返回NotTiled
@@ -336,7 +350,7 @@ impl<B> Desktop<B> {
         self.windows.get_mut(&new).unwrap().viewport = w.viewport;
         let copy = self.windows.get_mut(&new).unwrap();
         copy.title = w.title;
-        copy.border = w.border;
+        copy.options = w.options;
         copy.min_width = w.min_width;
         copy.min_height = w.min_height;
         let replacement = Tile::split(axis, size, Tile::Window(id), Tile::Window(new));

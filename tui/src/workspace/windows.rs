@@ -91,6 +91,15 @@ impl Ui {
                 true,
             )
             .map_err(framework_error)?;
+        self.desktop
+            .set_window_options(
+                id,
+                crate::framework::WindowOptions {
+                    backdrop: crate::framework::Backdrop::Dim,
+                    ..Default::default()
+                },
+            )
+            .map_err(framework_error)?;
         self.focus_window(id)?;
         tracing::info!(
             event = "tui_float_opened",

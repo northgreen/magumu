@@ -11,7 +11,7 @@
 | `ui.agent_bridge/v2` | Command、Snapshot、Event直接沿agent类型化接口传递 |
 | `ui.desktop/v2` | attach返回`ui.buffer/v2`能力，detach保留原清理责任 |
 | `ui.buffer/v2` | document接Document、keymap接Config；update/edit仍是实际文本 |
-| `ui.window/v2` | viewport返回Viewport；float、set_viewport、split分别接FloatPlacement、Viewport、WindowSplit |
+| `ui.window/v3` | viewport返回Viewport；float、set_viewport、split分别接FloatPlacement、Viewport、WindowSplit；options/set_options读写WindowOptions |
 | `ui.surface/v2` | commit接Batch，返回新树revision |
 | `ui.actions/v2` | register接Descriptor；snapshot返回描述列表 |
 | `ui.action_handler/v2` | invoke接Invocation，返回有界提示文本 |

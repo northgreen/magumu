@@ -46,8 +46,35 @@ impl WindowService {
         Ok(lease)
     }
 }
-#[component_interface(namespace = "ui", name = "window", version = 2)]
+#[component_interface(namespace = "ui", name = "window", version = 3)]
 impl WindowService {
+    /// 读取当前窗口的视觉选项，不读取其他窗口或修改焦点。
+    pub async fn options(&self, caller: GuestContext) -> Result<WindowOptions> {
+        let _lease = self.pin(&caller).await?;
+        Ok(self
+            .authority
+            .state
+            .borrow()
+            .desktop
+            .window(self.window)
+            .unwrap()
+            .options)
+    }
+    /// 原子替换视觉选项；清理期间拒绝改画面，权限和内容owner检查不变。
+    pub async fn set_options(&self, caller: GuestContext, options: WindowOptions) -> Result<()> {
+        let _lease = self.pin(&caller).await?;
+        if caller.is_cleanup() {
+            return Err(error("清理期间不能修改窗口装饰"));
+        }
+        self.authority
+            .state
+            .borrow_mut()
+            .desktop
+            .set_window_options(self.window, options)
+            .map_err(error)?;
+        self.authority.touch();
+        Ok(())
+    }
     /// pin原owner并复核绑定后读取本窗口视口
     pub async fn viewport(&self, caller: GuestContext) -> Result<Viewport> {
         let _lease = self.pin(&caller).await?;
@@ -175,7 +202,7 @@ mod tests {
     use composition_compat::{InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
-    fn recursive_window_references_keep_previous_wire_contract() {
+    fn window_v3_adds_options_and_preserves_existing_method_shapes() {
         let id = InterfaceId {
             namespace: "ui".into(),
             name: "window".into(),
@@ -220,7 +247,7 @@ mod tests {
             methods,
         };
         use composition_compat::ComponentValue;
-        previous.interface.major = 2;
+        previous.interface.major = 3;
         previous.methods.get_mut("float").unwrap().arguments =
             vec![FloatPlacement::shape(&mut previous.types)];
         previous.methods.get_mut("set_viewport").unwrap().arguments =
@@ -230,6 +257,21 @@ mod tests {
             vec![Split::shape(&mut previous.types)];
         previous.methods.get_mut("split").unwrap().output =
             Shape::Object(previous.interface.clone());
+        let options = WindowOptions::shape(&mut previous.types);
+        previous.methods.insert(
+            "options".into(),
+            Method {
+                arguments: vec![],
+                output: options.clone(),
+            },
+        );
+        previous.methods.insert(
+            "set_options".into(),
+            Method {
+                arguments: vec![options],
+                output: Shape::Null,
+            },
+        );
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()

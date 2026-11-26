@@ -122,6 +122,7 @@ fn legacy_theme() -> crate::scene::highlight::Theme {
     for (name, foreground) in [
         ("ui.text", "text"),
         ("ui.muted", "muted"),
+        ("ui.backdrop", "muted"),
         ("diagnostic.error", "error"),
         ("diagnostic.warning", "warning"),
         ("ui.accent", "accent"),
