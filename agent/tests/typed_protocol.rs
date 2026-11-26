@@ -4,7 +4,7 @@ use next_agent::*;
 use std::{collections::BTreeMap, rc::Rc};
 
 #[test]
-fn changed_contracts_publish_v2_and_named_fields() {
+fn changed_contracts_publish_explicit_versions_and_named_fields() {
     let contracts = [
         components::model::contract("protocol"),
         components::model::ModelObserver::contract(),
@@ -18,7 +18,7 @@ fn changed_contracts_publish_v2_and_named_fields() {
             parallel: true,
         }),
         components::tool::observer_contract(),
-        components::adapter::contract("openai-chat-completions", 2),
+        components::adapter::contract("openai-chat-completions", 3),
         components::adapter::client_contract(),
         components::catalog::contract(),
         components::context::contract(),
@@ -27,8 +27,18 @@ fn changed_contracts_publish_v2_and_named_fields() {
         components::policy::contract(),
         components::workspace::contract(),
     ];
-    for contract in contracts {
-        assert_eq!(contract.interface.major, 2, "{}", contract.interface.key());
+    for (index, contract) in contracts.into_iter().enumerate() {
+        let expected = if matches!(index, 0 | 1 | 2 | 4 | 5) {
+            3
+        } else {
+            2
+        };
+        assert_eq!(
+            contract.interface.major,
+            expected,
+            "{}",
+            contract.interface.key()
+        );
         contract.validate().unwrap();
     }
     let model = components::model::contract("protocol");
@@ -45,7 +55,7 @@ fn changed_contracts_publish_v2_and_named_fields() {
     };
     assert_eq!(fields["arguments"], Shape::Dynamic);
     let observer = components::model::ModelObserver::contract();
-    let Shape::Variant(events) = &observer.types["agent.model_event/v2"] else {
+    let Shape::Variant(events) = &observer.types["agent.model_event/v3"] else {
         panic!("固定事件")
     };
     let Shape::Record(text) = &events["Text"] else {
@@ -162,7 +172,7 @@ async fn native_tool_rejects_non_json_data_before_any_business_effect() {
                 .call(&object, "execute", vec![input, Value::Object(observer)])
                 .await
                 .unwrap();
-            let result = <Result<Data> as ComponentValue>::from_value(output).unwrap();
+            let result = <Result<ToolOutput> as ComponentValue>::from_value(output).unwrap();
             assert!(matches!(result, Err(Error::InvalidArguments(_))));
             assert!(checked.get());
             assert_eq!(count.get(), 0);
@@ -274,7 +284,7 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             components::adapter::install_builtin(&application)
                 .await
                 .unwrap();
-            let name = components::adapter::interface(components::adapter::OPENAI, 2);
+            let name = components::adapter::interface(components::adapter::OPENAI, 3);
             let scope = application
                 .scope("test.adapter-error", vec![name.clone()])
                 .await
@@ -283,7 +293,7 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             let factory = components::adapter::AdapterFactoryClient::new_at(
                 object,
                 scope.context(),
-                components::adapter::contract(components::adapter::OPENAI, 2).interface,
+                components::adapter::contract(components::adapter::OPENAI, 3).interface,
             )
             .unwrap();
             let provider: ProviderConfig = serde_json::from_value(serde_json::json!({

@@ -36,8 +36,12 @@ units [], tuples [], records [
 ]);
 wire_enum!(stop_reason, StopReason, "agent.stop_reason",
     units [Stop, Length, ToolUse, ContentFilter, Error, Aborted], tuples [], records []);
-wire_enum!(model_event, ModelEvent, "agent.model_event", version = 2,
-    units [Finished], tuples [Text(text: String), Call(call: ToolCall),
+wire_enum!(content_block, ContentBlock, "agent.content_block",
+units [], tuples [], records [
+    Text { text: String }, Image { image: ImageRef },
+]);
+wire_enum!(model_event, ModelEvent, "agent.model_event", version = 3,
+units [Finished], tuples [Replay(replay: ModelReplay), Text(text: String), Call(call: ToolCall),
         End(finish: ModelFinish), UsageDetails(usage: ModelUsage)],
     records [Usage { input: u64, output: u64 }]);
 wire_enum!(#[derive(PortableValue)]
@@ -91,6 +95,10 @@ records [
     SetAgentEnabled { agent: Id, enabled: bool }, UnloadTool { name: String },
     CreateAgent { name: String, role: String, model: String, workspace: PathBuf },
     CreateTask { title: String, acceptance: String, parent: Option<Id>, dependencies: Vec<Id> },
+    CreateTaskWithContent {
+        title: String, acceptance: String, parent: Option<Id>,
+        dependencies: Vec<Id>, blocks: Vec<ContentBlock>,
+    },
     Assign { task: Id, agent: Id, revision: u64 },
     Pause { task: Id, revision: u64 }, Resume { task: Id, revision: u64 },
     Cancel { task: Id, revision: u64, cascade: bool },

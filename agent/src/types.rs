@@ -103,6 +103,9 @@ fn enabled() -> bool {
 /// 可修订、可交接的任务；lease 将执行权限定到一次归属
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Task {
+    /// 用户提交的类型化内容；草稿在提交前不进入任务
+    #[serde(default)]
+    pub blocks: Vec<crate::ContentBlock>,
     /// Task 身份
     pub id: Id,
     /// 任务内容，作为数据交给模型
@@ -146,6 +149,12 @@ pub struct ToolCall {
 /// 原始消息记录；投影只能复制并缩减，不能覆盖此正文
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    /// 类型化附件与附加文字；不包含base64数据
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<crate::ContentBlock>,
+    /// 原模型续写信封；切换连接域时须显式拒绝
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<crate::ModelReplay>,
     /// 对话中的调用身份固定到原Run；供应商可以跨轮复用call_id，不能据此串联不同任务
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Id>,
@@ -167,6 +176,8 @@ impl Message {
     /// 创建无 Run/终态/工具调用的纯文本消息，不授予 role 对应的权限
     pub fn text(role: &str, content: impl Into<String>) -> Self {
         Self {
+            blocks: vec![],
+            replay: None,
             run: None,
             finish: None,
             role: role.into(),
@@ -616,6 +627,19 @@ pub enum Command {
         /// 前置任务 ID
         dependencies: Vec<Id>,
     },
+    /// 创建带类型化附件的任务；引用必须可解析且受图片限额约束
+    CreateTaskWithContent {
+        /// 任务正文
+        title: String,
+        /// 验收标准
+        acceptance: String,
+        /// 可选父任务
+        parent: Option<Id>,
+        /// 前置任务
+        dependencies: Vec<Id>,
+        /// 用户已显式提交的附件或附加文字
+        blocks: Vec<crate::ContentBlock>,
+    },
     /// 按修订分配任务
     Assign {
         /// 目标 Task ID
@@ -726,6 +750,7 @@ impl Command {
             Self::UnloadTool { .. } => "UnloadTool",
             Self::CreateAgent { .. } => "CreateAgent",
             Self::CreateTask { .. } => "CreateTask",
+            Self::CreateTaskWithContent { .. } => "CreateTaskWithContent",
             Self::Assign { .. } => "Assign",
             Self::Pause { .. } => "Pause",
             Self::Resume { .. } => "Resume",

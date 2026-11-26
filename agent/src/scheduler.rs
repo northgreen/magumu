@@ -90,8 +90,10 @@ impl Engine {
         t.revision += 1;
         t.attempts.push(id);
         let (lease, title) = (t.lease, t.title.clone());
+        let mut message = Message::text("user", title);
+        message.blocks = t.blocks.clone();
         let session = self.snapshot.sessions.get_mut(&a.session).unwrap();
-        session.messages.push(Message::text("user", title));
+        session.messages.push(message);
         session.context_revision += 1;
         let owner = self.snapshot.agents.get_mut(&agent).unwrap();
         owner.current = Some(task);

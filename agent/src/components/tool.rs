@@ -38,7 +38,7 @@ fn identity(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "agent".into(),
         name: name.into(),
-        major: 2,
+        major: 3,
     }
 }
 /// 将精确工具名和 generation 绑定到固定执行 Shape，旧代次不能绑定同名新实现
@@ -58,17 +58,16 @@ pub fn observer_contract() -> Contract {
 struct ToolService {
     implementation: Rc<dyn Tool>,
 }
-#[component_interface(namespace = "agent", name = "tool_template", version = 2)]
+#[component_interface(namespace = "agent", name = "tool_template", version = 3)]
 impl ToolService {
     pub async fn execute(
         &self,
         context: GuestContext,
         input: Invocation,
         observer: ObjectRef<ToolObserver>,
-    ) -> composition_compat::Result<Result<composition_compat::Data>> {
+    ) -> composition_compat::Result<Result<ToolOutput>> {
         let observer = ToolObserverClient::new(observer.object, context.clone())?;
-        let result = execute_native(self.implementation.clone(), context, observer, input).await;
-        Ok(result.and_then(|value| crate::protocol::data(value).map_err(bridge)))
+        Ok(execute_native(self.implementation.clone(), context, observer, input).await)
     }
 }
 type AuthorizationCheck = Box<dyn FnOnce() -> LocalFuture<Result<()>>>;
@@ -174,7 +173,7 @@ async fn execute_native(
     context: GuestContext,
     observer: ToolObserverClient,
     input: Invocation,
-) -> Result<serde_json::Value> {
+) -> Result<ToolOutput> {
     let answer = observer.authorize().await.map_err(bridge)?;
     answer?;
     let workspace = input
@@ -196,7 +195,9 @@ async fn execute_native(
     let scope = context.clone();
     let mut task = tokio::task::spawn_local(
         composition_compat::in_context(scope, async move {
-            implementation.execute(tool_context, arguments).await
+            implementation
+                .execute_content(tool_context, arguments)
+                .await
         })
         .in_current_span(),
     );
@@ -229,10 +230,10 @@ async fn execute_native(
 }
 
 async fn finish_native_tool(
-    result: std::result::Result<Result<serde_json::Value>, tokio::task::JoinError>,
+    result: std::result::Result<Result<ToolOutput>, tokio::task::JoinError>,
     progress: &mut mpsc::Receiver<String>,
     observer: &ToolObserverClient,
-) -> Result<serde_json::Value> {
+) -> Result<ToolOutput> {
     // 工具已退出；先转发队列里剩下的进度，再交付终态
     while let Ok(text) = progress.try_recv() {
         send_progress(observer, text).await?;
@@ -242,7 +243,7 @@ async fn finish_native_tool(
 }
 
 async fn cancel_native_tool(
-    task: tokio::task::JoinHandle<Result<serde_json::Value>>,
+    task: tokio::task::JoinHandle<Result<ToolOutput>>,
     progress: mpsc::Receiver<String>,
     cancel: &CancellationToken,
 ) {
@@ -276,7 +277,7 @@ pub(crate) async fn execute<F>(
     context: ToolContext,
     args: serde_json::Value,
     authorize: F,
-) -> Result<serde_json::Value>
+) -> Result<ToolOutput>
 where
     F: FnOnce() -> LocalFuture<Result<()>> + 'static,
 {
@@ -333,16 +334,15 @@ where
                 .interface
                 .strip_prefix("agent.")
                 .unwrap()
-                .strip_suffix("/v2")
+                .strip_suffix("/v3")
                 .unwrap(),
         );
         let client =
             ToolServiceClient::new_at(object, scope.context(), expected).map_err(bridge)?;
-        let output = client
+        client
             .execute(input, ObjectRef::new(observer).map_err(bridge)?)
             .await
-            .map_err(bridge)?;
-        crate::protocol::json(output?).map_err(bridge)
+            .map_err(bridge)?
     }
     .await;
     guard.cancel.cancel();

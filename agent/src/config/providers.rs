@@ -46,6 +46,9 @@ pub struct ProviderConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
+    /// 模型已确认的输入模态；未知或省略只允许text，图片须显式包含image
+    #[serde(default)]
+    pub input_modalities: Option<Vec<String>>,
     /// Provider 内的模型名，用于构成 Provider/Model 别名
     #[schemars(schema_with = "crate::model_catalog::name_schema")]
     pub name: String,

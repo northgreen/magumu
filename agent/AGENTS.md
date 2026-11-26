@@ -6,7 +6,7 @@
 
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
-- `protocol/`：业务表示到固定 ComponentValue DTO 的显式字段映射，稳定 agent.* 名义身份（新DTO为v1，授权结果为v2）；组件方法与观察者契约为 v2。开放 JSON 字段仅显式转 Data；类型化 map 使用有类型键的 entry 列表，拒绝重复键；路径使用带平台标记的 PathValue，无损或明确拒绝。契约见 PROTOCOL.md
+- `protocol/`：业务表示到固定 ComponentValue DTO 的显式字段映射，稳定 agent.* 名义身份（新DTO为v1，授权结果为v2）；模型/Adapter与工具执行接口为v3，模型事件/命令为v3，Message/Task/ModelUsage为v2，其余接口按自身固定major。开放 JSON 字段仅显式转 Data；类型化 map 使用有类型键的 entry 列表，拒绝重复键；路径使用带平台标记的 PathValue，无损或明确拒绝。契约见 PROTOCOL.md
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
   传递，包含授权来源、模型超时与知识错误；不要求业务 JSON 实现证明，
   不改变已有 wire 身份、字段及指纹
@@ -25,7 +25,9 @@
 - `runner/engine.rs`：执行事实、请求快照、上下文准备、摘要提交和终态转换
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
 - `approval.rs`：可信用户的YOLO范围策略与精确工具名/参数JSON正则自动批准；Snapshot持久化策略和ToolExecution.approval记录来源，正则仅修改策略时编译。默认手动，工作区开关重置已有agent局部开关，之后仍可单独覆盖。自动批准不跳过角色/父任务/lease/代次/路径检查，不回答Question；等待批准策略开启可唤醒，等待工作区锁时撤销自动批准须在真正执行前拒绝。只通过Client用户命令管理，不暴露为模型工具
-- `model.rs`：演示和脚本模型、OpenAI 兼容 HTTP SSE；分片 UTF-8、工具 JSON 处理及传输安全名称映射
+- `model.rs`与`model/`：统一事件、Chat Completions与独立Responses传输；共用HTTP连接/超时，Responses以completed/incomplete/failed判终态，工具只在可信completed发布。ModelReplay有界保存独立summary与opaque项，绑定Adapter/Provider/endpoint/model域，Debug隐藏内容；Journal保留必要续写状态。正文投影不允许opaque项恢复被回收原文
+- `attachments.rs`与`clipboard.rs`：ImageRef/ContentBlock/ToolOutput类型化附件；默认用户状态根，可由宿主注入。HTTP边缘才base64，静态PNG/JPEG/WebP解码受字节/尺寸/像素/分配约束，256MiB/4096项存储上限。显式GC要求调用方提供全部历史与草稿引用；缺失/损坏明确失败，不自动删未加载历史。Linux剪贴板先查询MIME并有界回收子进程，macOS/Windows明确未实现
+- ModelConfig.input_modalities未知时只允许文字；内置Adapter支持图片不等于模型支持，目录分支的ResolvedModel须将有效模态传至OpenRequest.model。CreateTaskWithContent只接受显式用户附件，Scheduler将块保留到用户消息，read的ToolOutput经Worker写入tool消息再传下一轮；图片按瓦片保守计入预算
 - ModelConfig.output_limit省略/null默认模型max_output_tokens，能力也未声明时才不发max_tokens；output_reserve独立计算输入预算，默认已声明模型最大输出或4096。ModelEvent.End(ModelFinish)保存reason(stop/length/tool_use/content_filter/error/aborted)和有限长raw_reason，经Worker写入Run.requests[].finish与Message.finish，历史恢复与UI保留原因；日志只固定分类。异常结束保留部分正文、不执行工具、不保存截断摘要。旧Finished与仅[DONE]端点按有无工具推断正常原因，raw_reason为空
 - `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、头值或模型正文。reqwest的decode=true不等同于压缩错误
 - `prompt_cache.rs`：Provider.options的严格缓存策略、持久会话摘要键及供应商用量。

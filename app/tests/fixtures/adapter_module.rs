@@ -36,7 +36,7 @@ fn descriptor() -> adapter::Descriptor {
 }
 fn module() -> Module {
     Module::new(
-        adapter::contract("late-native", 2),
+        adapter::contract("late-native", adapter::ADAPTER_PROTOCOL_MAJOR),
         |host, name, mut args| {
             Box::pin(async move {
                 if name == "describe" {

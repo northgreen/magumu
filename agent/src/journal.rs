@@ -250,6 +250,7 @@ mod tests {
         snapshot.tasks.insert(
             2,
             crate::Task {
+                blocks: vec![],
                 id: 2,
                 title: "queued".into(),
                 acceptance: "".into(),

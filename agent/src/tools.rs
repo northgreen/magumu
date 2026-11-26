@@ -36,6 +36,15 @@ pub trait Tool {
     ///
     /// 失败应具备原子性；写入可能已发生时返回 PartialEffects，不能自动重试
     fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>>;
+    /// 类型化多模态结果；旧文字工具无需重写，不将图片伪装为文本
+    fn execute_content(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<crate::ToolOutput>> {
+        let execution = self.execute(context, args);
+        Box::pin(async move { execution.await.map(Into::into) })
+    }
 }
 struct Entry {
     spec: ToolSpec,
@@ -301,6 +310,21 @@ impl Tools {
     where
         F: FnOnce() -> LocalFuture<Result<()>> + 'static,
     {
+        self.execute_content_checked(spec, context, args, check)
+            .await
+            .map(|output| output.value)
+    }
+    /// 保留图片载荷的生产执行入口；授权及Schema与纯文字入口一致
+    pub async fn execute_content_checked<F>(
+        &self,
+        spec: &ToolSpec,
+        context: ToolContext,
+        args: Value,
+        check: F,
+    ) -> Result<crate::ToolOutput>
+    where
+        F: FnOnce() -> LocalFuture<Result<()>> + 'static,
+    {
         crate::schema::validate(&spec.input, &args)?;
         if !self.available(spec) {
             return Err(Error::ToolUnavailable(spec.name.clone()));
@@ -323,17 +347,24 @@ impl Tools {
             })
         })
         .await?;
-        crate::schema::validate(&spec.output, &output)
+        crate::schema::validate(&spec.output, &output.value)
             .map_err(|e| Error::InvalidOutput(e.to_string()))?;
         Ok(output)
     }
     /// 注册内置文件和进程工具，返回整批回执；保留回执才保持注册有效
     pub fn builtins(&self) -> Result<Vec<Registration>> {
+        self.builtins_with_attachments(crate::AttachmentStore::user()?)
+    }
+    /// 为内置read注入宿主附件根；所有工具仍使用同一目录与权限检查
+    pub fn builtins_with_attachments(
+        &self,
+        store: crate::AttachmentStore,
+    ) -> Result<Vec<Registration>> {
         let mut registrations = Vec::new();
         for (name, description, input, permission) in [
             (
                 "fs.read",
-                "Read a UTF-8 file",
+                "读取UTF-8文件或静态PNG/JPEG/WebP图片；图片返回视觉内容",
                 json!({
                     "type": "object",
                     "properties": {"path": {"type": "string"}},
@@ -407,7 +438,7 @@ impl Tools {
                     permission,
                     parallel: name != "fs.patch" && name != "process.exec",
                 },
-                Builtin(name),
+                Builtin(name, store.clone()),
             )?);
         }
         Ok(registrations)
@@ -443,6 +474,14 @@ struct ServiceTool {
 }
 impl Tool for ServiceTool {
     fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+        let execution = self.execute_content(context, args);
+        Box::pin(async move { execution.await.map(|output| output.value) })
+    }
+    fn execute_content(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<crate::ToolOutput>> {
         let bound = crate::components::tool::BoundTool {
             application: self.application.clone(),
             interface: self.interface.clone(),

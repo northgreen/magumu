@@ -3,6 +3,7 @@ use super::*;
 
 fn task(id: Id, state: TaskState) -> Task {
     Task {
+        blocks: vec![],
         id,
         title: "fixture".into(),
         acceptance: "scope".into(),

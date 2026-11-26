@@ -91,7 +91,7 @@ pub fn interface(alias: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    format!("agent.model_{encoded}/v2")
+    format!("agent.model_{encoded}/v3")
 }
 /// 将模型 alias 绑定到统一 generate/tokens Shape，不暴露原生模型引用
 pub fn contract(alias: &str) -> Contract {
@@ -103,10 +103,10 @@ fn identity_for_key(key: &str) -> InterfaceId {
         name: key
             .strip_prefix("agent.")
             .unwrap()
-            .strip_suffix("/v2")
+            .strip_suffix("/v3")
             .unwrap()
             .into(),
-        major: 2,
+        major: 3,
     }
 }
 pub(crate) struct ModelService {
@@ -117,11 +117,15 @@ impl ModelService {
         Self { implementation }
     }
 }
-#[component_interface(namespace = "agent", name = "model_template", version = 2)]
+#[component_interface(namespace = "agent", name = "model_template", version = 3)]
 impl ModelService {
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
+        let images = match &input {
+            TokenInput::Messages(messages) => crate::attachments::image_tokens(messages),
+            _ => 0,
+        };
         let text = input.tokenizer_text().map_err(foreign)?;
-        Ok(self.implementation.tokens(&text) as u64)
+        Ok(self.implementation.tokens(&text).saturating_add(images) as u64)
     }
     pub async fn generate(
         &self,
@@ -139,7 +143,7 @@ pub struct ModelObserver {
     cancel: CancellationToken,
     events: Rc<RefCell<Option<mpsc::Sender<ModelEvent>>>>,
 }
-#[component_interface(namespace = "agent", name = "model_observer", version = 2)]
+#[component_interface(namespace = "agent", name = "model_observer", version = 3)]
 impl ModelObserver {
     /// 等待应用或当前请求取消，并传播到本地请求 token
     pub async fn cancelled(&self) -> composition_compat::Result<()> {

@@ -53,7 +53,7 @@ pub struct PromptCacheConfig {
 #[derive(
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
 )]
-#[component_value(name = "agent.model_usage", version = 1)]
+#[component_value(name = "agent.model_usage", version = 2)]
 #[serde(deny_unknown_fields)]
 pub struct ModelUsage {
     /// 供应商报告的总输入，包含缓存读取与写入。
@@ -64,10 +64,16 @@ pub struct ModelUsage {
     pub cache_read: Option<u64>,
     /// 缓存写入；None 表示供应商没有提供该指标。
     pub cache_write: Option<u64>,
+    /// 输出总量内的推理 token；绝对快照，不额外累加到 output
+    #[serde(default)]
+    pub reasoning: Option<u64>,
 }
 impl ModelUsage {
     /// 校验缓存分项不超过总输入，供外置模型事件消费方复用。
     pub fn validate(&self) -> Result<()> {
+        if self.reasoning.is_some_and(|count| count > self.output) {
+            return Err(Error::Protocol("推理token分项超过总输出".into()));
+        }
         if self
             .cache_read
             .unwrap_or(0)
@@ -119,6 +125,11 @@ impl ModelUsage {
             output,
             cache_read,
             cache_write,
+            reasoning: counter(
+                value
+                    .get("completion_tokens_details")
+                    .and_then(|details| details.get("reasoning_tokens")),
+            )?,
         };
         usage.validate()?;
         Ok(Some(usage))

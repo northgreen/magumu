@@ -182,7 +182,9 @@ impl ContextBuilder {
                     )
                 }),
         );
-        let tools_cost = model.tokens(&serde_json::to_string(tools)?);
+        let tools_cost = model
+            .tokens(&serde_json::to_string(tools)?)
+            .saturating_add(crate::attachments::image_tokens(&messages));
         let mut tokens = model.tokens(&serde_json::to_string(&messages)?) + tools_cost;
         let originals = messages.clone();
         // 新读取的结果必须先交给模型消费，不能与旧历史一起压成空引用

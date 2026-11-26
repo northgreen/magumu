@@ -170,6 +170,9 @@ impl RecoveryState {
             return visible;
         }
         let mut projected = message.clone();
+        // 退出投影的图片与opaque状态不能经隐藏字段绕过回收或墓碑
+        projected.blocks.clear();
+        projected.replay = None;
         if self.deleted_sources.contains(&entry.reference.message) {
             projected.content = "[来源已删除，不可恢复]".into();
             for call in &mut projected.calls {

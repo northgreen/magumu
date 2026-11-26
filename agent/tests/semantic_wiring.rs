@@ -201,6 +201,7 @@ fn configuration(base: &str) -> Config {
         max_concurrent: 1,
         options: json!({}),
         models: vec![ModelConfig {
+            input_modalities: None,
             name: "chat".into(),
             model: "chat-local".into(),
             context_length: 32768,

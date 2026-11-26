@@ -682,7 +682,7 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
             ),
             "主版本不匹配不能回退"
         );
-        config.adapter_version = 2;
+        config.adapter_version = components::adapter::ADAPTER_PROTOCOL_MAJOR;
         config.models[0].parameters = serde_json::json!({"messages":[]});
         assert!(
             components::providers::install(&app, std::slice::from_ref(&config))

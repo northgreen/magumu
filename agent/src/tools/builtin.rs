@@ -3,8 +3,19 @@
 //! 写入开始后的失败可能已有副作用，返回 PartialEffects，调用方不能盲目重试
 use super::*;
 
-pub(super) struct Builtin(pub(super) &'static str);
+pub(super) struct Builtin(pub(super) &'static str, pub(super) crate::AttachmentStore);
 impl Tool for Builtin {
+    fn execute_content(
+        &self,
+        ctx: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<crate::ToolOutput>> {
+        if self.0 != "fs.read" {
+            let execution = self.execute(ctx, args);
+            return Box::pin(async move { execution.await.map(Into::into) });
+        }
+        Box::pin(read_content(ctx, args, self.1.clone()))
+    }
     fn execute(&self, ctx: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
         let name = self.0;
         Box::pin(async move {
@@ -78,6 +89,48 @@ impl Tool for Builtin {
             }
         })
     }
+}
+/// 路径规范化和权限仍来自工作区服务；图片按签名识别
+async fn read_content(
+    ctx: ToolContext,
+    args: Value,
+    store: crate::AttachmentStore,
+) -> Result<crate::ToolOutput> {
+    let path = crate::components::workspace::resolve_tool(
+        &ctx,
+        args["path"].as_str().unwrap_or("").into(),
+        false,
+    )
+    .await?;
+    let bytes = crate::attachments::read_path(&path).await?;
+    if ctx.cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    if crate::attachments::is_image(&bytes) {
+        let source = path
+            .strip_prefix(&ctx.workspace)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        let image = tokio::task::spawn_blocking(move || store.import(&bytes, source))
+            .await
+            .map_err(|_| Error::Io("图片导入任务失败".into()))??;
+        if ctx.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        return Ok(crate::ToolOutput {
+            value: json!({"content": format!("图片 {}×{} {} ({}字节)",
+                image.width, image.height, image.mime, image.bytes)}),
+            content: vec![crate::ContentBlock::Image { image }],
+        });
+    }
+    if bytes.len() > 1_048_576 {
+        return Err(Error::Io(
+            "file exceeds 1MiB; use a bounded file adapter".into(),
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| Error::Io(e.to_string()))?;
+    Ok(json!({"content": text}).into())
 }
 fn hash(text: &str) -> u64 {
     text.bytes()

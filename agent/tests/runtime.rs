@@ -519,6 +519,7 @@ async fn journal_recovers_unfinished_runs_without_replaying_tools() {
     snapshot.tasks.insert(
         1,
         Task {
+            blocks: vec![],
             id: 1,
             title: "work".into(),
             acceptance: "".into(),

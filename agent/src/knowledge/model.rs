@@ -136,6 +136,8 @@ impl HostModel {
                             }
                             finished = true;
                         }
+                        // 单轮维护不续写，opaque 状态不进入知识正文
+                        ModelEvent::Replay(_) => {}
                         ModelEvent::Finished => finished = true,
                         ModelEvent::Call(_) => {
                             return Err(knowledge::Error::Denied);

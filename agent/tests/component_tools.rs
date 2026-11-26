@@ -24,7 +24,11 @@ async fn existing_lua_service_is_a_tool_without_a_language_specific_tool_binding
                 local observer=args[2]
                 assert(observer:authorize().case=='ok')
                 observer:progress('external-lua-progress')
-                return ctx:variant('Result','ok',{{source='Lua-service'}})
+                return ctx:variant('Result','ok',
+                    ctx:record('agent.tool_output/v1',{{
+                        value={{source='Lua-service'}},
+                        content=setmetatable({{}},{{__composition_list=true}})
+                    }}))
             end}})
             ctx:provide('{name}',function() return service end)
         end"#

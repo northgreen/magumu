@@ -557,17 +557,17 @@ def main():
                 script.write_text(
                     """return function(ctx)
                     local count = 0
-                    return ctx:object(ctx:describe('agent.model_64656d6f/v2'), {
+                    return ctx:object(ctx:describe('agent.model_64656d6f/v3'), {
                         tokens = function() return ctx:integer('1024', false) end,
                         generate = function(args)
                             count = count + 1
-                            local reply = args[2]:push(ctx:variant('agent.model_event/v2', 'Text', {
+                            local reply = args[2]:push(ctx:variant('agent.model_event/v3', 'Text', {
                                 text = 'LANGUAGE_MODEL_"""
                     + label
                     + """:' .. count
                             }))
                             if reply.case ~= 'ok' then return reply end
-                            return args[2]:push(ctx:variant('agent.model_event/v2', 'Finished', {}))
+                            return args[2]:push(ctx:variant('agent.model_event/v3', 'Finished', {}))
                         end,
                     })
                 end"""

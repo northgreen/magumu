@@ -148,6 +148,7 @@ impl Model for RecordingModel {
                 output: 4,
                 cache_read: Some(60),
                 cache_write: Some(10),
+                reasoning: None,
             };
             for event in [
                 ModelEvent::UsageDetails(usage.clone()),

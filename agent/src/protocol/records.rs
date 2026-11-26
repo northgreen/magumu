@@ -27,7 +27,8 @@ wire_struct!(agent, Agent, "agent.agent", {
     id: Id, name: String, role: String, model: String, workspace: PathBuf,
     session: Id, current: Option<Id>, queue: Vec<Id>, revision: u64, enabled: bool,
 });
-wire_struct!(task, Task, "agent.task", {
+wire_struct!(task, Task, "agent.task", version = 2, {
+    blocks: Vec<ContentBlock>,
     id: Id, title: String, acceptance: String, assigned: Option<Id>,
     parent: Option<Id>, dependencies: Vec<Id>, state: TaskState, revision: u64,
     lease: u64, attempts: Vec<Id>, result: Option<String>, error: Option<Error>,
@@ -36,9 +37,20 @@ wire_struct!(task, Task, "agent.task", {
 wire_struct!(tool_call, ToolCall, "agent.tool_call", {
     id: String, name: String, arguments: serde_json::Value,
 });
-wire_struct!(message, Message, "agent.message", {
+wire_struct!(message, Message, "agent.message", version = 2, {
+    blocks: Vec<ContentBlock>, replay: Option<ModelReplay>,
     run: Option<Id>, finish: Option<ModelFinish>, role: String, content: String,
     calls: Vec<ToolCall>, call_id: Option<String>,
+});
+wire_struct!(image_ref, ImageRef, "agent.image_ref", {
+    digest: String, mime: String, width: u32, height: u32,
+    bytes: u64, source: String,
+});
+wire_struct!(tool_output, ToolOutput, "agent.tool_output", {
+    value: serde_json::Value, content: Vec<ContentBlock>,
+});
+wire_struct!(model_replay, ModelReplay, "agent.model_replay", {
+    domain: String, items: Vec<serde_json::Value>, summary: Vec<String>,
 });
 wire_struct!(summary, Summary, "agent.summary", {
     start: usize, end: usize, source_digest: u64, text: String,
@@ -121,7 +133,8 @@ wire_struct!(provider, ProviderConfig, "agent.provider_config", {
     api_key_env: Option<String>, timeouts: ModelTimeouts, retry: RetryPolicy,
     max_concurrent: usize, options: serde_json::Value, models: Vec<ModelConfig>,
 });
-wire_struct!(model_config, ModelConfig, "agent.model_config", {
+wire_struct!(model_config, ModelConfig, "agent.model_config", version = 2, {
+    input_modalities: Option<Vec<String>>,
     name: String, model: String, context_length: usize, max_output_tokens: Option<usize>,
     output_limit: Option<usize>, output_reserve: Option<usize>, parameters: serde_json::Value,
 });

@@ -282,13 +282,15 @@ impl Worker {
                 },
             })
             .await?;
-            let (text, calls, finish) = self.generate(&prepared, request.clone()).await?;
+            let (text, calls, finish, replay) = self.generate(&prepared, request.clone()).await?;
             if calls.iter().any(|call| !seen_calls.insert(call.id.clone())) {
                 return Err(Error::Protocol("tool call ID reused within a run".into()));
             }
             self.send(WorkerEvent::Messages {
                 run: self.run,
                 messages: vec![Message {
+                    blocks: vec![],
+                    replay,
                     run: Some(self.run),
                     finish: Some(finish),
                     role: "assistant".into(),
@@ -332,7 +334,7 @@ impl Worker {
         &self,
         prepared: &Prepared,
         request: ModelRequest,
-    ) -> Result<(String, Vec<ToolCall>, ModelFinish)> {
+    ) -> Result<(String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>)> {
         let (tx, mut rx) = mpsc::channel(32);
         let model =
             crate::components::model::client(self.client.application(), &prepared.model_name);
@@ -343,8 +345,16 @@ impl Worker {
         );
         let (mut text, mut calls, mut finished) = (String::new(), Vec::new(), false);
         let mut ending = None;
+        let mut replay = None;
         while let Some(event) = rx.recv().await {
             match event {
+                ModelEvent::Replay(state) => {
+                    state.validate(&state.domain)?;
+                    if replay.replace(state).is_some() {
+                        generation.abort();
+                        return Err(Error::Protocol("duplicate model replay".into()));
+                    }
+                }
                 ModelEvent::Text(delta) => {
                     if text.len() + delta.len() > 2_097_152 {
                         generation.abort();
@@ -461,9 +471,14 @@ impl Worker {
             }
             return Err(error);
         }
-        Ok((text, calls, finish))
+        Ok((text, calls, finish, replay))
     }
-    async fn record_result(&self, call: ToolCall, result: Result<Value>) -> Result<()> {
+    async fn record_result(&self, call: ToolCall, result: Result<crate::ToolOutput>) -> Result<()> {
+        let blocks = result
+            .as_ref()
+            .map(|output| output.content.clone())
+            .unwrap_or_default();
+        let result = result.map(|output| output.value);
         self.send(WorkerEvent::ToolDone {
             run: self.run,
             call: call.clone(),
@@ -488,6 +503,8 @@ impl Worker {
         self.send(WorkerEvent::Messages {
             run: self.run,
             messages: vec![Message {
+                blocks,
+                replay: None,
                 run: Some(self.run),
                 finish: None,
                 role: "tool".into(),
@@ -506,7 +523,7 @@ impl Worker {
     ) -> Result<Authorization> {
         crate::components::policy::authorize(&self.client, self.run, spec, call, approved).await
     }
-    async fn tool(&self, snapshot: &[ToolSpec], call: ToolCall) -> Result<Value> {
+    async fn tool(&self, snapshot: &[ToolSpec], call: ToolCall) -> Result<crate::ToolOutput> {
         let spec = snapshot
             .iter()
             .find(|s| s.name == call.name)
@@ -515,20 +532,20 @@ impl Worker {
         crate::schema::validate(&spec.input, &call.arguments)?;
         match self.authorize(spec.clone(), call.clone(), false).await? {
             Authorization::Pending(reply) => {
-                return prepared_output(reply.wait(&self.cancel).await?);
+                return prepared_output(reply.wait(&self.cancel).await?).map(Into::into);
             }
-            Authorization::Special(output) => return Ok(output),
+            Authorization::Special(output) => return Ok(output.into()),
             Authorization::Question(reply) => {
-                return question_output(reply.wait(&self.cancel).await?);
+                return question_output(reply.wait(&self.cancel).await?).map(Into::into);
             }
             Authorization::Wait(reply) => {
                 let answer = reply.wait(&self.cancel).await?;
                 require_approval(answer)?;
                 match self.authorize(spec.clone(), call.clone(), true).await? {
                     Authorization::Pending(reply) => {
-                        return prepared_output(reply.wait(&self.cancel).await?);
+                        return prepared_output(reply.wait(&self.cancel).await?).map(Into::into);
                     }
-                    Authorization::Special(value) => return Ok(value),
+                    Authorization::Special(value) => return Ok(value.into()),
                     Authorization::Allowed => {}
                     _ => {
                         return Err(Error::PermissionDenied(
@@ -560,7 +577,7 @@ impl Worker {
             (self.client.clone(), self.run, spec.clone(), call.clone());
         let result = self
             .tools
-            .execute_checked(
+            .execute_content_checked(
                 &spec,
                 ToolContext {
                     agent: self.agent.id,

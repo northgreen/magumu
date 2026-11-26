@@ -7,9 +7,11 @@ use composition_compat::{
 use std::{collections::BTreeMap, rc::Rc};
 /// 内置 Chat Completions API type 名称
 pub const OPENAI: &str = "openai-chat-completions";
+/// 独立的无服务端会话 Responses API type
+pub const RESPONSES: &str = "openai-responses";
 /// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
 /// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
-pub const ADAPTER_PROTOCOL_MAJOR: u32 = 2;
+pub const ADAPTER_PROTOCOL_MAJOR: u32 = 3;
 /// 根据开放 API type 和协议 major 返回工厂接口键
 pub fn interface(name: &str, version: u32) -> String {
     contract(name, version).interface.key()
@@ -37,7 +39,7 @@ pub fn client_contract() -> Contract {
 pub struct ApiModelService {
     model: super::model::ModelService,
 }
-#[component_interface(namespace = "api", name = "model_client", version = 2)]
+#[component_interface(namespace = "api", name = "model_client", version = 3)]
 impl ApiModelService {
     /// 转交同一模型的结构化输入计数，不发起生成
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
@@ -55,6 +57,8 @@ impl ApiModelService {
 }
 /// 内置 Adapter 工厂，共享同 Provider 配置的连接池，不在 open 时生成回复
 pub struct AdapterFactory {
+    attachments: crate::AttachmentStore,
+    responses: bool,
     pools: Rc<std::cell::RefCell<BTreeMap<ConnectionKey, HttpModel>>>,
     executor: LocalExecutor,
 }
@@ -68,11 +72,11 @@ struct ConnectionKey {
     response_headers_ms: Option<u64>,
     read_idle_ms: Option<u64>,
 }
-#[component_interface(namespace = "api", name = "adapter_template", version = 2)]
+#[component_interface(namespace = "api", name = "adapter_template", version = 3)]
 impl AdapterFactory {
     /// 返回能力及严格参数 Schema，不进行网络访问
     pub fn describe(&self) -> composition_compat::Result<Descriptor> {
-        Ok(openai_descriptor())
+        Ok(self.descriptor())
     }
     /// 按 request 校验配置并在 caller 作用域导出客户端；错误保留内层业务类型
     ///
@@ -87,15 +91,27 @@ impl AdapterFactory {
             Err(error) => return Ok(Err(error)),
         };
         let service = Rc::new(ApiModelService {
-            model: super::model::ModelService::new(Rc::new(model)),
+            model: super::model::ModelService::new(model),
         });
         Ok(Ok(ObjectRef::new(service.export(&self.executor, caller)?)?))
     }
 }
 impl AdapterFactory {
-    fn open_model(&self, request: OpenRequest) -> Result<HttpModel> {
-        validate(&openai_descriptor(), &request.provider)?;
+    fn descriptor(&self) -> Descriptor {
+        if self.responses {
+            responses_descriptor()
+        } else {
+            openai_descriptor()
+        }
+    }
+    fn open_model(&self, request: OpenRequest) -> Result<Rc<dyn Model>> {
+        validate(&self.descriptor(), &request.provider)?;
         let cache = crate::PromptCacheConfig::from_options(&request.provider.options)?;
+        let images = request
+            .model
+            .input_modalities
+            .as_ref()
+            .is_some_and(|input| input.iter().any(|kind| kind == "image"));
         let settings = HttpModelSettings {
             name: request.provider.name,
             endpoint: request.provider.endpoint,
@@ -118,9 +134,21 @@ impl AdapterFactory {
                 entry.insert(HttpModel::new(&settings)?).clone()
             }
         };
-        Ok(model
-            .for_model(request.model.model, request.model.parameters)
-            .with_prompt_cache(cache))
+        let model = model
+            .with_image_input(images)
+            .with_attachment_store(self.attachments.clone());
+        if self.responses {
+            return Ok(Rc::new(ResponsesModel(model).configured(
+                request.model.model,
+                request.model.parameters,
+                cache,
+            )));
+        }
+        Ok(Rc::new(
+            model
+                .for_model(request.model.model, request.model.parameters)
+                .with_prompt_cache(cache),
+        ))
     }
 }
 /// Provider 装配时打开一个模型客户端的类型化输入
@@ -169,7 +197,7 @@ pub enum TokenCounting {
 pub fn openai_descriptor() -> Descriptor {
     Descriptor {
         capabilities: Capabilities {
-            input: vec!["text".into()],
+            input: vec!["text".into(), "image".into()],
             tools: true,
             token_count: TokenCounting::Conservative,
             authentication: vec!["bearer".into()],
@@ -177,6 +205,29 @@ pub fn openai_descriptor() -> Descriptor {
         options: empty_options_schema(),
         parameters: openai_parameters_schema(),
     }
+}
+/// Responses 独立生成参数；连接策略沿用 Provider 所有权
+pub fn responses_descriptor() -> Descriptor {
+    let mut descriptor = openai_descriptor();
+    descriptor.parameters = serde_json::json!({
+        "description": "Responses独立生成参数；不允许覆盖连接或历史。",
+        "type": "object",
+        "properties": {
+            "temperature": {"type": "number", "description": "采样温度。"},
+            "top_p": {"type": "number", "description": "核采样概率。"},
+            "reasoning": {
+                "description": "供应商推理参数；能力由模型声明。",
+                "type": "object",
+                "properties": {
+                    "effort": {"type": "string", "description": "推理强度。"},
+                    "summary": {"type": "string", "description": "推理摘要策略。"}
+                },
+                "additionalProperties": false
+            }
+        },
+        "additionalProperties": false
+    });
+    descriptor
 }
 /// 连接与认证由 Provider 字段承载，内置 Adapter 不接受额外连接选项。
 fn empty_options_schema() -> serde_json::Value {
@@ -281,6 +332,13 @@ fn configuration_error(error: composition_config::Error) -> Error {
 ///
 /// 装配失败为 Protocol，所有资源归该应用所有权树
 pub async fn install_builtin(application: &Application) -> Result<()> {
+    install_builtin_with_attachments(application, crate::AttachmentStore::user()?).await
+}
+/// 注入宿主管理的附件根；不使用进程环境作为测试图片的隔离边界
+pub async fn install_builtin_with_attachments(
+    application: &Application,
+    attachments: crate::AttachmentStore,
+) -> Result<()> {
     application
         .interfaces()
         .declare_contract(client_contract())
@@ -290,31 +348,42 @@ pub async fn install_builtin(application: &Application) -> Result<()> {
         .declare_contract(super::model::observer_contract())
         .map_err(|error| Error::Protocol(error.to_string()))?;
     application
-        .install::<BuiltinAdapterAssembly>(BuiltinAdapterAssemblyInputs {})
+        .install::<BuiltinAdapterAssembly>(BuiltinAdapterAssemblyInputs { attachments })
         .await
         .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())
 }
 #[derive(composition_host::Component)]
 #[component(
-    contracts = vec![contract(OPENAI, ADAPTER_PROTOCOL_MAJOR)],
+    contracts = vec![contract(OPENAI, ADAPTER_PROTOCOL_MAJOR),
+        contract(RESPONSES, ADAPTER_PROTOCOL_MAJOR)],
     exports = export_builtin_adapter
 )]
-struct BuiltinAdapterAssembly {}
+struct BuiltinAdapterAssembly {
+    #[input]
+    attachments: crate::AttachmentStore,
+}
 fn export_builtin_adapter(
-    _instance: Rc<BuiltinAdapterAssembly>,
+    instance: Rc<BuiltinAdapterAssembly>,
     owner: GuestContext,
     executor: composition_compat::LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    let adapter = Rc::new(AdapterFactory {
-        pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
-        executor: executor.clone(),
-    });
-    Ok(vec![adapter.export_owned(
-        &executor,
-        owner.core_owner(),
-        contract(OPENAI, ADAPTER_PROTOCOL_MAJOR).interface,
-    )?])
+    [OPENAI, RESPONSES]
+        .into_iter()
+        .map(|name| {
+            let adapter = Rc::new(AdapterFactory {
+                attachments: instance.attachments.clone(),
+                responses: name == RESPONSES,
+                pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
+                executor: executor.clone(),
+            });
+            adapter.export_owned(
+                &executor,
+                owner.core_owner(),
+                contract(name, ADAPTER_PROTOCOL_MAJOR).interface,
+            )
+        })
+        .collect()
 }
 pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {
     let client = AdapterFactoryClient::new_at(

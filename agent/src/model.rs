@@ -15,6 +15,12 @@ use std::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
+mod images;
+mod replay;
+mod responses;
+mod transport;
+pub use replay::ModelReplay;
+pub use responses::ResponsesModel;
 
 /// LocalSet 上运行的有所有权 future；可包含 Rc，不要求 Send
 pub type LocalFuture<T> = Pin<Box<dyn Future<Output = T> + 'static>>;
@@ -55,6 +61,8 @@ pub struct ModelRequest {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum ModelEvent {
+    /// 原 Adapter 有界续写状态，不能混入普通正文或诊断日志
+    Replay(ModelReplay),
     /// 供应商报告的绝对用量快照，包含缓存分项；重复快照不应重复累加。
     UsageDetails(crate::ModelUsage),
     /// 正文增量，可在后续异常终态时保留
@@ -223,6 +231,8 @@ impl Model for ScriptedModel {
 /// 内置 Chat Completions SSE 适配器，分阶段限时并保留明确终态错误
 #[derive(Clone)]
 pub struct HttpModel {
+    images: bool,
+    attachments: Option<crate::AttachmentStore>,
     cache: crate::PromptCacheConfig,
     provider: String,
     client: reqwest::Client,
@@ -264,6 +274,8 @@ impl HttpModel {
         }
         let client = builder.build().map_err(|e| Error::Model(e.to_string()))?;
         Ok(Self {
+            images: false,
+            attachments: None,
             cache: crate::PromptCacheConfig::default(),
             provider: config.name.clone(),
             client,
@@ -346,6 +358,16 @@ impl Model for HttpModel {
     }
 }
 impl HttpModel {
+    /// 图片能力必须来自解析后的模型元数据；未知时保持拒绝
+    pub fn with_image_input(mut self, enabled: bool) -> Self {
+        self.images = enabled;
+        self
+    }
+    /// 宿主可注入独立附件根，测试不访问用户附件
+    pub fn with_attachment_store(mut self, store: crate::AttachmentStore) -> Self {
+        self.attachments = Some(store);
+        self
+    }
     /// 配置 Adapter 的缓存兼容能力，不改变连接池或生成参数。
     pub fn with_prompt_cache(mut self, cache: crate::PromptCacheConfig) -> Self {
         self.cache = cache;
@@ -358,34 +380,7 @@ impl HttpModel {
     }
     async fn stream(&self, request: ModelRequest, events: mpsc::Sender<ModelEvent>) -> Result<()> {
         let mut diagnostics = crate::model_diagnostics::StreamLog::new();
-        let messages = request
-            .messages
-            .iter()
-            .map(|message| {
-                let mut value = json!({"role": message.role, "content": message.content});
-                if !message.calls.is_empty() {
-                    let calls = message
-                        .calls
-                        .iter()
-                        .map(|call| {
-                            json!({
-                                "id": call.id,
-                                "type": "function",
-                                "function": {
-                                    "name": wire_name(&call.name),
-                                    "arguments": call.arguments.to_string()
-                                }
-                            })
-                        })
-                        .collect::<Vec<_>>();
-                    value["tool_calls"] = json!(calls);
-                }
-                if let Some(id) = &message.call_id {
-                    value["tool_call_id"] = json!(id);
-                }
-                value
-            })
-            .collect::<Vec<_>>();
+        let messages = self.chat_messages(&request.messages)?;
         let mut body = json!({"model":self.model,"messages":messages,"stream":true});
         if let Some(limit) = request.output_limit {
             body["max_tokens"] = json!(limit);
@@ -418,51 +413,7 @@ impl HttpModel {
             &self.provider,
             request.cache_key.as_deref(),
         )?;
-        let mut http = self.client.post(&self.endpoint).json(&body);
-        if let Some(key) = &self.key {
-            http = http.bearer_auth(key);
-        }
-        let response = crate::model_timeouts::wait(
-            self.timeouts.response_headers_ms,
-            crate::ModelTimeoutPhase::ResponseHeaders,
-            http.send(),
-        )
-        .await
-        .inspect_err(|error| {
-            if let Error::ModelTimeout { phase, timeout_ms } = error {
-                diagnostics.deadline(phase.key(), *timeout_ms);
-            }
-        })?
-        .map_err(|e| {
-            diagnostics.transport(
-                &e,
-                if e.is_connect() {
-                    "connect"
-                } else {
-                    "response_headers"
-                },
-            );
-            if e.is_timeout()
-                && e.is_connect()
-                && let Some(timeout_ms) = self.timeouts.connect_ms
-            {
-                return Error::ModelTimeout {
-                    phase: crate::ModelTimeoutPhase::Connect,
-                    timeout_ms,
-                };
-            }
-            Error::ModelTransport {
-                phase: if e.is_connect() {
-                    crate::ModelTimeoutPhase::Connect
-                } else {
-                    crate::ModelTimeoutPhase::ResponseHeaders
-                },
-            }
-        })?;
-        diagnostics.headers(&response);
-        if !response.status().is_success() {
-            return Err(self.http_error(response, &mut diagnostics).await);
-        }
+        let response = self.post(&body, &mut diagnostics).await?;
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
         let mut parser = SseParser {
@@ -611,16 +562,12 @@ impl HttpModel {
     }
 }
 fn boundary(buffer: &[u8]) -> Option<(usize, usize)> {
-    buffer
-        .windows(2)
-        .position(|v| v == b"\n\n")
-        .map(|i| (i, 2))
-        .or_else(|| {
-            buffer
-                .windows(4)
-                .position(|v| v == b"\r\n\r\n")
-                .map(|i| (i, 4))
-        })
+    let lf = buffer.windows(2).position(|v| v == b"\n\n").map(|i| (i, 2));
+    let crlf = buffer
+        .windows(4)
+        .position(|v| v == b"\r\n\r\n")
+        .map(|i| (i, 4));
+    [lf, crlf].into_iter().flatten().min_by_key(|(i, _)| *i)
 }
 #[derive(Default)]
 struct SseParser {
@@ -823,6 +770,8 @@ mod error_tests {
                         .unwrap();
                 });
                 let model = HttpModel {
+                    images: false,
+                    attachments: None,
                     cache: Default::default(),
                     provider: "test".into(),
                     parameters: serde_json::json!({}),

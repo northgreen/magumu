@@ -109,7 +109,7 @@ struct ProviderModelService {
     provider: String,
     allows_tools: bool,
 }
-#[component_interface(namespace = "agent", name = "provider_model_template", version = 2)]
+#[component_interface(namespace = "agent", name = "provider_model_template", version = 3)]
 impl ProviderModelService {
     pub async fn tokens(
         &self,
@@ -138,7 +138,7 @@ struct AttemptObserver {
     published: Rc<Cell<bool>>,
     stop: CancellationToken,
 }
-#[component_interface(namespace = "agent", name = "model_observer", version = 2)]
+#[component_interface(namespace = "agent", name = "model_observer", version = 3)]
 impl AttemptObserver {
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         self.stop.cancelled().await;

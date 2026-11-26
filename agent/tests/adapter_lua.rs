@@ -9,7 +9,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        let contract = components::adapter::contract("lua-api", 2);
+        let contract = components::adapter::contract("lua-api", 3);
         let interface = contract.interface.key();
         app.interfaces().declare_contract(contract).unwrap();
         let source = format!(
@@ -32,17 +32,17 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         open=function(args)
           local config=args[1]
           assert(config.model.model~='broken','invalid model configuration')
-          local model=ctx:object(ctx:describe('api.model_client/v2'),{{
+          local model=ctx:object(ctx:describe('api.model_client/v3'),{{
         tokens=function(args)return ctx:integer('1',false)end,
         generate=function(args)
           local request=args[1]
           assert(request.output_limit.case=='some')
           assert(tostring(request.output_limit.value)=='128')
-          args[2]:push(ctx:variant('agent.model_event/v2','Text',{{
+          args[2]:push(ctx:variant('agent.model_event/v3','Text',{{
             text=config.provider.name..':'..config.model.model..':'..
               config.model.parameters.style
           }}))
-          args[2]:push(ctx:variant('agent.model_event/v2','Finished',{{}}))
+          args[2]:push(ctx:variant('agent.model_event/v3','Finished',{{}}))
           return ctx:variant('Result','ok',nil)
         end
         }})return ctx:variant('Result','ok',model)end

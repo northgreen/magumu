@@ -178,6 +178,23 @@ impl Engine {
                 self.publish(EventKind::Changed);
                 Ok(id)
             }
+            Command::CreateTaskWithContent {
+                title,
+                acceptance,
+                parent,
+                dependencies,
+                blocks,
+            } => {
+                crate::attachments::validate_blocks(&blocks)?;
+                let id = self.command(Command::CreateTask {
+                    title,
+                    acceptance,
+                    parent,
+                    dependencies,
+                })?;
+                self.snapshot.tasks.get_mut(&id).unwrap().blocks = blocks;
+                Ok(id)
+            }
             Command::CreateTask {
                 title,
                 acceptance,
@@ -218,6 +235,7 @@ impl Engine {
                 self.snapshot.tasks.insert(
                     id,
                     Task {
+                        blocks: vec![],
                         id,
                         title,
                         acceptance,

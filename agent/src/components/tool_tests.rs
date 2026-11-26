@@ -86,7 +86,7 @@ async fn progress_failure_cleanup_unblocks_a_backpressured_tool_and_joins_it() {
                 assert!(sender.send("blocked".into()).await.is_err());
                 assert!(token.is_cancelled());
                 proof.set(true);
-                Ok(serde_json::Value::Null)
+                Ok(ToolOutput::from(serde_json::Value::Null))
             });
             waiting.await.unwrap();
             tokio::time::timeout(
