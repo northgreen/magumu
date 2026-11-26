@@ -47,7 +47,10 @@ impl Engine {
         approved: bool,
     ) -> Result<Authorization> {
         if matches!(spec.name.as_str(), "ctx_memory" | "ctx_note")
-            && !matches!(call.arguments["action"].as_str(), Some("get" | "read"))
+            && !matches!(
+                call.arguments["action"].as_str(),
+                Some("get" | "read" | "list")
+            )
         {
             spec.permission = Permission::Write;
         }

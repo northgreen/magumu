@@ -63,6 +63,7 @@ impl Worker {
             };
         let messages = projected.messages;
         let tokens = projected.tokens;
+        let materialized = projected.materialization.is_some();
         let compression_opportunity = projected
             .materialization
             .as_ref()
@@ -83,6 +84,26 @@ impl Worker {
         .await?;
         rx.await.map_err(|_| Error::Interrupted)??;
         prepared.request.messages = messages;
+        let runtime = prepared
+            .request
+            .messages
+            .len()
+            .checked_sub(1)
+            .filter(|index| {
+                prepared.request.messages[*index] == crate::runtime_context_message(&prepared.live)
+            });
+        prepared.context_usage = Some(crate::ContextUsage::attribute(
+            &prepared.request,
+            tokens,
+            prepared.builder.limit,
+            prepared.builder.output_reserve,
+            prepared.builder.budget()?,
+            crate::context_usage::UsageLayout {
+                materialized,
+                runtime,
+                run: Some(self.run),
+            },
+        ));
         prepared.over_budget = tokens > prepared.builder.budget()?;
         prepared.compress = compression_opportunity && tokens > prepared.builder.budget()? * 4 / 5;
         Ok(prepared)
@@ -271,6 +292,7 @@ impl Worker {
             self.send(WorkerEvent::Request {
                 run: self.run,
                 record: RequestRecord {
+                    context_usage: prepared.context_usage.clone(),
                     usage: None,
                     instructions: prepared.instructions.clone(),
                     finish: None,

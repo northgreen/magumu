@@ -66,7 +66,8 @@ wire_struct!(run, Run, "agent.run", {
     tools: Vec<ToolSpec>, text: String, error: Option<Error>, steps: usize,
     input_tokens: u64, output_tokens: u64, requests: Vec<RequestRecord>,
 });
-wire_struct!(request_record, RequestRecord, "agent.request_record", version = 2, {
+wire_struct!(request_record, RequestRecord, "agent.request_record", version = 3, {
+    context_usage: Option<ContextUsage>,
     usage: Option<ModelUsage>,
     instructions: Option<crate::instructions::InstructionInventory>,
     finish: Option<ModelFinish>, model: String, system_prompt: String,

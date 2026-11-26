@@ -11,6 +11,7 @@ pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings
 pub mod attachments;
 pub mod clipboard;
 mod context;
+mod context_usage;
 mod coordinator;
 mod dispatch;
 mod inspection;
@@ -19,6 +20,7 @@ mod journal;
 mod lua;
 pub use attachments::{AttachmentStore, ContentBlock, ImageRef, ToolOutput};
 mod model;
+pub use context_usage::{ContextUsage, ContextUsagePart, ContextUsageSegment};
 mod model_diagnostics;
 pub mod model_selection;
 mod model_timeouts;

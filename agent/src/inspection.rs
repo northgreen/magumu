@@ -23,8 +23,10 @@ pub struct InspectionMaterialization {
 }
 /// 已冻结的统一模型上下文；不是HTTP封包，也不保证之后发送时状态不变。
 #[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "agent.context_inspection", version = 1)]
+#[component_value(name = "agent.context_inspection", version = 2)]
 pub struct ContextInspection {
+    /// 同一候选的预算分项；无法构造请求时为None，分项明确是估算值。
+    pub context_usage: Option<crate::ContextUsage>,
     /// 原始目标Agent。
     pub agent: Id,
     /// 当前会话，不分配新Session。
@@ -200,6 +202,7 @@ async fn project_copy(
         );
     }
     let mut output = ContextInspection {
+        context_usage: None,
         agent: seed.agent.id,
         session: session.id,
         model: seed.agent.model.clone(),
@@ -284,6 +287,23 @@ async fn project_copy(
             tools: seed.tools.clone(),
             output_limit: seed.output_limit,
         });
+        let request = output.request.as_ref().unwrap();
+        let runtime =
+            request.messages.len().checked_sub(1).filter(|index| {
+                request.messages[*index] == crate::runtime_context_message(&seed.live)
+            });
+        output.context_usage = Some(crate::ContextUsage::attribute(
+            request,
+            projected.tokens,
+            seed.builder.limit,
+            seed.builder.output_reserve,
+            seed.builder.budget()?,
+            crate::context_usage::UsageLayout {
+                materialized: output.materialization.is_some(),
+                runtime,
+                run: seed.run,
+            },
+        ));
         return Ok(output);
     }
     Err(Error::InvalidTransition("回收模拟期间投影持续变化".into()))

@@ -52,6 +52,11 @@ fn execute(
     args: Value,
 ) -> Result<Value> {
     let action = args["action"].as_str().unwrap_or("read");
+    if action == "get"
+        && let Some(ids) = args.get("ids")
+    {
+        return get_many(runtime, principal, scope, name, ids);
+    }
     let id = args["id"].as_u64().unwrap_or(0);
     if matches!(action, "get" | "update" | "archive" | "dismiss") && id == 0 {
         return Err(Error::InvalidArguments("操作需要稳定id".into()));
@@ -66,7 +71,12 @@ fn execute(
         check_kind(scope, name, &entry)?;
         return Ok(json!({"entry":entry}));
     }
-    if action == "read" {
+    if matches!(action, "read" | "list") {
+        let offset = args["offset"].as_u64().unwrap_or(0).min(usize::MAX as u64) as usize;
+        let limit = args["limit"].as_u64().unwrap_or(25);
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidArguments("读取limit必须为1..=100".into()));
+        }
         let state = args["state"].as_str();
         let entries = runtime
             .store
@@ -78,7 +88,15 @@ fn execute(
                 state.is_none_or(|state| format!("{:?}", entry.state).eq_ignore_ascii_case(state))
             })
             .collect::<Vec<_>>();
-        return Ok(json!({"entries": entries}));
+        let total = entries.len();
+        let entries = entries
+            .into_iter()
+            .skip(offset)
+            .take(limit as usize)
+            .collect::<Vec<_>>();
+        let next = offset.saturating_add(entries.len());
+        return Ok(json!({"entries": entries, "total": total,
+            "next_offset": if next < total { Some(next) } else { None }}));
     }
     let revision = args["revision"].as_u64().unwrap_or(0);
     if matches!(action, "update" | "archive" | "dismiss") {
@@ -159,6 +177,34 @@ fn execute(
     .map_err(bridge)?;
     Ok(json!({"entry": entry}))
 }
+
+/// 批量读取先验证全部身份和可见性，禁止在错误响应中泄漏部分跨域记录。
+fn get_many(
+    runtime: &KnowledgeRuntime,
+    principal: &str,
+    scope: &str,
+    name: &str,
+    ids: &Value,
+) -> Result<Value> {
+    let ids = ids
+        .as_array()
+        .ok_or_else(|| Error::InvalidArguments("ids必须是数组".into()))?;
+    if ids.is_empty() || ids.len() > 20 {
+        return Err(Error::InvalidArguments("批量读取需要1..=20个id".into()));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut entries = Vec::with_capacity(ids.len());
+    for id in ids {
+        let id = id
+            .as_u64()
+            .filter(|id| *id > 0 && seen.insert(*id))
+            .ok_or_else(|| Error::InvalidArguments("id须为唯一正整数".into()))?;
+        let entry = runtime.store.get(principal, id).map_err(bridge)?;
+        check_kind(scope, name, &entry)?;
+        entries.push(entry);
+    }
+    Ok(json!({"entries":entries}))
+}
 pub(super) fn note_scope(agent: &Agent, session: &Session) -> String {
     format!(
         "{}:session:{}:{}",
@@ -203,7 +249,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 
 fn spec(name: &str) -> ToolSpec {
     let actions = if name == "ctx_memory" {
-        vec!["write", "update", "archive", "merge", "get", "read"]
+        vec!["write", "update", "archive", "merge", "get", "read", "list"]
     } else {
         vec!["write", "update", "get", "read", "dismiss"]
     };
@@ -220,6 +266,12 @@ fn spec(name: &str) -> ToolSpec {
             "properties": {
                 "action": {"type": "string", "enum": actions},
                 "id": {"type": "integer", "minimum": 1},
+                "ids": {
+                    "type":"array", "minItems":1, "maxItems":20,
+                    "items":{"type":"integer", "minimum":1}
+                },
+                "offset":{"type":"integer", "minimum":0},
+                "limit":{"type":"integer", "minimum":1, "maximum":100},
                 "revision": {"type": "integer", "minimum": 1},
                 "content": {"type": "string", "maxLength": 262144},
                 "category": {

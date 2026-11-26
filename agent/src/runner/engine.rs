@@ -94,6 +94,7 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    pub(super) context_usage: Option<ContextUsage>,
     pub(super) workspace: crate::protocol::PathValue,
     pub(super) instructions: Option<crate::instructions::InstructionInventory>,
     pub(super) binding_revision: u64,
@@ -613,6 +614,7 @@ impl Engine {
         r.steps += 1;
         r.state = RunState::Generating;
         Ok(Prepared {
+            context_usage: None,
             workspace: a.workspace.clone().into(),
             instructions: None,
             binding_revision: a.revision,
