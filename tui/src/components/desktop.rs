@@ -439,7 +439,11 @@ pub(super) fn dispatch(
             }
         }
     }
-    let auto_assign = if ui.auto_assign && matches!(command, Some(Command::CreateTask { .. })) {
+    let auto_assign = if ui.auto_assign
+        && matches!(
+            command,
+            Some(Command::CreateTask { .. } | Command::CreateTaskWithContent { .. })
+        ) {
         ui.agent().map(|agent| agent.id)
     } else {
         None

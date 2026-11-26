@@ -26,7 +26,7 @@
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
 - `approval.rs`：可信用户的YOLO范围策略与精确工具名/参数JSON正则自动批准；Snapshot持久化策略和ToolExecution.approval记录来源，正则仅修改策略时编译。默认手动，工作区开关重置已有agent局部开关，之后仍可单独覆盖。自动批准不跳过角色/父任务/lease/代次/路径检查，不回答Question；等待批准策略开启可唤醒，等待工作区锁时撤销自动批准须在真正执行前拒绝。只通过Client用户命令管理，不暴露为模型工具
 - `model.rs`与`model/`：统一事件、Chat Completions与独立Responses传输；共用HTTP连接/超时，Responses以completed/incomplete/failed判终态，工具只在可信completed发布。ModelReplay有界保存独立summary与opaque项，绑定Adapter/Provider/endpoint/model域，Debug隐藏内容；Journal保留必要续写状态。正文投影不允许opaque项恢复被回收原文
-- `attachments.rs`与`clipboard.rs`：ImageRef/ContentBlock/ToolOutput类型化附件；默认用户状态根，可由宿主注入。HTTP边缘才base64，静态PNG/JPEG/WebP解码受字节/尺寸/像素/分配约束，256MiB/4096项存储上限。显式GC要求调用方提供全部历史与草稿引用；缺失/损坏明确失败，不自动删未加载历史。Linux剪贴板先查询MIME并有界回收子进程，macOS/Windows明确未实现
+- `attachments.rs`与`clipboard.rs`：ImageRef/ContentBlock/ToolOutput类型化附件；默认用户状态根，可由宿主注入。HTTP边缘才base64，静态PNG/JPEG/WebP解码受字节/尺寸/像素/分配约束，256MiB/4096项存储上限。显式GC要求调用方提供全部历史与草稿引用；缺失/损坏明确失败，不自动删未加载历史。Linux剪贴板先查询MIME并有界回收子进程，macOS以Swift/AppKit、Windows以PowerShell STA/Forms显式读取PNG；两者未实机验证
 - ModelConfig.input_modalities未知时只允许文字；内置Adapter支持图片不等于模型支持，目录分支的ResolvedModel须将有效模态传至OpenRequest.model。CreateTaskWithContent只接受显式用户附件，Scheduler将块保留到用户消息，read的ToolOutput经Worker写入tool消息再传下一轮；图片按瓦片保守计入预算
 - ModelConfig.output_limit省略/null默认模型max_output_tokens，能力也未声明时才不发max_tokens；output_reserve独立计算输入预算，默认已声明模型最大输出或4096。ModelEvent.End(ModelFinish)保存reason(stop/length/tool_use/content_filter/error/aborted)和有限长raw_reason，经Worker写入Run.requests[].finish与Message.finish，历史恢复与UI保留原因；日志只固定分类。异常结束保留部分正文、不执行工具、不保存截断摘要。旧Finished与仅[DONE]端点按有无工具推断正常原因，raw_reason为空
 - `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、头值或模型正文。reqwest的decode=true不等同于压缩错误

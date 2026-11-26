@@ -4,8 +4,8 @@
 
 安装统一通过derive(Component)/install：inject字段一次声明服务依赖，input字段接收宿主配置/共享资源。复杂Provider/Coordinator/Tool使用具名Assembly及初始化/导出函数；运行时模型/工具描述挂载前固定。不能重新手写依赖列表和require_object来重复字段声明。普通Observer/Answer等调用级对象不安装成core组件；短调用Scope仍归原Run，不因宏迁移长寿命化
 
-- model.rs：每模型别名对应一个自描述core服务；原生Model只保存在提供者内，外部客户端仅持Application与接口身份。v2 generate接ModelRequest、观察者push接ModelEvent，返回内层Result<(),Error>；tokens接TokenInput并返回精确无符号计数。原生tokenizer边缘可构造供应商JSON估算文本，组件边界不传JSON文本
-- adapter.rs：开放API type的describe/open契约及内置Chat Completions组件；描述校验严格options/parameters Schema。open接OpenRequest，返回业务Result<ObjectRef<ApiModelService>,Error>，只建客户端，内置模型共享同Provider连接池。内置Adapter和公共api.model_client均为v2，generate沿用model.rs的观察/取消桥
+- model.rs：每模型别名对应一个自描述core服务；原生Model只保存在提供者内，外部客户端仅持Application与接口身份。v3 generate接ModelRequest、观察者push接ModelEvent，返回内层Result<(),Error>；tokens接TokenInput并返回精确无符号计数。原生tokenizer边缘可构造供应商JSON估算文本，组件边界不传JSON文本
+- adapter.rs：开放API type的describe/open契约及独立Chat Completions/Responses组件；描述校验严格options/parameters Schema。open接OpenRequest，返回业务Result<ObjectRef<ApiModelService>,Error>，只建客户端，内置模型共享同Provider连接池。内置Adapter和公共api.model_client均为v3，generate沿用model.rs的观察/取消桥
 - providers.rs：Provider装配、跨模型信号量、逐attempt子作用域、结构化错误重试与首事件锁存；事件发布后禁止重放，退避不持并发许可。模型服务硬依赖Adapter代次，重激活只绑定配置，不运行生成。非法装配回收已建模型，不残留半套服务
 
 每次attempt的observer.cancelled必须等待本地取消token，完成后显式唤醒，再关闭attempt Scope。原请求取消观察位于父作用域，不能直接用attempt调用方身份无限转发等待，否则该等待会反过来阻止attempt清理。活跃取消测试同时检查HTTP连接EOF和根关闭端点归零
@@ -19,7 +19,7 @@
 - context.rs另提供expand/search/historian的ComponentValue契约。expand/search输入必须是调用者已授权的不可变Session，不自行打开存储；HistorianWork不产生隐式定时任务，显式调用共用模型配额、取消和调用作用域，发布由Coordinator持有的revision/generation检查完成
 - 显式Historian任务登记在Coordinator.historians，每Session仅一项；/rebuild取消并失效旧代次，关闭等待任务取消、模型请求和Scope回收完成，不能把任务从spawn_local丢出去后只等待前台Run
 - control.rs：只导出取消观察对象，CancellationToken不跨语言；调用结束显式触发子token并排空观察等待
-- tool.rs：工具提供者、调用观察者及外部服务适配。真实实现只留在core组件内部；调用前通过authorize回调检查当前角色/lease/generation，进度和取消走对象。工具Scope持有工作区锁回执，Lua IO/执行组件归其所有权子树
+- tool.rs：工具提供者、调用观察者及外部服务适配。v3 execute返回ToolOutput，value维持原业务Schema，content类型化图片块经Worker进入下一轮；真实实现只留在core组件内部；调用前通过authorize回调检查当前角色/lease/generation，进度和取消走对象。工具Scope持有工作区锁回执，Lua IO/执行组件归其所有权子树
 - workspace.rs：应用级规范路径与锁权威，独立工具目录也不能复制锁实例；锁等待可取消，锁后再授权
 - coordinator.rs：命令/快照/事件服务，公开Client命令和快照经core调用；单写者Actor仍持业务状态，组件逆操作停止Actor并等待退出，异常终止不伪装成正常清理
 

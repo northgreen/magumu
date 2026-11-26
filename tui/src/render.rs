@@ -478,12 +478,26 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         } else {
             window.viewport.scroll
         };
-        frame.render_widget(
-            Paragraph::new(editor.wrapped_lines(width).join("\n"))
-                .scroll((scroll, 0))
-                .block(block),
-            area,
-        );
+        let mut input = editor.wrapped_lines(width).join("\n");
+        for (index, image) in buffer
+            .content
+            .pane
+            .as_ref()
+            .unwrap()
+            .attachments
+            .iter()
+            .enumerate()
+        {
+            input.push_str(&format!(
+                "  [附件{} {}×{} {} {}字节]",
+                index + 1,
+                image.width,
+                image.height,
+                image.mime,
+                image.bytes
+            ));
+        }
+        frame.render_widget(Paragraph::new(input).scroll((scroll, 0)).block(block), area);
         if focused
             && row >= scroll as usize
             && row < (scroll as usize + inner)

@@ -21,6 +21,7 @@
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - `keys.rs`：全局动作、窗口前缀、焦点窗口和具体内容的输入路由
 - `state.rs`：业务快照、调度命令和文件附件；View 是业务默认视图，不能与框架 Tab 混用
+- `state.rs::Pane.attachments`：编辑Buffer共享图片草稿，不属于Window。Alt+v触发异步edit.paste_image，先读取平台MIME、有界回收进程，返回复核原Window/Buffer。Alt+Backspace删末张，Esc取消在途读取保留草稿，Ctrl+C清空非空草稿；提交CreateTaskWithContent后转移引用。附件只显示描述不在UI内复制二进制；未提交草稿不落Journal
 - `editor.rs`：共享文本编辑器和字素簇布局；实际绘制与光标定位使用同一硬折行规则
 - `bindings.rs`、`commands.rs`：物理按键映射、拥有型命令描述和窗口局部候选状态；生产目录来自core注册服务，默认描述仅由内置命令提供者发布
 

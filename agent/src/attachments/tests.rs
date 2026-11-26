@@ -13,7 +13,13 @@ fn dedup_restart_missing_corrupt_and_gc_are_explicit() {
     let image = store.import(&png(), "file.dat".into()).unwrap();
     let duplicate = store.import(&png(), "clipboard".into()).unwrap();
     assert_eq!(image.digest, duplicate.digest);
-    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name().len() == 64)
+            .count(),
+        1
+    );
     assert_eq!((image.width, image.height), (3, 2));
     let saved = serde_json::to_vec(&image).unwrap();
     let recovered: ImageRef = serde_json::from_slice(&saved).unwrap();
@@ -47,6 +53,42 @@ fn invalid_signature_oversize_and_forged_refs_are_rejected() {
     assert!(store.import(&giant, "test".into()).is_err());
     assert!(!is_image(b"a.png"));
     assert!(is_image(&png()));
+}
+/// 最小PNG头夹具；CRC正确，避免只因随机损坏而误报限额生效
+fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = (data.len() as u32).to_be_bytes().to_vec();
+    bytes.extend(kind);
+    bytes.extend(data);
+    let mut crc = !0u32;
+    for byte in &bytes[4..] {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb88320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    bytes.extend((!crc).to_be_bytes());
+    bytes
+}
+#[test]
+fn oversized_pixel_header_and_animation_are_rejected_before_pixels() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = AttachmentStore::new(directory.path().into());
+    let original = png();
+    let mut header = original[16..29].to_vec();
+    header[..4].copy_from_slice(&8192u32.to_be_bytes());
+    header[4..8].copy_from_slice(&4096u32.to_be_bytes());
+    let mut giant = original[..8].to_vec();
+    giant.extend(chunk(b"IHDR", &header));
+    giant.extend(&original[33..]);
+    assert!(store.import(&giant, "bomb".into()).is_err());
+    let mut animation = original[..33].to_vec();
+    animation.extend(chunk(b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]));
+    animation.extend(&original[33..]);
+    assert!(store.import(&animation, "animation".into()).is_err());
 }
 #[test]
 fn image_budget_is_nonzero_and_metadata_does_not_carry_payload() {

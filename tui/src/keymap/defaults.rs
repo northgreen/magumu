@@ -56,6 +56,8 @@ pub fn defaults() -> Config {
     let edit = bindings(&[
         ("Enter", "edit.submit"),
         ("Alt+Enter", "edit.newline"),
+        ("Alt+v", "edit.paste_image"),
+        ("Alt+Backspace", "edit.remove_image"),
         ("Backspace", "edit.backspace"),
         ("Delete", "edit.delete"),
         ("Left", "edit.left"),

@@ -625,12 +625,18 @@ fn validate_input_target(state: &Ui, request: &CommandInput) -> next_agent::Resu
     Ok(())
 }
 pub(super) fn reply(state: &Ui, command: Option<next_agent::Command>) -> InputReply {
-    let auto_assign =
-        if state.auto_assign && matches!(command, Some(next_agent::Command::CreateTask { .. })) {
-            state.agent().map(|agent| agent.id)
-        } else {
-            None
-        };
+    let auto_assign = if state.auto_assign
+        && matches!(
+            command,
+            Some(
+                next_agent::Command::CreateTask { .. }
+                    | next_agent::Command::CreateTaskWithContent { .. }
+            )
+        ) {
+        state.agent().map(|agent| agent.id)
+    } else {
+        None
+    };
     InputReply {
         command,
         auto_assign,

@@ -4,6 +4,10 @@
 
 Desktop保存焦点、每个Window的活动Mode、未完成序列和Hydra状态。Buffer共享绑定定义，显示同一个Buffer的两个Window可以分别处于edit和browse；文本共享，模式和视口独立
 
+输入模式默认 `Alt+v` → `edit.paste_image` 显式读取剪贴板图片，
+`Alt+Backspace` → `edit.remove_image` 删除末张。它们可按普通Action重绑；
+普通文本粘贴不触发图片读取。草稿和平台后端见[图片说明](../app/IMAGES.md)
+
 ## 命令声明与执行分工
 
 `src/commands.rs` 的内置名称和说明以及 `src/commands/syntax.rs` 的语法由内置提供者注册到 `ui.commands/v3`；usage由语法生成，执行复用同一UTF-8词法范围。动态命令也进入同一目录。目录生成的 generation 标识一次注册，和公开接口版本、Action version 分开

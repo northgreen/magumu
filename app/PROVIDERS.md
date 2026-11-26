@@ -2,6 +2,9 @@
 
 应用配置只接受`version: 2`，不兼容旧开发版的根models、context_limit和output_reserve字段。Keymap配置仍是独立的version1文档，不受此变更影响
 
+内置 API type 包含 `openai-chat-completions` 与独立的 `openai-responses`。
+Responses终态、推理续写状态、图片能力声明与剪贴板操作见[图片与Responses](IMAGES.md)
+
 ## 配置模型
 
 ```json
@@ -11,7 +14,7 @@
   "providers": [{
     "name": "primary",
     "adapter": "openai-chat-completions",
-    "adapter_version": 2,
+    "adapter_version": 3,
     "endpoint": "https://provider.example/v1/chat/completions",
     "api_key_env": "PRIMARY_API_KEY",
     "timeouts": {"connect_ms": 30000, "response_headers_ms": 180000, "read_idle_ms": null},
@@ -173,12 +176,12 @@ API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约�
 model_parameters_schema，让离线JSONLS也能查看专属字段。
 两者必须成对提供，并与实际describe结果完全一致；发布前预检拒绝不一致的候选。
 详见[配置注册与导出](CONFIGURATION.md)
-- open(OpenRequest) → `Result<api.model_client/v2对象, Error>`：请求含provider和model字段；只创建受管客户端，不执行生成
+- open(OpenRequest) → `Result<api.model_client/v3对象, Error>`：请求含provider和model字段；只创建受管客户端，不执行生成
 - 客户端generate(ModelRequest, observer) → `Result<(), Error>`，保留业务错误分支及完整字段
 - 客户端tokens(TokenInput) → u64：输入为Text、Messages或Tools；不能计算时使用保守估算，不伪称精确tokenizer
 - observer的push(ModelEvent) → `Result<(), Error>`发布事件，cancelled()等待取消；请求结束必须释放事件发送权，不依赖Lua GC
 
-以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data，不构造组件JSON封包。内置Adapter、Provider.adapter_version及Adapter目标version的默认主版本为2；配置根仍为2，Backend版本仍为1。原生模块须重编译为MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
+以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data，不构造组件JSON封包。内置Adapter、Provider.adapter_version及Adapter目标version的默认主版本为3；配置根仍为2，Backend版本仍为1。原生模块须重编译为MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
 
 ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保留给已有模型实现，UsageDetails是带缓存分项的绝对快照。API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
 

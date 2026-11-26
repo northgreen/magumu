@@ -37,7 +37,7 @@ client.shutdown().await?;
 
 必须在 LocalSet 内创建运行时。客户端命令和订阅均有界；先订阅再读取初始快照，忽略序号不大于快照的事件。接收者落后时重新获取快照。只有一个协调器持有权威状态，UI 不自行决定任务完成
 
-组件扩展使用 [结构化协议](PROTOCOL.md)：模型、工具、Adapter、协调器与观察者接口为 v2，直接传递有类型的请求、结果、事件和错误。用户配置根仍为 version2，Journal 仍为 JSONL；Provider 的 adapter_version 默认 2，显式旧版本不会回退
+组件扩展使用 [结构化协议](PROTOCOL.md)：模型、Adapter与工具执行接口为 v3，其余接口按自身固定主版本，直接传递有类型的请求、图片块、结果、事件和错误。用户配置根仍为 version2，Journal 仍为 JSONL；Provider 的 adapter_version 默认 3，显式旧版本不会回退
 
 ## agent、任务与执行
 

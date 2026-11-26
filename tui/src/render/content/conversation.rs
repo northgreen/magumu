@@ -191,6 +191,16 @@ fn message_blocks(
             Style::group(ACCENT).add_modifier(Modifier::BOLD),
         )];
         lines.extend(message.content.lines().map(|line| Line::raw(safe(line))));
+        for part in &message.blocks {
+            let description = match part {
+                next_agent::ContentBlock::Image { image } => format!(
+                    "图片 {}×{} {} · {}字节 · {}",
+                    image.width, image.height, image.mime, image.bytes, image.source,
+                ),
+                next_agent::ContentBlock::Text { text } => text.clone(),
+            };
+            lines.push(Line::raw(safe(&description)));
+        }
         blocks.push(card(lines, USER_BG));
     } else if message.role == "tool" {
         let mut lines = vec![Line::styled(

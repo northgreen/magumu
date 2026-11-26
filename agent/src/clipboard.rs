@@ -1,5 +1,6 @@
 //! 显式剪贴板图片能力；终端bracketed paste始终只处理文字
 use crate::{AttachmentStore, Error, ImageRef, Result};
+mod platform;
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
@@ -10,9 +11,9 @@ pub enum ClipboardBackend {
     Wayland,
     /// X11 selection读取，依赖xclip
     X11,
-    /// macOS后端尚未实现，返回明确错误
+    /// macOS AppKit图片后端，依赖Swift工具；未实机验证
     MacOs,
-    /// Windows后端尚未实现，返回明确错误
+    /// Windows STA/Forms图片后端，依赖Windows PowerShell；未实机验证
     Windows,
 }
 impl ClipboardBackend {
@@ -38,23 +39,27 @@ impl ClipboardBackend {
         store: AttachmentStore,
         cancel: CancellationToken,
     ) -> Result<ImageRef> {
-        let (program, query): (&str, &[&str]) = match self {
-            Self::Wayland => ("wl-paste", &["--list-types"]),
-            Self::X11 => ("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"]),
-            Self::MacOs => return Err(unavailable("macOS图片后端尚未实现")),
-            Self::Windows => return Err(unavailable("Windows图片后端尚未实现")),
+        let bytes = match self {
+            Self::Wayland => linux_image("wl-paste", true, cancel.clone()).await?,
+            Self::X11 => linux_image("xclip", false, cancel.clone()).await?,
+            Self::MacOs => {
+                read_command("/usr/bin/swift", &["-e", platform::MACOS], cancel.clone()).await?
+            }
+            Self::Windows => {
+                read_command(
+                    "powershell.exe",
+                    &[
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-STA",
+                        "-Command",
+                        platform::WINDOWS,
+                    ],
+                    cancel.clone(),
+                )
+                .await?
+            }
         };
-        let types = read_command(program, query, cancel.clone()).await?;
-        let types = std::str::from_utf8(&types).map_err(|_| unavailable("剪贴板MIME列表无效"))?;
-        let mime = ["image/png", "image/jpeg", "image/webp"]
-            .into_iter()
-            .find(|mime| types.lines().any(|line| line.trim() == *mime))
-            .ok_or_else(|| unavailable("剪贴板中没有支持的静态图片"))?;
-        let args = match self {
-            Self::Wayland => vec!["--no-newline", "--type", mime],
-            _ => vec!["-selection", "clipboard", "-t", mime, "-o"],
-        };
-        let bytes = read_command(program, &args, cancel.clone()).await?;
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -68,16 +73,45 @@ impl ClipboardBackend {
         Ok(image)
     }
 }
+async fn linux_image(program: &str, wayland: bool, cancel: CancellationToken) -> Result<Vec<u8>> {
+    let query = if wayland {
+        vec!["--list-types"]
+    } else {
+        vec!["-selection", "clipboard", "-t", "TARGETS", "-o"]
+    };
+    let types = read_command(program, &query, cancel.clone()).await?;
+    let types = std::str::from_utf8(&types).map_err(|_| unavailable("剪贴板MIME列表无效"))?;
+    let mime = ["image/png", "image/jpeg", "image/webp"]
+        .into_iter()
+        .find(|mime| types.lines().any(|line| line.trim() == *mime))
+        .ok_or_else(|| unavailable("剪贴板中没有支持的静态图片"))?;
+    let args = if wayland {
+        vec!["--no-newline", "--type", mime]
+    } else {
+        vec!["-selection", "clipboard", "-t", mime, "-o"]
+    };
+    read_command(program, &args, cancel).await
+}
 async fn read_command(program: &str, args: &[&str], cancel: CancellationToken) -> Result<Vec<u8>> {
-    let mut child = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    command
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command
         .spawn()
         .map_err(|_| unavailable("剪贴板后端未安装或无法启动"))?;
-    let stdout = child.stdout.take().unwrap();
+    let bytes = read_stdout(child.stdout.take().unwrap(), &cancel).await;
+    finish_backend(child, bytes, cancel).await
+}
+async fn read_stdout(
+    stdout: tokio::process::ChildStdout,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>> {
     let read = async {
         let mut bytes = Vec::new();
         stdout
@@ -86,7 +120,7 @@ async fn read_command(program: &str, args: &[&str], cancel: CancellationToken) -
             .await?;
         Ok::<_, std::io::Error>(bytes)
     };
-    let bytes = tokio::select! {
+    tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(Error::Cancelled),
         result = tokio::time::timeout(std::time::Duration::from_secs(5), read) => {
@@ -95,25 +129,50 @@ async fn read_command(program: &str, args: &[&str], cancel: CancellationToken) -
                 _ => Err(unavailable("剪贴板读取超时、失败或超过8MiB")),
             }
         }
-    };
+    }
+}
+async fn finish_backend(
+    mut child: tokio::process::Child,
+    bytes: Result<Vec<u8>>,
+    cancel: CancellationToken,
+) -> Result<Vec<u8>> {
     if bytes.is_err() {
-        let _ = child.kill().await;
+        terminate(&mut child).await;
     }
     let status = tokio::select! {
         biased;
         _ = cancel.cancelled() => {
-            let _ = child.kill().await;
+            terminate(&mut child).await;
             child.wait().await?;
             return Err(Error::Cancelled);
         },
         result = tokio::time::timeout(std::time::Duration::from_secs(1), child.wait()) => result,
     };
     if !status.is_ok_and(|s| s.is_ok_and(|s| s.success())) {
-        let _ = child.kill().await;
+        terminate(&mut child).await;
         let _ = child.wait().await;
-        return Err(unavailable("剪贴板中没有PNG图片或后端读取失败"));
+        return bytes.and_then(|_| Err(unavailable("剪贴板没有图片或后端读取失败")));
     }
     bytes
+}
+async fn terminate(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid as i32),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        let _ = tokio::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await;
+    }
+    let _ = child.kill().await;
 }
 fn available(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| {

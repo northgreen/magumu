@@ -36,9 +36,15 @@ pub struct ImageRef {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ContentBlock {
     /// 附加文字，不会作为系统指令执行
-    Text { text: String },
+    Text {
+        /// 附加文字正文
+        text: String,
+    },
     /// 受管持久图片引用
-    Image { image: ImageRef },
+    Image {
+        /// 受管图片的持久描述
+        image: ImageRef,
+    },
 }
 /// 工具结构化结果与多模态载荷分开跨组件传递
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,6 +74,20 @@ impl AttachmentStore {
     }
     /// 创建默认状态存储；不读写磁盘
     pub fn user() -> Result<Self> {
+        if cfg!(windows) {
+            let root = std::env::var_os("LOCALAPPDATA")
+                .ok_or_else(|| Error::Configuration("缺少LOCALAPPDATA".into()))?;
+            return Ok(Self::new(
+                PathBuf::from(root).join("next-agents/state/attachments"),
+            ));
+        }
+        if cfg!(target_os = "macos") {
+            let home =
+                std::env::var_os("HOME").ok_or_else(|| Error::Configuration("缺少HOME".into()))?;
+            return Ok(Self::new(PathBuf::from(home).join(
+                "Library/Application Support/next-agents/state/attachments",
+            )));
+        }
         let root = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
             .or_else(|| {
@@ -91,6 +111,7 @@ impl AttachmentStore {
             source,
         };
         std::fs::create_dir_all(&self.root)?;
+        let _lock = self.lock()?;
         let path = self.path(&image)?;
         if path.exists() {
             self.read(&image)?;
@@ -142,6 +163,22 @@ impl AttachmentStore {
         }
         Ok(bytes)
     }
+    /// 跨进程串行发布与回收，防止并发绕过总配额；锁等待至多一秒
+    fn lock(&self) -> Result<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.root.join(".lock"))?;
+        for _ in 0..100 {
+            if file.try_lock().is_ok() {
+                return Ok(file);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Err(invalid("附件存储忙，锁等待超过一秒"))
+    }
     fn check_capacity(&self, incoming: u64) -> Result<()> {
         let mut bytes = incoming;
         for (count, entry) in std::fs::read_dir(&self.root)?.enumerate() {
@@ -178,11 +215,17 @@ impl AttachmentStore {
         if !self.root.exists() {
             return Ok(0);
         }
+        let _lock = self.lock()?;
         let mut removed = 0;
         for entry in std::fs::read_dir(&self.root)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.len() != 64 || live.contains(&name) {
+            if name.len() != 64
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || live.contains(&name)
+            {
                 continue;
             }
             let meta = std::fs::symlink_metadata(entry.path())?;
@@ -214,14 +257,13 @@ fn inspect(bytes: &[u8]) -> Result<(String, u32, u32)> {
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(64 * 1024 * 1024);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
+    reader.limits(limits.clone());
     let decoder = reader
         .into_decoder()
         .map_err(|_| invalid("图片解码失败或超限"))?;
     let animated = match format {
-        ImageFormat::Png => {
-            image::codecs::png::PngDecoder::new(Cursor::new(bytes)).and_then(|d| d.is_apng())
-        }
+        ImageFormat::Png => image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits)
+            .and_then(|d| d.is_apng()),
         ImageFormat::WebP => {
             image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map(|d| d.has_animation())
         }
@@ -247,6 +289,11 @@ pub fn validate_blocks(blocks: &[ContentBlock]) -> Result<()> {
         match block {
             ContentBlock::Image { image } => {
                 if image.bytes == 0
+                    || image.source.len() > 1024
+                    || !matches!(
+                        image.mime.as_str(),
+                        "image/png" | "image/jpeg" | "image/webp"
+                    )
                     || image.bytes > MAX_IMAGE_BYTES as u64
                     || image.width == 0
                     || image.height == 0

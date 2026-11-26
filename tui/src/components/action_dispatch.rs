@@ -404,6 +404,9 @@ async fn invoke_builtin(
     if version != 1 {
         return Err(Error::InvalidTransition("内置Action仅支持版本1".into()));
     }
+    if action == "edit.paste_image" {
+        return paste_image(app, state).await;
+    }
     let result = crate::actions::execute(&mut state.borrow_mut(), action, &args);
     match result {
         Ok(crate::actions::Outcome::Done(command)) => Ok(reply(&state.borrow(), command)),
@@ -418,6 +421,46 @@ async fn invoke_builtin(
             Err(error)
         }
     }
+}
+/// 剪贴板读取不持有Ui借用，回到原窗口/Buffer才提交草稿
+async fn paste_image(app: &Application, state: &Rc<RefCell<crate::Ui>>) -> Result<InputReply> {
+    let (target, cancel) = {
+        let mut ui = state.borrow_mut();
+        if !ui.focused_editable() {
+            return Err(Error::InvalidTransition("当前Buffer不可编辑".into()));
+        }
+        if ui.pane().attachments.len() >= next_agent::attachments::MAX_IMAGES {
+            return Err(Error::InvalidArguments("附件草稿最多8张".into()));
+        }
+        let cancel = ui.pane().attachment_cancel.child_token();
+        (DispatchTarget::capture(&ui, "edit.paste_image"), cancel)
+    };
+    let backend = next_agent::clipboard::ClipboardBackend::detect()?;
+    let paste = backend.paste(next_agent::AttachmentStore::user()?, cancel.clone());
+    tokio::pin!(paste);
+    let root_cancel = app.cancellation();
+    let image = tokio::select! {
+        result = &mut paste => result?,
+        _ = root_cancel.cancelled() => {
+            cancel.cancel();
+            paste.await?
+        }
+    };
+    let mut ui = state.borrow_mut();
+    if !target.valid(&ui, "edit.paste_image") {
+        return Err(Error::InvalidTransition(
+            "输入目标已改变，图片未加入草稿".into(),
+        ));
+    }
+    ui.message = format!(
+        "附件 {}：{}×{} {}；Alt+Backspace删除末张",
+        ui.pane().attachments.len() + 1,
+        image.width,
+        image.height,
+        image.mime
+    );
+    ui.pane().attachments.push(image);
+    Ok(reply(&ui, None))
 }
 pub(super) struct Busy {
     pub entries: Rc<RefCell<std::collections::BTreeSet<String>>>,

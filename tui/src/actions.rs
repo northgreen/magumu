@@ -55,6 +55,8 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "candidate.dismiss",
         "edit.insert",
         "edit.submit",
+        "edit.paste_image",
+        "edit.remove_image",
         "edit.newline",
         "edit.backspace",
         "edit.delete",
@@ -188,7 +190,14 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
     match id {
         "ui.quit" => ui.quitting = true,
         "ui.cancel" => {
-            if ui.focused_editable() && !ui.pane().editor.text.is_empty() {
+            if ui.focused_editable() {
+                ui.pane().cancel_attachment_read();
+            }
+            if ui.focused_editable()
+                && (!ui.pane().editor.text.is_empty() || !ui.pane().attachments.is_empty())
+            {
+                ui.pane().cancel_attachment_read();
+                ui.pane().attachments.clear();
                 ui.pane().editor.take();
             } else if ui.focused_kind() != Some(BufferKind::Extension) {
                 command = ui
@@ -197,6 +206,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             }
         }
         "ui.escape" => {
+            if ui.focused_editable() {
+                ui.pane().cancel_attachment_read();
+            }
             if ui
                 .desktop
                 .focused()
@@ -374,6 +386,17 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 }
                 ui.pane().editor.insert("\n");
             }
+        }
+        "edit.remove_image" => {
+            if !ui.focused_editable() {
+                return Err(Error::InvalidTransition("当前Buffer不可编辑".into()));
+            }
+            ui.pane().cancel_attachment_read();
+            ui.pane().attachments.pop();
+            ui.message = format!("附件草稿：{}张", ui.pane().attachments.len());
+        }
+        "edit.paste_image" => {
+            return Err(Error::InvalidTransition("图片粘贴需要异步输入服务".into()));
         }
         "edit.newline" => {
             if ui.focused_editable() {

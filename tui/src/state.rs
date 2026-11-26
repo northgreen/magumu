@@ -21,11 +21,21 @@ pub enum View {
 #[derive(Clone, Default)]
 /// 共享编辑内容；编辑器cursor是焦点窗口的操作缓存，持久光标在Window.viewport
 pub struct Pane {
+    /// 同Buffer各窗口共享的附件草稿；提交才转移到任务，Esc/失焦保留
+    pub attachments: Vec<next_agent::ImageRef>,
+    pub(crate) attachment_cancel: tokio_util::sync::CancellationToken,
     /// 草稿和提交历史；切焦点前后保存/恢复独立光标
     pub editor: Editor,
     /// 当前内容未读计数
     pub unread: usize,
     pub(crate) completion: crate::commands::Completion,
+}
+impl Pane {
+    /// 取消在途剪贴板读取，已加入草稿的图片保持不变
+    pub(crate) fn cancel_attachment_read(&mut self) {
+        self.attachment_cancel.cancel();
+        self.attachment_cancel = tokio_util::sync::CancellationToken::new();
+    }
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
@@ -626,9 +636,14 @@ impl Ui {
     }
     /// 将明确提交文本解析为布局操作或待协调器确认的Command；不在此执行模型
     pub fn command(&mut self, text: String) -> Result<Option<Command>> {
-        if text.trim().is_empty() {
-            return Ok(None);
-        }
+        let text = if text.trim().is_empty() {
+            if self.pane().attachments.is_empty() {
+                return Ok(None);
+            }
+            "请查看附图".into()
+        } else {
+            text
+        };
         let tokens = crate::command_syntax::tokenize(&text);
         let mut words = tokens.iter().map(|token| token.value.as_str());
         let name = words.next().unwrap_or("");
@@ -899,6 +914,33 @@ impl Ui {
                 parent: None,
                 dependencies: vec![],
             },
+        };
+        let command = match command {
+            Command::CreateTask {
+                title,
+                acceptance,
+                parent,
+                dependencies,
+            } if !self.pane().attachments.is_empty() => {
+                let blocks = self
+                    .pane()
+                    .attachments
+                    .iter()
+                    .cloned()
+                    .map(|image| ContentBlock::Image { image })
+                    .collect::<Vec<_>>();
+                next_agent::attachments::validate_blocks(&blocks)?;
+                self.pane().cancel_attachment_read();
+                self.pane().attachments.clear();
+                Command::CreateTaskWithContent {
+                    title,
+                    acceptance,
+                    parent,
+                    dependencies,
+                    blocks,
+                }
+            }
+            command => command,
         };
         Ok(Some(command))
     }
