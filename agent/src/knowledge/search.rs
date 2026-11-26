@@ -20,10 +20,16 @@ impl Engine {
         }
         let selected = selected_sources(&args);
         let scope = super::tools::note_scope(agent, &self.snapshot.sessions[&agent.session]);
-        let selection = search_selection(&selected, scope);
+        let dates = crate::context_query::DateRange::parse(&args)?;
+        let mut selection = search_selection(&selected, scope);
+        selection.from_ms = dates.from;
+        selection.to_ms = dates.to;
         let visible_entries = self.knowledge_visible(run, agent, task);
         let limit = page_number(&args, "limit", 10)?;
         let offset = page_number(&args, "offset", 0)?;
+        if !(1..=50).contains(&limit) {
+            return Err(Error::InvalidArguments("limit须为1..=50".into()));
+        }
         if offset > 10000 {
             return Err(Error::InvalidArguments("offset上限10000".into()));
         }
@@ -32,8 +38,9 @@ impl Engine {
             .search(
                 &fact_principal(agent, task),
                 knowledge::SearchQuery {
+                    offset: offset as u32,
                     text: query.into(),
-                    limit: limit as u32,
+                    limit: limit as u32 + 1,
                     visible: visible_entries.clone(),
                     selection: selection.clone(),
                 },
@@ -47,12 +54,12 @@ impl Engine {
             .sessions
             .get(&agent.session)
             .map(|session| {
-                let hidden = session.recovery.hidden_messages();
+                let visible = session.recovery.visible_message_ids();
                 session
                     .recovery
                     .sources
                     .iter()
-                    .filter(|entry| !hidden.contains(&entry.reference.message))
+                    .filter(|entry| visible.contains(&entry.reference.message))
                     .map(|entry| runtime.source(&entry.reference))
                     .collect::<Result<Vec<_>>>()
             })
@@ -68,7 +75,39 @@ impl Engine {
         let archives = if messages || commits {
             runtime
                 .store
-                .search_originals_selected(&principal, query, offset + limit + 1, &visible, kind)
+                .search_originals_filtered(
+                    &principal,
+                    query,
+                    offset + limit + 1,
+                    &visible,
+                    kind,
+                    |original| {
+                        if let Some(session) = args["session"].as_u64() {
+                            if original.source.session == "git_commit" {
+                                return Ok(false);
+                            }
+                            let source = runtime
+                                .agent_source(&original.source)
+                                .map_err(|_| knowledge::Error::Conflict)?;
+                            if source.session != session {
+                                return Ok(false);
+                            }
+                        }
+                        let time = if original.source.session == "git_commit" {
+                            let commit: super::git::GitCommit =
+                                serde_json::from_str(&original.payload)?;
+                            commit.timestamp.checked_mul(1000)
+                        } else {
+                            let source = runtime
+                                .agent_source(&original.source)
+                                .map_err(|_| knowledge::Error::Conflict)?;
+                            let message = checked_message(&original.payload, &source)
+                                .map_err(|_| knowledge::Error::Conflict)?;
+                            message.recorded_at_ms
+                        };
+                        Ok(dates.contains(time))
+                    },
+                )
                 .map_err(bridge)?
         } else {
             vec![]
@@ -85,13 +124,6 @@ impl Engine {
                 continue;
             }
             let source = runtime.agent_source(&original.source)?;
-            if let Some(session) = self.snapshot.sessions.get(&source.session)
-                && session.recovery.project == source.project
-                && source.session == agent.session
-                && !session.recovery.hidden_messages().contains(&source.message)
-            {
-                continue;
-            }
             let message = checked_message(&original.payload, &source)?;
             originals.push(super::ArchiveHit {
                 source: original.source,
@@ -100,14 +132,18 @@ impl Engine {
                 preview: message.content.chars().take(256).collect::<String>(),
             });
         }
-        let more = originals.len() > offset.saturating_add(limit);
+        let more = originals.len() > offset.saturating_add(limit) || facts.len() > limit;
         let hits = originals
             .into_iter()
             .skip(offset)
             .take(limit)
             .collect::<Vec<_>>();
         let page = super::SearchPage {
-            entries: facts.into_iter().map(|hit| hit.entry).collect::<Vec<_>>(),
+            entries: facts
+                .into_iter()
+                .take(limit)
+                .map(|hit| hit.entry)
+                .collect::<Vec<_>>(),
             hits,
             next_offset: more.then_some((offset + limit) as u64),
         };
@@ -121,12 +157,14 @@ impl Engine {
                 fact_principal(agent, task),
                 principal,
                 knowledge::SearchQuery {
+                    offset: offset as u32,
                     text: query.into(),
-                    limit: limit as u32,
+                    limit: limit as u32 + 1,
                     visible: visible_entries,
                     selection,
                 },
                 page,
+                limit,
             ));
         }
         Ok(Authorization::Special(serde_json::to_value(page)?))
@@ -138,7 +176,21 @@ impl Engine {
         args: Value,
     ) -> Result<Authorization> {
         let runtime = self.knowledge.as_ref().unwrap();
+        if ["message", "tag", "start", "end", "drop"]
+            .iter()
+            .any(|key| args.get(*key).is_some())
+        {
+            return Err(Error::InvalidArguments("source不能混用其他选择器".into()));
+        }
         let reference: knowledge::SourceRef = serde_json::from_value(args["source"].clone())?;
+        let selected_part =
+            args["part"]
+                .as_str()
+                .unwrap_or(if args["verbose"].as_bool() == Some(false) {
+                    "content"
+                } else {
+                    "message"
+                });
         if reference.session == "git_commit" {
             let original = runtime
                 .store
@@ -152,7 +204,7 @@ impl Engine {
             if page_number(&args, "message_limit", 1)? != 1 {
                 return Err(Error::InvalidArguments("Git来源只支持单提交分页".into()));
             }
-            let payload = match args["part"].as_str().unwrap_or("message") {
+            let payload = match selected_part {
                 "message" => original.payload,
                 "content" => serde_json::from_str::<super::git::GitCommit>(&original.payload)?.text,
                 _ => return Err(Error::InvalidArguments("Git来源不包含call部分".into())),
@@ -220,7 +272,7 @@ impl Engine {
                 return Err(Error::Knowledge(knowledge::Error::NotFound));
             }
             let message = checked_message(&original.payload, source)?;
-            let part = match args["part"].as_str().unwrap_or("message") {
+            let part = match selected_part {
                 "message" => original.payload.clone(),
                 "content" => message.content,
                 "call" => {
@@ -256,16 +308,17 @@ impl Engine {
                 break;
             }
         }
-        for source in restored {
-            if let Some(session) = self.snapshot.sessions.get_mut(&source.session)
-                && session.recovery.project == source.project
-            {
-                session
-                    .recovery
-                    .restore(&source, &session.messages)
+        if let Some(session) = self.snapshot.sessions.get_mut(&anchor.session)
+            && session.recovery.project == anchor.project
+        {
+            let mut recovery = session.recovery.clone();
+            for source in &restored {
+                recovery
+                    .restore(source, &session.messages)
                     .map_err(|error| Error::Protocol(format!("{error:?}")))?;
-                session.context_revision += 1;
             }
+            session.recovery = recovery;
+            session.context_revision += restored.len() as u64;
         }
         let next_offset = next_source.as_ref().map(|_| continuation);
         self.publish(EventKind::Changed);
@@ -277,6 +330,8 @@ impl Engine {
 }
 fn search_selection(selected: &[String], scope: String) -> knowledge::SearchSelection {
     knowledge::SearchSelection {
+        from_ms: None,
+        to_ms: None,
         kinds: (!selected.is_empty()).then(|| {
             selected
                 .iter()

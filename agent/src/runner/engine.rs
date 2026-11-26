@@ -374,7 +374,12 @@ impl Engine {
                 if let Some(r) = self.snapshot.runs.get(&run) {
                     let session = self.snapshot.agents[&r.agent].session;
                     let s = self.snapshot.sessions.get_mut(&session).unwrap();
-                    s.messages.extend(messages);
+                    // 时间只在原文接受边缘赋值，投影重放不能刷新它。
+                    let now = crate::now_ms();
+                    s.messages.extend(messages.into_iter().map(|mut message| {
+                        message.recorded_at_ms = Some(now);
+                        message
+                    }));
                     s.context_revision += 1;
                 }
                 self.publish(EventKind::Changed);
@@ -860,12 +865,14 @@ impl Engine {
                          {previous}\n\
                          Inspect original artifacts before assuming tool completion."
             );
+            let mut message = Message::text("user", evidence);
+            message.recorded_at_ms = Some(crate::now_ms());
             self.snapshot
                 .sessions
                 .get_mut(&session)
                 .unwrap()
                 .messages
-                .push(Message::text("user", evidence));
+                .push(message);
             self.assign_internal(task, next);
         }
         self.publish(EventKind::Changed);

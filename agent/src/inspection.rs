@@ -165,6 +165,7 @@ async fn project_copy(
         // session_workspace会分配带时间/序列的持久域，检视不能冒充分配它。
         warnings.push("会话来源域尚未初始化；缓存身份在真实准备时确定".into());
     }
+    let draft_ordinal = draft.as_ref().map(|_| session.messages.len());
     if let Some(draft) = draft {
         session.messages.push(Message::text("user", draft));
         warnings.push("临时user消息仅加入此副本，不创建真实Task，也不保留其来源ID".into());
@@ -275,6 +276,13 @@ async fn project_copy(
                 .materialization
                 .as_ref()
                 .is_none_or(|view| view.reason != MaterializationReason::PrefixReplay);
+        // 原文坐标由物化器冻结，临时输入不能按相似正文寻找。
+        let draft_index = projected.materialization.as_ref().and_then(|view| {
+            view.entries
+                .iter()
+                .position(|entry| Some(entry.ordinal) == draft_ordinal)
+                .map(|index| index + 3)
+        });
         output.materialization = projected
             .materialization
             .map(|view| InspectionMaterialization {
@@ -288,10 +296,10 @@ async fn project_copy(
             output_limit: seed.output_limit,
         });
         let request = output.request.as_ref().unwrap();
-        let runtime =
-            request.messages.len().checked_sub(1).filter(|index| {
-                request.messages[*index] == crate::runtime_context_message(&seed.live)
-            });
+        let runtime = output
+            .materialization
+            .as_ref()
+            .and_then(|_| request.messages.len().checked_sub(1));
         output.context_usage = Some(crate::ContextUsage::attribute(
             request,
             projected.tokens,
@@ -302,6 +310,7 @@ async fn project_copy(
                 materialized: output.materialization.is_some(),
                 runtime,
                 run: seed.run,
+                draft: draft_index,
             },
         ));
         return Ok(output);

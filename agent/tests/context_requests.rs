@@ -435,9 +435,12 @@ async fn loopback_projection_scenario() {
             let delta = match name {
                 Some(name) => json!({"tool_calls": [{
                     "index": 0, "id": format!("{name}-call"), "type": "function",
-                    "function": {"name": name, "arguments": json!({
-                        "session": 2, "message": 901, "part": "content", "limit": 8192,
-                    }).to_string()}
+                    "function": {"name": name, "arguments": if name == "ctx_reduce" {
+                        json!({"drop":"901", "part":"content"})
+                    } else {
+                        json!({"start":901, "end":901, "verbose":false,
+                            "limit":8192})
+                    }.to_string()}
                 }]}),
                 None => json!({"content": "验证结束"}),
             };
@@ -490,6 +493,32 @@ async fn loopback_projection_scenario() {
     let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
     let snapshot = run_task(&client).await;
     let requests = server.await.unwrap();
+    let records = snapshot
+        .runs
+        .values()
+        .flat_map(|run| &run.requests)
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), requests.len());
+    for record in records {
+        let usage = record.context_usage.as_ref().unwrap();
+        assert_eq!(
+            usage.input,
+            usage.segments.iter().map(|part| part.tokens).sum::<usize>()
+        );
+        assert!(usage.estimated_parts);
+        assert!(
+            usage
+                .segments
+                .iter()
+                .any(|segment| { segment.part == ContextUsagePart::Current && segment.tokens > 0 })
+        );
+        assert!(
+            usage
+                .segments
+                .iter()
+                .any(|segment| { segment.part == ContextUsagePart::Runtime && segment.tokens > 0 })
+        );
+    }
     assert!(
         requests[0]["messages"]
             .to_string()
@@ -528,7 +557,51 @@ async fn loopback_projection_scenario() {
             .count(),
         1
     );
+    // slash服务可直接复用同一Actor边缘，不生成额外模型请求。
+    let page = client
+        .context_tool(
+            1,
+            ContextTool::Expand,
+            json!({"tag":"901:content", "offset":1, "limit":5}),
+        )
+        .await
+        .unwrap();
+    let expected = snapshot.sessions[&2].messages[0]
+        .content
+        .chars()
+        .skip(1)
+        .take(5)
+        .collect::<String>();
+    assert_eq!(page["page"]["Ok"]["pages"][0]["text"], expected);
+    assert!(
+        client
+            .context_tool(1, ContextTool::Reduce, json!({"drop":"901,99999"}))
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .context_tool(
+                1,
+                ContextTool::Search,
+                json!({"query":"needle", "principal":"maintenance"})
+            )
+            .await
+            .is_err()
+    );
+    let after_user = client.snapshot().await.unwrap();
+    assert_eq!(after_user.runs.len(), snapshot.runs.len());
+    for (id, run) in &snapshot.runs {
+        assert_eq!(after_user.runs[id].requests.len(), run.requests.len());
+    }
     client.shutdown().await.unwrap();
+    let (_, restored) = Journal::open(&path).unwrap();
+    for (id, run) in &snapshot.runs {
+        assert_eq!(
+            restored.runs[id].requests[0].context_usage,
+            run.requests[0].context_usage
+        );
+    }
 }
 
 async fn read_http(socket: &mut tokio::net::TcpStream) -> serde_json::Value {

@@ -135,6 +135,30 @@ impl RecoveryState {
             .collect()
     }
 
+    /// 当前物化视图里完整可见的稳定消息ID；摘要和预算摘录不冒充全文。
+    /// 缓存只含来源坐标，不按正文或call_id反查；无物化时沿用回收账本。
+    pub(crate) fn visible_message_ids(&self) -> std::collections::BTreeSet<u64> {
+        let hidden = self.hidden_messages();
+        let complete = self.materialized.as_ref().map(|view| {
+            view.entries
+                .iter()
+                .filter(|entry| entry.projected.is_none())
+                .map(|entry| entry.ordinal)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        self.sources
+            .iter()
+            .filter(|entry| {
+                !hidden.contains(&entry.reference.message)
+                    && self.materialized.as_ref().is_none_or(|view| {
+                        entry.ordinal >= view.source_count
+                            || complete.as_ref().unwrap().contains(&entry.ordinal)
+                    })
+            })
+            .map(|entry| entry.reference.message)
+            .collect()
+    }
+
     /// 原文恢复并不触发工具；标记保护在模型完整响应后才消费。
     pub fn restore(&mut self, source: &SourceRef, messages: &[Message]) -> RecoveryResult<()> {
         self.locate(source, messages)?;

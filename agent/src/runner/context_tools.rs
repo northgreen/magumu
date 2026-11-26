@@ -1,11 +1,11 @@
-//! 模型工具边缘允许JSON；原始来源、投影和组件之间保持类型化协议。
-use super::Authorization;
+//! 模型工具JSON边缘；所有选择器共用稳定来源与实时授权，不删除原文。
+use super::{Authorization, context_selection::*};
 use crate::coordinator::Engine;
 use crate::*;
 use serde_json::{Value, json};
 
 impl Engine {
-    pub(super) fn context_tool(
+    pub(crate) fn context_tool(
         &mut self,
         run: Id,
         agent: &Agent,
@@ -29,100 +29,118 @@ impl Engine {
             .get(&session_id)
             .ok_or_else(|| Error::Unknown("context session".into()))?;
         if name == "ctx_search" {
-            // 本地扫描先复用稳定来源；项目FTS由独立知识组件提供，不跨域猜权限。
-            let hits = session
-                .recovery
-                .search(
-                    &session.messages,
-                    args["query"].as_str().unwrap_or(""),
-                    page_number(&args, "limit", 10)?,
-                )
-                .into_iter()
-                .filter(|hit| self.context_source_allowed(agent, task, session_id, hit.ordinal))
-                .collect::<Vec<_>>();
-            return Ok(Authorization::Special(json!({"hits": hits})));
+            return self.local_context_search(agent, task, session, &args);
         }
-        let message = args["message"]
-            .as_u64()
-            .ok_or_else(|| Error::InvalidArguments("message stable ID".into()))?;
-        let entry = session
-            .recovery
-            .sources
-            .iter()
-            .find(|entry| entry.reference.message == message)
-            .ok_or_else(|| Error::Unknown("context source".into()))?;
-        if !self.context_source_allowed(agent, task, session_id, entry.ordinal) {
-            return Err(Error::PermissionDenied("context source".into()));
-        }
-        let count = page_number(&args, "message_limit", 1)?;
-        if name == "ctx_expand"
-            && (entry.ordinal
-                ..entry
-                    .ordinal
-                    .saturating_add(count)
-                    .min(session.messages.len()))
-                .any(|ordinal| !self.context_source_allowed(agent, task, session_id, ordinal))
-        {
-            return Err(Error::PermissionDenied("context range".into()));
-        }
-        let mut source = entry.reference.clone();
-        if session.recovery.deleted_sources.contains(&source.message) {
-            return Err(Error::Knowledge(next_knowledge::Error::DeletedSource));
-        }
-        if let Some(runtime) = &self.knowledge {
-            let reference = runtime.source(&source)?;
-            if runtime
-                .store
-                .source_deleted(&reference)
-                .map_err(|error| Error::Protocol(error.to_string()))?
-            {
-                return Err(Error::Knowledge(next_knowledge::Error::DeletedSource));
-            }
-        }
-        source.part = match args["part"].as_str().unwrap_or("message") {
-            "content" => SourcePart::Content,
-            "message" => SourcePart::Message,
-            "call" => SourcePart::Call {
-                slot: page_number(&args, "slot", 0)?,
-            },
-            _ => return Err(Error::InvalidArguments("part".into())),
-        };
         if name == "ctx_reduce" && session_id != agent.session {
             return Err(Error::PermissionDenied(
                 "cannot stamp another session".into(),
             ));
         }
-        let session = self.snapshot.sessions.get_mut(&session_id).unwrap();
-        let output = match name {
-            "ctx_reduce" => {
-                let operation =
-                    session
-                        .recovery
-                        .reduce(&session.messages, source, session.context_revision);
-                json!({"operation": operation, "stats": session.recovery.stats})
+        if name != "ctx_reduce" && args.get("drop").is_some() {
+            return Err(Error::InvalidArguments("drop仅供ctx_reduce使用".into()));
+        }
+        let selection = Selection::parse(session, &args)?;
+        // 全范围先授权和检查墓碑；字符页未覆盖的后续来源也不能绕过。
+        for source in &selection.sources {
+            let ordinal = session
+                .recovery
+                .locate(source, &session.messages)
+                .map_err(recovery_error)?;
+            if !self.context_source_allowed(agent, task, session_id, ordinal) {
+                return Err(Error::PermissionDenied("context source".into()));
             }
-            "ctx_expand" => {
-                let result = session.recovery.expand_range(
+            if let Some(runtime) = &self.knowledge {
+                let reference = runtime.source(source)?;
+                if runtime
+                    .store
+                    .source_deleted(&reference)
+                    .map_err(Error::Knowledge)?
+                {
+                    return Err(Error::Knowledge(next_knowledge::Error::DeletedSource));
+                }
+            }
+        }
+        let session = self.snapshot.sessions.get_mut(&session_id).unwrap();
+        // 候选账本保证批量失败原子性，失败不留下半组pending或恢复保护。
+        let mut recovery = session.recovery.clone();
+        let output = if name == "ctx_reduce" {
+            let operations = selection
+                .sources
+                .into_iter()
+                .map(|source| {
+                    recovery
+                        .reduce(&session.messages, source, session.context_revision)
+                        .map_err(recovery_error)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if operations.len() == 1 && args.get("drop").is_none() {
+                // 保留单项回执外形，值仍为原有Result序列化形态。
+                json!({"operation":{"Ok":operations[0]},"stats":recovery.stats})
+            } else {
+                json!({"operations":operations,"stats":recovery.stats})
+            }
+        } else if name == "ctx_expand" {
+            let range = recovery
+                .expand_range(
                     &session.messages,
-                    &source,
-                    count,
+                    &selection.sources[0],
+                    selection.sources.len(),
                     page_number(&args, "offset", 0)?,
                     page_number(&args, "limit", 4096)?,
-                );
-                if let Ok(range) = &result {
-                    for page in &range.pages {
-                        session
-                            .recovery
-                            .restore(&page.source, &session.messages)
-                            .map_err(|error| Error::Protocol(format!("{error:?}")))?;
-                    }
-                }
-                json!({"page": result})
+                )
+                .map_err(recovery_error)?;
+            for page in &range.pages {
+                recovery
+                    .restore(&page.source, &session.messages)
+                    .map_err(recovery_error)?;
             }
-            _ => return Err(Error::Unknown("context tool".into())),
+            json!({"page":{"Ok":range}})
+        } else {
+            return Err(Error::Unknown("context tool".into()));
         };
+        session.recovery = recovery;
         session.context_revision += 1;
         self.publish(EventKind::Changed);
+        Ok(Authorization::Special(output))
+    }
+
+    fn local_context_search(
+        &self,
+        agent: &Agent,
+        task: &Task,
+        session: &Session,
+        args: &Value,
+    ) -> Result<Authorization> {
+        let range = crate::context_query::DateRange::parse(args)?;
+        let offset = page_number(args, "offset", 0)?;
+        let limit = page_number(args, "limit", 10)?;
+        if offset > 10000 || !(1..=50).contains(&limit) {
+            return Err(Error::InvalidArguments(
+                "搜索分页上限offset=10000/limit=50".into(),
+            ));
+        }
+        let hits = session.recovery.search_filtered(
+            &session.messages,
+            args["query"].as_str().unwrap_or(""),
+            offset + limit + 1,
+            |ordinal, message| {
+                range.contains(message.recorded_at_ms)
+                    && self.context_source_allowed(agent, task, session.id, ordinal)
+            },
+        );
+        let more = hits.len() > offset + limit;
+        let hits = hits
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .collect::<Vec<_>>();
+        let mut output = json!({"hits":hits});
+        if args.get("offset").is_some() || more {
+            output["next_offset"] = json!(more.then_some(offset + limit));
+        }
+        if range != crate::context_query::DateRange::default() {
+            output["date_basis"] = json!("UTC宿主接受时间；旧历史未知时间不匹配");
+        }
         Ok(Authorization::Special(output))
     }
 
@@ -146,56 +164,67 @@ impl Engine {
     }
 }
 
-fn page_number(args: &Value, key: &str, default: u64) -> Result<usize> {
-    usize::try_from(args[key].as_u64().unwrap_or(default))
-        .map_err(|_| Error::InvalidArguments(format!("{key}超出平台范围")))
-}
-
-pub(super) fn specs() -> Vec<ToolSpec> {
+pub(crate) fn specs() -> Vec<ToolSpec> {
     ["ctx_reduce", "ctx_expand", "ctx_search"]
         .into_iter()
         .map(spec)
         .collect()
 }
-
 fn spec(name: &str) -> ToolSpec {
     let properties = if name == "ctx_search" {
         json!({
-            "session": {"type": "integer", "minimum": 1},
-                "query": {"type": "string", "minLength": 1, "maxLength": 4096},
-                "sources": {"type":"array", "items":{"type":"string",
-                    "enum":["memory","note","primer","message","git_commit"]}, "maxItems":5},
-            "offset": {"type": "integer", "minimum": 0},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+            "session":{"type":"integer","minimum":1},
+            "query":{"type":"string","minLength":1,"maxLength":4096},
+            "from":{"type":"string","maxLength":10},
+            "to":{"type":"string","maxLength":10},
+            "sources":{"type":"array","items":{"type":"string",
+                "enum":["memory","note","primer","message","git_commit"]},
+                "maxItems":5},
+            "offset":{"type":"integer","minimum":0,"maximum":10000},
+            "limit":{"type":"integer","minimum":1,"maximum":50}
         })
     } else {
         json!({
-            "source": {"type": "object"},
-            "session": {"type": "integer", "minimum": 1},
-            "message": {"type": "integer", "minimum": 1},
-            "part": {"type": "string", "enum": ["message", "content", "call"]},
-            "slot": {"type": "integer", "minimum": 0},
-            "offset": {"type": "integer", "minimum": 0},
-            "message_limit": {"type": "integer", "minimum": 1, "maximum": 20},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 8192}
+            "source":{"type":"object"},
+            "session":{"type":"integer","minimum":1},
+            "message":{"type":"integer","minimum":1},
+            "tag":{"type":"string","minLength":1,"maxLength":80},
+            "start":{"type":"integer","minimum":1},
+            "end":{"type":"integer","minimum":1},
+            "verbose":{"type":"boolean"},
+            "drop":{"type":"string","minLength":1,"maxLength":4096},
+            "part":{"type":"string","enum":["message","content","call"]},
+            "slot":{"type":"integer","minimum":0},
+            "offset":{"type":"integer","minimum":0},
+            "message_limit":{"type":"integer","minimum":1,"maximum":20},
+            "limit":{"type":"integer","minimum":1,"maximum":8192}
         })
     };
     ToolSpec {
         name: name.into(),
-        description: if name == "ctx_reduce" {
-            "将稳定来源排入pending回收队列；不立即省token，不删除原文"
-        } else if name == "ctx_expand" {
-            "按稳定message身份分页恢复原文或call slot，不执行原工具"
-        } else {
-            "检索项目事实和跨会话已授权原文；过滤当前可见内容，返回稳定来源和分页锚点"
+        description: match name {
+            "ctx_reduce" => concat!(
+                "稳定message ID排入pending；drop如1-5,8（不是ordinal）；",
+                "全体校验后排队，不立即省token、不删除原文"
+            ),
+            "ctx_expand" => concat!(
+                "按稳定message或tag(ID、ID:content、ID:call:slot)恢复原文；",
+                "start/end是两端包含的稳定ID，最多20消息；",
+                "verbose=false只读正文；字符分页，不执行原工具"
+            ),
+            _ => concat!(
+                "检索已授权项目事实/原文，去重当前可见内容；",
+                "from/to为包含端点UTC YYYY-MM-DD，旧历史未知时间不匹配；",
+                "offset/limit分页，返回稳定来源，不触发后台维护"
+            ),
         }
         .into(),
         input: json!({
-            "type": "object", "properties": properties,
-            "required": if name == "ctx_search" { vec!["query"] } else { vec![] },
-            "additionalProperties": false
+            "type":"object", "properties":properties,
+            "required":if name == "ctx_search" { vec!["query"] } else {vec![]},
+            "additionalProperties":false
         }),
-        output: json!({"type": "object"}),
+        output: json!({"type":"object"}),
         generation: 0,
         permission: Permission::Read,
         parallel: false,

@@ -152,21 +152,35 @@ impl RecoveryState {
     /// 本地历史检索接点：调用者先授权整个 Session，再调用此纯索引视图。
     /// 仅返回已退出投影的原文；知识/FTS提供者可以复用同一个 HistoryHit。
     pub fn search(&self, messages: &[Message], query: &str, limit: usize) -> Vec<HistoryHit> {
+        self.search_filtered(messages, query, limit.min(50), |_, _| true)
+    }
+
+    /// 宿主约束在候选截断前执行，避免未授权/日期不匹配行吞掉分页名额。
+    /// 本地扫描仍校验墓碑、稳定身份和原文digest，不产生持久副作用。
+    pub(crate) fn search_filtered(
+        &self,
+        messages: &[Message],
+        query: &str,
+        limit: usize,
+        eligible: impl Fn(usize, &Message) -> bool,
+    ) -> Vec<HistoryHit> {
         if query.trim().is_empty() {
             return vec![];
         }
         let query = query.to_lowercase();
-        let hidden = self.hidden_messages();
+        let visible = self.visible_message_ids();
         self.sources
             .iter()
             .filter_map(|entry| {
-                if !hidden.contains(&entry.reference.message) {
+                if visible.contains(&entry.reference.message) {
                     return None;
                 }
                 // 与 expand 共用墓碑、身份与摘要值校验，再读取 preview 正文。
                 self.locate(&entry.reference, messages).ok()?;
                 let message = messages.get(entry.ordinal)?;
-                if !message.content.to_lowercase().contains(&query) {
+                if !eligible(entry.ordinal, message)
+                    || !message.content.to_lowercase().contains(&query)
+                {
                     return None;
                 }
                 Some(HistoryHit {
@@ -175,7 +189,7 @@ impl RecoveryState {
                     preview: message.content.chars().take(256).collect(),
                 })
             })
-            .take(limit.min(50))
+            .take(limit.min(10051))
             .collect()
     }
 
@@ -244,4 +258,65 @@ fn page(
         total_chars,
         next_offset: (end < total_chars).then_some(end),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summarized_sources_are_searchable_but_visible_tail_is_not() {
+        let mut session = Session {
+            id: 1,
+            messages: vec![
+                Message::text("assistant", "needle archived"),
+                Message::text("user", "needle visible"),
+            ],
+            summaries: vec![],
+            context_tokens: 0,
+            context_revision: 0,
+            recovery: RecoveryState {
+                next_message: 900,
+                ..Default::default()
+            },
+        };
+        session.messages[0].recorded_at_ms = Some(10);
+        synchronize(&mut session).unwrap();
+        session.summaries.push(crate::Summary {
+            start: 0,
+            end: 1,
+            source_digest: crate::digest(&session.messages[..1]),
+            text: "摘要不是原文".into(),
+            generator: "test".into(),
+            active: true,
+        });
+        let projected = crate::ContextBuilder {
+            limit: 10000,
+            output_reserve: 1000,
+            margin: 512,
+        }
+        .materialize(
+            &session,
+            "system",
+            "runtime",
+            &[],
+            &crate::DemoModel,
+            "test",
+        )
+        .unwrap();
+        assert!(projected.messages[1].content.contains("start=901 end=901"));
+        session.recovery.materialized = Some(projected.materialization);
+        let hits = session.recovery.search(&session.messages, "needle", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].ordinal, 0);
+        assert_eq!(hits[0].source, session.recovery.sources[0].reference);
+        let missing_date =
+            session
+                .recovery
+                .search_filtered(&session.messages, "needle", 10, |_, message| {
+                    message.recorded_at_ms == Some(11)
+                });
+        assert!(missing_date.is_empty());
+        assert_eq!(session.messages[0].content, "needle archived");
+    }
 }

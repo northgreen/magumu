@@ -11,6 +11,9 @@ pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings
 pub mod attachments;
 pub mod clipboard;
 mod context;
+mod context_query;
+mod context_tools;
+pub use context_tools::ContextTool;
 mod context_usage;
 mod coordinator;
 mod dispatch;

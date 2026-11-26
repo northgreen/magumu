@@ -90,12 +90,14 @@ fn embedding_reply(vector: &[f64]) -> serde_json::Value {
 }
 fn search_query(text: &str) -> knowledge::SearchQuery {
     knowledge::SearchQuery {
+        offset: 0,
         text: text.into(),
         limit: 10,
         visible: vec![],
         selection: knowledge::SearchSelection {
             kinds: None,
             note_scope: Some("scope".into()),
+            ..Default::default()
         },
     }
 }
@@ -193,6 +195,7 @@ async fn selected_sources_scope_and_visible_ids_precede_paid_candidate_work() {
                     hits: vec![],
                     next_offset: None,
                 },
+                10,
             ) else {
                 panic!()
             };
@@ -483,6 +486,7 @@ async fn semantic_search_uses_real_embedding_then_rerank_and_persistent_admissio
                     hits: vec![],
                     next_offset: None,
                 },
+                10,
             );
             let crate::runner::Authorization::Pending(rx) = authorization else {
                 panic!()
@@ -694,6 +698,7 @@ async fn in_flight_semantic_results_cannot_publish_after_update_delete_or_revoca
                         hits: vec![],
                         next_offset: None,
                     },
+                    10,
                 ) else {
                     panic!()
                 };

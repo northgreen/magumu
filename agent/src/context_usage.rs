@@ -20,7 +20,7 @@ pub enum ContextUsagePart {
     Increment,
     /// 之前的会话正文。
     History,
-    /// 当前Run的用户输入及工具结果。
+    /// 当前Run的用户输入、助手中间回复、工具调用及结果。
     Current,
     /// 由投影器添加的实时任务数据。
     Runtime,
@@ -38,7 +38,8 @@ pub struct ContextUsageSegment {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "agent.context_usage", version = 1)]
 pub struct ContextUsage {
-    /// 本次预算采用的完整输入计数，包含工具。
+    /// 本次预算采用的完整输入计数，包含工具；是宿主保守值与模型计数
+    /// 的较大值，不是供应商账单或精确tokenizer统计。
     pub input: usize,
     /// 模型声明的总窗口。
     pub capacity: usize,
@@ -57,6 +58,8 @@ pub(crate) struct UsageLayout {
     pub materialized: bool,
     pub runtime: Option<usize>,
     pub run: Option<Id>,
+    /// 只读预览追加的无真实Run输入在已物化消息中的结构位置。
+    pub draft: Option<usize>,
 }
 impl ContextUsage {
     pub(crate) fn attribute(
@@ -81,7 +84,9 @@ impl ContextUsage {
                 2
             } else if layout.materialized && index == 2 {
                 3
-            } else if layout.run.is_some() && message.run == layout.run {
+            } else if layout.draft == Some(index)
+                || (layout.run.is_some() && message.run == layout.run)
+            {
                 5
             } else {
                 4
@@ -155,6 +160,22 @@ mod tests {
                 assert_eq!(result, apportion(total, weights));
             }
         }
+    }
+    #[test]
+    fn legacy_records_keep_unknown_usage_and_unchanged_message_encoding() {
+        let raw_record = serde_json::json!({
+            "model":"old", "system_prompt":"frozen", "tools":[],
+            "context_revision":7
+        });
+        let record: crate::RequestRecord = serde_json::from_value(raw_record).unwrap();
+        assert!(record.context_usage.is_none());
+        assert!(record.usage.is_none());
+        let raw = serde_json::json!({
+            "role":"user", "content":"原文", "calls":[], "call_id":null
+        });
+        let message: crate::Message = serde_json::from_value(raw.clone()).unwrap();
+        assert!(message.recorded_at_ms.is_none());
+        assert_eq!(serde_json::to_value(message).unwrap(), raw);
     }
     #[test]
     fn body_tags_do_not_change_structural_attribution() {

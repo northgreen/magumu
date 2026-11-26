@@ -52,10 +52,25 @@ fn execute(
     args: Value,
 ) -> Result<Value> {
     let action = args["action"].as_str().unwrap_or("read");
-    if action == "get"
+    let selectors = ["id", "ids", "targets"];
+    if selectors
+        .iter()
+        .filter(|key| args.get(**key).is_some())
+        .count()
+        > 1
+    {
+        return Err(Error::InvalidArguments("id/ids/targets不能混用".into()));
+    }
+    if args.get("ids").is_some() && !matches!(action, "get" | "read") {
+        return Err(Error::InvalidArguments("ids仅支持get/read".into()));
+    }
+    if matches!(action, "get" | "read")
         && let Some(ids) = args.get("ids")
     {
         return get_many(runtime, principal, scope, name, ids);
+    }
+    if let Some(targets) = args.get("targets") {
+        return transition_many(runtime, principal, scope, name, action, targets);
     }
     let id = args["id"].as_u64().unwrap_or(0);
     if matches!(action, "get" | "update" | "archive" | "dismiss") && id == 0 {
@@ -72,12 +87,22 @@ fn execute(
         return Ok(json!({"entry":entry}));
     }
     if matches!(action, "read" | "list") {
-        let offset = args["offset"].as_u64().unwrap_or(0).min(usize::MAX as u64) as usize;
+        let offset = usize::try_from(args["offset"].as_u64().unwrap_or(0))
+            .map_err(|_| Error::InvalidArguments("offset超出平台范围".into()))?;
         let limit = args["limit"].as_u64().unwrap_or(25);
         if !(1..=100).contains(&limit) {
             return Err(Error::InvalidArguments("读取limit必须为1..=100".into()));
         }
-        let state = args["state"].as_str();
+        let state = read_state(&args)?;
+        let pattern = args["pattern"]
+            .as_str()
+            .map(|pattern| {
+                regex::RegexBuilder::new(pattern)
+                    .size_limit(262_144)
+                    .build()
+                    .map_err(|_| Error::InvalidArguments("pattern不是有效有界正则".into()))
+            })
+            .transpose()?;
         let entries = runtime
             .store
             .list(principal)
@@ -86,6 +111,11 @@ fn execute(
             .filter(|entry| check_kind(scope, name, entry).is_ok())
             .filter(|entry| {
                 state.is_none_or(|state| format!("{:?}", entry.state).eq_ignore_ascii_case(state))
+            })
+            .filter(|entry| {
+                pattern
+                    .as_ref()
+                    .is_none_or(|pattern| pattern.is_match(&entry.content))
             })
             .collect::<Vec<_>>();
         let total = entries.len();
@@ -205,6 +235,63 @@ fn get_many(
     }
     Ok(json!({"entries":entries}))
 }
+/// state/filter共享一个权威，冲突直接拒绝，不让别名悄悄覆盖。
+fn read_state(args: &Value) -> Result<Option<&str>> {
+    let state = args["state"].as_str();
+    let filter = args["filter"].as_str();
+    if state.is_some() && filter.is_some() && state != filter {
+        return Err(Error::InvalidArguments("state与filter冲突".into()));
+    }
+    let selected = filter.or(state);
+    match selected {
+        None | Some("all") => Ok(None),
+        Some("active" | "pending" | "ready" | "dismissed" | "archived") => Ok(selected),
+        _ => Err(Error::InvalidArguments("读取状态不合法".into())),
+    }
+}
+
+/// 批量修改先检查种类/作用域，存储层在同一事务内重验所有CAS和来源。
+fn transition_many(
+    runtime: &KnowledgeRuntime,
+    principal: &str,
+    scope: &str,
+    name: &str,
+    action: &str,
+    targets: &Value,
+) -> Result<Value> {
+    let state = match (name, action) {
+        ("ctx_memory", "archive") => knowledge::EntryState::Archived,
+        ("ctx_note", "dismiss") => knowledge::EntryState::Dismissed,
+        _ => return Err(Error::InvalidArguments("targets仅支持归档/撤销".into())),
+    };
+    let targets = targets
+        .as_array()
+        .filter(|targets| !targets.is_empty() && targets.len() <= 50)
+        .ok_or_else(|| Error::InvalidArguments("targets需要1..=50项".into()))?;
+    let mut revisions = Vec::with_capacity(targets.len());
+    for target in targets {
+        let id = target["id"]
+            .as_u64()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| Error::InvalidArguments("批量目标需要id".into()))?;
+        let revision = target["revision"]
+            .as_u64()
+            .filter(|r| *r > 0)
+            .ok_or_else(|| Error::InvalidArguments("批量目标需要revision".into()))?;
+        check_kind(
+            scope,
+            name,
+            &runtime.store.get(principal, id).map_err(bridge)?,
+        )?;
+        revisions.push((id, revision));
+    }
+    let entries = runtime
+        .store
+        .transition_many(principal, &revisions, state)
+        .map_err(bridge)?;
+    Ok(json!({"entries":entries}))
+}
+
 pub(super) fn note_scope(agent: &Agent, session: &Session) -> String {
     format!(
         "{}:session:{}:{}",
@@ -251,7 +338,7 @@ fn spec(name: &str) -> ToolSpec {
     let actions = if name == "ctx_memory" {
         vec!["write", "update", "archive", "merge", "get", "read", "list"]
     } else {
-        vec!["write", "update", "get", "read", "dismiss"]
+        vec!["write", "update", "get", "read", "list", "dismiss"]
     };
     // 只读是基础能力，实际修改由policy逐action提升为Write并实时复核。
     ToolSpec {
@@ -269,6 +356,25 @@ fn spec(name: &str) -> ToolSpec {
                 "ids": {
                     "type":"array", "minItems":1, "maxItems":20,
                     "items":{"type":"integer", "minimum":1}
+                },
+                "filter": {
+                    "type":"string",
+                    "enum":[
+                        "all","active","pending","ready","dismissed","archived"
+                    ]
+                },
+                "pattern":{"type":"string", "maxLength":4096},
+                "targets": {
+                    "type":"array", "minItems":1, "maxItems":50,
+                    "items": {
+                        "type":"object",
+                        "properties": {
+                            "id":{"type":"integer", "minimum":1},
+                            "revision":{"type":"integer", "minimum":1}
+                        },
+                        "required":["id","revision"],
+                        "additionalProperties":false
+                    }
                 },
                 "offset":{"type":"integer", "minimum":0},
                 "limit":{"type":"integer", "minimum":1, "maximum":100},

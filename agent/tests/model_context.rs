@@ -20,6 +20,7 @@ fn old_assistant_explanations_do_not_displace_new_read_evidence() {
                 role: "assistant".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content: String::new(),
                 calls: vec![ToolCall {
                     id: "restore".into(),
@@ -34,6 +35,7 @@ fn old_assistant_explanations_do_not_displace_new_read_evidence() {
                 role: "tool".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content: recovered.clone(),
                 calls: vec![],
                 call_id: Some("restore".into()),
@@ -69,6 +71,7 @@ fn old_assistant_explanations_do_not_displace_new_read_evidence() {
 #[test]
 fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
     let call = |id: &str, name: &str| Message {
+        recorded_at_ms: None,
         run: None,
         finish: None,
         role: "assistant".into(),
@@ -83,6 +86,7 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
         call_id: None,
     };
     let result = |id: &str, content: String| Message {
+        recorded_at_ms: None,
         run: None,
         finish: None,
         role: "tool".into(),
@@ -177,6 +181,7 @@ fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
                 role: "assistant".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content: String::new(),
                 calls: vec![ToolCall {
                     id: "read".into(),
@@ -191,6 +196,7 @@ fn oversized_fresh_batch_keeps_real_excerpt_instead_of_empty_reference() {
                 role: "tool".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content,
                 calls: vec![],
                 call_id: Some("read".into()),
@@ -233,6 +239,7 @@ fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
                 role: "assistant".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content: String::new(),
                 calls: vec![ToolCall {
                     id: "c".into(),
@@ -247,6 +254,7 @@ fn large_tool_results_are_projected_with_recoverable_sources_not_deleted() {
                 role: "tool".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content: content.clone(),
                 calls: vec![],
                 call_id: Some("c".into()),
@@ -440,6 +448,7 @@ async fn compression_preserves_original_user_constraints_and_complete_tool_pairs
                 role: "assistant".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content: "planned, not yet verified".into(),
                 calls: vec![ToolCall {
                     id: "c".into(),
@@ -454,6 +463,7 @@ async fn compression_preserves_original_user_constraints_and_complete_tool_pairs
                 role: "tool".into(),
                 blocks: vec![],
                 replay: None,
+                recorded_at_ms: None,
                 content: "found error E123 in core/a.rs".into(),
                 calls: vec![],
                 call_id: Some("c".into()),

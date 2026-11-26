@@ -8,13 +8,47 @@
 
 `ctx_memory`、`ctx_note`、`ctx_search`、`ctx_reduce`、`ctx_expand`必须显式加入角色的`tools`白名单。写事实和note同时要求实时写权限；搜索预览、读取和分页恢复重新检查当前项目、agent、任务及来源授权。模型不能自行指定principal或通过伪造路径获得别的项目原文
 
-事实支持write/update/archive/merge/get；note支持记录、修改、查询和dismiss。检索覆盖项目条目和已持久化会话原文，排除当前可见消息；结果携带稳定来源锚点，`ctx_expand`按原文分页，不用摘要重构内容。撤权后不能继续取得预览或全文。源删除保留墓碑，重建索引不会复活被删除内容
+事实支持write/update/archive/merge/get/read/list；
+note支持write/update/get/read/list/dismiss。
+检索覆盖项目条目和已持久化会话原文，排除当前可见消息；
+结果携带稳定来源锚点，`ctx_expand`按原文分页，不用摘要重构内容。
+撤权后不能继续取得预览或全文。源删除保留墓碑，重建索引不会复活被删除内容
 
-`ctx_memory`和`ctx_note`的read/get只要求读取能力，修改action另行实时要求写权限。省略sources时只绑定当前持久会话最后确认的来源；Note隔离包含持久会话代次，数字ID复用不继承旧意图。其他连接提交的新事实无需重启reader；共享事实的证据不自动授予原文全文权限
+`ctx_memory`和`ctx_note`的read/list/get只要求读取能力，修改action另行实时要求写权限。
+省略sources时只绑定当前持久会话最后确认的来源；Note隔离包含持久会话代次，
+数字ID复用不继承旧意图。其他连接提交的新事实无需重启reader；
+共享事实的证据不自动授予原文全文权限
+
+宿主用户入口调用`Client::context_tool(agent, ContextTool, arguments)`，
+与上述模型工具共用同一Schema和知识权威，不建立第二数据库。
+仍按角色白名单、写权限和当前任务（无当前任务时最新assigned已执行任务）检查。
+无真实任务/Run时明确拒绝，不为读取或管理知识创建假任务。
+显式检索可使用已授权的语义配置，读取/恢复/回收不会启动模型生成
 
 内置reviewer及`roles/reviewer.json`示例默认允许知识检索、展开和读取事实/note，仍保持`write: false`；这些工具的修改action不会因此获得写权限
 
 `ctx_reduce`只排队投影操作，原文确认持久化后才应用；回收不删除Journal，也不重放工具。刚恢复的证据受保护，不能把排队成功描述成已经节省输入token
+
+`get`接受单个`id`或1..20个唯一`ids`，批量任一来源越权时不返回部分正文。
+`read/list`接受`offset`和`limit`（1..100），返回`total`与`next_offset`；
+`filter`按all/active/pending/ready/dismissed/archived筛选，不能和冲突的`state`混用。
+可选`pattern`是最多4096字节的有界正文正则，先筛选再分页，不触发维护任务。
+`archive/dismiss`可传`targets: [{id, revision}]`（1..50），每项必须提供预期修订；
+任一CAS、类型或实时权限检查失败时全体回滚。普通`update`仍使用单项CAS，
+Note条件使用结构化checker，不能把自由正文当作可执行条件
+
+`ctx_expand`的`message`是稳定消息ID；`tag`为`"901"`、`"901:content"`或
+`"901:call:0"`，分别恢复整条、正文、某个调用。`start/end`也是两端包含的稳定ID，
+最多20消息，不能把屏幕ordinal代入；`verbose:false`只恢复正文。
+每次共享最多8192字符，续页以稳定来源和字符偏移读取，完整消息保留调用输入/输出。
+`ctx_reduce`的`drop:"901-905,908"`同样使用稳定ID，最多50个，先验证整批再排队
+
+`ctx_search`接受`from/to`（有效的1970..9999年`YYYY-MM-DD`，包含UTC整日）与
+`offset/limit`。消息日期为宿主接受原文时间，知识为首次发布时间，Git为提交时间；
+旧历史未知日期不回填，在显式日期检索中不匹配。日期与类型/作用域/可见性都先于
+候选截断；物化摘要和预算摘录不冒充当前全文可见。事实与档案共享分页偏移，
+每类最多返回limit项；`next_offset`在任一类还有结果时提供。事实候选仍受词法/
+向量各500条的资源上限约束，翻页不隐式扩大付费候选量
 
 ## 每工具投影保留策略
 

@@ -169,18 +169,43 @@ impl KnowledgeStore {
         expected: u64,
         state: EntryState,
     ) -> Result<Entry> {
-        let mut db = self.db.borrow_mut();
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut entry = self.checked(&tx, principal, id, expected)?;
-        validate_state(&entry.kind, &state)?;
+        let mut entries = self.transition_many(principal, &[(id, expected)], state)?;
+        Ok(entries.remove(0))
+    }
+
+    /// 批量生命周期转换，全体CAS与实时授权在同一写事务内验证。
+    /// 任一目标重复、失效或越权时全部回滚；上限50条，不重试写入。
+    pub fn transition_many(
+        &self,
+        principal: &str,
+        targets: &[(u64, u64)],
+        state: EntryState,
+    ) -> Result<Vec<Entry>> {
+        let mut seen = std::collections::BTreeSet::new();
+        if targets.is_empty()
+            || targets.len() > 50
+            || targets
+                .iter()
+                .any(|(id, revision)| *id == 0 || *revision == 0 || !seen.insert(*id))
+        {
+            return Err(Error::Invalid("需要1..=50个唯一id及预期revision".into()));
+        }
         if matches!(state, EntryState::Superseded(_)) {
             return Err(Error::Invalid("supersede仅通过merge发布".into()));
         }
-        entry.state = state;
-        entry.revision += 1;
-        persist(&tx, &entry)?;
+        let mut db = self.db.borrow_mut();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut entries = Vec::with_capacity(targets.len());
+        for (id, revision) in targets {
+            let mut entry = self.checked(&tx, principal, *id, *revision)?;
+            validate_state(&entry.kind, &state)?;
+            entry.state = state.clone();
+            entry.revision += 1;
+            persist(&tx, &entry)?;
+            entries.push(entry);
+        }
         tx.commit()?;
-        Ok(entry)
+        Ok(entries)
     }
 
     /// 合并和旧事实supersede处于同一写事务；任一revision过期全体不变

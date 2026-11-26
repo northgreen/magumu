@@ -258,6 +258,20 @@ impl KnowledgeStore {
         visible: &[SourceRef],
         kind: Option<ArchiveKind>,
     ) -> Result<Vec<Original>> {
+        self.search_originals_filtered(principal, query, limit, visible, kind, |_| Ok(true))
+    }
+
+    /// 在实时授权后、截断前执行宿主的纯元数据约束。
+    /// 过滤器不得请求网络或发布写入；失败直接传播，不返回部分页面。
+    pub fn search_originals_filtered(
+        &self,
+        principal: &str,
+        query: &str,
+        limit: usize,
+        visible: &[SourceRef],
+        kind: Option<ArchiveKind>,
+        eligible: impl Fn(&Original) -> Result<bool>,
+    ) -> Result<Vec<Original>> {
         if query.trim().is_empty() || query.len() > 4096 || !(1..=10051).contains(&limit) {
             return Err(Error::Invalid("档案query/limit边界".into()));
         }
@@ -292,6 +306,9 @@ impl KnowledgeStore {
                 continue;
             }
             if let Ok(original) = self.original(principal, &source) {
+                if !eligible(&original)? {
+                    continue;
+                }
                 output.push(original);
                 if output.len() >= limit.min(10051) {
                     break;

@@ -37,7 +37,8 @@ wire_struct!(task, Task, "agent.task", version = 2, {
 wire_struct!(tool_call, ToolCall, "agent.tool_call", {
     id: String, name: String, arguments: serde_json::Value,
 });
-wire_struct!(message, Message, "agent.message", version = 2, {
+wire_struct!(message, Message, "agent.message", version = 3, {
+    recorded_at_ms: Option<u64>,
     blocks: Vec<ContentBlock>, replay: Option<ModelReplay>,
     run: Option<Id>, finish: Option<ModelFinish>, role: String, content: String,
     calls: Vec<ToolCall>, call_id: Option<String>,
@@ -129,10 +130,12 @@ wire_struct!(lua_tool, LuaToolDefinition, "agent.lua_tool_definition", {
     name: String, description: String, input: serde_json::Value,
     output: serde_json::Value, source: String,
 });
-wire_struct!(provider, ProviderConfig, "agent.provider_config", {
+identity_field!(crate::discovery::DiscoverySettings);
+wire_struct!(provider, ProviderConfig, "agent.provider_config", version = 2, {
     name: String, adapter: String, adapter_version: u32, endpoint: String,
     api_key_env: Option<String>, timeouts: ModelTimeouts, retry: RetryPolicy,
-    max_concurrent: usize, options: serde_json::Value, models: Vec<ModelConfig>,
+    max_concurrent: usize, options: serde_json::Value,
+    discovery: Option<crate::discovery::DiscoverySettings>, models: Vec<ModelConfig>,
 });
 wire_struct!(model_config, ModelConfig, "agent.model_config", version = 2, {
     input_modalities: Option<Vec<String>>,
@@ -165,7 +168,7 @@ wire_struct!(model_finish, ModelFinish, "agent.model_finish", {
 wire_struct!(context_builder, ContextBuilder, "agent.context_builder", {
     limit: usize, output_reserve: usize, margin: usize,
 });
-wire_struct!(open_request, OpenRequest, "agent.adapter_open", {
+wire_struct!(open_request, OpenRequest, "agent.adapter_open", version = 2, {
     provider: ProviderConfig, model: ModelConfig,
 });
 wire_struct!(descriptor, Descriptor, "agent.adapter_descriptor", {

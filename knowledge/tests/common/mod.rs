@@ -39,6 +39,7 @@ pub fn store(path: &std::path::Path) -> (KnowledgeStore, Rc<Authority>) {
 }
 pub fn query(text: &str) -> SearchQuery {
     SearchQuery {
+        offset: 0,
         text: text.into(),
         limit: 20,
         visible: Vec::new(),

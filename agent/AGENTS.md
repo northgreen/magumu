@@ -47,13 +47,16 @@
   模型/预算/来源变化必须重建；普通Pending回收等物化边界，硬预算与删除
   不延后。候选提交复核revision/lease/取消；回收导致可见性变化则重做旧候选。
   缓存仅保存改写片段，不能复制全部原文或按正文/call_id反查来源。
+- `context_usage.rs`：同一次冻结请求的预算总量按互斥结构字节权重最大余数归因；分项固定System/Tools/Baseline/Increment/History/Current/Runtime且明确估算。RequestRecord.context_usage缺失为None，供应商usage独立保存；不能额外调用tokenizer/模型/HTTP。Current依真实Run及预览草稿原文坐标，Runtime依物化结构，不按正文标签猜来源
+- `context_tools.rs`：可信Client::context_tool与模型共用Schema/Actor/实时主体/知识权威；封闭ContextTool五种选择，不向普通扩展授予此客户端。当前或最新assigned真实任务及Run，不分配假身份；白名单/写权限/CAS/持久确认保留。TUI只解析slash并消费返回值，不直开第二知识库
+- `context_query.rs`：包含UTC整日的from/to解析；Message.recorded_at_ms仅在原始消息接受边缘写入，纯文本构造与投影不打时间。旧历史未知None且序列化省略，保持旧digest；新任务user消息必须带真实Run
 - `inspection.rs`/`runner/inspection.rs`：可信只读检视。Actor只冻结输入，
   使用正常生成共用的工具过滤/runtime/预算；同一project在Actor外执行。
   回收与来源同步仅在副本模拟，前后核对目标/修订/物化代次/角色和工具。
   不生成、不落盘、不分配业务ID；不能用旧请求或空上下文代替投影错误。
 - `context/recovery*`：Project/Session/Message/Part/Call稳定来源、分页、pending/applied/rejected投影账本及原文校验；`context/historian.rs`提供有取消的多层生成，`instructions.rs`接收宿主冻结指令，不读取Config或磁盘
 - `context/recovery/protection.rs`：ProjectionProtection v1按预算窗口、精确工具名最近调用数与恢复来源生成去重保护集合；owner/slot定位调用，选中即保护整批弧。Config.tool_retention严格接受0..1024整数映射，默认空表；runner的projection_protection为Prepare/Historian共同来源，不扩大ContextBuilder硬预算，也不撤销已applied操作
-- `runner/context_tools.rs`：ctx工具的JSON边缘与逐消息实时归属检查；本地字面检索返回稳定HistoryHit供知识FTS接入
+- `runner/context_tools.rs`/`context_selection.rs`：ctx工具JSON边缘与逐消息实时归属检查；message/tag/start/end/drop均使用稳定消息ID，不把ordinal当tag。范围恢复最多20消息/8192字符，批量drop最多50稳定ID，全组先验来源/授权/墓碑，再原子提交派生账本。本地字面检索返回稳定HistoryHit；当前完整可见源由物化entries和追加尾部确定，摘要/预算摘录不冒充全文
 - `journal.rs`：独占锁 JSONL 业务检查点、末行撕裂恢复、中断标记，不自动重放工具。追加与压实均以有界缓冲合并JSON转义片段，显式flush成功后才sync并确认；不能逐片直写文件拖延长历史关闭。组件层将稳定存储权威与可替换Journal策略分离，迁移和最终落盘约束见components/AGENTS.md
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
 - `lua.rs`：通过共享Application解析已装配的Lua Backend，异步准备受限工厂；不依赖mlua或静态LuaJit。每次工具调用新状态、调用级清理；缺失Backend明确报错，不隐式安装解释器

@@ -172,6 +172,20 @@ async fn idle_scenario() {
         assert_eq!(report.run, None);
         assert!(report.problem.is_none());
         assert!(report.tokens.unwrap() <= report.input_budget);
+        let usage = report.context_usage.as_ref().unwrap();
+        assert_eq!(Some(usage.input), report.tokens);
+        assert_eq!(usage.input_budget, report.input_budget);
+        assert_eq!(
+            usage.input,
+            usage.segments.iter().map(|part| part.tokens).sum::<usize>()
+        );
+        let current = usage
+            .segments
+            .iter()
+            .find(|segment| segment.part == ContextUsagePart::Current)
+            .unwrap()
+            .tokens;
+        assert_eq!(current > 0, draft.is_some());
         let request = report.request.unwrap();
         assert_eq!(
             request.cache_key,
@@ -219,6 +233,7 @@ async fn idle_scenario() {
         "不能用上一次请求或空消息冒充新投影"
     );
     assert!(blocked.would_compress);
+    assert!(blocked.context_usage.is_none());
     assert!(matches!(
         client
             .inspect_context(ContextInspectionRequest {

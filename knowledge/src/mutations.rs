@@ -53,7 +53,12 @@ fn merge_candidates(
 }
 pub(crate) fn insert_draft(tx: &Transaction<'_>, draft: &Draft) -> Result<Entry> {
     tx.execute("INSERT INTO entries(revision,payload) VALUES(1,'')", [])?;
+    let recorded_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok());
     let entry = Entry {
+        recorded_at_ms,
         id: tx.last_insert_rowid() as u64,
         revision: 1,
         kind: draft.kind.clone(),

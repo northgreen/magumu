@@ -40,6 +40,7 @@ async fn source_scope_and_visibility_precede_lexical_and_vector_limits() {
     query.selection = SearchSelection {
         kinds: Some(vec![SearchKind::Memory]),
         note_scope: Some("scope".into()),
+        ..Default::default()
     };
     assert_eq!(
         store.search("reader", query.clone(), None, None).unwrap()[0]

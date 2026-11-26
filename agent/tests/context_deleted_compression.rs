@@ -115,7 +115,7 @@ async fn exercise(explicit: bool) {
     config.roles[1]
         .tools
         .retain(|name| !matches!(name.as_str(), "ctx_memory" | "ctx_note"));
-    config.context_limit = 30000;
+    config.context_limit = 33000;
     config.output_reserve = 2000;
     let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
     let task = if explicit {

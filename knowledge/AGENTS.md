@@ -3,12 +3,13 @@
 包名`next_knowledge`，独立于agent业务Snapshot和Journal。只处理已授权的项目事实、意图、primer与维护handoff；原始会话仍由原文组件持有
 
 - `types.rs`定义ComponentValue身份/来源/事实/note/primer/错误；不得使用路径字符串当授权
-- `store.rs`在同步SQLite事务内维护CAS修订、证据、状态、历史与删除墓碑；不跨await持有RefCell或事务
+- `store.rs`在同步SQLite事务内维护CAS修订、证据、状态、历史与删除墓碑；transition_many在单个BEGIN IMMEDIATE内验证1..50个唯一ID及预期revision，任一失败全体回滚；不跨await持有RefCell或事务
 - `mutations.rs`复用事务内插入/合并和删除依赖清理，宿主工具与维护任务不能复制这些不变量
 - `schema.rs`维护唯一SQLite schema，user_version=3，未知更高版本拒绝。v1/v2显式补齐原文、condition_checks和semantic_usage表，不降低版本
 - `original_events`在既有schema初始化时补齐并回填不可变来源元数据，单调sequence供存活reader增量同步其他连接的提交；不返回正文。被删除依赖拒绝的未来派生来源也须事务提交墓碑并失效索引，不能仅丢弃摄取事务
-- `search.rs`提供FTS5、短字面量、可选embedding/rerank融合。任何preview在输出前实时授权；索引不拥有原文
-- `SearchQuery`为v2，携带类型化SearchSelection与当前可见条目ID；来源类别和note作用域先于词法500条、向量500条、待索引100条和结果limit截断，排除来源不占候选名额
+- `search.rs`提供FTS5、短字面量、可选embedding/rerank融合。原文search_originals_filtered在实时授权后、页截断前调用宿主纯约束，不在过滤器发请求或写入。任何preview在输出前实时授权；索引不拥有原文
+- `Entry`为v2，recorded_at_ms是首次发布的UTC毫秒，更新/归档保持，旧JSON缺失保持None不回填
+- `SearchQuery`为v3，增加授权排序结果offset（0..10000）；SearchSelection为v2，from_ms/to_ms含端点，日期先于各类候选截断和远端调用。旧日期未知只在不限制日期时匹配。携带类型化SearchSelection与当前可见条目ID；来源类别和note作用域先于词法500条、向量500条、待索引100条和结果limit截断，排除来源不占候选名额
 - `vector_async.rs`是生产向量评分路径：至多64行/2MiB编码页在线程上解析并计算，页间yield，分数只留前500；不得跨await持有SQLite借用。同步search只用于小规模离线路径
 - `metrics.rs`只为可信宿主提供显式资源采样；sqlite3_db_status的FFI被同步连接借用包围，输出指针不逃逸，禁止跨await或暴露sqlite裸句柄
 - `component.rs`通过component_interface公开ctx_memory/ctx_note/ctx_search；principal为宿主授予，不能从模型参数获取

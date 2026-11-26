@@ -140,6 +140,7 @@ mod tests {
 
     fn entry(id: u64, kind: knowledge::EntryKind) -> knowledge::Entry {
         knowledge::Entry {
+            recorded_at_ms: None,
             id,
             revision: 7,
             kind,

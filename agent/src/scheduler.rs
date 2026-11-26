@@ -93,6 +93,8 @@ impl Engine {
         let mut message = Message::text("user", title);
         message.blocks = t.blocks.clone();
         let session = self.snapshot.sessions.get_mut(&a.session).unwrap();
+        message.run = Some(id);
+        message.recorded_at_ms = Some(crate::now_ms());
         session.messages.push(message);
         session.context_revision += 1;
         let owner = self.snapshot.agents.get_mut(&agent).unwrap();

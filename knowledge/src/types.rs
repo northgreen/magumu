@@ -110,8 +110,11 @@ pub enum Verification {
 
 /// 带 CAS 修订与来源证据的持久条目
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "knowledge.entry", version = 1)]
+#[component_value(name = "knowledge.entry", version = 2)]
 pub struct Entry {
+    /// 知识首次发布的UTC毫秒；旧记录未知，不以重新读取时间回填。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at_ms: Option<u64>,
     /// 项目库内的稳定 ID
     pub id: u64,
     /// 每次发布递增，更新方必须提供预期值

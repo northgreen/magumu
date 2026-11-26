@@ -84,14 +84,10 @@ impl Worker {
         .await?;
         rx.await.map_err(|_| Error::Interrupted)??;
         prepared.request.messages = messages;
-        let runtime = prepared
-            .request
-            .messages
-            .len()
-            .checked_sub(1)
-            .filter(|index| {
-                prepared.request.messages[*index] == crate::runtime_context_message(&prepared.live)
-            });
+        // 默认物化器按契约将实时状态追加在末尾；外部投影器不猜正文。
+        let runtime = materialized
+            .then(|| prepared.request.messages.len().checked_sub(1))
+            .flatten();
         prepared.context_usage = Some(crate::ContextUsage::attribute(
             &prepared.request,
             tokens,
@@ -102,6 +98,7 @@ impl Worker {
                 materialized,
                 runtime,
                 run: Some(self.run),
+                draft: None,
             },
         ));
         prepared.over_budget = tokens > prepared.builder.budget()?;
@@ -313,6 +310,7 @@ impl Worker {
                 messages: vec![Message {
                     blocks: vec![],
                     replay,
+                    recorded_at_ms: None,
                     run: Some(self.run),
                     finish: Some(finish),
                     role: "assistant".into(),
@@ -527,6 +525,7 @@ impl Worker {
             messages: vec![Message {
                 blocks,
                 replay: None,
+                recorded_at_ms: None,
                 run: Some(self.run),
                 finish: None,
                 role: "tool".into(),

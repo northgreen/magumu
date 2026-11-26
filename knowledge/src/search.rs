@@ -23,8 +23,10 @@ pub struct VectorIdentity {
 }
 /// 受限查询；已可见 ID 由宿主按实际投影冻结，不是模型的授权列表
 #[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "knowledge.query", version = 2)]
+#[component_value(name = "knowledge.query", version = 3)]
 pub struct SearchQuery {
+    /// 已授权排序结果的分页偏移，最大10000；不改变候选授权规则。
+    pub offset: u32,
     /// 最多 4096 字节的查询文本，可直接使用 #ID
     pub text: String,
     /// 返回条数，必须为 1..=100
@@ -36,8 +38,12 @@ pub struct SearchQuery {
 }
 /// 候选约束在任何名额截断或远端调用前应用；None保留完整本地检索。
 #[derive(Clone, Debug, Default, ComponentValue)]
-#[component_value(name = "knowledge.search_selection", version = 1)]
+#[component_value(name = "knowledge.search_selection", version = 2)]
 pub struct SearchSelection {
+    /// 首次发布UTC毫秒下界，包含端点；有日期限制时未知日期不匹配。
+    pub from_ms: Option<u64>,
+    /// 首次发布UTC毫秒上界，包含端点。
+    pub to_ms: Option<u64>,
     /// None 不限制类型，Some 空列表不接受任何类型
     pub kinds: Option<Vec<SearchKind>>,
     /// 只限制 note 的会话范围，不授予原文权限
@@ -57,6 +63,14 @@ pub enum SearchKind {
 impl SearchSelection {
     /// 仅检查 entry 的类型和 note 范围，不校验状态、权限或墓碑
     pub fn permits(&self, entry: &Entry) -> bool {
+        if (self.from_ms.is_some() || self.to_ms.is_some())
+            && !entry.recorded_at_ms.is_some_and(|time| {
+                self.from_ms.is_none_or(|from| time >= from)
+                    && self.to_ms.is_none_or(|to| time <= to)
+            })
+        {
+            return false;
+        }
         let kind = match &entry.kind {
             EntryKind::Memory(_) => SearchKind::Memory,
             EntryKind::Note { session, .. } => {
@@ -114,6 +128,7 @@ impl KnowledgeStore {
             identity,
             note_scope,
             &SearchQuery {
+                offset: 0,
                 text: String::new(),
                 limit: 100,
                 visible: vec![],
@@ -221,7 +236,8 @@ impl KnowledgeStore {
         embedding: Option<&dyn Embedding>,
         reranker: Option<&dyn Reranker>,
     ) -> Result<Vec<SearchHit>> {
-        if query.limit == 0 || query.limit > 100 || query.text.len() > 4096 {
+        if query.limit == 0 || query.limit > 100 || query.offset > 10000 || query.text.len() > 4096
+        {
             return Err(Error::Invalid(
                 "搜索limit需1..100，query不超过4096字节".into(),
             ));
@@ -232,9 +248,9 @@ impl KnowledgeStore {
         }
         let visible: BTreeSet<_> = query.visible.iter().copied().collect();
         let candidate_limit = if reranker.is_some() {
-            100
+            100usize.max(query.offset as usize + query.limit as usize)
         } else {
-            query.limit as usize
+            query.offset as usize + query.limit as usize
         };
         let mut hits = self.authorized_hits(
             principal,
@@ -263,8 +279,11 @@ impl KnowledgeStore {
             self.get(principal, hit.entry.id)
                 .is_ok_and(|entry| entry == hit.entry)
         });
-        hits.truncate(query.limit as usize);
-        Ok(hits)
+        Ok(hits
+            .into_iter()
+            .skip(query.offset as usize)
+            .take(query.limit as usize)
+            .collect())
     }
 
     pub(crate) fn lexical_scores(&self, query: &SearchQuery) -> Result<BTreeMap<u64, f64>> {
@@ -396,7 +415,10 @@ fn lexical_lane(
     for id in rows {
         let id = id?;
         if query.visible.contains(&id)
-            || ((query.selection.kinds.is_some() || query.selection.note_scope.is_some())
+            || ((query.selection.kinds.is_some()
+                || query.selection.note_scope.is_some()
+                || query.selection.from_ms.is_some()
+                || query.selection.to_ms.is_some())
                 && !query.selection.permits(&load(db, id)?))
         {
             continue;

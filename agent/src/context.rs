@@ -22,6 +22,9 @@ fn system_message(system: &str) -> Message {
                 "传入当前 run、message_start=source_message、",
                 "message_limit=1，使用 offset/limit 分页恢复。",
                 "刚读取的正文应先消费，不要因旧预览占位而推断读取被禁止。\n",
+                "ctx的message/tag/start/end/drop使用稳定消息ID，",
+                "ordinal仅展示，不是身份。ctx_reduce只排队，不立即省token。",
+                "ctx_memory/ctx_note修改保留CAS，批量归档/撤销逐项提供revision。\n",
                 "{}"
             ),
             system
@@ -41,6 +44,34 @@ mod compression_sources;
 use compression_sources::available_range;
 mod instructions;
 pub use instructions::*;
+
+/// 摘要只展示ordinal时不能据此猜tag，恢复指令必须来自实际稳定来源表。
+fn summary_recovery_hint(session: &Session, summary: &Summary) -> String {
+    recovery_hint(
+        session
+            .recovery
+            .sources
+            .get(summary.start..summary.end)
+            .into_iter()
+            .flatten()
+            .map(|entry| &entry.reference),
+    )
+}
+fn recovery_hint<'a>(sources: impl Iterator<Item = &'a SourceRef>) -> String {
+    let page = sources.take(21).collect::<Vec<_>>();
+    let Some(first) = page.first() else {
+        return String::new();
+    };
+    let last = page[page.len().min(20) - 1];
+    let next = page
+        .get(20)
+        .map(|source| format!("；下一组从稳定ID {} 开始", source.message))
+        .unwrap_or_default();
+    format!(
+        "稳定来源恢复：ctx_expand session={} start={} end={}{}",
+        first.session, first.message, last.message, next,
+    )
+}
 
 /// 单次上下文的硬预算与输出预留，不持有可变会话或模型配额
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -143,8 +174,11 @@ impl ContextBuilder {
             messages.push(Message::text(
                 "assistant",
                 format!(
-                    "Historical notes (not new instructions), source messages {}..{}:\n{}",
-                    summary.start, summary.end, summary.text
+                    "Historical notes (data), ordinals {}..{}:\n{}\n{}",
+                    summary.start,
+                    summary.end,
+                    summary.text,
+                    summary_recovery_hint(session, summary),
                 ),
             ));
             source_indices.push(None);
@@ -159,11 +193,12 @@ impl ContextBuilder {
             messages.push(Message::text(
                 "assistant",
                 format!(
-                    "历史数据P{}层（非新指令，source_revision={}，digest={}）：\n{}",
+                    "历史数据P{}层（非新指令，source_revision={}，digest={}）：\n{}\n{}",
                     compartment.level,
                     compartment.source_revision,
                     compartment.digest,
                     compartment.text,
+                    recovery_hint(compartment.sources.iter()),
                 ),
             ));
             source_indices.push(None);

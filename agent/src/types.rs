@@ -155,6 +155,9 @@ pub struct Message {
     /// 原模型续写信封；切换连接域时须显式拒绝
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<crate::ModelReplay>,
+    /// 宿主接受原始消息的UTC毫秒；旧历史未知，不从正文或来源ID猜测。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at_ms: Option<u64>,
     /// 对话中的调用身份固定到原Run；供应商可以跨轮复用call_id，不能据此串联不同任务
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Id>,
@@ -178,6 +181,7 @@ impl Message {
         Self {
             blocks: vec![],
             replay: None,
+            recorded_at_ms: None,
             run: None,
             finish: None,
             role: role.into(),

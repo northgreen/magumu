@@ -35,12 +35,14 @@ impl KnowledgeRuntime {
         original_principal: String,
         search: knowledge::SearchQuery,
         mut page: SearchPage,
+        page_size: usize,
     ) -> crate::runner::Authorization {
         let runtime = self.clone();
         let semantic = self.semantic.borrow().clone().unwrap();
         let (mut tx, rx) = tokio::sync::oneshot::channel();
         tokio::task::spawn_local(async move {
             let cancel = semantic.application.cancellation().child_token();
+            let offset = search.offset as usize;
             let work = runtime.semantic_search(
                 &semantic,
                 &principal,
@@ -55,7 +57,13 @@ impl KnowledgeRuntime {
                 result = work => result,
             };
             cancel.cancel();
-            let _ = tx.send(result.map(|()| crate::components::policy::Answer::Knowledge { page }));
+            let _ = tx.send(result.map(|()| {
+                if page.entries.len() > page_size {
+                    page.next_offset = Some((offset + page_size) as u64);
+                    page.entries.truncate(page_size);
+                }
+                crate::components::policy::Answer::Knowledge { page }
+            }));
         });
         crate::runner::Authorization::Pending(rx)
     }

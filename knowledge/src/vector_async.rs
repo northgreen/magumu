@@ -19,7 +19,8 @@ impl KnowledgeStore {
         vector: Vec<f32>,
         cancel: CancellationToken,
     ) -> Result<Vec<SearchHit>> {
-        if query.limit == 0 || query.limit > 100 || query.text.len() > 4096 {
+        if query.limit == 0 || query.limit > 100 || query.offset > 10000 || query.text.len() > 4096
+        {
             return Err(Error::Invalid("搜索limit/query边界".into()));
         }
         validate_vector(&identity, &vector)?;
@@ -75,7 +76,7 @@ impl KnowledgeStore {
             scores,
             &visible,
             &query.selection,
-            query.limit as usize,
+            query.offset as usize + query.limit as usize,
         )?;
         // SQLite页之间可发生更新/撤权；旧向量不能把新正文误当成原版本。
         hits.retain(|hit| {
@@ -83,7 +84,11 @@ impl KnowledgeStore {
                 .get(&hit.entry.id)
                 .is_none_or(|revision| *revision == hit.entry.revision)
         });
-        Ok(hits)
+        Ok(hits
+            .into_iter()
+            .skip(query.offset as usize)
+            .take(query.limit as usize)
+            .collect())
     }
     fn vector_page(&self, identity: &VectorIdentity, after: u64) -> Result<Vec<VectorRow>> {
         let db = self.db.borrow();

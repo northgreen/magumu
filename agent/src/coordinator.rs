@@ -25,6 +25,13 @@ pub(crate) enum Input {
         catalog: Vec<ToolSpec>,
         reply: oneshot::Sender<Result<crate::runner::InspectionSeed>>,
     },
+    /// 可信用户ctx边缘；不把此通道或principal暴露给模型/普通扩展。
+    ContextTool {
+        agent: Id,
+        tool: ContextTool,
+        arguments: serde_json::Value,
+        reply: oneshot::Sender<Result<crate::runner::Authorization>>,
+    },
     DurableSnapshot(oneshot::Sender<Result<Snapshot>>),
     Worker(crate::runner::WorkerEvent),
     Stop(
@@ -680,6 +687,15 @@ fn start_host_with_knowledge(
                     reply,
                 } => {
                     let _ = reply.send(engine.inspection_seed(agent, catalog));
+                }
+                Input::ContextTool {
+                    agent,
+                    tool,
+                    arguments,
+                    reply,
+                } => {
+                    let result = engine.user_context_tool(agent, tool, arguments);
+                    engine.confirm(reply, result);
                 }
                 Input::DurableSnapshot(reply) => {
                     let result = engine.synchronize_sources();
