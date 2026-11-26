@@ -1,11 +1,14 @@
 //! Responses 事件状态机；只有可信 completed 后才发布工具
 use super::*;
+mod items;
 
 pub(super) struct Parser {
     names: BTreeMap<String, String>,
     domain: String,
     text: BTreeMap<(u64, u64), String>,
     items: BTreeMap<u64, Value>,
+    done: std::collections::BTreeSet<u64>,
+    arguments: BTreeMap<u64, items::Arguments>,
     total: usize,
 }
 impl Parser {
@@ -18,6 +21,8 @@ impl Parser {
             domain,
             text: BTreeMap::new(),
             items: BTreeMap::new(),
+            done: Default::default(),
+            arguments: BTreeMap::new(),
             total: 0,
         }
     }
@@ -32,7 +37,10 @@ impl Parser {
             Some("response.output_text.delta" | "response.refusal.delta") => {
                 self.delta(&value, events).await?;
             }
-            Some("response.output_item.done") => self.item(&value)?,
+            Some("response.output_item.added") => self.item(&value, false)?,
+            Some("response.output_item.done") => self.item(&value, true)?,
+            Some("response.function_call_arguments.delta") => self.argument(&value, false)?,
+            Some("response.function_call_arguments.done") => self.argument(&value, true)?,
             Some("response.completed" | "response.incomplete" | "response.failed") => {
                 self.finish(&value, events).await?;
                 return Ok(true);
@@ -63,32 +71,34 @@ impl Parser {
         self.text.entry(key).or_default().push_str(delta);
         send(events, ModelEvent::Text(delta.into())).await
     }
-    fn item(&mut self, value: &Value) -> Result<()> {
-        let index = index(value, "output_index")?;
-        if self.items.len() >= 128 || self.items.contains_key(&index) {
-            return Err(Error::Protocol("Responses输出项过多或重复".into()));
-        }
-        self.items.insert(index, value["item"].clone());
-        Ok(())
-    }
     async fn finish(&mut self, event: &Value, events: &mpsc::Sender<ModelEvent>) -> Result<()> {
         let response = &event["response"];
         let finish = terminal(event)?;
         if let Some(usage) = usage(&response["usage"])? {
             send(events, ModelEvent::UsageDetails(usage)).await?;
         }
-        if let Some(items) = response["output"].as_array() {
-            self.complete_text(items, events).await?;
-        }
         if let Some(error) = finish.error() {
+            if let Some(items) = response["output"].as_array() {
+                self.complete_text(items, events).await?;
+            }
             send(events, ModelEvent::End(finish)).await?;
             return Err(error);
         }
         let items = response["output"]
             .as_array()
             .ok_or_else(|| Error::Protocol("Responses终态缺少output".into()))?;
+        self.publish_completed(items, events).await
+    }
+    /// 完整校验终态后再补发正文、重放状态和工具，保留先前可信增量。
+    async fn publish_completed(
+        &self,
+        items: &[Value],
+        events: &mpsc::Sender<ModelEvent>,
+    ) -> Result<()> {
+        self.validate_items(items)?;
         let replay = replay(items, self.domain.clone())?;
         let calls = self.calls(items)?;
+        self.complete_text(items, events).await?;
         send(events, ModelEvent::Replay(replay)).await?;
         for call in calls {
             send(events, ModelEvent::Call(call)).await?;

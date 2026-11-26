@@ -47,9 +47,16 @@ impl ModelReplay {
                 }
                 replaced = true;
                 let mut item = item.clone();
-                item["content"] = serde_json::json!([{
-                    "type": "output_text", "text": text, "annotations": []
-                }]);
+                let refusal = item["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(|part| part["type"] == "refusal"));
+                item["content"] = if refusal {
+                    serde_json::json!([{"type": "refusal", "refusal": text}])
+                } else {
+                    serde_json::json!([{
+                        "type": "output_text", "text": text, "annotations": []
+                    }])
+                };
                 Some(item)
             })
             .collect()

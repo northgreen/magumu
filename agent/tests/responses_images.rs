@@ -55,7 +55,10 @@ fn completed(output: Vec<Value>) -> Value {
 async fn respond(socket: &mut tokio::net::TcpStream, event: Value) {
     let body = format!("data: {event}\r\n\r\n");
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        concat!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n",
+            "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        ),
         body.len()
     );
     socket.write_all(header.as_bytes()).await.unwrap();
@@ -163,7 +166,7 @@ async fn scenario() {
             "input_modalities": ["text", "image"]}]
     }))
     .unwrap();
-    let models = components::providers::install(&app, &[provider.clone()])
+    let models = components::providers::install(&app, std::slice::from_ref(&provider))
         .await
         .unwrap();
     let tools = Tools::in_application(app.clone());

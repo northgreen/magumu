@@ -335,16 +335,30 @@ fn invalid(message: &str) -> Error {
 pub(crate) async fn read_path(path: &Path) -> Result<Vec<u8>> {
     use tokio::io::AsyncReadExt;
     let mut file = tokio::fs::File::open(path).await?;
-    if !file.metadata().await?.is_file() {
+    let meta = file.metadata().await?;
+    if !meta.is_file() {
         return Err(invalid("只接受常规文件"));
     }
     let mut bytes = Vec::new();
+    (&mut file).take(32).read_to_end(&mut bytes).await?;
+    let image = is_image(&bytes);
+    let limit = if image { MAX_IMAGE_BYTES } else { 1_048_576 };
+    let too_large = || {
+        if image {
+            invalid("图片超过8MiB")
+        } else {
+            Error::Io("file exceeds 1MiB; use a bounded file adapter".into())
+        }
+    };
+    if meta.len() > limit as u64 {
+        return Err(too_large());
+    }
     (&mut file)
-        .take((MAX_IMAGE_BYTES + 1) as u64)
+        .take((limit + 1 - bytes.len()) as u64)
         .read_to_end(&mut bytes)
         .await?;
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(invalid("文件超过8MiB"));
+    if bytes.len() > limit {
+        return Err(too_large());
     }
     Ok(bytes)
 }

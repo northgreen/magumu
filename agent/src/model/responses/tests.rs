@@ -115,6 +115,69 @@ async fn split_utf8_crlf_and_terminal_text_are_not_duplicated() {
     }
     assert_eq!(text, "图片");
 }
+#[tokio::test]
+async fn interleaved_arguments_bind_item_ids_and_wait_for_completed() {
+    let (tx, mut rx) = mpsc::channel(16);
+    let mut parser = Parser::new(&[], model().domain());
+    for (index, id) in [(0, "a"), (1, "b")] {
+        let mut item = call(id);
+        item["status"] = json!("in_progress");
+        item["arguments"] = json!("");
+        parser
+            .frame(
+                &json!({
+                    "type": "response.output_item.added",
+                    "output_index": index, "item": item,
+                })
+                .to_string(),
+                &tx,
+            )
+            .await
+            .unwrap();
+    }
+    for delta in ["{", "}"] {
+        for (index, id) in [(0, "a"), (1, "b")] {
+            parser
+                .frame(
+                    &json!({
+                        "type": "response.function_call_arguments.delta",
+                        "output_index": index, "item_id": format!("fc_{id}"),
+                        "delta": delta,
+                    })
+                    .to_string(),
+                    &tx,
+                )
+                .await
+                .unwrap();
+        }
+    }
+    for (index, id) in [(0, "a"), (1, "b")] {
+        parser
+            .frame(
+                &json!({
+                    "type": "response.output_item.done", "output_index": index,
+                    "item": call(id),
+                })
+                .to_string(),
+                &tx,
+            )
+            .await
+            .unwrap();
+    }
+    assert!(rx.try_recv().is_err(), "done不能提前发布工具");
+    parser
+        .frame(&completed(json!([call("a"), call("b")])).to_string(), &tx)
+        .await
+        .unwrap();
+    drop(tx);
+    let mut count = 0;
+    while let Some(event) = rx.recv().await {
+        if let ModelEvent::Call(_) = event {
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+}
 #[test]
 fn body_replays_original_items_and_rejects_foreign_domain() {
     let model = model();

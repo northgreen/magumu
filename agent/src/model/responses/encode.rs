@@ -42,7 +42,7 @@ impl ResponsesModel {
         self.0.cache.apply(
             &mut body,
             &self.0.endpoint,
-            &format!("responses:{}", self.0.provider),
+            &self.domain(),
             request.cache_key.as_deref(),
         )?;
         // Responses 的用量在终态中提供，禁止发送 Chat 的 stream_options

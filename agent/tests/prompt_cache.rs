@@ -148,7 +148,7 @@ impl Model for RecordingModel {
                 output: 4,
                 cache_read: Some(60),
                 cache_write: Some(10),
-                reasoning: None,
+                reasoning: Some(2),
             };
             for event in [
                 ModelEvent::UsageDetails(usage.clone()),
@@ -233,7 +233,8 @@ async fn recovery_scenario() {
     for run in state.runs.values() {
         assert_eq!(run.state, RunState::Completed);
         assert_eq!(run.input_tokens, 100, "重复usage不能使总量翻倍");
-        assert_eq!(run.output_tokens, 4);
+        assert_eq!(run.output_tokens, 4, "推理分项不能额外累加到输出");
+        assert_eq!(run.requests[0].usage.as_ref().unwrap().reasoning, Some(2));
         assert_eq!(run.requests[0].usage.as_ref().unwrap().cache_read, Some(60));
     }
     client.shutdown().await.unwrap();

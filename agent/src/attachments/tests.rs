@@ -6,6 +6,16 @@ fn png() -> Vec<u8> {
     image.write_to(&mut bytes, ImageFormat::Png).unwrap();
     bytes.into_inner()
 }
+#[tokio::test]
+async fn text_read_keeps_utf8_bytes_and_original_one_mib_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("text.png");
+    std::fs::write(&path, "文字内容").unwrap();
+    assert_eq!(read_path(&path).await.unwrap(), "文字内容".as_bytes());
+    std::fs::write(&path, vec![b'x'; 1_048_577]).unwrap();
+    assert!(matches!(read_path(&path).await, Err(Error::Io(message))
+        if message == "file exceeds 1MiB; use a bounded file adapter"));
+}
 #[test]
 fn dedup_restart_missing_corrupt_and_gc_are_explicit() {
     let directory = tempfile::tempdir().unwrap();

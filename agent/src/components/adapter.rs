@@ -347,19 +347,26 @@ pub async fn install_builtin_with_attachments(
         .interfaces()
         .declare_contract(super::model::observer_contract())
         .map_err(|error| Error::Protocol(error.to_string()))?;
-    application
-        .install::<BuiltinAdapterAssembly>(BuiltinAdapterAssemblyInputs { attachments })
-        .await
-        .map_err(|error| Error::Protocol(error.to_string()))?;
+    // 每个API各有独立core owner，可单独诊断与退役，不捆绑两种协议
+    for name in [OPENAI, RESPONSES] {
+        application
+            .install::<BuiltinAdapterAssembly>(BuiltinAdapterAssemblyInputs {
+                name: name.into(),
+                attachments: attachments.clone(),
+            })
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+    }
     Ok(())
 }
 #[derive(composition_host::Component)]
 #[component(
-    contracts = vec![contract(OPENAI, ADAPTER_PROTOCOL_MAJOR),
-        contract(RESPONSES, ADAPTER_PROTOCOL_MAJOR)],
+    contracts = vec![contract(&inputs.name, ADAPTER_PROTOCOL_MAJOR)],
     exports = export_builtin_adapter
 )]
 struct BuiltinAdapterAssembly {
+    #[input]
+    name: String,
     #[input]
     attachments: crate::AttachmentStore,
 }
@@ -368,22 +375,18 @@ fn export_builtin_adapter(
     owner: GuestContext,
     executor: composition_compat::LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    [OPENAI, RESPONSES]
-        .into_iter()
-        .map(|name| {
-            let adapter = Rc::new(AdapterFactory {
-                attachments: instance.attachments.clone(),
-                responses: name == RESPONSES,
-                pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
-                executor: executor.clone(),
-            });
-            adapter.export_owned(
-                &executor,
-                owner.core_owner(),
-                contract(name, ADAPTER_PROTOCOL_MAJOR).interface,
-            )
-        })
-        .collect()
+    let adapter = Rc::new(AdapterFactory {
+        attachments: instance.attachments.clone(),
+        responses: instance.name == RESPONSES,
+        pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
+        executor: executor.clone(),
+    });
+    let object = adapter.export_owned(
+        &executor,
+        owner.core_owner(),
+        contract(&instance.name, ADAPTER_PROTOCOL_MAJOR).interface,
+    )?;
+    Ok(vec![object])
 }
 pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {
     let client = AdapterFactoryClient::new_at(

@@ -1,5 +1,7 @@
 //! 图片只在供应商HTTP边界编码；工具图片显式适配为随后user视觉输入
 use super::*;
+#[cfg(test)]
+mod tests;
 use crate::ContentBlock;
 use base64::Engine;
 impl HttpModel {
