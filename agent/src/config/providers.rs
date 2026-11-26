@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 /// 严格 Provider 连接策略；聊天和语义能力复用同一并发槽
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, remote = "Self")]
+#[schemars(transform = provider_models_schema)]
 pub struct ProviderConfig {
     /// 唯一Provider名称；组合身份生成的core接口最多256字节，
     /// 组合约束及唯一性由ProviderConfig::validate核对
@@ -37,8 +38,11 @@ pub struct ProviderConfig {
     #[serde(default = "object")]
     #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
     pub options: serde_json::Value,
-    /// 各模型身份和预算
-    #[schemars(length(min = 1))]
+    /// 显式模型列表发现设置；省略时不启用，不从生成地址推断路径
+    #[serde(default)]
+    pub discovery: Option<crate::discovery::DiscoverySettings>,
+    /// 各模型身份和预算；启用 discovery 时可留空，仅保存待配置候选
+    #[serde(default)]
     #[schemars(with = "Vec<crate::model_catalog::RawModelDeclaration>")]
     pub models: Vec<ModelConfig>,
 }
@@ -139,6 +143,22 @@ fn retry_statuses(schema: &mut schemars::Schema) {
     );
 }
 
+/// 只有显式启用发现才允许尚未配置正式模型；Schema 与运行时保持一致。
+fn provider_models_schema(schema: &mut schemars::Schema) {
+    schema.insert(
+        "anyOf".into(),
+        serde_json::json!([
+            {
+                "required": ["discovery"],
+                "properties": {"discovery": {"type": "object"}}
+            },
+            {
+                "required": ["models"],
+                "properties": {"models": {"minItems": 1}}
+            }
+        ]),
+    );
+}
 fn default_adapter_major() -> u32 {
     crate::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
@@ -206,6 +226,9 @@ impl ProviderConfig {
     /// 校验连接、超时、重试、并发和模型唯一性，不发网络请求
     pub fn validate(&self) -> Result<()> {
         self.timeouts.validate()?;
+        if let Some(settings) = &self.discovery {
+            settings.validate()?;
+        }
         if !identity(&self.name)
             || !identity(&self.adapter)
             || self.adapter_version == 0
@@ -213,7 +236,7 @@ impl ProviderConfig {
                 > 256
             || self.max_concurrent == 0
             || self.max_concurrent > MAX_CONCURRENT
-            || self.models.is_empty()
+            || (self.models.is_empty() && self.discovery.is_none())
             || !self.options.is_object()
             || self.endpoint.trim().is_empty()
             || self.retry.max_attempts == 0

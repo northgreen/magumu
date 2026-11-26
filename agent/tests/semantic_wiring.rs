@@ -200,6 +200,7 @@ fn configuration(base: &str) -> Config {
         retry: Default::default(),
         max_concurrent: 1,
         options: json!({}),
+        discovery: None,
         models: vec![ModelConfig {
             input_modalities: None,
             name: "chat".into(),

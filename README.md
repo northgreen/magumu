@@ -63,6 +63,7 @@ cargo run -p next-agents -- config check --config app/config.example.json
 
 关联JSONLS后可获得字段补全、悬浮说明和诊断。
 第三方配置、离线发布物与读取授权见[配置指南](app/CONFIGURATION.md)。
+显式刷新 `/v1/models` 待配置候选见[模型发现](app/MODEL_DISCOVERY.md)。
 打包脚本同时安装Schema和中文参考，组件开发入口见[配置基础库](config/README.md)。
 
 ## 组件组合示例

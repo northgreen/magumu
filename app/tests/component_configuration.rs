@@ -57,6 +57,7 @@ fn fixture(root: &Path) -> Value {
 
 #[test]
 fn adapter_published_schemas_extend_offline_provider_validation_and_documentation() {
+    let major = next_agent::components::adapter::ADAPTER_PROTOCOL_MAJOR;
     let directory = tempfile::tempdir().unwrap();
     let code = directory.path().join("adapter.module");
     let bytes = b"not executable; offline discovery must never load this file";
@@ -72,7 +73,7 @@ fn adapter_published_schemas_extend_offline_provider_validation_and_documentatio
     });
     std::fs::write(discovery::publication_path(&code), json!({
         "version":1, "backend":"native",
-        "interface":next_agent::components::adapter::interface("future", 2),
+        "interface":next_agent::components::adapter::interface("future", major),
         "source_sha256":format!("{:x}", Sha256::digest(bytes)),
         "schema":{"description":"此Adapter不接受实例设置。", "type":"object", "additionalProperties":false},
         "adapter_options_schema":options, "model_parameters_schema":parameters,
@@ -80,7 +81,7 @@ fn adapter_published_schemas_extend_offline_provider_validation_and_documentatio
     let mut document = serde_json::to_value(Config::demo()).unwrap();
     document["components"] = json!([{
         "name":"future", "backend":"native", "path":code,
-        "target":{"kind":"adapter", "api_type":"future", "version":2}
+        "target":{"kind":"adapter", "api_type":"future", "version":major}
     }]);
     document["providers"] = json!([{
         "name":"local", "adapter":"future", "endpoint":"http://127.0.0.1:1/v1",

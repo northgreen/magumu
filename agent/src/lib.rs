@@ -16,6 +16,8 @@ mod context_tools;
 pub use context_tools::ContextTool;
 mod context_usage;
 mod coordinator;
+/// 显式模型列表发现、候选与独立缓存；不发布运行模型
+pub mod discovery;
 mod dispatch;
 mod inspection;
 pub mod instructions;

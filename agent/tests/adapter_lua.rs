@@ -9,7 +9,8 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        let contract = components::adapter::contract("lua-api", 3);
+        let contract =
+            components::adapter::contract("lua-api", components::adapter::ADAPTER_PROTOCOL_MAJOR);
         let interface = contract.interface.key();
         app.interfaces().declare_contract(contract).unwrap();
         let source = format!(

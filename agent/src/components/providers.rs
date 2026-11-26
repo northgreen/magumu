@@ -60,11 +60,20 @@ pub(crate) async fn acquire_budget(
     provider: &str,
     observer: Object,
 ) -> Result<ProviderPermit> {
+    acquire_budget_cancellable(application, provider, observer, &CancellationToken::new()).await
+}
+/// 将短作用域排队取消绑定到调用方；调用完成仍独立唤醒配额观察者。
+pub(crate) async fn acquire_budget_cancellable(
+    application: &Application,
+    provider: &str,
+    observer: Object,
+    cancellation: &CancellationToken,
+) -> Result<ProviderPermit> {
     let scope = application
         .scope("provider.budget", vec!["agent.provider_budget/v1".into()])
         .await
         .map_err(bridge)?;
-    let stop = CancellationToken::new();
+    let stop = cancellation.child_token();
     let observer = Rc::new(AttemptObserver {
         observer,
         published: Rc::new(Cell::new(false)),
@@ -516,7 +525,7 @@ fn attempt_observer(
     })
     .export(&application.executor(), owner)
 }
-fn retryable(result: &Result<()>, policy: &RetryPolicy) -> bool {
+pub(crate) fn retryable(result: &Result<()>, policy: &RetryPolicy) -> bool {
     match result {
         Err(Error::ModelHttp { status, .. }) => policy.statuses.contains(status),
         Err(Error::ModelTransport { .. }) => policy.transport_errors,
@@ -526,7 +535,7 @@ fn retryable(result: &Result<()>, policy: &RetryPolicy) -> bool {
 /// 已解析的 Retry-After 优先（含 0），仅截到 max_delay_ms，不加抖动。
 /// 否则 initial * 2^(attempt-1)，指数最多 16，再加 0..=base/4
 /// 毫秒时钟抖动；基数和最终结果都截到 max_delay_ms。
-fn retry_delay(result: &Result<()>, policy: &RetryPolicy, attempt: u32) -> u64 {
+pub(crate) fn retry_delay(result: &Result<()>, policy: &RetryPolicy, attempt: u32) -> u64 {
     if let Err(Error::ModelHttp {
         retry_after_ms: Some(delay),
         ..

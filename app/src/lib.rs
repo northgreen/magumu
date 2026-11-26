@@ -4,4 +4,6 @@
 pub mod configuration;
 pub mod knowledge;
 pub mod model_catalog;
+/// 显式模型发现与离线候选命令
+pub mod model_discovery;
 pub mod sources;

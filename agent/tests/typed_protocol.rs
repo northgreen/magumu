@@ -41,6 +41,9 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         );
         contract.validate().unwrap();
     }
+    let adapter = components::adapter::contract("openai-chat-completions", 3);
+    assert_eq!(adapter.interface.major, 3);
+    adapter.validate().unwrap();
     let model = components::model::contract("protocol");
     assert_eq!(
         model.methods["generate"].arguments[0],

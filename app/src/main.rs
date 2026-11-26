@@ -25,6 +25,21 @@ async fn run() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("config") {
         return configuration::command(std::env::args().skip(2));
     }
+    let mut arguments = std::env::args().skip(1);
+    let model_command = if std::env::args().nth(1).as_deref() == Some("models") {
+        arguments.next();
+        let command = arguments.next().unwrap_or_else(|| "list".into());
+        if !matches!(command.as_str(), "list" | "discover") {
+            return Err(Error::Configuration(
+                "models list|discover --provider NAME".into(),
+            ));
+        }
+        Some(command)
+    } else {
+        None
+    };
+    let mut discovery_provider = None;
+    let mut discovery_cache = None;
     let mut config_path = None;
     let mut trust_project = false;
     let mut trust_components = Vec::new();
@@ -40,9 +55,21 @@ async fn run() -> Result<()> {
     let mut log_directory = None;
     let mut no_log = false;
     let mut log_level = std::env::var("NEXT_AGENTS_LOG").unwrap_or_else(|_| "info".into());
-    let mut args = std::env::args().skip(1);
+    let mut args = arguments;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--provider" if model_command.is_some() => {
+                discovery_provider = Some(
+                    args.next()
+                        .ok_or_else(|| Error::Configuration("--provider NAME".into()))?,
+                );
+            }
+            "--cache" if model_command.is_some() => {
+                discovery_cache =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        Error::Configuration("--cache DIRECTORY".into())
+                    })?));
+            }
             "--trust-component" => {
                 trust_components.push(PathBuf::from(args.next().ok_or_else(|| {
                     Error::Configuration("--trust-component 清单.json（明确批准全产品权限）".into())
@@ -107,6 +134,7 @@ async fn run() -> Result<()> {
                     "[--model PROVIDER/MODEL]（本次启动选择，不改配置）\n",
                     "配置工具：next-agents config schema|docs|check（不启动业务）\n",
                     "模型目录：next-agents config models import-pi|list|show\n",
+                    "模型候选：models list|discover --provider NAME [--config FILE]\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
                     "[--prompt TEXT] [--trust-project]\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
@@ -230,6 +258,22 @@ async fn run() -> Result<()> {
             next_agent::components::providers::install(&application, &config.providers).await?,
         );
         let model = requested_model.clone().unwrap_or_default();
+        let discovery_directory = discovery_cache
+            .clone()
+            .unwrap_or_else(|| directories.cache.join("model-discovery"));
+        if let Some(command) = &model_command {
+            let text = next_agents::model_discovery::execute(
+                &application,
+                &config.providers,
+                &discovery_directory,
+                command,
+                discovery_provider.as_deref(),
+            )
+            .await?;
+            print!("{text}");
+            return Ok(());
+        }
+        let discovery_providers = config.providers.clone();
         if journal_path.is_none() && !memory {
             let root = workspace_root(&workspace)?;
             let hash = root
@@ -372,6 +416,13 @@ async fn run() -> Result<()> {
                         .await?;
                     manager.install_commands(&parent).await?;
                     sources::commands::install(&setup_application, &parent).await?;
+                    next_agents::model_discovery::commands::install(
+                        &setup_application,
+                        &parent,
+                        discovery_providers,
+                        discovery_directory,
+                    )
+                    .await?;
                     next_agents::knowledge::commands::install(
                         &setup_application,
                         &parent,

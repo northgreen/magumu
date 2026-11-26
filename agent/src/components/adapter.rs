@@ -361,7 +361,10 @@ pub async fn install_builtin_with_attachments(
 }
 #[derive(composition_host::Component)]
 #[component(
-    contracts = vec![contract(&inputs.name, ADAPTER_PROTOCOL_MAJOR)],
+    contracts = vec![
+        contract(&inputs.name, ADAPTER_PROTOCOL_MAJOR),
+        crate::discovery::protocol::contract(&inputs.name),
+    ],
     exports = export_builtin_adapter
 )]
 struct BuiltinAdapterAssembly {
@@ -381,12 +384,15 @@ fn export_builtin_adapter(
         pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
         executor: executor.clone(),
     });
-    let object = adapter.export_owned(
+    let factory = adapter.export_owned(
         &executor,
         owner.core_owner(),
         contract(&instance.name, ADAPTER_PROTOCOL_MAJOR).interface,
     )?;
-    Ok(vec![object])
+    let discovery = crate::discovery::protocol::export_openai(
+        &instance.name, &executor, owner,
+    )?;
+    Ok(vec![factory, discovery])
 }
 pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {
     let client = AdapterFactoryClient::new_at(
