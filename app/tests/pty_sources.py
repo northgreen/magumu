@@ -55,7 +55,6 @@ def main():
         process = subprocess.Popen(
             [
                 str(BINARY),
-                "--demo",
                 "--memory",
                 "--log-dir",
                 str(root / "log"),

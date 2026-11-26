@@ -140,15 +140,6 @@ impl Client {
         receiver.await.map_err(|_| Error::Interrupted)?
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
-        let available = crate::components::model_directory::snapshot(&self.application)
-            .await?
-            .into_iter()
-            .map(|entry| entry.alias)
-            .collect();
-        self.tx
-            .send(Input::ModelAvailability(available))
-            .await
-            .map_err(|_| Error::Interrupted)?;
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::Snapshot(tx))
@@ -420,6 +411,7 @@ fn start_host_with_knowledge(
         snapshot.lua_tools.push(definition.clone());
     }
     snapshot.default_model = config.default_model.clone();
+    snapshot.model_metadata = config.model_metadata.clone();
     snapshot.default_model_source = if config.default_model.is_some() {
         "configuration"
     } else {
@@ -512,10 +504,6 @@ fn start_host_with_knowledge(
                     engine.update_model_availability(
                         entries.into_iter().map(|entry| entry.alias).collect(),
                     );
-                    let ids = engine.snapshot.agents.keys().copied().collect::<Vec<_>>();
-                    for id in ids {
-                        let _ = engine.resolve_agent_model(id);
-                    }
                 }
                 Err(error) => {
                     engine.storage_error = Some(error);

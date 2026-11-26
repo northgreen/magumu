@@ -50,8 +50,13 @@ impl ModelDirectory {
 struct ModelDirectoryControl {
     aliases: Rc<RefCell<Vec<String>>>,
 }
-#[component_interface(namespace = "agent", name = "model_directory_control", version = 1)]
+#[component_interface(namespace = "agent", name = "model_directory_control", version = 2)]
 impl ModelDirectoryControl {
+    /// 显式卸载移除顺序槽；同名重新发布追加到末尾。
+    pub fn remove(&self, alias: String) -> composition_compat::Result<()> {
+        self.aliases.borrow_mut().retain(|known| known != &alias);
+        Ok(())
+    }
     pub fn declare(&self, alias: String) -> composition_compat::Result<()> {
         if alias.is_empty()
             || alias.len() > 256
@@ -97,8 +102,15 @@ pub async fn ensure(application: &Application) -> Result<()> {
 }
 /// 将显式已知别名登记到应用目录；回执归应用根而非临时查询Scope
 pub async fn declare(application: &Application, alias: &str) -> Result<()> {
+    change(application, alias, false).await
+}
+/// 管理器成功卸载后移除顺序槽；替换路径不调用此方法。
+pub async fn remove(application: &Application, alias: &str) -> Result<()> {
+    change(application, alias, true).await
+}
+async fn change(application: &Application, alias: &str, remove: bool) -> Result<()> {
     ensure(application).await?;
-    let interface = "agent.model_directory_control/v1";
+    let interface = "agent.model_directory_control/v2";
     let scope = application
         .scope("model.metadata", vec![interface.into()])
         .await
@@ -106,7 +118,11 @@ pub async fn declare(application: &Application, alias: &str) -> Result<()> {
     let result = async {
         let object = scope.require(interface).await.map_err(bridge)?;
         let client = ModelDirectoryControlClient::new(object, scope.context()).map_err(bridge)?;
-        client.declare(alias.to_owned()).await.map_err(bridge)
+        if remove {
+            client.remove(alias.to_owned()).await.map_err(bridge)
+        } else {
+            client.declare(alias.to_owned()).await.map_err(bridge)
+        }
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);

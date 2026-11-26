@@ -127,6 +127,22 @@ impl Catalog {
         self.definitions.get(id)
     }
 
+    /// 离线所选目录嵌入引用候选；默认模型只给示例，缺失目标仍允许回退。
+    pub fn model_candidates(&mut self, document: &Value) -> Result<()> {
+        let definition = self.definitions.get("agent").expect("agent declaration");
+        let mut schema = definition
+            .schema
+            .clone()
+            .into_json()
+            .expect("Schema is JSON");
+        super::model_schema::annotate(&mut schema, document)?;
+        let definition = Definition::new("agent", schema.clone()).map_err(configuration_error)?;
+        relocate(&mut schema, "#/definitions/agent");
+        self.root["definitions"]["agent"] = schema;
+        self.definitions.insert("agent".into(), definition);
+        Ok(())
+    }
+
     /// 编译本次完整集合，嵌套 definitions 互不覆盖。
     pub fn compile(&self) -> Result<CompiledDefinition> {
         self.compile_root(self.composed_schema())

@@ -1,4 +1,6 @@
 //! 真实子进程和回环HTTP验证诊断轮转、错误分类与敏感字段不落盘
+#[path = "fixtures/scripted_model.rs"]
+mod scripted_model;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -16,6 +18,7 @@ fn entries(directory: &Path) -> Vec<serde_json::Value> {
 #[test]
 fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
     let dir = tempfile::tempdir().unwrap();
+    let model = scripted_model::ScriptedModel::start(dir.path());
     let logs = dir.path().join("logs");
     let workspace = dir.path().join("work");
     std::fs::create_dir(&workspace).unwrap();
@@ -24,7 +27,8 @@ fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
         "PRIVATE_FILE_CONTENT",
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = model
+        .command()
         .args([
             "--memory",
             "--headless",
@@ -33,6 +37,8 @@ fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
             "--prompt",
             "PROMPT_SENTINEL",
         ])
+        .arg("--config")
+        .arg(&model.config)
         .arg("--workspace")
         .arg(&workspace)
         .arg("--log-dir")
@@ -150,6 +156,9 @@ fn model_failure_logs_status_and_run_context_without_keys_or_error_body() {
     std::fs::write(&config, configuration.to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
         .args(["--memory", "--headless", "--prompt", "USER_PROMPT_SENTINEL"])
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config-home"))
+        .env("XDG_STATE_HOME", dir.path().join("state-home"))
         .arg("--config")
         .arg(config)
         .arg("--workspace")
@@ -190,12 +199,16 @@ fn model_failure_logs_status_and_run_context_without_keys_or_error_body() {
 #[test]
 fn concurrent_processes_share_complete_jsonl_events() {
     let dir = tempfile::tempdir().unwrap();
+    let model = scripted_model::ScriptedModel::start(dir.path());
     let logs = dir.path().join("logs");
     let mut children = Vec::new();
     for _ in 0..4 {
         children.push(
-            Command::new(env!("CARGO_BIN_EXE_next-agents"))
+            model
+                .command()
                 .args(["--memory", "--headless"])
+                .arg("--config")
+                .arg(&model.config)
                 .arg("--workspace")
                 .arg(dir.path())
                 .arg("--log-dir")
@@ -233,10 +246,14 @@ fn concurrent_processes_share_complete_jsonl_events() {
 #[test]
 fn log_controls_and_invalid_paths_are_explicit() {
     let dir = tempfile::tempdir().unwrap();
+    let model = scripted_model::ScriptedModel::start(dir.path());
     let work = dir.path().join("work");
     std::fs::create_dir(&work).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = model
+        .command()
         .args(["--memory", "--headless", "--no-log"])
+        .arg("--config")
+        .arg(&model.config)
         .arg("--workspace")
         .arg(&work)
         .env("XDG_STATE_HOME", dir.path())
@@ -245,8 +262,11 @@ fn log_controls_and_invalid_paths_are_explicit() {
     assert!(output.status.success());
     assert!(!dir.path().join("next-agents").exists());
     let quiet = dir.path().join("quiet");
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = model
+        .command()
         .args(["--memory", "--headless", "--log-level", "warn"])
+        .arg("--config")
+        .arg(&model.config)
         .arg("--workspace")
         .arg(&work)
         .arg("--log-dir")
@@ -259,15 +279,13 @@ fn log_controls_and_invalid_paths_are_explicit() {
         vec!["--log-level", "invalid"],
         vec!["--no-log", "--log-dir", "unused"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
-            .args(args)
-            .output()
-            .unwrap();
+        let output = model.command().args(args).output().unwrap();
         assert!(!output.status.success());
     }
     let blocked = dir.path().join("file-not-directory");
     std::fs::write(&blocked, "occupied").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = model
+        .command()
         .args(["--memory", "--headless"])
         .arg("--log-dir")
         .arg(blocked)

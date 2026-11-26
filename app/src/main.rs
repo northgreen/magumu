@@ -106,6 +106,7 @@ async fn run() -> Result<()> {
                     "next-agents [--config FILE] [--workspace PATH]\n",
                     "[--model PROVIDER/MODEL]（本次启动选择，不改配置）\n",
                     "配置工具：next-agents config schema|docs|check（不启动业务）\n",
+                    "模型目录：next-agents config models import-pi|list|show\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
                     "[--prompt TEXT] [--trust-project]\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
@@ -279,6 +280,20 @@ async fn run() -> Result<()> {
                     .collect(),
             )
             .await?;
+        // 候选模型全部发布后再解析恢复身份，准备中的组件不会被判成缺失。
+        for agent in snapshot.agents.values() {
+            match client
+                .command(Command::ChangeModel {
+                    agent: agent.id,
+                    model: agent.model.clone(),
+                })
+                .await
+            {
+                Ok(_) | Err(Error::NoAvailableModel) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        snapshot = client.snapshot().await?;
         if snapshot.agents.is_empty() {
             client
                 .command(Command::CreateAgent {

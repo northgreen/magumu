@@ -8,6 +8,7 @@ fn catalog() -> ModelCatalog {
             model: "org/model/v1".into(),
             name: Some("目录展示名".into()),
             source: "fixture".into(),
+            field_sources: Default::default(),
             metadata: Metadata {
                 context_length: Some(32768),
                 max_output_tokens: Some(2048),

@@ -505,7 +505,13 @@ impl Manager {
             self.records.borrow_mut().insert(name.into(), record);
             return Err(error);
         }
+        let directory = if let ComponentTarget::Model { alias } = &record.prepared.config.target {
+            next_agent::components::model_directory::remove(&self.application, alias).await
+        } else {
+            Ok(())
+        };
         self.retain_code(record);
+        directory?;
         Ok(format!("组件 {name} 已退役；在途旧句柄释放前保留代码租约"))
     }
     fn retain_code(&self, record: Record) {

@@ -451,8 +451,10 @@ impl Engine {
                 if a.current.is_some() {
                     return Err(Error::InvalidTransition("切换模型须等待当前Run结束".into()));
                 }
-                a.model = choice.resolved.clone();
-                a.revision += 1;
+                if a.model != choice.resolved {
+                    a.model = choice.resolved.clone();
+                    a.revision += 1;
+                }
                 self.record_model_choice(agent, choice);
                 self.publish(EventKind::Changed);
                 Ok(agent)

@@ -18,7 +18,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 /components 
 ```
 
-`model.json`替换demo别名的实际模型，产生固定中文回复；`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
+`model.json`显式注册名为demo的示例模型，产生固定中文回复；生产没有默认演示模型。`panel.json`打开未知面板并注册`/panel-hello`。补全仍只补全不执行，无参数命令可在末尾加空格再提交
 
 `/components`显示受管组件的接口、不透明ID、状态、epoch和原生实例数，并单列保留代码租约。底层`app.components/v2.list()`返回类型化Inventory，不返回JSON文本；命令层负责最终文本展示
 

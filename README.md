@@ -11,7 +11,7 @@ cargo run -p next-agents -- --memory
 # 使用角色提示词文件及持久化工作区历史
 cargo run -p next-agents -- --config app/config.example.json
 
-# 无界面冒烟测试
+# 无界面启动（先在配置中接入模型）
 cargo run -p next-agents -- --config app/config.example.json --memory --headless --prompt "检查当前工作区"
 ```
 

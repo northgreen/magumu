@@ -4,6 +4,14 @@ use crate::{Error, EventKind, Id, Result, coordinator::Engine};
 impl Engine {
     pub(crate) fn update_model_availability(&mut self, available: Vec<String>) {
         self.available_models = available;
+        self.snapshot
+            .notices
+            .retain(|notice| notice != super::CONFIGURATION_GUIDE);
+        if self.available_models.is_empty() {
+            self.snapshot
+                .notices
+                .push(super::CONFIGURATION_GUIDE.into());
+        }
         if let Some(default) = &self.snapshot.default_model
             && !self.available_models.contains(default)
             && !self.available_models.is_empty()
@@ -39,14 +47,7 @@ impl Engine {
                 choice.reason,
             ));
         }
-        self.snapshot.model_selections.insert(
-            agent,
-            std::collections::BTreeMap::from([
-                ("requested".into(), choice.requested.unwrap_or_default()),
-                ("resolved".into(), choice.resolved),
-                ("reason".into(), choice.reason),
-            ]),
-        );
+        self.snapshot.model_selections.insert(agent, choice);
     }
     pub(crate) fn resolve_agent_model(&mut self, agent: Id) -> Result<()> {
         let owner = self

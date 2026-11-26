@@ -1,14 +1,17 @@
 //! 独立进程验证CLI、严格配置与headless边界，输入均位于临时目录
 use std::process::Command;
+#[path = "fixtures/scripted_model.rs"]
+mod scripted_model;
 #[allow(dead_code)]
 #[path = "../../test-support/language.rs"]
 mod test_language;
 #[test]
 fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
     let dir = tempfile::tempdir().unwrap();
+    let model = scripted_model::ScriptedModel::start(dir.path());
     std::fs::write(dir.path().join("proof.txt"), "observable").unwrap();
     std::fs::write(dir.path().join("prompt.md"), "只读检查工作区").unwrap();
-    let config = serde_json::json!({
+    let mut config = serde_json::json!({
         "version": 2,
         "roles": [
             {
@@ -19,13 +22,17 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
         ],
         "providers": []
     });
+    let fixture: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&model.config).unwrap()).unwrap();
+    config["providers"] = fixture["providers"].clone();
     std::fs::write(dir.path().join("config.json"), config.to_string()).unwrap();
     std::fs::write(
         dir.path().join("keys.json"),
         r#"{"Ctrl+j":"newline","F10":"quit"}"#,
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = model
+        .command()
         .arg("--memory")
         .arg("--headless")
         .arg("--config")
@@ -50,6 +57,7 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
 }
 #[test]
 fn invalid_cli_and_nonterminal_tui_fail_cleanly() {
+    let directory = tempfile::tempdir().unwrap();
     for args in [
         vec!["--unknown"],
         vec!["--memory", "--journal", "unused.jsonl"],
@@ -57,6 +65,10 @@ fn invalid_cli_and_nonterminal_tui_fail_cleanly() {
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
             .args(args)
+            .env("HOME", directory.path())
+            .env("XDG_CONFIG_HOME", directory.path().join("config"))
+            .env("XDG_STATE_HOME", directory.path().join("state"))
+            .env_remove("NEXT_AGENTS_CONFIG")
             .output()
             .unwrap();
         assert!(!output.status.success());

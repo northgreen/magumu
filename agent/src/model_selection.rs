@@ -2,6 +2,11 @@
 mod engine;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
+/// 无已发布模型时的统一引导，应用与终端复用同一说明。
+pub const CONFIGURATION_GUIDE: &str = concat!(
+    "尚无可用模型：请配置Provider或装配模型；",
+    "config models import-pi可导入元数据目录",
+);
 
 /// 可查询的实际身份和回退原因；历史请求继续保存原始模型身份。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

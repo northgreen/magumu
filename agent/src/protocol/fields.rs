@@ -7,7 +7,7 @@ pub(super) trait ProtocolField: Sized {
     fn to_wire(self) -> Result<Self::Wire>;
     fn from_wire(value: Self::Wire) -> Result<Self>;
 }
-identity_field!(String, bool, u16, u32, u64, i32, usize);
+identity_field!(String, bool, u16, u32, u64, i32, usize, f64);
 identity_field!(crate::instructions::InstructionInventory);
 identity_field!(next_knowledge::Error);
 

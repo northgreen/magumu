@@ -43,6 +43,7 @@ pub fn discover(source: Option<&Path>) -> Result<Discovery> {
     let home =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
     let agent = std::env::var_os("PI_CODING_AGENT_DIR")
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .map(|path| expand_home(path, home.as_deref()))
         .or_else(|| home.as_ref().map(|home| home.join(".pi/agent")));
@@ -88,6 +89,16 @@ pub fn discover(source: Option<&Path>) -> Result<Discovery> {
         )));
     }
     if let Some(package_path) = candidates.first() {
+        let metadata = read_json(&package_path.join("package.json"))?;
+        let agent =
+            if std::env::var_os("PI_CODING_AGENT_DIR").is_some_and(|value| !value.is_empty()) {
+                agent
+            } else {
+                home.as_ref().map(|home| {
+                    home.join(metadata["piConfig"]["configDir"].as_str().unwrap_or(".pi"))
+                        .join("agent")
+                })
+            };
         return package(package_path, agent.as_deref());
     }
     if let Some(agent) = agent {
@@ -134,6 +145,12 @@ fn package(path: &Path, agent: Option<&Path>) -> Result<Discovery> {
     let meta = read_json(&path.join("package.json"))?;
     if !meta["name"].as_str().is_some_and(is_pi_package) {
         return Err(Error::Configuration("--source 不是 Pi 安装包".into()));
+    }
+    if meta["version"].as_str() != Some("1.5.2") {
+        return Err(Error::Configuration(concat!(
+            "当前支持Pi1.5.2安装包；其他版本可用--source选择纯JSON数据，",
+            "不会执行安装包代码",
+        ).into()));
     }
     let mut data = None;
     for scope in ["@earendil-works", "@mariozechner"] {

@@ -434,7 +434,10 @@ pub struct Snapshot {
     pub default_model_source: String,
     /// 最近身份选择的 requested/resolved/reason，用于终端和 inspect。
     #[serde(default)]
-    pub model_selections: BTreeMap<Id, BTreeMap<String, String>>,
+    pub model_selections: BTreeMap<Id, crate::model_selection::ModelSelection>,
+    /// 有效元数据与逐字段来源；只读检视，不含连接或凭据。
+    #[serde(default)]
+    pub model_metadata: BTreeMap<String, crate::model_catalog::ResolvedMetadata>,
 }
 /// 组件运行观测，不用于持久化执行权或判断外部副作用是否完成
 #[derive(Clone, Debug, Serialize, Deserialize)]

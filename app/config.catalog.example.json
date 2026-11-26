@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "default_model": "proxy/main",
+  "catalogs": [
+    {
+      "name": "pi",
+      "path": "models/pi.catalog.json"
+    }
+  ],
+  "roles": [
+    {
+      "name": "reader",
+      "system_prompt": "通过只读工具检查工作区并报告实际证据",
+      "tools": [
+        "fs.read",
+        "fs.list",
+        "fs.search"
+      ]
+    }
+  ],
+  "providers": [
+    {
+      "name": "proxy",
+      "adapter": "openai-chat-completions",
+      "endpoint": "http://127.0.0.1:8000/v1/chat/completions",
+      "models": [
+        {
+          "name": "main",
+          "model": "remote-alias",
+          "metadata_from": "openai/gpt-4.1",
+          "output_limit": null
+        },
+        {
+          "model": "org/remote-id",
+          "metadata_from": "openai/gpt-4.1"
+        }
+      ]
+    }
+  ]
+}

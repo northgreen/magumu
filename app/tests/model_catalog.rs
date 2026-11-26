@@ -79,7 +79,13 @@ fn cache_precedence_and_custom_partial_overrides_keep_unknowns() {
         &cache,
         json!({"origin": {
             "lastModified": 1794000000000_i64,
-            "models": [{"id": "model", "contextWindow": 65536}]
+            "models": [{
+                "provider": "origin",
+                "id": "model",
+                "contextWindow": 65536,
+                "maxTokens": 2048,
+                "cost": {"input": 1.0, "output": 2.0}
+            }]
         }}),
     );
     write(
@@ -101,6 +107,11 @@ fn cache_precedence_and_custom_partial_overrides_keep_unknowns() {
     assert_eq!(metadata.max_output_tokens, Some(2048));
     assert_eq!(metadata.reasoning, Some(true));
     assert_eq!(metadata.tools, None);
+    let sources = &report.catalog.entries[0].field_sources;
+    assert!(sources["context_length"].ends_with("models-store.json"));
+    assert!(sources["max_output_tokens"].ends_with("models-store.json"));
+    assert!(sources["price.input_usd_per_million"].ends_with("models-store.json"));
+    assert!(sources["price.output_usd_per_million"].ends_with("models.json"));
     assert_eq!(
         metadata.price.as_ref().unwrap().input_usd_per_million,
         Some(1.0)
@@ -120,6 +131,7 @@ fn malicious_js_duplicate_keys_and_bad_shapes_never_replace_output() {
         "export const MODELS = (() => { throw 'executed' })();",
         "{\"providers\":{},\"providers\":{}}",
         "{\"providers\":{\"origin\":{\"models\":[{\"id\":\"x\",\"maxTokens\":-1}]}}}",
+        "{\"providers\":{\"origin\":{\"models\":[{\"id\":\"x\",\"reasoning\":\"AUTH_SENTINEL\"}]}}}",
     ] {
         std::fs::write(&input, payload).unwrap();
         let result = cli()
@@ -130,6 +142,7 @@ fn malicious_js_duplicate_keys_and_bad_shapes_never_replace_output() {
             .output()
             .unwrap();
         assert!(!result.status.success());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("AUTH_SENTINEL"));
         assert_eq!(std::fs::read_to_string(&output).unwrap(), "sentinel");
     }
 }

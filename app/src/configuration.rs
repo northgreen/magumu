@@ -1,6 +1,7 @@
 //! 启动前发现、检查和导出配置声明；不创建业务任务或读取凭据环境变量。
 mod catalog;
 mod launch;
+mod model_schema;
 pub use launch::LaunchSettings;
 /// 固定发布物发现，不执行组件代码。
 pub mod discovery;

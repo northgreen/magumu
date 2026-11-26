@@ -20,16 +20,6 @@ impl Engine {
             if agent.current.is_some() || !agent.enabled {
                 continue;
             }
-            if self
-                .snapshot
-                .agents
-                .values()
-                .filter(|a| a.current.is_some() && a.model == agent.model)
-                .count()
-                >= self.config.max_per_model
-            {
-                continue;
-            }
             let task = agent.queue.iter().copied().find(|id| {
                 let task = &self.snapshot.tasks[id];
                 matches!(task.state, TaskState::Queued | TaskState::Blocked)
@@ -41,6 +31,19 @@ impl Engine {
             let Some(task) = task else {
                 continue;
             };
+            // 有新任务才解析身份，再按真实身份核对任务级并发。
+            let _ = self.resolve_agent_model(id);
+            let agent = &self.snapshot.agents[&id];
+            if self
+                .snapshot
+                .agents
+                .values()
+                .filter(|a| a.current.is_some() && a.model == agent.model)
+                .count()
+                >= self.config.max_per_model
+            {
+                continue;
+            }
             // 写角色在整个 Run 期间独占规范根，父子路径也不能与其他写入并发。
             let write = self.snapshot.roles[&agent.role].write;
             if self.snapshot.agents.values().any(|other| {

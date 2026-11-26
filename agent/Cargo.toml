@@ -25,6 +25,7 @@ sha2 = "0.10"
 nix = { version = "0.30", features = ["signal", "process"] }
 
 [dev-dependencies]
+proptest = "1"
 composition_lua.workspace = true
 composition_native = { path = "../compat-native" }
 tempfile.workspace = true

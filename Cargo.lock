@@ -1532,6 +1532,7 @@ dependencies = [
  "httpdate",
  "next_knowledge",
  "nix",
+ "proptest",
  "regex",
  "reqwest",
  "schemars",

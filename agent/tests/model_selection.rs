@@ -72,7 +72,7 @@ async fn runtime_default_only_affects_future_choices_and_missing_switches() {
                 .unwrap();
             let snapshot = client.snapshot().await.unwrap();
             assert_eq!(snapshot.agents[&first].model, "zeta/org/first");
-            assert_eq!(snapshot.model_selections[&first]["reason"], "default");
+            assert_eq!(snapshot.model_selections[&first].reason, "default");
             assert!(snapshot.runs.is_empty());
             client.shutdown().await.unwrap();
             application.shutdown().await.unwrap();

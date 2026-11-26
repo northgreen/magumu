@@ -1,8 +1,11 @@
 //! 按 Pi 内置→新缓存→models.json 应用元数据白名单，零用户代码执行。
+mod provenance;
+mod materialize;
+use materialize::entry;
 use super::{Discovery, read_json};
 use next_agent::{
     Error, Result,
-    model_catalog::{Entry, Metadata, ModelCatalog, Price},
+    model_catalog::ModelCatalog,
 };
 use serde_json::Value;
 use std::{
@@ -21,6 +24,7 @@ pub struct ImportReport {
 }
 const FIELDS: &[&str] = &[
     "id",
+    "provider",
     "name",
     "contextWindow",
     "maxTokens",
@@ -32,10 +36,17 @@ const FIELDS: &[&str] = &[
     "type",
 ];
 struct Importer {
-    rows: Vec<(String, Value, String)>,
+    rows: Vec<ImportedRow>,
     positions: BTreeMap<(String, String), usize>,
     diagnostics: BTreeSet<String>,
     sources: Vec<PathBuf>,
+    metadata_bytes: usize,
+}
+struct ImportedRow {
+    provider: String,
+    value: Value,
+    source: String,
+    field_sources: BTreeMap<String, String>,
 }
 /// 读取所有输入后统一验证；任何失败都不会覆盖已有输出。
 pub fn import_pi(discovery: &Discovery) -> Result<ImportReport> {
@@ -44,6 +55,7 @@ pub fn import_pi(discovery: &Discovery) -> Result<ImportReport> {
         positions: BTreeMap::new(),
         diagnostics: BTreeSet::new(),
         sources: vec![],
+        metadata_bytes: 0,
     };
     if let Some(path) = &discovery.builtin {
         importer.builtin(path)?;
@@ -57,7 +69,7 @@ pub fn import_pi(discovery: &Discovery) -> Result<ImportReport> {
     let entries = importer
         .rows
         .into_iter()
-        .map(|(provider, value, source)| entry(provider, value, source))
+        .map(entry)
         .collect::<Result<Vec<_>>>()?;
     if entries.is_empty() {
         return Err(Error::Configuration("Pi 来源没有可导入的聊天模型".into()));
@@ -69,8 +81,23 @@ pub fn import_pi(discovery: &Discovery) -> Result<ImportReport> {
     })
 }
 impl Importer {
-    fn put(&mut self, provider: &str, value: &Value, source: &Path) -> Result<()> {
+    fn put(&mut self, provider: &str, value: &Value, source: &Path,
+        overlay: bool) -> Result<()>
+    {
         let object = value.as_object().ok_or_else(|| invalid("模型须为对象"))?;
+        if value.get("provider").is_some_and(|original| {
+            original.as_str() != Some(provider)
+        }) {
+            return Err(invalid("Pi模型原始供应商与目录身份不一致"));
+        }
+        if let Some(cost) = value.get("cost") {
+            if !cost.is_null() && !cost.is_object() {
+                return Err(invalid("Pi cost须为对象或null"));
+            }
+            if cost.get("currency").is_some() || cost.get("unit").is_some() {
+                self.diagnostics.insert("未知报价单位，价格保留未知".into());
+            }
+        }
         if value
             .get("type")
             .and_then(Value::as_str)
@@ -79,25 +106,58 @@ impl Importer {
             return Ok(());
         }
         let id = value["id"].as_str().ok_or_else(|| invalid("模型缺少id"))?;
+        if !next_agent::model_catalog::valid_provider_id(provider) {
+            return Err(invalid("Pi供应商身份无效"));
+        }
         next_agent::model_catalog::split_reference(&format!("{provider}/{id}"))?;
         let mut clean = serde_json::Map::new();
+        if value
+            .get("cost")
+            .is_some_and(|cost| cost.get("tiers").is_some())
+        {
+            self.diagnostics
+                .insert("阶梯报价未映射，价格保留未知".into());
+        }
         for (key, value) in object {
             if FIELDS.contains(&key.as_str()) {
                 clean.insert(key.clone(), value.clone());
             } else {
-                self.diagnostics.insert(format!("跳过未映射字段 {key}"));
+                self.diagnostics.insert(format!("跳过未映射字段 {}", label(key)));
             }
+        }
+        let bytes = serde_json::to_vec(&clean)?.len();
+        self.metadata_bytes += bytes;
+        if bytes > 65536 || self.metadata_bytes > 16 * 1024 * 1024 {
+            return Err(invalid("Pi元数据单条超过64KiB或累计超过16MiB"));
         }
         let key = (provider.to_owned(), id.to_owned());
         let source = source.display().to_string();
+        let field_sources = provenance::fields(value, &source);
         if let Some(position) = self.positions.get(&key) {
-            let (_, prior, prior_source) = &mut self.rows[*position];
-            merge(prior, Value::Object(clean));
-            *prior_source = source;
+            let prior = &mut self.rows[*position];
+            if overlay {
+                if value.get("cost") == Some(&Value::Null) {
+                    prior.field_sources.retain(|field, _| !field.starts_with("price."));
+                }
+                merge(&mut prior.value, Value::Object(clean));
+                prior.source = source;
+                prior.field_sources.extend(field_sources);
+            } else {
+                prior.value = Value::Object(clean);
+                prior.source = source;
+                prior.field_sources = field_sources;
+            }
         } else {
+            if self.rows.len() >= 20000 {
+                return Err(invalid("Pi目录模型条数超过20000"));
+            }
             self.positions.insert(key, self.rows.len());
-            self.rows
-                .push((provider.into(), Value::Object(clean), source));
+            self.rows.push(ImportedRow {
+                provider: provider.into(),
+                value: Value::Object(clean),
+                source,
+                field_sources,
+            });
         }
         Ok(())
     }
@@ -117,6 +177,9 @@ impl Importer {
         if manifest["schemaVersion"] != 6 {
             return Err(invalid("Pi 纯数据 manifest 仅支持schemaVersion6"));
         }
+        if files.len() > 256 {
+            return Err(invalid("Pi manifest文件数超过256"));
+        }
         for (name, digest) in files {
             if Path::new(name).components().count() != 1
                 || !name.ends_with(".json")
@@ -125,10 +188,8 @@ impl Importer {
                 return Err(invalid("manifest 含越界路径"));
             }
             let file = path.join(name);
-            let value = read_json(&file)?;
-            use sha2::{Digest, Sha256};
-            let bytes = std::fs::read(&file)?;
-            if digest.as_str() != Some(format!("{:x}", Sha256::digest(bytes)).as_str()) {
+            let (value, actual) = super::read_json_with_digest(&file)?;
+            if digest.as_str() != Some(actual.as_str()) {
                 return Err(invalid("Pi 纯数据摘要失配"));
             }
             self.sources.push(file.clone());
@@ -140,7 +201,7 @@ impl Importer {
                     .ok_or_else(|| invalid("API目录须为对象"))?
                     .values()
                 {
-                    self.put(provider, model, &file)?;
+                    self.put(provider, model, &file, false)?;
                 }
             }
         }
@@ -164,7 +225,7 @@ impl Importer {
             let provider = provider
                 .or_else(|| model["provider"].as_str())
                 .ok_or_else(|| invalid("纯数据模型缺少provider"))?;
-            self.put(provider, model, path)?;
+            self.put(provider, model, path, false)?;
         }
         Ok(())
     }
@@ -178,18 +239,38 @@ impl Importer {
             })
             .transpose()?;
         for (provider, cache) in value.as_object().ok_or_else(|| invalid("Pi缓存须为对象"))? {
-            if generated.is_some_and(|generated| {
+            let models = cache["models"].as_array()
+                .ok_or_else(|| invalid("Pi缓存models须为数组"))?;
+            let models = models.iter().filter(|model| {
+                model["provider"].as_str() == Some(provider)
+            }).cloned().collect::<Vec<_>>();
+            if models.len() != cache["models"].as_array().unwrap().len() {
+                self.diagnostics.insert("跳过供应商身份不匹配的缓存模型".into());
+            }
+            // Pi 1.5.2保存的是个人化完整列表；空列表才回到内置目录。
+            if provider == "openrouter" {
+                if models.is_empty() { continue; }
+                self.remove_provider(provider);
+            } else if generated.is_some_and(|generated| {
                 cache["lastModified"]
                     .as_i64()
                     .is_none_or(|stamp| i128::from(stamp) <= generated)
             }) {
-                self.diagnostics.insert(format!("跳过较旧缓存 {provider}"));
+                self.diagnostics.insert(format!("跳过较旧缓存 {}", label(provider)));
                 continue;
             }
-            self.flat(&cache["models"], Some(provider), path)?;
+            self.flat(&Value::Array(models), Some(provider), path)?;
         }
         self.sources.push(path.into());
         Ok(())
+    }
+    fn remove_provider(&mut self, provider: &str) {
+        self.rows.retain(|row| row.provider != provider);
+        self.positions.clear();
+        for (index, row) in self.rows.iter().enumerate() {
+            let id = row.value["id"].as_str().expect("validated model id");
+            self.positions.insert((row.provider.clone(), id.into()), index);
+        }
     }
     fn custom(&mut self, path: &Path) -> Result<()> {
         self.sources.push(path.into());
@@ -210,7 +291,7 @@ impl Importer {
                 {
                     if !self.positions.contains_key(&(provider.clone(), id.clone())) {
                         self.diagnostics
-                            .insert(format!("覆盖目标缺失 {provider}/{id}"));
+                            .insert(format!("覆盖目标缺失 {}/{}", label(provider), label(id)));
                         continue;
                     }
                     let mut model = fields.clone();
@@ -218,7 +299,7 @@ impl Importer {
                         .as_object_mut()
                         .ok_or_else(|| invalid("覆盖须为对象"))?
                         .insert("id".into(), id.clone().into());
-                    self.put(provider, &model, path)?;
+                    self.put(provider, &model, path, true)?;
                 }
             }
             for key in settings
@@ -227,7 +308,7 @@ impl Importer {
                 .keys()
             {
                 if !matches!(key.as_str(), "models" | "modelOverrides") {
-                    self.diagnostics.insert(format!("跳过Provider字段 {key}"));
+                    self.diagnostics.insert(format!("跳过Provider字段 {}", label(key)));
                 }
             }
         }
@@ -248,64 +329,6 @@ fn merge(prior: &mut Value, overlay: Value) {
 fn invalid(message: &str) -> Error {
     Error::Configuration(message.into())
 }
-fn entry(provider: String, value: Value, source: String) -> Result<Entry> {
-    let number = |key: &str| -> Result<Option<usize>> {
-        match value.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(value) => value
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .map(Some)
-                .ok_or_else(|| invalid("Pi token容量须为整数")),
-        }
-    };
-    let cost = value.get("cost");
-    // 阶梯计费不能压扁为固定报价；缺失和复杂报价均保留未知。
-    let price = cost
-        .filter(|cost| cost.is_object() && cost.get("tiers").is_none())
-        .map(|cost| -> Result<Price> {
-            let price = |key| -> Result<Option<f64>> {
-                cost.get(key)
-                    .filter(|v| !v.is_null())
-                    .map(|v| v.as_f64().ok_or_else(|| invalid("Pi价格须为数字")))
-                    .transpose()
-            };
-            Ok(Price {
-                input_usd_per_million: price("input")?,
-                output_usd_per_million: price("output")?,
-                cache_read_usd_per_million: price("cacheRead")?,
-                cache_write_usd_per_million: price("cacheWrite")?,
-            })
-        })
-        .transpose()?;
-    Ok(Entry {
-        provider,
-        model: value["id"]
-            .as_str()
-            .ok_or_else(|| invalid("id缺失"))?
-            .into(),
-        name: value["name"].as_str().map(str::to_owned),
-        source,
-        metadata: Metadata {
-            context_length: number("contextWindow")?,
-            max_output_tokens: number("maxTokens")?,
-            input_modalities: value
-                .get("input")
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()?,
-            reasoning: value
-                .get("reasoning")
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()?,
-            tools: value
-                .get("tools")
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()?,
-            cache: value
-                .get("cache")
-                .map(|v| serde_json::from_value(v.clone()))
-                .transpose()?,
-            price,
-        },
-    })
+fn label(value: &str) -> String {
+    value.chars().take(128).collect::<String>().escape_debug().to_string()
 }

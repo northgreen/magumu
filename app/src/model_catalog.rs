@@ -1,6 +1,7 @@
 //! Pi 1.5.2 的纯数据导入与离线目录 CLI；始终跳过连接和鉴权字段。
 mod discovery;
 mod import;
+mod jsonc;
 pub use discovery::{Discovery, discover};
 pub use import::{ImportReport, import_pi};
 use next_agent::{Error, Result, model_catalog::ModelCatalog};
@@ -11,6 +12,9 @@ use std::{
 
 /// 有界 JSON 读取，绝不解释 JS 或 JSON 中的命令。
 pub(super) fn read_json(path: &Path) -> Result<serde_json::Value> {
+    read_json_with_digest(path).map(|(value, _)| value)
+}
+pub(super) fn read_json_with_digest(path: &Path) -> Result<(serde_json::Value, String)> {
     let file = std::fs::File::open(path)?;
     if !file.metadata()?.is_file() {
         return Err(Error::Configuration("Pi 输入须为常规 JSON 文件".into()));
@@ -22,18 +26,24 @@ pub(super) fn read_json(path: &Path) -> Result<serde_json::Value> {
     }
     let text =
         std::str::from_utf8(&bytes).map_err(|_| Error::Configuration("Pi 输入须为UTF-8".into()))?;
-    next_agent::Config::parse_document(text)
+    let value = next_agent::Config::parse_document(&jsonc::strip_comments(text)?)?;
+    use sha2::{Digest, Sha256};
+    Ok((value, format!("{:x}", Sha256::digest(&bytes))))
 }
 /// 原子替换，失败保持旧目录；幂等导入保持字节和修订一致。
 pub fn save(catalog: &ModelCatalog, path: &Path) -> Result<()> {
     catalog.validate()?;
+    let bytes = serde_json::to_vec_pretty(catalog)?;
+    if bytes.len() + 1 > 16 * 1024 * 1024 {
+        return Err(Error::Configuration("模型目录超过16MiB".into()));
+    }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut file, catalog)?;
+    file.write_all(&bytes)?;
     file.write_all(b"\n")?;
     file.as_file().sync_all()?;
     file.persist(path)
@@ -99,7 +109,7 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
                 report.catalog.entries.len()
             );
             for source in report.sources {
-                println!("来源：{}", source.display());
+                println!("来源：{}", source.display().to_string().escape_debug());
             }
             for diagnostic in report.diagnostics {
                 println!("提示：{diagnostic}");
@@ -120,7 +130,8 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
             } else {
                 println!("修订：{}；导入器：{}", catalog.revision, catalog.importer);
                 for entry in catalog.entries {
-                    println!("{}/{} · {}", entry.provider, entry.model, entry.source);
+                    println!("{}/{} · {}", entry.provider, entry.model,
+                        entry.source.escape_debug());
                 }
             }
             Ok(())

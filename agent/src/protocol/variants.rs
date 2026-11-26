@@ -46,7 +46,7 @@ timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
 wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
 wire_enum!(#[derive(PortableValue)]
-error, Error, "agent.error",
+error, Error, "agent.error", version = 2,
 units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
     PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
@@ -77,7 +77,7 @@ portable_wire!(
     ModelTimeoutPhase => timeout_phase,
     Error => error,
 );
-wire_enum!(command, Command, "agent.command", version = 2,
+wire_enum!(command, Command, "agent.command", version = 3,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],

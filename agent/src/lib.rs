@@ -143,6 +143,12 @@ pub enum Error {
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Self::NoAvailableModel = self {
+            return write!(
+                f,
+                "NoAvailableModel：请配置Provider模型或装配模型组件；可用config models导入目录"
+            );
+        }
         if let Self::ModelIncomplete { reason } = self {
             return write!(
                 f,

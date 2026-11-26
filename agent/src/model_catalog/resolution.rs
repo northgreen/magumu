@@ -56,20 +56,17 @@ where
 #[serde(deny_unknown_fields)]
 #[schemars(transform = declaration_shape)]
 pub struct RawModelDeclaration {
-    /// 可省略；默认使用 model 原始 ID。null、空值和控制字符非法。
+    /// 可省略；默认使用model原始ID。null、空值和控制字符非法。
+    /// 组合身份生成的core接口最多256字节，过长时须设置更短别名。
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "String")]
-    #[schemars(
-        length(min = 1, max = 256),
-        regex(pattern = r"^\S(?:[^\x00-\x1F\x7F]*\S)?$")
-    )]
+    #[schemars(schema_with = "super::name_schema")]
     pub name: Option<String>,
     /// 发往当前 Provider 的远端 ID，继承始终保持此值。
-    #[schemars(length(min = 1, max = 256))]
+    #[schemars(schema_with = "super::remote_schema")]
     pub model: String,
     /// 一跳目录引用 provider/model；只按第一个斜杠拆分。
     #[serde(
@@ -77,8 +74,8 @@ pub struct RawModelDeclaration {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "String")]
-    #[schemars(regex(pattern = r"^[A-Za-z0-9._-]+/\S(?:[^\x00-\x1F\x7F]*\S)?$"))]
+    #[schemars(schema_with = "super::reference_schema")]
+    #[schemars(extend("examples" = ["openai/gpt-4.1", "origin/org/model-id"]))]
     pub metadata_from: Option<String>,
     /// 总上下文容量；省略时继承，解析后必须存在。
     #[serde(
@@ -157,7 +154,7 @@ pub fn resolve_document(document: &mut Value) -> Result<BTreeMap<String, Resolve
     let mut index = BTreeMap::new();
     let mut names = std::collections::BTreeSet::new();
     for reference in references {
-        if !names.insert(reference.name) {
+        if !super::valid_model_name(&reference.name) || !names.insert(reference.name) {
             return Err(Error::Configuration("catalogs 来源名称重复".into()));
         }
         for entry in ModelCatalog::load(&reference.path)?.entries {
@@ -204,7 +201,7 @@ fn resolve_model(
     let reference = value.get("metadata_from").and_then(Value::as_str);
     let mut result = ResolvedMetadata::default();
     if let Some(reference) = reference {
-        split_reference(reference)?;
+        split_reference(reference).map_err(|error| fail(format!("metadata_from: {error}")))?;
         let entry = index
             .get(reference)
             .ok_or_else(|| fail(format!("metadata_from 未找到 {reference}")))?;
@@ -214,8 +211,16 @@ fn resolve_model(
             .expect("metadata object")
             .keys()
         {
-            result.sources.insert(key.clone(), entry.source.clone());
+            result.sources.insert(
+                key.clone(),
+                entry
+                    .field_sources
+                    .get(key)
+                    .unwrap_or(&entry.source)
+                    .clone(),
+            );
         }
+        result.sources.extend(entry.field_sources.clone());
     }
     let mut metadata = serde_json::to_value(&result.metadata)?;
     for key in metadata
@@ -227,11 +232,15 @@ fn resolve_model(
     {
         if let Some(explicit) = value.get(&key) {
             metadata[&key] = explicit.clone();
+            let prefix = format!("{key}.");
+            result
+                .sources
+                .retain(|field, _| !field.starts_with(&prefix));
             result.sources.insert(key.clone(), format!("{path}/{key}"));
         }
     }
     result.metadata = serde_json::from_value(metadata.clone()).map_err(|e| fail(e.to_string()))?;
-    result.metadata.validate()?;
+    result.metadata.validate().map_err(|error| fail(error.to_string()))?;
     let object = value.as_object_mut().expect("declaration object");
     object.remove("metadata_from");
     for key in ["input_modalities", "tools", "reasoning", "cache", "price"] {

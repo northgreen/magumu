@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import termios
 import time
+from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = ROOT / "target/debug/next-agents"
@@ -25,7 +26,8 @@ BINARY = ROOT / "target/debug/next-agents"
 
 def run(panic=False):
     """每轮独立临时Journal/日志，比较原始termios并在finally回收进程与fd。"""
-    with tempfile.TemporaryDirectory(prefix="next-agents-pty-") as directory:
+    with tempfile.TemporaryDirectory(prefix="next-agents-pty-") as directory, \
+            scripted_model(directory) as configuration:
         journal = Path(directory) / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
@@ -40,6 +42,8 @@ def run(panic=False):
         process = subprocess.Popen(
             [
                 str(BINARY),
+                "--config",
+                str(configuration),
                 "--workspace",
                 directory,
                 "--journal",
@@ -54,6 +58,10 @@ def run(panic=False):
             env={
                 **os.environ,
                 "TERM": "xterm-256color",
+                "HOME": str(Path(directory) / "home"),
+                "XDG_CONFIG_HOME": str(Path(directory) / "global"),
+                "XDG_STATE_HOME": str(Path(directory) / "state"),
+                "XDG_CACHE_HOME": str(Path(directory) / "cache"),
                 **({"NEXT_AGENTS_TEST_PANIC": "1"} if panic else {}),
             },
         )
@@ -149,7 +157,7 @@ def run(panic=False):
                 "tasks"
             ), "candidate acceptance executed a task"
             output.clear()
-            send("demo\r")
+            send("local/demo\r")
             until(lambda: b"Confirmed" in output, "completed model command")
             assert not snapshot().get("tasks"), "model command became a task"
             send("/agent Auditor reviewer\r")

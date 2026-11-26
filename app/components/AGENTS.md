@@ -1,6 +1,6 @@
 # 可信宿主组件示例
 
-- `model.json`/`model.lua`：替换demo别名的实际模型服务，返回自描述Object；精确无符号token计数使用ctx:integer，模型事件须显式Finished
+- `model.json`/`model.lua`：显式注册demo别名的示例模型服务，返回自描述Object；生产没有隐式同名模型。精确无符号token计数使用ctx:integer，模型事件须显式Finished
 - `panel.json`/`panel.lua`：运行时发布宿主未知接口、受管Buffer和命令。清单只写接口身份，不重复绑定模块内类型；公开命令处理器只返回提示，不产生业务管理命令
 - `tool-presenter.json`/`tool-presenter.lua`：通过只读工具绑定提供fs.read的compact/detail展示，不访问文件或执行工具。例子明确绑定初始generation=1；实际换代时同时更新清单requires与注册generation，不使用同名当前工具猜旧结果
 - `scene.json`/`scene.lua`：通过Buffer.surface创建Scroll/Box/Column/Row/Text节点，内容组件只声明高亮组用途，不定义颜色或链接

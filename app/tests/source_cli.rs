@@ -80,7 +80,7 @@ fn cli_config_wins_environment_and_explicit_files_skip_bad_implicit_files() {
     assert!(output.status.success());
 }
 #[test]
-fn explicit_demo_does_not_consult_invalid_automatic_config() {
+fn removed_demo_option_is_rejected_before_automatic_configuration() {
     let root = fixture();
     fs::write(
         root.path().join("config/next-agents/config.json"),
@@ -91,7 +91,8 @@ fn explicit_demo_does_not_consult_invalid_automatic_config() {
         .args(["--demo", "--config-sources"])
         .output()
         .unwrap();
-    assert!(output.status.success());
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown option --demo"));
 }
 
 #[test]

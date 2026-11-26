@@ -137,6 +137,7 @@ pub fn discover(config: &ComponentConfig, settings: Option<&Value>) -> Result<Op
 /// 从正文发现完整集合；这里不解析全局业务 Config，也不执行任何工厂。
 pub fn catalog(document: &Value) -> Result<Catalog> {
     let mut catalog = Catalog::builtin()?;
+    catalog.model_candidates(document)?;
     let mut components = Vec::new();
     let mut backends = std::collections::BTreeMap::new();
     for component in document

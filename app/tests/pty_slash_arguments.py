@@ -15,6 +15,7 @@ import termios
 import time
 
 import pyte
+from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(
@@ -23,7 +24,8 @@ BINARY = Path(
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="next-slash-pty-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="next-slash-pty-") as temporary, \
+            scripted_model(temporary) as configuration:
         root = Path(temporary)
         journal = root / "journal.jsonl"
         for name in ["中文 😀 one.json", "中文 😀 two.json"]:
@@ -49,7 +51,8 @@ def main():
         process = subprocess.Popen(
             [
                 str(BINARY),
-                "--demo",
+                "--config",
+                str(configuration),
                 "--journal",
                 str(journal),
                 "--workspace",
@@ -141,11 +144,11 @@ def main():
                 for settings in snapshot()["approval"]["agents"].values()
             )
             clear()
-            text("/model de")
+            text("/model local/de")
             until(lambda: "模型" in visible() and "demo" in visible(), "模型目录候选")
             pause()
             text("\t")
-            until(lambda: "/model demo " in visible(), "Tab接受模型值")
+            until(lambda: "/model local/demo " in visible(), "Tab接受模型值")
             clear()
             text("/theme select mo")
             until(lambda: "主题目录" in visible(), "主题自有目录")

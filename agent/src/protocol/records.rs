@@ -5,6 +5,24 @@
 // Option 显式编码可选值，不代表解码时可以省略字段；新增字段需审查协议版本。
 use super::*;
 use crate::components::adapter::{Capabilities, Descriptor, OpenRequest};
+use crate::model_catalog::{Metadata, Price, ResolvedMetadata};
+use crate::model_selection::ModelSelection;
+wire_struct!(model_selection, ModelSelection, "agent.model_selection", {
+    requested: Option<String>, resolved: String, reason: String,
+});
+wire_struct!(catalog_price, Price, "agent.catalog_price", {
+    input_usd_per_million: Option<f64>, output_usd_per_million: Option<f64>,
+    cache_read_usd_per_million: Option<f64>,
+    cache_write_usd_per_million: Option<f64>,
+});
+wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", {
+    context_length: Option<usize>, max_output_tokens: Option<usize>,
+    input_modalities: Option<Vec<String>>, tools: Option<bool>,
+    reasoning: Option<bool>, cache: Option<bool>, price: Option<Price>,
+});
+wire_struct!(resolved_metadata, ResolvedMetadata, "agent.resolved_model_metadata", {
+    metadata: Metadata, sources: BTreeMap<String, String>,
+});
 wire_struct!(agent, Agent, "agent.agent", {
     id: Id, name: String, role: String, model: String, workspace: PathBuf,
     session: Id, current: Option<Id>, queue: Vec<Id>, revision: u64, enabled: bool,
@@ -68,9 +86,10 @@ impl PortableValue for ToolExecution {
         check::<tool_execution::Dto>();
     }
 }
-wire_struct!(snapshot, Snapshot, "agent.snapshot", {
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 2, {
     default_model: Option<String>, default_model_source: String,
-    model_selections: BTreeMap<Id, BTreeMap<String, String>>,
+    model_selections: BTreeMap<Id, ModelSelection>,
+    model_metadata: BTreeMap<String, ResolvedMetadata>,
     approval: ApprovalPolicy, sequence: u64, next_id: Id,
     agents: BTreeMap<Id, Agent>, tasks: BTreeMap<Id, Task>,
     sessions: BTreeMap<Id, Session>, runs: BTreeMap<Id, Run>,

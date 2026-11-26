@@ -16,6 +16,7 @@ import termios
 import time
 import fcntl
 import pyte
+from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = ROOT / "target/debug/next-agents"
@@ -29,7 +30,8 @@ def digest():
 def main():
     """在临时项目运行真实PTY，最终杀进程组并回收本测试的模块产物。"""
     before = digest()
-    with tempfile.TemporaryDirectory(prefix="next-component-app-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="next-component-app-") as temporary, \
+            scripted_model(temporary) as configuration:
         directory = Path(temporary)
         journal = directory / "journal.jsonl"
         master, slave = pty.openpty()
@@ -48,6 +50,8 @@ def main():
         process = subprocess.Popen(
             [
                 str(BINARY),
+                "--config",
+                str(configuration),
                 "--workspace",
                 temporary,
                 "--journal",
@@ -58,7 +62,11 @@ def main():
             stdout=slave,
             stderr=slave,
             preexec_fn=child,
-            env={**os.environ, "TERM": "xterm-256color"},
+            env={**os.environ, "TERM": "xterm-256color",
+                 "HOME": str(directory / "home"),
+                 "XDG_CONFIG_HOME": str(directory / "global"),
+                 "XDG_STATE_HOME": str(directory / "state"),
+                 "XDG_CACHE_HOME": str(directory / "cache")},
         )
 
         def pump(timeout=0.04):

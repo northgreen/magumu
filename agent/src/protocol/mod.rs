@@ -11,7 +11,7 @@
 //! 外平台路径或不可表示的 Data；不调用业务 validate，也不补默认字段。
 //!
 //! 此处返回的 composition_compat::Result 表示桥接/编码失败；组件方法中的
-//! 内层 crate::Result 则是成功传输的业务结果。agent.error/v1 是后者的
+//! 内层 crate::Result 则是成功传输的业务结果。agent.error/v2 是后者的
 //! 具名枚举，不能把它转成外层错误，否则会丢失 Conflict 等可检查字段。
 use crate::*;
 use composition_compat::{ComponentValue, Data, PortableValue};

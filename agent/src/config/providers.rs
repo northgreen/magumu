@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 /// 严格 Provider 连接策略；聊天和语义能力复用同一并发槽
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, remote = "Self")]
 pub struct ProviderConfig {
-    /// 唯一 Provider 名称；与模型名组合后的别名最多 128 字节，
-    /// 组合约束及唯一性由 ProviderConfig::validate 核对
+    /// 唯一Provider名称；组合身份生成的core接口最多256字节，
+    /// 组合约束及唯一性由ProviderConfig::validate核对
     #[schemars(schema_with = "identity_schema")]
     pub name: String,
     /// Adapter API type 名称
@@ -42,16 +42,16 @@ pub struct ProviderConfig {
     #[schemars(with = "Vec<crate::model_catalog::RawModelDeclaration>")]
     pub models: Vec<ModelConfig>,
 }
-/// 模型能力声明与请求上限，独立于 Provider 的连接策略
+/// 已解析的模型身份与预算；原始磁盘声明由RawModelDeclaration承载。
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields, remote = "Self")]
+#[serde(deny_unknown_fields)]
 pub struct ModelConfig {
     /// Provider 内的模型名，用于构成 Provider/Model 别名
-    #[schemars(schema_with = "identity_schema")]
+    #[schemars(schema_with = "crate::model_catalog::name_schema")]
     pub name: String,
     /// 供应商模型身份，最多 256 UTF-8 字节且不全为空白；
     /// 字节上限由 ModelConfig::validate 核对
-    #[schemars(length(min = 1, max = MAX_MODEL_BYTES))]
+    #[schemars(schema_with = "crate::model_catalog::remote_schema")]
     pub model: String,
     /// 总上下文 token 容量
     #[schemars(range(min = MIN_CONTEXT_LENGTH))]
@@ -76,7 +76,7 @@ pub struct ModelConfig {
     #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
     pub parameters: serde_json::Value,
 }
-impl serde::Serialize for ModelConfig {
+impl serde::Serialize for ProviderConfig {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -84,19 +84,17 @@ impl serde::Serialize for ModelConfig {
         Self::serialize(self, serializer)
     }
 }
-impl<'de> serde::Deserialize<'de> for ModelConfig {
+impl<'de> serde::Deserialize<'de> for ProviderConfig {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
         use serde::de::Error as _;
-        let mut value = super::document::deserialize(deserializer)?;
-        if let Some(object) = value.as_object_mut()
-            && !object.contains_key("name")
-            && let Some(model) = object.get("model").cloned()
-        {
-            object.insert("name".into(), model);
-        }
-        Self::deserialize(value).map_err(D::Error::custom)
+        let value = super::document::deserialize(deserializer)?;
+        let mut document = serde_json::json!({"providers": [value]});
+        crate::model_catalog::resolve_document(&mut document)
+            .map_err(D::Error::custom)?;
+        Self::deserialize(document["providers"][0].take())
+            .map_err(D::Error::custom)
     }
 }
 /// 有界重试策略；发布任何模型事件后不得重放请求
@@ -119,21 +117,14 @@ pub struct RetryPolicy {
     pub transport_errors: bool,
 }
 const RETRY_STATUSES: &[u16] = &[408, 429, 500, 502, 503, 504];
-const MAX_IDENTITY: usize = 128;
-const MAX_MODEL_BYTES: usize = 256;
 const MAX_CONCURRENT: usize = 1024;
 const MAX_ATTEMPTS: u32 = 10;
 const MAX_RETRY_DELAY_MS: u64 = 3_600_000;
 const INPUT_MARGIN: usize = 1024;
 const MIN_CONTEXT_LENGTH: usize = INPUT_MARGIN + 2;
 
-fn identity_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({
-        "type": "string",
-        "minLength": 1,
-        "maxLength": MAX_IDENTITY,
-        "pattern": "^[A-Za-z0-9._-]+$"
-    })
+fn identity_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    crate::model_catalog::provider_schema(generator)
 }
 fn retry_statuses(schema: &mut schemars::Schema) {
     schema.insert(
@@ -166,11 +157,7 @@ impl Default for RetryPolicy {
     }
 }
 fn identity(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_IDENTITY
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    crate::model_catalog::valid_provider_id(name)
 }
 impl ModelConfig {
     /// 输入预算预留：显式值优先，再用模型最大输出，最后默认 4096
@@ -184,11 +171,13 @@ impl ModelConfig {
     }
     /// 校验身份、输出/输入预算和参数对象，失败为 Configuration
     pub fn validate(&self) -> Result<()> {
-        if !crate::model_catalog::valid_model_name(&self.name)
-            || self.model.trim().is_empty()
-            || self.model.chars().any(char::is_control)
-            || self.model.len() > MAX_MODEL_BYTES
-            || self.output_limit.is_some_and(|limit| {
+        if !crate::model_catalog::valid_model_name(&self.name) {
+            return Err(Error::Configuration("name无效".into()));
+        }
+        if !crate::model_catalog::valid_remote_id(&self.model) {
+            return Err(Error::Configuration("model无效".into()));
+        }
+        if self.output_limit.is_some_and(|limit| {
                 limit == 0
                     || limit > self.context_length
                     || self.max_output_tokens.is_some_and(|max| limit > max)
@@ -246,6 +235,12 @@ impl ProviderConfig {
                 return Err(Error::Configuration(
                     "Provider/Model完整身份不能超过256字节".into(),
                 ));
+            }
+            if crate::components::model::interface(&self.model_id(model)).len() > 256 {
+                return Err(Error::Configuration(format!(
+                    "Provider {} /models/{index}/name: 生成接口超过256字节，请设置更短name别名",
+                    self.name,
+                )));
             }
             if let Some(previous) = names.insert(&model.name, index) {
                 return Err(Error::Configuration(format!(

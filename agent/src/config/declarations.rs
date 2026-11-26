@@ -19,7 +19,8 @@ pub struct AgentSettings {
     /// 只按第一个斜杠分隔，目标缺失产生回退，语法错误拒绝。
     /// 运行时默认仅影响之后的选择，不修改已有 agent 或用户文件。
     #[serde(default)]
-    #[schemars(regex(pattern = r"^[A-Za-z0-9._-]+/\S(?:[^\x00-\x1F\x7F]*\S)?$"))]
+    #[schemars(schema_with = "crate::model_catalog::optional_reference_schema")]
+    #[schemars(extend("examples" = ["proxy/main", "proxy/org/model-id"]))]
     pub default_model: Option<String>,
     /// 已解析能力和逐字段来源；程序内冻结数据，不接受磁盘输入。
     #[serde(skip)]
@@ -83,7 +84,8 @@ impl AgentSettings {
         self.validate_roles()?;
         providers::validate(&self.providers)?;
         if let Some(reference) = &self.default_model {
-            crate::model_catalog::split_reference(reference)?;
+            crate::model_catalog::split_reference(reference)
+                .map_err(|error| Error::Configuration(format!("/default_model: {error}")))?;
         }
         self.retrieval.validate(&self.providers)?;
         self.validate_tools()

@@ -50,6 +50,14 @@ try {
     return service.doValidation(doc, service.parseJSONDocument(doc));
   }
   assert.deepEqual(await diagnostics(value), []);
+  const missingDefault = structuredClone(value);
+  missingDefault.default_model = 'missing/default';
+  assert.deepEqual(await diagnostics(missingDefault), [],
+    '语法有效的缺失默认必须保留运行时回退');
+  const missingMetadata = structuredClone(value);
+  missingMetadata.providers[0].models[0].metadata_from = 'origin/missing';
+  assert.ok((await diagnostics(missingMetadata)).length > 0,
+    '所选目录的继承引用候选进入实际Schema');
   for (const [key, bad] of [['name', null], ['name', ''],
     ['context_length', null], ['max_output_tokens', 0]]) {
     const invalid = structuredClone(value);
@@ -70,6 +78,16 @@ try {
     service.parseJSONDocument(empty));
   assert.ok(completions.items.some(item => item.label === 'default_model'));
   assert.ok(completions.items.some(item => item.label === 'catalogs'));
+  const editing = structuredClone(value);
+  editing.providers[0].models[0].metadata_from = '';
+  const referenceDoc = document(editing);
+  const referencePosition = referenceDoc.getText().indexOf('"metadata_from":""')
+    + '"metadata_from":"'.length;
+  const referenceCompletion = await service.doComplete(referenceDoc,
+    referenceDoc.positionAt(referencePosition),
+    service.parseJSONDocument(referenceDoc));
+  assert.ok(referenceCompletion.items.some(item =>
+    item.label.includes('origin/org/model')));
   execFileSync(binary, ['config', 'check', '--config', config]);
   console.log('模型目录JSONLS/CLI校验通过');
 } finally {

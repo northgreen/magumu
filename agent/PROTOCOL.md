@@ -34,8 +34,8 @@
 
 ## 固定 DTO 与开放字段
 
-固定类型使用稳定身份，例如 `agent.command/v2`、`agent.snapshot/v1`、
-`agent.error/v1`、`agent.model_request/v2`。DTO版本与调用接口主版本独立，
+固定类型使用稳定身份，例如 `agent.command/v3`、`agent.snapshot/v2`、
+`agent.error/v2`、`agent.model_request/v2`。DTO版本与调用接口主版本独立，
 不能用Rust模块路径充当身份。字段和变体精确匹配，未知或缺失字段、
 错误身份及未知分支直接拒绝
 
@@ -46,7 +46,10 @@ output为输出，cache_read/cache_write为可空指标；无指标不能伪造�
 
 `agent.recovery_state/v2`增加物化候选和单调代次；
 `agent.context_projected/v2`返回可空`materialization`。
-`agent.command/v2`增加可信用户的FlushContext，不向模型工具开放此入口。
+`agent.command/v3`包含可信用户的FlushContext与SetDefaultModel；
+`agent.snapshot/v2`包含当前默认来源与requested/resolved/reason选择记录；
+`agent.error/v2`明确表达NoAvailableModel。原生模块须使用同版契约重编译，
+这些可信管理入口不向模型工具开放。
 物化中的来源坐标、规则/工具/可见性签名和`MaterializationReason`均为
 结构化协议字段，不使用日志文本推导状态。ContextBuilt的候选提交仍须
 通过Coordinator的revision、lease、取消和持久化约束

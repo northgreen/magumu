@@ -406,6 +406,17 @@ impl Ui {
         ui
     }
     pub(crate) fn empty(snapshot: Snapshot) -> Self {
+        let message = if !snapshot.agents.is_empty()
+            && snapshot.agents.values().all(|agent| agent.model.is_empty())
+        {
+            next_agent::model_selection::CONFIGURATION_GUIDE.into()
+        } else {
+            concat!(
+                "/help for commands · Alt+1 Agents · Alt+2 Tasks · ",
+                "Alt+3 Inbox · Alt+4 Runtime",
+            )
+            .into()
+        };
         Self {
             pending_actions: Default::default(),
             appearance: None,
@@ -456,9 +467,7 @@ impl Ui {
             last_area: Default::default(),
             saved_views: BTreeMap::new(),
             completion_views: BTreeMap::new(),
-            message:
-                "/help for commands · Alt+1 Agents · Alt+2 Tasks · Alt+3 Inbox · Alt+4 Runtime"
-                    .into(),
+            message,
             quitting: false,
             auto_assign: false,
         }

@@ -153,6 +153,8 @@ def main():
             STATUS = 200
             journal = root / "recovery.jsonl"
             run(config, "zeta/org/remote/first", journal=journal)
+            run(config, "alpha/second", journal=journal)
+            assert REQUESTS[-1]["model"] == "org/remote/first"
             old = json.loads(journal.read_text().splitlines()[-1])
             restored = copy.deepcopy(config)
             restored["providers"] = [second]

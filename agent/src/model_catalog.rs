@@ -1,41 +1,27 @@
 //! 版本化纯数据模型目录；身份、来源与能力均独立于连接配置。
 pub(crate) mod resolution;
+mod identity;
+pub use identity::{name_schema, optional_reference_schema, reference_schema,
+    remote_schema, split_reference, valid_model_name, valid_remote_id,
+    provider_schema, valid_provider_id};
 use crate::{Error, Result};
 pub use resolution::{FieldOverride, RawModelDeclaration, ResolvedMetadata, resolve_document};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
-/// 只在第一个斜杠处分隔；模型 ID 可含多级路径。
-pub fn split_reference(value: &str) -> Result<(&str, &str)> {
-    let (provider, model) = value
-        .split_once('/')
-        .ok_or_else(|| Error::Configuration("模型引用须为 provider/model".into()))?;
-    if provider.is_empty()
-        || !provider
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        || !valid_model_name(model)
-        || value.len() > 256
-    {
-        return Err(Error::Configuration("模型引用身份无效".into()));
-    }
-    Ok((provider, model))
-}
-/// 有效模型名保持供应商 ID 的原始字符，拒绝空白边界和控制字符。
-pub fn valid_model_name(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
 /// 可空能力；未知保持 null，价格为 USD/百万 token。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
     /// 总上下文容量；未知时不能激活模型。
+    #[schemars(range(min = 1))]
     pub context_length: Option<usize>,
     /// 最大输出能力，未知时保持空。
+    #[schemars(range(min = 1))]
     pub max_output_tokens: Option<usize>,
     /// 输入模态，例如 text、image；未知时保持空。
     pub input_modalities: Option<Vec<String>>,
@@ -53,12 +39,16 @@ pub struct Metadata {
 #[serde(deny_unknown_fields)]
 pub struct Price {
     /// 美元，每百万输入 token。
+    #[schemars(range(min = 0))]
     pub input_usd_per_million: Option<f64>,
     /// 美元，每百万输出 token。
+    #[schemars(range(min = 0))]
     pub output_usd_per_million: Option<f64>,
     /// 美元，每百万缓存读取 token。
+    #[schemars(range(min = 0))]
     pub cache_read_usd_per_million: Option<f64>,
     /// 美元，每百万缓存写入 token。
+    #[schemars(range(min = 0))]
     pub cache_write_usd_per_million: Option<f64>,
 }
 /// 单条已物化记录；source 指向纯数据来源，禁止放连接或鉴权。
@@ -73,6 +63,9 @@ pub struct Entry {
     pub name: Option<String>,
     /// 导入来源标识或路径。
     pub source: String,
+    /// 逐元数据字段的真实来源；覆盖仅更新实际出现的字段。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_sources: BTreeMap<String, String>,
     /// 可移植元数据，不含 API 兼容参数。
     pub metadata: Metadata,
 }
@@ -95,6 +88,7 @@ pub struct ModelCatalog {
 #[serde(deny_unknown_fields)]
 pub struct CatalogReference {
     /// 唯一来源名称，用于诊断。
+    #[schemars(schema_with = "name_schema")]
     pub name: String,
     /// 自包含纯 JSON 模型目录路径；不运行来源代码。
     pub path: std::path::PathBuf,
@@ -114,7 +108,8 @@ impl ModelCatalog {
         }
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| Error::Configuration("目录须为UTF-8".into()))?;
-        let catalog: Self = serde_json::from_value(crate::Config::parse_document(text)?)?;
+        let catalog: Self = serde_json::from_value(crate::Config::parse_document(text)?)
+            .map_err(|_| Error::Configuration("模型目录结构或字段类型无效".into()))?;
         catalog.validate()?;
         Ok(catalog)
     }
@@ -125,6 +120,9 @@ impl ModelCatalog {
         }
         let mut ids = BTreeSet::new();
         for entry in &self.entries {
+            if !valid_provider_id(&entry.provider) {
+                return Err(Error::Configuration("目录供应商身份无效".into()));
+            }
             split_reference(&format!("{}/{}", entry.provider, entry.model))?;
             if !ids.insert((&entry.provider, &entry.model)) {
                 return Err(Error::Configuration("目录模型身份重复".into()));

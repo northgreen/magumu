@@ -8,11 +8,12 @@
 
 ```sh
 cargo run -p next-agents -- --memory
-cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
+cargo run -p next-agents -- --config app/config.example.json --memory --headless
 cargo run -p next-agents -- --config app/config.example.json
 ```
 
-未配置 HTTP 模型时，应用使用离线演示模型，调用 `fs.list` 并报告真实结果。这是测试和演示适配器，不是推理模型
+未配置模型时保留配置引导；生成返回 `NoAvailableModel`，不会构造模拟回复。
+配置字段说明与模型目录接入见[模型目录](../app/MODELS.md)
 
 ## 运行时 API
 
@@ -25,7 +26,9 @@ let client = start(config, models, tools, journal, recovered_snapshot)?;
 let events = client.subscribe();
 let snapshot = client.snapshot().await?;
 let agent = client.command(Command::CreateAgent {
-    name: "审查员".into(), role: "reviewer".into(), model: "demo".into(),
+    name: "审查员".into(),
+    role: "reviewer".into(),
+    model: "provider/main".into(),
     workspace: working_directory,
 }).await?;
 // 其他命令：CreateTask、Assign、Pause、Resume、Cancel、Handoff、Accept、Rework、Send
