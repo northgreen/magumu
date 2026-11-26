@@ -19,6 +19,7 @@ async fn published_reader_survives_catalog_removal_and_keeps_capabilities() {
                         context_length: Some(32768),
                         max_output_tokens: Some(2048),
                         reasoning: Some(true),
+                        input_modalities: Some(vec!["text".into(), "image".into()]),
                         ..Default::default()
                     },
                 }],
@@ -46,6 +47,10 @@ async fn published_reader_survives_catalog_removal_and_keeps_capabilities() {
                 let config = installed.bootstrap(original.clone()).await.unwrap();
                 assert_eq!(config.providers[0].models[0].context_length, 32768);
                 assert_eq!(config.providers[0].models[0].output_limit(), Some(2048));
+                assert_eq!(
+                    config.providers[0].models[0].input_modalities,
+                    Some(vec!["text".into(), "image".into()]),
+                );
                 let metadata = &config.model_metadata["proxy/org/remote"];
                 assert_eq!(metadata.metadata.reasoning, Some(true));
                 assert_eq!(metadata.metadata.tools, None);

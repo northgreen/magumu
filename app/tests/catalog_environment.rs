@@ -9,7 +9,7 @@ fn package_override_child() {
     };
     let root = PathBuf::from(root);
     let discovery = discover(None).unwrap();
-    assert_eq!(discovery.version, "1.5.2-test");
+    assert_eq!(discovery.version, "1.5.2");
     assert_eq!(
         discovery.builtin.unwrap(),
         root.join("package/node_modules/@earendil-works/pi-ai/dist/providers/data")
@@ -29,7 +29,7 @@ fn package_environment_precedes_path_and_keeps_explicit_source_highest() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(
         package.join("package.json"),
-        r#"{"name":"@earendil-works/pi-coding-agent","version":"1.5.2-test"}"#,
+        r#"{"name":"@earendil-works/pi-coding-agent","version":"1.5.2"}"#,
     )
     .unwrap();
     std::fs::write(

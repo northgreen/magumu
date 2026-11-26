@@ -10,6 +10,7 @@ use composition_compat::{
 use next_agent::{Application, Error};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
+mod context_tools;
 mod inspection;
 pub(super) const INTERFACE: &str = "ui.desktop_control/v2";
 #[cfg(test)]
@@ -233,6 +234,9 @@ impl Control {
         }
         if request.text.split_whitespace().next() == Some("/inspect") {
             return Ok(inspection::execute(self, request).await);
+        }
+        if request.text.split_whitespace().next() == Some("/ctx") {
+            return Ok(context_tools::execute(self, request).await);
         }
         let mut state = self.state.borrow_mut();
         let output = state

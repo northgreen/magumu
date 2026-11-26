@@ -92,10 +92,14 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
             )
         })
         .unwrap_or_else(|| "配置模型后开始".into());
+    let latest = ui
+        .focused_agent()
+        .and_then(|agent| crate::ContextStatus::latest(&ui.snapshot, agent));
     let meter = ui
         .context_status
         .as_ref()
-        .filter(|status| Some(status.agent) == ui.focused_agent());
+        .filter(|status| Some(status.agent) == ui.focused_agent())
+        .or(latest.as_ref());
     let (label, group) = match meter {
         Some(status) if status.capacity > 0 => (
             format!(
@@ -103,13 +107,13 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                 status.used,
                 status.capacity,
                 status.used.saturating_mul(100) / status.capacity,
-                if status.used > status.capacity {
+                if status.used > status.input_budget {
                     " 超预算"
                 } else {
                     ""
                 }
             ),
-            if status.used > status.capacity {
+            if status.used > status.input_budget {
                 "diagnostic.error"
             } else {
                 "ui.statusbar"
@@ -132,6 +136,30 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
             )
         })
         .unwrap_or_else(|| cache_status(ui));
+    let segments = if let Some(status) = meter {
+        let origin = if status.source.starts_with("只读候选") {
+            " 候选估算 "
+        } else {
+            " 请求估算 "
+        };
+        let mut fields = vec![span(origin.into(), "ui.muted")];
+        fields.extend(
+            status
+                .parts
+                .iter()
+                .map(|part| span(format!("▰{}:{} ", part.name, part.tokens), part.group())),
+        );
+        row(fields, "ui.statusbar")
+    } else {
+        row(
+            vec![
+                span(approval, "ui.statusbar"),
+                span(String::new(), "ui.statusbar"),
+                span(detail, "ui.statusbar"),
+            ],
+            "ui.statusbar",
+        )
+    };
     vec![
         row(
             vec![
@@ -148,13 +176,6 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
             ],
             "ui.statusbar",
         ),
-        row(
-            vec![
-                span(approval, "ui.statusbar"),
-                span(String::new(), "ui.statusbar"),
-                span(detail, "ui.statusbar"),
-            ],
-            "ui.statusbar",
-        ),
+        segments,
     ]
 }

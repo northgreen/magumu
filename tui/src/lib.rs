@@ -552,8 +552,9 @@ mod tests {
                     .filter(|c| !c.is_whitespace())
                     .collect::<String>();
                 assert!(visible.contains("斜杠命令"));
-                assert!(visible.contains("切换当前agent的模型"));
-                assert!(visible.contains("用法：/model模型别名"));
+                assert!(visible.contains("切换模型"));
+                assert!(visible.contains("用法：/model"));
+                assert!(visible.contains("default"));
                 assert!(!text.contains("/taskdep"));
             }
         }

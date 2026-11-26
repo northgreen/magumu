@@ -76,6 +76,14 @@ fn assign_colors(theme: &mut Theme) {
         ("ui.border.focused", "lavender"),
         ("ui.border.unfocused", "overlay0"),
         ("ui.backdrop", "overlay0"),
+        ("context.system", "mauve"),
+        ("context.tools", "blue"),
+        ("context.baseline", "green"),
+        ("context.increment", "teal"),
+        ("context.history", "sky"),
+        ("context.current", "peach"),
+        ("context.runtime", "yellow"),
+        ("context.image", "pink"),
     ] {
         theme
             .groups

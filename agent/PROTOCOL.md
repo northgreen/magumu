@@ -68,6 +68,10 @@ Message.recorded_at_ms为宿主接受原始消息时的UTC毫秒；构造器与�
 estimated_parts及互斥segments。归因沿用预算总量，分项是估算而非独立tokenizer账单。
 `agent.context_inspection/v2`返回同源只读候选用量，不增加生成调用。
 当前输入按Run/草稿坐标，runtime按物化结构识别，禁止扫描正文标签猜来源。
+ContextUsagePart/v2增加Image，先保留与输入预算相同的图片瓦片估算，
+其余总量按文字结构最大余数归因；八项合计恒等input。
+私有agent.context_tools/v1的execute接agent、封闭工具名及Data参数，
+返回Result<Data,Error>，复用可信Client权威；普通组件清单禁止授予此权限。
 
 `knowledge.entry/v2`保留首次发布时间，更新或归档保持它。
 `knowledge.search_selection/v2`携带含端点from_ms/to_ms，`knowledge.query/v3`

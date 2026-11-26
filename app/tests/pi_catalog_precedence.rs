@@ -1,6 +1,6 @@
 //! Pi 1.5.2真实覆盖语义：完整记录替换、局部override与个人化目录。
-use next_agents::model_catalog::{import_pi, Discovery};
-use serde_json::{json, Value};
+use next_agents::model_catalog::{Discovery, import_pi};
+use serde_json::{Value, json};
 use std::path::Path;
 fn write(path: &Path, value: &Value) {
     std::fs::write(path, value.to_string()).unwrap();

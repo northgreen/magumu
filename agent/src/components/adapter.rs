@@ -389,9 +389,7 @@ fn export_builtin_adapter(
         owner.core_owner(),
         contract(&instance.name, ADAPTER_PROTOCOL_MAJOR).interface,
     )?;
-    let discovery = crate::discovery::protocol::export_openai(
-        &instance.name, &executor, owner,
-    )?;
+    let discovery = crate::discovery::protocol::export_openai(&instance.name, &executor, owner)?;
     Ok(vec![factory, discovery])
 }
 pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {

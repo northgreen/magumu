@@ -47,7 +47,7 @@ def main():
 
         process = subprocess.Popen(
             [
-                str(ROOT / "target/debug/next-agents"),
+                os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
                 "--memory",
                 "--workspace",
                 temporary,

@@ -1,12 +1,9 @@
 //! 按 Pi 内置→新缓存→models.json 应用元数据白名单，零用户代码执行。
-mod provenance;
 mod materialize;
-use materialize::entry;
+mod provenance;
 use super::{Discovery, read_json};
-use next_agent::{
-    Error, Result,
-    model_catalog::ModelCatalog,
-};
+use materialize::entry;
+use next_agent::{Error, Result, model_catalog::ModelCatalog};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -81,13 +78,12 @@ pub fn import_pi(discovery: &Discovery) -> Result<ImportReport> {
     })
 }
 impl Importer {
-    fn put(&mut self, provider: &str, value: &Value, source: &Path,
-        overlay: bool) -> Result<()>
-    {
+    fn put(&mut self, provider: &str, value: &Value, source: &Path, overlay: bool) -> Result<()> {
         let object = value.as_object().ok_or_else(|| invalid("模型须为对象"))?;
-        if value.get("provider").is_some_and(|original| {
-            original.as_str() != Some(provider)
-        }) {
+        if value
+            .get("provider")
+            .is_some_and(|original| original.as_str() != Some(provider))
+        {
             return Err(invalid("Pi模型原始供应商与目录身份不一致"));
         }
         if let Some(cost) = value.get("cost") {
@@ -122,7 +118,8 @@ impl Importer {
             if FIELDS.contains(&key.as_str()) {
                 clean.insert(key.clone(), value.clone());
             } else {
-                self.diagnostics.insert(format!("跳过未映射字段 {}", label(key)));
+                self.diagnostics
+                    .insert(format!("跳过未映射字段 {}", label(key)));
             }
         }
         let bytes = serde_json::to_vec(&clean)?.len();
@@ -137,7 +134,9 @@ impl Importer {
             let prior = &mut self.rows[*position];
             if overlay {
                 if value.get("cost") == Some(&Value::Null) {
-                    prior.field_sources.retain(|field, _| !field.starts_with("price."));
+                    prior
+                        .field_sources
+                        .retain(|field, _| !field.starts_with("price."));
                 }
                 merge(&mut prior.value, Value::Object(clean));
                 prior.source = source;
@@ -239,24 +238,31 @@ impl Importer {
             })
             .transpose()?;
         for (provider, cache) in value.as_object().ok_or_else(|| invalid("Pi缓存须为对象"))? {
-            let models = cache["models"].as_array()
+            let models = cache["models"]
+                .as_array()
                 .ok_or_else(|| invalid("Pi缓存models须为数组"))?;
-            let models = models.iter().filter(|model| {
-                model["provider"].as_str() == Some(provider)
-            }).cloned().collect::<Vec<_>>();
+            let models = models
+                .iter()
+                .filter(|model| model["provider"].as_str() == Some(provider))
+                .cloned()
+                .collect::<Vec<_>>();
             if models.len() != cache["models"].as_array().unwrap().len() {
-                self.diagnostics.insert("跳过供应商身份不匹配的缓存模型".into());
+                self.diagnostics
+                    .insert("跳过供应商身份不匹配的缓存模型".into());
             }
             // Pi 1.5.2保存的是个人化完整列表；空列表才回到内置目录。
             if provider == "openrouter" {
-                if models.is_empty() { continue; }
+                if models.is_empty() {
+                    continue;
+                }
                 self.remove_provider(provider);
             } else if generated.is_some_and(|generated| {
                 cache["lastModified"]
                     .as_i64()
                     .is_none_or(|stamp| i128::from(stamp) <= generated)
             }) {
-                self.diagnostics.insert(format!("跳过较旧缓存 {}", label(provider)));
+                self.diagnostics
+                    .insert(format!("跳过较旧缓存 {}", label(provider)));
                 continue;
             }
             self.flat(&Value::Array(models), Some(provider), path)?;
@@ -269,7 +275,8 @@ impl Importer {
         self.positions.clear();
         for (index, row) in self.rows.iter().enumerate() {
             let id = row.value["id"].as_str().expect("validated model id");
-            self.positions.insert((row.provider.clone(), id.into()), index);
+            self.positions
+                .insert((row.provider.clone(), id.into()), index);
         }
     }
     fn custom(&mut self, path: &Path) -> Result<()> {
@@ -290,8 +297,11 @@ impl Importer {
                     .ok_or_else(|| invalid("modelOverrides须为对象"))?
                 {
                     if !self.positions.contains_key(&(provider.clone(), id.clone())) {
-                        self.diagnostics
-                            .insert(format!("覆盖目标缺失 {}/{}", label(provider), label(id)));
+                        self.diagnostics.insert(format!(
+                            "覆盖目标缺失 {}/{}",
+                            label(provider),
+                            label(id)
+                        ));
                         continue;
                     }
                     let mut model = fields.clone();
@@ -308,7 +318,8 @@ impl Importer {
                 .keys()
             {
                 if !matches!(key.as_str(), "models" | "modelOverrides") {
-                    self.diagnostics.insert(format!("跳过Provider字段 {}", label(key)));
+                    self.diagnostics
+                        .insert(format!("跳过Provider字段 {}", label(key)));
                 }
             }
         }
@@ -330,5 +341,10 @@ fn invalid(message: &str) -> Error {
     Error::Configuration(message.into())
 }
 fn label(value: &str) -> String {
-    value.chars().take(128).collect::<String>().escape_debug().to_string()
+    value
+        .chars()
+        .take(128)
+        .collect::<String>()
+        .escape_debug()
+        .to_string()
 }

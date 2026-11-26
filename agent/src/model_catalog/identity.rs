@@ -8,9 +8,11 @@ const NAME_PATTERN: &str = concat!(
 );
 /// 供应商身份是最多128字节的ASCII键，保留原始大小写。
 pub fn valid_provider_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && value.bytes().all(|byte| {
-        byte.is_ascii_alphanumeric() || b"._-".contains(&byte)
-    })
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 /// 有效模型名保留原始ID字符，拒绝空白边界、BOM及控制字符。
 pub fn valid_model_name(value: &str) -> bool {
@@ -31,10 +33,7 @@ pub fn split_reference(value: &str) -> Result<(&str, &str)> {
     let (provider, model) = value
         .split_once('/')
         .ok_or_else(|| Error::Configuration("模型引用须为 provider/model".into()))?;
-    if !valid_provider_id(provider)
-        || !valid_model_name(model)
-        || value.len() > 256
-    {
+    if !valid_provider_id(provider) || !valid_model_name(model) || value.len() > 256 {
         return Err(Error::Configuration("模型引用身份无效".into()));
     }
     Ok((provider, model))

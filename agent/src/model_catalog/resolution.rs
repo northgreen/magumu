@@ -240,7 +240,10 @@ fn resolve_model(
         }
     }
     result.metadata = serde_json::from_value(metadata.clone()).map_err(|e| fail(e.to_string()))?;
-    result.metadata.validate().map_err(|error| fail(error.to_string()))?;
+    result
+        .metadata
+        .validate()
+        .map_err(|error| fail(error.to_string()))?;
     let object = value.as_object_mut().expect("declaration object");
     object.remove("metadata_from");
     for key in ["input_modalities", "tools", "reasoning", "cache", "price"] {
@@ -249,7 +252,7 @@ fn resolve_model(
     if !object.contains_key("name") {
         object.insert("name".into(), object["model"].clone());
     }
-    for key in ["context_length", "max_output_tokens"] {
+    for key in ["context_length", "max_output_tokens", "input_modalities"] {
         if !object.contains_key(key) && metadata[key] != Value::Null {
             object.insert(key.into(), metadata[key].clone());
         }

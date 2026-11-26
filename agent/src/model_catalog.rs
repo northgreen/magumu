@@ -1,10 +1,11 @@
 //! 版本化纯数据模型目录；身份、来源与能力均独立于连接配置。
-pub(crate) mod resolution;
 mod identity;
-pub use identity::{name_schema, optional_reference_schema, reference_schema,
-    remote_schema, split_reference, valid_model_name, valid_remote_id,
-    provider_schema, valid_provider_id};
+pub(crate) mod resolution;
 use crate::{Error, Result};
+pub use identity::{
+    name_schema, optional_reference_schema, provider_schema, reference_schema, remote_schema,
+    split_reference, valid_model_name, valid_provider_id, valid_remote_id,
+};
 pub use resolution::{FieldOverride, RawModelDeclaration, ResolvedMetadata, resolve_document};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

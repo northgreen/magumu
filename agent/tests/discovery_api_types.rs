@@ -8,7 +8,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-const RESPONSES: &str = "openai-responses";
+// 内置Responses已正式导出发现；未知API仍必须显式发布自己的能力。
+const RESPONSES: &str = "test-responses-discovery";
 #[derive(composition_host::Component)]
 #[component(contracts = vec![protocol::contract(RESPONSES)], exports = export)]
 struct ResponsesDiscovery {}

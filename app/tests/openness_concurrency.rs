@@ -266,6 +266,7 @@ async fn observe_concurrency() {
                     .ctx_search(SearchQuery {
                         text: "openness".into(),
                         limit: 5,
+                        offset: 0,
                         visible: vec![],
                         selection: Default::default(),
                     })

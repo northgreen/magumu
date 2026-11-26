@@ -1,8 +1,8 @@
 //! Pi原始字段到强类型目录记录的纯映射；错误只报字段名，不回显输入值。
-use super::{invalid, ImportedRow};
+use super::{ImportedRow, invalid};
 use next_agent::{
-    model_catalog::{Entry, Metadata, Price},
     Result,
+    model_catalog::{Entry, Metadata, Price},
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;

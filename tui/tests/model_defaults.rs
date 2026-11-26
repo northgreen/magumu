@@ -3,9 +3,11 @@ use next_agent::{Command, Snapshot};
 use next_tui::Ui;
 #[test]
 fn default_query_and_setting_use_the_same_syntax_as_execution() {
-    let mut snapshot = Snapshot::default();
-    snapshot.default_model = Some("proxy/org/model".into());
-    snapshot.default_model_source = "configuration".into();
+    let snapshot = Snapshot {
+        default_model: Some("proxy/org/model".into()),
+        default_model_source: "configuration".into(),
+        ..Default::default()
+    };
     let mut ui = Ui::new(snapshot);
     assert!(ui.command("/model default".into()).unwrap().is_none());
     assert!(ui.message.contains("proxy/org/model"));

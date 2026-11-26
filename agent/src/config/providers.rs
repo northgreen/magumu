@@ -98,10 +98,8 @@ impl<'de> serde::Deserialize<'de> for ProviderConfig {
         use serde::de::Error as _;
         let value = super::document::deserialize(deserializer)?;
         let mut document = serde_json::json!({"providers": [value]});
-        crate::model_catalog::resolve_document(&mut document)
-            .map_err(D::Error::custom)?;
-        Self::deserialize(document["providers"][0].take())
-            .map_err(D::Error::custom)
+        crate::model_catalog::resolve_document(&mut document).map_err(D::Error::custom)?;
+        Self::deserialize(document["providers"][0].take()).map_err(D::Error::custom)
     }
 }
 /// 有界重试策略；发布任何模型事件后不得重放请求
@@ -201,11 +199,10 @@ impl ModelConfig {
             return Err(Error::Configuration("model无效".into()));
         }
         if self.output_limit.is_some_and(|limit| {
-                limit == 0
-                    || limit > self.context_length
-                    || self.max_output_tokens.is_some_and(|max| limit > max)
-            })
-            || self.output_reserve() == 0
+            limit == 0
+                || limit > self.context_length
+                || self.max_output_tokens.is_some_and(|max| limit > max)
+        }) || self.output_reserve() == 0
             || self.max_output_tokens.is_some_and(|max| {
                 max == 0 || max > self.context_length || self.output_reserve() > max
             })

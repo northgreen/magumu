@@ -178,6 +178,12 @@ def main():
             terminal.close()
             terminal = None
             saved = snapshot(journal)
+            usage = next(record["context_usage"]
+                         for run in saved["runs"].values()
+                         for record in run["requests"])
+            assert sum(part["tokens"] for part in usage["segments"]) == usage["input"]
+            assert next(part["tokens"] for part in usage["segments"]
+                        if part["part"] == "Image") > 0
             assert any(message.get("blocks") for session in saved["sessions"].values()
                        for message in session["messages"] if message["role"] == "user")
             assert "base64" not in journal.read_text()

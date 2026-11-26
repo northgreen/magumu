@@ -21,7 +21,7 @@ import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-BINARY = TARGET / "debug/next-agents"
+BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", TARGET / "debug/next-agents"))
 
 
 class Model(BaseHTTPRequestHandler):

@@ -19,7 +19,7 @@ import pyte
 from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = ROOT / "target/debug/next-agents"
+BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
 
 
 def digest():

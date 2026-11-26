@@ -130,8 +130,12 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
             } else {
                 println!("修订：{}；导入器：{}", catalog.revision, catalog.importer);
                 for entry in catalog.entries {
-                    println!("{}/{} · {}", entry.provider, entry.model,
-                        entry.source.escape_debug());
+                    println!(
+                        "{}/{} · {}",
+                        entry.provider,
+                        entry.model,
+                        entry.source.escape_debug()
+                    );
                 }
             }
             Ok(())

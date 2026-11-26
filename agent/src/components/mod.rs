@@ -2,6 +2,7 @@
 pub mod adapter;
 pub mod catalog;
 pub mod context;
+pub mod context_tools;
 pub mod control;
 pub mod coordinator;
 pub mod inspection;

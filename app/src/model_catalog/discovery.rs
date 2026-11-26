@@ -162,10 +162,13 @@ fn package(path: &Path, agent: Option<&Path>) -> Result<Discovery> {
         return Err(Error::Configuration("--source 不是 Pi 安装包".into()));
     }
     if meta["version"].as_str() != Some("1.5.2") {
-        return Err(Error::Configuration(concat!(
-            "当前支持Pi1.5.2安装包；其他版本可用--source选择纯JSON数据，",
-            "不会执行安装包代码",
-        ).into()));
+        return Err(Error::Configuration(
+            concat!(
+                "当前支持Pi1.5.2安装包；其他版本可用--source选择纯JSON数据，",
+                "不会执行安装包代码",
+            )
+            .into(),
+        ));
     }
     let mut data = None;
     for scope in ["@earendil-works", "@mariozechner"] {

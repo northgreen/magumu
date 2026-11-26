@@ -582,6 +582,7 @@ impl Ui {
             .map(|(_, run)| run.agent)
             .collect::<Vec<_>>();
         self.snapshot = snapshot;
+        self.context_status = None;
         let agents = self.snapshot.agents.keys().copied().collect::<Vec<_>>();
         for agent in agents {
             self.ensure_agent_buffers(agent);

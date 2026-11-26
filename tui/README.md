@@ -130,6 +130,21 @@ cargo run -p next-agents -- --memory
 收件箱用 y/n 处理授权，自由文本问题使用 `/answer`。请求显示 agent、任务及精确参数。已取消或过期请求的迟到回答会被拒绝
 
 `/inspect context`以主题高亮的只读文档显示预算、物化状态和有序消息。
+底栏读取最近真实请求的冻结用量，显示System/Tools/M0/M1/History/Current/
+Runtime/Image互斥估算；检视页另列输出预留、输入上限、分项占比及候选修订。
+图片按与硬预算相同的瓦片成本计入，供应商usage单独保存。
+
+`/ctx memory|note|search|expand|reduce {JSON参数}`使用与模型工具相同的参数
+Schema、角色权限、任务来源和知识权威，例如：
+
+```text
+/ctx search {"query":"布局","from":"2026-11-26","offset":0,"limit":10}
+/ctx expand {"message":901,"offset":0,"limit":4096}
+/ctx reduce {"drop":"901-903,908"}
+```
+
+消息选择器使用稳定消息ID；检索支持UTC日期和分页，批量修改保留CAS与原子校验。
+执行需要已有任务来源，结果以字面数据展示；读取保持零生成，后台维护默认关闭。
 用户与工具正文有独立背景；警告、错误、调用参数和Schema区分层级。
 正文按字面量保留，Markdown标记不会被渲染掉，也不会执行终端控制序列。
 每页最多64KiB或4096换行，翻页重新冻结快照；检视不发送模型请求。

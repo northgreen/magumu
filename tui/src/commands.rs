@@ -94,6 +94,10 @@ commands![
     ),
     ("/rebuild", "停用摘要并从原始历史重建"),
     (
+        "/ctx",
+        "memory/note/search/expand/reduce共用知识权威与实时权限"
+    ),
+    (
         "/ctx-flush",
         "保留原文和摘要，下一请求集中物化并应用待回收项"
     ),

@@ -113,6 +113,28 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
         "输入预算  {} / {} tokens\n待回收    {} 项（仅模拟）\n",
         tokens, report.input_budget, report.would_apply,
     ))?;
+    if let Some(usage) = &report.context_usage {
+        let status = crate::ContextStatus::from_usage(
+            report.agent,
+            report.revision,
+            "只读候选（未发送）",
+            usage,
+        );
+        writer.print(format_args!(
+            "{} · 硬窗口 {} · 输出预留 {} · 输入上限 {}\n",
+            status.source, status.capacity, status.output_reserve, status.input_budget,
+        ))?;
+        for part in &status.parts {
+            writer.group = part.group();
+            writer.print(format_args!(
+                "{}: {} tokens · {}%（估算）\n",
+                part.name,
+                part.tokens,
+                part.tokens.saturating_mul(100) / status.used.max(1),
+            ))?;
+        }
+        writer.group = "ui.muted";
+    }
     if let Some(view) = &report.materialization {
         writer.print(format_args!(
             "候选物化代次 {} · {}（未提交）\n",
@@ -174,6 +196,24 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
                 .write_str(&message.content)
                 .map_err(|_| Error::Protocol("检视正文失败".into()))?;
             writer.print(format_args!("\n"))?;
+            for block in &message.blocks {
+                match block {
+                    next_agent::ContentBlock::Text { text } => {
+                        writer.print(format_args!("附加文字：{text}\n"))?;
+                    }
+                    next_agent::ContentBlock::Image { image } => {
+                        writer.print(format_args!(
+                            "图片 {} {}×{} · {}字节 · 来源 {} · 摘要 {}\n",
+                            image.mime,
+                            image.width,
+                            image.height,
+                            image.bytes,
+                            image.source,
+                            image.digest,
+                        ))?;
+                    }
+                }
+            }
             if let Some(call) = &message.call_id {
                 writer.group = "ui.muted";
                 writer.print(format_args!("tool_call_id: {call}\n"))?;

@@ -319,13 +319,17 @@ pub fn image_tokens(messages: &[crate::Message]) -> usize {
         .iter()
         .flat_map(|message| &message.blocks)
         .map(|block| match block {
-            ContentBlock::Image { image } => (image.width as usize)
-                .div_ceil(512)
-                .saturating_mul((image.height as usize).div_ceil(512))
-                .saturating_mul(1024),
+            ContentBlock::Image { image } => image_token_cost(image),
             ContentBlock::Text { text } => text.len(),
         })
         .fold(0usize, usize::saturating_add)
+}
+/// 图片预算和用量归因共用瓦片成本，避免图片归因为零。
+pub(crate) fn image_token_cost(image: &ImageRef) -> usize {
+    (image.width as usize)
+        .div_ceil(512)
+        .saturating_mul((image.height as usize).div_ceil(512))
+        .saturating_mul(1024)
 }
 fn invalid(message: &str) -> Error {
     Error::InvalidArguments(message.into())

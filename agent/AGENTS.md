@@ -47,8 +47,8 @@
   模型/预算/来源变化必须重建；普通Pending回收等物化边界，硬预算与删除
   不延后。候选提交复核revision/lease/取消；回收导致可见性变化则重做旧候选。
   缓存仅保存改写片段，不能复制全部原文或按正文/call_id反查来源。
-- `context_usage.rs`：同一次冻结请求的预算总量按互斥结构字节权重最大余数归因；分项固定System/Tools/Baseline/Increment/History/Current/Runtime且明确估算。RequestRecord.context_usage缺失为None，供应商usage独立保存；不能额外调用tokenizer/模型/HTTP。Current依真实Run及预览草稿原文坐标，Runtime依物化结构，不按正文标签猜来源
-- `context_tools.rs`：可信Client::context_tool与模型共用Schema/Actor/实时主体/知识权威；封闭ContextTool五种选择，不向普通扩展授予此客户端。当前或最新assigned真实任务及Run，不分配假身份；白名单/写权限/CAS/持久确认保留。TUI只解析slash并消费返回值，不直开第二知识库
+- `context_usage.rs`：冻结输入先保留图片瓦片预算，再按结构字节权重最大余数归因其余总量；分项System/Tools/Baseline/Increment/History/Current/Runtime/Image互斥且合计等于输入。RequestRecord.context_usage缺失为None，供应商usage独立保存；禁止UI另行计数。Current依真实Run及草稿坐标，Runtime依物化结构
+- `context_tools.rs`：可信Client::context_tool与模型共用Schema/Actor/实时主体/知识权威；私有agent.context_tools/v1只由可信TUI的/ctx调用，普通组件清单禁止请求。五种ContextTool沿用当前或最新assigned真实任务与Run，不分配假身份；白名单/写权限/CAS/持久确认保留，TUI保持JSON边缘及字面结果
 - `context_query.rs`：包含UTC整日的from/to解析；Message.recorded_at_ms仅在原始消息接受边缘写入，纯文本构造与投影不打时间。旧历史未知None且序列化省略，保持旧digest；新任务user消息必须带真实Run
 - `inspection.rs`/`runner/inspection.rs`：可信只读检视。Actor只冻结输入，
   使用正常生成共用的工具过滤/runtime/预算；同一project在Actor外执行。

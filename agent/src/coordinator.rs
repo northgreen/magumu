@@ -601,6 +601,13 @@ fn start_host_with_knowledge(
             lifetime.outcome = Some(Ok(()));
             return;
         }
+        if let Err(error) =
+            crate::components::context_tools::install(&application, engine.client.clone()).await
+        {
+            let _ = ready.send(Some(Err(error)));
+            lifetime.outcome = Some(Ok(()));
+            return;
+        }
         if let Some(journal) = &engine.journal {
             let (writer, task) =
                 crate::checkpoint::start(journal.clone(), engine.client.tx.clone());

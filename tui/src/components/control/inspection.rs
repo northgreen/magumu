@@ -98,6 +98,9 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
         .map_err(|error| Error::Protocol(error.to_string()));
     let report = result.and_then(|report| cleanup.map(|_| report))?;
     let model = report.model.clone();
+    let status = report.context_usage.as_ref().map(|usage| {
+        crate::ContextStatus::from_usage(report.agent, report.revision, "只读候选（未发送）", usage)
+    });
     let text = tokio::task::spawn_blocking(move || format::page(&report, options.page))
         .await
         .map_err(|_| Error::Protocol("上下文检视排版任务失败".into()))??;
@@ -112,6 +115,7 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
             "检视目标或输入已变化，预览未覆盖当前窗口".into(),
         ));
     }
+    ui.context_status = status;
     ui.context_inspection_help(text)?;
     super::super::desktop::touch(&control.changes);
     Ok(reply(&ui, None))

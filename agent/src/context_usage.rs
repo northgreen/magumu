@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// 互斥的上下文组成；不以正文中的标签猜测来源或提升可信级别。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "agent.context_usage_part", version = 1)]
+#[component_value(name = "agent.context_usage_part", version = 2)]
 pub enum ContextUsagePart {
     /// 冻结的系统规则。
     System,
@@ -24,6 +24,8 @@ pub enum ContextUsagePart {
     Current,
     /// 由投影器添加的实时任务数据。
     Runtime,
+    /// 图片瓦片保守预算；和文字、工具结构分开，保持总量守恒。
+    Image,
 }
 /// 一个部分的估算token，和其他部分互斥。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
@@ -98,12 +100,33 @@ impl ContextUsage {
                 weights[slot] += (call.id.len() + call.name.len()) as u128;
                 weights[slot] += json_weight(&call.arguments);
             }
+            for block in &message.blocks {
+                if let crate::ContentBlock::Text { text } = block {
+                    weights[slot] += text.len() as u128;
+                }
+            }
+            if let Some(replay) = &message.replay {
+                weights[slot] += replay.items.iter().map(json_weight).sum::<u128>();
+            }
         }
         for tool in &request.tools {
             weights[1] +=
                 (tool.name.len() + tool.description.len() + 8) as u128 + json_weight(&tool.input);
         }
-        let tokens = apportion(total, weights);
+        // 图片先保留与硬预算相同的瓦片成本，其余总量再按文字结构归因。
+        let images = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.blocks)
+            .filter_map(|block| match block {
+                crate::ContentBlock::Image { image } => {
+                    Some(crate::attachments::image_token_cost(image))
+                }
+                _ => None,
+            })
+            .fold(0usize, usize::saturating_add)
+            .min(total);
+        let tokens = apportion(total - images, weights);
         Self {
             input: total,
             capacity,
@@ -114,6 +137,10 @@ impl ContextUsage {
                 .into_iter()
                 .zip(tokens)
                 .map(|(part, tokens)| ContextUsageSegment { part, tokens })
+                .chain([ContextUsageSegment {
+                    part: Image,
+                    tokens: images,
+                }])
                 .collect(),
         }
     }
@@ -191,5 +218,34 @@ mod tests {
         let usage = ContextUsage::attribute(&request, 100, 1000, 200, 700, UsageLayout::default());
         assert_eq!(usage.segments[4].tokens, 100);
         assert_eq!(usage.segments[2].tokens, 0);
+    }
+    #[test]
+    fn images_reserve_the_budget_cost_and_all_parts_conserve_the_total() {
+        let mut message = crate::Message::text("user", "描述图片");
+        message.blocks.push(crate::ContentBlock::Image {
+            image: crate::ImageRef {
+                digest: "0".repeat(64),
+                mime: "image/png".into(),
+                width: 513,
+                height: 512,
+                bytes: 128,
+                source: "test".into(),
+            },
+        });
+        let request = ModelRequest {
+            messages: vec![message],
+            tools: vec![],
+            output_limit: None,
+            cache_key: None,
+        };
+        let usage =
+            ContextUsage::attribute(&request, 2300, 10000, 1000, 8000, UsageLayout::default());
+        assert_eq!(usage.segments.last().unwrap().part, ContextUsagePart::Image);
+        assert_eq!(usage.segments.last().unwrap().tokens, 2048);
+        assert_eq!(
+            usage.segments.iter().map(|part| part.tokens).sum::<usize>(),
+            2300
+        );
+        assert_eq!(usage.segments[4].tokens, 252);
     }
 }
