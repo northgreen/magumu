@@ -310,6 +310,21 @@ def main(truncated=False):
                 until(lambda: b"INSPECT CONTEXT" in visible()
                       and "没有发送生成请求或提交回收".encode() in visible())
                 assert "只读统一上下文预览".encode() in visible()
+                until(lambda: "上下文概览".encode() in visible())
+                # 检查实际VT单元格，不能只靠排版函数返回了高亮组就宣称有样式。
+                def label_style(label):
+                    for y in range(screen.lines):
+                        row = screen.buffer[y]
+                        text = "".join(row[x].data for x in range(screen.columns))
+                        if label in text:
+                            for x in range(screen.columns):
+                                if row[x].data == label[0]:
+                                    return row[x].fg, row[x].bg, row[x].bold
+                    raise AssertionError(f"检视文字不可见：{label}")
+
+                assert label_style("上下文概览") != label_style("只读统一上下文预览"), (
+                    "概览标题和辅助说明应由主题呈现不同层级"
+                )
                 assert Model.request_count == before_flush
                 assert snapshot()["sessions"] == before_inspect["sessions"]
                 assert snapshot()["runs"] == before_inspect["runs"]

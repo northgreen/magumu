@@ -1,4 +1,5 @@
 //! 面向人的上下文分页；仅保留选中页，不能为翻页重复复制整份大历史。
+use crate::scene::text::{Line, Span, Style};
 use next_agent::{ContextInspection, Error, Result};
 use std::fmt::{self, Write};
 const PAGE_BYTES: usize = 65_536;
@@ -10,7 +11,10 @@ struct PageWriter {
     used: usize,
     breaks: usize,
     total: usize,
+    #[cfg(test)]
     text: String,
+    group: &'static str,
+    fragments: Vec<(&'static str, String)>,
 }
 impl PageWriter {
     fn new(wanted: usize) -> Self {
@@ -20,7 +24,10 @@ impl PageWriter {
             used: 0,
             breaks: 0,
             total: 0,
+            #[cfg(test)]
             text: String::new(),
+            group: "ui.text",
+            fragments: Vec::new(),
         }
     }
     fn print(&mut self, args: fmt::Arguments<'_>) -> Result<()> {
@@ -52,7 +59,15 @@ impl PageWriter {
                 end = index + 1;
             }
             if self.current == self.wanted {
+                #[cfg(test)]
                 self.text.push_str(&text[..end]);
+                if let Some((group, fragment)) = self.fragments.last_mut()
+                    && *group == self.group
+                {
+                    fragment.push_str(&text[..end]);
+                } else {
+                    self.fragments.push((self.group, text[..end].to_owned()));
+                }
             }
             self.total = self.total.saturating_add(end);
             self.used += end;
@@ -77,7 +92,7 @@ impl Write for PageWriter {
     }
 }
 
-pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<String> {
+pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line<'static>>> {
     let mut writer = PageWriter::new(wanted);
     let task = report
         .task
@@ -88,12 +103,14 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<String> 
     let tokens = report
         .tokens
         .map_or_else(|| "不可用".into(), |count| count.to_string());
+    writer.group = "ui.title";
     writer.print(format_args!(
-        "Agent #{} · Session #{} · 模型 {} · 修订 {}\nTask {} · Run {}\n",
+        "上下文概览\nAgent #{} · Session #{}\n模型 {} · 修订 {}\nTask {} · Run {}\n",
         report.agent, report.session, report.model, report.revision, task, run,
     ))?;
+    writer.group = "ui.muted";
     writer.print(format_args!(
-        "输入计数（预算用）：{} / {} · 将应用回收：{}项（仅模拟）\n",
+        "输入预算  {} / {} tokens\n待回收    {} 项（仅模拟）\n",
         tokens, report.input_budget, report.would_apply,
     ))?;
     if let Some(view) = &report.materialization {
@@ -104,19 +121,23 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<String> 
         ))?;
     }
     for warning in &report.warnings {
+        writer.group = "diagnostic.warning";
         writer.print(format_args!("提示：{warning}\n"))?;
     }
     if report.would_compress {
+        writer.group = "diagnostic.warning";
         writer.print(format_args!(
             "实际发送前可能先摘要；检视没有调用摘要模型，之后的上下文仍待确定\n"
         ))?;
     }
     if let Some(error) = &report.problem {
+        writer.group = "diagnostic.error";
         writer.print(format_args!("无法准备：{error}\n"))?;
     }
     if let Some(request) = &report.request {
+        writer.group = "ui.muted";
         writer.print(format_args!(
-            "\n输出上限：{} · 会话缓存身份：{}\n\n消息（{}条，按实际顺序）\n",
+            "输出上限  {} tokens\n缓存身份  {}\n\n消息（{}条，按实际顺序）\n",
             request
                 .output_limit
                 .map_or_else(|| "由供应商决定".into(), |limit| limit.to_string()),
@@ -141,18 +162,24 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<String> 
                 }
                 _ => "",
             };
-            writer.print(format_args!(
-                "\n===== [{index}] {}{section} =====\n",
-                message.role
-            ))?;
+            writer.group = "ui.title";
+            writer.print(format_args!("\n▎ [{index}] {}{section}\n", message.role))?;
+            writer.group = match message.role.as_str() {
+                "system" => "ui.text",
+                "user" => "user.surface",
+                "tool" => "tool.surface",
+                _ => "ui.text",
+            };
             writer
                 .write_str(&message.content)
                 .map_err(|_| Error::Protocol("检视正文失败".into()))?;
             writer.print(format_args!("\n"))?;
             if let Some(call) = &message.call_id {
+                writer.group = "ui.muted";
                 writer.print(format_args!("tool_call_id: {call}\n"))?;
             }
             for call in &message.calls {
+                writer.group = "markdown.code";
                 writer.print(format_args!(
                     "调用 {} · {}\n{}\n",
                     call.id,
@@ -161,21 +188,27 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<String> 
                 ))?;
             }
         }
+        writer.group = "ui.title";
         writer.print(format_args!("\n工具定义（{}个）\n", request.tools.len()))?;
         for tool in &request.tools {
+            writer.group = "ui.title";
+            writer.print(format_args!("\n{}\n", tool.name))?;
+            writer.group = "ui.text";
+            writer.print(format_args!("{}\n", tool.description))?;
+            writer.group = "markdown.code";
             writer.print(format_args!(
-                "\n{}\n{}\ninput schema:\n{}\n",
-                tool.name,
-                tool.description,
+                "input schema:\n{}\n",
                 serde_json::to_string_pretty(&tool.input)?
             ))?;
         }
     } else {
+        writer.group = "diagnostic.warning";
         writer.print(format_args!(
             "没有通过投影校验的可发送候选；这不是空上下文，也没有退回旧请求\n"
         ))?;
     }
     if let Some(inventory) = &report.instructions {
+        writer.group = "ui.muted";
         writer.print(format_args!(
             "\n指令来源（审计元数据，不写入system）\n{}\n",
             serde_json::to_string_pretty(inventory)?
@@ -187,17 +220,67 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<String> 
             writer.current
         )));
     }
-    Ok(format!(
+    let header = format!(
         "只读统一上下文预览（Adapter之前，不是HTTP封包；控制字符转义显示）\n\
          第 {wanted}/{} 页 · 共 {} 字节；没有发送生成请求或提交回收\n\
-         Esc关闭；/inspect context --page N 翻页（重新冻结快照，请核对修订）\n\n{}",
-        writer.current, writer.total, writer.text,
-    ))
+         Esc关闭；/inspect context --page N 翻页（重新冻结快照，请核对修订）\n\n",
+        writer.current, writer.total,
+    );
+    let mut fragments = vec![("ui.muted", header)];
+    fragments.extend(writer.fragments);
+    Ok(styled_lines(fragments))
+}
+
+/// 样式来自结构化字段，不解析正文里的Markdown、ANSI或伪造标题。
+/// 分页边界可能落在消息中间，仍保留该段的角色样式和全部字符。
+fn styled_lines(fragments: Vec<(&'static str, String)>) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::default()];
+    for (group, text) in fragments {
+        for (index, part) in text.split('\n').enumerate() {
+            if index != 0 {
+                lines.push(Line::default());
+            }
+            if !part.is_empty() {
+                let line = lines.last_mut().unwrap();
+                if matches!(group, "user.surface" | "tool.surface") {
+                    line.style = Style::group(group);
+                }
+                line.spans
+                    .push(Span::styled(part.to_owned(), Style::group(group)));
+            }
+        }
+    }
+    lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rich_lines_preserve_literal_content_and_role_styles_across_fragments() {
+        let lines = styled_lines(vec![
+            ("ui.title", "消息\n".into()),
+            ("user.surface", "**原文**\n中文🙂".into()),
+            ("ui.muted", "尾部".into()),
+        ]);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1].spans[0].content, "**原文**");
+        assert_eq!(lines[1].spans[0].style.groups.as_ref(), &["user.surface"]);
+        assert_eq!(lines[2].spans[0].content, "中文🙂");
+        assert_eq!(lines[2].spans[1].content, "尾部");
+        assert_ne!(lines[2].spans[0].style, lines[2].spans[1].style);
+        let theme = crate::components::theme_provider::default_theme()
+            .compile(0)
+            .unwrap();
+        assert_ne!(
+            lines[0].spans[0].style.resolve(&theme),
+            lines[2].spans[1].style.resolve(&theme)
+        );
+        assert!(
+            lines[1].style.resolve(&theme).bg.is_some(),
+            "用户消息背景必须覆盖整行而非只覆盖字形"
+        );
+    }
     #[test]
     fn large_unicode_pages_are_bounded_and_reconstruct_without_data_loss() {
         let original = "中文🙂 abc\n".repeat(30_000);
