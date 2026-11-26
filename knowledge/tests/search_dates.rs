@@ -4,6 +4,57 @@ use common::*;
 use next_knowledge::*;
 
 #[test]
+fn original_date_predicates_precede_page_truncation_and_visible_dedup() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, _) = common::store(&root.path().join("original-dates.db"));
+    let mut sources = Vec::new();
+    for index in 0..4 {
+        let mut reference = source();
+        reference.message = format!("message-{index}");
+        let original = Original {
+            source: reference.clone(),
+            payload: serde_json::json!({"utc_ms":index}).to_string(),
+            search_text: "needle archive".into(),
+            owner: "reader".into(),
+            task: None,
+            dependencies: vec![],
+        };
+        store.index_original(&original).unwrap();
+        sources.push(reference);
+    }
+    let hits = store
+        .search_originals_filtered(
+            "reader",
+            "needle",
+            1,
+            &sources[..1],
+            Some(ArchiveKind::Message),
+            |original| {
+                let payload: serde_json::Value = serde_json::from_str(&original.payload)?;
+                Ok(payload["utc_ms"].as_u64() == Some(3))
+            },
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, sources[3]);
+    store.delete_source("reader", &sources[3]).unwrap();
+    let hits = store
+        .search_originals_filtered(
+            "reader",
+            "needle",
+            1,
+            &sources[..1],
+            Some(ArchiveKind::Message),
+            |original| {
+                let payload: serde_json::Value = serde_json::from_str(&original.payload)?;
+                Ok(payload["utc_ms"].as_u64() == Some(3))
+            },
+        )
+        .unwrap();
+    assert!(hits.is_empty());
+}
+
+#[test]
 fn dates_and_offsets_preserve_order_and_unknown_dates_stay_unknown() {
     let root = tempfile::tempdir().unwrap();
     let (store, _) = common::store(&root.path().join("dates.db"));

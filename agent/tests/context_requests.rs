@@ -589,6 +589,37 @@ async fn loopback_projection_scenario() {
             .await
             .is_err()
     );
+    assert!(matches!(
+        client
+            .context_tool(
+                1,
+                ContextTool::Search,
+                json!({"query":"needle", "from":"2025-02-29"})
+            )
+            .await,
+        Err(Error::InvalidArguments(_))
+    ));
+    assert!(matches!(
+        client
+            .context_tool(
+                1,
+                ContextTool::Memory,
+                json!({"action":"write", "content":"不允许越过角色写权限"})
+            )
+            .await,
+        Err(Error::PermissionDenied(_))
+    ));
+    let dated = client
+        .context_tool(
+            1,
+            ContextTool::Search,
+            json!({"query":"ORIGINAL_SENTINEL", "from":"9999-01-01",
+            "to":"9999-01-01", "offset":0, "limit":1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dated["hits"], json!([]));
+    assert!(dated["date_basis"].as_str().unwrap().contains("UTC"));
     let after_user = client.snapshot().await.unwrap();
     assert_eq!(after_user.runs.len(), snapshot.runs.len());
     for (id, run) in &snapshot.runs {
