@@ -124,13 +124,25 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
             "{} · 硬窗口 {} · 输出预留 {} · 输入上限 {}\n",
             status.source, status.capacity, status.output_reserve, status.input_budget,
         ))?;
+        writer.group = "ui.title";
+        writer.print(format_args!(
+            "输入占用 {:.1}% · 可用输入预算 {:.1}%\n",
+            status.used as f64 * 100.0 / status.capacity.max(1) as f64,
+            status.used as f64 * 100.0 / status.input_budget.max(1) as f64,
+        ))?;
+        for (part, cells) in status.parts.iter().zip(status.bar_cells(48)) {
+            writer.group = part.group();
+            writer.print(format_args!("{}", "█".repeat(cells)))?;
+        }
+        writer.group = "ui.muted";
+        writer.print(format_args!("\n输入组成（各项占输入总量，估算）\n"))?;
         for part in &status.parts {
             writer.group = part.group();
             writer.print(format_args!(
-                "{}: {} tokens · {}%（估算）\n",
-                part.name,
+                "{:<9} {:>9} tokens  ({:>5.1}%)\n",
+                format!("{}:", part.name),
                 part.tokens,
-                part.tokens.saturating_mul(100) / status.used.max(1),
+                status.part_percent(part.tokens),
             ))?;
         }
         writer.group = "ui.muted";

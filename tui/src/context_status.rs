@@ -21,6 +21,45 @@ pub struct ContextStatus {
     /// 互斥分量，由后端给出。
     pub parts: Vec<ContextPart>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composition_bar_preserves_width_and_fractional_percentages() {
+        let mut status = ContextStatus {
+            agent: 1,
+            revision: 0,
+            source: "test".into(),
+            used: 1000,
+            capacity: 2000,
+            input_budget: 1500,
+            output_reserve: 500,
+            parts: vec![
+                ContextPart {
+                    name: "System".into(),
+                    tokens: 333,
+                },
+                ContextPart {
+                    name: "History".into(),
+                    tokens: 667,
+                },
+            ],
+        };
+        assert_eq!(status.bar_cells(48), vec![16, 32]);
+        assert!((status.part_percent(333) - 33.3).abs() < 0.001);
+        for width in 0..80 {
+            assert_eq!(status.bar_cells(width).iter().sum::<usize>(), width);
+        }
+        status.used = 0;
+        for part in &mut status.parts {
+            part.tokens = 0;
+        }
+        assert_eq!(status.bar_cells(48), vec![0, 0]);
+        assert_eq!(status.part_percent(0), 0.0);
+    }
+}
 /// 每段保留名称和数字，单色终端也可读。
 #[derive(Clone, Debug)]
 pub struct ContextPart {
@@ -45,6 +84,42 @@ impl ContextPart {
     }
 }
 impl ContextStatus {
+    /// 将输入组成分配到固定列数；最大余数补齐，细小部分不强占额外格。
+    /// 色条表达输入内部占比，窗口使用率单独显示，避免混淆两个分母。
+    pub(crate) fn bar_cells(&self, width: usize) -> Vec<usize> {
+        let total = self
+            .parts
+            .iter()
+            .map(|part| u128::from(part.tokens))
+            .sum::<u128>();
+        if total == 0 {
+            return vec![0; self.parts.len()];
+        }
+        let mut cells = self
+            .parts
+            .iter()
+            .map(|part| (u128::from(part.tokens) * width as u128 / total) as usize)
+            .collect::<Vec<_>>();
+        let mut order = (0..self.parts.len()).collect::<Vec<_>>();
+        order.sort_by_key(|&index| {
+            std::cmp::Reverse(u128::from(self.parts[index].tokens) * width as u128 % total)
+        });
+        let missing = width.saturating_sub(cells.iter().sum());
+        for index in order.into_iter().take(missing) {
+            cells[index] += 1;
+        }
+        cells
+    }
+
+    /// 单个分量占完整输入的百分比；空输入统一显示0，保持估算口径。
+    pub(crate) fn part_percent(&self, tokens: u64) -> f64 {
+        if self.used == 0 {
+            0.0
+        } else {
+            tokens as f64 * 100.0 / self.used as f64
+        }
+    }
+
     pub(crate) fn from_usage(agent: Id, revision: u64, source: &str, usage: &ContextUsage) -> Self {
         Self {
             agent,

@@ -142,16 +142,20 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         } else {
             " 请求估算 "
         };
-        let mut fields = vec![
-            span(format!(" {} ", cache_status(ui)), "ui.statusbar"),
-            span(origin.into(), "ui.muted"),
-        ];
-        fields.extend(
-            status
-                .parts
-                .iter()
-                .map(|part| span(format!("▰{}:{} ", part.name, part.tokens), part.group())),
-        );
+        let mut fields = vec![span(origin.into(), "ui.muted")];
+        for (part, cells) in status.parts.iter().zip(status.bar_cells(24)) {
+            if cells > 0 {
+                fields.push(span("█".repeat(cells), part.group()));
+            }
+        }
+        fields.push(span(" 输入组成 · ".into(), "ui.muted"));
+        fields.extend(status.parts.iter().map(|part| {
+            span(
+                format!("{}:{:.1}% ", part.name, status.part_percent(part.tokens)),
+                part.group(),
+            )
+        }));
+        fields.push(span(format!(" · {}", cache_status(ui)), "ui.muted"));
         row(fields, "ui.statusbar")
     } else {
         row(
@@ -164,6 +168,7 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         )
     };
     vec![
+        segments,
         row(
             vec![
                 span(
@@ -179,6 +184,24 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
             ],
             "ui.statusbar",
         ),
-        segments,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_highlight_is_on_the_bottom_status_row() {
+        let ui = Ui::new(next_agent::Snapshot::default());
+        let lines = status(&ui);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].spans[0].content.contains("[edit]"));
+        assert!(
+            !lines[0]
+                .spans
+                .iter()
+                .any(|span| span.content.contains("[edit]"))
+        );
+    }
 }
