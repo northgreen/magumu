@@ -96,15 +96,32 @@ pub struct CatalogReference {
 impl ModelCatalog {
     /// 读取有界、常规 UTF-8 JSON；拒绝重复键和未知字段。
     pub fn load(path: &Path) -> Result<Self> {
-        let file = std::fs::File::open(path)?;
-        if !file.metadata()?.is_file() {
+        let metadata = std::fs::metadata(path)?;
+        if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
             return Err(Error::Configuration("目录须为常规文件".into()));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // 路径检查后即使被换成FIFO，也不得等待对端而挂住离线配置检查。
+            options.custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_CLOEXEC);
+        }
+        let file = options.open(path)?;
+        let before = file.metadata()?;
+        if !before.is_file() || before.len() > 16 * 1024 * 1024 {
+            return Err(Error::Configuration("模型目录须为有界常规文件".into()));
         }
         use std::io::Read;
         let mut bytes = Vec::new();
-        file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+        (&file).take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
         if bytes.len() > 16 * 1024 * 1024 {
             return Err(Error::Configuration("模型目录超过16MiB".into()));
+        }
+        let after = file.metadata()?;
+        if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+            return Err(Error::Configuration("模型目录在读取期间改变".into()));
         }
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| Error::Configuration("目录须为UTF-8".into()))?;

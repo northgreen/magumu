@@ -47,6 +47,21 @@ pub fn discover(source: Option<&Path>) -> Result<Discovery> {
         .map(PathBuf::from)
         .map(|path| expand_home(path, home.as_deref()))
         .or_else(|| home.as_ref().map(|home| home.join(".pi/agent")));
+    if let Some(root) = std::env::var_os("PI_PACKAGE_DIR").filter(|value| !value.is_empty()) {
+        let root = expand_home(PathBuf::from(root), home.as_deref());
+        let metadata = read_json(&root.join("package.json"))?;
+        let configured_agent =
+            if std::env::var_os("PI_CODING_AGENT_DIR").is_some_and(|value| !value.is_empty()) {
+                agent
+            } else {
+                home.as_ref().map(|home| {
+                    home.join(metadata["piConfig"]["configDir"].as_str().unwrap_or(".pi"))
+                        .join("agent")
+                })
+            };
+        // Pi显式包目录（包括Nix/Guix）优先于PATH，且不执行包中的任何代码。
+        return package(&root, configured_agent.as_deref());
+    }
     let mut candidates = BTreeSet::new();
     if let Some(paths) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&paths) {
