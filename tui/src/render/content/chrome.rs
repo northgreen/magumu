@@ -142,7 +142,10 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         } else {
             " 请求估算 "
         };
-        let mut fields = vec![span(origin.into(), "ui.muted")];
+        let mut fields = vec![
+            span(format!(" {} ", cache_status(ui)), "ui.statusbar"),
+            span(origin.into(), "ui.muted"),
+        ];
         fields.extend(
             status
                 .parts

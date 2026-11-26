@@ -110,6 +110,22 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             )]));
         }
     }
+    // 身份解析失败发生在Run分配前，仍必须在会话正文显示权威任务错误。
+    if let Some(task) = ui
+        .snapshot
+        .tasks
+        .values()
+        .rev()
+        .find(|task| task.assigned == Some(agent.id))
+        && task.state == next_agent::TaskState::Failed
+        && task.attempts.is_empty()
+        && let Some(error) = &task.error
+    {
+        blocks.push(text(vec![Line::styled(
+            format!("任务 #{} 未启动：{error}", task.id),
+            Style::group("diagnostic.error"),
+        )]));
+    }
     blocks
 }
 fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {

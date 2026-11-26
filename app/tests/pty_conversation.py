@@ -67,7 +67,7 @@ class Model(BaseHTTPRequestHandler):
         if not tools:
             definitions = request["tools"]
             planned = [
-                ("read-card", "Read a UTF-8", {"path": "source.rs"}),
+                ("read-card", "读取UTF-8", {"path": "source.rs"}),
                 (
                     "patch-card",
                     "Replace exact",

@@ -62,9 +62,8 @@ impl Engine {
                 }
                 for model in &provider.models {
                     let alias = provider.model_id(model);
-                    if self.models.contains_key(&alias) {
-                        return Err(Error::Configuration("模型身份已存在".into()));
-                    }
+                    // 受管服务先发布，目录刷新可先于此管理命令观察到该别名。
+                    // 已发布客户端不是重复Provider；连接配置由上方Provider身份核对。
                     self.client
                         .application()
                         .interfaces()

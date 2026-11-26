@@ -1,6 +1,44 @@
 //! 真实Application/core目录验证默认值、恢复和动态卸载后的选择。
 use next_agent::*;
 use std::{collections::BTreeMap, rc::Rc};
+#[tokio::test(flavor = "current_thread")]
+async fn provider_registration_accepts_its_already_published_directory_entry() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (application, client, directory) = engine(None).await;
+            components::adapter::install_builtin(&application)
+                .await
+                .unwrap();
+            let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
+                "name": "late", "adapter": "openai-chat-completions",
+                "endpoint": "http://127.0.0.1:9/unused",
+                "models": [{"model": "remote", "context_length": 32768}]
+            }))
+            .unwrap();
+            components::providers::install(&application, std::slice::from_ref(&provider))
+                .await
+                .unwrap();
+            // Actor可先收到目录快照，再收到Provider管理命令。
+            client.snapshot().await.unwrap();
+            client
+                .command(Command::RegisterProvider(Box::new(provider.clone())))
+                .await
+                .unwrap();
+            let id = add(&client, "late/remote", directory.path()).await;
+            let snapshot = client.snapshot().await.unwrap();
+            assert_eq!(snapshot.agents[&id].model, "late/remote");
+            assert!(snapshot.runs.is_empty());
+            assert!(
+                client
+                    .command(Command::RegisterProvider(Box::new(provider)))
+                    .await
+                    .is_err()
+            );
+            client.shutdown().await.unwrap();
+            application.shutdown().await.unwrap();
+        })
+        .await;
+}
 async fn engine(default: Option<&str>) -> (Application, Client, tempfile::TempDir) {
     let application = Application::new();
     application.start().await.unwrap();

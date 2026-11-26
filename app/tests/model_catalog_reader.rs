@@ -39,6 +39,12 @@ async fn published_reader_survives_catalog_removal_and_keeps_capabilities() {
                 }]
             });
             let original = Config::parse(&document.to_string()).unwrap();
+            configuration::discovery::catalog(&document)
+                .unwrap()
+                .compile()
+                .unwrap()
+                .validate(&document)
+                .unwrap();
             let app = Application::new();
             app.start().await.unwrap();
             let installed = configuration::install(&app, &document).await.unwrap();

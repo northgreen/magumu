@@ -76,23 +76,38 @@ impl Handler {
 }
 fn syntax(providers: &[next_agent::ProviderConfig]) -> next_tui::command_syntax::CommandSyntax {
     use next_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Route};
-    let names = providers
+    let names: Vec<_> = providers
         .iter()
         .filter(|p| p.discovery.is_some())
         .map(|p| p.name.clone())
         .collect();
+    let mut arguments = vec![
+        ArgumentSpec::required(
+            "操作",
+            ArgumentKind::Enum(vec!["list".into(), "discover".into()]),
+        )
+        .optional(),
+    ];
+    // 没有启用发现的Provider时仍注册离线list；空Enum是无效命令契约。
+    if !names.is_empty() {
+        arguments.push(ArgumentSpec::required("Provider", ArgumentKind::Enum(names)).optional());
+    }
     CommandSyntax {
         routes: vec![Route {
-            arguments: vec![
-                ArgumentSpec::required(
-                    "操作",
-                    ArgumentKind::Enum(vec!["list".into(), "discover".into()]),
-                )
-                .optional(),
-                ArgumentSpec::required("Provider", ArgumentKind::Enum(names)).optional(),
-            ],
+            arguments,
             ..Default::default()
         }],
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_discovery_provider_keeps_a_valid_offline_command() {
+        let declaration = syntax(&[]);
+        declaration.validate().unwrap();
+        assert_eq!(declaration.routes[0].arguments.len(), 1);
+        assert!(declaration.usage().contains("list|discover"));
     }
 }
 async fn activate(

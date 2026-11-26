@@ -45,7 +45,7 @@ class Model(BaseHTTPRequestHandler):
             name = next(
                 t["function"]["name"]
                 for t in request["tools"]
-                if t["function"]["description"] == "Read a UTF-8 file"
+                    if t["function"]["description"].startswith("读取UTF-8")
             )
             delta = {
                 "tool_calls": [

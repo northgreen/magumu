@@ -151,6 +151,12 @@ def command(terminal, text, marker):
 def inventory(terminal):
     """每次真正刷新，不把旧成功提示或旧画面作为这轮状态"""
     command(terminal, "/component list ", "受管组件清单已更新")
+    terminal.until(
+        lambda: "受管组件" in terminal.visible()
+        and "保留代码租约" in terminal.visible()
+        and "组件操作" in terminal.visible(),
+        "清单正文已准备完成",
+    )
     return terminal.visible()
 
 

@@ -99,6 +99,7 @@ def main():
                         (label, process.returncode, visible(), output[-2000:])
                     )
             # 状态栏按列裁剪；失败时扩宽后读取同一VT，保留完整错误类型供定位。
+            before_resize = visible()
             fcntl.ioctl(
                 slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 1200, 0, 0)
             )
@@ -110,11 +111,10 @@ def main():
             raise AssertionError(
                 (
                     label,
+                    before_resize,
                     "\n".join(
                         line.rstrip()
-                        for line in visible().splitlines()
-                        if line.startswith("Protocol(")
-                        or line.startswith("PartialEffects(")
+                        for line in visible().splitlines()[:3]
                     ),
                     output[-2000:],
                 )
@@ -136,7 +136,11 @@ def main():
 
         def command(text, marker):
             send(text + "\r")
-            until(lambda: marker in visible(), text)
+            # VT宽字符续列可省略空格stub；仍核对完整命令回执的所有实字符。
+            until(
+                lambda: "".join(marker.split()) in "".join(visible().split()),
+                text,
+            )
 
         fixture = (ROOT / "app/tests/fixtures/component_module.rs").read_text()
         suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
@@ -329,6 +333,7 @@ def main():
                 "/component load " + str(model_manifest),
                 "组件 late-model 已加载",
             )
+            command("/model demo", "Confirmed")
             send("verify native model\r")
             until(
                 lambda: any(
@@ -740,6 +745,9 @@ def main():
                 "/component unload example-theme", "组件 example-theme 已退役"
             )
             command("/component unload lua-model", "组件 lua-model 已退役")
+            send("\x1b3")
+            until(lambda: "INBOX" in visible(), "无扩展覆盖的收件箱Tab")
+            send("\x17i")
             command("/component unload lua-runtime", "组件 lua-runtime 已退役")
             assert digest() == before
             send("\x04")

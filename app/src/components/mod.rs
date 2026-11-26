@@ -152,6 +152,19 @@ impl Manager {
         if self.providers.borrow().contains_key(&provider.name) {
             return Err(Error::Configuration("Provider已存在".into()));
         }
+        // 工厂激活前拒绝覆盖已有动态模型，避免已发布候选与目录刷新自碰撞。
+        for model in &provider.models {
+            let interface = next_agent::components::model::interface(&provider.model_id(model));
+            if self
+                .application
+                .provider(&interface)
+                .await
+                .map_err(bridge)?
+                .is_some()
+            {
+                return Err(Error::Configuration("模型身份已存在".into()));
+            }
+        }
         if let Some(protect) = self.credential_protector.borrow().clone() {
             protect(&provider)?;
         } else if provider.api_key_env.is_some() {

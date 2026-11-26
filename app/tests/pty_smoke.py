@@ -171,7 +171,12 @@ def run(panic=False):
             ]:
                 output.clear()
                 send("\x1b" + digit)
-                until(lambda: marker in output, "Alt+" + digit + " view")
+                until(
+                    lambda: marker.decode() in "".join(
+                        screen.buffer[0][x].data for x in range(screen.columns)
+                    ),
+                    "Alt+" + digit + " view",
+                )
             # Bracketed paste must retain literal newline without submitting.
             send("\x1b[200~中文 pasted\nsecond line\x1b[201~")
             for _ in range(5):
