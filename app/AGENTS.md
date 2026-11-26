@@ -38,7 +38,7 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 自动配置为内置默认→全局config.json→可信项目.next-agents/config.json；--config优先于NEXT_AGENTS_CONFIG，显式模式仅一个外部配置。每层先拒绝重复键/未知字段，数组整体替换，null仅明确可空字段合法；路径先按各来源文件目录解析再合并。--trust-project仅由可信CLI授予当前工作树批准，不接受项目文本自行授权
 
-`model_catalog/`从Pi安装元数据发现1.5.2纯数据manifest v6，先内置目录、再较新models-store缓存、最后models.json覆盖。仅读JSON元数据白名单，不执行JS、命令或认证。`config models import-pi/list/show`为零业务启动CLI；输出原子替换。测试使用合成目录，真实安装验收隔离PI_CODING_AGENT_DIR，避免读取用户凭据
+`model_catalog/`从Pi安装元数据发现1.5.2纯数据manifest v6，先内置目录、再较新models-store缓存、最后models.json覆盖。仅读有界常规JSON文件及元数据白名单；Unix非阻塞open防止预检后被替换为FIFO。不执行JS、命令或认证。`config models import-pi/list/show`为零业务启动CLI；输出原子替换。测试使用合成目录，真实安装验收隔离PI_CODING_AGENT_DIR，避免读取用户凭据
 
 全局AGENTS.md与工作树根到agent.workspace/明确active祖先链累加，APPEND项目优先全局回退，不递归全库。InstructionStore保存Rc不可变快照，SHA-256/generation进入请求system；reload对全部已发现作用域成功后一次发布，错误保留旧版。在途请求及旧RequestRecord不改。每文件2MiB/每作用域8MiB，常规严格UTF-8/BOM、symlink根检查；来源查询不默认输出正文。用户合同见CONFIGURATION.md
 

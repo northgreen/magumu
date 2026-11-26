@@ -15,9 +15,22 @@ pub(super) fn read_json(path: &Path) -> Result<serde_json::Value> {
     read_json_with_digest(path).map(|(value, _)| value)
 }
 pub(super) fn read_json_with_digest(path: &Path) -> Result<(serde_json::Value, String)> {
-    let file = std::fs::File::open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = std::fs::metadata(path)?;
+    if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
         return Err(Error::Configuration("Pi 输入须为常规 JSON 文件".into()));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // 预检查与open之间仍可被替换；命名管道不能等待写入者。
+        options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+        return Err(Error::Configuration("Pi 输入须为有界常规 JSON 文件".into()));
     }
     let mut bytes = Vec::new();
     file.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
@@ -152,4 +165,36 @@ fn usage() -> Error {
         )
         .into(),
     )
+}
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        ffi::CString,
+        os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    };
+
+    #[test]
+    fn pi_metadata_fifo_is_rejected_without_waiting_for_a_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("package.json");
+        let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: 独占测试目录中的有效C路径，权限仅属当前用户。
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let source = path.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sender.send(read_json(&source)).unwrap();
+        });
+        let result = receiver.recv_timeout(std::time::Duration::from_secs(2));
+        if result.is_err() {
+            // 回归实现若阻塞，先释放读取线程，保留失败断言并回收fixture。
+            let _writer = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&path);
+        }
+        worker.join().unwrap();
+        assert!(result.expect("Pi元数据读取不得等待FIFO写入者").is_err());
+    }
 }

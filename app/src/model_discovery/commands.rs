@@ -99,17 +99,6 @@ fn syntax(providers: &[next_agent::ProviderConfig]) -> next_tui::command_syntax:
         }],
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn no_discovery_provider_keeps_a_valid_offline_command() {
-        let declaration = syntax(&[]);
-        declaration.validate().unwrap();
-        assert_eq!(declaration.routes[0].arguments.len(), 1);
-        assert!(declaration.usage().contains("list|discover"));
-    }
-}
 async fn activate(
     instance: Commands,
     owner: GuestContext,
@@ -167,4 +156,15 @@ pub async fn install(
         .await
         .map_err(|error| next_agent::Error::Protocol(error.to_string()))?;
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn no_discovery_provider_keeps_a_valid_offline_command() {
+        let declaration = syntax(&[]);
+        declaration.validate().unwrap();
+        assert_eq!(declaration.routes[0].arguments.len(), 1);
+        assert!(declaration.usage().contains("list|discover"));
+    }
 }

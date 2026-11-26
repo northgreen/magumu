@@ -207,10 +207,13 @@ def main():
                 until(lambda: tail in visible())
                 if code:
                     highlighted = any(
-                        cell.fg == "cba6f7"
+                        row[column].fg == "cba6f7"
                         for row in screen.buffer.values()
-                        for cell in row.values()
+                        for column in range(screen.columns - 16)
+                        if "".join(row[column + offset].data for offset in range(16))
+                        == "let STREAM_LINE_"
                     )
+                    # 只检查正文关键字，状态栏System分段也使用Mocha mauve。
                     if code_bytes <= 65_536:
                         assert (
                             highlighted

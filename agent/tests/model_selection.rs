@@ -10,7 +10,8 @@ async fn provider_registration_accepts_its_already_published_directory_entry() {
                 .await
                 .unwrap();
             let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
-                "name": "late", "adapter": "openai-chat-completions",
+            "name": "late",
+            "adapter": "openai-chat-completions",
                 "endpoint": "http://127.0.0.1:9/unused",
                 "models": [{"model": "remote", "context_length": 32768}]
             }))
