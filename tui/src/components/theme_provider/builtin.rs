@@ -136,34 +136,6 @@ fn assign_surfaces(theme: &mut Theme) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn catppuccin_bars_use_deep_surfaces_and_blue_mode_blocks() {
-        for flavor in ["latte", "frappe", "macchiato", "mocha"] {
-            let theme = builtin_theme(flavor).unwrap();
-            for group in ["ui.topbar", "ui.statusbar"] {
-                assert_eq!(
-                    theme.groups[group],
-                    style(
-                        Some(if group == "ui.topbar" { "subtext1" } else { "text" }),
-                        Some("crust"),
-                        vec![],
-                    ),
-                    "{flavor}: {group}",
-                );
-            }
-            assert_eq!(
-                theme.groups["ui.mode"],
-                style(Some("base"), Some("blue"), vec![Effect::Bold]),
-                "{flavor}: mode",
-            );
-        }
-    }
-}
-
 fn aliases(theme: &mut Theme) {
     for (name, target) in [
         ("markdown.heading", "ui.title"),
@@ -210,5 +182,34 @@ fn aliases(theme: &mut Theme) {
             .or_insert_with(|| Assignment::Link {
                 group: target.into(),
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catppuccin_bars_use_deep_surfaces_and_blue_mode_blocks() {
+        for flavor in ["latte", "frappe", "macchiato", "mocha"] {
+            let theme = builtin_theme(flavor).unwrap();
+            for group in ["ui.topbar", "ui.statusbar"] {
+                let foreground = if group == "ui.topbar" {
+                    "subtext1"
+                } else {
+                    "text"
+                };
+                assert_eq!(
+                    theme.groups[group],
+                    style(Some(foreground), Some("crust"), vec![]),
+                    "{flavor}: {group}",
+                );
+            }
+            assert_eq!(
+                theme.groups["ui.mode"],
+                style(Some("base"), Some("blue"), vec![Effect::Bold]),
+                "{flavor}: mode",
+            );
+        }
     }
 }
