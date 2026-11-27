@@ -72,13 +72,15 @@ impl Catalog {
         catalog.standalone(
             Definition::typed::<super::LaunchSettings>("startup").map_err(configuration_error)?,
         )?;
-        let builtin = next_agent::components::adapter::openai_descriptor();
-        catalog.adapter(
-            next_agent::components::adapter::OPENAI,
-            next_agent::components::adapter::ADAPTER_PROTOCOL_MAJOR,
-            builtin.options,
-            builtin.parameters,
-        )?;
+        for builtin in next_agent::components::adapter::builtin_registry() {
+            let descriptor = (builtin.descriptor)();
+            catalog.adapter(
+                builtin.name,
+                builtin.major,
+                descriptor.options,
+                descriptor.parameters,
+            )?;
+        }
         Ok(catalog)
     }
 
@@ -167,6 +169,14 @@ impl Catalog {
 
     fn composed_schema(&self) -> Value {
         let mut root = self.root.clone();
+        // 内置名称用于编辑器候选；开放字符串分支保留第三方工厂入口。
+        let names: Vec<_> = self.adapters.keys().map(|(api, _)| api).collect();
+        let definitions = &mut root["definitions"]["agent"]["definitions"];
+        let provider = &mut definitions["ProviderConfig"];
+        provider["properties"]["adapter"]["anyOf"] = json!([
+            {"enum": names},
+            {"type": "string"}
+        ]);
         for ((api, version), (options, parameters)) in &self.adapters {
             let mut selector = json!({
                 "properties":{"adapter":{"const":api}, "adapter_version":{"const":version}},

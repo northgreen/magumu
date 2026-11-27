@@ -12,6 +12,31 @@ pub const RESPONSES: &str = "openai-responses";
 /// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
 /// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
 pub const ADAPTER_PROTOCOL_MAJOR: u32 = 3;
+/// 内置 Adapter 的唯一登记项，供运行时和离线目录共同使用。
+/// 第三方工厂通过公开契约登记，无须加入此表。
+pub struct BuiltinAdapter {
+    /// 公开 API type 身份。
+    pub name: &'static str,
+    /// 内部组件协议 major。
+    pub major: u32,
+    /// 无副作用的能力与配置声明构造器。
+    pub descriptor: fn() -> Descriptor,
+}
+/// 稳定顺序的内置工厂集合；查询不会安装组件或发起请求。
+pub fn builtin_registry() -> &'static [BuiltinAdapter] {
+    &[
+        BuiltinAdapter {
+            name: OPENAI,
+            major: ADAPTER_PROTOCOL_MAJOR,
+            descriptor: openai_descriptor,
+        },
+        BuiltinAdapter {
+            name: RESPONSES,
+            major: ADAPTER_PROTOCOL_MAJOR,
+            descriptor: responses_descriptor,
+        },
+    ]
+}
 /// 根据开放 API type 和协议 major 返回工厂接口键
 pub fn interface(name: &str, version: u32) -> String {
     contract(name, version).interface.key()
@@ -348,10 +373,10 @@ pub async fn install_builtin_with_attachments(
         .declare_contract(super::model::observer_contract())
         .map_err(|error| Error::Protocol(error.to_string()))?;
     // 每个API各有独立core owner，可单独诊断与退役，不捆绑两种协议
-    for name in [OPENAI, RESPONSES] {
+    for builtin in builtin_registry() {
         application
             .install::<BuiltinAdapterAssembly>(BuiltinAdapterAssemblyInputs {
-                name: name.into(),
+                name: builtin.name.into(),
                 attachments: attachments.clone(),
             })
             .await

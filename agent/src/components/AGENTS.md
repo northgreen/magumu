@@ -6,6 +6,8 @@
 
 - model.rs：每模型别名对应一个自描述core服务；原生Model只保存在提供者内，外部客户端仅持Application与接口身份。v3 generate接ModelRequest、观察者push接ModelEvent，返回内层Result<(),Error>；tokens接TokenInput并返回精确无符号计数。原生tokenizer边缘可构造供应商JSON估算文本，组件边界不传JSON文本
 - adapter.rs：开放API type的describe/open契约及独立Chat Completions/Responses组件；描述校验严格options/parameters Schema。open接OpenRequest，返回业务Result<ObjectRef<ApiModelService>,Error>，只建客户端，内置模型共享同Provider连接池。内置Adapter和公共api.model_client均为v3，generate沿用model.rs的观察/取消桥
+
+内置安装及应用离线Catalog共用adapter::builtin_registry，包含Chat Completions和Responses。第三方API type保留开放引用，专属options/parameters仅由对应发布物声明
 - providers.rs：Provider装配、跨模型信号量、逐attempt子作用域、结构化错误重试与首事件锁存；事件发布后禁止重放，退避不持并发许可。模型服务硬依赖Adapter代次，重激活只绑定配置，不运行生成。非法装配回收已建模型，不残留半套服务
 
 每次attempt的observer.cancelled必须等待本地取消token，完成后显式唤醒，再关闭attempt Scope。原请求取消观察位于父作用域，不能直接用attempt调用方身份无限转发等待，否则该等待会反过来阻止attempt清理。活跃取消测试同时检查HTTP连接EOF和根关闭端点归零

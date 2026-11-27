@@ -175,3 +175,32 @@ fn check_rejects_unknown_fields_and_invalid_schema_metadata() {
     }
     assert!(!root.join("state").exists());
 }
+
+#[test]
+fn responses_uses_its_own_offline_parameters_and_keeps_adapters_open() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let mut document = serde_json::to_value(Config::demo()).unwrap();
+    document["providers"] = json!([{
+        "name": "local",
+        "adapter": "openai-responses",
+        "endpoint": "http://127.0.0.1:9/responses",
+        "models": [{
+            "name": "fixture",
+            "model": "fixture",
+            "context_length": 8192,
+            "parameters": {"reasoning": {"effort": "low"}}
+        }]
+    }]);
+    let file = root.join("responses.json");
+    let check = |document: &Value| {
+        std::fs::write(&file, serde_json::to_vec(document).unwrap()).unwrap();
+        run(root, &["config", "check", "--config", "responses.json"])
+    };
+    success(&check(&document));
+    document["providers"][0]["models"][0]["parameters"]["seed"] = json!(42);
+    assert!(!check(&document).status.success());
+    document["providers"][0]["adapter"] = json!("third-party-fixture");
+    success(&check(&document));
+    assert!(!root.join("state").exists());
+}
