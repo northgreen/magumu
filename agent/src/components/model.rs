@@ -12,11 +12,32 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
+#[path = "model_batch.rs"]
+pub(crate) mod batching;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use composition_compat::{Method, Shape};
     use std::collections::BTreeMap;
+    #[tokio::test]
+    async fn cancellation_keeps_already_received_partial_text() {
+        let (tx, mut rx) = mpsc::channel(32);
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let observer = ModelObserver {
+            root_cancel: cancel.clone(),
+            cancel,
+            events: Rc::new(RefCell::new(Some(tx))),
+        };
+        observer
+            .push(ModelEvent::Text("已接收部分".into()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(rx.recv().await,
+            Some(ModelEvent::Text(s)) if s == "已接收部分"));
+    }
     #[test]
     fn generated_models_and_observer_reject_previous_wire_contracts() {
         let observer_id = InterfaceId {
@@ -153,7 +174,7 @@ impl ModelObserver {
         }
         Ok(())
     }
-    /// 可取消地向有界事件通道发布 event；发送权撤销为 Closed
+    /// 向有界事件通道发布已接受的event；发送权撤销为Closed。
     ///
     /// await 前克隆发送端并释放 RefCell 借用，避免背压阻塞收尾撤销
     pub async fn push(&self, event: ModelEvent) -> composition_compat::Result<Result<()>> {
@@ -163,12 +184,9 @@ impl ModelObserver {
             .as_ref()
             .cloned()
             .ok_or(composition_compat::Error::Closed)?;
-        let result = tokio::select! {
-            biased;
-            _ = self.root_cancel.cancelled() => Err(Error::Cancelled),
-            _ = self.cancel.cancelled() => Err(Error::Cancelled),
-            result = events.send(event) => result.map_err(|_| Error::Cancelled),
-        };
+        // 取消由独立能力通知生产者；Worker持续排空已接受事件后保存部分正文。
+        // 消费者退出会关闭通道，解除背压，不能让取消丢弃本批已接收的前缀。
+        let result = events.send(event).await.map_err(|_| Error::Cancelled);
         Ok(result)
     }
 }
@@ -268,26 +286,36 @@ async fn generate_observed(
     tokio::pin!(cancelled);
     let mut cancellation_seen = false;
     let mut forwarding_error = None;
+    let mut batch = batching::TextBatch::default();
 
     loop {
-        tokio::select! {
-            event = events.recv() => {
-                let Some(event) = event else { break; };
-                let result = observer.push(event).await;
-                if !matches!(result, Ok(Ok(()))) {
-                    forwarding_error = Some(result);
-                    cancel.cancel();
-                    break;
+        // 同一批future跨取消通知继续存在，已接收的正文不能随select落选丢弃。
+        let event = {
+            let next = batch.recv(&mut events);
+            tokio::pin!(next);
+            loop {
+                tokio::select! {
+                    event = &mut next => break event,
+                    _ = &mut cancelled, if !cancellation_seen => {
+                        cancellation_seen = true;
+                        cancel.cancel();
+                    }
                 }
             }
-            _ = &mut cancelled, if !cancellation_seen => {
-                cancellation_seen = true;
-                cancel.cancel();
-            }
+        };
+        let Some(event) = event else {
+            break;
+        };
+        let result = observer.push(event).await;
+        if !matches!(result, Ok(Ok(()))) {
+            forwarding_error = Some(result);
+            cancel.cancel();
+            break;
         }
     }
 
     // 观察者失效时先解除事件通道背压，再等待生成任务，不能遗留后台生产者
+    batch.report();
     drop(events);
     let result = task
         .await

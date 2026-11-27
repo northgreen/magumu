@@ -389,7 +389,8 @@ impl Worker {
         let (mut text, mut calls, mut finished) = (String::new(), Vec::new(), false);
         let mut ending = None;
         let mut replay = None;
-        while let Some(event) = rx.recv().await {
+        let mut batch = crate::components::model::batching::TextBatch::default();
+        while let Some(event) = batch.recv(&mut rx).await {
             match event {
                 ModelEvent::Replay(state) => {
                     state.validate(&state.domain)?;
@@ -449,6 +450,7 @@ impl Worker {
                 }
             }
         }
+        batch.report();
         let result = generation
             .await
             .map_err(|e| Error::Model(e.to_string()))
