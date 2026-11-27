@@ -17,14 +17,26 @@ struct Envelope {
 }
 
 /// 当前集合的离线声明目录；不保存任何配置值。
+#[derive(Clone)]
 pub struct Catalog {
     definitions: BTreeMap<String, Definition>,
     root: Value,
     adapters: BTreeMap<(String, u32), (String, String)>,
 }
+
 impl Catalog {
     /// 从各所有者构造内置集合，不从中央 Config 派生字段权威。
     pub fn builtin() -> Result<Self> {
+        static BUILTIN: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        if let Some(catalog) = BUILTIN.get() {
+            return Ok(catalog.clone());
+        }
+        let catalog = Self::build_builtin()?;
+        // 内置声明不可变且只有一份；动态候选在返回副本上继续发现/合成并校验。
+        let _ = BUILTIN.set(catalog.clone());
+        Ok(catalog)
+    }
+    fn build_builtin() -> Result<Self> {
         let envelope = Definition::typed::<Envelope>("application").map_err(configuration_error)?;
         let root = json!({
             "$schema": composition_config::DRAFT,
@@ -389,4 +401,18 @@ fn relocate(value: &mut Value, prefix: &str) {
     })
     .transform(&mut schema);
     *value = serde_json::to_value(schema).expect("Schema is JSON");
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+    #[test]
+    fn builtin_reuse_does_not_share_mutable_candidate_annotations() {
+        let baseline = Catalog::builtin().unwrap().composed_schema();
+        let mut candidate = Catalog::builtin().unwrap();
+        candidate.root["description"] = json!("candidate-only");
+        candidate.adapters.clear();
+        assert_ne!(candidate.composed_schema(), baseline);
+        assert_eq!(Catalog::builtin().unwrap().composed_schema(), baseline);
+    }
 }
