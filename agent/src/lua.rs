@@ -271,6 +271,7 @@ impl Tool for LuaTool {
                     .await
                     .map_err(|error| Error::Protocol(error.to_string()))?,
             };
+            let mut lifecycle = runtime.subscribe_lifecycle();
             let snapshot = tokio::time::timeout(Duration::from_secs(3), async {
                 loop {
                     let snapshot = runtime
@@ -287,7 +288,9 @@ impl Tool for LuaTool {
                     }) {
                         break Ok::<_, Error>(snapshot);
                     }
-                    tokio::task::yield_now().await
+                    lifecycle.changed().await.map_err(|_| {
+                        Error::Protocol(composition_core::Error::RuntimeClosed.to_string())
+                    })?;
                 }
             })
             .await

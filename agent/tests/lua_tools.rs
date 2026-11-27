@@ -3,6 +3,112 @@ use next_agent::*;
 mod language;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
+
+#[cfg(target_os = "linux")]
+fn thread_cpu() -> std::time::Duration {
+    let mut value = nix::libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: value指向本线程有效且独占的timespec，内核仅写入该结构。
+    let status =
+        unsafe { nix::libc::clock_gettime(nix::libc::CLOCK_THREAD_CPUTIME_ID, &mut value) };
+    assert_eq!(status, 0);
+    std::time::Duration::new(
+        value.tv_sec.try_into().unwrap(),
+        value.tv_nsec.try_into().unwrap(),
+    )
+}
+
+/// 真实隔离Lua/C执行时，宿主等待应挂起；计量线程CPU而非墙钟或进程总CPU。
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn isolated_finite_c_call_does_not_busy_poll_the_host_thread() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let app = Application::new();
+            app.start().await.unwrap();
+            // SAFETY: 只加载本地构建或测试调度器明确固定的可信模块。
+            let library = unsafe {
+                composition_native::NativeLibrary::open_isolated(language::library_path(), None)
+                    .await
+            }
+            .unwrap();
+            let scope = app
+                .scope_root("test.isolated-language", vec![])
+                .await
+                .unwrap();
+            let object = library
+                .object_async(&app.executor(), scope.context())
+                .await
+                .unwrap();
+            let object = composition_host::language::retain(scope, app.executor(), object).unwrap();
+            let _backend = app
+                .provide(
+                    composition_compat::language::contract("lua", 2),
+                    move |owner, executor| {
+                        let object = object.clone();
+                        Box::pin(async move {
+                            composition_host::language::discovery(&executor, owner, object)
+                        })
+                    },
+                )
+                .await
+                .unwrap();
+            let host = LuaTools::in_application(app.clone()).unwrap();
+            let tools = Tools::in_application(app.clone());
+            let registration = host
+                .register(
+                    &tools,
+                    spec("lua.finite-c"),
+                    concat!(
+                        "return function(args) local s=string.rep('a',50000);",
+                        "string.find(s,'a*Z');return {greeting='done'} end",
+                    )
+                    .into(),
+                )
+                .await
+                .unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let cancel = CancellationToken::new();
+            let (progress, _) = tokio::sync::mpsc::channel(4);
+            let catalog = tools.snapshot();
+            let call = tools.execute(
+                &catalog[0],
+                ToolContext {
+                    agent: 1,
+                    task: 2,
+                    run: 3,
+                    workspace: dir.path().into(),
+                    cancel: cancel.clone(),
+                    progress,
+                },
+                json!({"name":"finite"}),
+            );
+            let cpu = thread_cpu();
+            tokio::pin!(call);
+            tokio::select! {
+                result = &mut call => panic!("C调用过早结束: {result:?}"),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(400)) => {},
+            }
+            let host_cpu = thread_cpu() - cpu;
+            cancel.cancel();
+            let result = call.await;
+            drop(registration);
+            host.close().await.unwrap();
+            app.shutdown().await.unwrap();
+            library.drain().await.unwrap();
+            assert_eq!(library.live_instances(), 0);
+            eprintln!("isolated finite C: host_thread_cpu_400ms={host_cpu:?} result={result:?}");
+            // 三秒激活观察可先返回Language；取消观察仍须等待真实core/VM清理。
+            assert!(matches!(
+                result,
+                Err(Error::Cancelled | Error::Language { .. })
+            ));
+            assert!(host_cpu < std::time::Duration::from_millis(150));
+        })
+        .await;
+}
 fn spec(name: &str) -> ToolSpec {
     ToolSpec {
         name: name.into(),

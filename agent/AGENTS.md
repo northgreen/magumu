@@ -61,6 +61,8 @@
 - `workspace.rs`：规范化路径边界及 Git/Jujutsu 工作区创建
 - `lua.rs`：通过共享Application解析已装配的Lua Backend，异步准备受限工厂；不依赖mlua或静态LuaJit。每次工具调用新状态、调用级清理；缺失Backend明确报错，不隐式安装解释器
 
+Lua工具的三秒激活观察等待订阅core生命周期通知，先订阅再读状态；同步C执行隔离后也不以status/yield_now占满宿主线程。取消及超时仍保留真实调用、scope和代码租约，已接受的执行排空后才完成回收
+
 诊断事件使用 tracing，不在库内安装全局 subscriber 或写终端。Run future 及 spawn_local 的模型/摘要任务通过 Instrument 传播 span，事件带稳定 agent/task/run 身份和阶段。日志不包含提示词、消息、工具参数/正文或原始错误字符串；使用 Error::kind() 和 HTTP 状态，未知模型工具名不原样记日志。宿主负责日志文件、级别、脱敏和刷新
 
 ## 不变量
