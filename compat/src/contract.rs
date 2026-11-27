@@ -421,13 +421,9 @@ impl Contract {
                 expected: "精确匹配字段集合".into(),
             });
         }
-        for (name, shape) in expected {
-            self.check(
-                shape,
-                &values[name],
-                &ValuePath::Field(path, name),
-                depth + 1,
-            )?;
+        // 两侧已精确核对有序键集合；同位借用避免每字段再次二分查找。
+        for ((name, shape), (_, value)) in expected.iter().zip(values.iter()) {
+            self.check(shape, value, &ValuePath::Field(path, name), depth + 1)?;
         }
         Ok(())
     }
