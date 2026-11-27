@@ -6,8 +6,10 @@ mod condition;
 mod config;
 mod lease;
 mod publish;
+mod routing;
 mod worker;
 pub use condition::*;
+pub use routing::{TaskModel, TaskModels, Thinking};
 
 use crate::*;
 pub use component::*;
@@ -153,8 +155,10 @@ pub struct Usage {
 }
 /// 维护模型的受限输入，不包含前台管理能力
 #[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "knowledge.job_request", version = 1)]
+#[component_value(name = "knowledge.job_request", version = 2)]
 pub struct JobRequest {
+    /// 任务限定的推理策略，不继承工具或管理能力。
+    pub thinking: Option<Thinking>,
     /// 工作类别，限制允许发布的 action
     pub kind: JobKind,
     /// 显式选择的维护模型

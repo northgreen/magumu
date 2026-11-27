@@ -54,6 +54,7 @@ impl Clock for TestClock {
 }
 pub fn config() -> MaintenanceConfig {
     MaintenanceConfig {
+        task_models: Default::default(),
         enabled: true,
         jobs: MaintenanceJobs::default(),
         model: "script-only".into(),

@@ -3,6 +3,7 @@
 //! Worker不直接修改业务状态；上下文提交检查revision，工具执行检查实时授权与lease。
 //! 取消后仍须收尾已接受的调用，不能因丢弃future而假定外部副作用没有发生
 use super::{Prepared, Worker, WorkerEvent};
+use crate::components::context::retry_task_model;
 use crate::components::policy::Decision as Authorization;
 use crate::coordinator::Input;
 use crate::*;
@@ -154,6 +155,37 @@ impl Worker {
             .map_err(|error| Error::Protocol(error.to_string()));
         result.and(cleanup)
     }
+    async fn compress_routed(
+        &self,
+        prepared: &Prepared,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<Option<Summary>> {
+        let mut first_error = None;
+        for (model, builder, output_limit) in &prepared.summary_models {
+            let input = crate::components::context::Compression {
+                thinking: prepared.summary_thinking.clone(),
+                output_limit: *output_limit,
+                session: prepared.session.clone(),
+                builder: builder.clone(),
+                model: model.clone(),
+            };
+            match crate::components::context::compress(
+                &self.client.application(),
+                input,
+                cancel.clone(),
+            )
+            .await
+            {
+                Ok(value) => return Ok(value),
+                Err(error) if retry_task_model(&error) => {
+                    first_error.get_or_insert(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let no_model = || Error::Configuration("summary模型候选为空".into());
+        Err(first_error.unwrap_or_else(no_model))
+    }
     async fn request(&self, prepared: Prepared) -> Result<Prepared> {
         if !prepared.compress {
             return Ok(prepared);
@@ -173,16 +205,7 @@ impl Worker {
         let compression_cancel = self.cancel.child_token();
         let summary = tokio::time::timeout(
             std::time::Duration::from_secs(30),
-            crate::components::context::compress(
-                &self.client.application(),
-                crate::components::context::Compression {
-                    output_limit: prepared.request.output_limit,
-                    session: prepared.session.clone(),
-                    builder: prepared.builder.clone(),
-                    model: prepared.model_name.clone(),
-                },
-                compression_cancel.clone(),
-            ),
+            self.compress_routed(&prepared, compression_cancel.clone()),
         )
         .await
         .unwrap_or_else(|_| {

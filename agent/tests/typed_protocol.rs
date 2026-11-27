@@ -55,7 +55,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
             parallel: true,
         }),
         components::tool::observer_contract(),
-        components::adapter::contract("openai-chat-completions", 3),
+        components::adapter::contract("openai-chat-completions", 4),
         components::adapter::client_contract(),
         components::catalog::contract(),
         components::context::contract(),
@@ -65,7 +65,9 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         components::workspace::contract(),
     ];
     for (index, contract) in contracts.into_iter().enumerate() {
-        let expected = if matches!(index, 0 | 1 | 2 | 4 | 5) {
+        let expected = if matches!(index, 0 | 4 | 5) {
+            4
+        } else if matches!(index, 1 | 2 | 7) {
             3
         } else {
             2
@@ -78,13 +80,13 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         );
         contract.validate().unwrap();
     }
-    let adapter = components::adapter::contract("openai-chat-completions", 3);
-    assert_eq!(adapter.interface.major, 3);
+    let adapter = components::adapter::contract("openai-chat-completions", 4);
+    assert_eq!(adapter.interface.major, 4);
     adapter.validate().unwrap();
     let model = components::model::contract("protocol");
     assert_eq!(
         model.methods["generate"].arguments[0],
-        Shape::Ref("agent.model_request/v2".into())
+        Shape::Ref("agent.model_request/v3".into())
     );
     assert_eq!(
         model.methods["tokens"].arguments[0],
@@ -107,20 +109,23 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
 #[test]
 fn fixed_dtos_reject_old_json_unknown_fields_and_wrong_identity() {
     let request = ModelRequest {
+        thinking: None,
         cache_key: None,
         messages: vec![],
         tools: vec![],
         output_limit: None,
     };
-    let mut old = request.clone().into_value().unwrap();
-    let Value::Record {
-        ref mut type_name, ..
-    } = old
-    else {
-        panic!("model request must be a record");
-    };
-    *type_name = "agent.model_request/v1".into();
-    assert!(ModelRequest::from_value(old).is_err());
+    for identity in ["agent.model_request/v1", "agent.model_request/v2"] {
+        let mut old = request.clone().into_value().unwrap();
+        let Value::Record {
+            ref mut type_name, ..
+        } = old
+        else {
+            panic!("model request must be a record");
+        };
+        *type_name = identity.into();
+        assert!(ModelRequest::from_value(old).is_err());
+    }
     assert!(ModelRequest::from_value(Value::String("{}".into())).is_err());
     let mut value = request.into_value().unwrap();
     let Value::Record { ref mut fields, .. } = value else {
@@ -324,7 +329,7 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             components::adapter::install_builtin(&application)
                 .await
                 .unwrap();
-            let name = components::adapter::interface(components::adapter::OPENAI, 3);
+            let name = components::adapter::interface(components::adapter::OPENAI, 4);
             let scope = application
                 .scope("test.adapter-error", vec![name.clone()])
                 .await
@@ -333,7 +338,7 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             let factory = components::adapter::AdapterFactoryClient::new_at(
                 object,
                 scope.context(),
-                components::adapter::contract(components::adapter::OPENAI, 3).interface,
+                components::adapter::contract(components::adapter::OPENAI, 4).interface,
             )
             .unwrap();
             let provider: ProviderConfig = serde_json::from_value(serde_json::json!({

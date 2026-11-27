@@ -264,6 +264,7 @@ async fn generate(model: Rc<dyn Model>) -> Result<Vec<ModelEvent>> {
     let result = model
         .generate(
             ModelRequest {
+                thinking: None,
                 cache_key: None,
                 messages: vec![Message::text("user", "test")],
                 tools: vec![],
@@ -644,6 +645,7 @@ async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt(
             Duration::from_millis(500),
             models["primary/fast"].generate(
                 ModelRequest {
+                    thinking: None,
                     cache_key: None,
                     messages: vec![],
                     tools: vec![],
@@ -706,6 +708,7 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
                 models["primary/fast"]
                     .generate(
                         ModelRequest {
+                            thinking: None,
                             cache_key: None,
                             messages: vec![],
                             tools: vec![],
@@ -775,6 +778,7 @@ async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request()
                 Duration::from_millis(500),
                 models["primary/large"].generate(
                     ModelRequest {
+                        thinking: None,
                         cache_key: None,
                         messages: vec![],
                         tools: vec![],
@@ -834,6 +838,7 @@ async fn cancelling_an_active_provider_stream_closes_the_connection_and_cleans_a
                 Duration::from_secs(1),
                 models["primary/fast"].generate(
                     ModelRequest {
+                        thinking: None,
                         cache_key: None,
                         messages: vec![],
                         tools: vec![],

@@ -27,6 +27,8 @@
     }
   ],
   "providers": [],
+  "summary": {},
+  "historian": {},
   "components": [],
   "max_agents": 4,
   "max_per_model": 4,
@@ -35,6 +37,7 @@
   "lua_tools": [],
   "knowledge": {
     "enabled": false,
+    "task_models": {},
     "jobs": {
       "verify": true,
       "deduplicate": true,

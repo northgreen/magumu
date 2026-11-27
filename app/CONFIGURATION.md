@@ -1,6 +1,6 @@
 # 配置与项目指令
 
-应用采用严格 version 2 JSON。本文描述 2026 年的当前格式；配置、会话状态和缓存是三个独立目录
+应用采用严格无版本 JSON。本文描述 2026 年的当前格式；配置、会话状态和缓存是三个独立目录
 
 根`theme`字段支持严格的`theme/color_mode/overrides`结构，详细字段见[主题指南](../tui/THEMES.md)。分层时同名高亮assignment整体替换，其他对象仍递归合并；来源按`/theme/overrides/groups/组名`显示胜出文件，颜色与链接由展示装配一次完整编译
 
@@ -42,6 +42,56 @@ cargo run -p next-agents -- --memory --no-log
 ```
 
 无模型时仍可打开配置引导；生成操作返回 `NoAvailableModel`，不会产生模拟回答。模型目录操作见[模型目录](MODELS.md)，字段说明由 `config docs` 从所属Schema导出
+
+## 摘要与维护模型
+
+根字段`summary`控制前台自动压缩，`historian`控制显式`/compress`分层摘要。
+两者省略时沿用当前agent模型，设置`model`后只影响对应摘要调用。
+模型使用已装配的精确别名，缺项明确报错，没有隐式付费模型选择。
+以下为路由片段，`local/*`需要由用户自己的Provider或组件实际提供：
+
+```json
+{
+  "summary": {
+    "model": "local/summary",
+    "fallback": ["local/backup"],
+    "thinking": "low"
+  },
+  "historian": {
+    "model": "local/historian",
+    "fallback": [],
+    "thinking": "medium"
+  }
+}
+```
+
+`model: null`继承用途默认模型，`thinking: null`保留模型parameters；
+thinking严格接受`off/minimal/low/medium/high`。Chat编码为reasoning_effort，
+Responses只覆盖reasoning.effort，保留reasoning的其他选项。
+是否支持这些强度仍由实际端点判断，未知值在配置边缘拒绝。
+
+`fallback`至多四项，按显式顺序尝试；空数组关闭回退，省略或null继承默认链。
+前台summary与显式historian的默认链为空。仅生成失败触发前台回退，
+取消、授权、预算及协议错误直接结束当前摘要尝试，HTTP 401/403保留原错误。
+所有候选生成失败时保留首个错误。自动压缩失败后，原投影仍在预算内则继续
+正常回复并记录具体错误；硬预算超限保持失败，原始消息始终保留在Journal。
+显式Historian只在完整层组成功并通过revision/generation复核后发布。
+
+后台按`knowledge.task_models`选择：
+
+- `dreamer`：维护默认路由，继承`knowledge.model`
+- `verify`、`deduplicate`、`extract_primer`、`historian`：逐任务覆盖
+- 每项使用相同的model/fallback/thinking结构；缺省字段继承dreamer，
+  显式`fallback: []`清空继承链
+- 免费外部条件检查evaluate_notes没有模型路由
+
+`knowledge.enabled`默认false。配置模型与路由本身没有后台请求，启用后仍受
+`knowledge.jobs`逐项控制。本文没有读取或推测Magic Context的私有配置。
+前台自动压缩与显式压缩由当前交互触发，费用走所选模型与共享Provider配额；
+后台额外受持久的token/微货币窗口准入约束，每个fallback尝试分别预留，
+失败与取消沿用已预留额度，避免重试绕过费用限制。
+启用货币限额时，price_per_million_micros须覆盖全部候选模型的最高报价。
+所有请求继续经过core与共享模型/Provider槽，任务覆盖没有工具或管理授权。
 
 ## 指令文件与请求快照
 

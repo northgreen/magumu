@@ -70,6 +70,7 @@ fn generate(
     tokio::task::spawn_local(async move {
         let (sender, _receiver) = tokio::sync::mpsc::channel(4);
         let request = ModelRequest {
+            thinking: None,
             cache_key: None,
             messages: vec![],
             tools: vec![],

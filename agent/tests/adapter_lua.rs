@@ -33,10 +33,12 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         open=function(args)
           local config=args[1]
           assert(config.model.model~='broken','invalid model configuration')
-          local model=ctx:object(ctx:describe('api.model_client/v3'),{{
+          local model=ctx:object(ctx:describe('api.model_client/v4'),{{
         tokens=function(args)return ctx:integer('1',false)end,
         generate=function(args)
           local request=args[1]
+          assert(request.thinking.case=='none' or
+            request.thinking.value.case=='High')
           assert(request.output_limit.case=='some')
           assert(tostring(request.output_limit.value)=='128')
           args[2]:push(ctx:variant('agent.model_event/v3','Text',{{
@@ -110,6 +112,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
             models[alias]
                 .generate(
                     ModelRequest {
+                        thinking: Some(next_knowledge::Thinking::High),
                         cache_key: None,
                         messages: vec![],
                         tools: vec![],
@@ -151,6 +154,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
                 models["first/fast"]
                     .generate(
                         ModelRequest {
+                            thinking: None,
                             cache_key: None,
                             messages: vec![],
                             tools: vec![tool],

@@ -11,7 +11,7 @@ pub const OPENAI: &str = "openai-chat-completions";
 pub const RESPONSES: &str = "openai-responses";
 /// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
 /// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
-pub const ADAPTER_PROTOCOL_MAJOR: u32 = 3;
+pub const ADAPTER_PROTOCOL_MAJOR: u32 = 4;
 /// 内置 Adapter 的唯一登记项，供运行时和离线目录共同使用。
 /// 第三方工厂通过公开契约登记，无须加入此表。
 pub struct BuiltinAdapter {
@@ -64,7 +64,7 @@ pub fn client_contract() -> Contract {
 pub struct ApiModelService {
     model: super::model::ModelService,
 }
-#[component_interface(namespace = "api", name = "model_client", version = 3)]
+#[component_interface(namespace = "api", name = "model_client", version = 4)]
 impl ApiModelService {
     /// 转交同一模型的结构化输入计数，不发起生成
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
@@ -97,7 +97,7 @@ struct ConnectionKey {
     response_headers_ms: Option<u64>,
     read_idle_ms: Option<u64>,
 }
-#[component_interface(namespace = "api", name = "adapter_template", version = 3)]
+#[component_interface(namespace = "api", name = "adapter_template", version = 4)]
 impl AdapterFactory {
     /// 返回能力及严格参数 Schema，不进行网络访问
     pub fn describe(&self) -> composition_compat::Result<Descriptor> {

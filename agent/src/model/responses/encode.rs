@@ -39,6 +39,12 @@ impl ResponsesModel {
                 body[key] = value.clone();
             }
         }
+        if let Some(thinking) = &request.thinking {
+            if !body["reasoning"].is_object() {
+                body["reasoning"] = json!({});
+            }
+            body["reasoning"]["effort"] = thinking.effort().into();
+        }
         self.0.cache.apply(
             &mut body,
             &self.0.endpoint,

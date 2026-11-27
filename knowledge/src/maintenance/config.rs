@@ -21,15 +21,18 @@ impl Clock for SystemClock {
 /// 持久化配置严格拒绝未知字段；token与微货币额度为不同字段
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[component_value(name = "knowledge.maintenance_config", version = 2)]
+#[component_value(name = "knowledge.maintenance_config", version = 3)]
 pub struct MaintenanceConfig {
+    /// Dreamer默认路由与各任务覆盖；总费用开关enabled默认关闭。
+    #[serde(default)]
+    pub task_models: TaskModels,
     /// 维护总开关，默认 false
     pub enabled: bool,
     /// 每类工作独立开关
     #[serde(default)]
     pub jobs: MaintenanceJobs,
-    /// 显式维护模型身份；纯免费条件检查可为空，启用付费工作时必须非空，
-    /// 条件依赖由 validate_config 核对
+    /// 缺省维护模型身份；逐任务均显式指定时可为空。
+    /// 免费条件检查没有模型调用，条件依赖由 validate_config 核对。
     pub model: String,
     /// 两条调度通道各自的周期，单位毫秒
     #[schemars(range(min = 1, max = YEAR_MS))]
@@ -57,6 +60,7 @@ pub struct MaintenanceConfig {
 impl Default for MaintenanceConfig {
     fn default() -> Self {
         Self {
+            task_models: TaskModels::default(),
             enabled: false,
             jobs: MaintenanceJobs::default(),
             model: String::new(),
@@ -97,12 +101,30 @@ pub(crate) fn validate_config(config: &MaintenanceConfig) -> Result<()> {
         || config
             .window_money_micros
             .is_some_and(|limit| limit > SQLITE_MAX)
-        || (config.enabled && config.needs_model() && config.model.is_empty())
     {
         return Err(Error::Invalid("维护时间窗、模型或token限额无效".into()));
     }
     if config.window_money_micros.is_some() && config.price_per_million_micros.is_none() {
         return Err(Error::UnknownPrice);
+    }
+    for route in [
+        &config.task_models.dreamer,
+        &config.task_models.verify,
+        &config.task_models.deduplicate,
+        &config.task_models.extract_primer,
+        &config.task_models.historian,
+    ] {
+        route.candidates("__inherited__")?;
+    }
+    for kind in [
+        JobKind::Verify,
+        JobKind::Deduplicate,
+        JobKind::ExtractPrimer,
+        JobKind::Historian,
+    ] {
+        if config.enabled && config.jobs.enabled(&kind) {
+            config.task_models.route(&kind).candidates(&config.model)?;
+        }
     }
     Ok(())
 }

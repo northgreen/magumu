@@ -91,7 +91,7 @@ pub fn interface(alias: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    format!("agent.model_{encoded}/v3")
+    format!("agent.model_{encoded}/v4")
 }
 /// 将模型 alias 绑定到统一 generate/tokens Shape，不暴露原生模型引用
 pub fn contract(alias: &str) -> Contract {
@@ -103,10 +103,10 @@ fn identity_for_key(key: &str) -> InterfaceId {
         name: key
             .strip_prefix("agent.")
             .unwrap()
-            .strip_suffix("/v3")
+            .strip_suffix("/v4")
             .unwrap()
             .into(),
-        major: 3,
+        major: 4,
     }
 }
 pub(crate) struct ModelService {
@@ -117,7 +117,7 @@ impl ModelService {
         Self { implementation }
     }
 }
-#[component_interface(namespace = "agent", name = "model_template", version = 3)]
+#[component_interface(namespace = "agent", name = "model_template", version = 4)]
 impl ModelService {
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
         let images = match &input {

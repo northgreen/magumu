@@ -61,19 +61,30 @@ impl KnowledgeBackground {
             *runtime.maintenance_error.borrow_mut() = Some(error);
         }
         let enabled = config.maintenance.enabled;
-        if enabled
-            && config.maintenance.needs_model()
-            && client
-                .application()
-                .interfaces()
-                .describe(&crate::components::model::interface(
-                    &config.maintenance.model,
-                ))
-                .is_err()
-        {
-            return Err(Error::Configuration(
-                "knowledge.model未引用已装配模型".into(),
-            ));
+        if enabled {
+            for kind in [
+                JobKind::Verify,
+                JobKind::Deduplicate,
+                JobKind::ExtractPrimer,
+                JobKind::Historian,
+            ] {
+                if !config.maintenance.jobs.enabled(&kind) {
+                    continue;
+                }
+                let route = config.maintenance.task_models.route(&kind);
+                for model in route
+                    .candidates(&config.maintenance.model)
+                    .map_err(bridge)?
+                {
+                    client
+                        .application()
+                        .interfaces()
+                        .describe(&crate::components::model::interface(&model))
+                        .map_err(|_| {
+                            Error::Configuration("knowledge任务未引用已装配模型".into())
+                        })?;
+                }
+            }
         }
         *runtime.maintenance_config.borrow_mut() = config.maintenance.clone();
         let runner = Rc::new(
@@ -84,6 +95,7 @@ impl KnowledgeBackground {
                 Rc::new(super::model::HostModel {
                     application: client.application(),
                     budget: config.model_budget,
+                    budgets: config.model_budgets.clone(),
                 }),
                 Some(Rc::new(super::conditions::Conditions {
                     application: client.application(),

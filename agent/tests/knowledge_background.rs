@@ -1,4 +1,6 @@
 //! 开启维护后的真实HTTP、共享宿主并发槽、usage及原子投影验收。
+#[path = "knowledge_background/routing.rs"]
+mod routing;
 #[path = "knowledge_background/scheduling.rs"]
 mod scheduling;
 use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
@@ -6,7 +8,6 @@ use next_agent::*;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
     rc::Rc,
 };
 use tokio::{
@@ -62,6 +63,7 @@ fn config(enabled: bool) -> Config {
     config.context_limit = 100000;
     config.max_per_model = 1;
     config.knowledge = next_knowledge::MaintenanceConfig {
+        task_models: Default::default(),
         enabled,
         jobs: next_knowledge::MaintenanceJobs::default(),
         model: "test".into(),
@@ -135,21 +137,47 @@ async fn boot_with_config(
         },
     )
     .unwrap();
-    let model = HttpModel::new(&HttpModelSettings {
-        name: "test".into(),
-        endpoint: url,
-        model: "local".into(),
-        api_key_env: None,
-        timeouts: Default::default(),
-    })
-    .unwrap();
+    let mut aliases = std::collections::BTreeSet::from(["test".to_string()]);
+    for kind in [
+        next_knowledge::JobKind::Verify,
+        next_knowledge::JobKind::Deduplicate,
+        next_knowledge::JobKind::ExtractPrimer,
+        next_knowledge::JobKind::Historian,
+    ] {
+        aliases.extend(
+            config
+                .knowledge
+                .task_models
+                .route(&kind)
+                .candidates("test")
+                .unwrap(),
+        );
+    }
+    let models = aliases
+        .into_iter()
+        .map(|alias| {
+            let model = HttpModel::new(&HttpModelSettings {
+                name: alias.clone(),
+                endpoint: url.clone(),
+                model: if alias == "test" {
+                    "local".into()
+                } else {
+                    alias.clone()
+                },
+                api_key_env: None,
+                timeouts: Default::default(),
+            })
+            .unwrap();
+            (alias, Rc::new(model) as Rc<dyn Model>)
+        })
+        .collect();
     let (journal, _) = Journal::open(&root.join("history.jsonl")).unwrap();
     let app = Application::new();
     app.start().await.unwrap();
     let client = start_with_knowledge(
         app,
         config.agent,
-        BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
+        models,
         Tools::default(),
         journal,
         seed(root),

@@ -290,6 +290,7 @@ async fn project_copy(
                 reason: view.reason,
             });
         output.request = Some(ModelRequest {
+            thinking: None,
             cache_key: prompt_cache_scope(&session.recovery.project.id, session.id, "conversation"),
             messages: projected.messages,
             tools: seed.tools.clone(),

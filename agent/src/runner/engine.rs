@@ -94,6 +94,8 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    pub(super) summary_models: Vec<(String, ContextBuilder, Option<usize>)>,
+    pub(super) summary_thinking: Option<next_knowledge::Thinking>,
     pub(super) context_usage: Option<ContextUsage>,
     pub(super) workspace: crate::protocol::PathValue,
     pub(super) instructions: Option<crate::instructions::InstructionInventory>,
@@ -600,6 +602,19 @@ impl Engine {
         let session = self.snapshot.sessions[&a.session].clone();
         let builder = self.builder(&a.model);
         let output_limit = self.context_output_limit(&a.model);
+        let summary_models = self
+            .config
+            .summary
+            .candidates(&a.model)
+            .map_err(|error| Error::Configuration(error.to_string()))?
+            .into_iter()
+            .map(|model| {
+                let builder = self.builder(&model);
+                let limit = self.context_output_limit(&model);
+                (model, builder, limit)
+            })
+            .collect();
+        let summary_thinking = self.config.summary.thinking.clone();
         // If over budget, worker receives an uncompressed request only for
         // compression planning; it must prepare again after atomic summary.
         let messages = vec![Message::text("system", role.system_prompt.clone())];
@@ -619,11 +634,14 @@ impl Engine {
         r.steps += 1;
         r.state = RunState::Generating;
         Ok(Prepared {
+            summary_models,
+            summary_thinking,
             context_usage: None,
             workspace: a.workspace.clone().into(),
             instructions: None,
             binding_revision: a.revision,
             request: ModelRequest {
+                thinking: None,
                 cache_key: crate::prompt_cache_scope(
                     &session.recovery.project.id,
                     session.id,

@@ -14,6 +14,10 @@
 - `metrics.rs`只为可信宿主提供显式资源采样；sqlite3_db_status的FFI被同步连接借用包围，输出指针不逃逸，禁止跨await或暴露sqlite裸句柄
 - `component.rs`通过component_interface公开ctx_memory/ctx_note/ctx_search；principal为宿主授予，不能从模型参数获取
 - `maintenance/`分离配置、费用准入、租约、事务发布与模型/外部条件执行；默认off，不在构造或组件装配时spawn任务
+- task_models中dreamer是后台默认路由，verify/deduplicate/extract_primer/
+  historian逐字段覆盖；fallback省略继承，空数组关闭。每次实际尝试分别预留，
+  回退前重查来源授权、取消与费用窗口；condition checker没有模型路由。
+  MaintenanceConfig/v3与JobRequest/v2包含路由/推理策略，Thinking/v1为封闭枚举
 - `maintenance/config.rs`的jobs严格分项控制五种工作，总开关默认off；worker免费条件与付费队列独立轮询，失败逐job留存，禁止用首个模型失败短路其他工作或自动重放写入
 - `MaintenanceRunner::serve`与宿主background各驱动固定的付费/checker两条串行周期，分别复用run_paid_due/run_notes_due的周期戳和job租约；不得逐tick spawn或await整个run_due阻塞后续checker。两通道共用关闭取消，发布仍走同步SQLite事务
 - `maintenance/condition.rs`公开Condition/ConditionObservation与可替换condition服务。SQLite note条件是持久化边缘，组件调用禁止JSON字符串wire；下一检查按id/revision持久化，外部返回不能绕过发布CAS

@@ -1,6 +1,7 @@
 //! 启动边缘投影知识组件的配置；后台不持有应用或 Agent 聚合设置。
 use crate::config::retrieval::RetrievalConfig;
 use crate::{ProviderConfig, declarations::AgentSettings};
+use std::collections::BTreeMap;
 
 /// 知识维护与检索需要的启动输入，不包含角色、调度、主题或外部组件。
 #[derive(Clone, Debug)]
@@ -13,6 +14,8 @@ pub struct KnowledgeSettings {
     pub providers: Vec<ProviderConfig>,
     /// 已选择维护模型的真实输入/输出预算，不携带其他模型配置。
     pub model_budget: MaintenanceModelBudget,
+    /// 各实际模型的预算，逐任务路由与fallback独立核对。
+    pub model_budgets: BTreeMap<String, MaintenanceModelBudget>,
 }
 
 /// 维护请求在费用余额之外必须遵守的模型预算。
@@ -60,6 +63,21 @@ impl KnowledgeSettings {
             .cloned()
             .collect();
         Self {
+            model_budgets: agent
+                .providers
+                .iter()
+                .flat_map(|provider| {
+                    provider.models.iter().map(move |model| {
+                        (
+                            provider.model_id(model),
+                            MaintenanceModelBudget {
+                                context_length: model.context_length,
+                                output_limit: model.output_limit().unwrap_or(agent.output_reserve),
+                            },
+                        )
+                    })
+                })
+                .collect(),
             maintenance,
             retrieval: agent.retrieval.clone(),
             providers,

@@ -47,6 +47,9 @@ impl TokenInput {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 /// 已构造的请求输入；调用方在Provider层解析模型默认值，适配器只编码最终输出上限
 pub struct ModelRequest {
+    /// 当前用途的显式推理覆盖；None继承模型参数，不改变工具权限。
+    #[serde(default)]
+    pub thinking: Option<next_knowledge::Thinking>,
     /// 持久会话缓存身份；None 不发送会话键。最终按 Provider/模型再次隔离。
     #[serde(default)]
     pub cache_key: Option<String>,
@@ -389,6 +392,9 @@ impl HttpModel {
             for (key, value) in parameters {
                 body[key] = value.clone();
             }
+        }
+        if let Some(thinking) = &request.thinking {
+            body["reasoning_effort"] = thinking.effort().into();
         }
         if !request.tools.is_empty() {
             let tools = request
@@ -785,6 +791,7 @@ mod error_tests {
                 let error = model
                     .generate(
                         ModelRequest {
+                            thinking: None,
                             cache_key: None,
                             messages: vec![],
                             tools: vec![],

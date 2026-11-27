@@ -44,9 +44,16 @@ SQLite删除不承诺磁盘安全擦除：旧页、WAL、操作系统快照、�
 默认 `enabled=false`。宿主显式调用 `serve(shutdown)` 运行可调间隔，
 或手动 `run(JobKind, prefix)`。`run_due` 并行驱动付费和免费条件两条通道；
 付费通道按核实/过期、去重、primer 提炼顺序执行，Historian 由上下文组件提交闭合前缀。
-每个 Runner 可指定 model、时间窗和预算，修改策略时取消旧 Runner 并装配新 Runner
+每个Runner可指定model、task_models、时间窗和预算。
+task_models.dreamer是默认路由，付费工作逐字段覆盖model/fallback/thinking；
+显式空fallback关闭回退，省略继承。修改策略时取消旧Runner并装配新Runner
 
-模型注入`MaintenanceModel`。请求含有界token合同、固定model、知识快照、可选闭合前缀和显式空工具白名单；不会继承前台的管理权、文件写入权或工具。模型返回结构化候选Action，不能直接写库。生产模型适配器必须复用宿主实际模型的并发配额及取消，并在发送请求前执行其tokenizer预算/输出上限；`max_tokens`是输入加输出的总上界。输入token包含缓存输入，输出包含计费推理；不能漏报后再把窗口计数当费用保证
+模型注入MaintenanceModel。JobRequest/v2包含固定model、可空Thinking/v1、
+有界token合同、知识快照、可选闭合前缀与显式空工具白名单。
+前台管理权、文件写入权及工具保持隔离；模型只返回结构化候选Action。
+生产适配器须复用实际模型的并发配额及取消，发送前执行该模型的tokenizer预算
+与输出限制；max_tokens是输入加输出总上界，输入包含缓存，输出包含计费推理。
+每次fallback重新授权来源并分别持久预留，失败与取消沿用已预留额度
 
 任务实现：
 

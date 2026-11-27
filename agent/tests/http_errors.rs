@@ -55,6 +55,7 @@ async fn provider_rejections_keep_status_and_bounded_actionable_details() {
                 let error = model
                     .generate(
                         ModelRequest {
+                            thinking: None,
                             cache_key: None,
                             messages: vec![Message::text("user", "hello")],
                             tools: vec![],

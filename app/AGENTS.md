@@ -44,7 +44,7 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 Draft的冻结来源复制与磁盘读取共用reserve总预算校验；全局APPEND也计入每作用域8MiB。初次scoped准备超限不缓存候选，reload任一作用域超限返回TooLarge并保留所有旧Rc、generation和digest，不截断指令
 
-`sources/context.rs`装饰完整agent.context/v2，复用ContextService的恢复、检索、Historian、模型计数与压缩取消。Projection.workspace来自Coordinator冻结Prepare，不读取额外全量Snapshot或从live猜路径。来源经PromptInstructions按固定顺序组装；Projected与RequestRecord.instructions保留同一次冻结的generation/digest/来源，不重新读盘
+`sources/context.rs`装饰完整agent.context/v3，复用ContextService的恢复、检索、Historian、模型计数与压缩取消。Projection.workspace来自Coordinator冻结Prepare，不读取额外全量Snapshot或从live猜路径。来源经PromptInstructions按固定顺序组装；Projected与RequestRecord.instructions保留同一次冻结的generation/digest/来源，不重新读盘
 
 默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory禁用磁盘持久化，两者互斥；配置变更需重启，/inspect instructions reload仅重载指令，不声称Provider或组件图已动态切换
 

@@ -100,7 +100,19 @@ Note条件使用结构化checker，不能把自由正文当作可执行条件
 }
 ```
 
-启用任意付费job时`model`必须引用已装配的模型；只启用`evaluate_notes`时可为空。`jobs`各字段只接受bool，省略的字段为true；总开关仍默认关闭。关闭单job后不发送其模型或条件HTTP，也不阻断其他启用job。此处报价仅为格式示例，须按供应商实际最高计费单价设置。`schedule_ms`、`lease_ms`、`window_ms`使用毫秒；token与微货币额度是两个独立上限。未知字段、重复JSON键、无效时间窗、零token限额或未知报价配合货币限额均拒绝。配置改变后重启生效
+启用付费job时，其有效路由必须引用已装配模型。`model`是缺省值；
+`task_models.dreamer`及verify/deduplicate/extract_primer/historian可逐项覆盖。
+所有付费任务均显式指定模型时，以及只启用evaluate_notes时，model可为空。
+各项model/fallback/thinking字段与前台摘要的对应关系见
+[摘要与维护模型](CONFIGURATION.md#摘要与维护模型)。fallback每次尝试独立预留，
+重试前重查来源授权，取消、拒绝授权和额度耗尽会终止回退。
+
+`jobs`各字段只接受bool，省略的字段为true；总开关仍默认关闭。
+关闭单job后跳过其模型或条件HTTP，其他启用job照常执行。
+此处报价仅为格式示例，须覆盖全部候选模型的实际最高计费单价。
+schedule_ms、lease_ms、window_ms使用毫秒；token与微货币额度是独立上限。
+未知字段、重复JSON键、无效时间窗、零token限额、未知报价配合货币限额均拒绝。
+配置改变后重启生效
 
 调度器启动后即检查任务，再按周期运行。每次请求前持久预留输入加输出的最坏额度，维护请求与前台共用宿主Model/Adapter及并发槽。响应必须包含实际usage；未知usage不发布结果。取消、崩溃不退款，保守预留不是供应商账单，也不表示未知价格免费。没有货币上限时可把两个货币字段设为null，仍受token窗口限制
 

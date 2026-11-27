@@ -90,6 +90,7 @@ async fn generate(frames: Vec<Value>) -> (next_agent::Result<()>, Vec<ModelEvent
 
 fn request() -> ModelRequest {
     ModelRequest {
+        thinking: None,
         cache_key: None,
         messages: vec![Message::text("user", "local test")],
         tools: vec![],

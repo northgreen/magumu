@@ -10,15 +10,15 @@
 
 | 接口 | 方法输入 | 输出 |
 |---|---|---|
-| `agent.model_<别名十六进制>/v3` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
-| 同上、`api.model_client/v3` | `tokens(TokenInput)` | `u64` |
+| `agent.model_<别名十六进制>/v4` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
+| 同上、`api.model_client/v4` | `tokens(TokenInput)` | `u64` |
 | `agent.model_observer/v3` | `push(ModelEvent)`、`cancelled()` | `Result<(), Error>`、`()` |
-| `api.adapter_<API type十六进制>/v3` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
+| `api.adapter_<API type十六进制>/v4` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
 | `agent.tool_<工具名十六进制>_<代次>/v3` | `execute(Invocation, ToolObserver)` | `Result<ToolOutput, Error>` |
 | `agent.tool_observer/v2` | `authorize()`、`progress(String)`、`cancelled()` | `Result<(), Error>`、`()`、`()` |
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
 | `agent.model_budget/v2` | `acquire(String, ModelObserver)` | `Result<(), Error>` |
-| `agent.context/v2` | `project(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<Option<Summary>, Error>` |
+| `agent.context/v3` | `project(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<Option<Summary>, Error>` |
 | `agent.coordinator/v2` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
 | `agent.events/v2` | `next()`、`close()` | `Result<Event, Error>`、`()` |
 | `agent.policy/v2` | `authorize(Request)` | `Result<AuthorizationReply, Error>` |
@@ -30,10 +30,10 @@
 
 生成、目录注册、配额、锁和订阅在提供者侧保留`TypedEffect`。
 客户端返回解码业务值，资源回执归调用作用域；输出解码失败也必须保留逆操作。
-`api.model_client/v3`的generate与普通模型同形。
+`api.model_client/v4`的generate与普通模型同形。
 
 动态Adapter通过`contract(name, version)`声明主版本；内置工厂及Provider与
-ComponentTarget::Adapter的缺省版本为3。语言Backend和未改Shape的
+ComponentTarget::Adapter的缺省版本为4。语言Backend和未改Shape的
 `agent.cancellation/v1`保持独立版本。
 
 显式发现设置为`agent.discovery_settings/v1`，由Provider和OpenRequest携带。
@@ -54,7 +54,12 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.command/v3`融合FlushContext、SetDefaultModel、CreateTaskWithContent
 - `agent.snapshot/v2`携带默认模型来源和requested/resolved/reason选择记录
 - `agent.error/v2`包含NoAvailableModel，可信管理入口保持与模型工具隔离
-- `agent.model_request/v2`携带可空cache_key，模型事件v3包含UsageDetails及Replay
+- `agent.model_request/v3`携带可空cache_key及thinking；thinking使用
+  `knowledge.thinking/v1`的Off/Minimal/Low/Medium/High无载荷枚举
+- `agent.context_compression/v2`与`agent.context_historian/v2`携带可空thinking
+- `knowledge.maintenance_config/v3`携带task_models；`knowledge.job_request/v2`
+  携带thinking；`knowledge.task_model/v1`与`knowledge.task_models/v1`描述路由
+- 模型事件v3包含UsageDetails及Replay，事件与取消协议保持原版本
 - `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v2支持附件
 - `agent.request_record/v3`保存usage、context_usage与冻结指令来源
 - ModelConfig携带已解析身份、预算和input_modalities；未知模态只允许文字
@@ -117,6 +122,9 @@ from_wide/encode_wide，包括未配对代理项、代理对、NUL和空值。
 ```lua
 local request, observer = args[1], args[2]
 assert(request.output_limit.case == 'some')
+if request.thinking.case == 'some' then
+  assert(request.thinking.value.case == 'High') -- 示例覆盖值
+end
 observer:push(ctx:variant('agent.model_event/v3', 'Text', {
   text = '实际模型回复'
 }))
@@ -126,7 +134,7 @@ return ctx:variant('Result', 'ok', nil)
 
 Option显式使用some/none，禁止用nil省略必需字段。
 精确无符号整数使用ctx:integer(text,false)；空List保留标记，空Map保持Map。
-Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_client/v3。
+Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_client/v4。
 纯转换工具IO为tool.input/v2和tool.output/v2，仅传Data且未获其他服务权限。
 观察者和回答对象归原调用者作用域，完成后显式唤醒取消等待并撤销发送权。
 

@@ -6,7 +6,10 @@
 
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
-- `protocol/`：业务表示到固定 ComponentValue DTO 的显式字段映射，稳定 agent.* 名义身份（新DTO为v1，授权结果为v2）；模型/Adapter与工具执行接口为v3，模型事件/命令为v3，Message/Task/ModelUsage为v2，其余接口按自身固定major。开放 JSON 字段仅显式转 Data；类型化 map 使用有类型键的 entry 列表，拒绝重复键；路径使用带平台标记的 PathValue，无损或明确拒绝。契约见 PROTOCOL.md
+- `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
+  模型/Adapter接口为v4，ModelRequest为v3，Context为v3，Compression与
+  HistorianWork为v2；工具执行、模型事件/命令保持v3。其余契约见PROTOCOL.md。
+  开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
   传递，包含授权来源、模型超时与知识错误；不要求业务 JSON 实现证明，
   不改变已有 wire 身份、字段及指纹
@@ -22,6 +25,9 @@
 - `scheduler.rs`：队列和依赖调度、全局与单模型限额、规范化工作区写入互斥
 - `dispatch.rs`：用户命令、任务分配与修订、暂停取消交接、邮箱和交互响应
 - `runner/worker.rs`：协调器之外的模型工具循环、有界模型事件、最多四个安全只读工具并行；取消时仍补齐工具调用结果配对
+- summary与显式historian使用AgentSettings的独立TaskModel路由；所有候选
+  使用各自模型预算和同一受管客户端。仅生成失败进入显式fallback，取消、授权、
+  预算与协议错误保留类型；完整原文及原错误进入既有Journal路径
 - `runner/engine.rs`：执行事实、请求快照、上下文准备、摘要提交和终态转换
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
 - `approval.rs`：可信用户的YOLO范围策略与精确工具名/参数JSON正则自动批准；Snapshot持久化策略和ToolExecution.approval记录来源，正则仅修改策略时编译。默认手动，工作区开关重置已有agent局部开关，之后仍可单独覆盖。自动批准不跳过角色/父任务/lease/代次/路径检查，不回答Question；等待批准策略开启可唤醒，等待工作区锁时撤销自动批准须在真正执行前拒绝。只通过Client用户命令管理，不暴露为模型工具

@@ -95,7 +95,7 @@ impl Engine {
             mail,
         )
     }
-    pub(super) fn context_output_limit(&self, model: &str) -> Option<usize> {
+    pub(crate) fn context_output_limit(&self, model: &str) -> Option<usize> {
         self.config
             .providers
             .iter()

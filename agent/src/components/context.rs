@@ -49,7 +49,7 @@ mod tests {
 }
 
 /// 上下文管线的固定接口身份
-pub const INTERFACE: &str = "agent.context/v2";
+pub const INTERFACE: &str = "agent.context/v3";
 /// 单次模型视图构造输入，由协调器冻结并授权
 #[derive(composition_compat::ComponentValue)]
 #[component_value(name = "agent.context_projection", version = 1)]
@@ -84,8 +84,10 @@ pub struct Projected {
 }
 /// 一次显式摘要生成输入，不包含发布权限
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_compression", version = 1)]
+#[component_value(name = "agent.context_compression", version = 2)]
 pub struct Compression {
+    /// 任务限定推理策略；只覆盖本次调用。
+    pub thinking: Option<next_knowledge::Thinking>,
     /// Provider 最终请求输出上限
     pub output_limit: Option<usize>,
     /// 已授权不可变会话
@@ -123,8 +125,10 @@ pub struct HistorySearch {
 
 /// 显式多层摘要工作，不隐式安装后台定时器
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_historian", version = 1)]
+#[component_value(name = "agent.context_historian", version = 2)]
 pub struct HistorianWork {
+    /// 任务限定推理策略；只覆盖本次调用。
+    pub thinking: Option<next_knowledge::Thinking>,
     /// 闭合来源、代次及层预算
     pub plan: HistorianPlan,
     /// 输入硬预算与输出预留
@@ -151,7 +155,7 @@ impl ContextService {
         Self { application }
     }
 }
-#[component_interface(namespace = "agent", name = "context", version = 2)]
+#[component_interface(namespace = "agent", name = "context", version = 3)]
 impl ContextService {
     /// 可替换生成器，费用准入在宿主；请求沿当前Run/维护job的受管作用域。
     pub async fn historian(
@@ -162,7 +166,7 @@ impl ContextService {
     ) -> composition_compat::Result<Result<Vec<Compartment>>> {
         let control = super::control::CancellationServiceClient::new(control.object, context)?;
         let cancel = tokio_util::sync::CancellationToken::new();
-        let model = super::model::client(self.application.clone(), &input.model);
+        let model = task_model(&self.application, &input.model, input.thinking);
         let pending = generate_compartments(input.plan, input.builder, model, cancel.clone());
         tokio::pin!(pending);
         let result = tokio::select! {
@@ -214,7 +218,7 @@ impl ContextService {
     ) -> composition_compat::Result<Result<Option<Summary>>> {
         let control = super::control::CancellationServiceClient::new(control.object, context)?;
         let cancel = tokio_util::sync::CancellationToken::new();
-        let model = super::model::client(self.application.clone(), &input.model);
+        let model = task_model(&self.application, &input.model, input.thinking);
         let pending = input.builder.compress_with_limit(
             &input.session,
             model,
@@ -293,6 +297,87 @@ pub async fn historian(
     guard.0.cancel();
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|value| cleanup.map(|_| value))
+}
+/// 每个候选重新生成完整层组；失败候选的部分层永不发布。
+pub(crate) async fn historian_routed(
+    application: &Application,
+    plan: HistorianPlan,
+    models: Vec<(String, ContextBuilder, Option<usize>)>,
+    thinking: Option<next_knowledge::Thinking>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<Vec<Compartment>> {
+    let mut first_error = None;
+    for (model, builder, output_limit) in models {
+        let mut plan = plan.clone();
+        let cap = output_limit.unwrap_or(builder.output_reserve);
+        for budget in &mut plan.layer_budgets {
+            *budget = (*budget).min(cap);
+        }
+        let work = HistorianWork {
+            thinking: thinking.clone(),
+            plan,
+            builder,
+            model,
+        };
+        match historian(application, work, cancel.clone()).await {
+            Ok(value) => return Ok(value),
+            Err(error) if retry_task_model(&error) => {
+                first_error.get_or_insert(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let no_model = || Error::Configuration("Historian模型候选为空".into());
+    Err(first_error.unwrap_or_else(no_model))
+}
+
+/// 仅生成失败允许显式回退；授权、预算、协议与取消保留原类型。
+pub(crate) fn retry_task_model(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Model(_)
+            | Error::ModelIncomplete { .. }
+            | Error::ModelTransport { .. }
+            | Error::ModelTimeout { .. }
+            | Error::ModelHttp {
+                status: 500..=599,
+                ..
+            }
+            | Error::ModelHttp {
+                status: 408 | 429,
+                ..
+            }
+    )
+}
+
+struct TaskModelClient {
+    inner: std::rc::Rc<dyn Model>,
+    thinking: Option<next_knowledge::Thinking>,
+}
+impl Model for TaskModelClient {
+    fn generate(
+        &self,
+        mut request: ModelRequest,
+        events: tokio::sync::mpsc::Sender<ModelEvent>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> LocalFuture<Result<()>> {
+        request.thinking = self.thinking.clone();
+        self.inner.generate(request, events, cancel)
+    }
+    fn tokens(&self, text: &str) -> usize {
+        self.inner.tokens(text)
+    }
+}
+fn task_model(
+    application: &Application,
+    name: &str,
+    thinking: Option<next_knowledge::Thinking>,
+) -> std::rc::Rc<dyn Model> {
+    // 装饰受管客户端，仅修改任务策略；配额、取消、caller和owner保持原路径。
+    std::rc::Rc::new(TaskModelClient {
+        inner: super::model::client(application.clone(), name),
+        thinking,
+    })
 }
 async fn project_native(application: &Application, input: Projection) -> Result<Projected> {
     // 保留UTF-8字节保守预算；提供者计数更大时采用实际值，不能放松硬预算

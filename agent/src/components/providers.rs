@@ -118,7 +118,7 @@ struct ProviderModelService {
     provider: String,
     allows_tools: bool,
 }
-#[component_interface(namespace = "agent", name = "provider_model_template", version = 3)]
+#[component_interface(namespace = "agent", name = "provider_model_template", version = 4)]
 impl ProviderModelService {
     pub async fn tokens(
         &self,

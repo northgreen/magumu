@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct HostModel {
     pub application: Application,
     pub budget: MaintenanceModelBudget,
+    pub budgets: BTreeMap<String, MaintenanceModelBudget>,
 }
 impl MaintenanceModel for HostModel {
     fn generate(
@@ -48,6 +49,7 @@ impl HostModel {
             "其他维护无适用修改时返回空actions。不可虚构证据或来源"
         );
         let mut request = ModelRequest {
+            thinking: input.thinking.clone(),
             cache_key: None,
             messages: vec![
                 Message::text("system", system),
@@ -72,8 +74,9 @@ impl HostModel {
             .checked_sub(input_tokens)
             .filter(|tokens| *tokens > 0)
             .ok_or(knowledge::Error::Budget)?;
-        let configured = self.budget.output_limit;
-        let context_length = self.budget.context_length;
+        let budget = self.budgets.get(&input.model).unwrap_or(&self.budget);
+        let configured = budget.output_limit;
+        let context_length = budget.context_length;
         let measured_input = usize::try_from(input_tokens).map_err(|_| knowledge::Error::Budget)?;
         let remaining = context_length
             .checked_sub(measured_input)
@@ -208,9 +211,17 @@ impl Drop for CancelRequest {
     }
 }
 fn model_error(error: Error) -> knowledge::Error {
-    if error == Error::Cancelled {
-        knowledge::Error::Cancelled
-    } else {
-        knowledge::Error::Model(error.to_string())
+    match error {
+        Error::Cancelled => knowledge::Error::Cancelled,
+        Error::PermissionDenied(_) => knowledge::Error::Denied,
+        Error::ModelHttp {
+            status: 401 | 403, ..
+        } => knowledge::Error::Denied,
+        Error::ContextBudgetExceeded => knowledge::Error::Budget,
+        Error::Knowledge(error) => error,
+        error if crate::components::context::retry_task_model(&error) => {
+            knowledge::Error::Model(error.to_string())
+        }
+        error => knowledge::Error::Invalid(error.to_string()),
     }
 }

@@ -141,6 +141,7 @@ async fn generate_layer(
     cache_key: Option<String>,
 ) -> Result<String> {
     let request = ModelRequest {
+        thinking: None,
         cache_key,
         messages: vec![
             Message::text(

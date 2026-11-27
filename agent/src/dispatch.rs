@@ -493,19 +493,21 @@ impl Engine {
                 }
                 let mut source = self.snapshot.sessions[&session].clone();
                 synchronize(&mut source).map_err(|error| Error::Protocol(format!("{error:?}")))?;
-                let model = a.model.clone();
-                let builder = self.builder(&a.model);
-                let output_limit = self
+                let models = self
                     .config
-                    .providers
-                    .iter()
-                    .find_map(|provider| {
-                        provider
-                            .models
-                            .iter()
-                            .find(|model| provider.model_id(model) == a.model)
+                    .historian
+                    .candidates(&a.model)
+                    .map_err(|error| Error::Configuration(error.to_string()))?;
+                let thinking = self.config.historian.thinking.clone();
+                let works = models
+                    .into_iter()
+                    .map(|model| {
+                        let builder = self.builder(&model);
+                        let output_limit = self.context_output_limit(&model);
+                        (model, builder, output_limit)
                     })
-                    .and_then(|model| model.output_limit);
+                    .collect::<Vec<_>>();
+                let (_, builder, output_limit) = &works[0];
                 let tx = self.client.tx.clone();
                 let application = self.client.application();
                 let cancel = application.cancellation().child_token();
@@ -521,13 +523,14 @@ impl Engine {
                     },
                 );
                 tokio::task::spawn_local(async move {
-                    let work = crate::components::context::HistorianWork {
+                    let result = crate::components::context::historian_routed(
+                        &application,
                         plan,
-                        builder,
-                        model,
-                    };
-                    let result =
-                        crate::components::context::historian(&application, work, cancel).await;
+                        works,
+                        thinking,
+                        cancel,
+                    )
+                    .await;
                     let _ = tx
                         .send(Input::Worker(crate::runner::WorkerEvent::Compartments {
                             generation: source.recovery.historian_generation,

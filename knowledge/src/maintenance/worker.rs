@@ -294,7 +294,14 @@ impl MaintenanceRunner {
         kind: JobKind,
         prefix: Option<ClosedPrefix>,
     ) -> Result<(Publication, Option<Error>)> {
-        if kind != JobKind::EvaluateNotes && self.config.model.is_empty() {
+        if kind != JobKind::EvaluateNotes
+            && self
+                .config
+                .task_models
+                .route(&kind)
+                .candidates(&self.config.model)
+                .is_err()
+        {
             return Err(Error::Invalid("维护模型未指定".into()));
         }
         if (kind == JobKind::Historian) != prefix.is_some() {
@@ -337,23 +344,21 @@ impl MaintenanceRunner {
         if kind == JobKind::Historian && prefix.is_none() {
             return Err(Error::Invalid("Historian需要闭合前缀".into()));
         }
-        let (reserved_tokens, reserved_money_micros) = if kind == JobKind::EvaluateNotes {
-            (0, 0)
-        } else {
-            self.reserve()?
-        };
         let request = JobRequest {
+            thinking: None,
             kind: kind.clone(),
             model: self.config.model.clone(),
             entries,
             prefix: prefix.clone(),
-            max_tokens: reserved_tokens,
+            max_tokens: self.config.max_request_tokens,
             tool_allowlist: Vec::new(),
         };
+        let (generated, reserved_tokens, reserved_money_micros) =
+            self.execute_routed(request, lease, cancel.clone()).await?;
         let GeneratedReply {
             mut reply,
             condition_error,
-        } = self.execute(request, lease, cancel.clone()).await?;
+        } = generated;
         if !self.enabled.get() || cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -361,7 +366,7 @@ impl MaintenanceRunner {
             .usage
             .input_tokens
             .checked_add(reply.usage.output_tokens)
-            .is_none_or(|tokens| tokens > reserved_tokens)
+            .is_none_or(|tokens| tokens > self.config.max_request_tokens)
         {
             return Err(Error::Budget);
         }
@@ -393,6 +398,48 @@ impl MaintenanceRunner {
             self.clock.now_ms(),
         )?;
         Ok((publication, condition_error))
+    }
+
+    async fn execute_routed(
+        &self,
+        request: JobRequest,
+        lease: &JobLease,
+        cancel: CancellationToken,
+    ) -> Result<(GeneratedReply, u64, u64)> {
+        if request.kind == JobKind::EvaluateNotes {
+            return self
+                .execute(request, lease, cancel)
+                .await
+                .map(|reply| (reply, 0, 0));
+        }
+        let route = self.config.task_models.route(&request.kind);
+        let mut first_error = None;
+        let mut tokens = 0u64;
+        let mut money = 0u64;
+        for model in route.candidates(&self.config.model)? {
+            if !self.enabled.get() || cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let prefix = request.prefix.as_ref();
+            let sources = request_sources(&request.entries, prefix);
+            self.store
+                .authorize(&self.store.db.borrow(), &self.principal, &sources)?;
+            // 每次实际尝试单独持久预留；失败的请求也可能已经产生费用。
+            let (reserved, price) = self.reserve()?;
+            tokens = tokens.checked_add(reserved).ok_or(Error::Budget)?;
+            money = money.checked_add(price).ok_or(Error::Budget)?;
+            let mut attempt = request.clone();
+            attempt.model = model;
+            attempt.thinking = route.thinking.clone();
+            match self.execute(attempt, lease, cancel.clone()).await {
+                Ok(reply) => return Ok((reply, tokens, money)),
+                Err(error @ Error::Model(_)) => {
+                    first_error.get_or_insert(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(first_error.unwrap_or_else(|| Error::Invalid("任务模型候选为空".into())))
     }
 
     async fn execute(

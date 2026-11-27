@@ -41,7 +41,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
             std::fs::write(&manifest, config.to_string()).unwrap();
             manager.load_file(&manifest).await.unwrap();
             let previous = application
-                .provider("agent.model_64656d6f/v3")
+                .provider("agent.model_64656d6f/v4")
                 .await
                 .unwrap()
                 .unwrap();
@@ -55,7 +55,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
 
             // 候选失败不触碰旧工厂，身份、代次及仍可调用的实现完全保留
             let restored = application
-                .provider("agent.model_64656d6f/v3")
+                .provider("agent.model_64656d6f/v4")
                 .await
                 .unwrap()
                 .unwrap();
@@ -63,6 +63,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
             let model = next_agent::components::model::client(application.clone(), "demo");
             let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
             let request = ModelRequest {
+                thinking: None,
                 cache_key: None,
                 messages: vec![],
                 tools: vec![],
@@ -87,7 +88,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
             assert_eq!(module.id, format!("{:?}", restored.fiber));
             assert_eq!(module.epoch, Some(restored.epoch));
             assert_eq!(module.state, inventory::ModuleState::Active);
-            assert_eq!(module.interface, "agent.model_64656d6f/v3");
+            assert_eq!(module.interface, "agent.model_64656d6f/v4");
             assert_eq!(module.native_instances, 0);
             application.shutdown().await.unwrap();
             assert_eq!(application.executor().live_endpoints(), 0);

@@ -7,6 +7,12 @@ use super::*;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, remote = "Self")]
 pub struct AgentSettings {
+    /// 前台压缩独立模型、显式fallback和thinking；None继承当前Run模型。
+    #[serde(default)]
+    pub summary: next_knowledge::TaskModel,
+    /// 显式分层Historian独立路由；后台Historian由knowledge.task_models控制。
+    #[serde(default)]
+    pub historian: next_knowledge::TaskModel,
     /// 启动角色；最终合成必须至少一个，权限仍由 Role::validate 检查。
     #[schemars(length(min = 1))]
     pub roles: Vec<Role>,
@@ -82,6 +88,11 @@ impl AgentSettings {
             return Err(Error::Configuration("invalid version/limits".into()));
         }
         self.validate_roles()?;
+        for route in [&self.summary, &self.historian] {
+            route
+                .candidates("__current__")
+                .map_err(|error| Error::Configuration(error.to_string()))?;
+        }
         providers::validate(&self.providers)?;
         if let Some(reference) = &self.default_model {
             crate::model_catalog::split_reference(reference)
@@ -137,6 +148,8 @@ impl AgentSettings {
     /// 离线演示角色与同源默认限制；不配置远端 Provider。
     pub fn demo() -> Self {
         Self {
+            summary: Default::default(),
+            historian: Default::default(),
             roles: demo_roles(),
             providers: vec![],
             catalogs: vec![],
