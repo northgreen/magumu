@@ -76,14 +76,20 @@ v3 提供者每次原子更新整份快照后必须递增 revision。编译前�
 ## 语义组与来源
 
 顶栏ui.topbar、底栏ui.statusbar和模式块ui.mode覆盖整个矩形，使用mantle、
-surface0与lavender；ui.backdrop使用overlay0前景和dim效果，保留原背景及正文。
+surface0与lavender；ui.backdrop指定轻遮罩的混合目标，保留原背景及正文。
 共享分割线使用ui.border.unfocused；平铺面板默认无四周边框，详情浮窗可自选
 border/title/backdrop。最高dim浮窗下的画面只暗化一次，关闭即恢复原单元格；
-Completion保持无dim。mono保留dim/反显等文字效果，无须依赖颜色识别选择
+Completion保持无遮罩。真彩色前景以六分之一权重向主题目标混合，保留色差；
+256/16色和mono保留前景，仅撤下粗体强调。遮罩始终移除DIM，避免依赖终端
+对DIM强度的解释；modal与backdrop独立，窗口标题仅显示语义名称
 
 上下文条只消费Ui.context_status显示插口中的冻结用量；尚未接入时显示
 “上下文未知”，不会从历史字符数构造精确分量。上游须提供agent、revision、
-source计数口径、used/capacity与互斥parts；切换agent后过滤另一agent的用量
+source计数口径、used/capacity与互斥parts；切换agent后过滤另一agent的用量。
+细条用▁表示输入内部组成，分项百分比以input总量为分母。同行总已用与剩余
+百分比以扣除输出预留和安全余量的input_budget为分母，超预算显示超出token，
+剩余固定为零；硬窗口和输出预留在检视详情中展示。缓存事实置于可变组成前，
+底部模式行保留模式和模型/路径，移除重复的上下文读数
 
 内置主题包含 ui.text/surface/muted/accent/title、ui.border.focused/unfocused、ui.selected.focused/unfocused；diagnostic.error/warning/info/success；diff.add/delete/context/header；Markdown、syntax 捕获与工具状态组
 

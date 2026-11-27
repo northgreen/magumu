@@ -23,6 +23,13 @@ class Model(BaseHTTPRequestHandler):
             "data: "
             + json.dumps({"choices": [{"delta": {"content": "CONTEXT_USAGE_VISIBLE"}}]})
             + "\n\n"
+            + "data: "
+            + json.dumps({"choices": [], "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 10,
+                "prompt_tokens_details": {"cached_tokens": 512},
+            }})
+            + "\n\n"
             + "data: [DONE]\n\n"
         ).encode()
         self.send_response(200)
@@ -81,7 +88,8 @@ def main():
                 terminal.until(
                     lambda: (
                         "请求估算" in terminal.visible()
-                        and "Image:0" in terminal.visible()
+                        and "剩余" in terminal.visible()
+                        and "▁" in terminal.visible()
                     ),
                     "真实请求八项用量",
                 )
@@ -95,6 +103,15 @@ def main():
                 assert (
                     sum(part["tokens"] for part in usage["segments"]) == usage["input"]
                 )
+                for width in (80, 120, 160):
+                    terminal.resize(width, 60)
+                    terminal.until(
+                        lambda: "缓存 512/1000" in terminal.visible(),
+                        f"{width}列缓存用量保留",
+                    )
+                    assert "已用" in terminal.visible()
+                    assert "剩余" in terminal.visible()
+                    assert "上下文 " not in terminal.visible().splitlines()[-1]
                 before = Model.calls
                 command("/inspect context ")
                 terminal.until(

@@ -100,27 +100,6 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         .as_ref()
         .filter(|status| Some(status.agent) == ui.focused_agent())
         .or(latest.as_ref());
-    let (label, group) = match meter {
-        Some(status) if status.capacity > 0 => (
-            format!(
-                " 上下文 {}/{} {}%{} ",
-                status.used,
-                status.capacity,
-                status.used.saturating_mul(100) / status.capacity,
-                if status.used > status.input_budget {
-                    " 超预算"
-                } else {
-                    ""
-                }
-            ),
-            if status.used > status.input_budget {
-                "diagnostic.error"
-            } else {
-                "ui.statusbar"
-            },
-        ),
-        _ => (" 上下文未知 ".into(), "ui.statusbar"),
-    };
     let detail = meter
         .map(|status| {
             format!(
@@ -143,13 +122,22 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
             " 请求估算 "
         };
         // 固定供应商用量放在可变组成之前，窄终端也能看到真实缓存指标。
-        let mut fields = vec![span(format!("{origin}{} · ", cache_status(ui)), "ui.muted")];
+        let group = if status.used > status.input_budget {
+            "diagnostic.error"
+        } else {
+            "ui.statusbar"
+        };
+        let mut fields = vec![
+            span(format!(" {} · ", status.budget_label()), group),
+            span(format!("{} · ", cache_status(ui)), "ui.muted"),
+            span(origin.into(), "ui.muted"),
+        ];
         for (part, cells) in status.parts.iter().zip(status.bar_cells(24)) {
             if cells > 0 {
-                fields.push(span("█".repeat(cells), part.group()));
+                fields.push(span("▁".repeat(cells), part.group()));
             }
         }
-        fields.push(span(" 输入组成 · ".into(), "ui.muted"));
+        fields.push(span(" 分项占input · ".into(), "ui.muted"));
         fields.extend(status.parts.iter().map(|part| {
             span(
                 format!("{}:{:.1}% ", part.name, status.part_percent(part.tokens)),
@@ -180,7 +168,7 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                     "ui.mode",
                 ),
                 span(middle, "ui.statusbar"),
-                span(label, group),
+                span(String::new(), "ui.statusbar"),
             ],
             "ui.statusbar",
         ),

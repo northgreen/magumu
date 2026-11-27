@@ -450,7 +450,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         ""
     };
     let label = if window.options.title {
-        format!("{} W{} B{} ", title, id.0, window.buffer.0)
+        title.to_owned()
     } else {
         String::new()
     };

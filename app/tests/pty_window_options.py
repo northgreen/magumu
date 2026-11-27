@@ -102,9 +102,11 @@ def run_case(flavor, mode):
 def main():
     for flavor in ("latte", "frappe", "macchiato", "mocha"):
         run_case(flavor, "truecolor")
+    run_case("mocha", "256")
+    run_case("mocha", "16")
     run_case("mocha", "mono")
     print(
-        "PTY PASS: four themes + mono, shared separators, bordered float, "
+        "PTY PASS: four themes + 256/16/mono, shared separators, bordered float, "
         "nested dim once, close restores, completion no dim, zero Run"
     )
 

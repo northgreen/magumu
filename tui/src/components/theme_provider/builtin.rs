@@ -99,7 +99,7 @@ fn assign_surfaces(theme: &mut Theme) {
         ("ui.topbar", "subtext1", Some("crust"), vec![]),
         ("ui.statusbar", "text", Some("crust"), vec![]),
         ("ui.mode", "base", Some("blue"), vec![Effect::Bold]),
-        ("ui.backdrop", "overlay0", None, vec![Effect::Dim]),
+        ("ui.backdrop", "overlay0", None, vec![]),
         ("user.surface", "text", Some("mantle"), vec![]),
         ("tool.surface", "text", Some("surface0"), vec![]),
         ("ui.title", "lavender", None, vec![Effect::Bold]),

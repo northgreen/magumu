@@ -49,6 +49,14 @@ mod tests {
         };
         assert_eq!(status.bar_cells(48), vec![16, 32]);
         assert!((status.part_percent(333) - 33.3).abs() < 0.001);
+        assert_eq!(
+            status.budget_label(),
+            "已用 66.7% · 剩余 500 tokens （33.3%）"
+        );
+        status.used = 1600;
+        assert!(status.budget_label().contains("剩余 0 tokens （0.0%）"));
+        assert!(status.budget_label().contains("超出 100 tokens"));
+        status.used = 1000;
         for width in 0..80 {
             assert_eq!(status.bar_cells(width).iter().sum::<usize>(), width);
         }
@@ -58,6 +66,8 @@ mod tests {
         }
         assert_eq!(status.bar_cells(48), vec![0, 0]);
         assert_eq!(status.part_percent(0), 0.0);
+        status.input_budget = 0;
+        assert_eq!(status.budget_label(), "已用未知 · 剩余未知");
     }
 }
 /// 每段保留名称和数字，单色终端也可读。
@@ -84,6 +94,24 @@ impl ContextPart {
     }
 }
 impl ContextStatus {
+    /// 总体使用与余量采用可用输入预算，超预算时余量固定为零。
+    pub(crate) fn budget_label(&self) -> String {
+        if self.input_budget == 0 {
+            return "已用未知 · 剩余未知".into();
+        }
+        let remaining = self.input_budget.saturating_sub(self.used);
+        let used_percent = self.used as f64 * 100.0 / self.input_budget as f64;
+        let remaining_percent = remaining as f64 * 100.0 / self.input_budget as f64;
+        let mut label = format!(
+            "已用 {used_percent:.1}% · 剩余 {remaining} tokens \
+             （{remaining_percent:.1}%）"
+        );
+        if self.used > self.input_budget {
+            label.push_str(&format!(" · 超出 {} tokens", self.used - self.input_budget));
+        }
+        label
+    }
+
     /// 将输入组成分配到固定列数；最大余数补齐，细小部分不强占额外格。
     /// 色条表达输入内部占比，窗口使用率单独显示，避免混淆两个分母。
     pub(crate) fn bar_cells(&self, width: usize) -> Vec<usize> {
