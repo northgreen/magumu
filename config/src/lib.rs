@@ -3,6 +3,8 @@
 //! 本库不发现文件、不读取环境、不激活业务组件。host负责注册与限域能力，
 //! app负责可信来源；所有Schema引用必须包含在声明内，编译不会访问网络或磁盘。
 mod binding;
+mod compilation;
+pub use compilation::CompilationScope;
 mod documentation;
 /// 跨语言Reader/Binder协议和本地宿主适配端口。
 pub mod protocol;

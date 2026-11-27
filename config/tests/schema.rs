@@ -3,6 +3,85 @@ use composition_config::{Definition, ErrorKind, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+/// 完整根引用上下文与同名定义的完整内容共同决定示例有效性。
+#[test]
+fn examples_keep_root_refs_and_exact_escaped_paths() {
+    let _scope = composition_config::CompilationScope::enter();
+    let mut schema = json!({
+        "$id": "https://example.test/settings",
+        "description": "根配置",
+        "type": "object",
+        "definitions": {
+            "name": {
+                "description": "名称",
+                "type": "string",
+                "pattern": "^valid$",
+                "examples": ["valid"]
+            }
+        },
+        "properties": {
+            "nested/name": {
+                "$ref": "#/definitions/name",
+                "default": "valid",
+                "examples": ["valid"]
+            }
+        },
+        "additionalProperties": false
+    });
+    for _ in 0..2 {
+        Definition::new("example.cache", schema.clone())
+            .unwrap()
+            .compile()
+            .unwrap();
+    }
+    schema["properties"]["nested/name"]["examples"] = json!(["invalid"]);
+    let error = Definition::new("example.cache", schema)
+        .unwrap()
+        .compile()
+        .err()
+        .unwrap();
+    assert_eq!(error.kind, ErrorKind::InvalidExample);
+    assert_eq!(error.pointer, "/properties/nested~1name");
+}
+
+/// 逐字段 default/examples 的编译成本基准，保留标准拒绝语义。
+#[test]
+#[ignore = "explicit schema compilation benchmark"]
+fn repeated_example_compilation_benchmark() {
+    let fields = (0..100)
+        .map(|index| {
+            (
+                format!("field_{index}"),
+                json!({
+                    "description": "受限字段",
+                    "type": "string",
+                    "pattern": "^[a-z]{1,32}$",
+                    "default": "valid",
+                    "examples": ["one", "two"]
+                }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let definition = Definition::new(
+        "example.benchmark",
+        json!({
+            "description": "完整配置",
+            "type": "object",
+            "properties": fields,
+            "additionalProperties": false
+        }),
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    for _ in 0..5 {
+        definition.compile().unwrap();
+    }
+    eprintln!(
+        "schema_100_fields_5_rounds_ms={}",
+        start.elapsed().as_millis()
+    );
+}
+
 fn idle_default() -> Option<u64> {
     Some(30_000)
 }

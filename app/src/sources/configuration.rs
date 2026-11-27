@@ -83,6 +83,7 @@ impl ConfigSnapshot {
 /// 显式选择不叠加全局/项目文件；自动模式忽略缺失层并记录未信任层
 /// 重复键、未知字段、版本、路径边界或提示词读取失败返回 SourceError
 pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> {
+    let _compilation = composition_config::CompilationScope::enter();
     let mut state = ConfigSnapshot::demo();
     let merge_policy = builtin_merge_policy();
     let explicit = selection

@@ -59,21 +59,28 @@ impl Definition {
             .map_err(|_| Error::at(ErrorKind::InvalidSchema, &self.id, "", "schema-data"))?;
         let checked = Self::new(self.id.clone(), json.clone())?;
         let id = checked.id;
-        documentation::check_structure(&id, &json)?;
-        let validator = jsonschema::draft7::options()
-            .should_validate_formats(true)
-            .build(&json)
-            .map_err(|_| Error::at(ErrorKind::InvalidSchema, &id, "", "schema-compilation"))?;
-        documentation::check_examples(&id, &json)?;
         let bytes = serde_json::to_vec(&json)
             .map_err(|_| Error::at(ErrorKind::InvalidSchema, &id, "", "schema-serialization"))?;
-        let fingerprint = format!("{:x}", Sha256::digest(bytes));
-        Ok(CompiledDefinition {
+        let fingerprint = format!("{:x}", Sha256::digest(&bytes));
+        if let Some(compiled) = crate::compilation::find(&id, &fingerprint) {
+            return Ok(compiled);
+        }
+        documentation::check_structure(&id, &json)?;
+        let patterns = jsonschema::PatternCache::new();
+        let validator = jsonschema::draft7::options()
+            .should_validate_formats(true)
+            .with_pattern_cache(patterns.clone())
+            .build(&json)
+            .map_err(|_| Error::at(ErrorKind::InvalidSchema, &id, "", "schema-compilation"))?;
+        documentation::check_examples(&id, &json, patterns)?;
+        let compiled = CompiledDefinition {
             id,
             schema: Arc::new(json),
             validator: Arc::new(validator),
             fingerprint,
-        })
+        };
+        crate::compilation::insert(bytes.len(), &compiled);
+        Ok(compiled)
     }
 }
 

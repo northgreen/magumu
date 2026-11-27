@@ -293,25 +293,26 @@ pub(crate) fn check_structure(id: &str, root: &Value) -> Result<()> {
     })
 }
 
-/// 将原根完整嵌入探针并重定位本地引用，保留递归引用与被测节点的上下文。
-fn example_schema(root: &Value, pointer: &str) -> Value {
+const EXAMPLE_ROOT: &str = "https://configuration.invalid/schema";
+
+/// 同根只克隆及抓取引用一次；每字段探针仅保留指针，不复制整根。
+fn example_registry(root: &Value) -> Result<jsonschema::Registry<'static>> {
     let mut embedded = root.clone();
     rebase_references(&mut embedded);
     if let Some(object) = embedded.as_object_mut() {
         object.remove("$id");
     }
-    json!({
-        "$schema": DRAFT,
-        "definitions": { "configuration": embedded },
-        "$ref": format!("#/definitions/configuration{pointer}")
-    })
+    jsonschema::Registry::new()
+        .add(EXAMPLE_ROOT, embedded)
+        .and_then(|builder| builder.prepare())
+        .map_err(|_| Error::at(ErrorKind::InvalidSchema, "", "", "example-registry"))
 }
 fn rebase_references(node: &mut Value) {
     // 此变换仅服务于已验证的Schema节点，不改变默认值/示例内部的同名业务键。
     if let Some(reference) = node.get_mut("$ref")
         && let Some(pointer) = reference.as_str().and_then(|value| value.strip_prefix('#'))
     {
-        *reference = Value::String(format!("#/definitions/configuration{pointer}"));
+        *reference = Value::String(format!("{EXAMPLE_ROOT}#{pointer}"));
     }
     for keyword in [
         "properties",
@@ -348,7 +349,15 @@ fn rebase_references(node: &mut Value) {
         }
     }
 }
-pub(crate) fn check_examples(id: &str, root: &Value) -> Result<()> {
+pub(crate) fn check_examples(
+    id: &str,
+    root: &Value,
+    patterns: jsonschema::PatternCache,
+) -> Result<()> {
+    let registry = example_registry(root).map_err(|mut error| {
+        error.definition = id.into();
+        error
+    })?;
     walk(id, root, false, |node, path, _| {
         let defaults = node.get("default").into_iter();
         let examples = node
@@ -362,7 +371,9 @@ pub(crate) fn check_examples(id: &str, root: &Value) -> Result<()> {
         }
         let validator = jsonschema::draft7::options()
             .should_validate_formats(true)
-            .build(&example_schema(root, path))
+            .with_registry(&registry)
+            .with_pattern_cache(patterns.clone())
+            .build(&json!({"$ref": format!("{EXAMPLE_ROOT}#{path}")}))
             .map_err(|_| Error::at(ErrorKind::InvalidSchema, id, path, "example-schema"))?;
         if values.iter().any(|value| !validator.is_valid(value)) {
             return Err(Error::at(

@@ -167,12 +167,14 @@ async fn run() -> Result<()> {
         project: project.root.clone(),
         project_trusted: trust_project,
     };
+    let compilation = composition_config::CompilationScope::enter();
     let loaded = sources::load_config(&selection)?;
     // 与编辑器导出使用同一Schema；任何业务组件、日志或维护任务启动前完成。
     configuration::discovery::catalog(&loaded.document)?
         .compile()?
         .validate(&loaded.document)
         .map_err(|error| Error::Configuration(error.to_string()))?;
+    drop(compilation);
     if config_sources {
         println!(
             "{}",
