@@ -37,10 +37,14 @@ fn session() -> Rc<Session> {
         scope: Rc::default(),
         objects: RefCell::default(),
         descriptors: RefCell::default(),
-        _library: Rc::new(libloading::os::unix::Library::this().into()),
-        _artifact: None,
-        api: &API,
-        state: std::ptr::null_mut(),
+        transport: Transport::Local {
+            code: Rc::new(LocalCode {
+                _library: Arc::new(libloading::os::unix::Library::this().into()),
+                artifact: None,
+                api: &API,
+            }),
+            state: std::ptr::null_mut(),
+        },
         next: Cell::new(1),
         fault: RefCell::default(),
     })

@@ -543,6 +543,18 @@ impl Manager {
     /// 状态查询失败返回 Protocol，已从内核移出的项显示 Removed/无 epoch
     pub async fn list(&self) -> Result<inventory::Inventory> {
         let status = self.application.status().await.map_err(bridge)?;
+        // 宿主Drop只入队Release/Destroy；观察实例数前排空既有消息，
+        // 不把core已释放句柄误报为仍有执行实例，也不提前宣称执行已回收。
+        let mut libraries = self
+            .records
+            .borrow()
+            .values()
+            .filter_map(|record| record.prepared.library.clone())
+            .collect::<Vec<_>>();
+        libraries.extend(self.retained.borrow().iter().map(|(_, code)| code.clone()));
+        for library in libraries {
+            library.drain().await.map_err(bridge)?;
+        }
         self.retained
             .borrow_mut()
             .retain(|(_, library)| library.live_instances() != 0);

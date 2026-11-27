@@ -76,7 +76,7 @@ pub(super) async fn prepare(
                 application,
                 native_assembly::NativeSource {
                     config: config.clone(),
-                    library: native_library(&config.path, expected_code)?,
+                    library: native_library(&config.path, expected_code).await?,
                 },
                 definition,
                 inputs.clone(),
@@ -165,7 +165,7 @@ pub(super) async fn prepare(
         // SAFETY: 此入口仅接收宿主或用户显式加载的可信原生模块
         // 模块必须遵守稳定 C ABI、对象线程与回调生命周期契约；不是沙箱
         // library 随 Prepared 及其工厂保留，返回对象继续固定对应代码映像
-        let library = native_library(&config.path, expected_code)?;
+        let library = native_library(&config.path, expected_code).await?;
         use composition_compat::portable::factory::ComponentModule;
         if library.contract().interface == ComponentModule::interface_id() {
             return Err(Error::Configuration(
@@ -365,7 +365,7 @@ impl ModuleActivation {
             |scope| scope.context().with_interfaces(interfaces.clone()),
         );
         let output = if let Some(code) = code {
-            Wire::Object(code.object(&executor, execution.clone())?)
+            Wire::Object(code.object_async(&executor, execution.clone()).await?)
         } else {
             execution
                 .invoke(factory.expect("语言工厂已准备"), Wire::Null)
@@ -429,20 +429,13 @@ impl ModuleActivation {
 }
 
 /// 加载与配置声明匹配的独占可信原生映像。
-fn native_library(
+async fn native_library(
     path: &Path,
     expected: Option<&str>,
 ) -> Result<composition_native::NativeLibrary> {
     // SAFETY: 仅接收可信原生组件；摘要核对发生在dlopen及入口调用之前。
-    unsafe {
-        match expected {
-            Some(expected) => {
-                composition_native::NativeLibrary::open_versioned_checked(path, expected)
-            }
-            None => composition_native::NativeLibrary::open_versioned(path),
-        }
-    }
-    .map_err(bridge)
+    unsafe { composition_native::NativeLibrary::open_isolated(path, expected).await }
+        .map_err(bridge)
 }
 
 /// 只读取常规UTF-8文件，额外读取一字节识别超限，不截断源码或清单。

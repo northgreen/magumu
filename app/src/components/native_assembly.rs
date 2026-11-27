@@ -69,7 +69,8 @@ async fn prepare_factory(
     inputs: Wire,
 ) -> Result<PreparedAssembly> {
     let object = library
-        .object(&app.executor(), owner.context())
+        .object_async(&app.executor(), owner.context())
+        .await
         .map_err(bridge)?;
     let caller = app
         .scope_root("module.prepare", vec![])

@@ -21,7 +21,8 @@ pub(super) async fn preflight(
         let context = scope.context().with_interfaces(prepared.interfaces.clone());
         let object = if let Some(library) = &prepared.library {
             library
-                .object(&application.executor(), context.clone())
+                .object_async(&application.executor(), context.clone())
+                .await
                 .map_err(bridge)?
         } else {
             let value = context

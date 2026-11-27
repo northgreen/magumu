@@ -34,6 +34,7 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
   固定宿主后晚编译引用同一业务crate的薄模块，同时验收内置和FFI，
   失败清理在子进程中保留Faulted代码，退出后才删除测试映像
 - loader/mod.rs：可信库加载、版本检查、实例/代码租约、宿主回调调度与回执执行
+- loader/worker.rs：open_isolated为每模块建立专属执行线程，load/probe/create/step/Release/destroy均在该线程；宿主只交换拥有型ABI封包，能力表、caller、owner pins和undo仍在原LocalSet。HostCall回复后可推进其他请求，支持同实例重入
 - loader/codec.rs：动态Value/Wire转换，能力只解析已委托的实例内ID
 - loader/shared_calls.rs：activate及普通方法参数、宿主返回能力都在传递时
   向真实caller登记释放回执，业务及嵌套回执清理完成后才移除本次授予的ID。
@@ -53,7 +54,9 @@ Capability.contract和Complete.receipt必须显式存在，不能让Option缺字
 输入容器在分配键集合前检查剩余节点的最小需求，输出budget逐节点计数且不计map键，
 超限头部不能进入子项序列化
 
-所有语言/模块对象保持在所属LocalSet，不为Library状态、解释器或Rc添加unsafe Send。NativeApi只含不可变函数指针，自动满足Sync，无需unsafe实现。native step必须非阻塞；宿主等待Pending时让出执行，模块Host回调不能同步重入仍借用的模块对象
+所有语言/模块实例从创建起保持在所属线程，不为解释器或Rc添加unsafe Send。open/open_versioned保留调用方线程的同步入口，生产app使用open_isolated/object_async。同步C步骤隔离后宿主timer及撤权可运行；取消只撤销观察，已接受执行和清理须排空，不能强杀线程或提前卸载
+
+动态库静态链接的Rust std有独立TLS析构表，跨库析构次序没有保证。专属回收线程join执行线程后才释放Send的OS Library句柄并删除冻结映像；VM、Rc及模块实例始终留在执行线程。可信模块卸载钩子须支持该回收线程。ABI故障、未接收回执及失败undo仍钉住实例和代码；drain只确认已提交队列排空，不把Faulted清零
 
 输入字节仅在step中借用，writer恰好一次立即复制完整输出；
 无输出/重复/超长/空指针均为协议故障，不静默截断。

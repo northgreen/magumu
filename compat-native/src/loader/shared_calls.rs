@@ -6,7 +6,7 @@ pub(super) async fn provide_root(
     executor: LocalExecutor,
     caller: GuestContext,
 ) -> Result<Effect> {
-    let object = library.object(&executor, caller.clone())?;
+    let object = library.object_async(&executor, caller.clone()).await?;
     caller.provide_object(&executor, object).await?;
     Ok(Effect::read(Value::Null))
 }

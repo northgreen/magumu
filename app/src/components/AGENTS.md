@@ -32,4 +32,4 @@ trust.rs及trust/storage.rs只接受严格version2信任库，旧开发格式明
 
 调用的实时检查在compat::CapabilityGrant/Interfaces/Object/Endpoint。可信代码可用ctx:capability('graph')获得主体专属GraphControl，ctx:capability('product')枚举并open实际服务；普通Kernel没有这些能力。graph授权、目录及跨语言回调始终保留原主体租约，转交到其他caller也不能恢复已撤销能力。撤销Coordinator/Desktop替换门面后，可信入口复用稳定引擎；远端撤权由下一次调用同步发现并恢复。跨语言回调保留消费者资源记账，但解析目录限制为代码所有者授予集合；描述发现不等于服务调用能力。合作式目录隔离不是原生恶意代码安全边界
 
-`NativeLibrary::open_versioned`保留不可变临时代码映像直到最后租约释放，防止dlopen复用和同路径编译覆盖；不自行删除仍被Faulted回执使用的代码。UI所有权切换或接口身份变更必须先卸载再加载，不作为同名替换隐式执行
+生产原生与Lua Backend加载使用NativeLibrary::open_isolated，入口/探测和实例执行均在模块专属线程；object_async在原宿主LocalSet导出能力与登记回执。同步C调用取消后须等待排空，管理清单在统计实例前drain已提交的Release/Destroy。不可变映像保留到执行线程及其TLS退出，回收线程随后卸载；Faulted仍保留代码。UI所有权切换或接口身份变更须先卸载再加载

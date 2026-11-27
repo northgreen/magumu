@@ -13,6 +13,7 @@ mod delegation_tests;
 #[cfg(test)]
 mod frame_tests;
 mod shared_calls;
+mod worker;
 use codec::{decode, encode};
 use composition_compat::{
     Backend, Contract, Definition, Effect, Endpoint, Error, GuestContext, LocalExecutor, Object,
@@ -25,25 +26,38 @@ use std::{
     ffi::c_void,
     path::Path,
     rc::{Rc, Weak},
+    sync::Arc,
 };
 
 /// 已加载代码及其公开契约；卸载还须等待会话、对象与逆操作释放代码租约
 #[derive(Clone)]
 pub struct NativeLibrary {
-    library: Rc<Library>,
-    api: *const NativeApi,
+    code: Code,
     contract: Rc<Contract>,
     sessions: Rc<RefCell<Vec<Weak<Session>>>>,
-    artifact: Option<Rc<tempfile::TempPath>>,
+}
+#[derive(Clone)]
+enum Code {
+    Local(Rc<LocalCode>),
+    Isolated(Rc<worker::Client>),
+}
+struct LocalCode {
+    _library: Arc<Library>,
+    api: *const NativeApi,
+    artifact: Option<Arc<tempfile::TempPath>>,
+}
+enum Transport {
+    Local {
+        code: Rc<LocalCode>,
+        state: *mut c_void,
+    },
+    Isolated(worker::RemoteSession),
 }
 struct Session {
     scope: Rc<RefCell<Scope>>,
     objects: RefCell<BTreeMap<u64, Weak<GuestLease>>>,
     descriptors: RefCell<BTreeMap<u64, String>>,
-    _library: Rc<Library>,
-    _artifact: Option<Rc<tempfile::TempPath>>,
-    api: *const NativeApi,
-    state: *mut c_void,
+    transport: Transport,
     next: Cell<u64>,
     // 故障时有意自持有，阻止释放状态不明的模块；不是普通缓存或可随意破除的循环
     fault: RefCell<Option<Rc<Session>>>,
@@ -55,9 +69,7 @@ struct GuestLease {
 impl Drop for GuestLease {
     fn drop(&mut self) {
         if self.target != 0 {
-            let _ = self.session.checked_step(&Request::Release {
-                target: self.target,
-            });
+            self.session.release(self.target);
         }
     }
 }
@@ -65,7 +77,9 @@ impl Drop for Session {
     fn drop(&mut self) {
         // SAFETY: Session 唯一拥有 state，_library 在析构体返回后才释放；
         // 无对象/请求/回执持有 Session 时才进入此处，故障自持有会阻止销毁
-        unsafe { ((*self.api).destroy)(self.state) }
+        if let Transport::Local { code, state } = &self.transport {
+            unsafe { ((*code.api).destroy)(*state) }
+        }
     }
 }
 impl Session {
@@ -76,13 +90,9 @@ impl Session {
         }
         result
     }
-    fn new(
-        library: Rc<Library>,
-        api: *const NativeApi,
-        artifact: Option<Rc<tempfile::TempPath>>,
-    ) -> Result<Rc<Self>> {
+    fn new(code: Rc<LocalCode>) -> Result<Rc<Self>> {
         // SAFETY: api 已由可信入口验证版本，library 在 Session 内继续保活
-        let state = unsafe { ((*api).create)() };
+        let state = unsafe { ((*code.api).create)() };
         if state.is_null() {
             return Err(Error::Script("原生模块创建失败".into()));
         }
@@ -90,23 +100,23 @@ impl Session {
             scope: Rc::new(RefCell::new(Scope::default())),
             objects: RefCell::new(BTreeMap::new()),
             descriptors: RefCell::new(BTreeMap::new()),
-            _library: library,
-            _artifact: artifact,
-            api,
-            state,
+            transport: Transport::Local { code, state },
             next: Cell::new(1),
             fault: RefCell::new(None),
         }))
     }
     fn step(&self, request: &Request) -> Result<Response> {
+        let Transport::Local { code, state } = &self.transport else {
+            return Err(Error::NativeProtocol("隔离实例需要异步step".into()));
+        };
         let input =
             crate::codec::encode(request).map_err(|e| Error::NativeProtocol(e.to_string()))?;
         let mut output = FrameOutput::default();
         // SAFETY: 同线程同步 step，无跨 await 的实例借用；输入及输出收集器
         // 均在调用返回前有效，动态库由当前 Session 保留
         let code = unsafe {
-            ((*self.api).step)(
-                self.state,
+            ((*code.api).step)(
+                *state,
                 input.as_ptr(),
                 input.len(),
                 copy_output,
@@ -121,6 +131,26 @@ impl Session {
         }
         crate::codec::decode(&output.bytes).map_err(|e| Error::NativeProtocol(e.to_string()))
     }
+    async fn request(self: &Rc<Self>, request: &Request) -> Result<Response> {
+        let result = match &self.transport {
+            Transport::Local { .. } => self.checked_step(request),
+            Transport::Isolated(remote) => remote.step(request).await,
+        };
+        if result.is_err() {
+            *self.fault.borrow_mut() = Some(self.clone());
+        }
+        result
+    }
+    fn release(self: &Rc<Self>, target: u64) {
+        let request = Request::Release { target };
+        let result = match &self.transport {
+            Transport::Local { .. } => self.checked_step(&request).map(|_| ()),
+            Transport::Isolated(remote) => remote.release(request),
+        };
+        if result.is_err() {
+            *self.fault.borrow_mut() = Some(self.clone());
+        }
+    }
     async fn run(
         self: Rc<Self>,
         context: GuestContext,
@@ -133,12 +163,12 @@ impl Session {
             Request::Start { request, .. } | Request::Undo { request, .. } => request,
             _ => return Err(Error::Script("无效启动请求".into())),
         };
-        let mut response = self.checked_step(&request)?;
+        let mut response = self.request(&request).await?;
         loop {
             match response {
                 Response::Pending {} => {
                     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-                    response = self.checked_step(&Request::Poll { request: id })?;
+                    response = self.request(&Request::Poll { request: id }).await?;
                 }
                 Response::HostCall {
                     target,
@@ -149,10 +179,12 @@ impl Session {
                         let result = self
                             .invoke_guest(&context, arguments, &scope, &executor, &owner)
                             .await;
-                        response = self.checked_step(&Request::Resume {
-                            request: id,
-                            result,
-                        })?;
+                        response = self
+                            .request(&Request::Resume {
+                                request: id,
+                                result,
+                            })
+                            .await?;
                         continue;
                     }
                     if target == 0 && method == "$sleep" {
@@ -163,19 +195,23 @@ impl Session {
                             }
                             _ => Err("sleep需要不超过24小时的毫秒数".into()),
                         };
-                        response = self.checked_step(&Request::Resume {
-                            request: id,
-                            result,
-                        })?;
+                        response = self
+                            .request(&Request::Resume {
+                                request: id,
+                                result,
+                            })
+                            .await?;
                         continue;
                     }
                     if method == "$release" {
                         let removed = { scope.borrow_mut().handles.remove(&target) };
                         drop(removed);
-                        response = self.checked_step(&Request::Resume {
-                            request: id,
-                            result: Ok(Wire::Null),
-                        })?;
+                        response = self
+                            .request(&Request::Resume {
+                                request: id,
+                                result: Ok(Wire::Null),
+                            })
+                            .await?;
                         continue;
                     }
                     // 克隆能力后立即结束表借用；回调可能重入同一实例/目录
@@ -213,10 +249,12 @@ impl Session {
                         Err(error) => Err(error),
                     }
                     .map_err(|e| e.to_string());
-                    response = self.checked_step(&Request::Resume {
-                        request: id,
-                        result,
-                    })?;
+                    response = self
+                        .request(&Request::Resume {
+                            request: id,
+                            result,
+                        })
+                        .await?;
                 }
                 Response::Complete { result, receipt } => {
                     // 解码失败也不能丢回执；先保留失败结果，再构造同 Session
@@ -306,6 +344,68 @@ unsafe extern "C" fn copy_output(user: *mut c_void, bytes: *const u8, length: us
         .extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, length) });
 }
 impl NativeLibrary {
+    /// 从模块专属线程加载、探测并保持不可变代码映像。
+    ///
+    /// 实例经object_async创建。同步C调用期间宿主可响应取消，执行线程
+    /// 须等调用返回后排空；本接口没有强杀或提前卸载语义。
+    /// # Safety
+    /// 模块及加载/卸载钩子必须可信，遵守NativeApi同线程与所有权合同。
+    pub async unsafe fn open_isolated(
+        path: impl AsRef<Path>,
+        expected_sha256: Option<&str>,
+    ) -> Result<Self> {
+        // SAFETY: 信任由调用者负责；线程从创建起独占所有模块状态。
+        let (client, contract) = unsafe {
+            worker::Client::open(path.as_ref().to_owned(), expected_sha256.map(str::to_owned))
+                .await?
+        };
+        Ok(Self {
+            code: Code::Isolated(client),
+            contract: Rc::new(contract),
+            sessions: Rc::new(RefCell::new(Vec::new())),
+        })
+    }
+
+    /// 排空此前提交的ABI步骤与Release/销毁，保留故障实例代码租约。
+    /// 此屏障只等待模块队列，调用方仍须关闭真实core作用域。
+    pub async fn drain(&self) -> Result<()> {
+        if let Code::Isolated(client) = &self.code {
+            client.drain().await?;
+        }
+        Ok(())
+    }
+
+    /// 在代码所属线程创建实例，宿主对象与能力表留在原LocalSet。
+    pub async fn object_async(
+        &self,
+        executor: &LocalExecutor,
+        owner: GuestContext,
+    ) -> Result<Object> {
+        let Code::Isolated(client) = &self.code else {
+            return self.object(executor, owner);
+        };
+        let remote = client.create().await?;
+        let session = Rc::new(Session {
+            scope: Rc::new(RefCell::new(Scope::default())),
+            objects: RefCell::new(BTreeMap::new()),
+            descriptors: RefCell::new(BTreeMap::new()),
+            transport: Transport::Isolated(remote),
+            next: Cell::new(1),
+            fault: RefCell::new(None),
+        });
+        self.sessions
+            .borrow_mut()
+            .retain(|session| session.strong_count() > 0);
+        self.sessions.borrow_mut().push(Rc::downgrade(&session));
+        guest_object(
+            session,
+            0,
+            (*self.contract).clone(),
+            executor.clone(),
+            owner.core_owner(),
+        )
+    }
+
     /// 加载 path 指定的可信库，用临时探测实例读取并校验根契约
     ///
     /// 缺入口/坏封包返回 NativeProtocol，版本不符返回 UnsupportedAbi，
@@ -316,9 +416,10 @@ impl NativeLibrary {
     /// 同线程非阻塞 step、分配者释放及 panic 隔离契约。版本号不是安全证明
     pub unsafe fn open(path: impl AsRef<Path>) -> Result<Self> {
         // SAFETY: 调用者承诺该动态库及其加载/卸载钩子可信
-        let library = Rc::new(
+        let library = Arc::new(
             unsafe { Library::new(path.as_ref()) }.map_err(|e| Error::Script(e.to_string()))?,
         );
+        worker::retain_library(&library);
         // SAFETY: 可信模块导出的符号类型与 ABI Entry 一致
         let entry = match unsafe { library.get::<Entry>(b"composition_module_v2\0") } {
             Ok(entry) => entry,
@@ -340,18 +441,21 @@ impl NativeLibrary {
         if version != ABI_VERSION {
             return Err(Error::UnsupportedAbi(version));
         }
-        let probe = Session::new(library.clone(), api, None)?;
+        let code = Rc::new(LocalCode {
+            _library: library,
+            api,
+            artifact: None,
+        });
+        let probe = Session::new(code.clone())?;
         let Response::Description { contract } = probe.step(&Request::Describe {})? else {
             return Err(Error::InvalidContract("原生模块没有描述".into()));
         };
         contract.validate()?;
         drop(probe);
         Ok(Self {
-            library,
-            api,
+            code: Code::Local(code),
             contract: Rc::new(contract),
             sessions: Rc::new(RefCell::new(Vec::new())),
-            artifact: None,
         })
     }
     /// 为自包含模块创建不可变代码映像，避免同路径重编译覆盖在途代码或被dlopen复用
@@ -453,7 +557,12 @@ impl NativeLibrary {
         }
         // SAFETY: 调用者对源模块的信任覆盖其私有副本，映像随后由租约保活
         let mut library = unsafe { Self::open(&image) }?;
-        library.artifact = Some(Rc::new(image));
+        let Code::Local(code) = &mut library.code else {
+            unreachable!()
+        };
+        let artifact = Arc::new(image);
+        worker::retain_artifact(&artifact);
+        Rc::get_mut(code).expect("探测实例已释放").artifact = Some(artifact);
         Ok(library)
     }
     /// 借用加载探测阶段已校验的根对象契约
@@ -464,12 +573,19 @@ impl NativeLibrary {
     ///
     /// 普通 `open` 不创建私有副本，因此返回 `None`
     pub fn image_path(&self) -> Option<&Path> {
-        self.artifact
-            .as_ref()
-            .map(|artifact| artifact.as_ref().as_ref())
+        match &self.code {
+            Code::Local(code) => code
+                .artifact
+                .as_ref()
+                .map(|artifact| artifact.as_ref().as_ref()),
+            Code::Isolated(client) => Some(client.image_path()),
+        }
     }
     /// 统计仍被对象、调用、逆操作或故障钉住的实例，不包含已释放的弱引用
     pub fn live_instances(&self) -> usize {
+        if let Code::Isolated(client) = &self.code {
+            return client.live_instances();
+        }
         self.sessions
             .borrow()
             .iter()
@@ -491,7 +607,10 @@ impl NativeLibrary {
     /// 实例创建或对象导出失败返回错误；派生能力与逆操作会继续保活 Session。
     /// 这里只创建对象，不向 owner 的目录发布接口
     pub fn object(&self, executor: &LocalExecutor, owner: GuestContext) -> Result<Object> {
-        let session = Session::new(self.library.clone(), self.api, self.artifact.clone())?;
+        let Code::Local(code) = &self.code else {
+            return Err(Error::NativeProtocol("隔离模块需要object_async".into()));
+        };
+        let session = Session::new(code.clone())?;
         self.sessions
             .borrow_mut()
             .retain(|session| session.strong_count() > 0);
