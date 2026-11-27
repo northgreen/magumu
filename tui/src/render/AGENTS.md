@@ -16,6 +16,11 @@ Mermaid阴性结果属于同一正文版本的Entry，沿用其容量预算与�
 
 DocumentFrame和Surface单元格key包含Window焦点，几何复用判断不包含焦点；ui.selected在paint时选择focused/unfocused组，边框使用ui.border.focused/unfocused。主题/焦点变化不能重建正文或Buffer/tree revision
 
+切Tab保留最后成功DocumentFrame及同宽WrappedLines，避免切回长历史时重新全量
+排版。隐藏帧最多16份，隐藏布局最多16键并以展开源行保守收费128MiB；关闭窗口/
+Buffer立即释放对应条目。正文revision、宽度、分页、视口及主题仍按原键失效，
+主题只重新paint。预算只限制派生缓存，保留完整业务历史。
+
 输入滚动使用最近已展示画面的scroll_bounds，不能为了夹紧边界在收键路径重新计算长文换行。新的排版完成前，旧索引/单元格继续可读，避免空白和回弹。宽字的占位格背景需补回，防止卡片出现样式孔洞
 
 非follow视口在布局提交时以旧块/块内逻辑行重新定位，使用提交时最新scroll而非任务启动时的位置。几何变化时先拒绝整个迟到结果，再更新缓存，避免用新缓存覆盖了恢复锚点所需的旧索引。窗口缩放与上方工具卡片变高必须保留阅读块；follow才追到底部

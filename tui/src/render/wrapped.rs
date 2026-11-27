@@ -11,6 +11,7 @@ pub(crate) struct WrappedLines {
     revision: Option<u64>,
     lines: std::sync::Arc<Vec<Line<'static>>>,
     offsets: std::sync::Arc<Vec<usize>>,
+    charges: std::sync::Arc<Vec<usize>>,
     tree: Arc<Tree>,
     ids: Vec<u64>,
     chunks: Vec<std::ops::Range<usize>>,
@@ -27,6 +28,10 @@ struct NodeBatch {
     edits: Vec<Edit>,
 }
 impl WrappedLines {
+    /// 对隐藏布局按展开正文保守收费；前缀成本随不可变布局复用。
+    pub(crate) fn cache_charge(&self) -> usize {
+        self.charges.last().copied().unwrap_or(0)
+    }
     pub(crate) fn snapshot(&self, width: u16) -> crate::components::DocumentLayoutSnapshot {
         crate::components::DocumentLayoutSnapshot {
             tree_revision: self.tree.revision(),
@@ -160,14 +165,35 @@ impl WrappedLines {
     ) {
         let cached = std::sync::Arc::make_mut(&mut self.lines);
         let offsets = std::sync::Arc::make_mut(&mut self.offsets);
+        let charges = std::sync::Arc::make_mut(&mut self.charges);
         cached.truncate(candidate.common_lines);
         offsets.truncate(candidate.common_lines + 1);
+        charges.truncate(candidate.common_lines + 1);
         if offsets.is_empty() {
             offsets.push(0);
+        }
+        if charges.is_empty() {
+            charges.push(0);
         }
         for (line, count) in lines[candidate.common_lines..].iter().zip(counts) {
             offsets.push(offsets.last().unwrap().saturating_add(count));
             cached.push(line.clone());
+            // 覆盖源行、Tree文本及排版片段副本；同主题无需另一份几何。
+            let cost = 1024
+                + line
+                    .spans
+                    .iter()
+                    .map(|span| {
+                        span.content.len().saturating_mul(8)
+                            + span
+                                .style
+                                .groups
+                                .iter()
+                                .map(|g| g.len() * 8 + 128)
+                                .sum::<usize>()
+                    })
+                    .sum::<usize>();
+            charges.push(charges.last().unwrap().saturating_add(cost));
         }
     }
     /// 总屏幕行数，直接读取前缀索引，不从历史起点扫描

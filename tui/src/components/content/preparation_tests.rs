@@ -68,6 +68,7 @@ async fn verify() {
         identity: root.context().identity(),
         history: Default::default(),
         workers: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+        latest: RefCell::new(Default::default()),
     };
     let document = Rc::new(RefCell::new(None));
 

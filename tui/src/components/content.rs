@@ -38,6 +38,7 @@ struct ContentProvider {
     identity: composition_core::BindingId,
     history: std::sync::Arc<std::sync::Mutex<super::document::HistoryCache>>,
     workers: std::sync::Arc<tokio::sync::Semaphore>,
+    latest: RefCell<std::collections::BTreeMap<u64, CancellationToken>>,
 }
 #[component_interface(namespace = "ui", name = "content_template", version = 2)]
 impl ContentProvider {
@@ -72,6 +73,21 @@ impl ContentProvider {
         };
         if let Some((slot, cancel)) = slot {
             let history = self.kind == BufferKind::Conversation;
+            // 同目标只留下最新等待项；旧运行批次按块退出，名额仍由真实工作持有。
+            self.latest.borrow_mut().retain(|id, token| {
+                let live = self.state.borrow().desktop.buffer(BufferId(*id)).is_some();
+                if !live {
+                    token.cancel();
+                }
+                live
+            });
+            if let Some(previous) = self
+                .latest
+                .borrow_mut()
+                .insert(request.buffer, cancel.clone())
+            {
+                previous.cancel();
+            }
             // 名额由真实计算持有，外层超时只取消，不能提前启动下一份扫描。
             let permit = tokio::select! {
                 biased;
@@ -82,19 +98,28 @@ impl ContentProvider {
                 permit = self.workers.clone().acquire_owned() => permit.map_err(foreign)?,
             };
             let cache = self.history.clone();
+            let job = source.object.identity();
             let document = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                if history {
+                tracing::debug!(target: "magumu_perf", job, "native_capture_started");
+                let result = if history {
                     cache
                         .lock()
                         .expect("history cache")
                         .capture(projection, &cancel)
+                } else if cancel.is_cancelled() {
+                    Err(Error::Cancelled)
                 } else {
-                    if cancel.is_cancelled() {
-                        return Err(Error::Cancelled);
-                    }
                     super::document::NativeDocument::capture(projection)
-                }
+                };
+                tracing::debug!(
+                    target: "magumu_perf",
+                    job,
+                    cancelled = cancel.is_cancelled(),
+                    success = result.is_ok(),
+                    "native_capture_finished"
+                );
+                result
             })
             .await
             .map_err(foreign)?;
@@ -404,6 +429,7 @@ fn export_content(
         identity: owner.identity(),
         history: Default::default(),
         workers: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+        latest: RefCell::new(Default::default()),
     });
     Ok(vec![provider.export_owned(
         &executor,

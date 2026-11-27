@@ -40,7 +40,20 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         .iter()
         .map(|placement| placement.window)
         .collect::<std::collections::BTreeSet<_>>();
-    ui.document_frames.retain(|id, _| visible.contains(id));
+    // 切Tab保留最后成功画面；真正关闭窗口才移除，隐藏帧最多16份。
+    let live = ui
+        .desktop
+        .windows()
+        .map(|w| w.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut hidden_frames = 0;
+    ui.document_frames.retain(|id, _| {
+        if visible.contains(id) {
+            return true;
+        }
+        hidden_frames += 1;
+        live.contains(id) && hidden_frames <= 16
+    });
     let layout_keys = placements
         .iter()
         .filter_map(|placement| {
@@ -52,16 +65,32 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
             ))
         })
         .collect::<std::collections::BTreeSet<_>>();
-    ui.wrap_cache
-        .borrow_mut()
-        .retain(|key, _| layout_keys.contains(key));
+    let buffers = ui
+        .desktop
+        .buffers()
+        .map(|b| b.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut hidden_charge = 0usize;
+    let mut hidden_layouts = 0;
+    ui.wrap_cache.borrow_mut().retain(|key, layout| {
+        if layout_keys.contains(key) {
+            return true;
+        }
+        hidden_charge = hidden_charge.saturating_add(layout.cache_charge());
+        hidden_layouts += 1;
+        buffers.contains(&key.0) && hidden_layouts <= 16 && hidden_charge <= 128 * 1024 * 1024
+    });
     ui.document_failures
         .retain(|key, _| layout_keys.contains(key));
-    ui.block_layouts.borrow_mut().retain(|(buffer, width), _| {
-        layout_keys
-            .iter()
-            .any(|(id, w, _)| id == buffer && w == width)
-    });
+    let retained = ui
+        .wrap_cache
+        .borrow()
+        .keys()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    ui.block_layouts
+        .borrow_mut()
+        .retain(|(buffer, width), _| retained.iter().any(|(id, w, _)| id == buffer && w == width));
     for placement in placements {
         let Some(window) = ui.desktop.window(placement.window) else {
             continue;

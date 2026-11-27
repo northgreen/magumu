@@ -68,6 +68,19 @@ fn cache_retention_is_bounded_and_original_text_survives_cleaning() {
     assert!(cache.entries.len() <= 4096);
 }
 
+#[test]
+fn unchanged_sources_are_not_kept_alive_by_the_cache_itself() {
+    let mut cache = HistoryCache::default();
+    let token = CancellationToken::new();
+    let projection = history(800);
+    let weak = Arc::downgrade(&projection.blocks[0].lines);
+    let document = cache.capture(projection, &token).unwrap();
+    drop(document);
+    assert_eq!(weak.strong_count(), 0);
+    cache.capture(history(1), &token).unwrap();
+    assert_eq!(cache.entries.len(), 1);
+}
+
 fn history(count: usize) -> Projection {
     Projection {
         blocks: vec![NativeBlock {

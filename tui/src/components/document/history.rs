@@ -22,7 +22,9 @@ pub(crate) struct HistoryCache {
 }
 struct CheckedLines {
     source: Weak<Vec<Line<'static>>>,
-    cleaned: Arc<Vec<Line<'static>>>,
+    cleaned: Weak<Vec<Line<'static>>>,
+    // 只有确实清理出新来源时持强引用；普通命中不能让过期源自我保活。
+    _sanitized: Option<Arc<Vec<Line<'static>>>>,
     bytes: usize,
 }
 impl HistoryCache {
@@ -101,9 +103,10 @@ impl HistoryCache {
                 .source
                 .upgrade()
                 .is_some_and(|s| Arc::ptr_eq(&s, source))
+            && let Some(cleaned) = entry.cleaned.upgrade()
         {
             self.reused_lines += source.len() as u64;
-            return Ok(entry.cleaned.clone());
+            return Ok(cleaned);
         }
         let overhead = range_overhead();
         let mut bytes = overhead;
@@ -140,7 +143,8 @@ impl HistoryCache {
                 key,
                 CheckedLines {
                     source: Arc::downgrade(source),
-                    cleaned: cleaned.clone(),
+                    cleaned: Arc::downgrade(&cleaned),
+                    _sanitized: (!Arc::ptr_eq(source, &cleaned)).then(|| cleaned.clone()),
                     bytes,
                 },
             );

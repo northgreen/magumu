@@ -354,6 +354,29 @@ async fn submit(
 mod tests {
     use super::*;
     #[test]
+    fn switching_tabs_keeps_bounded_layouts_and_last_successful_frames() {
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
+        let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+        prepare(&mut ui, area);
+        let keys = ui.wrap_cache.borrow().keys().copied().collect::<Vec<_>>();
+        let windows = ui.document_frames.keys().copied().collect::<Vec<_>>();
+        assert!(!keys.is_empty());
+        ui.select_view(crate::View::Tasks).unwrap();
+        prepare(&mut ui, area);
+        for key in &keys {
+            assert!(ui.wrap_cache.borrow().contains_key(key));
+        }
+        for window in &windows {
+            assert!(ui.document_frames.contains_key(window));
+        }
+        ui.select_view(crate::View::Agents).unwrap();
+        prepare(&mut ui, area);
+        assert!(ui.wrap_cache.borrow().len() <= keys.len() + 4);
+        // 同宽旧布局仍在；换宽使用独立几何分区，主题只重绘单元格。
+        prepare(&mut ui, ratatui::layout::Rect::new(0, 0, 100, 40));
+        assert!(ui.wrap_cache.borrow().keys().any(|key| key.1 < 100));
+    }
+    #[test]
     fn long_wrapped_history_keeps_final_reply_and_terminal_status_in_view() {
         for (width, height) in [(80, 24), (110, 30), (60, 18)] {
             let mut snapshot = magumu_agent::Snapshot::default();
