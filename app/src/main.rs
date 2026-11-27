@@ -2,11 +2,11 @@
 //!
 //! 单线程 LocalSet 承载非 Send 组件；业务状态由 Coordinator/Journal 持有
 //! 无界面等待和 TUI 共用关闭路径，诊断守卫最后释放，早于 main 的 process::exit
-use next_agent::*;
-use next_agents::configuration;
-use next_agents::sources::{
+use magumu::configuration;
+use magumu::sources::{
     self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope, UserDirectories,
 };
+use magumu_agent::*;
 mod components;
 mod logging;
 mod presentation;
@@ -22,6 +22,9 @@ async fn main() {
 }
 /// 装配前的配置错误直接返回；启动后的结果与 Application 关闭结果一起检查
 async fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("migrate") {
+        return sources::migration::command(std::env::args().skip(2));
+    }
     if std::env::args().nth(1).as_deref() == Some("config") {
         return configuration::command(std::env::args().skip(2));
     }
@@ -49,12 +52,12 @@ async fn run() -> Result<()> {
     let mut workspace = std::env::current_dir()?;
     let mut journal_path = None;
     let mut memory = false;
-    let mut bindings = next_tui::Bindings::default();
+    let mut bindings = magumu_tui::Bindings::default();
     let mut headless = false;
     let mut prompt = "Inspect this workspace".to_string();
     let mut log_directory = None;
     let mut no_log = false;
-    let mut log_level = std::env::var("NEXT_AGENTS_LOG").unwrap_or_else(|_| "info".into());
+    let mut log_level = std::env::var("MAGUMU_LOG").unwrap_or_else(|_| "info".into());
     let mut args = arguments;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -80,7 +83,7 @@ async fn run() -> Result<()> {
                 let value = args
                     .next()
                     .ok_or_else(|| Error::Configuration("--model PROVIDER/MODEL".into()))?;
-                next_agent::model_catalog::split_reference(&value)?;
+                magumu_agent::model_catalog::split_reference(&value)?;
                 requested_model = Some(value);
             }
             "--config-sources" => config_sources = true,
@@ -130,16 +133,17 @@ async fn run() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(concat!(
-                    "next-agents [--config FILE] [--workspace PATH]\n",
+                    "magumu [--config FILE] [--workspace PATH]\n",
                     "[--model PROVIDER/MODEL]（本次启动选择，不改配置）\n",
-                    "配置工具：next-agents config schema|docs|check（不启动业务）\n",
-                    "模型目录：next-agents config models import-pi|list|show\n",
+                    "配置工具：magumu config schema|docs|check（不启动业务）\n",
+                    "模型目录：magumu config models import-pi|list|show\n",
+                    "旧数据：magumu migrate [--dry-run | --apply] [--project PATH]\n",
                     "模型候选：models list|discover --provider NAME [--config FILE]\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
                     "[--prompt TEXT] [--trust-project]\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
                     "来源：--config-sources · --instruction-sources（查询后退出）\n",
-                    "配置：显式 --config > NEXT_AGENTS_CONFIG；否则全局与可信项目分层\n",
+                    "配置：显式 --config > MAGUMU_CONFIG；否则全局与可信项目分层\n",
                     "无模型时保留配置引导；--memory 仅禁用磁盘历史\n",
                     "日志：--log-dir PATH · --log-level LEVEL · --no-log\n",
                     "默认日志位于用户状态目录，--memory 不关闭日志\n",
@@ -159,10 +163,19 @@ async fn run() -> Result<()> {
     }
     .validate()?;
     let directories = UserDirectories::discover()?;
+    if model_command.is_none() && !memory && journal_path.is_none() {
+        sources::migration::require_migration(&directories.state)?;
+    }
+    if config_path.is_none() && std::env::var_os("MAGUMU_CONFIG").is_none() {
+        sources::migration::require_migration(&directories.config)?;
+    }
     let project = ProjectScope::discover(&workspace, &workspace, trust_project)?;
+    if trust_project {
+        sources::migration::require_migration(&project.root.join(".magumu"))?;
+    }
     let selection = ConfigSelection {
         explicit: config_path,
-        environment: std::env::var_os("NEXT_AGENTS_CONFIG").map(PathBuf::from),
+        environment: std::env::var_os("MAGUMU_CONFIG").map(PathBuf::from),
         directories: directories.clone(),
         project: project.root.clone(),
         project_trusted: trust_project,
@@ -269,17 +282,17 @@ async fn run() -> Result<()> {
             manager.approve_full_product(path).await?;
         }
         manager.protect_credentials_with(diagnostics.credential_protector());
-        next_agent::components::adapter::install_builtin(&application).await?;
+        magumu_agent::components::adapter::install_builtin(&application).await?;
         manager.install_prerequisites(&config.components).await?;
         models.extend(
-            next_agent::components::providers::install(&application, &config.providers).await?,
+            magumu_agent::components::providers::install(&application, &config.providers).await?,
         );
         let model = requested_model.clone().unwrap_or_default();
         let discovery_directory = discovery_cache
             .clone()
             .unwrap_or_else(|| directories.cache.join("model-discovery"));
         if let Some(command) = &model_command {
-            let text = next_agents::model_discovery::execute(
+            let text = magumu::model_discovery::execute(
                 &application,
                 &config.providers,
                 &discovery_directory,
@@ -311,7 +324,7 @@ async fn run() -> Result<()> {
         let first_role = config.roles[0].name.clone();
         let manifests = config.components.clone();
         let provider_definitions = config.providers.clone();
-        let knowledge = next_agents::knowledge::open(&directories, &workspace, memory)?;
+        let knowledge = magumu::knowledge::open(&directories, &workspace, memory)?;
         let background_config = config.knowledge_settings();
         let client = start_with_knowledge(
             application.clone(),
@@ -323,7 +336,7 @@ async fn run() -> Result<()> {
             knowledge.clone(),
         )?;
         // 模型与协调器就绪后才启动维护；默认关闭的配置不会产生后台请求
-        let background = next_agent::knowledge::KnowledgeBackground::start(
+        let background = magumu_agent::knowledge::KnowledgeBackground::start(
             knowledge.clone(),
             client.clone(),
             background_config,
@@ -421,7 +434,7 @@ async fn run() -> Result<()> {
             } else {
                 let setup_application = application.clone();
                 let skill_client = client.clone();
-                next_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
+                magumu_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
                     let parent = ui.owner_context();
                     manager.set_ui(parent.clone());
                     manager
@@ -436,19 +449,15 @@ async fn run() -> Result<()> {
                     sources::commands::install(&setup_application, &parent).await?;
                     sources::skills::commands::install(&setup_application, &parent, skill_client)
                         .await?;
-                    next_agents::model_discovery::commands::install(
+                    magumu::model_discovery::commands::install(
                         &setup_application,
                         &parent,
                         discovery_providers,
                         discovery_directory,
                     )
                     .await?;
-                    next_agents::knowledge::commands::install(
-                        &setup_application,
-                        &parent,
-                        knowledge,
-                    )
-                    .await?;
+                    magumu::knowledge::commands::install(&setup_application, &parent, knowledge)
+                        .await?;
                     presentation::configure(&ui, theme).await
                 })
                 .await
@@ -479,7 +488,7 @@ fn warn_legacy_state(directories: &UserDirectories) {
         .or_else(|| std::env::var_os("LOCALAPPDATA"))
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")))
-        .map(|p| p.join("next-agents"));
+        .map(|p| p.join("magumu"));
     if let Some(path) = previous.and_then(|p| directories.legacy_state(&p)) {
         eprintln!(
             "发现旧状态目录 {}；未移动历史，请用 --journal 显式打开旧会话",

@@ -1,5 +1,5 @@
 use super::fixture::{Fixture, positions};
-use next_tui::{
+use magumu_tui::{
     components::{
         BufferClient, DesktopClient, Document, DocumentItem, WindowClient,
         appearance::ThemeSettings,

@@ -130,8 +130,8 @@ impl From<&SemanticModel> for ProjectBudget {
         }
     }
 }
-impl From<&next_knowledge::MaintenanceConfig> for ProjectBudget {
-    fn from(config: &next_knowledge::MaintenanceConfig) -> Self {
+impl From<&magumu_knowledge::MaintenanceConfig> for ProjectBudget {
+    fn from(config: &magumu_knowledge::MaintenanceConfig) -> Self {
         Self {
             window_ms: config.window_ms,
             tokens: config.window_tokens,
@@ -151,7 +151,7 @@ impl RetrievalConfig {
     /// 同一SQLite账本只接受一个项目窗口；未启用维护时不施加其默认限额。
     pub fn validate_project_budget(
         &self,
-        maintenance: &next_knowledge::MaintenanceConfig,
+        maintenance: &magumu_knowledge::MaintenanceConfig,
     ) -> Result<()> {
         if !maintenance.enabled {
             return Ok(());

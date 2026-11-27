@@ -1,9 +1,9 @@
 //! 走真实Buffer/Surface对象更新并检查实际终端单元格，不能只验证纯布局器
 use composition_compat::{ComponentValue, Value};
-use next_agent::*;
-use next_tui::scene::highlight::{Assignment, Declaration, Theme};
-use next_tui::scene::{Batch, Content, Edit, Geometry, Node, Overflow, Run, Size};
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::scene::highlight::{Assignment, Declaration, Theme};
+use magumu_tui::scene::{Batch, Content, Edit, Geometry, Node, Overflow, Run, Size};
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, appearance},
 };

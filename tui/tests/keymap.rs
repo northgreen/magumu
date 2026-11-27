@@ -1,5 +1,5 @@
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings, Ui, key_action,
     keymap::{Config, Context, InputState, Keymaps, Resolution, Target, parse_key},
     prepare,

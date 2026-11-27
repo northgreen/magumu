@@ -1,6 +1,6 @@
 //! 权威业务快照的有界候选投影；不发RPC、不读取任务/会话正文
 use crate::{Ui, command_syntax::Entity as E};
-use next_agent::{ApprovalScope, TaskState};
+use magumu_agent::{ApprovalScope, TaskState};
 type Value = (E, String, String);
 /// 刷新当前窗口需要的一个实体源，不复制完整Snapshot
 pub(crate) fn refresh(ui: &mut Ui) {
@@ -122,7 +122,7 @@ pub(crate) fn refresh(ui: &mut Ui) {
                     && interaction.answer.is_none()
                     && matches!(
                         interaction.kind,
-                        next_agent::InteractionKind::Approval { .. }
+                        magumu_agent::InteractionKind::Approval { .. }
                     )
             })
     {

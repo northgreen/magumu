@@ -7,7 +7,7 @@ use composition_host::{
     Application, Component,
     graph::{GraphAuthority, GraphControlClient},
 };
-use next_agent::{Command, Config, Journal, Snapshot, Tools};
+use magumu_agent::{Command, Config, Journal, Snapshot, Tools};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 pub fn definition(name: &str, source: &str, provides: Vec<Contract>) -> AssemblyDefinition {
@@ -85,12 +85,12 @@ pub async fn check_product_contracts() {
     let app = Application::new();
     super::test_language::install(&app).await;
     let tools = Tools::in_application(app.clone());
-    let client = next_agent::start_in_application(
+    let client = magumu_agent::start_in_application(
         app.clone(),
         Config::demo(),
         BTreeMap::from([(
             "demo".into(),
-            Rc::new(next_agent::DemoModel) as Rc<dyn next_agent::Model>,
+            Rc::new(magumu_agent::DemoModel) as Rc<dyn magumu_agent::Model>,
         )]),
         tools,
         Journal::memory(),
@@ -118,7 +118,7 @@ pub async fn check_product_contracts() {
         .await
         .unwrap();
     // 完整原生ContextService在稳定owner上提供基线；Lua只装饰，不复制恢复实现
-    let baseline = next_agent::components::context::ContextService::contract_at(
+    let baseline = magumu_agent::components::context::ContextService::contract_at(
         composition_compat::InterfaceId {
             namespace: "test".into(),
             name: "context_baseline".into(),
@@ -128,7 +128,7 @@ pub async fn check_product_contracts() {
     let baseline_id = baseline.interface.clone();
     let baseline_app = app.clone();
     app.provide(baseline.clone(), move |owner, executor| {
-        let source = Rc::new(next_agent::components::context::ContextService::new(
+        let source = Rc::new(magumu_agent::components::context::ContextService::new(
             baseline_app.clone(),
         ));
         let identity = baseline_id.clone();
@@ -140,9 +140,9 @@ pub async fn check_product_contracts() {
     let grant = issuer.approve_graph_control(owner.context()).unwrap();
     let graph = GraphControlClient::new(grant.control.object, owner.context()).unwrap();
     let provides = vec![
-        next_agent::components::policy::contract(),
-        next_agent::components::context::contract(),
-        next_tui::components::theme_provider::contract(),
+        magumu_agent::components::policy::contract(),
+        magumu_agent::components::context::contract(),
+        magumu_tui::components::theme_provider::contract(),
         CallbackProbe::contract(),
     ];
     let mut old = BTreeMap::new();
@@ -179,10 +179,10 @@ pub async fn check_product_contracts() {
     let context = caller.context();
     let source = context.require_object("agent.context/v3").await.unwrap();
     let context_client =
-        next_agent::components::context::ContextServiceClient::new(source, context.clone())
+        magumu_agent::components::context::ContextServiceClient::new(source, context.clone())
             .unwrap();
     let found = context_client
-        .search(next_agent::components::context::HistorySearch {
+        .search(magumu_agent::components::context::HistorySearch {
             session,
             query: "no-hidden-network".into(),
             limit: 5,
@@ -191,18 +191,18 @@ pub async fn check_product_contracts() {
         .unwrap();
     assert!(found.is_empty());
     let policy = context.require_object("agent.policy/v2").await.unwrap();
-    let request = next_agent::components::policy::Request {
+    let request = magumu_agent::components::policy::Request {
         run: 0,
-        spec: next_agent::ToolSpec {
+        spec: magumu_agent::ToolSpec {
             name: "local-read".into(),
             description: "本地协议探针".into(),
             input: serde_json::json!({}),
             output: serde_json::json!({}),
             generation: 1,
-            permission: next_agent::Permission::Read,
+            permission: magumu_agent::Permission::Read,
             parallel: false,
         },
-        call: next_agent::ToolCall {
+        call: magumu_agent::ToolCall {
             id: "openness".into(),
             name: "local-read".into(),
             arguments: serde_json::json!({}),
@@ -214,20 +214,20 @@ pub async fn check_product_contracts() {
         .await
         .unwrap();
     let result =
-        <next_agent::Result<next_agent::components::policy::AuthorizationReply>>::from_value(
+        <magumu_agent::Result<magumu_agent::components::policy::AuthorizationReply>>::from_value(
             result,
         )
         .unwrap()
         .unwrap();
     assert!(matches!(
         result,
-        next_agent::components::policy::AuthorizationReply::Allowed
+        magumu_agent::components::policy::AuthorizationReply::Allowed
     ));
     let theme = context
         .require_object("ui.theme_provider/v2")
         .await
         .unwrap();
-    let theme = next_tui::scene::highlight::Theme::from_value(
+    let theme = magumu_tui::scene::highlight::Theme::from_value(
         theme.invoke(&context, "snapshot", vec![]).await.unwrap(),
     )
     .unwrap();

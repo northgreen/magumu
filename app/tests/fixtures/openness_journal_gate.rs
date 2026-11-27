@@ -133,7 +133,10 @@ struct GatedJournal {
 }
 #[component_interface(namespace = "agent", name = "journal", version = 2)]
 impl GatedJournal {
-    pub async fn append(&self, snapshot: next_agent::Snapshot) -> Result<next_agent::Result<()>> {
+    pub async fn append(
+        &self,
+        snapshot: magumu_agent::Snapshot,
+    ) -> Result<magumu_agent::Result<()>> {
         self.gate.before_append(snapshot.sequence).await;
         // 真实文件与独占锁仍归生产storage；门只控制进入写入的时刻。
         let scope = self
@@ -181,7 +184,7 @@ pub async fn install(
 ) -> (Authority, composition_compat::Object) {
     assert_eq!(
         GatedJournal::contract().fingerprint().unwrap(),
-        next_agent::components::journal::contract()
+        magumu_agent::components::journal::contract()
             .fingerprint()
             .unwrap(),
         "门控服务必须使用完整生产append契约"

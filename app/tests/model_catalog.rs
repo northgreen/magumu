@@ -1,12 +1,12 @@
 //! 离线导入、实际CLI、恶意输入及目录激活；网络仅回环。
-use next_agents::model_catalog::{Discovery, discover, import_pi, save};
+use magumu::model_catalog::{Discovery, discover, import_pi, save};
 use serde_json::json;
 use std::{path::Path, process::Command};
 fn write(path: &Path, value: serde_json::Value) {
     std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
 }
 fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    Command::new(env!("CARGO_BIN_EXE_magumu"))
 }
 #[test]
 fn explicit_data_import_is_idempotent_and_excludes_credentials() {

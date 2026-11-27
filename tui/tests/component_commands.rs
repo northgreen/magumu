@@ -1,8 +1,8 @@
 mod support;
 use composition_compat::{Definition, Loader};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
@@ -14,7 +14,7 @@ async fn lua_argument_provider_can_only_supply_values_for_its_live_registration(
         .await;
 }
 async fn argument_scenario() {
-    use next_tui::components::command_registry as registry;
+    use magumu_tui::components::command_registry as registry;
     let (application, client, desktop, _root) = setup().await;
     let mut loader = Loader::new(application.executor(), application.interfaces());
     loader.backend("lua", composition_lua::LuaJit).unwrap();
@@ -156,7 +156,7 @@ async fn argument_scenario() {
 async fn wait_command(
     desktop: &DesktopSession,
     text: &str,
-) -> next_tui::components::DesktopSnapshot {
+) -> magumu_tui::components::DesktopSnapshot {
     let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
             let snapshot = desktop.inspect().await.unwrap();
@@ -357,7 +357,7 @@ async fn lua_editor_replacement_is_used_by_normal_keyboard_route_and_preserves_h
             .await
             .unwrap();
         let old = application
-            .provider(next_tui::components::editor::INTERFACE)
+            .provider(magumu_tui::components::editor::INTERFACE)
             .await
             .unwrap()
             .unwrap();

@@ -226,7 +226,7 @@ pub(crate) struct Control {
     pub pause: bool,
     pub handoff: Option<Id>,
     /// 当前请求实际投影中的知识版本；随Run释放，不写入业务Snapshot。
-    pub knowledge_visible: Vec<next_knowledge::Entry>,
+    pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
 pub(crate) struct Engine {
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,

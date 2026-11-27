@@ -1,14 +1,14 @@
 [package]
-name = "next-agents"
+name = "magumu"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
 composition_config.workspace = true
 tempfile.workspace = true
-next_knowledge = { path = "../knowledge" }
-next_agent.workspace = true
-next_tui.workspace = true
+magumu_knowledge = { path = "../knowledge" }
+magumu_agent.workspace = true
+magumu_tui.workspace = true
 composition_core.workspace = true
 composition_compat.workspace = true
 composition_host.workspace = true
@@ -19,12 +19,15 @@ tokio-util.workspace = true
 serde_json.workspace = true
 serde_yaml = "0.9"
 sha2 = "0.10"
+rusqlite = { version = "0.38", features = ["bundled", "fallible_uint"] }
 time = { version = "0.3", features = ["parsing"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 
 [dev-dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile.workspace = true
 composition_dual_components = { path = "../dual-components" }
 

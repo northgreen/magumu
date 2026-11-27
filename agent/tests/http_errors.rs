@@ -1,5 +1,5 @@
 //! 回环 HTTP 验证状态码与有界可行动错误详情，不读取真实凭据
-use next_agent::*;
+use magumu_agent::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 

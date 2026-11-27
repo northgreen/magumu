@@ -32,7 +32,7 @@ impl Handler {
     pub fn invoke(
         &self,
         invocation: registry::Invocation,
-    ) -> Result<next_agent::Result<registry::Execution>> {
+    ) -> Result<magumu_agent::Result<registry::Execution>> {
         let mut words = invocation.text.split_whitespace();
         let command = words.next();
         let mode = words.next();
@@ -40,7 +40,7 @@ impl Handler {
             || words.next().is_some()
             || !matches!(mode, None | Some("on" | "off"))
         {
-            return Ok(Err(next_agent::Error::InvalidArguments(
+            return Ok(Err(magumu_agent::Error::InvalidArguments(
                 "/diagram-source [on|off]".into(),
             )));
         }

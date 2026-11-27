@@ -1,5 +1,5 @@
 [package]
-name = "next_diagram_worker"
+name = "magumu_diagram_worker"
 version.workspace = true
 edition.workspace = true
 
@@ -24,11 +24,11 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [[bin]]
-name = "next-diagram-worker"
+name = "magumu-diagram-worker"
 path = "src/main.rs"
 
 [dev-dependencies]
-next_tui.workspace = true
+magumu_tui.workspace = true
 composition_host.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

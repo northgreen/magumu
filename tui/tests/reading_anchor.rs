@@ -1,8 +1,8 @@
 use composition_compat::{ComponentValue, Value};
-use next_agent::*;
-use next_tui::components::{Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle};
-use next_tui::framework::Viewport;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::components::{Document, DocumentBlock, DocumentLine, DocumentSpan, DocumentStyle};
+use magumu_tui::framework::Viewport;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };

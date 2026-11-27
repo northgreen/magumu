@@ -1,5 +1,5 @@
 //! 全部目录均为合成 fixture，不改进程环境，不读取真实 HOME。
-use next_agents::sources::*;
+use magumu::sources::*;
 use serde_json::json;
 use std::{
     fs,
@@ -26,10 +26,10 @@ fn selection(root: &Path) -> ConfigSelection {
 
 #[test]
 fn reviewer_example_preserves_read_only_knowledge_access() {
-    let role: next_agent::Role =
+    let role: magumu_agent::Role =
         serde_json::from_str(include_str!("../roles/reviewer.json")).unwrap();
     // 文件示例与内置角色共享只读边界，不通过写权限开放读取。
-    let defaults = next_agent::Config::demo();
+    let defaults = magumu_agent::Config::demo();
     let builtin = defaults
         .roles
         .iter()
@@ -58,7 +58,7 @@ fn automatic_layers_replace_arrays_and_track_winners() {
     }"#,
     );
     write(
-        &selection.project.join(".next-agents/config.json"),
+        &selection.project.join(".magumu/config.json"),
         r#"{
         "roles": [{"name":"local", "system_prompt":"local", "tools":[]}]
     }"#,
@@ -68,7 +68,7 @@ fn automatic_layers_replace_arrays_and_track_winners() {
     assert_eq!(loaded.config.roles.len(), 1);
     assert_eq!(loaded.config.roles[0].name, "local");
     assert!(loaded.config.roles[0].tools.is_empty());
-    assert!(loaded.winners["/roles"].ends_with(".next-agents/config.json"));
+    assert!(loaded.winners["/roles"].ends_with(".magumu/config.json"));
     assert!(loaded.winners["/max_steps"].ends_with("global/config.json"));
 }
 
@@ -88,7 +88,7 @@ fn theme_assignments_replace_atomically_across_trusted_layers() {
     }"##,
     );
     write(
-        &selection.project.join(".next-agents/config.json"),
+        &selection.project.join(".magumu/config.json"),
         r#"{
         "theme":{"overrides":{"groups":{
             "diagram.text":{"kind":"link","group":"ui.text"}
@@ -105,8 +105,7 @@ fn theme_assignments_replace_atomically_across_trusted_layers() {
         json!({"kind":"link","group":"ui.text"})
     );
     assert!(
-        loaded.winners["/theme/overrides/groups/diagram.text"]
-            .ends_with(".next-agents/config.json")
+        loaded.winners["/theme/overrides/groups/diagram.text"].ends_with(".magumu/config.json")
     );
     assert!(
         !loaded
@@ -121,7 +120,7 @@ fn intermediate_layers_check_shape_and_final_layer_checks_cross_field_invariants
     let temp = tempfile::tempdir().unwrap();
     let selection = selection(temp.path());
     let global = selection.directories.config.join("config.json");
-    let local = selection.project.join(".next-agents/config.json");
+    let local = selection.project.join(".magumu/config.json");
     write(&global, r#"{"roles":[]}"#);
     write(
         &local,
@@ -149,7 +148,7 @@ fn schema_range_errors_in_lower_layer_cannot_be_hidden_by_project_override() {
         r#"{"max_steps":0}"#,
     );
     write(
-        &selection.project.join(".next-agents/config.json"),
+        &selection.project.join(".magumu/config.json"),
         r#"{"max_steps":32}"#,
     );
     assert_eq!(
@@ -165,11 +164,8 @@ fn explicit_cli_then_environment_each_select_one_file() {
         &selection.directories.config.join("config.json"),
         "not json",
     );
-    write(
-        &selection.project.join(".next-agents/config.json"),
-        "not json",
-    );
-    let mut config = serde_json::to_value(next_agent::Config::demo()).unwrap();
+    write(&selection.project.join(".magumu/config.json"), "not json");
+    let mut config = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     config["max_steps"] = json!(13);
     let explicit = temp.path().join("explicit/config.json");
     write(&explicit, &config.to_string());
@@ -197,7 +193,7 @@ fn untrusted_project_is_never_read_or_allowed_to_grant_trust() {
     let mut selection = selection(temp.path());
     selection.project_trusted = false;
     write(
-        &selection.project.join(".next-agents/config.json"),
+        &selection.project.join(".magumu/config.json"),
         "{\"trusted\":true, invalid",
     );
     let loaded = load_config(&selection).unwrap();
@@ -241,8 +237,8 @@ fn strict_layers_reject_null_unknown_duplicate_and_bad_version() {
         load_config(&selection).unwrap_err().kind,
         SourceErrorKind::InvalidJson
     );
-    assert!(next_agent::Config::parse_document(r#"{"options":{"token":1,"token":2}}"#).is_err());
-    assert!(next_agent::Config::parse_document(r#"{"a":[{"k":1,"k":2}]}"#).is_err());
+    assert!(magumu_agent::Config::parse_document(r#"{"options":{"token":1,"token":2}}"#).is_err());
+    assert!(magumu_agent::Config::parse_document(r#"{"a":[{"k":1,"k":2}]}"#).is_err());
 }
 #[test]
 fn relative_prompt_uses_winning_file_and_symlink_cannot_escape() {
@@ -263,11 +259,11 @@ fn relative_prompt_uses_winning_file_and_symlink_cannot_escape() {
         "global prompt"
     );
     write(
-        &selection.project.join(".next-agents/prompt.md"),
+        &selection.project.join(".magumu/prompt.md"),
         "project prompt",
     );
     write(
-        &selection.project.join(".next-agents/config.json"),
+        &selection.project.join(".magumu/config.json"),
         r#"{
         "roles":[{"name":"r","system_prompt_file":"prompt.md","tools":[]}]
     }"#,
@@ -280,7 +276,7 @@ fn relative_prompt_uses_winning_file_and_symlink_cannot_escape() {
     {
         let target = temp.path().join("external.md");
         write(&target, "never load");
-        let path = selection.project.join(".next-agents/prompt.md");
+        let path = selection.project.join(".magumu/prompt.md");
         fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(target, path).unwrap();
         assert_eq!(
@@ -323,26 +319,23 @@ fn platform_roots_are_separate_and_xdg_is_absolute_and_lazy() {
         _ => None,
     };
     let dirs = UserDirectories::resolve(Platform::Unix, env).unwrap();
-    assert_eq!(
-        dirs.config,
-        PathBuf::from("/isolated/home/.config/next-agents")
-    );
-    assert_eq!(dirs.state, PathBuf::from("/isolated/state/next-agents"));
+    assert_eq!(dirs.config, PathBuf::from("/isolated/home/.config/magumu"));
+    assert_eq!(dirs.state, PathBuf::from("/isolated/state/magumu"));
     let mac = UserDirectories::resolve(Platform::MacOs, env).unwrap();
-    assert!(mac.state.ends_with("Application Support/next-agents/state"));
+    assert!(mac.state.ends_with("Application Support/magumu/state"));
     let win = UserDirectories::resolve(Platform::Windows, |key| match key {
         "APPDATA" => Some("/roaming".into()),
         "LOCALAPPDATA" => Some("/local".into()),
         _ => None,
     })
     .unwrap();
-    assert_eq!(win.config, PathBuf::from("/roaming/next-agents"));
-    assert_eq!(win.state, PathBuf::from("/local/next-agents/state"));
+    assert_eq!(win.config, PathBuf::from("/roaming/magumu"));
+    assert_eq!(win.state, PathBuf::from("/local/magumu/state"));
     let no_home = UserDirectories::resolve(Platform::Unix, |key| {
         key.starts_with("XDG_").then(|| "/all-xdg".into())
     })
     .unwrap();
-    assert_eq!(no_home.cache, PathBuf::from("/all-xdg/next-agents"));
+    assert_eq!(no_home.cache, PathBuf::from("/all-xdg/magumu"));
     assert!(
         UserDirectories::resolve(Platform::Unix, |key| match key {
             "HOME" => Some("/home".into()),

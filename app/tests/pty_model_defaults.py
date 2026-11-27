@@ -8,11 +8,11 @@ import tempfile
 from fixtures.semantic_pty_support import Terminal
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="next-model-default-pty-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="magumu-model-default-pty-") as temporary:
         root = Path(temporary)
         project = root / "project"
         (project / ".git").mkdir(parents=True)

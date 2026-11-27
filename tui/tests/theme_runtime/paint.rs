@@ -1,5 +1,5 @@
 use super::fixture::{Fixture, cell};
-use next_tui::{
+use magumu_tui::{
     components::{
         DesktopSnapshot,
         appearance::{Appearance, ThemeSettings},

@@ -1,8 +1,8 @@
 //! 外部Rust调用者通过生成客户端使用公开能力，不需要手写方法名、Value解构或内部Authority
-use next_agent::{
+use magumu_agent::{
     Application, Config, DemoModel, Journal, Model, Snapshot, Tools, start_in_application,
 };
-use next_tui::{
+use magumu_tui::{
     Bindings,
     components::{
         BufferClient, DesktopClient, DesktopSession, SurfaceClient, WindowClient, desktop_contract,
@@ -60,9 +60,9 @@ async fn typed_desktop_roundtrip() {
     let handle = buffer.window(false).await.unwrap();
     let window = WindowClient::new(handle.object, context.clone()).unwrap();
     window.focus().await.unwrap();
-    let split = next_tui::components::WindowSplit {
-        axis: next_tui::framework::Axis::Horizontal,
-        size: next_tui::framework::SplitSize::Percent(50),
+    let split = magumu_tui::components::WindowSplit {
+        axis: magumu_tui::framework::Axis::Horizontal,
+        size: magumu_tui::framework::SplitSize::Percent(50),
     };
     let handle = window.split(split).await.unwrap();
     let second = WindowClient::new(handle.object, context.clone()).unwrap();
@@ -72,9 +72,9 @@ async fn typed_desktop_roundtrip() {
     let handle = buffer.surface().await.unwrap();
     let surface = SurfaceClient::new(handle.object, context).unwrap();
     let revision = surface.revision().await.unwrap();
-    let batch = next_tui::scene::Batch {
+    let batch = magumu_tui::scene::Batch {
         revision,
-        edits: vec![next_tui::scene::Edit::Clear],
+        edits: vec![magumu_tui::scene::Edit::Clear],
     };
     assert_eq!(surface.commit(batch).await.unwrap(), revision + 1);
     assert_eq!(surface.revision().await.unwrap(), revision + 1);

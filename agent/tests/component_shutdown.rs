@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 struct Flood(Rc<Cell<usize>>, Rc<tokio::sync::Notify>);

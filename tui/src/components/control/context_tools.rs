@@ -1,9 +1,9 @@
 //! 用户ctx命令转交私有组件；JSON为工具输入边缘，界面保持字面展示。
 use super::*;
 use composition_compat::Data;
-use next_agent::components::context_tools::{ContextToolsClient, INTERFACE};
+use magumu_agent::components::context_tools::{ContextToolsClient, INTERFACE};
 
-fn parse(text: &str) -> next_agent::Result<(String, serde_json::Value)> {
+fn parse(text: &str) -> magumu_agent::Result<(String, serde_json::Value)> {
     let text = text.trim_start();
     let tail = text.strip_prefix("/ctx ").ok_or_else(usage)?.trim_start();
     let split = tail.find(char::is_whitespace).ok_or_else(usage)?;
@@ -11,7 +11,7 @@ fn parse(text: &str) -> next_agent::Result<(String, serde_json::Value)> {
     if !matches!(name, "memory" | "note" | "search" | "expand" | "reduce") {
         return Err(usage());
     }
-    let value = next_agent::Config::parse_document(tail[split..].trim())?;
+    let value = magumu_agent::Config::parse_document(tail[split..].trim())?;
     if !value.is_object() {
         return Err(usage());
     }
@@ -24,7 +24,7 @@ fn usage() -> Error {
 pub(super) async fn execute(
     control: &Control,
     request: CommandInput,
-) -> next_agent::Result<InputReply> {
+) -> magumu_agent::Result<InputReply> {
     let (tool, arguments) = parse(&request.text)?;
     let agent = request
         .agent

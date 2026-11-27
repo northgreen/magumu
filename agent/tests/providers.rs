@@ -1,6 +1,6 @@
 use composition_compat::{ComponentValue, ExportObject};
 
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, rc::Rc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

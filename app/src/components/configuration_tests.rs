@@ -1,6 +1,6 @@
 //! 真正经过 Manager、Lua 工厂和受管 Reader 的组件专属设置。
 use super::*;
-use next_agents::configuration::discovery::publication_path;
+use magumu::configuration::discovery::publication_path;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

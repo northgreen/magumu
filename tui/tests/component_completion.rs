@@ -1,8 +1,8 @@
 mod support;
 use composition_compat::{Definition, Loader};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, completion},
 };
@@ -127,7 +127,7 @@ async fn lua_completion_changes_the_actual_candidate_and_missing_registry_does_n
         }));
         assert!(client.snapshot().await.unwrap().tasks.is_empty());
         let registry = application
-            .provider(next_tui::components::command_registry::INTERFACE)
+            .provider(magumu_tui::components::command_registry::INTERFACE)
             .await
             .unwrap()
             .unwrap();

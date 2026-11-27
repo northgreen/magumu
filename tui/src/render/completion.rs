@@ -80,7 +80,7 @@ use ratatui::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use next_agent::{Agent, Snapshot};
+    use magumu_agent::{Agent, Snapshot};
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]

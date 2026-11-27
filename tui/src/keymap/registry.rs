@@ -1,6 +1,6 @@
 //! KeymapService的定义权威；Desktop只持编译快照和视图输入状态
 use super::{Binding, Config, Keymaps};
-use next_agent::Result;
+use magumu_agent::Result;
 use std::collections::BTreeMap;
 #[derive(Clone)]
 pub(crate) struct Directory {

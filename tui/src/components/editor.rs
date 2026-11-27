@@ -4,7 +4,7 @@ use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, Value as Wire, component_interface,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::{Application, Error, Result};
+use magumu_agent::{Application, Error, Result};
 /// 外部语义编辑策略接口；本地编辑不逐键创建RPC
 pub const INTERFACE: &str = "ui.editor/v2";
 #[cfg(test)]
@@ -45,7 +45,7 @@ mod contract_tests {
 #[component(initialize=initialize_editor)]
 struct EditorPolicy {
     #[inject]
-    workspace: next_agent::components::workspace::WorkspaceServiceClient,
+    workspace: magumu_agent::components::workspace::WorkspaceServiceClient,
     #[input]
     state: std::rc::Rc<std::cell::RefCell<crate::Ui>>,
 }

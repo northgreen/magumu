@@ -19,7 +19,7 @@ import time
 import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 REQUESTS = []
 
 
@@ -44,7 +44,7 @@ class Model(BaseHTTPRequestHandler):
                         "function": {
                             "name": tool,
                             "arguments": json.dumps(
-                                {"path": ".next-agents/skills/project/SKILL.md"}
+                                {"path": ".magumu/skills/project/SKILL.md"}
                             ),
                         },
                     }
@@ -74,10 +74,10 @@ def main():
         root = Path(temporary)
         project = root / "project"
         (project / ".git").mkdir(parents=True)
-        global_root = root / "config/next-agents"
+        global_root = root / "config/magumu"
         skill = global_root / "skills/alpha/SKILL.md"
         skill.parent.mkdir(parents=True)
-        project_skill = project / ".next-agents/skills/project/SKILL.md"
+        project_skill = project / ".magumu/skills/project/SKILL.md"
         project_skill.parent.mkdir(parents=True)
 
         def save(body="GLOBAL_BODY_ONLY_ON_USE @secret.txt", desc="Alpha skill metadata"):

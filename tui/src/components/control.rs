@@ -7,7 +7,7 @@ use crate::{Ui, View};
 use composition_compat::{
     Contract, ExportObject, GuestContext, LocalExecutor, Object, component_interface,
 };
-use next_agent::{Application, Error};
+use magumu_agent::{Application, Error};
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
 mod context_tools;
@@ -20,7 +20,7 @@ mod contract_tests {
     use std::collections::BTreeMap;
     #[test]
     fn notice_can_change_focus_but_not_origin_binding_or_registration() {
-        let mut ui = Ui::new(next_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
         ui.initialize_workspace();
         let tab = ui.desktop.active_tab().unwrap();
         let original = ui.desktop.focused().unwrap();
@@ -136,11 +136,11 @@ mod contract_tests {
         previous.methods.get_mut("dispatch").unwrap().arguments =
             vec![InputAction::shape(&mut previous.types)];
         previous.methods.get_mut("dispatch").unwrap().output =
-            next_agent::Result::<InputReply>::shape(&mut previous.types);
+            magumu_agent::Result::<InputReply>::shape(&mut previous.types);
         previous.methods.get_mut("command").unwrap().arguments =
             vec![CommandInput::shape(&mut previous.types)];
         previous.methods.get_mut("command").unwrap().output =
-            next_agent::Result::<InputReply>::shape(&mut previous.types);
+            magumu_agent::Result::<InputReply>::shape(&mut previous.types);
         assert_eq!(
             contract().fingerprint().unwrap(),
             previous.fingerprint().unwrap()
@@ -158,7 +158,7 @@ pub(super) struct CommandInput {
     pub buffer: Option<u64>,
     pub text: String,
     pub window: Option<u64>,
-    pub agent: Option<next_agent::Id>,
+    pub agent: Option<magumu_agent::Id>,
 }
 pub(super) struct Control {
     pub application: Application,
@@ -228,7 +228,7 @@ impl Control {
     pub async fn command(
         &self,
         request: CommandInput,
-    ) -> composition_compat::Result<next_agent::Result<InputReply>> {
+    ) -> composition_compat::Result<magumu_agent::Result<InputReply>> {
         if let Err(error) = validate_input_target(&self.state.borrow(), &request) {
             return Ok(Err(error));
         }
@@ -247,7 +247,7 @@ impl Control {
     pub async fn dispatch(
         &self,
         input: InputAction,
-    ) -> composition_compat::Result<next_agent::Result<InputReply>> {
+    ) -> composition_compat::Result<magumu_agent::Result<InputReply>> {
         // 高频业务进度仍经受管输入服务，只在真实展示变化时唤醒 Prepare。
         if matches!(input, InputAction::TextDeltas(_)) {
             let mut state = self.state.borrow_mut();
@@ -344,7 +344,7 @@ impl Control {
     }
 }
 impl Control {
-    async fn key(&self, key: crossterm::event::KeyEvent) -> next_agent::Result<InputReply> {
+    async fn key(&self, key: crossterm::event::KeyEvent) -> magumu_agent::Result<InputReply> {
         let plan = crate::keys::resolve(&mut self.state.borrow_mut(), key);
         let Some((action, args)) = plan else {
             return Ok(reply(&self.state.borrow(), None));
@@ -468,7 +468,10 @@ impl Control {
         ExportObject::export(Rc::new(self), executor, owner)
     }
 }
-fn mouse(control: &Control, event: crossterm::event::MouseEvent) -> next_agent::Result<InputReply> {
+fn mouse(
+    control: &Control,
+    event: crossterm::event::MouseEvent,
+) -> magumu_agent::Result<InputReply> {
     use crossterm::event::{MouseButton, MouseEventKind};
     let click = if event.kind == MouseEventKind::Down(MouseButton::Left) {
         super::scene_actions::hit(&control.state.borrow(), event.column, event.row)
@@ -479,7 +482,7 @@ fn mouse(control: &Control, event: crossterm::event::MouseEvent) -> next_agent::
         super::desktop::dispatch(&mut control.state.borrow_mut(), InputAction::Mouse(event))?;
     if let Some(click) = click {
         if !click.target.valid(&control.state.borrow()) {
-            return Err(next_agent::Error::InvalidTransition(
+            return Err(magumu_agent::Error::InvalidTransition(
                 "节点目标已改变，未执行".into(),
             ));
         }
@@ -498,7 +501,7 @@ pub(super) async fn execute_text(
     root: &GuestContext,
     state: &Rc<RefCell<Ui>>,
     text: String,
-) -> next_agent::Result<InputReply> {
+) -> magumu_agent::Result<InputReply> {
     if let Some(name) = text
         .split_whitespace()
         .next()
@@ -524,7 +527,7 @@ pub(super) async fn execute_command(
     root: &GuestContext,
     state: &Rc<RefCell<Ui>>,
     text: String,
-) -> next_agent::Result<InputReply> {
+) -> magumu_agent::Result<InputReply> {
     if !text.trim_start().starts_with('/') {
         let mut state = state.borrow_mut();
         let command = state.command(text)?;
@@ -560,7 +563,7 @@ pub(super) async fn execute_command(
 fn validate_notice_target(
     state: &Ui,
     request: &super::command_registry::Invocation,
-) -> next_agent::Result<()> {
+) -> magumu_agent::Result<()> {
     let name = request.text.split_whitespace().next().unwrap_or("");
     let same_command = state
         .commands
@@ -582,7 +585,7 @@ fn validate_notice_target(
 fn capture_command(
     state: &Ui,
     text: String,
-) -> next_agent::Result<super::command_registry::Invocation> {
+) -> magumu_agent::Result<super::command_registry::Invocation> {
     let name = text.split_whitespace().next().unwrap_or("");
     let command = state
         .commands
@@ -604,7 +607,7 @@ fn capture_command(
 fn validate_command_target(
     state: &Ui,
     request: &super::command_registry::Invocation,
-) -> next_agent::Result<()> {
+) -> magumu_agent::Result<()> {
     let window = state.desktop.focused();
     let buffer = window.and_then(|id| state.desktop.window(id).map(|view| view.buffer.0));
     let name = request.text.split_whitespace().next().unwrap_or("");
@@ -623,7 +626,7 @@ fn validate_command_target(
     }
     Ok(())
 }
-fn validate_input_target(state: &Ui, request: &CommandInput) -> next_agent::Result<()> {
+fn validate_input_target(state: &Ui, request: &CommandInput) -> magumu_agent::Result<()> {
     if state.desktop.focused().map(|id| id.0) != request.window
         || state
             .desktop
@@ -639,13 +642,13 @@ fn validate_input_target(state: &Ui, request: &CommandInput) -> next_agent::Resu
     }
     Ok(())
 }
-pub(super) fn reply(state: &Ui, command: Option<next_agent::Command>) -> InputReply {
+pub(super) fn reply(state: &Ui, command: Option<magumu_agent::Command>) -> InputReply {
     let auto_assign = if state.auto_assign
         && matches!(
             command,
             Some(
-                next_agent::Command::CreateTask { .. }
-                    | next_agent::Command::CreateTaskWithContent { .. }
+                magumu_agent::Command::CreateTask { .. }
+                    | magumu_agent::Command::CreateTaskWithContent { .. }
             )
         ) {
         state.agent().map(|agent| agent.id)

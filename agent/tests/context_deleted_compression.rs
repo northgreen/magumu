@@ -1,5 +1,5 @@
 //! 墓碑必须在生成前阻断；捕获真实 Worker 与显式 Historian 的模型请求。
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;

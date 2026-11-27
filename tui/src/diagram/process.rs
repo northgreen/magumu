@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::Options;
 use super::{Failure, Request};
-use next_diagram_worker::{PROTOCOL, platform};
+use magumu_diagram_worker::{PROTOCOL, platform};
 use std::{
     io::{Read, Write},
     process::{Child, Command, Stdio},
@@ -59,7 +59,7 @@ impl Drop for Worker {
     }
 }
 fn worker_path() -> Result<std::path::PathBuf, Failure> {
-    if let Some(path) = std::env::var_os("NEXT_AGENTS_DIAGRAM_WORKER") {
+    if let Some(path) = std::env::var_os("MAGUMU_DIAGRAM_WORKER") {
         return explicit_worker_path(path);
     }
     let executable = std::env::current_exe().map_err(|_| Failure::Backend)?;
@@ -78,7 +78,7 @@ fn installed_worker_path(executable: &std::path::Path) -> Result<std::path::Path
         directory = directory.parent().ok_or(Failure::Backend)?;
     }
     Ok(directory.join(format!(
-        "next-diagram-worker{}",
+        "magumu-diagram-worker{}",
         std::env::consts::EXE_SUFFIX
     )))
 }

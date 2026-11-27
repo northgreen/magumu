@@ -144,7 +144,7 @@ Ctrl+c取消当前视图对外部动作的等待，不强行中断已经进入co
 通过获授的Buffer句柄注册局部Config，不能传配置JSON字符串。Rust客户端示例：
 
 ```rust
-use next_tui::keymap::{Binding, BufferRule, Config};
+use magumu_tui::keymap::{Binding, BufferRule, Config};
 let config = Config {
     buffers: vec![BufferRule {
         buffer: "example.panel".into(),
@@ -165,4 +165,4 @@ Buffer键必须是该句柄的稳定键。扩展Mode/Hydra需以`buffer.<稳定�
 
 普通键位匹配、文字插入使用本地编译快照，不查询目录、不新建Scope、不往返完整Editor。替换ui.editor/v2策略时接收类型化EditorRequest，其中按键是由语义动作转换的规范事件；没有v1 JSON兼容轨。协议类型与错误分层见[PROTOCOLS.md](PROTOCOLS.md)
 
-运行`cargo test -p next_tui`以及`python3 app/tests/pty_keymap.py`。`pty_components.py`还在固定app已运行后才构建原生模块，验证原生Action与Buffer局部F2实际改变面板，宿主哈希不变。性能基准为`cargo test -p next_tui --test input_latency -- --ignored --nocapture`
+运行`cargo test -p magumu_tui`以及`python3 app/tests/pty_keymap.py`。`pty_components.py`还在固定app已运行后才构建原生模块，验证原生Action与Buffer局部F2实际改变面板，宿主哈希不变。性能基准为`cargo test -p magumu_tui --test input_latency -- --ignored --nocapture`

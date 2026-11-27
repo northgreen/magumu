@@ -1,6 +1,6 @@
 use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };

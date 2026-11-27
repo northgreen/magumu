@@ -3,7 +3,7 @@ use super::{command_registry as registry, control::CommandInput, desktop::InputR
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
-use next_agent::{Application, Command, Error, Result};
+use magumu_agent::{Application, Command, Error, Result};
 use std::rc::Rc;
 mod theme;
 #[derive(composition_host::Component)]
@@ -181,7 +181,7 @@ async fn load_file_command(text: &str) -> Result<Option<Command>> {
     if name == "/load" {
         return Ok(Some(Command::LoadLua(serde_json::from_str(&content)?)));
     }
-    let mut role: next_agent::Role = serde_json::from_str(&content)?;
+    let mut role: magumu_agent::Role = serde_json::from_str(&content)?;
     if let Some(file) = &role.system_prompt_file {
         let path = std::path::Path::new(path)
             .parent()

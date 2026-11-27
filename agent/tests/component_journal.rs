@@ -1,5 +1,5 @@
 use composition_compat::{ComponentValue, Effect, Object};
-use next_agent::*;
+use magumu_agent::*;
 use std::{
     cell::Cell,
     collections::{BTreeMap, VecDeque},

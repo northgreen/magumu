@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use unicode_width::UnicodeWidthStr;
 
 fn render(source: &str) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_next-diagram-worker"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_magumu-diagram-worker"))
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

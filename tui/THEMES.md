@@ -100,10 +100,10 @@ source计数口径、used/capacity与互斥parts；切换agent后过滤另一age
 ## 验证
 
 ```sh
-cargo test -p next_tui --test theme_palette
-cargo test -p next_tui --test theme_settings
-cargo test -p next_tui --test theme_runtime
-cargo test -p next_tui --test semantic_content
+cargo test -p magumu_tui --test theme_palette
+cargo test -p magumu_tui --test theme_settings
+cargo test -p magumu_tui --test theme_runtime
+cargo test -p magumu_tui --test semantic_content
 python3 app/tests/pty_presentation.py
 ```
 

@@ -52,11 +52,11 @@ Coordinator/Desktop替换门面撤权后，可信宿主重新绑定原生控制�
 在仓库根目录运行，工作树共享构建产物时显式指定主仓target：
 
 ```sh
-cargo test -p next-agents --test openness -- --nocapture
-cargo test -p next-agents --test openness_concurrency -- --nocapture
+cargo test -p magumu --test openness -- --nocapture
+cargo test -p magumu --test openness_concurrency -- --nocapture
 ```
 
-较长本地观察可设置`NEXT_OPENNESS_MAINTENANCE_ROUNDS=10000`与`NEXT_OPENNESS_SEARCH_ROUNDS=6000`：每个维护进程执行一万轮，四个检索主体各执行六千轮；父测试超时或断言失败仍回收两个子进程
+较长本地观察可设置`MAGUMU_OPENNESS_MAINTENANCE_ROUNDS=10000`与`MAGUMU_OPENNESS_SEARCH_ROUNDS=6000`：每个维护进程执行一万轮，四个检索主体各执行六千轮；父测试超时或断言失败仍回收两个子进程
 
 第一套测试固定测试宿主后才构建外部Lua/native，校验真实生产契约调用、未知状态迁移、原生文件提交和撤权；另以append/import双门控验证运行中Journal切换、冻结期间排队、失败恢复、严格递增序号和无重复落盘。第二套由父测试实际启动两个维护子进程，同时保持Coordinator的四个真实agent/Run与四个受管检索主体；检索完成后取消一个Run、正常完成其余三个，校验无重放、租约争用、实时撤权、检索延迟分布与清理
 

@@ -145,7 +145,7 @@ def main():
     assert runtime_build.returncode == 0, runtime_build.stderr
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory(prefix="next-conversation-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="magumu-conversation-") as temporary:
         root = Path(temporary)
         (root / "source.rs").write_text(OLD)
         config = {
@@ -191,7 +191,7 @@ def main():
         process = subprocess.Popen(
             [
                 os.environ.get(
-                    "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                    "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                 ),
                 "--workspace",
                 temporary,
@@ -255,7 +255,7 @@ def main():
             os.write(master, value.encode())
 
         try:
-            until(lambda: "NEXT / AGENTS" in visible(), "initial screen")
+            until(lambda: "MAGUMU" in visible(), "initial screen")
             send("/yolo on --workspace\r")
             until(
                 lambda: snapshot().get("approval", {}).get("workspace", {}).get("yolo"),

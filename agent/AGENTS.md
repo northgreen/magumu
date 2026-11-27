@@ -1,6 +1,6 @@
 # agent 执行与调度
 
-包名 `next_agent`，Rust 2024。必须在 Tokio LocalSet 中创建和启动；模型、工具和 Lua 可持有 Rc 等 !Send 对象
+包名 `magumu_agent`，Rust 2024。必须在 Tokio LocalSet 中创建和启动；模型、工具和 Lua 可持有 Rc 等 !Send 对象
 
 ## 架构
 
@@ -105,4 +105,4 @@ ctx工具须列入角色白名单，命名由宿主保留。Historian生成在Ac
 
 非零起点摘要之前保留的历史与摘要之后的历史共用预算降级；投影逐项绑定绝对ordinal，宿主规则、摘要与层说明没有原始ordinal且不参与历史降级。不能用摘要后的位置偏移屏蔽摘要前的长助手正文或工具结果
 
-运行 `cargo test -p next_agent`、工作区严格 Clippy 和 app PTY 测试。测试使用脚本模型及本地回环 HTTP，不在缺少明确用户配置时请求付费模型。保持配置严格，准确描述输出限制、合作式取消与恢复行为
+运行 `cargo test -p magumu_agent`、工作区严格 Clippy 和 app PTY 测试。测试使用脚本模型及本地回环 HTTP，不在缺少明确用户配置时请求付费模型。保持配置严格，准确描述输出限制、合作式取消与恢复行为

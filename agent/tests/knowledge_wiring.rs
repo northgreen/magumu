@@ -1,6 +1,6 @@
 //! 真实回环HTTP + 独立SQLite + Journal重启，不以脚本模型代替生产接线。
-use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
-use next_agent::*;
+use magumu_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, path::Path, rc::Rc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -130,7 +130,7 @@ fn http(endpoint: &str) -> Models {
 fn runtime(path: &Path) -> KnowledgeRuntime {
     KnowledgeRuntime::open(
         path,
-        next_knowledge::ProjectIdentity {
+        magumu_knowledge::ProjectIdentity {
             repository: "synthetic-repository".into(),
             scope: "repository".into(),
         },
@@ -464,7 +464,7 @@ async fn production_visibility(first_get: bool) {
                                 &principal,
                                 old.id,
                                 old.revision,
-                                next_knowledge::Draft {
+                                magumu_knowledge::Draft {
                                     kind: old.kind,
                                     content: "shared needle revised memory".into(),
                                     sources: old.sources,
@@ -814,7 +814,7 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
                 .store
                 .original(&peer_principal, &private_source)
                 .unwrap_err(),
-            next_knowledge::Error::Denied
+            magumu_knowledge::Error::Denied
         );
         let principal = format!("{}:1:{task}", ProjectIdentity::workspace(root.path()).id);
         let facts_principal = format!("{principal}:facts");
@@ -829,22 +829,22 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         client.command(Command::UpdateRole(role)).await.unwrap();
         assert_eq!(
             knowledge.store.get(&facts_principal, 1),
-            Err(next_knowledge::Error::Denied)
+            Err(magumu_knowledge::Error::Denied)
         );
         assert_eq!(
             knowledge.store.original(&principal, &source).unwrap_err(),
-            next_knowledge::Error::Denied
+            magumu_knowledge::Error::Denied
         );
         client.command(Command::UpdateRole(granted)).await.unwrap();
         assert!(knowledge.store.original(&principal, &source).is_ok());
         knowledge.forget_source(&source).unwrap();
         assert_eq!(
             knowledge.store.get(&facts_principal, 1),
-            Err(next_knowledge::Error::NotFound)
+            Err(magumu_knowledge::Error::NotFound)
         );
         assert_eq!(
             knowledge.store.original(&principal, &source).unwrap_err(),
-            next_knowledge::Error::DeletedSource
+            magumu_knowledge::Error::DeletedSource
         );
         assert!(
             knowledge

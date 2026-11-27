@@ -88,7 +88,7 @@ impl ContextBuilder {
     /// 返回 limit 扣除输出与安全余量后的输入额度；无正余额为 ContextBudgetExceeded
     ///
     /// ```
-    /// use next_agent::ContextBuilder;
+    /// use magumu_agent::ContextBuilder;
     ///
     /// let builder = ContextBuilder {
     ///     limit: 8192,

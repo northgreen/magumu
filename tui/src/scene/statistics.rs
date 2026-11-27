@@ -23,7 +23,7 @@ pub fn snapshot() -> Snapshot {
     Snapshot {
         content: CONTENT.load(Ordering::Relaxed),
         markdown: MARKDOWN.load(Ordering::Relaxed),
-        highlight: next_tool_presenter::highlight_count(),
+        highlight: magumu_tool_presenter::highlight_count(),
         layout: LAYOUT.load(Ordering::Relaxed),
         paint: PAINT.load(Ordering::Relaxed),
     }

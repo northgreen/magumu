@@ -1,11 +1,11 @@
 # Lua语言支持组件
 
-这个动态库提供Lua API Backend，解释器位于模块内部。`next-agents`正常依赖不链接`mlua`或`composition_lua`；无需Lua功能时只构建和运行宿主
+这个动态库提供Lua API Backend，解释器位于模块内部。`magumu`正常依赖不链接`mlua`或`composition_lua`；无需Lua功能时只构建和运行宿主
 
 ## 构建与加载
 
 ```sh
-cargo build -p next-agents
+cargo build -p magumu
 cargo build -p composition_language_lua
 ```
 
@@ -84,10 +84,10 @@ agent Lua工具经同一个Backend准备，强制200万指令、2秒、16MiB，�
 
 ```sh
 cargo test -p composition_language_lua
-cargo test -p next_agent --test lua_tools --test evolution --test language_permissions
-cargo build -p next-agents
+cargo test -p magumu_agent --test lua_tools --test evolution --test language_permissions
+cargo build -p magumu
 python3 app/tests/pty_components.py
-cargo tree -p next-agents --edges normal -i mlua
+cargo tree -p magumu --edges normal -i mlua
 ```
 
 runtime测试固定不含Lua的宿主后才构建动态库，比较宿主哈希、观察运行时离线及替换时脚本计数器连续；kernel/restricted/faults覆盖子组件预算、任务/流、逆操作次序、受限目录与清理失败保留。PTY在真实app中动态加载运行时，先替换/卸载语言入口再调用原脚本，显式重载业务脚本后才重置状态

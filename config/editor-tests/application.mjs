@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { getLanguageService } from 'vscode-json-languageservice';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
 
 const [schemaPath, configurationPath] = process.argv.slice(2);
 if (!schemaPath || !configurationPath) {
@@ -10,9 +12,15 @@ if (!schemaPath || !configurationPath) {
 }
 const schema = JSON.parse(await readFile(schemaPath, 'utf8'));
 const text = await readFile(configurationPath, 'utf8');
-const uri = 'file:///configuration.json';
+const uri = pathToFileURL(resolve(configurationPath)).href;
+const value = JSON.parse(text);
+const declaredSchema = new URL(value.$schema, uri).href;
 const service = getLanguageService({
-  schemaRequestService: async () => {
+  workspaceContext: {
+    resolveRelativePath: (relative, resource) => new URL(relative, resource).href,
+  },
+  schemaRequestService: async (requested) => {
+    if (requested === declaredSchema) return JSON.stringify(schema);
     throw new Error('应用Schema必须是本地自包含包');
   },
 });
@@ -24,7 +32,6 @@ async function diagnostics(value) {
   const document = TextDocument.create(uri, 'json', 1, JSON.stringify(value));
   return service.doValidation(document, service.parseJSONDocument(document));
 }
-const value = JSON.parse(text);
 assert.deepEqual(await diagnostics(value), [], '仓库实际样例必须通过编辑器校验');
 for (const invalid of [
   { ...value, version: 1 },

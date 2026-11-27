@@ -1,5 +1,5 @@
 //! 结束原因是持久化消息/请求的公共契约，不依赖具体供应商错误字符串
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::json;
 use std::{
     cell::RefCell,

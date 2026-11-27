@@ -1,7 +1,7 @@
 //! 应用只认领启动信封；业务字段来自其所有者声明。
 use super::configuration_error;
 use composition_config::{CompiledDefinition, Definition, JsonSchema};
-use next_agent::{ComponentConfig, Result};
+use magumu_agent::{ComponentConfig, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -47,17 +47,17 @@ impl Catalog {
             Some("skills"),
         )?;
         catalog.mount(
-            Definition::new("agent", next_agent::declarations::agent_schema())
+            Definition::new("agent", magumu_agent::declarations::agent_schema())
                 .map_err(configuration_error)?,
             None,
         )?;
         catalog.mount(
-            Definition::new("theme", next_tui::configuration::theme_schema())
+            Definition::new("theme", magumu_tui::configuration::theme_schema())
                 .map_err(configuration_error)?,
             Some("theme"),
         )?;
         catalog.mount(
-            Definition::new("knowledge", next_knowledge::configuration::schema())
+            Definition::new("knowledge", magumu_knowledge::configuration::schema())
                 .map_err(configuration_error)?,
             Some("knowledge"),
         )?;
@@ -68,13 +68,13 @@ impl Catalog {
             "description": "编辑器关联；运行时不访问此 URI。"
         });
         catalog.standalone(
-            Definition::new("keymap", next_tui::configuration::keymap_schema())
+            Definition::new("keymap", magumu_tui::configuration::keymap_schema())
                 .map_err(configuration_error)?,
         )?;
         catalog.standalone(
             Definition::typed::<super::LaunchSettings>("startup").map_err(configuration_error)?,
         )?;
-        for builtin in next_agent::components::adapter::builtin_registry() {
+        for builtin in magumu_agent::components::adapter::builtin_registry() {
             let descriptor = (builtin.descriptor)();
             catalog.adapter(
                 builtin.name,
@@ -119,7 +119,9 @@ impl Catalog {
     /// 独立文件声明只进入目录，与应用字段分开。
     pub fn standalone(&mut self, definition: Definition) -> Result<()> {
         if self.definitions.contains_key(&definition.id) {
-            return Err(next_agent::Error::Configuration("配置声明名称冲突".into()));
+            return Err(magumu_agent::Error::Configuration(
+                "配置声明名称冲突".into(),
+            ));
         }
         definition.compile().map_err(configuration_error)?;
         self.definitions.insert(definition.id.clone(), definition);
@@ -236,7 +238,7 @@ impl Catalog {
             .keys()
             .any(|(name, major)| name == api && *major != version)
         {
-            return Err(next_agent::Error::Configuration(format!(
+            return Err(magumu_agent::Error::Configuration(format!(
                 "Adapter引用存在多个major，服务名称须唯一：{api}"
             )));
         }
@@ -264,7 +266,7 @@ impl Catalog {
         config: &ComponentConfig,
         definition: &Definition,
     ) -> Result<()> {
-        let next_agent::ComponentTarget::Backend { language, version } = &config.target else {
+        let magumu_agent::ComponentTarget::Backend { language, version } = &config.target else {
             unreachable!("checked backend declaration");
         };
         self.standalone(definition.clone())?;
@@ -317,7 +319,7 @@ impl Catalog {
     pub fn component(&mut self, name: &str, schema: Value) -> Result<()> {
         let id = format!("component.{name}");
         if self.definitions.contains_key(&id) {
-            return Err(next_agent::Error::Configuration(
+            return Err(magumu_agent::Error::Configuration(
                 "组件配置声明名称冲突".into(),
             ));
         }

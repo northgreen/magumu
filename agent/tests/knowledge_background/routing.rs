@@ -1,6 +1,6 @@
 //! 各付费工作实际HTTP路由与每次fallback的持久费用预留。
 use super::*;
-use next_knowledge::{TaskModel, Thinking};
+use magumu_knowledge::{TaskModel, Thinking};
 use tokio::net::TcpListener;
 
 fn route(model: &str, thinking: Thinking) -> TaskModel {
@@ -120,7 +120,7 @@ async fn blocked_fallback(status: u16, quota: bool) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/chat", listener.local_addr().unwrap());
     let mut config = routed_config();
-    config.knowledge.jobs = next_knowledge::MaintenanceJobs {
+    config.knowledge.jobs = magumu_knowledge::MaintenanceJobs {
         verify: true,
         deduplicate: false,
         extract_primer: false,
@@ -148,9 +148,9 @@ async fn blocked_fallback(status: u16, quota: bool) {
     assert_eq!(
         runtime.maintenance_error(),
         Some(Error::Knowledge(if quota {
-            next_knowledge::Error::Budget
+            magumu_knowledge::Error::Budget
         } else {
-            next_knowledge::Error::Denied
+            magumu_knowledge::Error::Denied
         },))
     );
     assert!(

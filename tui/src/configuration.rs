@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 /// 颜色、链接环和 provider 可用性由 Appearance 的具名运行时检查负责。
 pub fn theme_schema() -> serde_json::Value {
     // 类型化Reader核对完整Schema指纹，说明须由共享DTO声明，不能事后改写。
-    schema_for::<next_agent::theme::ThemeConfig>()
+    schema_for::<magumu_agent::theme::ThemeConfig>()
 }
 
 /// 独立严格键位文件；继承、动作和安全入口由编译器检查。

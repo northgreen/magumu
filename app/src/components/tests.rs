@@ -5,10 +5,12 @@ async fn portable_scene_and_independent_theme_examples_use_the_same_surface_cont
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;
-            let desktop =
-                next_tui::components::DesktopSession::mount(&client, next_tui::Bindings::default())
-                    .await
-                    .unwrap();
+            let desktop = magumu_tui::components::DesktopSession::mount(
+                &client,
+                magumu_tui::Bindings::default(),
+            )
+            .await
+            .unwrap();
             manager.set_ui(desktop.owner_context());
             let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("components");
             manager.load_file(&base.join("scene.json")).await.unwrap();
@@ -26,7 +28,7 @@ async fn portable_scene_and_independent_theme_examples_use_the_same_surface_cont
             tokio::time::timeout(std::time::Duration::from_secs(3), async {
                 loop {
                     desktop
-                        .dispatch(next_tui::components::InputAction::Prepare {
+                        .dispatch(magumu_tui::components::InputAction::Prepare {
                             width: 120,
                             height: 40,
                         })
@@ -78,7 +80,7 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract() 
                 permission: Permission::Read,
                 parallel: true,
             };
-            let interface = next_agent::components::tool::contract(&spec)
+            let interface = magumu_agent::components::tool::contract(&spec)
                 .interface
                 .key();
             let source = format!(
@@ -105,11 +107,13 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract() 
                 .iter()
                 .find(|spec| spec.name == "fs.read")
                 .unwrap();
-            let binding = next_tui::components::tool_presenters::bindings::interface(published);
-            let desktop =
-                next_tui::components::DesktopSession::mount(&client, next_tui::Bindings::default())
-                    .await
-                    .unwrap();
+            let binding = magumu_tui::components::tool_presenters::bindings::interface(published);
+            let desktop = magumu_tui::components::DesktopSession::mount(
+                &client,
+                magumu_tui::Bindings::default(),
+            )
+            .await
+            .unwrap();
             manager.set_ui(desktop.owner_context());
 
             // 加载真实示例会执行注册及自定义ready契约的结构化反射解码
@@ -161,7 +165,7 @@ async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_fir
                 permission: Permission::Read,
                 parallel: true,
             };
-            let interface = next_agent::components::tool::contract(&spec)
+            let interface = magumu_agent::components::tool::contract(&spec)
                 .interface
                 .key();
             let source = format!(
@@ -194,11 +198,13 @@ async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_fir
                 .iter()
                 .find(|spec| spec.name == "late.tool")
                 .expect("a successful load must publish the actual catalog entry");
-            let desktop =
-                next_tui::components::DesktopSession::mount(&client, next_tui::Bindings::default())
-                    .await
-                    .unwrap();
-            let name = next_tui::components::tool_presenters::bindings::interface(published);
+            let desktop = magumu_tui::components::DesktopSession::mount(
+                &client,
+                magumu_tui::Bindings::default(),
+            )
+            .await
+            .unwrap();
+            let name = magumu_tui::components::tool_presenters::bindings::interface(published);
             let scope = application
                 .scope_root("tool-binding-test", vec![name.clone()])
                 .await
@@ -366,10 +372,12 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
             })
             .await
             .unwrap();
-            let desktop =
-                next_tui::components::DesktopSession::mount(&client, next_tui::Bindings::default())
-                    .await
-                    .unwrap();
+            let desktop = magumu_tui::components::DesktopSession::mount(
+                &client,
+                magumu_tui::Bindings::default(),
+            )
+            .await
+            .unwrap();
             manager.set_ui(desktop.owner_context());
             manager.load_file(&base.join("panel.json")).await.unwrap();
             manager
@@ -377,7 +385,7 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
                 .await
                 .unwrap();
             desktop
-                .dispatch(next_tui::components::InputAction::State)
+                .dispatch(magumu_tui::components::InputAction::State)
                 .await
                 .unwrap();
             let snapshot = desktop.inspect().await.unwrap();
@@ -394,7 +402,7 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
                     .any(|command| command.name == "/panel-hello")
             );
             // 从真实输入路由执行Lua回调，验证Result<Execution>而不只验证注册
-            use next_tui::components::InputAction;
+            use magumu_tui::components::InputAction;
             desktop
                 .dispatch(InputAction::Invoke {
                     action: "ui.focus_editor".into(),
@@ -424,7 +432,7 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
             );
             manager.unload("example-panel").await.unwrap();
             desktop
-                .dispatch(next_tui::components::InputAction::State)
+                .dispatch(magumu_tui::components::InputAction::State)
                 .await
                 .unwrap();
             let snapshot = desktop.inspect().await.unwrap();

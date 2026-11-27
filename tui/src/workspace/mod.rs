@@ -9,7 +9,7 @@ use crate::{
     state::{Pane, Ui, View},
 };
 use crate::{render::content::ContentItem, scene::text::Line};
-use next_agent::{Error, Id, Result};
+use magumu_agent::{Error, Id, Result};
 
 #[derive(
     Clone,

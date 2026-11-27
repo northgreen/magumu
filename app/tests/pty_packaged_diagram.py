@@ -12,7 +12,7 @@ from presentation_terminal import BINARY, Terminal
 
 def main():
     """仅使用指定安装双产物，回环模型验证CJK图形并回收终端与服务器。"""
-    worker = BINARY.with_name("next-diagram-worker")
+    worker = BINARY.with_name("magumu-diagram-worker")
     assert BINARY.is_file() and worker.is_file(), "安装目录必须同时包含两个产物"
     presentation.Model.requests = []
     presentation.Model.release.clear()

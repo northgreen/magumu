@@ -1,5 +1,5 @@
 //! 本地HTTP验收独立摘要路由、有限回退和原文持久化。
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::{
@@ -99,15 +99,15 @@ async fn boot(root: &std::path::Path, url: &str) -> (Client, Vec<Message>, std::
     config.context_limit = 10000;
     config.output_reserve = 1024;
     config.roles[1].tools.clear();
-    config.agent.summary = next_knowledge::TaskModel {
+    config.agent.summary = magumu_knowledge::TaskModel {
         model: Some("p/summary".into()),
         fallback: Some(vec!["p/backup".into()]),
-        thinking: Some(next_knowledge::Thinking::High),
+        thinking: Some(magumu_knowledge::Thinking::High),
     };
-    config.agent.historian = next_knowledge::TaskModel {
+    config.agent.historian = magumu_knowledge::TaskModel {
         model: Some("p/historian".into()),
         fallback: Some(vec!["p/backup".into()]),
-        thinking: Some(next_knowledge::Thinking::Low),
+        thinking: Some(magumu_knowledge::Thinking::Low),
     };
     config.providers = vec![
         serde_json::from_value(json!({
@@ -379,7 +379,7 @@ async fn cancelling_summary_closes_http_and_never_calls_fallback() {
 async fn responses_thinking_is_encoded_as_reasoning_effort_over_real_http() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            use next_knowledge::Thinking;
+            use magumu_knowledge::Thinking;
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/responses", listener.local_addr().unwrap());
             let server = tokio::task::spawn_local(async move {

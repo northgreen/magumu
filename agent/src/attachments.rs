@@ -78,15 +78,15 @@ impl AttachmentStore {
             let root = std::env::var_os("LOCALAPPDATA")
                 .ok_or_else(|| Error::Configuration("缺少LOCALAPPDATA".into()))?;
             return Ok(Self::new(
-                PathBuf::from(root).join("next-agents/state/attachments"),
+                PathBuf::from(root).join("magumu/state/attachments"),
             ));
         }
         if cfg!(target_os = "macos") {
             let home =
                 std::env::var_os("HOME").ok_or_else(|| Error::Configuration("缺少HOME".into()))?;
-            return Ok(Self::new(PathBuf::from(home).join(
-                "Library/Application Support/next-agents/state/attachments",
-            )));
+            return Ok(Self::new(
+                PathBuf::from(home).join("Library/Application Support/magumu/state/attachments"),
+            ));
         }
         let root = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
@@ -94,7 +94,7 @@ impl AttachmentStore {
                 std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
             })
             .ok_or_else(|| Error::Configuration("无法确定附件状态目录".into()))?;
-        Ok(Self::new(root.join("next-agents/attachments")))
+        Ok(Self::new(root.join("magumu/attachments")))
     }
     /// 按签名和有界解码接收图片；内容寻址使重复粘贴只保留一个文件
     pub fn import(&self, bytes: &[u8], source: String) -> Result<ImageRef> {

@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::{cell::Cell, rc::Rc};
 
 pub struct Authority(pub Cell<bool>);

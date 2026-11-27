@@ -1493,6 +1493,156 @@ dependencies = [
 ]
 
 [[package]]
+name = "magumu"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "composition_compat",
+ "composition_config",
+ "composition_dual_components",
+ "composition_host",
+ "composition_native",
+ "core",
+ "image",
+ "libc",
+ "magumu_agent",
+ "magumu_knowledge",
+ "magumu_tui",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber 0.3.23",
+]
+
+[[package]]
+name = "magumu_agent"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "composition_compat",
+ "composition_config",
+ "composition_host",
+ "composition_lua",
+ "composition_native",
+ "core",
+ "futures-util",
+ "httpdate",
+ "image",
+ "magumu_knowledge",
+ "nix",
+ "proptest",
+ "regex",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "magumu_diagram_worker"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_host",
+ "figurehead",
+ "libc",
+ "magumu_tui",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "magumu_knowledge"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_host",
+ "futures-util",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "magumu_tool_presenter"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "libc",
+ "magumu_agent",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tree-sitter-bash",
+ "tree-sitter-highlight",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-lua",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
+name = "magumu_tool_presenter_module"
+version = "0.1.0"
+dependencies = [
+ "composition_native",
+ "magumu_tool_presenter",
+]
+
+[[package]]
+name = "magumu_tui"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_host",
+ "composition_lua",
+ "composition_native",
+ "core",
+ "crossterm",
+ "futures-util",
+ "libc",
+ "magumu_agent",
+ "magumu_diagram_worker",
+ "magumu_tool_presenter",
+ "proptest",
+ "pulldown-cmark",
+ "ratatui",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "matchers"
 version = "0.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1593,153 +1743,6 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
-]
-
-[[package]]
-name = "next-agents"
-version = "0.1.0"
-dependencies = [
- "composition_compat",
- "composition_config",
- "composition_dual_components",
- "composition_host",
- "composition_native",
- "core",
- "libc",
- "next_agent",
- "next_knowledge",
- "next_tui",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2",
- "tempfile",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-appender",
- "tracing-subscriber 0.3.23",
-]
-
-[[package]]
-name = "next_agent"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "composition_compat",
- "composition_config",
- "composition_host",
- "composition_lua",
- "composition_native",
- "core",
- "futures-util",
- "httpdate",
- "image",
- "next_knowledge",
- "nix",
- "proptest",
- "regex",
- "reqwest",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "next_diagram_worker"
-version = "0.1.0"
-dependencies = [
- "composition_compat",
- "composition_host",
- "figurehead",
- "libc",
- "next_tui",
- "tokio",
- "tokio-util",
- "tracing",
- "unicode-segmentation",
- "unicode-width 0.2.3",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "next_knowledge"
-version = "0.1.0"
-dependencies = [
- "composition_compat",
- "composition_host",
- "futures-util",
- "rusqlite",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "next_tool_presenter"
-version = "0.1.0"
-dependencies = [
- "composition_compat",
- "libc",
- "next_agent",
- "serde",
- "serde_json",
- "tokio",
- "tree-sitter-bash",
- "tree-sitter-highlight",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-lua",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
-]
-
-[[package]]
-name = "next_tool_presenter_module"
-version = "0.1.0"
-dependencies = [
- "composition_native",
- "next_tool_presenter",
-]
-
-[[package]]
-name = "next_tui"
-version = "0.1.0"
-dependencies = [
- "composition_compat",
- "composition_host",
- "composition_lua",
- "composition_native",
- "core",
- "crossterm",
- "futures-util",
- "libc",
- "next_agent",
- "next_diagram_worker",
- "next_tool_presenter",
- "proptest",
- "pulldown-cmark",
- "ratatui",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "unicode-segmentation",
- "unicode-width 0.2.3",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,10 +1,10 @@
 //! Pi目录环境规则在独立进程验证，不修改并发测试的全局环境。
-use next_agents::model_catalog::discover;
+use magumu::model_catalog::discover;
 use std::{path::PathBuf, process::Command};
 
 #[test]
 fn package_override_child() {
-    let Some(root) = std::env::var_os("NEXT_CATALOG_TEST_ROOT") else {
+    let Some(root) = std::env::var_os("MAGUMU_CATALOG_TEST_ROOT") else {
         return;
     };
     let root = PathBuf::from(root);
@@ -42,7 +42,7 @@ fn package_environment_precedes_path_and_keeps_explicit_source_highest() {
     std::fs::write(root.join("explicit.json"), "[]").unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "package_override_child", "--nocapture"])
-        .env("NEXT_CATALOG_TEST_ROOT", root)
+        .env("MAGUMU_CATALOG_TEST_ROOT", root)
         .env("PI_PACKAGE_DIR", &package)
         .env("PI_CODING_AGENT_DIR", root.join("agent"))
         .env("HOME", root.join("empty-home"))

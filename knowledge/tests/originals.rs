@@ -1,5 +1,5 @@
 //! 原文索引的迁移、授权、血缘遗忘与Unicode分页所需稳定存储。
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::{cell::Cell, rc::Rc};
 struct Authority(Cell<bool>);
 impl SourceAuthority for Authority {

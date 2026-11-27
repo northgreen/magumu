@@ -1,8 +1,8 @@
 //! 2026：已激活候选的发现槽发布必须刷新画面，不依赖fiber生命周期变化
 use composition_compat::component_interface;
 use composition_core::{DiscoveryChange, RealmId, View};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
@@ -16,12 +16,12 @@ struct PublishedRenderer {}
 impl PublishedRenderer {
     pub fn render(
         &self,
-        request: next_tui::diagram::Request,
-    ) -> composition_compat::Result<next_tui::diagram::Reply> {
-        Ok(next_tui::diagram::Reply {
+        request: magumu_tui::diagram::Request,
+    ) -> composition_compat::Result<magumu_tui::diagram::Reply> {
+        Ok(magumu_tui::diagram::Reply {
             generation: request.generation,
             backend: "publication-test/v1".into(),
-            rows: vec![next_tui::diagram::Row {
+            rows: vec![magumu_tui::diagram::Row {
                 text: "PUBLISHED_RENDERER".into(),
                 group: "diagram.text".into(),
             }],
@@ -84,7 +84,7 @@ async fn verify() {
         .await
         .unwrap();
     // 先形成无renderer的稳定缓存；本回归不依赖worker或模型HTTP。
-    let old = app.provider(next_tui::diagram::INTERFACE).await.unwrap();
+    let old = app.provider(magumu_tui::diagram::INTERFACE).await.unwrap();
     app.retire(old.unwrap().fiber).await.unwrap();
     let mut snapshot = client.snapshot().await.unwrap();
     let session = snapshot.agents[&agent].session;
@@ -101,7 +101,7 @@ async fn verify() {
 
     let key = app
         .interfaces()
-        .service_key(next_tui::diagram::INTERFACE)
+        .service_key(magumu_tui::diagram::INTERFACE)
         .unwrap();
     let staging = View::default()
         .isolate_service(key, RealmId::new())
@@ -120,7 +120,7 @@ async fn verify() {
     assert!(hidden.contains("flowchart LR"), "{hidden}");
     assert!(!hidden.contains("PUBLISHED_RENDERER"), "{hidden}");
     assert!(
-        app.provider(next_tui::diagram::INTERFACE)
+        app.provider(magumu_tui::diagram::INTERFACE)
             .await
             .unwrap()
             .is_none()
@@ -141,7 +141,7 @@ async fn verify() {
         .await
         .unwrap();
     assert_eq!(
-        app.provider(next_tui::diagram::INTERFACE).await.unwrap(),
+        app.provider(magumu_tui::diagram::INTERFACE).await.unwrap(),
         Some(candidate)
     );
     let after = app.runtime().status().await.unwrap();

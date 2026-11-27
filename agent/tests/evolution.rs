@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 #[path = "../../test-support/language.rs"]
 mod language;
 use serde_json::json;

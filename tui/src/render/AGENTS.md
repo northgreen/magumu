@@ -27,9 +27,9 @@ conversation中的工具占位使用Message.run+call_id，ToolIndex一次索引�
 性能验证除普通文本，还必须包含未闭合长代码块。显式基准：
 
 ```sh
-cargo test -p next_tui --test input_latency -- --ignored --nocapture
-NEXT_TUI_BENCH_CODE=1 cargo test -p next_tui --test input_latency streaming_scroll_latency -- --ignored --nocapture
-NEXT_AGENTS_PTY_CODE=1 python3 app/tests/pty_stream_scroll.py
+cargo test -p magumu_tui --test input_latency -- --ignored --nocapture
+MAGUMU_TUI_BENCH_CODE=1 cargo test -p magumu_tui --test input_latency streaming_scroll_latency -- --ignored --nocapture
+MAGUMU_PTY_CODE=1 python3 app/tests/pty_stream_scroll.py
 ```
 
 分别报告完整内容准备耗时、UI线程调度延迟、真实单键到屏幕延迟，不把后台耗时下降冒充输入延迟下降。基准不以机器速度设功能门槛，PTY需检查实际VT屏幕、代码着色、滚动锚点、最终原文与终端恢复

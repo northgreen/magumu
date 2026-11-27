@@ -76,7 +76,7 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-agents-long-") as directory:
+        with tempfile.TemporaryDirectory(prefix="magumu-long-") as directory:
             root = Path(directory)
             for i in range(4):
                 (root / f"doc{i}.md").write_text("中文文档 原始内容与代码符号\n" * 500)
@@ -119,7 +119,7 @@ def main():
             process = subprocess.Popen(
                 [
                     os.environ.get(
-                        "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                        "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                     ),
                     "--config",
                     str(path),
@@ -162,7 +162,7 @@ def main():
                 raise AssertionError(output[-4000:])
 
             try:
-                until(lambda: b"NEXT / AGENTS" in output)
+                until(lambda: b"MAGUMU" in output)
                 os.write(master, "分析文档\r".encode())
                 until(
                     lambda: any(

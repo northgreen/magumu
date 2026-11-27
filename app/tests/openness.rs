@@ -257,7 +257,7 @@ async fn live_journal_replacement_preserves_actor_storage_and_cleanup() {
 }
 
 async fn check_live_journal() {
-    use next_agent::{Config, Journal, Tools};
+    use magumu_agent::{Config, Journal, Tools};
     use std::collections::BTreeMap;
 
     let app = Application::new();
@@ -265,12 +265,12 @@ async fn check_live_journal() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("live-journal.jsonl");
     let (journal, snapshot) = Journal::open(&path).unwrap();
-    let client = next_agent::start_in_application(
+    let client = magumu_agent::start_in_application(
         app.clone(),
         Config::demo(),
         BTreeMap::from([(
             "demo".into(),
-            Rc::new(next_agent::DemoModel) as Rc<dyn next_agent::Model>,
+            Rc::new(magumu_agent::DemoModel) as Rc<dyn magumu_agent::Model>,
         )]),
         Tools::in_application(app.clone()),
         journal,
@@ -293,7 +293,7 @@ async fn check_live_journal() {
     let definition = openness_support::definition(
         "live-journal",
         include_str!("fixtures/openness_facade.lua"),
-        vec![next_agent::components::journal::contract(), protocol],
+        vec![magumu_agent::components::journal::contract(), protocol],
     );
     let revision = graph.define(0, definition).await.unwrap().unwrap();
 
@@ -403,12 +403,12 @@ fn journal_inputs(version: &str, fail_import: bool) -> composition_compat::Value
 }
 
 async fn create_journal_agent(
-    client: &next_agent::Client,
+    client: &magumu_agent::Client,
     path: &std::path::Path,
     name: &str,
 ) -> u64 {
     client
-        .command(next_agent::Command::CreateAgent {
+        .command(magumu_agent::Command::CreateAgent {
             name: name.into(),
             role: "reviewer".into(),
             model: "demo".into(),
@@ -418,7 +418,7 @@ async fn create_journal_agent(
         .unwrap()
 }
 
-fn last_journal_snapshot(path: &std::path::Path) -> next_agent::Snapshot {
+fn last_journal_snapshot(path: &std::path::Path) -> magumu_agent::Snapshot {
     let text = std::fs::read_to_string(path).unwrap();
     serde_json::from_str(text.lines().last().unwrap()).unwrap()
 }
@@ -470,20 +470,20 @@ async fn check_gated_journal(fail_import: bool) {
     .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("gated.jsonl");
-    let (journal, snapshot) = next_agent::Journal::open(&path).unwrap();
+    let (journal, snapshot) = magumu_agent::Journal::open(&path).unwrap();
     // open直接写入恢复快照，不经过随后安装的策略append。
     let initial_sequence = snapshot.sequence;
     let initial_text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(initial_text.lines().count(), 1);
     assert_eq!(last_journal_snapshot(&path).sequence, initial_sequence);
-    let client = next_agent::start_in_application(
+    let client = magumu_agent::start_in_application(
         app.clone(),
-        next_agent::Config::demo(),
+        magumu_agent::Config::demo(),
         BTreeMap::from([(
             "demo".into(),
-            Rc::new(next_agent::DemoModel) as Rc<dyn next_agent::Model>,
+            Rc::new(magumu_agent::DemoModel) as Rc<dyn magumu_agent::Model>,
         )]),
-        next_agent::Tools::in_application(app.clone()),
+        magumu_agent::Tools::in_application(app.clone()),
         journal,
         snapshot,
     )
@@ -501,7 +501,7 @@ async fn check_gated_journal(fail_import: bool) {
         "gated-journal",
         openness_journal_gate::source(),
         vec![
-            next_agent::components::journal::contract(),
+            magumu_agent::components::journal::contract(),
             Authority::contract("journal"),
         ],
     );
@@ -616,7 +616,7 @@ async fn check_gated_journal(fail_import: bool) {
     let disk_sequences = text
         .lines()
         .map(|line| {
-            serde_json::from_str::<next_agent::Snapshot>(line)
+            serde_json::from_str::<magumu_agent::Snapshot>(line)
                 .unwrap()
                 .sequence
         })
@@ -639,14 +639,14 @@ async fn check_gated_journal(fail_import: bool) {
     observer.close().await.unwrap();
     openness_support::assert_drained(&app, instance).await;
     assert!(client.snapshot().await.is_err());
-    let (_journal, restored) = next_agent::Journal::open(&path).unwrap();
+    let (_journal, restored) = magumu_agent::Journal::open(&path).unwrap();
     for id in [baseline, first, queued, after] {
         assert!(restored.agents.contains_key(&id));
     }
 }
 
 fn spawn_journal_agent(
-    client: &next_agent::Client,
+    client: &magumu_agent::Client,
     path: &std::path::Path,
     name: &str,
 ) -> tokio::task::JoinHandle<u64> {
@@ -656,7 +656,7 @@ fn spawn_journal_agent(
     tokio::task::spawn_local(async move { create_journal_agent(&client, &path, &name).await })
 }
 
-async fn wait_journal_agent(client: &next_agent::Client, name: &str) -> u64 {
+async fn wait_journal_agent(client: &magumu_agent::Client, name: &str) -> u64 {
     loop {
         let snapshot = client.snapshot().await.unwrap();
         if let Some(agent) = snapshot.agents.values().find(|agent| agent.name == name) {

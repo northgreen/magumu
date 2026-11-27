@@ -10,7 +10,7 @@ mod registration;
 use crate::sources::{self, ConfigSelection, UserDirectories};
 pub use catalog::Catalog;
 use composition_config::CompiledDefinition;
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 pub use registration::{grant, install};
 use std::{
     io::Write,
@@ -108,7 +108,7 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
             let object = schema.as_object_mut().expect("注册Schema为对象");
             object.entry("$id").or_insert_with(|| {
                 serde_json::json!(format!(
-                    "urn:next-agents:configuration:{}:{}",
+                    "urn:magumu:configuration:{}:{}",
                     definition.id(),
                     definition.fingerprint()
                 ))
@@ -139,8 +139,8 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     }
 }
 /// 键位文件使用同一个 TUI 声明及具名编译检查，不启用桌面。
-pub fn parse_keymap(text: &str) -> Result<next_tui::Bindings> {
-    let mut value = next_agent::Config::parse_document(text)
+pub fn parse_keymap(text: &str) -> Result<magumu_tui::Bindings> {
+    let mut value = magumu_agent::Config::parse_document(text)
         .map_err(|_| Error::Configuration("键位 JSON 或重复键无效".into()))?;
     Catalog::builtin()?
         .definition("keymap")
@@ -152,7 +152,7 @@ pub fn parse_keymap(text: &str) -> Result<next_tui::Bindings> {
     if let Some(object) = value.as_object_mut() {
         object.remove("$schema");
     }
-    next_tui::Bindings::parse(&serde_json::to_string(&value)?)
+    magumu_tui::Bindings::parse(&serde_json::to_string(&value)?)
 }
 fn check_standalone(options: &Options) -> Result<()> {
     let id = options.component.as_deref().ok_or_else(usage)?;
@@ -160,7 +160,7 @@ fn check_standalone(options: &Options) -> Result<()> {
     let bytes = discovery::read_document(path)?;
     let text =
         std::str::from_utf8(&bytes).map_err(|_| Error::Configuration("配置不是 UTF-8".into()))?;
-    let value = next_agent::Config::parse_document(text)
+    let value = magumu_agent::Config::parse_document(text)
         .map_err(|_| Error::Configuration("配置 JSON 或重复键无效".into()))?;
     Catalog::builtin()?
         .definition(id)

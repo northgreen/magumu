@@ -1,6 +1,6 @@
 //! 严格键位文件直接引用Action，覆盖默认规则后统一编译。
 use crossterm::event::KeyEvent;
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 
 #[derive(Clone, Default)]
 /// 已在边界验证的用户键位输入；实际路由使用编译后的动作规则。
@@ -11,7 +11,7 @@ impl Bindings {
     /// 解析严格JSON键位，合并默认规则并编译；安全入口必须保留。
     /// 用户文件没有版本字段，重复键和未知字段均在边界拒绝。
     pub fn parse(text: &str) -> Result<Self> {
-        let value = next_agent::Config::parse_document(text)?;
+        let value = magumu_agent::Config::parse_document(text)?;
         if value.get("version").is_some() {
             return Err(Error::Configuration("请删除Keymap根字段 version".into()));
         }

@@ -140,7 +140,7 @@ fn installed_worker_path_with_spaces_and_shell_characters_renders() {
         .tempdir()
         .unwrap();
     let installed = directory.path().join(format!(
-        "next-diagram-worker{}",
+        "magumu-diagram-worker{}",
         std::env::consts::EXE_SUFFIX
     ));
     std::fs::copy(worker_path().unwrap(), &installed).unwrap();

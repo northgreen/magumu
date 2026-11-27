@@ -4,7 +4,7 @@ use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MediaKeyCode, MouseButton,
     MouseEvent, MouseEventKind,
 };
-use next_tui::components::{
+use magumu_tui::components::{
     Document, InputAction,
     action_registry::{Descriptor, Invocation},
     content::ReadReply,
@@ -164,12 +164,12 @@ fn schema_is_a_structured_recursive_protocol_and_keeps_exact_shapes() {
 }
 #[test]
 fn paged_content_keeps_its_output_budget_without_text_encoding() {
-    let reply = ReadReply::Messages(vec![next_agent::Message::text(
+    let reply = ReadReply::Messages(vec![magumu_agent::Message::text(
         "assistant",
         "x".repeat(8_388_609),
     )]);
     assert!(reply.into_value().is_err());
-    let reply = ReadReply::Messages(vec![next_agent::Message::text("assistant", "small")]);
+    let reply = ReadReply::Messages(vec![magumu_agent::Message::text("assistant", "small")]);
     let value = reply.into_value().unwrap();
     assert!(ReadReply::from_value(value).is_ok());
 }

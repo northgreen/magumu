@@ -1,7 +1,7 @@
 //! 不允许旧异步快照借用另一轮reload的新revision取得提交权
 use composition_compat::{ExportObject, Result, component_interface};
 use composition_host::Application;
-use next_tui::components::{
+use magumu_tui::components::{
     appearance,
     theme_provider::{self, ProviderSnapshot},
 };
@@ -37,7 +37,7 @@ struct DeferredV2 {
 }
 #[component_interface(namespace = "ui", name = "theme_provider", version = 2)]
 impl DeferredV2 {
-    pub async fn snapshot(&self) -> Result<next_tui::scene::highlight::Theme> {
+    pub async fn snapshot(&self) -> Result<magumu_tui::scene::highlight::Theme> {
         Ok(self.inner.snapshot().await?.theme)
     }
 }

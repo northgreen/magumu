@@ -1,5 +1,5 @@
 //! 实际模型调用边界捕获：投影、重启恢复及不重放原工具。
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -321,7 +321,7 @@ async fn local_expand_and_reduce_report_typed_deleted_source_without_knowledge()
             for tool in &snapshot.tools {
                 assert_eq!(
                     tool.error,
-                    Some(Error::Knowledge(next_knowledge::Error::DeletedSource))
+                    Some(Error::Knowledge(magumu_knowledge::Error::DeletedSource))
                 );
             }
             client.shutdown().await.unwrap();

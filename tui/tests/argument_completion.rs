@@ -1,7 +1,7 @@
 //! 真实core组件链的参数补全：只改局部文本，不创建任务或执行handler
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };

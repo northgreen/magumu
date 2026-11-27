@@ -19,7 +19,7 @@ import time
 import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
 def main():
@@ -47,7 +47,7 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-discovery-pty-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="magumu-discovery-pty-") as temporary:
             root = Path(temporary)
             config = root / "config.json"
             base = f"http://127.0.0.1:{server.server_port}"

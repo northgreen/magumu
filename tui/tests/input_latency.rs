@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
@@ -94,7 +94,7 @@ async fn typing_and_prepare_latency() {
 #[tokio::test]
 #[ignore = "显式运行流式回复/长历史滚动基准"]
 async fn streaming_scroll_latency() {
-    let code = std::env::var_os("NEXT_TUI_BENCH_CODE").is_some();
+    let code = std::env::var_os("MAGUMU_TUI_BENCH_CODE").is_some();
     tokio::task::LocalSet::new()
         .run_until(async {
             let app = Application::new();
@@ -185,9 +185,9 @@ async fn streaming_scroll_latency() {
                 snapshot.sequence += 1;
                 let now = Instant::now();
                 desktop
-                    .dispatch(InputAction::TextDeltas(vec![next_agent::Event {
+                    .dispatch(InputAction::TextDeltas(vec![magumu_agent::Event {
                         sequence: snapshot.sequence,
-                        kind: next_agent::EventKind::TextDelta {
+                        kind: magumu_agent::EventKind::TextDelta {
                             run: 500,
                             text: "another streamed segment 中文\n".into(),
                         },

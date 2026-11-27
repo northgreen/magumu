@@ -24,12 +24,12 @@ TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 
 def main():
     """真实PTY核对候选失败保旧、成功保窗口身份和零Run，隔离临时配置。"""
-    with tempfile.TemporaryDirectory(prefix="next-ui-candidate-2026-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="magumu-ui-candidate-2026-") as temporary:
         root = Path(temporary)
         binary = root / "fixed-host"
         shutil.copy2(
             Path(
-                os.environ.get("NEXT_AGENTS_PTY_BINARY", TARGET / "debug/next-agents")
+                os.environ.get("MAGUMU_PTY_BINARY", TARGET / "debug/magumu")
             ),
             binary,
         )
@@ -112,16 +112,25 @@ def main():
 
         def command(text, marker):
             # 全局窗口动作回到宿主输入；不把管理命令输入扩展草稿。
-            os.write(master, ("\x17i" + text + "\r").encode())
+            os.write(master, ("\x17i\x1b[200~" + text + " \x1b[201~").encode())
+            until(lambda: text in visible(), "管理命令草稿")
+            os.write(master, b"\x1b")
+            until(lambda: "斜杠命令" not in visible(), "关闭补全")
+            os.write(master, b"\r")
             until(lambda: marker in visible(), text)
 
         def panel_identity(label):
-            # 每次从当前VT取值，匹配失败保留可检查的完整画面。
-            match = re.search(
-                r"PANEL_" + re.escape(label) + r" W(\d+) B(\d+)", visible()
-            )
+            # 身份只从显式管理页读取；常驻产品标题保持精简。
+            command("/buffers", "BUFFERS / WINDOWS")
+            pattern = (r"窗口 /[^\n]*PANEL_" + re.escape(label)
+                       + r"[^\n]*\n[^\n]*W(\d+)\s+B(\d+)")
+            until(lambda: re.search(pattern, visible()), "显式窗口身份")
+            match = re.search(pattern, visible())
             assert match is not None, (label, visible())
-            return match.groups()
+            identity = match.groups()
+            os.write(master, b"\x1b")
+            until(lambda: "BUFFERS / WINDOWS" not in visible(), "关闭身份页")
+            return identity
 
         script = root / "panel.lua"
         protocol = (ROOT / "tui/tests/fixtures/protocol.lua").read_text()
@@ -170,7 +179,7 @@ end
             )
 
         try:
-            until(lambda: "NEXT / AGENTS" in visible(), "initial frame")
+            until(lambda: "MAGUMU" in visible(), "initial frame")
             suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
             backend = root / "backend.json"
             backend.write_text(
@@ -209,10 +218,6 @@ end
             )
             source("OLD", initial=True)
             command("/component load " + str(manifest), "EDIT_OLD")
-            until(
-                lambda: re.search(r"PANEL_OLD W(\d+) B(\d+)", visible()),
-                "old identity",
-            )
             old_identity = panel_identity("OLD")
             # 保留同一个VT并扩宽，使显式NativeRemote运行错误能完整显示。
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 600, 0, 0))
@@ -228,10 +233,6 @@ end
             assert "PartialEffects" not in visible()
             source("NEW")
             command("/component reload ui-candidate", "EDIT_NEW")
-            until(
-                lambda: re.search(r"PANEL_NEW W(\d+) B(\d+)", visible()),
-                "new identity",
-            )
             assert panel_identity("NEW") == old_identity
             snapshots = [json.loads(line) for line in journal.read_bytes().splitlines()]
             assert all(

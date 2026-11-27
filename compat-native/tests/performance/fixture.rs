@@ -44,7 +44,7 @@ impl Fixture {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let extra = if business {
             format!(
-                "next_tool_presenter={{path={:?}}}\n",
+                "magumu_tool_presenter={{path={:?}}}\n",
                 root.join("tool-presenter")
             )
         } else {

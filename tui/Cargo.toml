@@ -1,12 +1,12 @@
 [package]
-name = "next_tui"
+name = "magumu_tui"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
 schemars.workspace = true
-next_tool_presenter = { path = "../tool-presenter" }
-next_agent.workspace = true
+magumu_tool_presenter = { path = "../tool-presenter" }
+magumu_agent.workspace = true
 composition_host.workspace = true
 composition_core.workspace = true
 composition_compat.workspace = true
@@ -21,7 +21,7 @@ unicode-segmentation.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 pulldown-cmark.workspace = true
-next_diagram_worker = { workspace = true, features = ["component"] }
+magumu_diagram_worker = { workspace = true, features = ["component"] }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]

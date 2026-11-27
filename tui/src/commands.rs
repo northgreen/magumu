@@ -135,7 +135,7 @@ pub(crate) struct Completion {
     pub selected: usize,
     pub active: bool,
     pub values: Vec<(crate::command_syntax::Entity, String, String)>,
-    pub source_key: Option<(u64, Option<next_agent::Id>, String, u64)>,
+    pub source_key: Option<(u64, Option<magumu_agent::Id>, String, u64)>,
     pub path: Option<crate::components::argument_completion::Projection>,
     dismissed: bool,
 }

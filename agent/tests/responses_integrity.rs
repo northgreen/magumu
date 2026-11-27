@@ -1,5 +1,5 @@
 //! 独立回环HTTP：终态须保留已显示正文与已完成工具，Azure仅允许补全密文。
-use next_agent::{
+use magumu_agent::{
     Error, HttpModelSettings, Message, Model, ModelEvent, ModelRequest, ResponsesModel,
 };
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ fn respond(socket: &mut TcpStream, frames: Vec<Value>) {
     .unwrap();
 }
 
-async fn generate(frames: Vec<Value>) -> (next_agent::Result<()>, Vec<ModelEvent>) {
+async fn generate(frames: Vec<Value>) -> (magumu_agent::Result<()>, Vec<ModelEvent>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
@@ -147,7 +147,7 @@ fn delta(content_index: usize, text: &str) -> Value {
     })
 }
 
-fn assert_protocol_failure(result: next_agent::Result<()>, events: &[ModelEvent]) {
+fn assert_protocol_failure(result: magumu_agent::Result<()>, events: &[ModelEvent]) {
     assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
     assert!(
         !events

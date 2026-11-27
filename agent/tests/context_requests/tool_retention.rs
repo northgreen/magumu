@@ -253,7 +253,7 @@ async fn ctx_reduce_http_defers_until_idle_then_keeps_policy_results_and_journal
         let http = HttpModel::new(&HttpModelSettings {
             name: "test".into(),
             endpoint: format!("http://{address}/v1/chat/completions"),
-            model: "local-next-request-fixture".into(),
+            model: "local-magumu-request-fixture".into(),
             api_key_env: None,
             timeouts: Default::default(),
         }).unwrap();

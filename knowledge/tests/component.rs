@@ -2,7 +2,7 @@ mod common;
 use common::*;
 use composition_compat::{ComponentValue, ExportObject};
 use composition_host::Application;
-use next_knowledge::*;
+use magumu_knowledge::*;
 
 #[tokio::test]
 async fn generated_component_tools_use_structured_protocol_and_core_lifecycle() {

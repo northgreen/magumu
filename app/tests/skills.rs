@@ -1,5 +1,5 @@
 //! 技能发现、信任、冻结快照及双命令入口的合成文件测试。
-use next_agents::sources::{
+use magumu::sources::{
     ProjectScope, SourceErrorKind,
     skills::{self, Settings, SkillCatalog},
 };
@@ -36,7 +36,7 @@ fn sorted_metadata_conflicts_dedup_and_body_are_separate() {
     );
     put(&alpha, "alpha", "first", "PRIVATE_A");
     put(
-        &project.join(".next-agents/skills/a/SKILL.md"),
+        &project.join(".magumu/skills/a/SKILL.md"),
         "alpha",
         "project",
         "SHADOW",
@@ -51,7 +51,7 @@ fn sorted_metadata_conflicts_dedup_and_body_are_separate() {
         ["alpha", "zeta"]
     );
     assert_eq!(old.conflicts.len(), 1);
-    assert!(old.conflicts[0].contains(".next-agents/skills"));
+    assert!(old.conflicts[0].contains(".magumu/skills"));
     assert!(!old.system().contains("PRIVATE"));
     assert!(old.system().contains(alpha.to_str().unwrap()));
     let expanded = store
@@ -97,7 +97,7 @@ fn trust_revocation_and_other_worktrees_exclude_project_skills() {
         "GLOBAL_BODY",
     );
     put(
-        &project.join(".next-agents/skills/p/SKILL.md"),
+        &project.join(".magumu/skills/p/SKILL.md"),
         "project",
         "project",
         "PROJECT_BODY",
@@ -154,7 +154,7 @@ fn metadata_limits_duplicate_yaml_and_explicit_only() {
             .unwrap()
             .contains("PRIVATE")
     );
-    fs::write(&path, "x".repeat(next_agents::sources::FILE_LIMIT + 1)).unwrap();
+    fs::write(&path, "x".repeat(magumu::sources::FILE_LIMIT + 1)).unwrap();
     assert_eq!(store.reload().unwrap_err().kind, SourceErrorKind::TooLarge);
 }
 #[cfg(unix)]
@@ -179,8 +179,8 @@ fn symlink_dedup_loops_escape_and_root_escape() {
         store.reload().unwrap_err().kind,
         SourceErrorKind::OutsideTrustedRoot
     );
-    fs::create_dir_all(project.join(".next-agents")).unwrap();
-    symlink(&outside, project.join(".next-agents/skills")).unwrap();
+    fs::create_dir_all(project.join(".magumu")).unwrap();
+    symlink(&outside, project.join(".magumu/skills")).unwrap();
     fs::remove_file(root.join("escape")).unwrap();
     assert_eq!(
         SkillCatalog::open(
@@ -216,10 +216,10 @@ fn both_entrypoints_preserve_identical_argument_bytes() {
 
 #[test]
 fn skills_settings_are_owned_strict_and_resolve_against_their_source() {
-    use next_agents::sources::{ConfigSelection, UserDirectories, load_config};
+    use magumu::sources::{ConfigSelection, UserDirectories, load_config};
     use serde_json::json;
-    let definition = next_agents::configuration::builtin_definition().unwrap();
-    let mut document = serde_json::to_value(next_agent::Config::demo()).unwrap();
+    let definition = magumu::configuration::builtin_definition().unwrap();
+    let mut document = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     for settings in [
         json!({"paths":[""]}),
         json!({"paths":42}),

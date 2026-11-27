@@ -1,8 +1,8 @@
 //! 真正内置会话与工具经Document适配进入scene；主题替换只能增加paint计数
 use composition_compat::{ComponentValue, Value};
-use next_agent::*;
-use next_tui::scene::highlight::{Assignment, Theme};
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::scene::highlight::{Assignment, Theme};
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, appearance},
     scene::statistics,

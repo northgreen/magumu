@@ -51,4 +51,4 @@
 
 Markdown共享缓存按展开后的块、行、片段、文本及样式容量保守计费，常驻预算8MiB、最多256项。同一个Run的活跃正文只保留最新版本；稳定历史仍共享不可变排版。当前投影批次通过临时租约保护被淘汰或超预算的结果，批次结束后释放，不能因缓存预算降级最终正文的完整解析
 
-显示适配按最多64个连续左对齐源行组成一个Text页，稳定页复用节点与文本流；居中/右对齐行独立成页。每个Buffer/窗口宽度/分页的布局与窗口视口分离，滚动只裁切已准备Layout，换主题只重新paint。`scene::statistics::snapshot()`提供实际正文投影、Markdown、Tree-sitter、布局与着色工作计数；`cargo test -p next_tui --test semantic_content`验证真正内置内容换主题时只有paint增加
+显示适配按最多64个连续左对齐源行组成一个Text页，稳定页复用节点与文本流；居中/右对齐行独立成页。每个Buffer/窗口宽度/分页的布局与窗口视口分离，滚动只裁切已准备Layout，换主题只重新paint。`scene::statistics::snapshot()`提供实际正文投影、Markdown、Tree-sitter、布局与着色工作计数；`cargo test -p magumu_tui --test semantic_content`验证真正内置内容换主题时只有paint增加

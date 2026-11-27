@@ -1,5 +1,5 @@
 //! 隔离PTY夹具：内存Journal、临时工作目录、合成模型；不读取真实配置
-use next_agent::*;
+use magumu_agent::*;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -61,7 +61,7 @@ async fn run() -> Result<()> {
     })
     .await
     .map_err(|_| Error::Protocol("合成图表任务超时".into()))??;
-    next_tui::run(client.clone()).await?;
+    magumu_tui::run(client.clone()).await?;
     client.shutdown().await?;
     app.shutdown()
         .await

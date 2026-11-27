@@ -49,7 +49,7 @@ def main():
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-ctx-usage-pty-") as folder:
+        with tempfile.TemporaryDirectory(prefix="magumu-ctx-usage-pty-") as folder:
             root = Path(folder)
             config = {
                 "roles": [
@@ -84,7 +84,7 @@ def main():
                 terminal.send("\r")
 
             try:
-                terminal.until(lambda: "NEXT / AGENTS" in terminal.visible(), "启动")
+                terminal.until(lambda: "MAGUMU" in terminal.visible(), "启动")
                 terminal.submit("CTX_RUNTIME_SENTINEL")
                 terminal.until(
                     lambda: "CONTEXT_USAGE_VISIBLE" in terminal.visible(), "回环回复"
@@ -107,7 +107,7 @@ def main():
                 assert (
                     sum(part["tokens"] for part in usage["segments"]) == usage["input"]
                 )
-                for width in (80, 120, 160):
+                for width in (48, 80, 120, 160):
                     terminal.resize(width, 60)
                     terminal.until(
                         lambda: "缓存 512/1000" in terminal.visible(),

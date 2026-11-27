@@ -5,8 +5,8 @@
 内置安装：
 
 ```rust
-app.install::<next_tool_presenter::ToolPresenter>(
-    next_tool_presenter::ToolPresenterInputs {},
+app.install::<magumu_tool_presenter::ToolPresenter>(
+    magumu_tool_presenter::ToolPresenterInputs {},
 ).await?;
 ```
 

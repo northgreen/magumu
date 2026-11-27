@@ -24,11 +24,11 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `compat-native/`：稳定C ABI动态模块、异步宿主回调、代码租约及安全卸载；固定宿主加载未知模块验收见tests/dynamic.rs。旧原生Key<S>通过Interfaces::bind_native复用原服务槽，内核能力通过compat::Kernel的通用Object提供
 - `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，不启用 send；包名 `composition_lua`
 - `language-lua/`：可独立编译的Lua语言支持cdylib，包名composition_language_lua；app和agent正常依赖不链接解释器，须通过backend目标显式装配
-- `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `next_agent`。权限与恢复约束见 `agent/AGENTS.md`
-- `knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和默认关闭的维护任务；包名`next_knowledge`，不修改业务Snapshot；约束见knowledge/AGENTS.md
-- `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab 框架；包名 `next_tui`。框架契约见 tui/src/framework/AGENTS.md，业务适配见 tui/src/workspace/AGENTS.md
-- `diagram-worker/`：不依赖agent/TUI的纯Rust Mermaid协议、布局与平台隔离；包名`next_diagram_worker`，二进制`next-diagram-worker`，与app邻接安装
-- `app/`：`next-agents` 可执行程序、严格配置、示例和真实 PTY 回归测试
+- `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `magumu_agent`。权限与恢复约束见 `agent/AGENTS.md`
+- `knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和默认关闭的维护任务；包名`magumu_knowledge`，不修改业务Snapshot；约束见knowledge/AGENTS.md
+- `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab 框架；包名 `magumu_tui`。框架契约见 tui/src/framework/AGENTS.md，业务适配见 tui/src/workspace/AGENTS.md
+- `diagram-worker/`：不依赖agent/TUI的纯Rust Mermaid协议、布局与平台隔离；包名`magumu_diagram_worker`，二进制`magumu-diagram-worker`，与app邻接安装
+- `app/`：`magumu` 可执行程序、严格配置、示例和真实 PTY 回归测试
 - 根 `Cargo.toml`：成员列表、共享包元数据和依赖版本
 - 根 `Cargo.lock`：唯一纳入版本管理的依赖锁文件
 - 根 `target/`：共享构建产物，由 Git 忽略
@@ -38,11 +38,11 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 ```sh
 cargo run -p example
 cargo run -p example --bin lua
-cargo run -p next-agents -- --memory
+cargo run -p magumu -- --memory
 cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build -p next-agents -p next_diagram_worker --bins
+cargo build -p magumu -p magumu_diagram_worker --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_windows.py

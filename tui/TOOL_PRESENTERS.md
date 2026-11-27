@@ -36,8 +36,8 @@ Document只含文本、卡片、表格和语义组，不能返回Widget/Frame或
 
 执行组件本身不依赖TUI，headless无需装配展示目录。原生宿主通过presenter_contract、contract和bindings::interface取得实际契约，用生成的ToolPresenterRegistryClient注册；业务DTO由ComponentValue映射，不手写JSON方法封包
 
-Lua协议夹具见`tui/tests/fixtures/readable_presenter.lua`；同目录protocol.lua在测试期按公开Shape构造Record/Variant，不进入生产热路径。原生模板为`tui/tests/fixtures/tool_presenter.rs`，使用公开next_tui DTO和NativeValue直接跨二进制ABI传值；宿主运行后才独立编译该模块，不重编译宿主或重放工具
+Lua协议夹具见`tui/tests/fixtures/readable_presenter.lua`；同目录protocol.lua在测试期按公开Shape构造Record/Variant，不进入生产热路径。原生模板为`tui/tests/fixtures/tool_presenter.rs`，使用公开magumu_tui DTO和NativeValue直接跨二进制ABI传值；宿主运行后才独立编译该模块，不重编译宿主或重放工具
 
-运行`cargo test -p next_tui --test tool_presenters`验证Lua展示、伪造绑定拒绝、坏文档、超时负缓存、原生替换和代码租约归零。`tool_generation`验证同名换代/跨进程来源隔离，`tool_cards`验证复用call ID与F5，`reading_anchor`验证上方卡片变高和窗口变窄时保留阅读块，`semantic_content`验证主题只增加paint计数
+运行`cargo test -p magumu_tui --test tool_presenters`验证Lua展示、伪造绑定拒绝、坏文档、超时负缓存、原生替换和代码租约归零。`tool_generation`验证同名换代/跨进程来源隔离，`tool_cards`验证复用call ID与F5，`reading_anchor`验证上方卡片变高和窗口变窄时保留阅读块，`semantic_content`验证主题只增加paint计数
 
 应用组件清单、可运行Lua示例及PTY必须与v2接口同步装配，应用宿主负责整条终端链的最终验收

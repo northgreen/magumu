@@ -1,7 +1,7 @@
 //! 固定宿主晚编译未知发现组件，真实 core require/call 与原生 ABI 验收。
 use composition_compat::{Definition, Loader};
 use composition_native::NativeLibrary;
-use next_agent::{discovery, *};
+use magumu_agent::{discovery, *};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
@@ -12,7 +12,7 @@ mod fixture;
 fn fixed_host_constructs_unknown_adapter_discovery_component() {
     let mut fixture = fixture::Fixture::new();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dependencies = format!("next_agent={{path={root:?}}}");
+    let dependencies = format!("magumu_agent={{path={root:?}}}");
     let (path, _) = fixture.build_with_dependencies(
         "discovery",
         include_str!("fixtures/discovery_module.rs"),
@@ -20,7 +20,7 @@ fn fixed_host_constructs_unknown_adapter_discovery_component() {
     );
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "isolated_discovery", "--ignored", "--nocapture"])
-        .env("NEXT_DISCOVERY_TEST_MODULE", path)
+        .env("MAGUMU_DISCOVERY_TEST_MODULE", path)
         .output()
         .unwrap();
     assert!(
@@ -36,7 +36,7 @@ fn fixed_host_constructs_unknown_adapter_discovery_component() {
 #[test]
 #[ignore = "由固定宿主测试在隔离子进程中调用"]
 fn isolated_discovery() {
-    let path = std::env::var_os("NEXT_DISCOVERY_TEST_MODULE").unwrap();
+    let path = std::env::var_os("MAGUMU_DISCOVERY_TEST_MODULE").unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -1,5 +1,5 @@
 //! 真实Application/core目录验证默认值、恢复和动态卸载后的选择。
-use next_agent::*;
+use magumu_agent::*;
 use std::{collections::BTreeMap, rc::Rc};
 #[tokio::test(flavor = "current_thread")]
 async fn provider_registration_accepts_its_already_published_directory_entry() {

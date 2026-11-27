@@ -112,7 +112,7 @@ TokenInput区分Text、Messages、Tools，模型计数接口拒绝消息列表JS
 公开路径补全仍返回文本，遇非UTF-8项返回InvalidOutput；解析和锁身份保持无损。
 
 protocol::tests穷举Windows载荷u16；Unix验证原始字节及外平台拒绝。
-Windows主机上的`cargo test -p next_agent --lib protocol::tests`才验证实际
+Windows主机上的`cargo test -p magumu_agent --lib protocol::tests`才验证实际
 from_wide/encode_wide，包括未配对代理项、代理对、NUL和空值。
 
 ## Lua模型与回调
@@ -144,6 +144,6 @@ Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_cli
 再释放Provider配额；仅首事件前可重试错误进入退避。
 实时授权、锁后授权、Run lease、注册代次、caller、代码owner与原签发者保持原约束。
 
-运行`cargo test -p next_agent`及严格Clippy。覆盖类型化客户端、Lua往返、本地HTTP/SSE、
+运行`cargo test -p magumu_agent`及严格Clippy。覆盖类型化客户端、Lua往返、本地HTTP/SSE、
 配额/退避/活跃响应取消、撤权、慢Journal、完整错误、旧协议拒绝与路径转换。
 测试只使用本地回环和显式夹具，零付费请求。

@@ -11,7 +11,7 @@ Schema 是字段约束与中文说明的唯一来源，测试直接读取 Rust �
 
 ```sh
 cargo run -p composition_config --example schema \
-  > /tmp/next-config-schema-probe.json
+  > /tmp/magumu-config-schema-probe.json
 ```
 
 然后安装锁定的开发依赖并运行验收：
@@ -19,7 +19,7 @@ cargo run -p composition_config --example schema \
 ```sh
 cd config/editor-tests
 npm ci
-node verify.mjs /tmp/next-config-schema-probe.json
+node verify.mjs /tmp/magumu-config-schema-probe.json
 ```
 
 路径参数可以替换为其他同契约导出文件；省略参数、无法读取文件或断言失败时，
@@ -44,10 +44,10 @@ Schema 请求只由内存 `schemaRequestService` 提供；没有 HTTP 或文件�
 完整应用Schema与仓库样例也可以直接验证：
 
 ```sh
-cargo run -p next-agents -- config schema \
-  --out /tmp/next-application-schema.json
+cargo run -p magumu -- config schema \
+  --out /tmp/magumu-application-schema.json
 node config/editor-tests/application.mjs \
-  /tmp/next-application-schema.json app/config.example.json
+  /tmp/magumu-application-schema.json app/config.example.json
 ```
 
 该入口检查真实应用样例、版本和数值范围、未知字段、属性补全及中文悬浮，

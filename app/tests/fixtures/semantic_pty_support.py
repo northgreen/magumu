@@ -37,7 +37,7 @@ def environment(root):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
-        "NEXT_SEMANTIC_FIXTURE_KEY": FAKE_KEY,
+        "MAGUMU_SEMANTIC_FIXTURE_KEY": FAKE_KEY,
         "TERM": "xterm-256color",
         "COLORTERM": "truecolor",
         "LANG": "C.UTF-8",

@@ -1,6 +1,6 @@
 //! v2 公开客户端的实际调用；固定字段、业务错误与桥接拒绝分别验收
 use composition_compat::{ComponentValue, ExportObject, Shape, Value};
-use next_agent::*;
+use magumu_agent::*;
 use std::{collections::BTreeMap, rc::Rc};
 
 #[test]

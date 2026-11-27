@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::{Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot};
-use next_tui::framework::*;
-use next_tui::{BufferKind, Editor, Ui, View, key_action, prepare, render};
+use magumu_agent::{Agent, Command, Interaction, InteractionKind, Message, Session, Snapshot};
+use magumu_tui::framework::*;
+use magumu_tui::{BufferKind, Editor, Ui, View, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend};
 fn ui() -> Ui {
     let mut snapshot = Snapshot::default();
@@ -24,7 +24,7 @@ fn ui() -> Ui {
         snapshot.sessions.insert(
             id,
             Session {
-                recovery: next_agent::RecoveryState::default(),
+                recovery: magumu_agent::RecoveryState::default(),
                 id,
                 messages: vec![Message::text(
                     "assistant",

@@ -1,15 +1,15 @@
-# next_agent
+# magumu_agent
 
-为 next-agents 提供本地多 agent 执行、按角色限制的工具及任务调度
+为 magumu 提供本地多 agent 执行、按角色限制的工具及任务调度
 
 运行时区分 agent 身份、对话会话、任务归属和执行尝试，与组合内核及嵌入式 LuaJIT 一同运行在 Tokio `LocalSet` 上
 
 ## 运行
 
 ```sh
-cargo run -p next-agents -- --memory
-cargo run -p next-agents -- --config app/config.example.json --memory --headless
-cargo run -p next-agents -- --config app/config.example.json
+cargo run -p magumu -- --memory
+cargo run -p magumu -- --config app/config.example.json --memory --headless
+cargo run -p magumu -- --config app/config.example.json
 ```
 
 未配置模型时保留配置引导；生成返回 `NoAvailableModel`，不会构造模拟回复。
@@ -171,7 +171,7 @@ stamp返回操作结果，不承诺即时省token。队列保存在Journal；默
 
 ## 持久化
 
-默认按工作区把日志放在 XDG_STATE_HOME、LOCALAPPDATA 或 `~/.local/state/next-agents` 下。`--journal PATH` 指定文件，`--memory` 禁用磁盘持久化
+默认按工作区把日志放在 XDG_STATE_HOME、LOCALAPPDATA 或 `~/.local/state/magumu` 下。`--journal PATH` 指定文件，`--memory` 禁用磁盘持久化
 
 JSONL 日志使用独占锁。持久化业务检查点保存原始消息、任务状态、调用结果、授权、摘要和请求快照。文件超过 32 MiB 时原子压缩冗余旧检查点；最新检查点仍包含完整保留的业务历史
 

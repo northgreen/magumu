@@ -6,7 +6,7 @@ fn configuration() -> Value {
     let mut value: Value =
         serde_json::from_str(include_str!("../../../app/config.semantic.example.json")).unwrap();
     let mut maintenance =
-        serde_json::to_value(next_knowledge::MaintenanceConfig::default()).unwrap();
+        serde_json::to_value(magumu_knowledge::MaintenanceConfig::default()).unwrap();
     maintenance["enabled"] = json!(true);
     maintenance["model"] = json!("local/chat");
     maintenance["window_money_micros"] = json!(0);

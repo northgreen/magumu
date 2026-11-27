@@ -140,7 +140,7 @@ pub enum Error {
     /// 组件、事件或模型 wire 协议不合法
     Protocol(String),
     /// 保留知识组件的明确授权、墓碑、租约与预算错误
-    Knowledge(next_knowledge::Error),
+    Knowledge(magumu_knowledge::Error),
     /// 显式语言后端的准备或执行失败
     Language {
         /// 后端身份

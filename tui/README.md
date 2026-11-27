@@ -1,11 +1,11 @@
-# next_tui
+# magumu_tui
 
 面向多个本地 agent 的 Ratatui/Crossterm 全屏调度台
 
 按键现由独立的ActionRegistry与KeymapService统一处理，支持Mode、Buffer局部映射、多键序列和持续Hydra。用户配置、跨语言注册与解析规则见[Keymap指南](KEYMAP.md)。`Ctrl+W Space`进入持续窗口操作；`/keymap`查看定义，`/describe-key Ctrl+w v`解释按键但不执行
 
 ```sh
-cargo run -p next-agents -- --memory
+cargo run -p magumu -- --memory
 ```
 
 界面基于 Buffer / Window / Tab 框架：内容放在 Buffer，Window 提供独立视口，一组 Window 的排列属于 Tab。初始提供 agent、任务、收件箱和运行时四个默认 Tab，也可创建自己的排列。后台执行不抢焦点
@@ -50,7 +50,7 @@ cargo run -p next-agents -- --memory
 
 鼠标点击按从上到下的窗口层级定位焦点，滚轮操作指针下的视口。浮动窗口关闭后恢复有效的先前焦点。模态浮窗限制背景焦点和 Tab 切换，Esc 关闭后可继续其他工作；关闭授权视图不等于已经回答授权
 
-框架公开在 `next_tui::framework`，可用 `Desktop<B>` 注册自定义内容。框架管理身份、引用、布局、失效通知与输入目标；业务适配层负责生成正文和执行操作。这里的 Buffer 是应用内容，不是 Ratatui 的底层绘制缓冲区
+框架公开在 `magumu_tui::framework`，可用 `Desktop<B>` 注册自定义内容。框架管理身份、引用、布局、失效通知与输入目标；业务适配层负责生成正文和执行操作。这里的 Buffer 是应用内容，不是 Ratatui 的底层绘制缓冲区
 
 当前窗口排列保存在进程内，重启重新装配默认 Tab；业务历史仍由 Journal 独立恢复
 
@@ -164,7 +164,7 @@ Schema、角色权限、任务来源和知识权威，例如：
 ```
 
 ```sh
-cargo run -p next-agents -- --keys /你的路径/keys.json
+cargo run -p magumu -- --keys /你的路径/keys.json
 ```
 
 严格无版本配置支持语义Action、Mode、Buffer局部映射、序列及Hydra，完整规则见[Keymap指南](KEYMAP.md)。旧扁平键映射和根version均明确拒绝，未知动作与非法按键属于配置错误
@@ -185,7 +185,7 @@ cargo run -p next-agents -- --keys /你的路径/keys.json
 
 单个代码块的Tree-sitter着色预算为64KiB；超过后保留完整源码并使用普通正文色，不截断原文。长代码仍可滚动和流式追加，不能把这种预算回退描述成大代码块已经完整语义着色
 
-普通输入不重新枚举命令或投影未改变的历史；内容按快照版本与提供者代次失效，段落画面按窗口视口缓存。内容准备由独立任务执行，键盘和已准备画面不等待扩展投影；退出会取消并回收任务。性能基准可显式运行`cargo test -p next_tui --test input_latency -- --ignored --nocapture`，输出按键、准备和绘制的P50/P95，不使用机器相关耗时作为功能测试门槛
+普通输入不重新枚举命令或投影未改变的历史；内容按快照版本与提供者代次失效，段落画面按窗口视口缓存。内容准备由独立任务执行，键盘和已准备画面不等待扩展投影；退出会取消并回收任务。性能基准可显式运行`cargo test -p magumu_tui --test input_latency -- --ignored --nocapture`，输出按键、准备和绘制的P50/P95，不使用机器相关耗时作为功能测试门槛
 
 明确退出时先恢复终端，随后请求应用根停止并排空已接受操作。界面组件关闭不直接调用agent.shutdown；应用宿主负责最终组件退役和Journal提交。panic hook 与RAII守卫在错误或panic路径恢复raw mode、粘贴模式、备用屏幕和光标，终端恢复不表示业务清理已成功
 
@@ -196,8 +196,8 @@ cargo run -p next-agents -- --keys /你的路径/keys.json
 自动测试覆盖通用窗口框架、共享编辑和独立视口、浮窗锚定、模态和焦点恢复、Unicode、命令候选，以及真实 Linux PTY 中的多 agent、粘贴、验收、窗口缩放、取消和 panic 恢复
 
 ```sh
-cargo test -p next_tui
-cargo build -p next-agents
+cargo test -p magumu_tui
+cargo build -p magumu
 python3 app/tests/pty_windows.py
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py

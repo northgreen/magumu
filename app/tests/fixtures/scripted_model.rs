@@ -19,14 +19,14 @@ pub struct ScriptedModel {
 impl ScriptedModel {
     /// 子进程只读取临时HOME与配置目录，始终连接显式回环夹具。
     pub fn command(&self) -> std::process::Command {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_next-agents"));
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_magumu"));
         let root = self.config.parent().unwrap();
         command
             .env("HOME", root.join("home"))
             .env("XDG_CONFIG_HOME", root.join("isolated-config"))
             .env("XDG_STATE_HOME", root.join("isolated-state"))
             .env("XDG_CACHE_HOME", root.join("isolated-cache"))
-            .env_remove("NEXT_AGENTS_CONFIG");
+            .env_remove("MAGUMU_CONFIG");
         command
     }
     pub fn start(directory: &Path) -> Self {
@@ -46,7 +46,7 @@ impl ScriptedModel {
                 }
             }
         });
-        let mut config = serde_json::to_value(next_agent::Config::demo()).unwrap();
+        let mut config = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
         for role in config["roles"].as_array_mut().unwrap() {
             role["tools"] = serde_json::json!(["fs.list"]);
         }

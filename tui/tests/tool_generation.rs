@@ -1,7 +1,7 @@
 //! 同名工具换代后，原始结果和历史展示仍绑定原代次；新展示器不能解释旧结果
 use composition_compat::{Effect, Object, Value};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
@@ -157,7 +157,7 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
             assert_ne!(old.generation, new.generation);
             execute(&client, agent, 2).await;
             refresh(&desktop, &client).await;
-            let interface = next_tui::components::tool_presenters::bindings::interface(&new);
+            let interface = magumu_tui::components::tool_presenters::bindings::interface(&new);
             let scope = app
                 .scope_root(
                     "new.presenter",
@@ -170,12 +170,13 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
             let handler = Object::export(
                 &app.executor(),
                 scope.context(),
-                next_tui::components::tool_presenters::presenter_contract(),
+                magumu_tui::components::tool_presenters::presenter_contract(),
                 move |_, _, args| {
                     use composition_compat::ComponentValue;
-                    let request =
-                        next_tui::components::tool_presenters::Request::from_value(args[0].clone())
-                            .unwrap();
+                    let request = magumu_tui::components::tool_presenters::Request::from_value(
+                        args[0].clone(),
+                    )
+                    .unwrap();
                     request.validate().unwrap();
                     assert_eq!(request.execution.tool_generation, new.generation);
                     assert_eq!(
@@ -185,7 +186,7 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                     called.set(called.get() + 1);
                     Box::pin(async {
                         Ok(Effect::read(
-                            next_tui::components::Document::text("NEW_RENDERER_ONLY")
+                            magumu_tui::components::Document::text("NEW_RENDERER_ONLY")
                                 .into_value()?,
                         ))
                     })
@@ -195,7 +196,7 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
             let registry = scope.require("ui.tool_presenters/v2").await.unwrap();
             let binding = scope.require(&interface).await.unwrap();
             use composition_compat::ComponentValue;
-            let wrong = next_tui::components::tool_presenters::Registration {
+            let wrong = magumu_tui::components::tool_presenters::Registration {
                 tool: "sample.read".into(),
                 generation: old.generation,
             }
@@ -220,7 +221,7 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
                     &registry,
                     "register",
                     vec![
-                        next_tui::components::tool_presenters::Registration {
+                        magumu_tui::components::tool_presenters::Registration {
                             tool: "sample.read".into(),
                             generation: new.generation,
                         }

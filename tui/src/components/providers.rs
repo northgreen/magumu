@@ -2,7 +2,7 @@
 use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, LocalExecutor, Value, component_interface,
 };
-use next_agent::{Application, Error, Result};
+use magumu_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 struct ProvidersReady;

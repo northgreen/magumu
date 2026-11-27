@@ -286,7 +286,7 @@ def main():
                 evidence["screens"]["unloaded"] = terminal.visible()
                 terminal.close()
                 evidence["terminal_restored"] = True
-                destination = os.environ.get("NEXT_RUNTIME_PTY_EVIDENCE")
+                destination = os.environ.get("MAGUMU_RUNTIME_PTY_EVIDENCE")
                 if destination:
                     Path(destination).write_text(
                         json.dumps(evidence, ensure_ascii=False, indent=2)

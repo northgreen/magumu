@@ -21,7 +21,7 @@ import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(
-    os.environ.get("NEXT_AGENTS_TEST_BINARY", str(ROOT / "target/debug/next-agents"))
+    os.environ.get("MAGUMU_TEST_BINARY", str(ROOT / "target/debug/magumu"))
 )
 
 
@@ -133,7 +133,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), LocalModel)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-knowledge-pty-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="magumu-knowledge-pty-") as temporary:
             root = Path(temporary)
             project = root / "project"
             project.mkdir()
@@ -196,7 +196,7 @@ def main():
                 first.stderr,
                 LocalModel.failure,
             )
-            databases = list((root / "state/next-agents/knowledge").glob("*.sqlite3"))
+            databases = list((root / "state/magumu/knowledge").glob("*.sqlite3"))
             assert len(databases) == 1
             with sqlite3.connect(databases[0]) as db:
                 assert db.execute("PRAGMA user_version").fetchone()[0] == 3

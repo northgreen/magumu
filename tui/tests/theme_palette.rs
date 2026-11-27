@@ -1,5 +1,5 @@
 //! 逐项锁定官方26色与paint降级，避免只验一个强调色就误称完整色表
-use next_tui::{
+use magumu_tui::{
     components::theme_provider::builtin_theme,
     scene::highlight::{ColorMode, TerminalColors},
 };
@@ -164,7 +164,7 @@ fn auto_uses_only_explicit_terminal_capabilities_not_guessed_background() {
 
 #[test]
 fn native_legacy_adapter_maps_purpose_not_a_color_named_group() {
-    use next_tui::components::theme_provider::host_legacy_style;
+    use magumu_tui::components::theme_provider::host_legacy_style;
     assert_eq!(
         host_legacy_style(Color::Red, false)
             .unwrap()
@@ -185,7 +185,7 @@ fn native_legacy_adapter_maps_purpose_not_a_color_named_group() {
 
 #[test]
 fn visual_state_overrides_only_its_explicit_channels_after_base_assignment() {
-    use next_tui::scene::highlight::{Assignment, Effect};
+    use magumu_tui::scene::highlight::{Assignment, Effect};
     let mut theme = builtin_theme("mocha").unwrap();
     theme.groups.insert(
         "ui.selected".into(),

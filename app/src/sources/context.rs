@@ -4,7 +4,7 @@
 //! 只增补本次请求的 system/来源元数据，历史、取消与预算权威仍归 ContextService
 use super::service::SourceServiceClient;
 use composition_compat::{ExportObject, GuestContext, ObjectRef, component_interface};
-use next_agent::{
+use magumu_agent::{
     components::{
         context::{
             Compression, ContextService, HistorianWork, HistorySearch, Projected, Projection,
@@ -34,7 +34,7 @@ impl InstructionContext {
         mut input: Projection,
     ) -> composition_compat::Result<Result<Projected>> {
         // 工作区与 session 一同冻结；无需全量 Snapshot 或任何可注入的路径文本。
-        let scope = next_agent::instructions::InstructionScope {
+        let scope = magumu_agent::instructions::InstructionScope {
             active: input.workspace.clone(),
             workspace: input.workspace.clone(),
         };
@@ -99,7 +99,7 @@ impl InstructionContext {
 /// 装配失败返回 Protocol，已发布快照不会因此重载
 pub async fn install(application: &Application) -> Result<()> {
     // 每次装配校验完整契约，防止装饰器覆盖恢复/Historian方法或改变ABI。
-    if InstructionContext::contract() != next_agent::components::context::contract() {
+    if InstructionContext::contract() != magumu_agent::components::context::contract() {
         return Err(Error::Configuration("指令上下文适配器契约不一致".into()));
     }
     application
@@ -119,7 +119,7 @@ mod tests {
     fn instruction_adapter_keeps_complete_context_contract() {
         assert_eq!(
             InstructionContext::contract(),
-            next_agent::components::context::contract()
+            magumu_agent::components::context::contract()
         );
     }
 }

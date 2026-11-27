@@ -6,14 +6,14 @@ use super::service::{self, SourceServiceClient};
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
-use next_tui::components::{BufferClient, DesktopClient, command_registry};
+use magumu_tui::components::{BufferClient, DesktopClient, command_registry};
 use std::rc::Rc;
 #[path = "instruction_document.rs"]
 mod instruction_document;
 
 #[derive(composition_host::Component)]
 #[component(contracts = vec![SourceCommands::contract(),
-    next_tui::components::instruction_inspector::InstructionInspector::contract()],
+    magumu_tui::components::instruction_inspector::InstructionInspector::contract()],
     exports_async = activate)]
 struct SourceCommands {
     #[inject]
@@ -34,11 +34,11 @@ struct SourceHandler {
     sources: SourceServiceClient,
     buffer: BufferClient,
 }
-impl next_tui::components::instruction_inspector::Handler for SourceHandler {
+impl magumu_tui::components::instruction_inspector::Handler for SourceHandler {
     fn inspect(
         &self,
         reload: bool,
-    ) -> next_tui::components::instruction_inspector::InspectionFuture<'_> {
+    ) -> magumu_tui::components::instruction_inspector::InspectionFuture<'_> {
         Box::pin(self.show_instructions(reload))
     }
 }
@@ -46,7 +46,7 @@ impl SourceHandler {
     async fn show_instructions(
         &self,
         reload: bool,
-    ) -> composition_compat::Result<next_agent::Result<String>> {
+    ) -> composition_compat::Result<magumu_agent::Result<String>> {
         tracing::debug!(event = "source_command_started", "处理指令来源命令");
         let previous = self.sources.instruction_sources().await?;
         let old_generation = previous.generation;
@@ -77,14 +77,14 @@ impl SourceHandler {
     pub async fn invoke(
         &self,
         request: command_registry::Invocation,
-    ) -> composition_compat::Result<next_agent::Result<command_registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<command_registry::Execution>> {
         tracing::debug!(event = "source_command_started", "处理来源命令");
         let text = match request.text.trim() {
             "/config-sources" => {
                 service::format_configuration(self.sources.config_sources().await?)
             }
             _ => {
-                return Ok(Err(next_agent::Error::InvalidArguments(
+                return Ok(Err(magumu_agent::Error::InvalidArguments(
                     "来源命令不接受参数".into(),
                 )));
             }
@@ -115,7 +115,7 @@ async fn activate(
     });
     let handler = source.clone().export(&executor, owner.clone())?;
     for (name, description) in [("/config-sources", "查看启动配置来源与覆盖键")] {
-        let spec = next_tui::SlashCommand {
+        let spec = magumu_tui::SlashCommand {
             name: name.into(),
             usage: String::new(),
             syntax: Default::default(),
@@ -130,7 +130,7 @@ async fn activate(
     }
     tracing::debug!(event = "source_commands_ready", "来源命令已注册");
     let inspector =
-        next_tui::components::instruction_inspector::InstructionInspector { handler: source };
+        magumu_tui::components::instruction_inspector::InstructionInspector { handler: source };
     Ok(vec![
         instance.export(&executor, owner.clone())?,
         Rc::new(inspector).export(&executor, owner)?,
@@ -141,9 +141,9 @@ async fn activate(
 pub async fn install(
     app: &composition_host::Application,
     owner: &GuestContext,
-) -> next_agent::Result<()> {
+) -> magumu_agent::Result<()> {
     app.install_in::<SourceCommands>(owner, SourceCommandsInputs {})
         .await
-        .map_err(|e| next_agent::Error::Protocol(e.to_string()))?;
+        .map_err(|e| magumu_agent::Error::Protocol(e.to_string()))?;
     Ok(())
 }

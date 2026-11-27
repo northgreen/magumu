@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn production_checker_rechecks_pending_without_waiting_for_hanging_model() {
-    use next_knowledge::{Clock, Draft, EntryKind, EntryState, MaintenanceAction, SystemClock};
+    use magumu_knowledge::{Clock, Draft, EntryKind, EntryState, MaintenanceAction, SystemClock};
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -159,7 +159,7 @@ async fn production_notes_only_accepts_empty_model_and_sends_no_model_http() {
             let url = format!("http://{}/chat", models.local_addr().unwrap());
             let mut config = config(true);
             config.knowledge.model.clear();
-            config.knowledge.jobs = next_knowledge::MaintenanceJobs {
+            config.knowledge.jobs = magumu_knowledge::MaintenanceJobs {
                 verify: false,
                 deduplicate: false,
                 extract_primer: false,
@@ -183,8 +183,8 @@ async fn production_notes_only_accepts_empty_model_and_sends_no_model_http() {
                 .store
                 .write(
                     "maintenance",
-                    next_knowledge::Draft {
-                        kind: next_knowledge::EntryKind::Note {
+                    magumu_knowledge::Draft {
+                        kind: magumu_knowledge::EntryKind::Note {
                             session: None,
                             condition: Some(
                                 json!({
@@ -202,7 +202,7 @@ async fn production_notes_only_accepts_empty_model_and_sends_no_model_http() {
 
             until(&client, |_| {
                 runtime.store.get("maintenance", note.id).unwrap().state
-                    == next_knowledge::EntryState::Ready
+                    == magumu_knowledge::EntryState::Ready
             })
             .await;
             assert!(
@@ -224,7 +224,7 @@ async fn production_notes_only_accepts_empty_model_and_sends_no_model_http() {
 }
 #[tokio::test]
 async fn production_job_switches_skip_http_and_paid_failures_still_surface_notes() {
-    use next_knowledge::{Draft, EntryKind, EntryState, JobKind};
+    use magumu_knowledge::{Draft, EntryKind, EntryState, JobKind};
     for disabled in [
         None,
         Some(JobKind::Verify),

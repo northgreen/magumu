@@ -18,7 +18,7 @@ pub enum Platform {
     Windows,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-/// next-agents 私有应用目录，路径解析不访问用户配置正文
+/// magumu 私有应用目录，路径解析不访问用户配置正文
 pub struct UserDirectories {
     /// 配置与全局指令目录
     pub config: PathBuf,
@@ -64,23 +64,23 @@ impl UserDirectories {
                 let library = home()?.join("Library");
                 let support = library.join("Application Support");
                 return Ok(Self {
-                    config: support.join("next-agents"),
-                    state: support.join("next-agents/state"),
-                    cache: library.join("Caches/next-agents"),
+                    config: support.join("magumu"),
+                    state: support.join("magumu/state"),
+                    cache: library.join("Caches/magumu"),
                 });
             }
             Platform::Windows => {
                 return Ok(Self {
-                    config: absolute(&env, "APPDATA")?.join("next-agents"),
-                    state: absolute(&env, "LOCALAPPDATA")?.join("next-agents/state"),
-                    cache: absolute(&env, "LOCALAPPDATA")?.join("next-agents/cache"),
+                    config: absolute(&env, "APPDATA")?.join("magumu"),
+                    state: absolute(&env, "LOCALAPPDATA")?.join("magumu/state"),
+                    cache: absolute(&env, "LOCALAPPDATA")?.join("magumu/cache"),
                 });
             }
         };
         Ok(Self {
-            config: config.join("next-agents"),
-            state: state.join("next-agents"),
-            cache: cache.join("next-agents"),
+            config: config.join("magumu"),
+            state: state.join("magumu"),
+            cache: cache.join("magumu"),
         })
     }
     /// 依次创建三类目录；I/O 失败立即返回，已创建目录不回滚

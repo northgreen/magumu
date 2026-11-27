@@ -290,7 +290,7 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
     if area.width < 48 || area.height < 12 {
         frame.render_widget(
             Paragraph::new(
-                "next-agents\nTerminal too small — resize to at least 48 × 12\nCtrl+D to exit",
+                "magumu\nTerminal too small — resize to at least 48 × 12\nCtrl+D to exit",
             )
             .style(theme(ui).style("ui.accent")),
             area,

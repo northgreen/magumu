@@ -1,6 +1,6 @@
 use composition_compat::{Definition, Loader};
 use composition_core::View;
-use next_agent::*;
+use magumu_agent::*;
 use std::{collections::BTreeMap, time::Duration};
 #[tokio::test]
 async fn application_shutdown_cancels_an_approval_wait_before_retiring_the_coordinator() {

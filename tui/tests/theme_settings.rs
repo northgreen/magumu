@@ -1,8 +1,8 @@
-use next_tui::components::appearance::ThemeSettings;
+use magumu_tui::components::appearance::ThemeSettings;
 
 #[test]
 fn application_config_binds_all_theme_fields_and_diagram_groups() {
-    let mut raw = serde_json::to_value(next_agent::Config::demo()).unwrap();
+    let mut raw = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
     raw["theme"] = serde_json::json!({
         "theme":"latte",
         "color_mode":"16",
@@ -14,10 +14,10 @@ fn application_config_binds_all_theme_fields_and_diagram_groups() {
             }}
         }
     });
-    let config = next_agent::Config::parse(&raw.to_string()).unwrap();
+    let config = magumu_agent::Config::parse(&raw.to_string()).unwrap();
     let settings = ThemeSettings::from(config.theme);
     assert_eq!(serde_json::to_value(&settings).unwrap(), raw["theme"]);
-    let mut theme = next_tui::components::theme_provider::builtin_theme(&settings.theme).unwrap();
+    let mut theme = magumu_tui::components::theme_provider::builtin_theme(&settings.theme).unwrap();
     theme.palette.extend(settings.overrides.palette);
     theme.groups.extend(settings.overrides.groups);
     let resolved = theme.compile(1).unwrap();

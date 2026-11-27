@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 #[tokio::test(flavor = "current_thread")]

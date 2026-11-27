@@ -45,7 +45,7 @@ impl KnowledgeStore {
     /// 克隆句柄共享同一 LocalSet 连接，不创建后台任务或替调用者授予权限
     ///
     /// ```
-    /// use next_knowledge::{
+    /// use magumu_knowledge::{
     ///     KnowledgeStore, ProjectIdentity, SourceAuthority, SourceRef,
     /// };
     /// use std::{path::Path, rc::Rc};

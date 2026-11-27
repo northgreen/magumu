@@ -10,7 +10,7 @@ const require = createRequire(join(dependencies, '../package.json'));
 const { TextDocument } = require('vscode-languageserver-textdocument');
 const { getLanguageService } = await import(pathToFileURL(join(dependencies,
   'vscode-json-languageservice/lib/esm/jsonLanguageService.js')));
-const binary = resolve(process.argv[2] || 'target/debug/next-agents');
+const binary = resolve(process.argv[2] || 'target/debug/magumu');
 const schema = execFileSync(binary, ['config', 'schema'], { encoding: 'utf8' });
 const service = getLanguageService({
   schemaRequestService: async () => schema,

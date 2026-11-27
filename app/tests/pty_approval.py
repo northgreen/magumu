@@ -70,7 +70,7 @@ def main(mode="manual"):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    with tempfile.TemporaryDirectory(prefix="next-agents-approval-") as directory:
+    with tempfile.TemporaryDirectory(prefix="magumu-approval-") as directory:
         root = Path(directory)
         config = {
             "roles": [
@@ -115,7 +115,7 @@ def main(mode="manual"):
         process = subprocess.Popen(
             [
                 os.environ.get(
-                    "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                    "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                 ),
                 "--workspace",
                 directory,
@@ -156,7 +156,7 @@ def main(mode="manual"):
             raise AssertionError(output[-3000:])
 
         try:
-            until(lambda: b"NEXT / AGENTS" in output)
+            until(lambda: b"MAGUMU" in output)
             if mode == "yolo":
                 os.write(master, b"/yolo on --workspace\r")
                 until(

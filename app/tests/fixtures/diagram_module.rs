@@ -3,7 +3,7 @@ use composition_native::{
     sdk::{Module, NativeEffect},
     typed::NativeValue,
 };
-use next_tui::diagram::{self, Reply, Request, Row};
+use magumu_tui::diagram::{self, Reply, Request, Row};
 
 fn module() -> Module {
     Module::new(diagram::contract(), |_, name, mut args| {

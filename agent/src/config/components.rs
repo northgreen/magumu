@@ -1,11 +1,13 @@
 //! 可选装配契约。业务目标复用既有协议，新接口可由模块自行描述，不要求重复抄写类型绑定
 use crate::*;
+mod versions;
 use composition_compat::{Contract, Shape};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+pub use versions::resolve as resolve_component_versions;
 const MAX_BACKEND: usize = 100;
 const MAX_NAME: usize = 64;
 const MAX_REQUIRES: usize = 32;
@@ -122,7 +124,7 @@ pub struct ComponentConfig {
     pub name: String,
     /// 加载语言后端，不决定信任授权
     pub backend: ComponentBackend,
-    /// 解释器后端协议 major
+    /// 解释器后端协议 major；省略时从明确发布或 requires 唯一解析。
     #[serde(default = "adapter_version")]
     #[schemars(range(min = 1))]
     pub backend_version: u32,

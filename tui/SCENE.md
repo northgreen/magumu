@@ -123,7 +123,7 @@ Surface操作核对内容所有者代次和Buffer绑定；后台计算前后都�
 
 ## 验证
 
-- `cargo test -p next_tui scene::`：原子事务、图校验、ID/场景隔离、伸缩、Unicode、背景、剪裁、独立滚动和布局缓存
-- `cargo test -p next_tui --test appearance`：实际core调用的授权分离、主题失败原子性及声明清理
-- `cargo test -p next_tui --test scene_surface`：实际Buffer/Surface与终端单元格，颜色切换不改树revision，退役保留画面并拒绝迟到更新
-- `cargo test -p next_tui --test semantic_content`：实际内置对话、用户/工具卡片、Markdown、Tree-sitter和文件工具展示换色；正文/解析/高亮/布局计数不变，paint增加
+- `cargo test -p magumu_tui scene::`：原子事务、图校验、ID/场景隔离、伸缩、Unicode、背景、剪裁、独立滚动和布局缓存
+- `cargo test -p magumu_tui --test appearance`：实际core调用的授权分离、主题失败原子性及声明清理
+- `cargo test -p magumu_tui --test scene_surface`：实际Buffer/Surface与终端单元格，颜色切换不改树revision，退役保留画面并拒绝迟到更新
+- `cargo test -p magumu_tui --test semantic_content`：实际内置对话、用户/工具卡片、Markdown、Tree-sitter和文件工具展示换色；正文/解析/高亮/布局计数不变，paint增加

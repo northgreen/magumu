@@ -153,7 +153,7 @@ fn model_failure_logs_status_and_run_context_without_keys_or_error_body() {
         ]
     });
     std::fs::write(&config, configuration.to_string()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = Command::new(env!("CARGO_BIN_EXE_magumu"))
         .args(["--memory", "--headless", "--prompt", "USER_PROMPT_SENTINEL"])
         .env("HOME", dir.path())
         .env("XDG_CONFIG_HOME", dir.path().join("config-home"))
@@ -259,7 +259,7 @@ fn log_controls_and_invalid_paths_are_explicit() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(!dir.path().join("next-agents").exists());
+    assert!(!dir.path().join("magumu").exists());
     let quiet = dir.path().join("quiet");
     let output = model
         .command()

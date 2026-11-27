@@ -42,7 +42,7 @@ pub struct KnowledgeStatus {
     /// 各项工作独立开关及最近结果
     pub jobs: Vec<knowledge::JobStatus>,
 }
-use next_knowledge as knowledge;
+use magumu_knowledge as knowledge;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},

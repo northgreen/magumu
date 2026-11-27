@@ -1,7 +1,7 @@
 //! 日期与分页在候选截断前生效；只使用临时SQLite和本地来源权威。
 mod common;
 use common::*;
-use next_knowledge::*;
+use magumu_knowledge::*;
 
 #[test]
 fn original_date_predicates_precede_page_truncation_and_visible_dedup() {

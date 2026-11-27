@@ -14,8 +14,8 @@ const { getLanguageService } = await import(new URL(
   import.meta.url,
 ));
 const { TextDocument } = require('vscode-languageserver-textdocument');
-const binary = resolve(process.argv[2] || 'target/debug/next-agents');
-const directory = mkdtempSync(join(tmpdir(), 'next-model-jsonls-'));
+const binary = resolve(process.argv[2] || 'target/debug/magumu');
+const directory = mkdtempSync(join(tmpdir(), 'magumu-model-jsonls-'));
 try {
   const input = join(directory, 'pi.json');
   const catalog = join(directory, 'catalog.json');

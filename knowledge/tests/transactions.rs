@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::{cell::Cell, rc::Rc};
 
 #[test]

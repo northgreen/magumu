@@ -1,5 +1,5 @@
 use composition_compat::{ComponentValue, Effect, Object, Value as Wire};
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, rc::Rc};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;

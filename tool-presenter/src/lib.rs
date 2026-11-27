@@ -7,7 +7,7 @@ mod text;
 mod worker;
 use composition_compat::{Component, component_interface};
 use document::{Document, DocumentBlock, DocumentLine};
-use next_agent::{Error, Result, ToolExecution};
+use magumu_agent::{Error, Result, ToolExecution};
 use std::{
     cell::RefCell,
     sync::{

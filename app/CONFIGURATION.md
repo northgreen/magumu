@@ -8,13 +8,17 @@
 
 | 平台 | 配置 | 状态 | 缓存 |
 |---|---|---|---|
-| Linux/其他 Unix | `$XDG_CONFIG_HOME/next-agents`，默认 `~/.config/next-agents` | `$XDG_STATE_HOME/next-agents`，默认 `~/.local/state/next-agents` | `$XDG_CACHE_HOME/next-agents`，默认 `~/.cache/next-agents` |
-| macOS | `~/Library/Application Support/next-agents` | 配置目录的 `state/` | `~/Library/Caches/next-agents` |
-| Windows | Known Folder API 返回的 Roaming AppData 下 `next-agents` | Local AppData 下 `next-agents/state` | Local AppData 下 `next-agents/cache` |
+| Linux/其他 Unix | `$XDG_CONFIG_HOME/magumu`，默认 `~/.config/magumu` | `$XDG_STATE_HOME/magumu`，默认 `~/.local/state/magumu` | `$XDG_CACHE_HOME/magumu`，默认 `~/.cache/magumu` |
+| macOS | `~/Library/Application Support/magumu` | 配置目录的 `state/` | `~/Library/Caches/magumu` |
+| Windows | Known Folder API 返回的 Roaming AppData 下 `magumu` | Local AppData 下 `magumu/state` | Local AppData 下 `magumu/cache` |
 
 空 XDG 变量等同未设置；相对路径会明确报错。新建 Unix 目录使用 0700，不修改已有目录权限。Windows 使用系统当前用户目录和继承 ACL，不宣称 Unix mode 可替代 Windows ACL
 
-发现与新布局不同的旧状态目录时只提示，绝不移动、覆盖或删除历史。通过 `--journal /旧路径/会话.jsonl` 明确打开旧会话。`--memory` 只关闭会话持久化；完全不落盘还需 `--no-log`
+发现默认路径将跳过旧状态或配置时会终止启动并提示显式迁移。
+运行 `magumu migrate --dry-run` 预览，确认后用 `--apply` 备份、校验并复制；
+原件保留，已有目标拒绝覆盖。项目目录另用 `--project PATH` 明确选择。
+详细步骤见[旧数据迁移](MIGRATION.md)。通过 `--journal /旧路径/会话.jsonl`
+仍可明确打开旧会话。`--memory` 只关闭会话持久化；完全不落盘还需 `--no-log`
 
 ## 选择配置
 
@@ -22,12 +26,12 @@
 
 1. 内置离线默认值
 2. 配置目录的 `config.json`
-3. 明确批准的项目根下 `.next-agents/config.json`
+3. 明确批准的项目根下 `.magumu/config.json`
 4. 本次 CLI 选项：工作区、Journal、日志和按键等
 
 项目配置和指令默认不读。`--trust-project` 明确批准当前工作树的项目来源，仅对本进程有效；项目 JSON 或 AGENTS.md 不能自行授予信任。Git linked worktree 与 jj workspace 各有独立边界，另一个工作树不会继承当前批准
 
-`--config FILE` 优先于 `NEXT_AGENTS_CONFIG`。任一显式选择存在时，它是唯一外部配置文件，不混入自动全局/项目配置。显式文件不存在或损坏直接失败；自动文件缺失可跳过，存在但损坏同样失败
+`--config FILE` 优先于 `MAGUMU_CONFIG`。任一显式选择存在时，它是唯一外部配置文件，不混入自动全局/项目配置。显式文件不存在或损坏直接失败；自动文件缺失可跳过，存在但损坏同样失败
 
 对象递归合并，数组整体替换。例如后层 `roles` 会替换前层全部角色，`tools: []` 明确清空工具；`roles: []` 则违反至少一个角色的约束。省略表示继承；null 只允许在明确可空的字段，例如 `timeouts.read_idle_ms: null` 表示无限等待，不表示继承或删除
 
@@ -35,10 +39,15 @@
 
 每份文件的 `components[].path` 与 `roles[].system_prompt_file` 先按该来源文件目录解析，再参与合并。CLI 相对路径仍相对启动目录，不因 `--workspace` 改变。自动来源的符号链接不能逃逸已批准根；提示词也受该根限制
 
+省略 `components[].backend_version` 时，宿主从同一配置中明确的 Backend
+发布身份或 `requires` 引用唯一解析消费方 major；多个候选明确报歧义。
+Backend/Adapter 目标的版本仍属于生产者协议身份，默认值来自对应工厂合同；
+Provider 的 Adapter 引用则按实际发布服务唯一解析，用户无需重复填写 major
+
 ```sh
-cargo run -p next-agents -- --config dist/config.example.json
-cargo run -p next-agents -- --trust-project --memory
-cargo run -p next-agents -- --memory --no-log
+cargo run -p magumu -- --config dist/config.example.json
+cargo run -p magumu -- --trust-project --memory
+cargo run -p magumu -- --memory --no-log
 ```
 
 无模型时仍可打开配置引导；生成操作返回 `NoAvailableModel`，不会产生模拟回答。模型目录操作见[模型目录](MODELS.md)，字段说明由 `config docs` 从所属Schema导出
@@ -99,7 +108,7 @@ Responses只覆盖reasoning.effort，保留reasoning的其他选项。
 
 - 全局：配置目录的 `AGENTS.md`
 - 项目：当前 agent.workspace 所在工作树根，到明确活动目录的祖先链，每层 `AGENTS.md` 浅到深累加
-- APPEND：可信项目根 `.next-agents/APPEND_SYSTEM.md` 优先；缺失或项目未批准时，回退配置目录的 `APPEND_SYSTEM.md`
+- APPEND：可信项目根 `.magumu/APPEND_SYSTEM.md` 优先；缺失或项目未批准时，回退配置目录的 `APPEND_SYSTEM.md`
 
 无版本库时，以 agent.workspace 自身为边界。工具读取文件不会改变所有 agent 的活动目录；启动不会递归扫描子目录。应用适配器以各 agent.workspace 作为活动目录，额外活动目录可通过公开的结构化 `InstructionScope` 接口明确选择。新工作区只在第一次请求时发现自己的祖先链，随后使用冻结快照；已发现的全局规则沿用当前已发布版本
 
@@ -114,8 +123,8 @@ system顺序固定为：宿主协议 → 全局/项目规则 → role section �
 ## 查看来源
 
 ```sh
-cargo run -p next-agents -- --config-sources
-cargo run -p next-agents -- --instruction-sources
+cargo run -p magumu -- --config-sources
+cargo run -p magumu -- --instruction-sources
 ```
 
 查询后退出，不启动模型、日志或 Journal。TUI 使用 `/config-sources`、`/inspect instructions` 和 `/inspect instructions reload`；指令页按全局/项目/APPEND分组展示状态、路径、字节和摘要，普通检视只读取冻结清单，reload会重新读取并发布后续请求指令
@@ -128,14 +137,14 @@ cargo run -p next-agents -- --instruction-sources
 不会创建agent、Task、Run或知识维护任务。
 
 ```sh
-next-agents config schema --out config.schema.json
-next-agents config docs --out configuration-reference
-next-agents config check --config app/config.example.json
-next-agents config schema --component agent --out agent.schema.json
-next-agents config schema --config app/config.example.json --out selected.schema.json
-next-agents config schema --component keymap --out keymap.schema.json
-next-agents config check --component keymap --config app/keys.example.json
-next-agents config schema --component startup --out startup.schema.json
+magumu config schema --out config.schema.json
+magumu config docs --out configuration-reference
+magumu config check --config app/config.example.json
+magumu config schema --component agent --out agent.schema.json
+magumu config schema --config app/config.example.json --out selected.schema.json
+magumu config schema --component keymap --out keymap.schema.json
+magumu config check --component keymap --config app/keys.example.json
+magumu config schema --component startup --out startup.schema.json
 ```
 
 schema和docs省略--out时输出到标准输出；文档目录中的文件为configuration.md。
@@ -230,10 +239,10 @@ Backend 的 backend_options_schema 描述其语言实例 backend_options，按�
 空对象的实际默认处理及底层资源限制仍由 Backend 执行。
 
 ```sh
-next-agents config schema --config config.json --out selected.schema.json
-next-agents config schema --config config.json --component component.greeting
-next-agents config docs --config config.json --component component.greeting
-next-agents config check --config config.json
+magumu config schema --config config.json --out selected.schema.json
+magumu config schema --config config.json --component component.greeting
+magumu config docs --config config.json --component component.greeting
+magumu config check --config config.json
 ```
 
 完整包按组件隔离 definitions，同名定义不覆盖。集合或发布物变化后应重新导出。

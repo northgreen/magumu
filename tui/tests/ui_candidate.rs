@@ -2,8 +2,8 @@
 mod support;
 use composition_compat::{Definition, Loader};
 use composition_core::{DiscoveryChange, RealmId, View};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
@@ -177,7 +177,7 @@ fn candidate(fail: bool) -> String {
         }
     )
 }
-fn stable(snapshot: &next_tui::components::DesktopSnapshot) -> serde_json::Value {
+fn stable(snapshot: &magumu_tui::components::DesktopSnapshot) -> serde_json::Value {
     serde_json::json!({
         "buffers": snapshot.buffers,
         "windows": snapshot.windows,

@@ -342,7 +342,7 @@ def main():
             evidence = run(terminal, root, package, frozen)
             terminal.close()
             evidence["terminal_restored"] = True
-            destination = os.environ.get("NEXT_DUAL_PTY_EVIDENCE")
+            destination = os.environ.get("MAGUMU_DUAL_PTY_EVIDENCE")
             if destination:
                 Path(destination).write_text(
                     json.dumps(

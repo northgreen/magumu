@@ -6,8 +6,8 @@ use crate::scene::text::{Line, Span, Style};
 use blocks::BlockExt;
 pub use blocks::ToolRef;
 pub(crate) use blocks::{NativeBlock, NativeTable};
-use next_agent::{Error, Result};
-pub use next_tool_presenter::document::{
+use magumu_agent::{Error, Result};
+pub use magumu_tool_presenter::document::{
     Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,
 };
 use ratatui::{layout::Alignment, style::Modifier};

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub struct KnowledgeSettings {
     /// 默认关闭的维护策略与持久费用限制。
-    pub maintenance: next_knowledge::MaintenanceConfig,
+    pub maintenance: magumu_knowledge::MaintenanceConfig,
     /// 显式检索、Git 档案与条件检查绑定。
     pub retrieval: RetrievalConfig,
     /// 仅保留检索引用的连接声明，凭据仍是环境变量引用。
@@ -32,13 +32,13 @@ impl KnowledgeSettings {
     pub fn validate(&self) -> crate::Result<()> {
         self.retrieval.validate(&self.providers)?;
         self.retrieval.validate_project_budget(&self.maintenance)?;
-        next_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.maintenance)?)
+        magumu_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.maintenance)?)
             .map_err(|error| crate::Error::Configuration(error.to_string()))?;
         Ok(())
     }
 
     /// 在组合边缘选择模型预算和检索所需 Provider，不启动后台工作。
-    pub fn new(maintenance: next_knowledge::MaintenanceConfig, agent: &AgentSettings) -> Self {
+    pub fn new(maintenance: magumu_knowledge::MaintenanceConfig, agent: &AgentSettings) -> Self {
         let model = agent.providers.iter().find_map(|provider| {
             provider
                 .models

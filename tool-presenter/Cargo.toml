@@ -1,11 +1,11 @@
 [package]
-name = "next_tool_presenter"
+name = "magumu_tool_presenter"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
 composition_compat.workspace = true
-next_agent.workspace = true
+magumu_agent.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync"] }

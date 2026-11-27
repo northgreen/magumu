@@ -49,7 +49,7 @@ impl TokenInput {
 pub struct ModelRequest {
     /// 当前用途的显式推理覆盖；None继承模型参数，不改变工具权限。
     #[serde(default)]
-    pub thinking: Option<next_knowledge::Thinking>,
+    pub thinking: Option<magumu_knowledge::Thinking>,
     /// 持久会话缓存身份；None 不发送会话键。最终按 Provider/模型再次隔离。
     #[serde(default)]
     pub cache_key: Option<String>,

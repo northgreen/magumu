@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """真实Linux PTY回归：粘贴、派发、缩放、取消及正常/panic终端恢复。
-先构建 cargo build -p next-agents，再运行 python3 app/tests/pty_smoke.py
+先构建 cargo build -p magumu，再运行 python3 app/tests/pty_smoke.py
 """
 
 import errno
@@ -21,12 +21,12 @@ import time
 from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
 def run(panic=False):
     """每轮独立临时Journal/日志，比较原始termios并在finally回收进程与fd。"""
-    with tempfile.TemporaryDirectory(prefix="next-agents-pty-") as directory, \
+    with tempfile.TemporaryDirectory(prefix="magumu-pty-") as directory, \
             scripted_model(directory) as configuration:
         journal = Path(directory) / "journal.jsonl"
         master, slave = pty.openpty()
@@ -62,7 +62,7 @@ def run(panic=False):
                 "XDG_CONFIG_HOME": str(Path(directory) / "global"),
                 "XDG_STATE_HOME": str(Path(directory) / "state"),
                 "XDG_CACHE_HOME": str(Path(directory) / "cache"),
-                **({"NEXT_AGENTS_TEST_PANIC": "1"} if panic else {}),
+                **({"MAGUMU_TEST_PANIC": "1"} if panic else {}),
             },
         )
         output = bytearray()
@@ -139,7 +139,7 @@ def run(panic=False):
                     "PTY PASS: panic restores terminal flags and alternate screen"
                 )
                 return
-            until(lambda: b"NEXT / AGENTS" in output, "first frame")
+            until(lambda: b"MAGUMU" in output, "first frame")
             # 命令候选只填入，不执行；模型别名参数输入后才提交
             output.clear()
             send("/mo")

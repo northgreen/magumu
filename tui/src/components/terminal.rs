@@ -9,7 +9,7 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, enable_raw_mode},
 };
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 use ratatui::{Terminal, backend::CrosstermBackend};
 use std::{
     cell::RefCell,

@@ -211,7 +211,7 @@ impl SkillCatalog {
             roots.extend(self.extra.clone());
         }
         if trusted {
-            roots.push(self.project.root.join(".next-agents/skills"));
+            roots.push(self.project.root.join(".magumu/skills"));
         }
         roots
     }
@@ -224,7 +224,7 @@ impl SkillCatalog {
         for root in self.roots(trusted) {
             let anchor = if root == self.global.join("skills") {
                 &self.global
-            } else if root == self.project.root.join(".next-agents/skills") {
+            } else if root == self.project.root.join(".magumu/skills") {
                 &self.project.root
             } else {
                 &root

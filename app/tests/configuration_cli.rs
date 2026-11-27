@@ -1,5 +1,5 @@
 //! 配置工具必须在业务启动前退出，不创建历史、状态目录或远程Schema请求。
-use next_agent::Config;
+use magumu_agent::Config;
 use serde_json::{Value, json};
 use std::{
     net::TcpListener,
@@ -8,7 +8,7 @@ use std::{
 };
 
 fn run(root: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    Command::new(env!("CARGO_BIN_EXE_magumu"))
         .args(arguments)
         .current_dir(root)
         .env("HOME", root.join("home"))
@@ -38,7 +38,7 @@ fn schema_and_docs_export_the_declared_documentation_without_starting_the_app() 
         schema["$id"]
             .as_str()
             .unwrap()
-            .starts_with("urn:next-agents:configuration:application:")
+            .starts_with("urn:magumu:configuration:application:")
     );
     let repeated = run(root, &["config", "schema"]);
     success(&repeated);

@@ -152,7 +152,7 @@ pub fn prompt_cache_scope(project: &str, session: u64, purpose: &str) -> Option<
         return None;
     }
     Some(digest(&[
-        "next-agents-cache-v1",
+        "magumu-cache-v1",
         project,
         &session.to_string(),
         purpose,

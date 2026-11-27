@@ -26,7 +26,7 @@ pub(super) fn ready(source: &str) -> String {
         .map(|(_, preview)| preview.clone())
         .unwrap_or_else(|| fold(source))
 }
-pub(super) async fn prepare(sources: Vec<String>) -> next_agent::Result<()> {
+pub(super) async fn prepare(sources: Vec<String>) -> magumu_agent::Result<()> {
     if sources.is_empty() {
         return Ok(());
     }
@@ -52,7 +52,7 @@ pub(super) async fn prepare(sources: Vec<String>) -> next_agent::Result<()> {
         }
     })
     .await
-    .map_err(|error| next_agent::Error::Protocol(format!("工具摘要计算任务失败：{error}")))
+    .map_err(|error| magumu_agent::Error::Protocol(format!("工具摘要计算任务失败：{error}")))
 }
 fn format(source: &str) -> String {
     let parsed = serde_json::from_str::<serde_json::Value>(source).ok();

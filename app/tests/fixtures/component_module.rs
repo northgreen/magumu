@@ -5,8 +5,8 @@ use composition_native::{
     sdk::{Host, Module, NativeEffect},
     typed::NativeValue,
 };
-use next_agent::{ModelEvent, TokenInput};
-use next_tui::{
+use magumu_agent::{ModelEvent, TokenInput};
+use magumu_tui::{
     SlashCommand,
     components::{action_registry, command_registry},
     scene,
@@ -148,7 +148,7 @@ async fn activate_panel(
             let reply = if keys {
                 Wire::String("NativeCommandComplete".into())
             } else {
-                Ok::<_, next_agent::Error>(command_registry::Execution::Notice(
+                Ok::<_, magumu_agent::Error>(command_registry::Execution::Notice(
                     "NativeCommandComplete".into(),
                 ))
                 .into_wire()?
@@ -166,12 +166,12 @@ async fn activate_panel(
             ],
         )
         .await?;
-        let mut config = next_tui::keymap::Config::default();
-        config.buffers.push(next_tui::keymap::BufferRule {
+        let mut config = magumu_tui::keymap::Config::default();
+        config.buffers.push(magumu_tui::keymap::BufferRule {
             minor_modes: vec![],
             buffer: "late.native.panel".into(),
             mode: None,
-            bindings: vec![next_tui::keymap::Binding::action(
+            bindings: vec![magumu_tui::keymap::Binding::action(
                 &["F2"],
                 "late.native.probe",
             )],
@@ -197,7 +197,7 @@ async fn activate_panel(
     Ok(NativeEffect::read(Wire::Null))
 }
 async fn register_argument(host: &Host, registry: u64, handler: Wire) -> Result<(), String> {
-    use next_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity};
+    use magumu_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity};
     let syntax = CommandSyntax::sequence(vec![ArgumentSpec::required(
         "原生值", ArgumentKind::Entity(Entity::Custom("late-native".into())),
     )]);
@@ -209,7 +209,7 @@ async fn register_argument(host: &Host, registry: u64, handler: Wire) -> Result<
             let values = vec![command_registry::CompleteValue { revision: 1,
                 value: "native value".into(), label: "原生值".into(),
                 description: format!("晚编译 · {}", input.parameter) }];
-            Ok(NativeEffect::read(Ok::<_, next_agent::Error>(values).into_wire()?))
+            Ok(NativeEffect::read(Ok::<_, magumu_agent::Error>(values).into_wire()?))
         })
     })?;
     host.call(registry, "register_completed", vec![spec.into_wire()?, handler, completer]).await?;
@@ -218,7 +218,7 @@ async fn register_argument(host: &Host, registry: u64, handler: Wire) -> Result<
 fn module() -> Module {
     let model = std::env::var("FIXTURE_KIND").unwrap_or_default() == "model";
     let descriptor = if model {
-        next_agent::components::model::contract("demo")
+        magumu_agent::components::model::contract("demo")
     } else {
         Contract {
             interface: id("late", "panel", 1),
@@ -272,7 +272,7 @@ fn module() -> Module {
                     Ok(NativeEffect::read(Wire::Unsigned(size as u64)))
                 }
                 "generate" => {
-                    let _request = next_agent::ModelRequest::from_wire(args.remove(0))?;
+                    let _request = magumu_agent::ModelRequest::from_wire(args.remove(0))?;
                     let observer = capability(args.remove(0))?;
                     for event in [
                         ModelEvent::Text("NATIVE_MODEL_VERSION".into()),
@@ -281,11 +281,11 @@ fn module() -> Module {
                         let reply = host
                             .call(observer, "push", vec![event.into_wire()?])
                             .await?;
-                        Result::<(), next_agent::Error>::from_wire(reply)?
+                        Result::<(), magumu_agent::Error>::from_wire(reply)?
                             .map_err(|error| error.to_string())?;
                     }
                     Ok(NativeEffect::read(
-                        Ok::<(), next_agent::Error>(()).into_wire()?,
+                        Ok::<(), magumu_agent::Error>(()).into_wire()?,
                     ))
                 }
                 _ => Err("unknown method".into()),

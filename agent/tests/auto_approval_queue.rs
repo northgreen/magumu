@@ -1,7 +1,7 @@
 use composition_compat::{
     ComponentValue, Contract, Effect, InterfaceId, Method, Object, Shape, Value as Wire,
 };
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::json;
 use std::{
     cell::RefCell,

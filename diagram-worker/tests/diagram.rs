@@ -1,6 +1,6 @@
 //! 真实隔离worker与core DTO调用；仅合成源码，不读取配置/用户数据或联网
 use composition_host::Application;
-use next_tui::diagram::{self, Failure, Generation, Options, Request};
+use magumu_tui::diagram::{self, Failure, Generation, Options, Request};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthStr;
 
@@ -52,17 +52,17 @@ async fn diagram_core_matrix_and_exact_graphemes() {
     let _workers = HOST_WORKERS.lock().await;
     tokio::task::LocalSet::new()
         .run_until(async {
-            assert!(std::path::Path::new(env!("CARGO_BIN_EXE_next-diagram-worker")).exists());
+            assert!(std::path::Path::new(env!("CARGO_BIN_EXE_magumu-diagram-worker")).exists());
             // 生产查找也必须指向Cargo为本测试构建的worker，拒绝外部旧产物覆盖。
-            assert!(std::env::var_os("NEXT_AGENTS_DIAGRAM_WORKER").is_none());
+            assert!(std::env::var_os("MAGUMU_DIAGRAM_WORKER").is_none());
             let directory = std::env::current_exe().unwrap();
             let adjacent = directory.parent().unwrap().parent().unwrap().join(format!(
-                "next-diagram-worker{}",
+                "magumu-diagram-worker{}",
                 std::env::consts::EXE_SUFFIX
             ));
             assert_eq!(
                 adjacent.canonicalize().unwrap(),
-                std::path::Path::new(env!("CARGO_BIN_EXE_next-diagram-worker"))
+                std::path::Path::new(env!("CARGO_BIN_EXE_magumu-diagram-worker"))
                     .canonicalize()
                     .unwrap(),
             );

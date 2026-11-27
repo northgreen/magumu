@@ -3,7 +3,7 @@
 //! Loader 读取可信祖先链，Store 持有已发布 Rc；请求不从磁盘拼接新正文
 //! reload 整批读取、验证后一次发布；失败时旧 Rc、generation 和 digest 不变
 use super::{SourceError, SourceErrorKind, SourceResult, configuration::digest, files::read_text};
-use next_agent::instructions::{InstructionSection, InstructionSnapshot, InstructionSource};
+use magumu_agent::instructions::{InstructionSection, InstructionSnapshot, InstructionSource};
 use std::{
     cell::RefCell,
     collections::BTreeSet,
@@ -110,7 +110,7 @@ impl InstructionLoader {
         draft: &mut Draft,
         frozen: Option<&InstructionSnapshot>,
     ) -> SourceResult<()> {
-        let append = self.project.root.join(".next-agents/APPEND_SYSTEM.md");
+        let append = self.project.root.join(".magumu/APPEND_SYSTEM.md");
         let loaded = draft.optional(&append, &self.project.root, "append", self.project.trusted)?;
         if !loaded {
             let append = self.global.join("APPEND_SYSTEM.md");

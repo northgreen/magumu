@@ -56,7 +56,7 @@ impl Engine {
                     .source_deleted(&reference)
                     .map_err(Error::Knowledge)?
                 {
-                    return Err(Error::Knowledge(next_knowledge::Error::DeletedSource));
+                    return Err(Error::Knowledge(magumu_knowledge::Error::DeletedSource));
                 }
             }
         }

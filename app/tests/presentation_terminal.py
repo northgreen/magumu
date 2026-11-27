@@ -16,7 +16,7 @@ import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", TARGET / "debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", TARGET / "debug/magumu"))
 
 
 class Terminal:
@@ -121,7 +121,7 @@ class Terminal:
                 )
         log = self.root / "log/diagnostic.jsonl"
         diagnostics = log.read_text()[-20000:] if log.exists() else ""
-        destination = os.environ.get("NEXT_PRESENTATION_EVIDENCE")
+        destination = os.environ.get("MAGUMU_PRESENTATION_EVIDENCE")
         if destination:
             Path(destination + ".failure.json").write_text(
                 json.dumps(

@@ -1,13 +1,13 @@
 //! 配色来源是独立core提供者；坏替换保留原主题，内容组件不获得控制入口
 use composition_compat::{ComponentValue, Effect, Object};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, theme_provider},
 };
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
-fn theme(cyclic: bool) -> next_tui::scene::highlight::Theme {
-    use next_tui::scene::highlight::{Assignment, Theme};
+fn theme(cyclic: bool) -> magumu_tui::scene::highlight::Theme {
+    use magumu_tui::scene::highlight::{Assignment, Theme};
     let (name, assignment) = if cyclic {
         ("a", Assignment::Link { group: "a".into() })
     } else {

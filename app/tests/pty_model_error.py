@@ -94,7 +94,7 @@ def main(truncated=False):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-agents-error-") as directory:
+        with tempfile.TemporaryDirectory(prefix="magumu-error-") as directory:
             root = Path(directory)
             endpoint = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
             config = {
@@ -156,7 +156,7 @@ def main(truncated=False):
             process = subprocess.Popen(
                 [
                     os.environ.get(
-                        "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                        "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                     ),
                     "--config",
                     str(config_path),
@@ -206,7 +206,7 @@ def main(truncated=False):
                 raise AssertionError(output[-3000:])
 
             try:
-                until(lambda: b"NEXT / AGENTS" in output)
+                until(lambda: b"MAGUMU" in output)
                 os.write(master, "你好\r".encode())
                 until(
                     lambda: any(

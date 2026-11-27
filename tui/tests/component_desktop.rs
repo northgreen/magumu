@@ -1,7 +1,7 @@
 mod support;
 use composition_compat::{Definition, Loader, Value};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
@@ -56,7 +56,7 @@ async fn replacing_a_builtin_content_provider_changes_the_actual_rendered_buffer
             .find(|buffer| buffer.title == format!("会话 {agent}"))
             .unwrap()
             .id;
-        let name = next_tui::components::content::interface(next_tui::BufferKind::Conversation);
+        let name = magumu_tui::components::content::interface(magumu_tui::BufferKind::Conversation);
         let old = application.provider(&name).await.unwrap().unwrap();
         // 只替换内容提供者；下面必须仍找到同一 Buffer 和未发送草稿。
         application.retire(old.fiber).await.unwrap();

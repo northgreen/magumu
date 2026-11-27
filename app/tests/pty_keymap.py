@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
     """隔离配置运行PTY；验证按键路由未创建任务并回收进程与fd。"""
-    with tempfile.TemporaryDirectory(prefix="next-keymap-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="magumu-keymap-") as temporary:
         directory = Path(temporary)
         config = {
             "modes": {
@@ -46,7 +46,7 @@ def main():
 
         process = subprocess.Popen(
             [
-                os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
+                os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
                 "--memory",
                 "--workspace",
                 temporary,
@@ -110,7 +110,7 @@ def main():
             return result
 
         try:
-            until(lambda: "NEXT / AGENTS" in visible(), "startup")
+            until(lambda: "MAGUMU" in visible(), "startup")
             send("draft")
             until(lambda: "draft" in visible(), "editable default")
             send("\x1bOQ")  # F2 -> browse

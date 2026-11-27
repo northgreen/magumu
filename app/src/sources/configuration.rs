@@ -4,7 +4,7 @@
 //! 只合并已出现的键；数组整体替换，null 保留给严格类型检查
 use super::{SourceError, SourceErrorKind, SourceResult, UserDirectories, files::read_text};
 use crate::configuration::discovery;
-use next_agent::Config;
+use magumu_agent::Config;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -16,11 +16,11 @@ use std::{
 pub struct ConfigSelection {
     /// CLI 优先于环境；显式选择后不再读取隐式文件。
     pub explicit: Option<PathBuf>,
-    /// CLI 未指定路径时采用的 NEXT_AGENTS_CONFIG 值
+    /// CLI 未指定路径时采用的 MAGUMU_CONFIG 值
     pub environment: Option<PathBuf>,
     /// 全局配置来源目录；不在加载过程中创建目录
     pub directories: UserDirectories,
-    /// 自动模式下寻找 .next-agents/config.json 的项目根
+    /// 自动模式下寻找 .magumu/config.json 的项目根
     pub project: PathBuf,
     /// 是否允许读取项目配置，由可信 CLI 决定
     pub project_trusted: bool,
@@ -105,7 +105,7 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
             &mut state,
             merge_policy,
         )?;
-        let path = selection.project.join(".next-agents/config.json");
+        let path = selection.project.join(".magumu/config.json");
         if selection.project_trusted {
             apply_optional(
                 &path,
@@ -234,7 +234,7 @@ fn validate_document(value: &Value, path: &Path, final_layer: bool) -> SourceRes
         .and_then(|definition| {
             definition
                 .validate(value)
-                .map_err(|error| next_agent::Error::Configuration(error.to_string()))
+                .map_err(|error| magumu_agent::Error::Configuration(error.to_string()))
         })
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
 }

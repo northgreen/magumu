@@ -15,12 +15,12 @@ $ErrorActionPreference = 'Stop'
 function cargo {
     $Command = $args -join ' '
     if ($Command -match
-        '^build --profile (dev|release) -p next-agents -p next_diagram_worker --bins$') {
+        '^build --profile (dev|release) -p magumu -p magumu_diagram_worker --bins$') {
         $global:LASTEXITCODE = 0
         return
     }
     # PowerShell函数把--当成解析分隔符，不把它留在$args；真实native cargo仍接收它。
-    if ($Command -notmatch '^run --profile (dev|release) -p next-agents config (schema|docs) ') {
+    if ($Command -notmatch '^run --profile (dev|release) -p magumu config (schema|docs) ') {
         throw "unexpected cargo arguments: $Command"
     }
     $OutputIndex = [Array]::IndexOf($args, '--out')
@@ -40,7 +40,7 @@ function cargo {
 Set-Location -LiteralPath $env:PACKAGE_TEST_CALLER
 & $env:PACKAGE_TEST_SCRIPT -Destination $env:PACKAGE_TEST_DESTINATION
 """
-BINARIES = ("next-agents.exe", "next-diagram-worker.exe")
+BINARIES = ("magumu.exe", "magumu-diagram-worker.exe")
 
 
 def prepare_repository(root):
@@ -97,7 +97,7 @@ class PackagePaths(unittest.TestCase):
         """核对相对/绝对安装目录与相对target，并逐字比较复制产物。"""
         name = f"install space & [literal] {profile} {absolute}"
         destination = self.caller / name
-        self.env["NEXT_AGENTS_PROFILE"] = profile
+        self.env["MAGUMU_PROFILE"] = profile
         self.env["PACKAGE_TEST_DESTINATION"] = (
             str(destination) if absolute else name
         )
@@ -123,7 +123,7 @@ class PackagePaths(unittest.TestCase):
         self.assertEqual(
             sorted(path.name for path in (destination / "schema").iterdir()),
             [f"{section}.schema.json" for section in
-             ["agent", "application", "keymap", "knowledge", "startup", "theme"]],
+             ["agent", "application", "keymap", "knowledge", "skills", "startup", "theme"]],
         )
         self.assertIn("reference", (destination / "reference/configuration.md").read_text())
 
@@ -133,10 +133,10 @@ class PackagePaths(unittest.TestCase):
         self.assertNotIn("Invoke-Expression", source)
         self.assertNotIn("cmd /c", source)
         self.assertIn("& cargo build --profile $Profile", source)
-        self.assertIn("'next-agents.exe', 'next-diagram-worker.exe'", source)
+        self.assertIn("'magumu.exe', 'magumu-diagram-worker.exe'", source)
         self.assertIn("Copy-Item -LiteralPath", source)
-        self.assertIn("-p next-agents -- config schema", source)
-        self.assertIn("-p next-agents -- config docs", source)
+        self.assertIn("-p magumu -- config schema", source)
+        self.assertIn("-p magumu -- config docs", source)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 //! 配置Schema与运行时共用任务路由字段和严格JSON解析。
 use composition_config::Definition;
-use next_agent::Config;
+use magumu_agent::Config;
 use serde_json::json;
 
 #[test]

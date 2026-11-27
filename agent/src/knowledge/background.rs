@@ -1,6 +1,6 @@
 //! 默认关闭的宿主维护生命周期；关闭先撤权、取消并等待模型作用域回收。
 use super::*;
-use next_knowledge::{
+use magumu_knowledge::{
     ClosedPrefix, JobKind, MaintenanceAction, MaintenanceRunner, Publication, SystemClock,
 };
 use tokio::sync::oneshot;

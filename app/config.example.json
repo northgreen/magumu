@@ -1,4 +1,5 @@
 {
+  "$schema": "schema/application.schema.json",
   "theme": {
     "theme": "mocha",
     "color_mode": "auto",

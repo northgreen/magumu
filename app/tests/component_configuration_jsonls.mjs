@@ -15,8 +15,8 @@ const { getLanguageService } = await import(
   new URL(languageServicePath, import.meta.url),
 );
 const { TextDocument } = require('vscode-languageserver-textdocument');
-const binary = resolve(process.argv[2] || 'target/debug/next-agents');
-const directory = mkdtempSync(join(tmpdir(), 'next-component-jsonls-'));
+const binary = resolve(process.argv[2] || 'target/debug/magumu');
+const directory = mkdtempSync(join(tmpdir(), 'magumu-component-jsonls-'));
 const uri = 'file:///configuration.json';
 const schemaUri = 'inmemory://selected/schema';
 let selectedSchema;

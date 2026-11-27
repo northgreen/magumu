@@ -20,7 +20,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(
-    os.environ.get("NEXT_AGENTS_TEST_BINARY", ROOT / "target/debug/next-agents")
+    os.environ.get("MAGUMU_TEST_BINARY", ROOT / "target/debug/magumu")
 )
 
 
@@ -182,7 +182,7 @@ def snapshot(path):
 
 def main():
     """必须由调用方先建立隔离显示服务，禁止覆盖用户剪贴板"""
-    backend = os.environ["NEXT_AGENTS_ISOLATED_CLIPBOARD"]
+    backend = os.environ["MAGUMU_ISOLATED_CLIPBOARD"]
     assert backend in ("wayland", "x11")
     command = (
         ["wl-copy", "--foreground", "--type", "image/png"]
@@ -202,7 +202,7 @@ def main():
     thread.start()
     terminal = None
     try:
-        with tempfile.TemporaryDirectory(prefix="next-images-pty-") as directory:
+        with tempfile.TemporaryDirectory(prefix="magumu-images-pty-") as directory:
             root = Path(directory)
             config = root / "config.json"
             config.write_text(
@@ -236,7 +236,7 @@ def main():
             )
             journal = root / "journal.jsonl"
             terminal = Terminal(root, config, journal)
-            terminal.wait(lambda: b"NEXT / AGENTS" in terminal.output, "启动")
+            terminal.wait(lambda: b"MAGUMU" in terminal.output, "启动")
             terminal.send(b"\x1bv")
             terminal.wait(lambda: "[附件1" in terminal.visible(), "图片草稿")
             assert Model.calls == 0

@@ -1,7 +1,7 @@
 use composition_compat::{ComponentValue, Effect, Object};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings, BufferKind,
     components::{DesktopSession, InputAction, content},
 };
@@ -51,7 +51,7 @@ async fn typing_and_resize_reuse_content_but_snapshot_and_provider_changes_inval
                                 count.set(count.get() + 1);
                                 Box::pin(async {
                                     Ok(Effect::read(
-                                        Some(next_tui::components::Document::text(
+                                        Some(magumu_tui::components::Document::text(
                                             "CACHED_PROJECTION",
                                         ))
                                         .into_value()?,

@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use futures_util::future::LocalBoxFuture;
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::{cell::Cell, rc::Rc};
 use tokio_util::sync::CancellationToken;
 

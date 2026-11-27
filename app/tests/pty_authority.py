@@ -21,7 +21,7 @@ import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", TARGET / "debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", TARGET / "debug/magumu"))
 
 
 class Model(BaseHTTPRequestHandler):
@@ -96,7 +96,7 @@ def main():
     """固定宿主映像后晚编译候选，经PTY验证迁移和撤权并回收测试产物。"""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory(prefix="next-authority-2026-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="magumu-authority-2026-") as temporary:
         root = Path(temporary)
         # 测试自己的固定宿主映像；共享target允许其他工作树更新app产物
         binary = root / "fixed-host"
@@ -231,7 +231,7 @@ def main():
             assert hashlib.sha256(binary.read_bytes()).hexdigest() == before
 
         try:
-            until(lambda: "NEXT / AGENTS" in visible(), "固定宿主先启动")
+            until(lambda: "MAGUMU" in visible(), "固定宿主先启动")
             command("http probe", "AUTHORITY_HTTP_ONCE")
             assert len(Model.requests) == 1
             package = root / "backend"
@@ -249,7 +249,7 @@ path="contract.rs"
 [dependencies]
 composition_compat={{path={json.dumps(str(ROOT / "compat"))}}}
 composition_native={{path={json.dumps(str(ROOT / "compat-native"))}}}
-next_tui={{path={json.dumps(str(ROOT / "tui"))}}}
+magumu_tui={{path={json.dumps(str(ROOT / "tui"))}}}
 serde_json="1"
 [profile.dev]
 debug=0
@@ -260,7 +260,7 @@ incremental=false
                 (ROOT / "app/tests/fixtures/assembly_backend.rs").read_text()
             )
             (package / "contract.rs").write_text(
-                'fn main() { println!("{}", serde_json::to_string(&next_tui::components::command_registry::contract()).unwrap()); }'
+                'fn main() { println!("{}", serde_json::to_string(&magumu_tui::components::command_registry::contract()).unwrap()); }'
             )
             build(
                 [
@@ -391,7 +391,7 @@ incremental=false
             full_path = root / "full.json"
             full_path.write_text(json.dumps(full))
             command("/component trust " + str(full_path), "已明确批准 full-assembly")
-            saved = json.loads((state / "next-agents/component-trust.json").read_text())
+            saved = json.loads((state / "magumu/component-trust.json").read_text())
             assert str(full_path.resolve()) in saved["full_product"]
             command("/component load " + str(full_path), "组件 full-assembly 已加载")
             command(
@@ -410,7 +410,7 @@ incremental=false
             )
             command("/component revoke full-assembly", "已撤销 full-assembly")
             command("/fullassembly probe", "CapabilityRevoked")
-            saved = json.loads((state / "next-agents/component-trust.json").read_text())
+            saved = json.loads((state / "magumu/component-trust.json").read_text())
             assert not saved["full_product"]
             assert len(Model.requests) == 1, "装配/失败替换/撤权不能重放Run或HTTP"
             assert hashlib.sha256(binary.read_bytes()).hexdigest() == before

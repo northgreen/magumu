@@ -1,7 +1,7 @@
 //! 严格应用配置到主题权威的字段绑定；不经过JSON或保留第二份运行状态。
 use super::ThemeSettings;
 use crate::scene::highlight::{Assignment, ColorMode, Effect, Theme};
-use next_agent::theme::{ThemeAssignment, ThemeColorMode, ThemeConfig, ThemeEffect};
+use magumu_agent::theme::{ThemeAssignment, ThemeColorMode, ThemeConfig, ThemeEffect};
 
 impl From<ThemeConfig> for ThemeSettings {
     fn from(config: ThemeConfig) -> Self {

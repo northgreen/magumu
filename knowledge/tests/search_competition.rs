@@ -1,7 +1,7 @@
 //! 两个真实维护进程与两个检索连接同时竞争临时库，采样尾延迟和索引占用。
 mod common;
 use common::*;
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::{
     process::{Child, Command},
     time::{Duration, Instant},

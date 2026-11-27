@@ -2,7 +2,7 @@
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
-use next_tui::components::{BufferClient, DesktopClient, command_registry};
+use magumu_tui::components::{BufferClient, DesktopClient, command_registry};
 use std::{path::PathBuf, rc::Rc};
 
 #[derive(composition_host::Component)]
@@ -13,9 +13,9 @@ struct Commands {
     #[inject]
     desktop: DesktopClient,
     #[input]
-    application: next_agent::Application,
+    application: magumu_agent::Application,
     #[input]
-    providers: Vec<next_agent::ProviderConfig>,
+    providers: Vec<magumu_agent::ProviderConfig>,
     #[input]
     directory: PathBuf,
 }
@@ -27,8 +27,8 @@ impl Commands {
     }
 }
 struct Handler {
-    application: next_agent::Application,
-    providers: Vec<next_agent::ProviderConfig>,
+    application: magumu_agent::Application,
+    providers: Vec<magumu_agent::ProviderConfig>,
     directory: PathBuf,
     buffer: BufferClient,
 }
@@ -38,7 +38,7 @@ impl Handler {
     pub async fn invoke(
         &self,
         request: command_registry::Invocation,
-    ) -> composition_compat::Result<next_agent::Result<command_registry::Execution>> {
+    ) -> composition_compat::Result<magumu_agent::Result<command_registry::Execution>> {
         tracing::debug!(
             event = "model_discovery_command_started",
             "处理模型候选命令"
@@ -49,7 +49,7 @@ impl Handler {
             ["/models", action @ ("discover" | "list")] => (*action, None),
             ["/models", action @ ("discover" | "list"), provider] => (*action, Some(*provider)),
             _ => {
-                return Ok(Err(next_agent::Error::InvalidArguments(
+                return Ok(Err(magumu_agent::Error::InvalidArguments(
                     "/models list|discover [provider]".into(),
                 )));
             }
@@ -74,8 +74,8 @@ impl Handler {
         )))
     }
 }
-fn syntax(providers: &[next_agent::ProviderConfig]) -> next_tui::command_syntax::CommandSyntax {
-    use next_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Route};
+fn syntax(providers: &[magumu_agent::ProviderConfig]) -> magumu_tui::command_syntax::CommandSyntax {
+    use magumu_tui::command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Route};
     let names: Vec<_> = providers
         .iter()
         .filter(|p| p.discovery.is_some())
@@ -120,7 +120,7 @@ async fn activate(
     instance
         .registry
         .register(
-            next_tui::SlashCommand {
+            magumu_tui::SlashCommand {
                 name: "/models".into(),
                 usage: syntax.usage(),
                 syntax,
@@ -135,14 +135,14 @@ async fn activate(
 }
 /// 在 UI owner 下装配命令；构造时只读旧缓存，不创建 HTTP 连接。
 pub async fn install(
-    application: &next_agent::Application,
+    application: &magumu_agent::Application,
     owner: &GuestContext,
-    providers: Vec<next_agent::ProviderConfig>,
+    providers: Vec<magumu_agent::ProviderConfig>,
     directory: PathBuf,
-) -> next_agent::Result<()> {
+) -> magumu_agent::Result<()> {
     // 启动读取用于检查旧缓存；不因缓存缺失请求网络。
     for provider in providers.iter().filter(|p| p.discovery.is_some()) {
-        let _ = next_agent::discovery::cache::load(&directory, provider)?;
+        let _ = magumu_agent::discovery::cache::load(&directory, provider)?;
     }
     application
         .install_in::<Commands>(
@@ -154,7 +154,7 @@ pub async fn install(
             },
         )
         .await
-        .map_err(|error| next_agent::Error::Protocol(error.to_string()))?;
+        .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))?;
     Ok(())
 }
 #[cfg(test)]

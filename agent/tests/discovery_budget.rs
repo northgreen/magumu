@@ -1,5 +1,5 @@
 //! 发现与真实生成共享 Provider 并发；排队取消不得建立第二条连接。
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, rc::Rc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

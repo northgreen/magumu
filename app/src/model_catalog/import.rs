@@ -2,8 +2,8 @@
 mod materialize;
 mod provenance;
 use super::{Discovery, read_json};
+use magumu_agent::{Error, Result, model_catalog::ModelCatalog};
 use materialize::entry;
-use next_agent::{Error, Result, model_catalog::ModelCatalog};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -102,10 +102,10 @@ impl Importer {
             return Ok(());
         }
         let id = value["id"].as_str().ok_or_else(|| invalid("模型缺少id"))?;
-        if !next_agent::model_catalog::valid_provider_id(provider) {
+        if !magumu_agent::model_catalog::valid_provider_id(provider) {
             return Err(invalid("Pi供应商身份无效"));
         }
-        next_agent::model_catalog::split_reference(&format!("{provider}/{id}"))?;
+        magumu_agent::model_catalog::split_reference(&format!("{provider}/{id}"))?;
         let mut clean = serde_json::Map::new();
         if value
             .get("cost")

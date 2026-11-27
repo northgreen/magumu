@@ -30,13 +30,13 @@ Provider 所选 Adapter 必须显式导出可选发现能力。内置 Chat Compl
 
 ```sh
 # 离线查看本地缓存，不联网
-next-agents models list --provider proxy --config config.json
+magumu models list --provider proxy --config config.json
 
 # 用户显式刷新才联网；可以省略 --provider 遍历已启用发现的 Provider
-next-agents models discover --provider proxy --config config.json
+magumu models discover --provider proxy --config config.json
 
 # 测试或显式隔离缓存位置
-next-agents models list --provider proxy --config config.json --cache /tmp/models
+magumu models list --provider proxy --config config.json --cache /tmp/models
 ```
 
 TUI 中使用 `/models` 或 `/models list [provider]` 只读本地快照，使用 `/models discover [provider]` 显式刷新。参数补全使用本地 Provider 声明，不因按键访问网络。命令显示候选状态、来源摘要和最近完整成功时间，不把候选放入当前可用模型列表

@@ -1,8 +1,8 @@
 //! Lua使用公开v3能力读写视觉选项，并验证旧v2名称不能取得新契约
 mod support;
 use composition_compat::{Definition, Loader};
-use next_agent::*;
-use next_tui::{Bindings, components::DesktopSession};
+use magumu_agent::*;
+use magumu_tui::{Bindings, components::DesktopSession};
 use std::{collections::BTreeMap, rc::Rc};
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 //! 指令清单的结构化展示；路径和摘要始终为普通数据，不解释Markdown
-use next_agent::instructions::InstructionInventory;
-use next_tui::components::{Document, DocumentLine, DocumentSpan, DocumentStyle};
+use magumu_agent::instructions::InstructionInventory;
+use magumu_tui::components::{Document, DocumentLine, DocumentSpan, DocumentStyle};
 
 fn line(text: String, group: &str) -> DocumentLine {
     DocumentLine {

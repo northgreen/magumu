@@ -1,6 +1,6 @@
 //! 两个 API type 分别显式选择可选能力，复用同源 OpenAI models codec。
 use composition_compat::{GuestContext, LocalExecutor, Object};
-use next_agent::{discovery::protocol, *};
+use magumu_agent::{discovery::protocol, *};
 use std::rc::Rc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

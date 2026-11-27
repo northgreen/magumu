@@ -87,7 +87,7 @@ pub struct Projected {
 #[component_value(name = "agent.context_compression", version = 2)]
 pub struct Compression {
     /// 任务限定推理策略；只覆盖本次调用。
-    pub thinking: Option<next_knowledge::Thinking>,
+    pub thinking: Option<magumu_knowledge::Thinking>,
     /// Provider 最终请求输出上限
     pub output_limit: Option<usize>,
     /// 已授权不可变会话
@@ -128,7 +128,7 @@ pub struct HistorySearch {
 #[component_value(name = "agent.context_historian", version = 2)]
 pub struct HistorianWork {
     /// 任务限定推理策略；只覆盖本次调用。
-    pub thinking: Option<next_knowledge::Thinking>,
+    pub thinking: Option<magumu_knowledge::Thinking>,
     /// 闭合来源、代次及层预算
     pub plan: HistorianPlan,
     /// 输入硬预算与输出预留
@@ -303,7 +303,7 @@ pub(crate) async fn historian_routed(
     application: &Application,
     plan: HistorianPlan,
     models: Vec<(String, ContextBuilder, Option<usize>)>,
-    thinking: Option<next_knowledge::Thinking>,
+    thinking: Option<magumu_knowledge::Thinking>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<Vec<Compartment>> {
     let mut first_error = None;
@@ -352,7 +352,7 @@ pub(crate) fn retry_task_model(error: &Error) -> bool {
 
 struct TaskModelClient {
     inner: std::rc::Rc<dyn Model>,
-    thinking: Option<next_knowledge::Thinking>,
+    thinking: Option<magumu_knowledge::Thinking>,
 }
 impl Model for TaskModelClient {
     fn generate(
@@ -371,7 +371,7 @@ impl Model for TaskModelClient {
 fn task_model(
     application: &Application,
     name: &str,
-    thinking: Option<next_knowledge::Thinking>,
+    thinking: Option<magumu_knowledge::Thinking>,
 ) -> std::rc::Rc<dyn Model> {
     // 装饰受管客户端，仅修改任务策略；配额、取消、caller和owner保持原路径。
     std::rc::Rc::new(TaskModelClient {

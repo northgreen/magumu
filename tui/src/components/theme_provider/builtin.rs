@@ -4,7 +4,7 @@ use crate::scene::highlight::{Assignment, Effect, Theme};
 use std::collections::BTreeMap;
 
 /// 与宿主配置共用的固定内置名称，包含官方flavor及legacy
-pub const BUILTINS: &[&str] = next_agent::theme::BUILTIN_THEMES;
+pub const BUILTINS: &[&str] = magumu_agent::theme::BUILTIN_THEMES;
 
 #[derive(serde::Deserialize)]
 struct Palette {
@@ -22,7 +22,7 @@ struct Swatch {
 }
 
 /// 只返回拥有的数据；无解释器、环境探测或宿主能力隐藏在配色中
-pub fn builtin_theme(name: &str) -> next_agent::Result<Theme> {
+pub fn builtin_theme(name: &str) -> magumu_agent::Result<Theme> {
     if name == "legacy" {
         let mut theme = legacy_theme();
         aliases(&mut theme);
@@ -34,7 +34,7 @@ pub fn builtin_theme(name: &str) -> next_agent::Result<Theme> {
     let flavor = palette
         .flavors
         .get(name)
-        .ok_or_else(|| next_agent::Error::Configuration(format!("未知内置主题：{name}")))?;
+        .ok_or_else(|| magumu_agent::Error::Configuration(format!("未知内置主题：{name}")))?;
     let mut theme = Theme {
         palette: flavor
             .colors

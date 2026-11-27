@@ -1,7 +1,7 @@
 //! 只读投影测试通过真实Desktop输入/绘制入口，特意复用供应商call_id以验证原Run身份
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };

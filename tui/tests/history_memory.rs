@@ -1,6 +1,6 @@
 //! 独立进程的Rust requested-live计数；不把RSS或累计申请当作存活内存
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };

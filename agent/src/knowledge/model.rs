@@ -1,7 +1,7 @@
 //! 维护请求复用宿主Model客户端、同一信号量与取消作用域。
 use super::*;
 use futures_util::future::LocalBoxFuture;
-use next_knowledge::{JobReply, JobRequest, MaintenanceAction, MaintenanceModel, Usage};
+use magumu_knowledge::{JobReply, JobRequest, MaintenanceAction, MaintenanceModel, Usage};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -33,7 +33,7 @@ impl HostModel {
             "entries": input.entries,
             "prefix": input.prefix
         });
-        let historian_prefix = if input.kind == next_knowledge::JobKind::Historian {
+        let historian_prefix = if input.kind == magumu_knowledge::JobKind::Historian {
             Some(input.prefix.clone().ok_or(knowledge::Error::Denied)?)
         } else {
             None
@@ -183,7 +183,7 @@ impl HostModel {
                 .summaries
                 .into_iter()
                 .enumerate()
-                .map(|(index, summary)| next_knowledge::Compartment {
+                .map(|(index, summary)| magumu_knowledge::Compartment {
                     level: (index + 1) as u32,
                     summary,
                     sources: prefix.sources.clone(),

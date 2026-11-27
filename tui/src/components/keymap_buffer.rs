@@ -1,5 +1,5 @@
 //! 获授Buffer的局部键位发布边界；先合并校验，再同步替换目录和编译快照
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 /// 只在明确授予的Buffer句柄上注册；全局和desktop Hydra不对插件开放
 pub(super) fn bind(
     state: &mut crate::Ui,

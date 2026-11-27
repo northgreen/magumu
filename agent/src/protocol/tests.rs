@@ -25,7 +25,7 @@ fn portable_tool_execution_uses_mapped_wire_fields() {
         arguments: serde_json::json!({"limit": u64::MAX, "null": null}),
         state: "failed".into(),
         output: Some(serde_json::json!([true, {"text": "data"}])),
-        error: Some(Error::Knowledge(next_knowledge::Error::Timeout {
+        error: Some(Error::Knowledge(magumu_knowledge::Error::Timeout {
             operation: "checker".into(),
             millis: 42,
         })),

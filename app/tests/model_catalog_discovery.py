@@ -10,7 +10,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
 def install(root, name):
@@ -58,7 +58,7 @@ def install(root, name):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="next-pi-discovery-") as temp:
+    with tempfile.TemporaryDirectory(prefix="magumu-pi-discovery-") as temp:
         root = Path(temp)
         home = root / "home"
         home.mkdir()

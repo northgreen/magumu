@@ -4,7 +4,7 @@ use crate::{
     command_syntax::{ArgumentKind, Entity, ParameterContext, PathBase, tokenize},
 };
 use composition_compat::GuestContext;
-use next_agent::{Application, Error, Result, components::path_catalog as paths};
+use magumu_agent::{Application, Error, Result, components::path_catalog as paths};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub(crate) struct Projection {
     plan: Plan,
     pub entries: Vec<paths::Entry>,
     pub values: Vec<super::command_registry::CompleteValue>,
-    identity: Vec<next_agent::components::model_directory::Entry>,
+    identity: Vec<magumu_agent::components::model_directory::Entry>,
     expires: std::time::Instant,
 }
 impl Projection {
@@ -255,7 +255,7 @@ fn bridge(error: composition_compat::Error) -> Error {
 type Output = (
     Vec<paths::Entry>,
     Vec<super::command_registry::CompleteValue>,
-    Vec<next_agent::components::model_directory::Entry>,
+    Vec<magumu_agent::components::model_directory::Entry>,
 );
 /// 停止输入调度后先排空查询，再退役它依赖的命令目录。
 /// 不能依赖目录自身的 undo 去取消外部查询：依赖租约会阻止目录进入 undo。
@@ -279,7 +279,7 @@ async fn project(app: &Application, root: &GuestContext, plan: &Plan) -> Result<
             .map(|page| (page.entries, vec![], vec![]));
     };
     use super::command_registry as registry;
-    use next_agent::components::model_directory as models;
+    use magumu_agent::components::model_directory as models;
     let interface = if *entity == Entity::Model {
         models::INTERFACE
     } else {

@@ -1,5 +1,5 @@
 //! 本地HTTP请求与真实Coordinator/Journal验证，不访问付费模型。
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::{

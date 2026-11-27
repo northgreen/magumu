@@ -1,5 +1,5 @@
 //! Pi models.json允许JSON注释；只做词法剥离，随后仍由严格JSON解析器校验。
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 pub(super) fn strip_comments(text: &str) -> Result<String> {
     let mut bytes = text
         .strip_prefix('\u{feff}')

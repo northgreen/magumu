@@ -1,4 +1,4 @@
-use next_tui::framework::*;
+use magumu_tui::framework::*;
 use ratatui::layout::Rect;
 
 fn setup() -> (Desktop<String>, BufferId, TabId, WindowId) {

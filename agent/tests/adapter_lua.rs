@@ -1,5 +1,5 @@
 use composition_compat::{Definition, Loader};
-use next_agent::*;
+use magumu_agent::*;
 use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters() {
@@ -112,7 +112,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
             models[alias]
                 .generate(
                     ModelRequest {
-                        thinking: Some(next_knowledge::Thinking::High),
+                        thinking: Some(magumu_knowledge::Thinking::High),
                         cache_key: None,
                         messages: vec![],
                         tools: vec![],

@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;

@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::json;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;

@@ -1,6 +1,6 @@
 //! CLI 启动与日志设置的所有者；独立声明不扩张 version2 配置文件。
 use composition_config::JsonSchema;
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, str::FromStr};
 
@@ -17,7 +17,7 @@ pub struct LaunchSettings {
     pub no_log: bool,
     /// --log-dir：诊断目录；相对运行目录，省略采用用户状态目录。
     pub log_directory: Option<PathBuf>,
-    /// --log-level / NEXT_AGENTS_LOG：off/error/warn/info/debug/trace。
+    /// --log-level / MAGUMU_LOG：off/error/warn/info/debug/trace。
     /// 省略使用 info；仅本项目日志目标生效，级别由运行时解析器核对。
     #[serde(default = "info")]
     pub log_level: String,

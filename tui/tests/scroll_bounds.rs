@@ -1,5 +1,5 @@
-use next_agent::{Agent, Message, Session, Snapshot};
-use next_tui::{BufferKind, Ui, prepare, render};
+use magumu_agent::{Agent, Message, Session, Snapshot};
+use magumu_tui::{BufferKind, Ui, prepare, render};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
 fn setup() -> (Ui, Terminal<TestBackend>) {
@@ -22,7 +22,7 @@ fn setup() -> (Ui, Terminal<TestBackend>) {
     snapshot.sessions.insert(
         1,
         Session {
-            recovery: next_agent::RecoveryState::default(),
+            recovery: magumu_agent::RecoveryState::default(),
             id: 1,
             messages: vec![Message::text(
                 "assistant",

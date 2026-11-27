@@ -5,7 +5,7 @@
 #[cfg(test)]
 use composition_compat::ExportObject;
 use composition_compat::component_interface;
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -54,14 +54,14 @@ impl Logging {
     /// 装配失败返回 Protocol；守卫继续由调用方持有直到运行时关闭
     pub async fn install(
         self: &std::rc::Rc<Self>,
-        application: &next_agent::Application,
-    ) -> next_agent::Result<()> {
+        application: &magumu_agent::Application,
+    ) -> magumu_agent::Result<()> {
         application
             .install::<Diagnostics>(DiagnosticsInputs {
                 logging: self.clone(),
             })
             .await
-            .map_err(|error| next_agent::Error::Protocol(error.to_string()))?;
+            .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))?;
         Ok(())
     }
     /// 只读取诊断计数，不访问业务历史、密钥表或日志正文
@@ -100,9 +100,9 @@ impl Logging {
         // 仅启用本项目目标，debug/trace 也不打开 HTTP 依赖的请求正文日志
         let targets = Targets::new()
             .with_default(LevelFilter::OFF)
-            .with_target("next_agent", level)
-            .with_target("next_agents", level)
-            .with_target("next_tui", level);
+            .with_target("magumu_agent", level)
+            .with_target("magumu", level)
+            .with_target("magumu_tui", level);
         tracing_subscriber::registry()
             .with(targets)
             .with(
@@ -130,7 +130,7 @@ impl Logging {
     }
     /// 将配置引用的已存在非空环境密钥登记到最终写入器脱敏表
     /// 不记录环境变量值；写锁中毒返回 Configuration，缺失变量留给 Provider 校验
-    pub fn protect_model_credentials(&self, config: &next_agent::Config) -> Result<()> {
+    pub fn protect_model_credentials(&self, config: &magumu_agent::Config) -> Result<()> {
         let mut secrets = self
             .secrets
             .write()
@@ -379,7 +379,7 @@ mod tests {
         );
         tokio::task::LocalSet::new()
             .run_until(async {
-                let application = next_agent::Application::new();
+                let application = magumu_agent::Application::new();
                 application.start().await.unwrap();
                 let logging = Rc::new(Logging::init(None, "off").unwrap());
                 logging.install(&application).await.unwrap();

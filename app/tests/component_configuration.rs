@@ -1,6 +1,6 @@
 //! 独立组件发布物的离线发现、候选身份与本地引用导出。
-use next_agent::Config;
-use next_agents::configuration::{Catalog, discovery};
+use magumu::configuration::{Catalog, discovery};
+use magumu_agent::Config;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -57,7 +57,7 @@ fn fixture(root: &Path) -> Value {
 
 #[test]
 fn adapter_published_schemas_extend_offline_provider_validation_and_documentation() {
-    let major = next_agent::components::adapter::ADAPTER_PROTOCOL_MAJOR;
+    let major = magumu_agent::components::adapter::ADAPTER_PROTOCOL_MAJOR;
     let directory = tempfile::tempdir().unwrap();
     let code = directory.path().join("adapter.module");
     let bytes = b"not executable; offline discovery must never load this file";
@@ -73,7 +73,7 @@ fn adapter_published_schemas_extend_offline_provider_validation_and_documentatio
     });
     std::fs::write(discovery::publication_path(&code), json!({
         "version":1, "backend":"native",
-        "interface":next_agent::components::adapter::interface("future", major),
+        "interface":magumu_agent::components::adapter::interface("future", major),
         "source_sha256":format!("{:x}", Sha256::digest(bytes)),
         "schema":{"description":"此Adapter不接受实例设置。", "type":"object", "additionalProperties":false},
         "adapter_options_schema":options, "model_parameters_schema":parameters,
@@ -212,7 +212,7 @@ fn cli_discovers_candidate_schema_without_running_its_failing_initializer() {
         ],
         vec!["config", "docs", "--config", "config.json"],
     ] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_next-agents"))
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_magumu"))
             .args(arguments)
             .current_dir(root)
             .env("HOME", root.join("home"))
@@ -307,7 +307,7 @@ async fn builtin_readers_preserve_loaded_prompt_source() {
             document["roles"][0]["system_prompt_file"] = json!("/trusted/prompt");
             bootstrap.roles[0].system_prompt_file = Some("/trusted/prompt".into());
             bootstrap.roles[0].system_prompt = "already loaded trusted prompt".into();
-            let installed = next_agents::configuration::install(&app, &document)
+            let installed = magumu::configuration::install(&app, &document)
                 .await
                 .unwrap();
             let configured = installed.bootstrap(bootstrap).await.unwrap();

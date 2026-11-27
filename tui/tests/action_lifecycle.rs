@@ -2,8 +2,8 @@
 use composition_compat::{
     ComponentValue, Contract, Effect, InterfaceId, Method, Object, Shape, Value,
 };
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, action_registry},
     keymap::parse_key,
@@ -124,7 +124,7 @@ async fn register_probe(
     service
 }
 
-async fn key(desktop: &DesktopSession, name: &str) -> Result<next_tui::components::InputReply> {
+async fn key(desktop: &DesktopSession, name: &str) -> Result<magumu_tui::components::InputReply> {
     desktop.dispatch(InputAction::Key(parse_key(name)?)).await
 }
 

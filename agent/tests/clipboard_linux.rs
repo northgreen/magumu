@@ -1,5 +1,5 @@
 //! 仅在隔离显示服务器中显式运行，不改用户剪贴板
-use next_agent::{AttachmentStore, clipboard::ClipboardBackend};
+use magumu_agent::{AttachmentStore, clipboard::ClipboardBackend};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
@@ -10,9 +10,9 @@ fn png() -> Vec<u8> {
     bytes.into_inner()
 }
 #[tokio::test]
-#[ignore = "需要NEXT_AGENTS_ISOLATED_CLIPBOARD=wayland或x11及独立显示服务"]
+#[ignore = "需要MAGUMU_ISOLATED_CLIPBOARD=wayland或x11及独立显示服务"]
 async fn real_linux_clipboard_bytes_and_cancel() {
-    let kind = std::env::var("NEXT_AGENTS_ISOLATED_CLIPBOARD").unwrap();
+    let kind = std::env::var("MAGUMU_ISOLATED_CLIPBOARD").unwrap();
     let (program, args, backend): (&str, &[&str], _) = match kind.as_str() {
         "wayland" => (
             "wl-copy",
@@ -48,7 +48,7 @@ async fn real_linux_clipboard_bytes_and_cancel() {
     cancel.cancel();
     assert!(matches!(
         backend.paste(store, cancel).await,
-        Err(next_agent::Error::Cancelled)
+        Err(magumu_agent::Error::Cancelled)
     ));
     owner.kill().await.unwrap();
     owner.wait().await.unwrap();

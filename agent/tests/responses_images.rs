@@ -1,5 +1,5 @@
 //! 本地真实HTTP：用户图→并行工具→read图片→opaque重放→续写与恢复
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -88,6 +88,7 @@ async fn server(listener: tokio::net::TcpListener, bytes: Vec<u8>) {
     assert_eq!(first["store"], false);
     assert_eq!(first["model"], "remote-vision");
     assert_eq!(first["max_output_tokens"], 1024);
+    assert_eq!(first["reasoning"]["effort"], "low");
     assert!(first.get("previous_response_id").is_none());
     let parts = first["input"]
         .as_array()
@@ -143,6 +144,20 @@ async fn actual_agent_roundtrip_and_journal_restore_preserve_images_and_reasonin
     tokio::task::LocalSet::new().run_until(scenario()).await;
 }
 async fn scenario() {
+    scenario_with_config(|_, provider| {
+        let mut config = Config::demo();
+        config.providers = vec![provider];
+        for role in &mut config.roles {
+            role.tools = vec!["fs.read".into(), "fs.list".into()];
+        }
+        config
+    })
+    .await;
+}
+
+pub(crate) async fn scenario_with_config(
+    load: impl FnOnce(&std::path::Path, ProviderConfig) -> Config,
+) {
     // 准备独立工作区、附件和历史；不写用户状态，不请求付费服务
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("workspace");
@@ -163,7 +178,8 @@ async fn scenario() {
         "name": "local", "adapter": "openai-responses", "endpoint": endpoint,
         "models": [{"name": "vision", "model": "remote-vision",
             "context_length": 64000, "max_output_tokens": 1024,
-            "input_modalities": ["text", "image"]}]
+            "input_modalities": ["text", "image"],
+            "parameters": {"reasoning": {"effort": "low"}}}]
     }))
     .unwrap();
     let models = components::providers::install(&app, std::slice::from_ref(&provider))
@@ -171,11 +187,7 @@ async fn scenario() {
         .unwrap();
     let tools = Tools::in_application(app.clone());
     let _registrations = tools.builtins_with_attachments(store.clone()).unwrap();
-    let mut config = Config::demo();
-    config.providers = vec![provider];
-    for role in &mut config.roles {
-        role.tools = vec!["fs.read".into(), "fs.list".into()];
-    }
+    let config = load(directory.path(), provider);
     let history = directory.path().join("history.jsonl");
     let (journal, snapshot) = Journal::open(&history).unwrap();
     let client =

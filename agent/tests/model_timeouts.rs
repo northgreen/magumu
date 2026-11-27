@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

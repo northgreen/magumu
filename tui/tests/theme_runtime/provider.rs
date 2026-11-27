@@ -1,6 +1,6 @@
 use super::fixture::{Fixture, cell};
 use composition_compat::ExportObject;
-use next_tui::{
+use magumu_tui::{
     components::{appearance, theme_provider},
     scene::highlight::{Assignment, ColorMode, Declaration},
 };

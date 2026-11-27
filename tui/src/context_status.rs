@@ -1,5 +1,5 @@
 //! 用量显示只消费冻结ContextUsage，禁止界面重新计数或构建请求。
-use next_agent::{ContextUsage, ContextUsagePart, Id, Snapshot};
+use magumu_agent::{ContextUsage, ContextUsagePart, Id, Snapshot};
 
 /// 同一次冻结请求的显示快照；缺失时显示未知。
 #[derive(Clone, Debug)]

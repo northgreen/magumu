@@ -1,4 +1,4 @@
-use next_agents::sources::*;
+use magumu::sources::*;
 use std::{fs, path::Path, rc::Rc};
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -26,7 +26,7 @@ fn only_ancestor_rules_accumulate_and_append_is_project_first() {
     write(&loader.project.root.join("other/AGENTS.md"), "NEVER");
     write(&loader.project.root.join("AGENT.md"), "WRONG_NAME");
     write(
-        &loader.project.root.join(".next-agents/APPEND_SYSTEM.md"),
+        &loader.project.root.join(".magumu/APPEND_SYSTEM.md"),
         "PROJECT_APPEND",
     );
     let snapshot = loader.load(1).unwrap();
@@ -37,7 +37,7 @@ fn only_ancestor_rules_accumulate_and_append_is_project_first() {
     for text in ["NEVER", "WRONG_NAME", "GLOBAL_APPEND"] {
         assert!(!system.contains(text));
     }
-    fs::remove_file(loader.project.root.join(".next-agents/APPEND_SYSTEM.md")).unwrap();
+    fs::remove_file(loader.project.root.join(".magumu/APPEND_SYSTEM.md")).unwrap();
     assert!(
         loader
             .load(2)
@@ -54,7 +54,7 @@ fn untrusted_project_never_reads_even_invalid_utf8_and_falls_back_to_global_appe
     write(&loader.global.join("APPEND_SYSTEM.md"), "SAFE_APPEND");
     fs::write(loader.project.root.join("AGENTS.md"), [0xff]).unwrap();
     write(
-        &loader.project.root.join(".next-agents/APPEND_SYSTEM.md"),
+        &loader.project.root.join(".magumu/APPEND_SYSTEM.md"),
         "SELF_TRUST=true",
     );
     let snapshot = loader.load(1).unwrap();
@@ -192,7 +192,7 @@ fn accumulated_budget_is_not_silently_truncated() {
         loader.project.root.join("AGENTS.md"),
         loader.project.root.join("src/AGENTS.md"),
         loader.project.active.join("AGENTS.md"),
-        loader.project.root.join(".next-agents/APPEND_SYSTEM.md"),
+        loader.project.root.join(".magumu/APPEND_SYSTEM.md"),
     ] {
         write(&path, &full);
     }

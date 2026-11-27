@@ -1,8 +1,8 @@
 //! Git进程在独立集成测试二进制运行，避免fork暂持其他单测的Journal锁。
-use next_agent::knowledge::KnowledgeRuntime;
-use next_agent::retrieval::GitConfig;
-use next_agent::*;
-use next_knowledge as knowledge;
+use magumu_agent::knowledge::KnowledgeRuntime;
+use magumu_agent::retrieval::GitConfig;
+use magumu_agent::*;
+use magumu_knowledge as knowledge;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -142,10 +142,10 @@ async fn check_git() {
     assert_eq!(hits[0].source.session, "git_commit");
     assert_eq!(hits[0].source.digest.len(), 64);
     use knowledge::ConditionChecker;
-    let checker = next_agent::knowledge::conditions::Conditions {
+    let checker = magumu_agent::knowledge::conditions::Conditions {
         application: app.clone(),
         root: root.path().into(),
-        bindings: vec![next_agent::retrieval::ConditionBinding {
+        bindings: vec![magumu_agent::retrieval::ConditionBinding {
             checker: "git_ref".into(),
             interface: "builtin".into(),
             tools: vec!["git.read".into()],

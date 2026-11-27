@@ -4,7 +4,7 @@ use crate::Bindings;
 #[cfg(test)]
 use composition_compat::{Contract, ExportObject};
 use composition_compat::{GuestContext, component_interface};
-use next_agent::{Application, Error, Result};
+use magumu_agent::{Application, Error, Result};
 #[derive(composition_host::Component)]
 struct InputService {
     #[inject]

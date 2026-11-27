@@ -3,7 +3,7 @@
 mod openness_agents;
 use composition_compat::{ExportObject, InterfaceId};
 use composition_host::Application;
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::{
     cell::Cell,
     future::Future,
@@ -60,7 +60,7 @@ impl MaintenanceModel for LocalModel {
         &self,
         request: JobRequest,
         _: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = next_knowledge::Result<JobReply>> + '_>> {
+    ) -> Pin<Box<dyn Future<Output = magumu_knowledge::Result<JobReply>> + '_>> {
         assert!(request.tool_allowlist.is_empty());
         self.active.set(self.active.get() + 1);
         self.calls.set(self.calls.get() + 1);
@@ -82,8 +82,8 @@ impl MaintenanceModel for LocalModel {
 #[test]
 #[ignore = "仅由父测试启动，所有路径由临时目录传入"]
 fn openness_maintenance_process() {
-    let path = std::env::var("NEXT_OPENNESS_DB").unwrap();
-    let holder = std::env::var("NEXT_OPENNESS_HOLDER").unwrap();
+    let path = std::env::var("MAGUMU_OPENNESS_DB").unwrap();
+    let holder = std::env::var("MAGUMU_OPENNESS_HOLDER").unwrap();
     let directory = Path::new(&path).parent().unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -118,7 +118,7 @@ fn openness_maintenance_process() {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
         let (mut published, mut cancelled, mut conflicts) = (0_u64, 0_u64, 0_u64);
-        for iteration in 0..rounds("NEXT_OPENNESS_MAINTENANCE_ROUNDS", 1000) {
+        for iteration in 0..rounds("MAGUMU_OPENNESS_MAINTENANCE_ROUNDS", 1000) {
             runner.set_enabled(true);
             let pending = runner.run(JobKind::Verify, None);
             tokio::pin!(pending);
@@ -195,8 +195,8 @@ async fn observe_concurrency() {
                 "--ignored",
                 "--nocapture",
             ])
-            .env("NEXT_OPENNESS_DB", &path)
-            .env("NEXT_OPENNESS_HOLDER", holder)
+            .env("MAGUMU_OPENNESS_DB", &path)
+            .env("MAGUMU_OPENNESS_HOLDER", holder)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -255,7 +255,7 @@ async fn observe_concurrency() {
         let access = access.clone();
         readers.push(tokio::task::spawn_local(async move {
             let mut timings = Vec::new();
-            let count = rounds("NEXT_OPENNESS_SEARCH_ROUNDS", 600);
+            let count = rounds("MAGUMU_OPENNESS_SEARCH_ROUNDS", 600);
             for iteration in 0..count {
                 if index == 2 && iteration == count / 2 {
                     access.0.set(true);
@@ -329,7 +329,7 @@ async fn observe_concurrency() {
     assert!(totals.iter().all(|count| *count > 0), "{totals:?}");
     assert_eq!(
         totals.iter().sum::<u64>(),
-        2 * rounds("NEXT_OPENNESS_MAINTENANCE_ROUNDS", 1000)
+        2 * rounds("MAGUMU_OPENNESS_MAINTENANCE_ROUNDS", 1000)
     );
     // 两个进程退出后立即取得原任务租约，直接验证取消/完成均释放SQLite租约
     let lease = store

@@ -1,6 +1,6 @@
 //! 真实回环HTTP、SQLite及Coordinator重启；重复tick不能重复付费。
-use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
-use next_agent::*;
+use magumu_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 async fn start(root: &std::path::Path, url: &str) -> (Client, KnowledgeRuntime, Config) {
     let runtime = KnowledgeRuntime::open(
         &root.join("knowledge.sqlite3"),
-        next_knowledge::ProjectIdentity {
+        magumu_knowledge::ProjectIdentity {
             repository: "restart-fixture".into(),
             scope: "repository".into(),
         },
@@ -48,7 +48,7 @@ async fn start(root: &std::path::Path, url: &str) -> (Client, KnowledgeRuntime, 
         );
     }
     let mut config = Config::demo();
-    config.knowledge = next_knowledge::MaintenanceConfig {
+    config.knowledge = magumu_knowledge::MaintenanceConfig {
         enabled: true,
         model: "test".into(),
         schedule_ms: 25,

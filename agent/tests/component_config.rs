@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 
 #[test]
 fn assembly_validates_exports_across_empty_ownership_ancestors() {

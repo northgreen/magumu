@@ -1,5 +1,5 @@
 //! 显式物化控制只能在空闲边界执行，不能改写已经发送的请求。
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;

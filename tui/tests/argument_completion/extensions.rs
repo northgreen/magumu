@@ -1,8 +1,8 @@
 //! 使用真实生成契约验证扩展候选的预算、所有权和单参数边界。
 use super::*;
 use composition_compat::{ExportObject, ObjectRef, component_interface};
-use next_tui::components::command_registry as registry;
-use next_tui::{
+use magumu_tui::components::command_registry as registry;
+use magumu_tui::{
     SlashCommand,
     command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity, PathBase},
 };

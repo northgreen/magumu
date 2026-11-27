@@ -1,7 +1,7 @@
 //! 真实core调用验证声明/配色权限分离及退役回收
 use composition_compat::{ComponentValue, Value};
 use composition_host::Application;
-use next_tui::{
+use magumu_tui::{
     components::appearance::{self, CONTROL, HIGHLIGHTS, THEME},
     scene::highlight::{Assignment, Declaration, Effect, Theme},
 };

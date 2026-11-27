@@ -70,6 +70,6 @@ NativeSlot携带Markdown准备时的content_generation和Preparation ticket；�
 
 Document最多8层、4096块、65536源行，工具嵌套预留宿主一层；表格最多32列/4096行。样式只引用语义组；foreground/background任意非空值均拒绝，不能利用命名色绕过主题。add仅转为text.*语义效果，非零remove拒绝。旧原生颜色适配只转用途组，不发布legacy颜色名组
 
-cargo test -p next_tui验证公开Rust客户端、Lua DTO夹具、未知原生展示器、Authority/来源/退役、共享编辑、候选、独立视口、模态、主题仅paint与阅读锚点。tests/fixtures/protocol.lua只是测试期按公开Shape构造协议值的工具，不进入生产调用链；不得用它放宽生产缺字段或未知分支的拒绝规则。真实app/PTY验收由应用宿主完成
+cargo test -p magumu_tui验证公开Rust客户端、Lua DTO夹具、未知原生展示器、Authority/来源/退役、共享编辑、候选、独立视口、模态、主题仅paint与阅读锚点。tests/fixtures/protocol.lua只是测试期按公开Shape构造协议值的工具，不进入生产调用链；不得用它放宽生产缺字段或未知分支的拒绝规则。真实app/PTY验收由应用宿主完成
 
-tests/ui_candidate.rs使用真实Lua验证update/edit/Surface/open后失败保旧、提交前不可见、一次成功切换和候选期间用户编辑冲突；app/tests/pty_ui_candidate.py观察真实VT文本与W/B身份并断言零Run。共享target验收前刷新本工作树依赖根源码mtime，app/src/lib.rs与main.rs都要刷新；固定宿主可通过NEXT_AGENTS_PTY_BINARY指向预先复制的映像，避免其他工作树重新链接污染验收
+tests/ui_candidate.rs使用真实Lua验证update/edit/Surface/open后失败保旧、提交前不可见、一次成功切换和候选期间用户编辑冲突；app/tests/pty_ui_candidate.py观察真实VT文本与W/B身份并断言零Run。共享target验收前刷新本工作树依赖根源码mtime，app/src/lib.rs与main.rs都要刷新；固定宿主可通过MAGUMU_PTY_BINARY指向预先复制的映像，避免其他工作树重新链接污染验收

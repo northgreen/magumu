@@ -1,6 +1,6 @@
 # 生产知识接线
 
-本目录连接next_knowledge与Coordinator，模型不能获得Store或维护管理能力
+本目录连接magumu_knowledge与Coordinator，模型不能获得Store或维护管理能力
 
 - knowledge.rs在已确认Journal边界增量同步original_events；存活reader通过新SQLite连接提交的来源元数据更新授权目录，不加载历史正文
 - 只有Agent.current指向的任务保留主体；无current时使用最新assigned任务。事实主体使用独立的fact_principal，共享事实证据不能扩大原文主体的全文权限。Git档案仍按显式仓库档案权限授权

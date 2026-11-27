@@ -1,5 +1,5 @@
 //! 外部renderer产物不能绕过代次、语义组、终端安全和展开预算
-use next_tui::diagram::*;
+use magumu_tui::diagram::*;
 fn request() -> Request {
     Request {
         source: "flowchart LR\n A-->B".into(),

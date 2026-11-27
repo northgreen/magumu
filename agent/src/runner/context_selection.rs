@@ -1,6 +1,6 @@
 //! ctx选择器只解析稳定消息身份；ordinal只返回展示，不能作为tag输入。
 use crate::*;
-use next_knowledge::Error as KnowledgeError;
+use magumu_knowledge::Error as KnowledgeError;
 use serde_json::Value;
 
 /// 已验证的单来源或连续原文范围，调用方仍须逐条实时授权。

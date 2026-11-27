@@ -6,9 +6,9 @@
 ## 从 Pi 导入
 
 ```sh
-next-agents config models import-pi --out ./models/pi.catalog.json
-next-agents config models list --source ./models/pi.catalog.json
-next-agents config models show openai/gpt-4.1 --source ./models/pi.catalog.json
+magumu config models import-pi --out ./models/pi.catalog.json
+magumu config models list --source ./models/pi.catalog.json
+magumu config models show openai/gpt-4.1 --source ./models/pi.catalog.json
 ```
 
 默认发现本机 Pi。也可用 `--source PATH` 选择安装包、agent 目录或离线 JSON
@@ -26,9 +26,9 @@ JavaScript、扩展或鉴权命令，也不会把连接地址、头值或凭据�
 字段说明和约束统一来自所属 Schema，可直接导出中文参考与编辑器文件：
 
 ```sh
-next-agents config docs --component agent --out ./reference
-next-agents config schema --config ./config.json --out ./config.schema.json
-next-agents config check --config ./config.json
+magumu config docs --component agent --out ./reference
+magumu config schema --config ./config.json --out ./config.schema.json
+magumu config check --config ./config.json
 ```
 
 Schema 中的 `catalogs`、`metadata_from`、`name`、`default_model` 说明是配置
@@ -37,7 +37,7 @@ Schema 中的 `catalogs`、`metadata_from`、`name`、`default_model` 说明是�
 ## 选择模型
 
 ```sh
-next-agents --config ./config.json --model proxy/org/model-id
+magumu --config ./config.json --model proxy/org/model-id
 ```
 
 ```text
@@ -56,8 +56,8 @@ next-agents --config ./config.json --model proxy/org/model-id
 ## 验证
 
 ```sh
-cargo test -p next_agent --test model_catalog
-cargo test -p next-agents --test model_catalog
+cargo test -p magumu_agent --test model_catalog
+cargo test -p magumu --test model_catalog
 node app/tests/model_catalog_jsonls.mjs
 ```
 

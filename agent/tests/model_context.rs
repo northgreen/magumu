@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;

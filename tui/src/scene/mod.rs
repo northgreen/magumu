@@ -8,7 +8,7 @@ pub mod layout;
 pub mod paint;
 mod tree;
 pub use flow::{Fragment, TextRow};
-use next_agent::Error;
+use magumu_agent::Error;
 pub use tree::*;
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidOutput(message.into())

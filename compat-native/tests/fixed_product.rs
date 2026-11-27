@@ -27,13 +27,13 @@ fn consume_official_presenter() {
         .unwrap();
     assert!(symbols.status.success());
     let symbols = String::from_utf8(symbols.stdout).unwrap();
-    for forbidden in ["next_tool_presenter::", "next_tui::", "next_agent::"] {
+    for forbidden in ["magumu_tool_presenter::", "magumu_tui::", "magumu_agent::"] {
         assert!(
             !symbols.contains(forbidden),
             "静态链接业务实现: {forbidden}"
         );
     }
-    println!("HOST_SYMBOL_CHECK no next_tool_presenter/next_tui/next_agent symbols");
+    println!("HOST_SYMBOL_CHECK no magumu_tool_presenter/magumu_tui/magumu_agent symbols");
     let source = include_str!("../../tool-presenter-module/src/lib.rs");
     let path = fixture.build("official_presenter", source, true);
     if std::env::var("RUNTIME_PROJECT_MODE").as_deref() == Ok("per-thread") {

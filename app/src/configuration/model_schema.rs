@@ -1,5 +1,5 @@
 //! 所选离线目录的引用候选；描述仍来自Agent所有者Schema。
-use next_agent::{
+use magumu_agent::{
     Error, Result,
     model_catalog::{CatalogReference, ModelCatalog},
 };

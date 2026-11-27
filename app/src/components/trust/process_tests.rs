@@ -9,21 +9,21 @@ fn child(root: &Path, action: &str, name: &str) -> Child {
             "components::trust::process_tests::trust_child_process",
             "--nocapture",
         ])
-        .env("NEXT_TRUST_ROOT", root)
-        .env("NEXT_TRUST_ACTION", action)
-        .env("NEXT_TRUST_NAME", name)
+        .env("MAGUMU_TRUST_ROOT", root)
+        .env("MAGUMU_TRUST_ACTION", action)
+        .env("MAGUMU_TRUST_NAME", name)
         .spawn()
         .unwrap()
 }
 
 #[test]
 fn trust_child_process() {
-    let Some(root) = std::env::var_os("NEXT_TRUST_ROOT") else {
+    let Some(root) = std::env::var_os("MAGUMU_TRUST_ROOT") else {
         return;
     };
     let root = PathBuf::from(root);
-    let name = std::env::var("NEXT_TRUST_NAME").unwrap();
-    let action = std::env::var("NEXT_TRUST_ACTION").unwrap();
+    let name = std::env::var("MAGUMU_TRUST_NAME").unwrap();
+    let action = std::env::var("MAGUMU_TRUST_ACTION").unwrap();
     let mut store = TrustStore::open(root.join("trust.json")).unwrap();
     if action == "race" {
         std::fs::write(root.join(format!("ready-{name}")), "ready").unwrap();

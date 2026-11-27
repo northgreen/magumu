@@ -14,7 +14,9 @@ mod schema;
 #[cfg(test)]
 mod schema_tests;
 pub mod theme;
-pub use components::{ComponentBackend, ComponentConfig, ComponentTarget};
+pub use components::{
+    ComponentBackend, ComponentConfig, ComponentTarget, resolve_component_versions,
+};
 pub use providers::{ModelConfig, ProviderConfig, RetryPolicy};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -96,7 +98,7 @@ pub struct Config {
     pub theme: theme::ThemeConfig,
     /// 默认关闭的知识维护配置
     #[serde(default)]
-    pub knowledge: next_knowledge::MaintenanceConfig,
+    pub knowledge: magumu_knowledge::MaintenanceConfig,
     /// 显式装配组件列表
     #[serde(default)]
     #[schemars(length(max = components::MAX_COMPONENTS))]
@@ -108,6 +110,7 @@ impl<'de> serde::Deserialize<'de> for Config {
     ) -> std::result::Result<Self, D::Error> {
         use serde::de::Error as _;
         let mut value = document::deserialize(deserializer)?;
+        resolve_component_versions(&mut value).map_err(D::Error::custom)?;
         let object = value
             .as_object_mut()
             .ok_or_else(|| D::Error::custom("配置须为对象"))?;
@@ -133,7 +136,7 @@ impl<'de> serde::Deserialize<'de> for Config {
         };
         let knowledge = match object.remove("knowledge") {
             Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
-            None => next_knowledge::MaintenanceConfig::default(),
+            None => magumu_knowledge::MaintenanceConfig::default(),
         };
         let components =
             serde_json::from_value(object.remove("components").unwrap_or(serde_json::json!([])))
@@ -273,7 +276,7 @@ impl Config {
         self.agent.validate()?;
         self.theme.validate()?;
         self.retrieval.validate_project_budget(&self.knowledge)?;
-        next_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.knowledge)?)
+        magumu_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.knowledge)?)
             .map_err(|error| Error::Configuration(error.to_string()))?;
         components::validate_list(&self.components)?;
         let provider_models = self

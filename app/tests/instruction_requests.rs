@@ -1,6 +1,6 @@
 //! 本地 HTTP 捕获真实请求和 Journal RequestRecord，包含在途重载与失败原子性。
-use next_agent::*;
-use next_agents::sources::{self, *};
+use magumu::sources::{self, *};
+use magumu_agent::*;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path, rc::Rc, time::Duration};
 use tokio::{
@@ -111,7 +111,7 @@ async fn actual_requests() {
         ),
     );
     write(
-        &project.join(".next-agents/skills/p/SKILL.md"),
+        &project.join(".magumu/skills/p/SKILL.md"),
         concat!(
             "---\nname: project-skill\ndescription: PROJECT_SKILL_METADATA\n",
             "---\nPROJECT_SKILL_PRIVATE_BODY\n",
@@ -120,10 +120,7 @@ async fn actual_requests() {
     write(&global.join("AGENTS.md"), "GLOBAL_OLD");
     write(&global.join("APPEND_SYSTEM.md"), "GLOBAL_APPEND_SHADOWED");
     write(&project.join("AGENTS.md"), "PROJECT_RULE");
-    write(
-        &project.join(".next-agents/APPEND_SYSTEM.md"),
-        "PROJECT_APPEND",
-    );
+    write(&project.join(".magumu/APPEND_SYSTEM.md"), "PROJECT_APPEND");
     let store = InstructionStore::open(InstructionLoader {
         global: global.clone(),
         project: ProjectScope::discover(&project, &project, true).unwrap(),
@@ -413,7 +410,7 @@ async fn verify_skill_revocation(
 
 /// 同一生产适配器必须同时保留投影、旧原文恢复、字面检索和指令来源。
 async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
-    use next_agent::components::context::*;
+    use magumu_agent::components::context::*;
     let mut session = Session {
         id: 902,
         messages: vec![
@@ -435,7 +432,7 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
     session.recovery.rebuild(
         &session.messages,
         3,
-        &next_agent::ProjectionProtection {
+        &magumu_agent::ProjectionProtection {
             recent_tokens: 1,
             ..Default::default()
         },

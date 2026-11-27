@@ -1,6 +1,6 @@
 # knowledge 项目知识组件
 
-包名`next_knowledge`，独立于agent业务Snapshot和Journal。只处理已授权的项目事实、意图、primer与维护handoff；原始会话仍由原文组件持有
+包名`magumu_knowledge`，独立于agent业务Snapshot和Journal。只处理已授权的项目事实、意图、primer与维护handoff；原始会话仍由原文组件持有
 
 - `types.rs`定义ComponentValue身份/来源/事实/note/primer/错误；不得使用路径字符串当授权
 - `store.rs`在同步SQLite事务内维护CAS修订、证据、状态、历史与删除墓碑；transition_many在单个BEGIN IMMEDIATE内验证1..50个唯一ID及预期revision，任一失败全体回滚；不跨await持有RefCell或事务

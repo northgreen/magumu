@@ -12,14 +12,14 @@ use composition_compat::{
     TypedEffect, Value, component_interface,
 };
 use composition_host::Application;
-use next_agent::{Error, Result, ToolExecution};
+use magumu_agent::{Error, Result, ToolExecution};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 use tokio::sync::watch;
 /// 工具展示器目录接口，不授予工具execute能力
 pub const INTERFACE: &str = "ui.tool_presenters/v2";
-pub use next_tool_presenter::{
+pub use magumu_tool_presenter::{
     Mode, Registration, Request, ToolPresenter, ToolPresenterClient, ToolPresenterInputs,
 };
 #[cfg(test)]
@@ -172,8 +172,8 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 fn bridge(error: impl std::fmt::Display) -> Error {
     Error::Protocol(format!("工具展示：{error}"))
 }
-async fn catalog(app: &Application) -> Result<Vec<next_agent::ToolSpec>> {
-    let name = next_agent::components::catalog::INTERFACE;
+async fn catalog(app: &Application) -> Result<Vec<magumu_agent::ToolSpec>> {
+    let name = magumu_agent::components::catalog::INTERFACE;
     let scope = app
         .scope_root("ui.presenter-catalog", vec![name.into()])
         .await
@@ -181,7 +181,7 @@ async fn catalog(app: &Application) -> Result<Vec<next_agent::ToolSpec>> {
     let result = async {
         let object = scope.require(name).await.map_err(bridge)?;
         let client =
-            next_agent::components::catalog::CatalogServiceClient::new(object, scope.context())
+            magumu_agent::components::catalog::CatalogServiceClient::new(object, scope.context())
                 .map_err(bridge)?;
         client.snapshot().await.map_err(bridge)
     }

@@ -1,6 +1,6 @@
 //! 有效能力和报价经真实ComponentValue往返，数值与未知值保持类型。
 use composition_compat::ComponentValue;
-use next_agent::{
+use magumu_agent::{
     Snapshot,
     model_catalog::{Metadata, Price, ResolvedMetadata},
     model_selection::ModelSelection,

@@ -1,10 +1,10 @@
 //! 真实 core 命令目录验证代次、候选、显式入口及生命周期回收。
-use next_agent::*;
-use next_agents::sources::{
+use magumu::sources::{
     ProjectScope,
     skills::{self, Settings, SkillCatalog},
 };
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, command_registry as registry},
 };

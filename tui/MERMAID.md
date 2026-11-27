@@ -9,16 +9,16 @@
 除了应用，还需构建并把隔离 worker 放在应用可执行文件旁边：
 
 ```sh
-cargo build -p next-agents -p next_diagram_worker --bins
+cargo build -p magumu -p magumu_diagram_worker --bins
 ```
 
 开发构建两者均位于根 `target/debug/`。worker 缺失、失败、超时或平台未提供硬内存隔离时，保留源码；不悄悄切换到宿主内无限额计算
 
-独立worker只需`cargo build -p next_diagram_worker --bin next-diagram-worker`，不编译agent/TUI及TLS依赖。宿主通过同一库复用协议DTO、输入/网格校验与布局实现；`component` feature仅为宿主生成组件契约描述
+独立worker只需`cargo build -p magumu_diagram_worker --bin magumu-diagram-worker`，不编译agent/TUI及TLS依赖。宿主通过同一库复用协议DTO、输入/网格校验与布局实现；`component` feature仅为宿主生成组件契约描述
 
-分发使用 `sh app/package.sh /path/to/install`，同时安装应用、worker和推荐配置；可设置`NEXT_AGENTS_PROFILE=dev`使用开发构建。不能只复制next-agents而遗漏worker
+分发使用 `sh app/package.sh /path/to/install`，同时安装应用、worker和推荐配置；可设置`MAGUMU_PROFILE=dev`使用开发构建。不能只复制magumu而遗漏worker
 
-Windows使用 `pwsh -File app/package.ps1 -Destination 'C:\Apps\next agents'`，同时复制两个`.exe`和示例配置。标准安装优先查找宿主邻接的worker；特殊部署可用`NEXT_AGENTS_DIAGRAM_WORKER`指定绝对可执行路径，拒绝相对路径。路径直接交给系统进程API，不经过shell；可包含空格、中文和shell元字符。此变量是可信程序路径配置，不能指向不可信文件
+Windows使用 `pwsh -File app/package.ps1 -Destination 'C:\Apps\next agents'`，同时复制两个`.exe`和示例配置。标准安装优先查找宿主邻接的worker；特殊部署可用`MAGUMU_DIAGRAM_WORKER`指定绝对可执行路径，拒绝相对路径。路径直接交给系统进程API，不经过shell；可包含空格、中文和shell元字符。此变量是可信程序路径配置，不能指向不可信文件
 
 宿主与worker使用`NEXT-DIAGRAM/1`版本前缀；版本不匹配、坏UTF-8或畸形回复均返回`Backend`并保留源码。更新安装时应同时替换两产物
 
@@ -93,18 +93,18 @@ Node、浏览器或宿主线程布局
 
 独立 core 接口 `ui.diagram_renderer/v1` 的 `render(Request) -> Reply` 由 `component_interface` 生成，默认组件用 `derive(Component)` 装配。Request/Options/Reply/Row/Failure 均为稳定名义 `ComponentValue` DTO，无 JSON 字符串封包
 
-`next_tui::diagram::{contract, install, checked_reply}` 供宿主和扩展装配使用。返回数据必须满足原 generation、显示模式、网格预算、合法 `diagram.*` 组名和无终端控制字符。替换/卸载提供者会清理旧几何并重投影，迟到旧提供者结果拒绝提交，卸载后显示源码
+`magumu_tui::diagram::{contract, install, checked_reply}` 供宿主和扩展装配使用。返回数据必须满足原 generation、显示模式、网格预算、合法 `diagram.*` 组名和无终端控制字符。替换/卸载提供者会清理旧几何并重投影，迟到旧提供者结果拒绝提交，卸载后显示源码
 
 默认文本图统一引用 `diagram.text`；源码详情用 `diagram.source`，错误标题用 `diagram.error`。内容不提供硬颜色。主题提供者可将这些组链接到自己的正文/诊断组；没有赋值时继承基础样式。换主题只 paint，不重新解析 Markdown 或布局图表
 
 ## 本地验证
 
 ```sh
-cargo test -p next_diagram_worker -- --test-threads=1
-cargo test -p next_tui --test diagram_desktop
-cargo test -p next_tui --lib diagram
-cargo clippy -p next_tui --all-targets -- -D warnings
-cargo build -p next_tui --example diagram_fixture
+cargo test -p magumu_diagram_worker -- --test-threads=1
+cargo test -p magumu_tui --test diagram_desktop
+cargo test -p magumu_tui --lib diagram
+cargo clippy -p magumu_tui --all-targets -- -D warnings
+cargo build -p magumu_tui --example diagram_fixture
 python3 tui/tests/pty_diagram.py target/debug/examples/diagram_fixture
 python3 app/tests/pty_presentation.py
 sh app/tests/packaged_diagram.sh
@@ -121,10 +121,10 @@ worker 的 `tests/compact.rs` 使用 Cargo 产物验证截图同类夹具的尺�
 平台验收边界（2026-11-23）：Linux已执行真实内核限额、超额映射拒绝、堵塞输入/过大输出、超时/取消与wait回收，以及带空格/元字符安装目录的真实CJK mindmap。完整独立worker通过`x86_64-pc-windows-gnu`与`aarch64-apple-darwin`目标的`cargo check`，不带ring/agent/TUI依赖。macOS交叉检查使用已安装的clang编译psm汇编，无需Apple SDK：
 
 ```sh
-cargo check -p next_diagram_worker --bin next-diagram-worker \
+cargo check -p magumu_diagram_worker --bin magumu-diagram-worker \
     --target x86_64-pc-windows-gnu
-CC_aarch64_apple_darwin=clang cargo check -p next_diagram_worker \
-    --bin next-diagram-worker --target aarch64-apple-darwin
+CC_aarch64_apple_darwin=clang cargo check -p magumu_diagram_worker \
+    --bin magumu-diagram-worker --target aarch64-apple-darwin
 ```
 
 检查不链接可执行程序，未在macOS/Windows实机运行；两平台发布前需本机验证启动、限额及取消策略

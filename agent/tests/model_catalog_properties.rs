@@ -1,5 +1,5 @@
 //! 身份与三态覆盖的独立性质测试；不读取文件或发模型请求。
-use next_agent::{model_catalog::*, model_selection::select};
+use magumu_agent::{model_catalog::*, model_selection::select};
 use proptest::prelude::*;
 use serde_json::json;
 proptest! {

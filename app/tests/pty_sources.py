@@ -16,16 +16,16 @@ import time
 import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
 def main():
     """使用合成HOME/项目验证来源查询与重载保旧，最终回收宿主和PTY。"""
-    with tempfile.TemporaryDirectory(prefix="next-source-pty-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="magumu-source-pty-") as temporary:
         root = Path(temporary)
         project = root / "project"
         (project / ".git").mkdir(parents=True)
-        global_root = root / "config/next-agents"
+        global_root = root / "config/magumu"
         global_root.mkdir(parents=True)
         rule = global_root / "AGENTS.md"
         rule.write_text("GLOBAL_PRIVATE_BODY", encoding="utf-8")

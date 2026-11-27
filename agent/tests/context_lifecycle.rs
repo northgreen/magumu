@@ -1,5 +1,5 @@
 //! 长等待的摘要不能阻塞Actor，关闭必须取消并排空受管生成。
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;

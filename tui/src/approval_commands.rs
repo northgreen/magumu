@@ -1,6 +1,6 @@
 //! 批准命令共享语法及UTF-8范围；正则从RawTail原样读取，不做引号解码
 use crate::{Ui, command_syntax::ParsedCommand};
-use next_agent::{ApprovalScope, Command, Error, Result};
+use magumu_agent::{ApprovalScope, Command, Error, Result};
 fn value<'a>(parsed: &'a ParsedCommand, id: &str) -> Option<&'a str> {
     parsed
         .arguments

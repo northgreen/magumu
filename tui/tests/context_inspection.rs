@@ -1,8 +1,8 @@
 //! 真正经过命令目录与受限Control的检视，不用历史请求冒充下一次上下文。
 use composition_compat::{ExportObject, GuestContext, ObjectRef, TypedEffect, component_interface};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };
@@ -28,7 +28,7 @@ impl DelayedTokens {
         &self,
         _context: GuestContext,
         _request: ModelRequest,
-        _observer: ObjectRef<next_agent::components::model::ModelObserver>,
+        _observer: ObjectRef<magumu_agent::components::model::ModelObserver>,
     ) -> composition_compat::Result<TypedEffect<Result<()>>> {
         self.generated.set(self.generated.get() + 1);
         Ok(TypedEffect::read(Err(Error::Model(
@@ -58,7 +58,7 @@ impl Fixture {
             release: release.clone(),
             generated: generated.clone(),
         });
-        let contract = next_agent::components::model::contract("test");
+        let contract = magumu_agent::components::model::contract("test");
         let identity = contract.interface.clone();
         app.provide(contract, move |owner, executor| {
             let service = service.clone();

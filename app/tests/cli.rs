@@ -63,12 +63,12 @@ fn invalid_cli_and_nonterminal_tui_fail_cleanly() {
         vec!["--memory", "--journal", "unused.jsonl"],
         vec!["--memory"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+        let output = Command::new(env!("CARGO_BIN_EXE_magumu"))
             .args(args)
             .env("HOME", directory.path())
             .env("XDG_CONFIG_HOME", directory.path().join("config"))
             .env("XDG_STATE_HOME", directory.path().join("state"))
-            .env_remove("NEXT_AGENTS_CONFIG")
+            .env_remove("MAGUMU_CONFIG")
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -116,7 +116,7 @@ fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_
     });
     let path = directory.path().join("config.json");
     std::fs::write(&path, config.to_string()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = Command::new(env!("CARGO_BIN_EXE_magumu"))
         .args(["--memory", "--headless", "--no-log", "--config"])
         .arg(&path)
         .arg("--workspace")

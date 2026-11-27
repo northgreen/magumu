@@ -19,7 +19,7 @@ import pyte
 from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
 def digest():
@@ -30,7 +30,7 @@ def digest():
 def main():
     """在临时项目运行真实PTY，最终杀进程组并回收本测试的模块产物。"""
     before = digest()
-    with tempfile.TemporaryDirectory(prefix="next-component-app-") as temporary, \
+    with tempfile.TemporaryDirectory(prefix="magumu-component-app-") as temporary, \
             scripted_model(temporary) as configuration:
         directory = Path(temporary)
         journal = directory / "journal.jsonl"
@@ -203,17 +203,17 @@ def main():
             with (package / "Cargo.toml").open("a") as manifest:
                 manifest.write('\n[dependencies.serde_json]\nversion="1"\n')
                 manifest.write(
-                    "\n[dependencies.next_agent]\npath="
+                    "\n[dependencies.magumu_agent]\npath="
                     + json.dumps(str(ROOT / "agent"))
                     + "\n"
                 )
                 manifest.write(
-                    "\n[dependencies.next_tui]\npath="
+                    "\n[dependencies.magumu_tui]\npath="
                     + json.dumps(str(ROOT / "tui"))
                     + "\n"
                 )
                 manifest.write(
-                    "\n[dependencies.next_tool_presenter]\npath="
+                    "\n[dependencies.magumu_tool_presenter]\npath="
                     + json.dumps(str(ROOT / "tool-presenter"))
                     + "\n"
                 )
@@ -313,7 +313,7 @@ def main():
 
         try:
             until(
-                lambda: "NEXT / AGENTS" in visible(),
+                lambda: "MAGUMU" in visible(),
                 "app started before module build",
             )
             baseline_runs = verify_tool_presentation()
@@ -562,7 +562,7 @@ def main():
                 script.write_text(
                     """return function(ctx)
                     local count = 0
-                    return ctx:object(ctx:describe('agent.model_64656d6f/v3'), {
+                    return ctx:object(ctx:describe('agent.model_64656d6f/v4'), {
                         tokens = function() return ctx:integer('1024', false) end,
                         generate = function(args)
                             count = count + 1

@@ -8,7 +8,7 @@ use crate::{
     keymap::{Context, Resolution, Target},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::{Command, Result};
+use magumu_agent::{Command, Result};
 pub(crate) fn resolve(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Value)> {
     crate::components::argument_completion::invalidate(ui);
     crate::commands::entities::refresh(ui);
@@ -151,7 +151,7 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         Outcome::Done(command) => Ok(command),
         Outcome::Submit(text) => ui.command(text),
         Outcome::Complete => Ok(None),
-        Outcome::AcceptCandidate => Err(next_agent::Error::InvalidTransition(
+        Outcome::AcceptCandidate => Err(magumu_agent::Error::InvalidTransition(
             "异步候选需通过DesktopSession接受".into(),
         )),
     }

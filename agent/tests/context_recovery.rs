@@ -1,6 +1,6 @@
 //! 合成原文验证稳定身份、pending与实际投影，不打开用户历史或付费服务。
 use composition_compat::ComponentValue;
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::json;
 #[path = "context_recovery/tool_retention.rs"]
 mod tool_retention;

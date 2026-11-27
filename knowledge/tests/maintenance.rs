@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use futures_util::future::LocalBoxFuture;
-use next_knowledge::*;
+use magumu_knowledge::*;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -278,7 +278,7 @@ async fn disabling_cancels_actual_inflight_future_and_releases_lease() {
     assert!(dropped.get());
     assert!(store.publications("reader").unwrap().is_empty());
     store
-        .acquire_lease("verify", "next-holder", 100, 30)
+        .acquire_lease("verify", "magumu-holder", 100, 30)
         .unwrap();
 }
 

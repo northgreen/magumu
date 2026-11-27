@@ -1,6 +1,6 @@
 # 共享工具展示实现
 
-包名 `next_tool_presenter`，只读工具投影、接口及 Document 协议的唯一源码，不依赖 TUI、Desktop、窗口或绘制主题
+包名 `magumu_tool_presenter`，只读工具投影、接口及 Document 协议的唯一源码，不依赖 TUI、Desktop、窗口或绘制主题
 
 - `ToolPresenter` 通过 `Component(portable)` 声明完整组件，生成唯一 `ToolPresenterInputs` 和 `ToolPresenterClient`；输入为空，不启动任务或初始化计算线程
 - 工厂和 prepare 只描述组件；激活构造实例自有着色缓存，实际 `project` 才接受计算工作
@@ -12,4 +12,4 @@
 - 接口请求保持 version=2；输出保留 8MiB 预算；控制字符替换为 U+FFFD，不能删掉原字符而改变显示坐标
 - 所有公开项及生成项受 `deny(missing_docs)`；源码文档使用中文
 
-验证：`cargo test -p next_tool_presenter -p next_tui`、`cargo clippy -p next_tool_presenter -p next_tui --all-targets -- -D warnings`
+验证：`cargo test -p magumu_tool_presenter -p magumu_tui`、`cargo clippy -p magumu_tool_presenter -p magumu_tui --all-targets -- -D warnings`

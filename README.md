@@ -1,4 +1,8 @@
-# next-agents
+# magumu
+
+从旧 `next-agents` 数据目录升级时，先运行 `magumu migrate --dry-run`。
+确认清单后显式 `--apply`，项目目录附加 `--project PATH`；
+旧历史原件保留。详见[迁移说明](app/MIGRATION.md)
 
 Rust 多 agent 运行时，提供全屏终端调度台、按角色区分的提示词与工具，以及可动态加载的嵌入式 Lua 组件
 
@@ -6,19 +10,19 @@ Rust 多 agent 运行时，提供全屏终端调度台、按角色区分的提�
 
 ```sh
 # 无模型时打开配置引导，内存历史不生成模拟回复
-cargo run -p next-agents -- --memory
+cargo run -p magumu -- --memory
 
 # 使用角色提示词文件及持久化工作区历史
-cargo run -p next-agents -- --config app/config.example.json
+cargo run -p magumu -- --config app/config.example.json
 
 # 无界面启动（先在配置中接入模型）
-cargo run -p next-agents -- --config app/config.example.json --memory --headless --prompt "检查当前工作区"
+cargo run -p magumu -- --config app/config.example.json --memory --headless --prompt "检查当前工作区"
 ```
 
 模型须显式配置；无模型生成返回 `NoAvailableModel`。目录导入、配置说明和接入方法见[应用指南](app/README.md)及[模型目录](app/MODELS.md)
 
 运行诊断默认使用平台用户状态目录，Linux 为
-`~/.local/state/next-agents/logs/diagnostic.jsonl`（可由 XDG 状态目录覆盖）
+`~/.local/state/magumu/logs/diagnostic.jsonl`（可由 XDG 状态目录覆盖）
 日志独立于业务历史，按大小轮转；使用 `--log-dir PATH --log-level debug` 调整，
 `--no-log` 关闭，详见[诊断日志说明](app/README.md#运行诊断日志)
 
@@ -56,9 +60,9 @@ agent与TUI的实际调用已接入同一个[应用组件宿主](host/README.md)
 组件发布的JSON Schema同时提供字段约束和中文说明；导出与检查不会启动模型请求。
 
 ```sh
-cargo run -p next-agents -- config schema --out dist/schema/application.schema.json
-cargo run -p next-agents -- config docs --out dist/reference
-cargo run -p next-agents -- config check --config app/config.example.json
+cargo run -p magumu -- config schema --out dist/schema/application.schema.json
+cargo run -p magumu -- config docs --out dist/reference
+cargo run -p magumu -- config check --config app/config.example.json
 ```
 
 关联JSONLS后可获得字段补全、悬浮说明和诊断。
@@ -85,7 +89,7 @@ cargo run -p example --bin lua
 cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build -p next-agents -p next_diagram_worker --bins
+cargo build -p magumu -p magumu_diagram_worker --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 ```

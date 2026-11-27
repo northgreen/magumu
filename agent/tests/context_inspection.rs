@@ -1,5 +1,5 @@
 //! 通过受管检视接口验证只读语义，不调用外部模型。
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::json;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::sync::mpsc;

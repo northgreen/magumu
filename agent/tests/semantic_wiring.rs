@@ -1,7 +1,7 @@
 //! 实际Provider→工具授权→异步embedding/rerank→模型下一请求，全程回环HTTP。
-use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
-use next_agent::retrieval::{RetrievalConfig, SemanticModel};
-use next_agent::*;
+use magumu_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use magumu_agent::retrieval::{RetrievalConfig, SemanticModel};
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::{cell::Cell, rc::Rc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -257,7 +257,7 @@ async fn check_application() {
     let config = configuration(&base);
     let runtime = KnowledgeRuntime::open(
         &root.path().join("knowledge.sqlite3"),
-        next_knowledge::ProjectIdentity {
+        magumu_knowledge::ProjectIdentity {
             repository: "fixture".into(),
             scope: "repository".into(),
         },

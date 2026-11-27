@@ -12,7 +12,7 @@ pub(crate) struct Source {
     pub owner: u64,
     pub text: String,
     pub live: bool,
-    pub run: Option<next_agent::Id>,
+    pub run: Option<magumu_agent::Id>,
 }
 struct Entry {
     source: Source,
@@ -123,7 +123,7 @@ fn contains_mermaid(source: &str) -> bool {
 /// 新版本（包括跨 chunk 标记和原位编辑）在计算池扫描，避免阻塞收键。
 pub(crate) async fn needs_renderer(
     sources: Vec<Source>,
-) -> next_agent::Result<(Vec<Source>, bool)> {
+) -> magumu_agent::Result<(Vec<Source>, bool)> {
     tokio::task::spawn_blocking(move || {
         let found = sources.iter().any(|source| {
             let existing = cache().lock().expect("markdown cache").find_owned(
@@ -136,7 +136,7 @@ pub(crate) async fn needs_renderer(
         (sources, found)
     })
     .await
-    .map_err(|error| next_agent::Error::Protocol(error.to_string()))
+    .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))
 }
 /// Arc可能与外部/其他行共享；重复计费是保守上界，不能漏掉展开后的容量
 fn style_bytes(style: &Style) -> usize {
@@ -203,20 +203,20 @@ pub(crate) fn ready(source: &str, live: bool, owner: u64) -> Arc<Vec<NativeBlock
 }
 /// 缓存拥有的展开成本不超过8MiB；超预算当前结果随Prepared租约释放
 #[cfg(test)]
-pub(crate) async fn prepare(sources: Vec<Source>) -> next_agent::Result<Prepared> {
+pub(crate) async fn prepare(sources: Vec<Source>) -> magumu_agent::Result<Prepared> {
     prepare_guarded(sources, None).await
 }
 pub(crate) async fn prepare_guarded(
     sources: Vec<Source>,
     preparation: Option<crate::diagram::Preparation>,
-) -> next_agent::Result<Prepared> {
+) -> magumu_agent::Result<Prepared> {
     let (entries, missing) = plan_sources(sources);
     if missing.is_empty() {
         return Ok(Prepared { _entries: entries });
     }
     tokio::task::spawn_blocking(move || prepare_missing(entries, missing, preparation))
         .await
-        .map_err(|error| next_agent::Error::Protocol(format!("Markdown排版任务失败：{error}")))
+        .map_err(|error| magumu_agent::Error::Protocol(format!("Markdown排版任务失败：{error}")))
 }
 /// backend绑定core提供者代次；替换后不能沿用仅正文相同的旧几何
 pub(crate) async fn prepare_renderer(
@@ -225,7 +225,7 @@ pub(crate) async fn prepare_renderer(
     backend: String,
     options: crate::diagram::Options,
     preparation: crate::diagram::Preparation,
-) -> next_agent::Result<Prepared> {
+) -> magumu_agent::Result<Prepared> {
     let generation = select_backend(backend);
     let (entries, missing) = plan_sources(sources);
     let texts = missing
@@ -234,7 +234,7 @@ pub(crate) async fn prepare_renderer(
         .collect::<Vec<_>>();
     let fences = tokio::task::spawn_blocking(move || closed_diagrams(texts))
         .await
-        .map_err(|error| next_agent::Error::Protocol(error.to_string()))?;
+        .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))?;
     let mut diagrams = std::collections::BTreeMap::new();
     for source in fences {
         let request = crate::diagram::Request {
@@ -274,7 +274,7 @@ pub(crate) async fn prepare_renderer(
         Prepared { _entries: entries }
     })
     .await
-    .map_err(|error| next_agent::Error::Protocol(error.to_string()))
+    .map_err(|error| magumu_agent::Error::Protocol(error.to_string()))
 }
 pub(super) fn select_backend(backend: String) -> u64 {
     let mut cache = cache().lock().expect("markdown cache");

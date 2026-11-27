@@ -1,6 +1,6 @@
 //! Keymap定义服务；只发布已编译规则，输入状态仍由Desktop单写者维护
 use composition_compat::{Contract, ExportObject, GuestContext, component_interface};
-use next_agent::{Application, Error, Result};
+use magumu_agent::{Application, Error, Result};
 use std::{cell::RefCell, rc::Rc};
 /// 已编译键位定义的只读接口；文件配置仍为version1
 pub const INTERFACE: &str = "ui.keymaps/v2";

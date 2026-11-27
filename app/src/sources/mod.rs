@@ -7,6 +7,8 @@ mod configuration;
 pub mod context;
 pub(crate) mod files;
 mod instructions;
+/// 显式旧产品数据迁移，默认只预览。
+pub mod migration;
 mod paths;
 pub mod service;
 pub mod skills;
@@ -17,4 +19,4 @@ pub use instructions::{InstructionLoader, InstructionStore, ProjectScope};
 pub use paths::{Platform, UserDirectories};
 
 /// 所有用户输入文件统一限制为 2 MiB；指令累计上限另计。
-pub const FILE_LIMIT: usize = next_agent::Config::SOURCE_LIMIT;
+pub const FILE_LIMIT: usize = magumu_agent::Config::SOURCE_LIMIT;

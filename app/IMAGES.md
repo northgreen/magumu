@@ -48,10 +48,10 @@ Ctrl+C 清空非空草稿（包括图片），无草稿时继续沿用取消当�
 Responses 使用 `function_call_output.output` 内容块；Chat 保留原 tool 配对，
 在完整工具结果批次之后追加注明调用来源的 user 图片输入
 
-附件保存在 `$XDG_STATE_HOME/next-agents/attachments`，默认
-`~/.local/state/next-agents/attachments`，按 SHA-256 去重。
-macOS 使用 `~/Library/Application Support/next-agents/state/attachments`，
-Windows 使用 `%LOCALAPPDATA%/next-agents/state/attachments`。
+附件保存在 `$XDG_STATE_HOME/magumu/attachments`，默认
+`~/.local/state/magumu/attachments`，按 SHA-256 去重。
+macOS 使用 `~/Library/Application Support/magumu/state/attachments`，
+Windows 使用 `%LOCALAPPDATA%/magumu/state/attachments`。
 历史只存 MIME、尺寸、大小、来源和摘要引用，不存 base64。
 读回时验证文件类型、字节数、摘要和解码结果；缺失或损坏不会被忽略。
 当前单存储上限 256MiB/4096 项，单请求最多八张图。

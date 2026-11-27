@@ -1,5 +1,5 @@
 //! 严格version2根配置的主题字段，不绕过统一重复键检查。
-use next_agent::Config;
+use magumu_agent::Config;
 use serde_json::json;
 
 fn document(theme: serde_json::Value) -> String {

@@ -1,5 +1,5 @@
 //! 真实本地HTTP经公开组件协议发现，不调用生成或付费网络。
-use next_agent::{
+use magumu_agent::{
     discovery::{self, cache},
     *,
 };

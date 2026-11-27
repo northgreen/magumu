@@ -1,6 +1,6 @@
 # 多 agent TUI 与窗口框架
 
-包名 `next_tui`，Ratatui 0.30、Crossterm 0.29。UI与agent在同一LocalSet合作执行；生产动态模块及Lua VM在compat-native专属执行线程，通过拥有型ABI封包调用，宿主能力与core租约留在原LocalSet
+包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI与agent在同一LocalSet合作执行；生产动态模块及Lua VM在compat-native专属执行线程，通过拥有型ABI封包调用，宿主能力与core租约留在原LocalSet
 
 主题权威在components/appearance，默认Catppuccin Mocha，四flavor固定官方palette v1.8.0及MIT来源。ThemeSettings是宿主配置可接入的单一结构，app根配置字段不在本crate暗中读取。管理接口ui.theme_control/v3须与v2同样受限；普通内容不接受裸色，详见THEMES.md
 
@@ -13,7 +13,7 @@
 - `../tool-presenter/`：真实只读工具展示、拥有型Document协议与代码着色的共享实现；内置与FFI共用同一生成客户端，TUI保留宿主原生转换与权限目录。`../tool-presenter-module/`只导出完整组件工厂
 - `workspace/`：agent 内容到框架的适配、默认 Tab 装配、窗口操作、输入及光标缓存；契约见该目录 AGENTS.md
 - `render.rs`：prepare负责内容/候选/视口更新，render仅接受只读Ui，按Desktop布局绘制，不await服务或写入状态
-- `diagram/`：独立Mermaid renderer、结构化DTO、源码切换与受限纯Rust worker；生命周期/预算见该目录AGENTS.md，用户指南MERMAID.md。构建应用时同时构建next-diagram-worker并放在可执行文件旁
+- `diagram/`：独立Mermaid renderer、结构化DTO、源码切换与受限纯Rust worker；生命周期/预算见该目录AGENTS.md，用户指南MERMAID.md。构建应用时同时构建magumu-diagram-worker并放在可执行文件旁
 - 协议DTO、校验、figurehead布局及平台限额实现唯一位于`../diagram-worker/`；本crate启用其`component` feature生成稳定ComponentValue描述，独立worker默认不依赖组合内核/agent/TUI
 - `render/content.rs`：将运行时快照投影为 Buffer 的正文、列表或交互页；同一 Buffer 在一帧只构造一次，未展示的内容不构造
 - `render/wrapped.rs`：按Buffer/宽度/分页缓存逻辑行→屏幕行前缀索引，原始行未变时复用换行计数；只把可见附近逻辑行交给原Paragraph绘制，不能每次滚动从历史开头重新排版。prepare后只保留可见视口的索引
@@ -49,11 +49,11 @@ ToolProgress共用连续增量通道，要求唯一在途调用owner；ID歧义�
 
 模型、邮件、工具和粘贴内容均为数据，不能作为原始控制序列输出终端。附件经路径和大小检查。诊断日志只记录窗口/Tab/Buffer 身份和动作，不写草稿或对话正文
 
-正常与 panic 路径恢复 raw mode、括号粘贴、鼠标模式、备用屏幕和光标。NEXT_AGENTS_TEST_PANIC 仅用于调试构建的恢复回归
+正常与 panic 路径恢复 raw mode、括号粘贴、鼠标模式、备用屏幕和光标。MAGUMU_TEST_PANIC 仅用于调试构建的恢复回归
 
 ## 验证
 
-`cargo test -p next_tui` 覆盖框架、共享编辑、独立视口、模态、候选、默认布局及缓冲区绘制
+`cargo test -p magumu_tui` 覆盖框架、共享编辑、独立视口、模态、候选、默认布局及缓冲区绘制
 
 源码入口的`//!`说明模块职责与状态归属；公开类型/方法的`///`说明坐标单位、
 版本/owner边界、结果与错误。异步准备只能传拥有型数据，提交复核应就近注释；
@@ -62,15 +62,15 @@ ToolProgress共用连续增量通道，要求唯一在途调用owner；ID歧义�
 公开接口文档可独立检查，不依赖应用PTY或付费模型：
 
 ```sh
-RUSTDOCFLAGS='-D warnings -D missing-docs' cargo doc -p next_tui --no-deps
-cargo test -p next_tui --doc
-cargo clippy -p next_tui --all-targets -- -D warnings
+RUSTDOCFLAGS='-D warnings -D missing-docs' cargo doc -p magumu_tui --no-deps
+cargo test -p magumu_tui --doc
+cargo clippy -p magumu_tui --all-targets -- -D warnings
 ```
 
 构建 app 后运行：
 
 ```sh
-cargo build -p next-agents
+cargo build -p magumu
 python3 app/tests/pty_windows.py
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
@@ -79,7 +79,7 @@ python3 app/tests/pty_long_output.py
 python3 app/tests/pty_stream_scroll.py
 ```
 
-显式性能基准：`cargo test -p next_tui --test input_latency -- --ignored --nocapture`，同时验证稳定输入和流式大历史滚动，不把机器速度用作功能测试门槛。streaming_scroll.rs及真实SSE PTY验证用户回看时锚点不跳、回到底部正文完整
+显式性能基准：`cargo test -p magumu_tui --test input_latency -- --ignored --nocapture`，同时验证稳定输入和流式大历史滚动，不把机器速度用作功能测试门槛。streaming_scroll.rs及真实SSE PTY验证用户回看时锚点不跳、回到底部正文完整
 
 PTY 使用本地配置和回环模型，不依赖用户配置或付费服务。当前实际验证平台为 Linux，不宣称 Windows PTY 已验证
 

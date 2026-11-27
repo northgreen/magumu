@@ -4,7 +4,7 @@
 //! component_interface 保留桥接错误与 SourceFailure 业务错误两层边界
 use super::{ConfigSnapshot, InstructionStore};
 use composition_compat::{ComponentValue, component_interface};
-use next_agent::instructions::{InstructionInventory, InstructionSnapshot};
+use magumu_agent::instructions::{InstructionInventory, InstructionSnapshot};
 
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "app.source_failure", version = 1)]
@@ -25,8 +25,8 @@ impl From<super::SourceError> for SourceFailure {
 }
 impl SourceFailure {
     /// 保留分类及展示路径，转换为协调器使用的 Configuration 错误
-    pub fn into_agent_error(self) -> next_agent::Error {
-        next_agent::Error::Configuration(format!("来源错误 {:?}: {}", self.kind, self.path))
+    pub fn into_agent_error(self) -> magumu_agent::Error {
+        magumu_agent::Error::Configuration(format!("来源错误 {:?}: {}", self.kind, self.path))
     }
 }
 
@@ -120,7 +120,7 @@ impl SourceService {
     /// 路径表示、边界与预算失败在内层 SourceFailure 中返回，不发布部分结果
     pub fn instruction_snapshot_for(
         &self,
-        scope: next_agent::instructions::InstructionScope,
+        scope: magumu_agent::instructions::InstructionScope,
     ) -> composition_compat::Result<Result<InstructionSnapshot, SourceFailure>> {
         let workspace = match std::path::PathBuf::try_from(scope.workspace) {
             Ok(path) => path,
@@ -163,13 +163,13 @@ pub async fn install(
     app: &composition_host::Application,
     instructions: InstructionStore,
     configuration: ConfigInventory,
-) -> next_agent::Result<()> {
+) -> magumu_agent::Result<()> {
     app.install::<SourceService>(SourceServiceInputs {
         instructions,
         configuration,
     })
     .await
-    .map_err(|e| next_agent::Error::Protocol(e.to_string()))?;
+    .map_err(|e| magumu_agent::Error::Protocol(e.to_string()))?;
     Ok(())
 }
 

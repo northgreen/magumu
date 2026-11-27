@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     """经真实按键/鼠标验证共享草稿与窗口焦点，finally回收PTY及宿主。"""
     with tempfile.TemporaryDirectory(
-        prefix="next-agents-windows-"
+        prefix="magumu-windows-"
     ) as directory:
         root = Path(directory)
         journal = root / "history.jsonl"
@@ -38,7 +38,7 @@ def main():
 
         process = subprocess.Popen(
             [
-                os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
+                os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
                 "--workspace",
                 directory,
                 "--journal",
@@ -93,7 +93,7 @@ def main():
             send("\x17" + key)
 
         try:
-            until(lambda: b"NEXT / AGENTS" in output, "initial frame")
+            until(lambda: b"MAGUMU" in output, "initial frame")
             window_key("v")
             until(lambda: bool(events("tui_window_split")), "vertical split")
             split = events("tui_window_split")[-1]

@@ -78,4 +78,4 @@ Authority、代码owner、原签发者、Buffer/Window/Scene身份与revision检
 - 工具详情附加的完整RAW记录、未知工具的最终预览
 - 外部格式与载荷计数一致性测试
 
-这些展示和文件边界不作为组件请求/响应的载体。验证运行`cargo test -p next_tui`；真实终端与app组件示例由应用宿主在相同v2契约上验收
+这些展示和文件边界不作为组件请求/响应的载体。验证运行`cargo test -p magumu_tui`；真实终端与app组件示例由应用宿主在相同v2契约上验收

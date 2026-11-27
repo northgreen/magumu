@@ -4,7 +4,7 @@
 //! 完整绑定不能同时作为前缀，避免靠延时猜测用户是执行还是继续输入
 use super::{Binding, Config, Target, key_name};
 use crossterm::event::KeyEvent;
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 use std::{collections::BTreeMap, time::Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// 本次按键的焦点与模式快照，只用于匹配，不构成业务授权凭据

@@ -8,7 +8,7 @@ use std::{
 };
 
 fn run(config: &Path, cache: &Path, action: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    Command::new(env!("CARGO_BIN_EXE_magumu"))
         .args(["models", action, "--provider", "local", "--config"])
         .arg(config)
         .arg("--cache")

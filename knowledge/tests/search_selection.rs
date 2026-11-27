@@ -1,7 +1,7 @@
 //! 来源与note归属先于词法/向量候选截断，排除项不能挤掉limit=1的结果。
 mod common;
 use common::*;
-use next_knowledge::*;
+use magumu_knowledge::*;
 
 #[tokio::test]
 async fn source_scope_and_visibility_precede_lexical_and_vector_limits() {

@@ -4,7 +4,7 @@ use composition_native::{
     sdk::{Host, Module, NativeEffect, NativeFuture},
     typed::NativeValue,
 };
-use next_agent::discovery::{
+use magumu_agent::discovery::{
     Candidate, Candidates,
     protocol::{self, Description, Request},
 };
@@ -38,7 +38,7 @@ fn dispatch(method: &str, mut args: Vec<Wire>) -> Result<NativeEffect, String> {
     let Wire::Host(_) = args.remove(0) else {
         return Err("cancellation capability required".into());
     };
-    let result = Ok::<_, next_agent::Error>(Candidates {
+    let result = Ok::<_, magumu_agent::Error>(Candidates {
         models: vec![Candidate {
             id: "unknown-adapter/candidate".into(),
         }],

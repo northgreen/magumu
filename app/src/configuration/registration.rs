@@ -6,7 +6,7 @@ use composition_host::{
     Application, Scope,
     configuration::{self, CONTROL, ConfigurationControlClient},
 };
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,9 +14,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
 pub struct InstalledConfiguration {
     _scope: Scope,
-    agent: ConfigRef<next_agent::declarations::AgentSettings>,
-    theme: ConfigRef<next_agent::theme::ThemeConfig>,
-    knowledge: ConfigRef<next_knowledge::MaintenanceConfig>,
+    agent: ConfigRef<magumu_agent::declarations::AgentSettings>,
+    theme: ConfigRef<magumu_agent::theme::ThemeConfig>,
+    knowledge: ConfigRef<magumu_knowledge::MaintenanceConfig>,
     skills: ConfigRef<crate::sources::skills::Settings>,
 }
 impl InstalledConfiguration {
@@ -25,7 +25,10 @@ impl InstalledConfiguration {
         Ok(self.skills.read().await.map_err(bridge)?.value)
     }
     /// 从真实配置服务读取所属段，投影到既有启动便利 DTO；只在启动调用一次。
-    pub async fn bootstrap(&self, mut config: next_agent::Config) -> Result<next_agent::Config> {
+    pub async fn bootstrap(
+        &self,
+        mut config: magumu_agent::Config,
+    ) -> Result<magumu_agent::Config> {
         let loaded_roles = config.roles.clone();
         let loaded_catalogs = config.catalogs.clone();
         let loaded_metadata = config.model_metadata.clone();
@@ -73,12 +76,12 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
             match document.get(id) {
                 Some(value) => value.clone(),
                 None if id == "theme" => {
-                    serde_json::to_value(next_agent::theme::ThemeConfig::default())?
+                    serde_json::to_value(magumu_agent::theme::ThemeConfig::default())?
                 }
                 None if id == "skills" => {
                     serde_json::to_value(crate::sources::skills::Settings::default())?
                 }
-                None => serde_json::to_value(next_knowledge::MaintenanceConfig::default())?,
+                None => serde_json::to_value(magumu_knowledge::MaintenanceConfig::default())?,
             }
         };
         control
@@ -177,7 +180,7 @@ fn agent_value(document: &Json, definition: &composition_config::Definition) -> 
         }
     }
     let mut value = Json::Object(value);
-    let metadata = next_agent::model_catalog::resolve_document(&mut value)?;
+    let metadata = magumu_agent::model_catalog::resolve_document(&mut value)?;
     // Reader保存物化能力，不在每次read重新读取外部目录。
     if let Some(providers) = value.get_mut("providers").and_then(Json::as_array_mut) {
         for provider in providers {

@@ -104,7 +104,7 @@ impl Draft {
     ) -> Result<Rc<Self>> {
         let ui = live.borrow();
         // 候选不持业务Snapshot；只能访问获授的扩展Buffer和自己的附属能力。
-        let mut staged = Ui::empty(next_agent::Snapshot::default());
+        let mut staged = Ui::empty(magumu_agent::Snapshot::default());
         staged.desktop = ui.desktop.clone();
         staged.appearance = ui.appearance.clone();
         staged.action_directory = ui.action_directory.clone();
@@ -254,7 +254,7 @@ impl Draft {
         live.commands_dirty = true;
         live.reconcile_input();
         // 发布后句柄改用live，立即释放候选复制的历史正文和布局，不延长缓存寿命。
-        *staged = Ui::empty(next_agent::Snapshot::default());
+        *staged = Ui::empty(magumu_agent::Snapshot::default());
         self.saved_views.borrow_mut().clear();
         self.completion_views.borrow_mut().clear();
     }

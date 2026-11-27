@@ -67,7 +67,7 @@ crate-type=["cdylib"]
 path="lib.rs"
 [dependencies]
 composition_native={{path={json.dumps(str(ROOT / "compat-native"))}}}
-next_tui={{path={json.dumps(str(ROOT / "tui"))}}}
+magumu_tui={{path={json.dumps(str(ROOT / "tui"))}}}
 [profile.dev]
 debug=0
 incremental=false
@@ -188,11 +188,11 @@ def main():
     host_digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
     evidence = {"date": "2026-11-23", "host_sha256": host_digest, "screens": {}}
     try:
-        with tempfile.TemporaryDirectory(prefix="next-presentation-pty-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="magumu-presentation-pty-") as temporary:
             root = Path(temporary)
             (root / ".git").mkdir()
             (root / "AGENTS.md").write_text("PROJECT_PRESENTATION_RULE")
-            global_root = root / "global/next-agents"
+            global_root = root / "global/magumu"
             global_root.mkdir(parents=True)
             (global_root / "AGENTS.md").write_text("GLOBAL_PRESENTATION_RULE")
             config = {
@@ -387,7 +387,7 @@ def main():
                 evidence["terminal_restored"] = True
                 invalid_theme_startup(root, config)
                 evidence["invalid_theme_startups_rejected"] = 4
-                destination = os.environ.get("NEXT_PRESENTATION_EVIDENCE")
+                destination = os.environ.get("MAGUMU_PRESENTATION_EVIDENCE")
                 if destination:
                     Path(destination).write_text(
                         json.dumps(evidence, ensure_ascii=False, indent=2),

@@ -4,7 +4,7 @@
 //! 清单 Buffer 归命令组件，跨服务调用保留实际 caller 的资源身份
 use super::*;
 use composition_compat::{ExportObject, LocalExecutor, ObjectRef, component_interface};
-use next_tui::components::command_registry;
+use magumu_tui::components::command_registry;
 
 struct CommandDefinition {
     name: &'static str,
@@ -67,7 +67,7 @@ struct ComponentCommands {
     #[inject]
     registry: command_registry::CommandControlClient,
     #[inject]
-    desktop: next_tui::components::DesktopClient,
+    desktop: magumu_tui::components::DesktopClient,
 }
 #[component_interface(namespace = "app", name = "component_commands", version = 1)]
 impl ComponentCommands {
@@ -78,7 +78,7 @@ impl ComponentCommands {
 }
 struct ManagementCommand {
     manager: super::service::ManagerServiceClient,
-    inventory: next_tui::components::BufferClient,
+    inventory: magumu_tui::components::BufferClient,
 }
 struct ManagementCompleter {
     manager: super::service::ManagerServiceClient,
@@ -203,7 +203,7 @@ async fn activate(
             "受管组件与代码租约".into(),
         )
         .await?;
-    let inventory = next_tui::components::BufferClient::new(buffer.object, owner.clone())?;
+    let inventory = magumu_tui::components::BufferClient::new(buffer.object, owner.clone())?;
     let handler = export_handler(&executor, &owner, instance.manager.clone(), inventory)?;
     let completer = Rc::new(ManagementCompleter {
         manager: instance.manager.clone(),
@@ -217,7 +217,7 @@ fn export_handler(
     executor: &LocalExecutor,
     owner: &GuestContext,
     manager: super::service::ManagerServiceClient,
-    inventory: next_tui::components::BufferClient,
+    inventory: magumu_tui::components::BufferClient,
 ) -> composition_compat::Result<Object> {
     Rc::new(ManagementCommand { manager, inventory }).export(executor, owner.clone())
 }
@@ -228,7 +228,7 @@ async fn register_commands(
     completer: &Object,
 ) -> composition_compat::Result<()> {
     for name in ["/component", "/provider"] {
-        let spec = next_tui::SlashCommand {
+        let spec = magumu_tui::SlashCommand {
             syntax: command_syntax(name),
             name: name.into(),
             usage: command_syntax(name).usage(),
@@ -258,8 +258,8 @@ struct ParsedCommand {
     argument: String,
 }
 
-fn command_syntax(name: &str) -> next_tui::command_syntax::CommandSyntax {
-    use next_tui::command_syntax::{
+fn command_syntax(name: &str) -> magumu_tui::command_syntax::CommandSyntax {
+    use magumu_tui::command_syntax::{
         ArgumentKind as K, ArgumentSpec as A, CommandSyntax, Entity, PathBase, Route,
     };
     let routes = COMMANDS
@@ -298,7 +298,7 @@ fn subcommand(command: &CommandDefinition) -> &'static str {
 
 impl ParsedCommand {
     fn parse(text: &str) -> Result<Self> {
-        let tokens = next_tui::command_syntax::tokenize(text);
+        let tokens = magumu_tui::command_syntax::tokenize(text);
         let name = tokens
             .first()
             .map(|token| token.value.as_str())

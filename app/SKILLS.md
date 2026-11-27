@@ -5,9 +5,9 @@ Skills 是按需读取的指导资料，不授予工具、文件、进程或管�
 ## 发现与信任
 
 默认发现标准配置目录下的 `skills/**/SKILL.md`，以及经 CLI
-`--trust-project` 批准的当前工作树 `.next-agents/skills/**/SKILL.md`
+`--trust-project` 批准的当前工作树 `.magumu/skills/**/SKILL.md`
 标准配置目录遵循 [配置来源规则](CONFIGURATION.md)，例如 Linux 的
-`$XDG_CONFIG_HOME/next-agents`
+`$XDG_CONFIG_HOME/magumu`
 
 额外根由 Skills 自己的严格 Schema 声明：
 
@@ -86,9 +86,9 @@ disable-model-invocation: false
 2026 年本地验证入口：
 
 ```sh
-cargo test -p next-agents --test skills --test skill_commands
-cargo test -p next-agents --test instruction_requests
-NEXT_AGENTS_BIN=/absolute/path/next-agents python3 app/tests/pty_skills.py
+cargo test -p magumu --test skills --test skill_commands
+cargo test -p magumu --test instruction_requests
+MAGUMU_BIN=/absolute/path/magumu python3 app/tests/pty_skills.py
 ```
 
 PTY 测试使用隔离 HOME、合成技能、本地 HTTP 模型及实际 Journal 重启，

@@ -2,18 +2,18 @@
 param([Parameter(Mandatory = $true)][string]$Destination)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
-$Profile = if ($env:NEXT_AGENTS_PROFILE) {
-    $env:NEXT_AGENTS_PROFILE
+$Profile = if ($env:MAGUMU_PROFILE) {
+    $env:MAGUMU_PROFILE
 } else { 'release' }
 if ($Profile -notin @('dev', 'release')) {
-    throw 'NEXT_AGENTS_PROFILE只接受dev或release'
+    throw 'MAGUMU_PROFILE只接受dev或release'
 }
 $Artifact = if ($Profile -eq 'dev') { 'debug' } else { 'release' }
 # 安装目录相对调用者解析；后续切到仓库根只影响Cargo与相对target目录。
 $Destination = $ExecutionContext.SessionState.Path.
     GetUnresolvedProviderPathFromPSPath($Destination)
 # 所有Windows工作树共享命名锁，覆盖构建与复制，避免复制时被其他构建覆盖
-$Mutex = [Threading.Mutex]::new($false, 'next-agents-integration-cargo')
+$Mutex = [Threading.Mutex]::new($false, 'magumu-integration-cargo')
 $Locked = $false
 $Stage = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 Push-Location $Root
@@ -31,23 +31,23 @@ try {
         'diagram-worker/src/lib.rs', 'diagram-worker/src/main.rs')) {
         (Get-Item $Entry).LastWriteTimeUtc = [DateTime]::UtcNow
     }
-    & cargo build --profile $Profile -p next-agents `
-        -p next_diagram_worker --bins
+    & cargo build --profile $Profile -p magumu `
+        -p magumu_diagram_worker --bins
     if ($LASTEXITCODE -ne 0) { throw '应用与图表worker构建失败' }
-    & cargo run --profile $Profile -p next-agents -- config schema `
+    & cargo run --profile $Profile -p magumu -- config schema `
         --out (Join-Path $Stage 'schema/application.schema.json')
     if ($LASTEXITCODE -ne 0) { throw '应用Schema导出失败' }
-    foreach ($Section in @('agent', 'theme', 'knowledge', 'keymap', 'startup')) {
-        & cargo run --profile $Profile -p next-agents -- config schema `
+    foreach ($Section in @('agent', 'theme', 'knowledge', 'keymap', 'startup', 'skills')) {
+        & cargo run --profile $Profile -p magumu -- config schema `
             --component $Section `
             --out (Join-Path $Stage "schema/$Section.schema.json")
         if ($LASTEXITCODE -ne 0) { throw "配置Schema导出失败：$Section" }
     }
-    & cargo run --profile $Profile -p next-agents -- config docs `
+    & cargo run --profile $Profile -p magumu -- config docs `
         --out (Join-Path $Stage 'reference')
     if ($LASTEXITCODE -ne 0) { throw '配置参考导出失败' }
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-    foreach ($Binary in @('next-agents.exe', 'next-diagram-worker.exe')) {
+    foreach ($Binary in @('magumu.exe', 'magumu-diagram-worker.exe')) {
         Copy-Item -LiteralPath (Join-Path $Target "$Artifact/$Binary") `
             -Destination $Destination
     }

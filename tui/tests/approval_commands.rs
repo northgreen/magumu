@@ -1,5 +1,5 @@
-use next_agent::*;
-use next_tui::Ui;
+use magumu_agent::*;
+use magumu_tui::Ui;
 fn ui() -> Ui {
     let mut s = Snapshot::default();
     s.agents.insert(
@@ -20,7 +20,7 @@ fn ui() -> Ui {
     s.sessions.insert(
         1,
         Session {
-            recovery: next_agent::RecoveryState::default(),
+            recovery: magumu_agent::RecoveryState::default(),
             id: 1,
             messages: vec![],
             summaries: vec![],

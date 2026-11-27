@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use std::process::Command;
 #[tokio::test]
 async fn real_git_worktrees_are_isolated_without_resetting_original_changes() {

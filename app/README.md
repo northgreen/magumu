@@ -1,4 +1,4 @@
-# next-agents 应用
+# magumu 应用
 
 本地多 agent 运行时与全屏调度台
 
@@ -13,13 +13,13 @@ agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型�
 先构建应用和Mermaid隔离worker：
 
 ```sh
-cargo build -p next-agents -p next_diagram_worker --bins
+cargo build -p magumu -p magumu_diagram_worker --bins
 ```
 
-两者须位于同一目录。`sh app/package.sh /path/to/install`构建并复制两者及推荐配置，默认release；`NEXT_AGENTS_PROFILE=dev`选择开发构建。worker缺失会明确错误并显示图表原文
+两者须位于同一目录。`sh app/package.sh /path/to/install`构建并复制两者及推荐配置，默认release；`MAGUMU_PROFILE=dev`选择开发构建。worker缺失会明确错误并显示图表原文
 
 ```sh
-cargo run -p next-agents -- --memory
+cargo run -p magumu -- --memory
 ```
 
 此命令打开调度台；无模型时保留配置引导，生成返回 `NoAvailableModel`。接入方式见[模型目录](MODELS.md)，`--memory` 仅表示使用内存历史
@@ -31,7 +31,7 @@ cargo run -p next-agents -- --memory
 使用角色专属提示词文件：
 
 ```sh
-cargo run -p next-agents -- --config app/config.example.json
+cargo run -p magumu -- --config app/config.example.json
 ```
 
 默认按工作区在用户状态目录保存 JSONL 历史。`--journal /path/session.jsonl` 指定文件，`--memory` 禁用持久化。同一日志不能被两个进程同时打开
@@ -108,7 +108,7 @@ timeouts可省略，默认值如上，单位毫秒。connect_ms限制DNS/TCP/TLS
 ## 无界面执行
 
 ```sh
-cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
+cargo run -p magumu -- --memory --headless --prompt "检查当前工作区"
 ```
 
 打印结构化任务结果后退出，不自动验收或静默授权。失败、取消和中断返回非零退出码。需要授权时提示使用交互 TUI
@@ -150,19 +150,19 @@ cargo run -p next-agents -- --memory --headless --prompt "检查当前工作区"
 默认路径是系统状态目录下的 `logs/diagnostic.jsonl`；Linux 使用 XDG_STATE_HOME，macOS/Windows 使用各自系统目录，详见[目录表](CONFIGURATION.md#系统目录)。Linux 常见位置为：
 
 ```text
-~/.local/state/next-agents/logs/diagnostic.jsonl
+~/.local/state/magumu/logs/diagnostic.jsonl
 ```
 
 可指定目录和级别：
 
 ```sh
-cargo run -p next-agents -- --config dist/config.example.json \
-  --log-dir /tmp/next-agents-logs --log-level debug
+cargo run -p magumu -- --config dist/config.example.json \
+  --log-dir /tmp/magumu-logs --log-level debug
 ```
 
 - `--log-dir PATH`：指定诊断目录
 - `--log-level off|error|warn|info|debug|trace`：设置本项目日志级别
-- `NEXT_AGENTS_LOG=debug`：环境变量设置默认级别，命令行优先
+- `MAGUMU_LOG=debug`：环境变量设置默认级别，命令行优先
 - `--no-log`：完全关闭诊断文件，与 `--log-dir` 互斥
 - `--memory` 只关闭业务历史持久化，诊断日志独立控制；完全不落盘使用 `--memory --no-log`
 
@@ -181,19 +181,19 @@ PATH 表示路径，TEXT 表示任务文本。`keys.example.json` 演示语义�
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo build -p next-agents -p next_diagram_worker --bins
+cargo build -p magumu -p magumu_diagram_worker --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_model_error.py
 python3 app/tests/pty_long_output.py
 python3 app/tests/pty_sources.py
-cargo test -p next-agents --bin next-agents --test logging
+cargo test -p magumu --bin magumu --test logging
 ```
 
 跨工作树共用target的展示验收（内嵌原生模块编译，只锁外层）：
 
 ```sh
-rtk proxy flock /tmp/next-agents-integration-cargo.lock \
+rtk proxy flock /tmp/magumu-integration-cargo.lock \
   python3 app/tests/pty_presentation.py
 ```
 

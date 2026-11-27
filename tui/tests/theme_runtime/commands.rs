@@ -1,6 +1,6 @@
 use super::fixture::Fixture;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_tui::components::{
+use magumu_tui::components::{
     InputAction,
     appearance::{MANAGEMENT, ThemeManagerClient},
 };
@@ -42,7 +42,7 @@ async fn check_commands() {
             .select(snapshot.revision - 1, "mocha".into())
             .await
             .unwrap(),
-        Err(next_tui::components::appearance::ThemeFailure::RevisionConflict { .. })
+        Err(magumu_tui::components::appearance::ThemeFailure::RevisionConflict { .. })
     ));
     assert_eq!(
         manager.snapshot().await.unwrap().revision,
@@ -53,18 +53,18 @@ async fn check_commands() {
             .select(snapshot.revision, "absent".into())
             .await
             .unwrap(),
-        Err(next_tui::components::appearance::ThemeFailure::UnknownTheme { .. })
+        Err(magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. })
     ));
     let mut bad = snapshot.settings.clone();
     bad.overrides.groups.insert(
         "broken".into(),
-        next_tui::scene::highlight::Assignment::Link {
+        magumu_tui::scene::highlight::Assignment::Link {
             group: "absent".into(),
         },
     );
     assert!(matches!(
         manager.configure(snapshot.revision, bad).await.unwrap(),
-        Err(next_tui::components::appearance::ThemeFailure::InvalidTheme { .. })
+        Err(magumu_tui::components::appearance::ThemeFailure::InvalidTheme { .. })
     ));
     submit(&fixture, "/theme snapshot").await;
     wait_message(&fixture, "主题 latte · revision").await;

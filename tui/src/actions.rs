@@ -1,6 +1,6 @@
 //! 原生动作只处理语义操作，不解析物理按键
 use crate::{BufferKind, Ui, View, framework};
-use next_agent::{Command, Error, Result};
+use magumu_agent::{Command, Error, Result};
 #[derive(Debug)]
 pub(crate) enum Outcome {
     Done(Option<Command>),
@@ -338,7 +338,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             if let Some(interaction) = ui.interaction()
                 && matches!(
                     interaction.kind,
-                    next_agent::InteractionKind::Approval { .. }
+                    magumu_agent::InteractionKind::Approval { .. }
                 )
             {
                 command = Some(Command::Answer {

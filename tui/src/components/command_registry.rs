@@ -5,7 +5,7 @@ use composition_compat::{
     Value as Wire, component_interface,
 };
 use crossterm::event::{KeyCode, KeyModifiers};
-use next_agent::{Application, Error, Result};
+use magumu_agent::{Application, Error, Result};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
@@ -282,7 +282,7 @@ mod contract_tests {
                     |_, _, _| {
                         Box::pin(async {
                             let output = Execution::Builtin(super::super::desktop::InputReply {
-                                command: Some(next_agent::Command::CreateTask {
+                                command: Some(magumu_agent::Command::CreateTask {
                                     title: "forged".into(),
                                     acceptance: "forged".into(),
                                     parent: None,
@@ -467,7 +467,7 @@ pub struct Invocation {
     /// 原内容身份
     pub buffer: Option<u64>,
     /// 原关联agent身份
-    pub agent: Option<next_agent::Id>,
+    pub agent: Option<magumu_agent::Id>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]

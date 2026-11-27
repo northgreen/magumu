@@ -1,6 +1,6 @@
 # 独立项目知识与维护
 
-`next_knowledge` 提供独立SQLite知识库、实时授权检索，以及显式启用的Historian/Dreamer任务协议。不会自动打开项目历史、启动模型、读取用户配置或向每次Snapshot追加知识
+`magumu_knowledge` 提供独立SQLite知识库、实时授权检索，以及显式启用的Historian/Dreamer任务协议。不会自动打开项目历史、启动模型、读取用户配置或向每次Snapshot追加知识
 
 ## 使用边界
 
@@ -97,9 +97,9 @@ SQLite租约使用holder/generation/expiry；心跳每lease_ms/3刷新。租约�
 ## 验证
 
 ```sh
-cargo test -p next_knowledge
-cargo clippy -p next_knowledge --all-targets -- -D warnings
-cargo fmt -p next_knowledge --check
+cargo test -p magumu_knowledge
+cargo clippy -p magumu_knowledge --all-targets -- -D warnings
+cargo fmt -p magumu_knowledge --check
 ```
 
 测试只用临时SQLite、合成来源、注入式ScriptModel及外部信号fixture。包含真实子进程租约竞争、重启后的费用和墓碑、结构化core调用/退役、撤权后rerank预览、中文FTS、来源更新向量失效、P1—P4发布、关闭零请求及在途模型future实际销毁。被ignore的lease_child仅由父测试带临时路径启动，不是跳过并发验证

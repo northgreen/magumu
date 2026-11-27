@@ -3,7 +3,7 @@ use super::{fixture::Fixture, native};
 use composition_compat::{ComponentValue, Error, ExportObject, ObjectRef, Value};
 use composition_host::{ComponentAssembly, InstalledComponent, Scope};
 use composition_native::NativeLibrary;
-use next_tui::components::{
+use magumu_tui::components::{
     Document,
     tool_presenters::{
         self, Mode, Request, ToolPresenter, ToolPresenterClient, ToolPresenterInputs,
@@ -85,7 +85,7 @@ async fn client(fixture: &Fixture) -> (Scope, ToolPresenterClient) {
     let client = ToolPresenterClient::new(object, scope.context()).unwrap();
     (scope, client)
 }
-fn request(execution: next_agent::ToolExecution, mode: Mode) -> Request {
+fn request(execution: magumu_agent::ToolExecution, mode: Mode) -> Request {
     Request {
         version: 2,
         mode,

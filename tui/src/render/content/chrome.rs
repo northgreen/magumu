@@ -41,7 +41,7 @@ fn header(ui: &Ui) -> Vec<Line<'static>> {
     vec![
         row(
             vec![
-                span(" NEXT / AGENTS ".into(), "ui.mode"),
+                span(" MAGUMU ".into(), "ui.mode"),
                 span(
                     format!(" {} ", tab.map_or("无Tab", |t| t.name.as_str())),
                     "ui.topbar",
@@ -127,8 +127,18 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         } else {
             "ui.statusbar"
         };
+        let narrow = ui.last_area.width < 80;
+        let label = if narrow {
+            status
+                .budget_label()
+                .replace(" tokens ", "")
+                .replace(" tokens", "")
+                .replace(" · ", "·")
+        } else {
+            status.budget_label()
+        };
         let mut fields = vec![
-            span(format!(" {} · ", status.budget_label()), group),
+            span(format!(" {label} · "), group),
             span(format!("{} · ", cache_status(ui)), "ui.muted"),
             span(origin.into(), "ui.muted"),
         ];
@@ -167,7 +177,14 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                     ),
                     "ui.mode",
                 ),
-                span(middle, "ui.statusbar"),
+                span(
+                    if ui.last_area.width < 80 && meter.is_some() {
+                        cache_status(ui)
+                    } else {
+                        middle
+                    },
+                    "ui.statusbar",
+                ),
                 span(String::new(), "ui.statusbar"),
             ],
             "ui.statusbar",
@@ -180,8 +197,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn narrow_over_budget_status_matches_painted_cells() {
+        use crate::context_status::{ContextPart, ContextStatus};
+        use magumu_agent::{Agent, Snapshot};
+        use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+        let mut snapshot = Snapshot::default();
+        snapshot.agents.insert(
+            1,
+            Agent {
+                id: 1,
+                name: "reader".into(),
+                role: "reader".into(),
+                model: "local".into(),
+                workspace: "/tmp".into(),
+                session: 1,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            },
+        );
+        let mut ui = Ui::new(snapshot);
+        ui.context_status = Some(ContextStatus {
+            agent: 1,
+            revision: 0,
+            source: "只读候选".into(),
+            used: 1600,
+            capacity: 2000,
+            input_budget: 1500,
+            output_reserve: 500,
+            parts: vec![ContextPart {
+                name: "System".into(),
+                tokens: 1600,
+            }],
+        });
+        for width in [48, 80, 120, 160] {
+            crate::render::prepare(&mut ui, Rect::new(0, 0, width, 20));
+            let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+            terminal
+                .draw(|frame| crate::render::render(frame, &ui))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let text = buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            let visible = text.replace(' ', "");
+            assert!(visible.contains("已用106.7%"), "{width}: {text}");
+            assert!(visible.contains("剩余0"), "{width}: {text}");
+            assert!(visible.contains("超出100"), "{width}: {text}");
+            assert!(visible.contains("缓存"), "{width}: {text}");
+            let error = crate::render::theme(&ui).style("diagnostic.error");
+            assert!(
+                buffer
+                    .content
+                    .iter()
+                    .any(|cell| { cell.symbol() == "已" && Some(cell.fg) == error.fg })
+            );
+        }
+    }
+
+    #[test]
     fn mode_highlight_is_on_the_bottom_status_row() {
-        let ui = Ui::new(next_agent::Snapshot::default());
+        let ui = Ui::new(magumu_agent::Snapshot::default());
         let lines = status(&ui);
         assert_eq!(lines.len(), 2);
         assert!(lines[1].spans[0].content.contains("[edit]"));

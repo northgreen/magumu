@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use unicode_width::UnicodeWidthStr;
 
 fn render(source: &str) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_next-diagram-worker"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_magumu-diagram-worker"))
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -93,7 +93,7 @@ fn multiline_edge_labels_keep_rows_and_arrow() {
 
 #[test]
 fn compact_path_keeps_source_complexity_and_exact_grid_budgets() {
-    use next_diagram_worker::{Failure, Options, Request, render_in_worker};
+    use magumu_diagram_worker::{Failure, Options, Request, render_in_worker};
     let source = include_str!("fixtures/context_projection.mmd");
     let mut request = Request {
         source: source.into(),

@@ -159,7 +159,7 @@ wire_struct!(approval_policy, ApprovalPolicy, "agent.approval_policy", {
     workspace: ApprovalSettings, agents: BTreeMap<Id, ApprovalSettings>,
 });
 wire_struct!(model_request, ModelRequest, "agent.model_request", version = 3, {
-    thinking: Option<next_knowledge::Thinking>,
+    thinking: Option<magumu_knowledge::Thinking>,
     cache_key: Option<String>,
     messages: Vec<Message>, tools: Vec<ToolSpec>, output_limit: Option<usize>,
 });

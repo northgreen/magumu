@@ -110,7 +110,7 @@ fn diagram_request_carries_version_before_untrusted_source() {
 
 #[test]
 fn diagram_launch_failure_is_explicit_and_does_not_consume_slot() {
-    let command = Command::new("/nonexistent/next-diagram-worker");
+    let command = Command::new("/nonexistent/magumu-diagram-worker");
     assert!(matches!(Worker::launch(command), Err(Failure::Backend)));
 }
 
@@ -118,11 +118,11 @@ fn diagram_launch_failure_is_explicit_and_does_not_consume_slot() {
 fn standard_install_and_development_lookup_use_adjacent_worker() {
     let root = std::env::temp_dir().join("diagram install 中文 &");
     let expected = root.join(format!(
-        "next-diagram-worker{}",
+        "magumu-diagram-worker{}",
         std::env::consts::EXE_SUFFIX
     ));
     for executable in [
-        root.join("next-agents"),
+        root.join("magumu"),
         root.join("deps/test"),
         root.join("examples/demo"),
     ] {

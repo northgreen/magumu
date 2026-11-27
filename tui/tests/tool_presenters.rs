@@ -9,7 +9,7 @@ mod support;
 
 use composition_compat::{ExportObject, ObjectRef, component_interface};
 use fixture::Fixture;
-use next_tui::components::tool_presenters::{self, ToolPresenterRegistryClient};
+use magumu_tui::components::tool_presenters::{self, ToolPresenterRegistryClient};
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 #[tokio::test]
@@ -84,10 +84,10 @@ impl SlowPresenter {
     pub async fn project(
         &self,
         _input: tool_presenters::Request,
-    ) -> composition_compat::Result<next_tui::components::Document> {
+    ) -> composition_compat::Result<magumu_tui::components::Document> {
         self.calls.set(self.calls.get() + 1);
         tokio::time::sleep(Duration::from_millis(150)).await;
-        Ok(next_tui::components::Document::text("LATE_RESULT"))
+        Ok(magumu_tui::components::Document::text("LATE_RESULT"))
     }
 }
 #[tokio::test]
@@ -111,7 +111,7 @@ async fn verify_slow_presenter() {
     let tool = scope.require(&fixture.binding_interface()).await.unwrap();
     registry
         .register(
-            next_tui::components::tool_presenters::Registration {
+            magumu_tui::components::tool_presenters::Registration {
                 tool: fixture.spec.name.clone(),
                 generation: fixture.spec.generation,
             },

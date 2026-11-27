@@ -29,9 +29,9 @@ fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explici
         "Completed",
     ] {
         let mut source = source(state);
-        let mut ui = Ui::new(next_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
         if matches!(state, "Rejected" | "Cancelled" | "Failed") {
-            source.error = Some(next_agent::Error::ToolUnavailable("unavailable".into()));
+            source.error = Some(magumu_agent::Error::ToolUnavailable("unavailable".into()));
         }
         if !matches!(state, "AwaitingApproval" | "Executing") {
             source.finished_ms = Some(10);
@@ -76,7 +76,7 @@ fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explici
 }
 #[test]
 fn reused_call_ids_are_not_guessed_for_legacy_messages() {
-    let mut ui = Ui::new(next_agent::Snapshot::default());
+    let mut ui = Ui::new(magumu_agent::Snapshot::default());
     let mut first = source("Completed");
     first.agent = 1;
     let mut second = first.clone();

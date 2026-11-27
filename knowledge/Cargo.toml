@@ -1,5 +1,5 @@
 [package]
-name = "next_knowledge"
+name = "magumu_knowledge"
 version.workspace = true
 edition.workspace = true
 

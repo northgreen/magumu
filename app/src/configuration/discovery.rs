@@ -1,7 +1,7 @@
 //! 固定的离线发布物协议：<代码路径>.config.json，不加载或执行候选代码。
 use super::{Catalog, configuration_error};
 use composition_config::Definition;
-use next_agent::{ComponentConfig, ComponentTarget, Config, Error, Result};
+use magumu_agent::{ComponentConfig, ComponentTarget, Config, Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -136,6 +136,9 @@ pub fn discover(config: &ComponentConfig, settings: Option<&Value>) -> Result<Op
 
 /// 从正文发现完整集合；这里不解析全局业务 Config，也不执行任何工厂。
 pub fn catalog(document: &Value) -> Result<Catalog> {
+    let mut document = document.clone();
+    magumu_agent::resolve_component_versions(&mut document)?;
+    let document = &document;
     let mut catalog = Catalog::builtin()?;
     catalog.model_candidates(document)?;
     let mut components = Vec::new();
@@ -190,7 +193,7 @@ fn backend_definition(
     let Some(schema) = schema else {
         return Ok(None);
     };
-    let next_agent::ComponentTarget::Backend { language, version } = &config.target else {
+    let magumu_agent::ComponentTarget::Backend { language, version } = &config.target else {
         return Err(invalid("只有 Backend 可以发布解释器选项声明"));
     };
     let definition =
@@ -207,7 +210,7 @@ pub fn check_backend_options(
     config: &ComponentConfig,
     definition: Option<&Definition>,
 ) -> Result<()> {
-    if config.backend == next_agent::ComponentBackend::Native {
+    if config.backend == magumu_agent::ComponentBackend::Native {
         return Ok(());
     }
     if let Some(definition) = definition {

@@ -60,7 +60,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
                 .unwrap()
                 .unwrap();
             assert_eq!(previous, restored);
-            let model = next_agent::components::model::client(application.clone(), "demo");
+            let model = magumu_agent::components::model::client(application.clone(), "demo");
             let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
             let request = ModelRequest {
                 thinking: None,

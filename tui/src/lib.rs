@@ -31,7 +31,7 @@ use crossterm::{
 };
 pub use editor::Editor;
 use futures_util::StreamExt;
-use next_agent::{Client, Command, Error, Result};
+use magumu_agent::{Client, Command, Error, Result};
 #[cfg(test)]
 use ratatui::Terminal;
 pub use render::{prepare, render};
@@ -181,11 +181,11 @@ where
                 match event {
                     Ok(event) if event.sequence > ui.sequence() => {
                         let previous = deltas.last()
-                            .map_or(ui.sequence(), |event: &next_agent::Event| event.sequence);
+                            .map_or(ui.sequence(), |event: &magumu_agent::Event| event.sequence);
                         if !refresh
                             && matches!(event.kind,
-                                next_agent::EventKind::TextDelta { .. }
-                                | next_agent::EventKind::ToolProgress { .. })
+                                magumu_agent::EventKind::TextDelta { .. }
+                                | magumu_agent::EventKind::ToolProgress { .. })
                             && event.sequence == previous.saturating_add(1)
                             && deltas.len() < 4096
                         {
@@ -285,7 +285,7 @@ where
                     terminal.draw().await?;
                     dirty = false;
                     if has_prepared && cfg!(debug_assertions)
-                        && std::env::var_os("NEXT_AGENTS_TEST_PANIC").is_some()
+                        && std::env::var_os("MAGUMU_TEST_PANIC").is_some()
                     {
                         panic!("terminal restoration test");
                     }
@@ -319,9 +319,9 @@ where
 fn queue_command(
     pending: &mut Vec<tokio::task::JoinHandle<()>>,
     bridge: &components::AgentBridge,
-    completed: &tokio::sync::mpsc::Sender<Result<next_agent::Id>>,
+    completed: &tokio::sync::mpsc::Sender<Result<magumu_agent::Id>>,
     command: Command,
-    agent: Option<next_agent::Id>,
+    agent: Option<magumu_agent::Id>,
 ) {
     let bridge = bridge.clone();
     let completed = completed.clone();
@@ -335,8 +335,8 @@ fn queue_command(
 async fn submit(
     client: &components::AgentBridge,
     command: Command,
-    agent: Option<next_agent::Id>,
-) -> Result<next_agent::Id> {
+    agent: Option<magumu_agent::Id>,
+) -> Result<magumu_agent::Id> {
     let id = client.command(command).await?;
     if let Some(agent) = agent {
         client
@@ -356,10 +356,10 @@ mod tests {
     #[test]
     fn long_wrapped_history_keeps_final_reply_and_terminal_status_in_view() {
         for (width, height) in [(80, 24), (110, 30), (60, 18)] {
-            let mut snapshot = next_agent::Snapshot::default();
+            let mut snapshot = magumu_agent::Snapshot::default();
             snapshot.agents.insert(
                 1,
-                next_agent::Agent {
+                magumu_agent::Agent {
                     id: 1,
                     name: "test".into(),
                     role: "reviewer".into(),
@@ -382,12 +382,12 @@ mod tests {
             );
             snapshot.sessions.insert(
                 1,
-                next_agent::Session {
-                    recovery: next_agent::RecoveryState::default(),
+                magumu_agent::Session {
+                    recovery: magumu_agent::RecoveryState::default(),
                     id: 1,
                     messages: vec![
-                        next_agent::Message::text("tool", tool_result.to_string()),
-                        next_agent::Message::text("assistant", answer),
+                        magumu_agent::Message::text("tool", tool_result.to_string()),
+                        magumu_agent::Message::text("assistant", answer),
                     ],
                     summaries: vec![],
                     context_tokens: 0,
@@ -396,12 +396,12 @@ mod tests {
             );
             snapshot.runs.insert(
                 2,
-                next_agent::Run {
+                magumu_agent::Run {
                     id: 2,
                     agent: 1,
                     task: 3,
                     lease: 1,
-                    state: next_agent::RunState::Completed,
+                    state: magumu_agent::RunState::Completed,
                     prompt: String::new(),
                     tools: vec![],
                     text: String::new(),
@@ -442,10 +442,10 @@ mod tests {
     }
     #[test]
     fn model_failure_is_visible_without_a_tool_call_and_keeps_partial_text() {
-        let mut snapshot = next_agent::Snapshot::default();
+        let mut snapshot = magumu_agent::Snapshot::default();
         snapshot.agents.insert(
             1,
-            next_agent::Agent {
+            magumu_agent::Agent {
                 id: 1,
                 name: "test".into(),
                 role: "reviewer".into(),
@@ -461,16 +461,16 @@ mod tests {
         let mut ui = Ui::new(snapshot.clone());
         snapshot.runs.insert(
             2,
-            next_agent::Run {
+            magumu_agent::Run {
                 id: 2,
                 agent: 1,
                 task: 3,
                 lease: 1,
-                state: next_agent::RunState::Failed,
+                state: magumu_agent::RunState::Failed,
                 prompt: String::new(),
                 tools: vec![],
                 text: "partial reply".into(),
-                error: Some(next_agent::Error::ModelHttp {
+                error: Some(magumu_agent::Error::ModelHttp {
                     retry_after_ms: None,
                     status: 400,
                     message: "Unsupported model name".into(),
@@ -511,7 +511,7 @@ mod tests {
     }
     #[test]
     fn slash_candidates_select_without_executing_and_escape_restores_history() {
-        let mut ui = Ui::new(next_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
         ui.pane().editor.insert("/task");
         assert!(press(&mut ui, KeyCode::Down).is_none());
         assert!(press(&mut ui, KeyCode::Enter).is_none());
@@ -525,7 +525,7 @@ mod tests {
         press(&mut ui, KeyCode::Enter);
         assert!(ui.quitting);
 
-        let mut ui = Ui::new(next_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
         ui.pane().editor.insert("older draft");
         ui.pane().editor.take();
         ui.pane().editor.insert("/mo");
@@ -541,7 +541,7 @@ mod tests {
         for (width, height) in [(30, 8), (48, 12), (80, 24), (120, 32)] {
             let mut terminal =
                 Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
-            let mut ui = Ui::new(next_agent::Snapshot::default());
+            let mut ui = Ui::new(magumu_agent::Snapshot::default());
             ui.pane().editor.insert("/mo");
             {
                 let area = terminal.get_frame().area();
@@ -572,7 +572,7 @@ mod tests {
     }
     #[test]
     fn view_shortcuts_use_alt_digits_and_leave_function_keys_unbound() {
-        let mut ui = Ui::new(next_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
         ui.pane().editor.insert("未发送草稿");
         for (digit, tab) in [
             ('1', View::Agents),
@@ -622,11 +622,11 @@ mod tests {
     }
     #[test]
     fn focus_preserves_drafts_and_cancel_uses_authoritative_agent_scope() {
-        let mut snapshot = next_agent::Snapshot::default();
+        let mut snapshot = magumu_agent::Snapshot::default();
         for id in [1, 2] {
             snapshot.agents.insert(
                 id,
-                next_agent::Agent {
+                magumu_agent::Agent {
                     id,
                     name: format!("agent{id}"),
                     role: "reviewer".into(),
@@ -661,7 +661,7 @@ mod tests {
         for (width, height) in [(30, 8), (100, 30)] {
             let backend = ratatui::backend::TestBackend::new(width, height);
             let mut terminal = Terminal::new(backend).unwrap();
-            let mut ui = Ui::new(next_agent::Snapshot::default());
+            let mut ui = Ui::new(magumu_agent::Snapshot::default());
             {
                 let area = terminal.get_frame().area();
                 prepare(&mut ui, area);
@@ -675,12 +675,12 @@ mod tests {
                 .iter()
                 .map(|c| c.symbol())
                 .collect::<String>();
-            assert!(text.to_lowercase().contains("agents"));
+            assert!(text.to_lowercase().contains("magumu"));
         }
     }
     #[test]
     fn drafts_are_independent_and_commands_are_revisioned() {
-        let mut ui = Ui::new(next_agent::Snapshot::default());
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
         assert!(ui.command("/assign nonsense".into()).is_err());
         ui.pane().editor.insert("draft");
         let paste = "one\ntwo";

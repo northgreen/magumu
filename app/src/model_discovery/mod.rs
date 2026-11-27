@@ -1,5 +1,5 @@
 //! 显式模型发现命令及离线候选列表，不发布生成模型。
-use next_agent::{Application, Error, ProviderConfig, Result, discovery::cache};
+use magumu_agent::{Application, Error, ProviderConfig, Result, discovery::cache};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 pub mod commands;

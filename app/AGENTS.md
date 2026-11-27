@@ -6,9 +6,9 @@ Windows双产物打包入口`package.ps1`使用命名Mutex，路径按参数原�
 
 `tests/packaged_diagram.sh`独立验收安装后的宿主/worker：含空格元字符目录、本地SSE、CJK flowchart/mindmap、终端恢复。它不运行动态模块替换，不能代替完整`packaged_presentation.sh`；两个脚本的验收结果须分开报告
 
-`presentation.rs`只将严格Config.theme转交Desktop唯一Appearance，不另建主题状态。根ThemeConfig与ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录整个assignment来源。构建/安装须同时包含同目录next-diagram-worker（由next_diagram_worker包提供），package.sh提供双产物入口，锁覆盖构建和复制，并刷新当前agent/TUI/app/worker入口mtime避免共享target复用其他工作树同包产物，不改内容或clean。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际运行安装后的双产物
+`presentation.rs`只将严格Config.theme转交Desktop唯一Appearance，不另建主题状态。根ThemeConfig与ThemeSettings逐字段绑定；分层中的高亮assignment整体替换且记录整个assignment来源。构建/安装须同时包含同目录magumu-diagram-worker（由magumu_diagram_worker包提供），package.sh提供双产物入口，锁覆盖构建和复制，并刷新当前agent/TUI/app/worker入口mtime避免共享target复用其他工作树同包产物，不改内容或clean。真实agent本地SSE、主题VT颜色和固定宿主晚编译renderer见tests/pty_presentation.py，内嵌Cargo仅锁外层；packaged_presentation.sh实际运行安装后的双产物
 
-包名和二进制名 `next-agents`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
+包名和二进制名 `magumu`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
 
 `knowledge.rs`按repository身份在私有state/knowledge目录打开独立SQLite，--memory使用内存库；Git common-dir与JJ repo指针共享仓库事实。agent::knowledge负责实时来源授权、原文索引和ctx工具，KnowledgeBackground等待模型就绪后按严格knowledge配置决定是否spawn维护。默认关闭无后台HTTP，关闭先撤权取消再等待回收；用户合同见KNOWLEDGE.md
 
@@ -22,23 +22,25 @@ Windows双产物打包入口`package.ps1`使用命名Mutex，路径按参数原�
 
 PTY组件测试在宿主进程退出后回收app_late_*包的库、depfile、deps和fingerprint，不清理共享依赖；固定宿主hash验收期间不得并行运行会重新链接app的cargo test/build
 
-`logging.rs` 使用 tracing 的 JSON 层和 tracing-appender 有界后台队列，诊断日志与业务 Journal 分开。默认用户状态目录 next-agents/logs/diagnostic.jsonl，每份5MiB，保留3个备份；跨进程锁保证完整行写入和轮转。CLI支持 --log-dir、--log-level、--no-log，NEXT_AGENTS_LOG 为级别默认值。--memory 不关闭诊断日志
+`logging.rs` 使用 tracing 的 JSON 层和 tracing-appender 有界后台队列，诊断日志与业务 Journal 分开。默认用户状态目录 magumu/logs/diagnostic.jsonl，每份5MiB，保留3个备份；跨进程锁保证完整行写入和轮转。CLI支持 --log-dir、--log-level、--no-log，MAGUMU_LOG 为级别默认值。--memory 不关闭诊断日志
 
 HTTP模型在response_headers/response_body阶段以model_transport_error记录固定原因链、reqwest分类、已收字节/块/帧、残留缓冲与耗时；model_stream_protocol_error区分坏帧和缺少DONE；model_stream_stopped.completed仅在SSE终态验证通过后为真。协议元数据仅固定分类/数值，不记录任意header。model_transport_logging.rs使用本地截断响应/正常EOF/坏SSE/完整流验证事件及脱敏，不引入自动重试
 
-只启用 next_agent、next_agents、next_tui 日志目标，不通过 RUST_LOG 放开 HTTP 依赖。禁止对 Command、Message、ToolCall、配置对象或错误正文整体 Debug/Serialize 记日志；只记录已审核的事件名、身份、数量、状态、错误类型、HTTP状态及耗时。模型密钥在配置加载后登记给最终文件写入器统一脱敏；错误输出的业务正文仍与诊断文件分开。panic 仅记录位置，不记录可能含用户数据的负载
+只启用 magumu_agent、magumu、magumu_tui 日志目标，不通过 RUST_LOG 放开 HTTP 依赖。禁止对 Command、Message、ToolCall、配置对象或错误正文整体 Debug/Serialize 记日志；只记录已审核的事件名、身份、数量、状态、错误类型、HTTP状态及耗时。模型密钥在配置加载后登记给最终文件写入器统一脱敏；错误输出的业务正文仍与诊断文件分开。panic 仅记录位置，不记录可能含用户数据的负载
 
-Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释放；正常及 panic 展开都刷新后台队列。诊断队列饱和允许丢弃，写入失败/丢弃退出时报告计数；不得声称诊断日志具有 Journal 的业务恢复或掉电持久化保证。测试 cargo test -p next-agents --bin next-agents --test logging，覆盖轮转、并发、脱敏、参数和退出刷盘；PTY检查终端无诊断污染及panic日志落盘
+Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释放；正常及 panic 展开都刷新后台队列。诊断队列饱和允许丢弃，写入失败/丢弃退出时报告计数；不得声称诊断日志具有 Journal 的业务恢复或掉电持久化保证。测试 cargo test -p magumu --bin magumu --test logging，覆盖轮转、并发、脱敏、参数和退出刷盘；PTY检查终端无诊断污染及panic日志落盘
 
 生产装配没有隐式DemoModel，--memory仅禁用磁盘历史；无模型保留agent和配置引导，生成任务返回NoAvailableModel且不创建Run。真实HTTP端点和凭据环境变量名必须显式配置
 
 每个Provider可选timeouts对象：connect_ms/response_headers_ms/read_idle_ms，单位正整数毫秒或null无限，省略使用30s/180s/180s。响应头计时含连接过程，流空闲每块重置，无HTTP总时限。应用配置无根version与Provider.adapter_version，拒绝旧根models或全局上下文预算。Adapter按发布名称唯一解析major。strict配置与真实TLS握手停滞/延迟响应头/停滞流/持续慢流/无限等待取消测试见agent/tests/model_timeouts.rs
 
-`sources/`负责标准config/state/cache目录、严格配置分层、可信指令快照、来源服务及命令。Unix使用绝对XDG目录，macOS用Library，Windows用Known Folder API；新建Unix目录0700，已有目录不改。旧历史只探测提示，不自动迁移
+`sources/`负责标准config/state/cache目录、严格配置分层、可信指令快照、来源服务及命令。Unix使用绝对XDG目录，macOS用Library，Windows用Known Folder API；新建Unix目录0700，已有目录不改。旧历史只走显式迁移
 
-`sources/skills.rs`及`skills/`拥有独立Settings/Schema、SkillCatalog和受管app.skills/v1。只冻结frontmatter元数据，正文在显式use读取；默认global/skills及可信项目.next-agents/skills，额外根跟随配置来源信任。system目录排除正文和计数，稳定排序；跨工作树与撤权必须移除项目项。两种slash入口共用展开及正常用户提交，正文@保持数据；命令/参数候选按generation/revision拒绝迟到结果。用户规则见SKILLS.md，测试skills.rs、skill_commands.rs和pty_skills.py
+`sources/migration.rs`与`migration/inventory.rs`拥有`magumu migrate`：默认dry-run，apply持有迁移/Journal/诊断锁与SQLite写事务，私有备份含原件和SHA-256清单，正式来源及Journal/SQLite校验后原子发布。已有目标和特殊文件明确拒绝，失败保留原件与备份，多目录逐个提交。用户合同见MIGRATION.md；测试仅用临时fixtures
 
-自动配置为内置默认→全局config.json→可信项目.next-agents/config.json；--config优先于NEXT_AGENTS_CONFIG，显式模式仅一个外部配置。每层先拒绝重复键/未知字段，数组整体替换，null仅明确可空字段合法；路径先按各来源文件目录解析再合并。--trust-project仅由可信CLI授予当前工作树批准，不接受项目文本自行授权
+`sources/skills.rs`及`skills/`拥有独立Settings/Schema、SkillCatalog和受管app.skills/v1。只冻结frontmatter元数据，正文在显式use读取；默认global/skills及可信项目.magumu/skills，额外根跟随配置来源信任。system目录排除正文和计数，稳定排序；跨工作树与撤权必须移除项目项。两种slash入口共用展开及正常用户提交，正文@保持数据；命令/参数候选按generation/revision拒绝迟到结果。用户规则见SKILLS.md，测试skills.rs、skill_commands.rs和pty_skills.py
+
+自动配置为内置默认→全局config.json→可信项目.magumu/config.json；--config优先于MAGUMU_CONFIG，显式模式仅一个外部配置。每层先拒绝重复键/未知字段，数组整体替换，null仅明确可空字段合法；路径先按各来源文件目录解析再合并。--trust-project仅由可信CLI授予当前工作树批准，不接受项目文本自行授权
 
 `model_catalog/`从Pi安装元数据发现1.5.2纯数据manifest v6，先内置目录、再较新models-store缓存、最后models.json覆盖。仅读有界常规JSON文件及元数据白名单；Unix非阻塞open防止预检后被替换为FIFO。不执行JS、命令或认证。`config models import-pi/list/show`为零业务启动CLI；输出原子替换。测试使用合成目录，真实安装验收隔离PI_CODING_AGENT_DIR，避免读取用户凭据
 
@@ -54,7 +56,7 @@ Draft的冻结来源复制与磁盘读取共用reserve总预算校验；全局AP
 
 无界面模式不静默批准权限请求。失败或取消返回非零；超时或错误时始终 shutdown 引擎。TUI 要求终端输入输出，重定向时使用 --headless
 
-真实终端回归：`cargo build -p next-agents && python3 app/tests/pty_smoke.py`。脚本创建临时工作区和日志，通过真实 PTY 粘贴、窗口缩放及按键验证任务状态和终端标志，并清理临时文件与进程
+真实终端回归：`cargo build -p magumu && python3 app/tests/pty_smoke.py`。脚本创建临时工作区和日志，通过真实 PTY 粘贴、窗口缩放及按键验证任务状态和终端标志，并清理临时文件与进程
 
 PTY屏幕断言依赖app/tests/requirements.txt中的pyte，通过VT屏幕模型检查增量绘制。验收任务之前应等待最新AwaitingReview及revision实际可见，不绕开Coordinator的过期版本拒绝
 

@@ -19,12 +19,12 @@ from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(
-    os.environ.get("NEXT_AGENTS_PTY_BINARY", ROOT / "target/debug/next-agents")
+    os.environ.get("MAGUMU_PTY_BINARY", ROOT / "target/debug/magumu")
 )
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="next-slash-pty-") as temporary, \
+    with tempfile.TemporaryDirectory(prefix="magumu-slash-pty-") as temporary, \
             scripted_model(temporary) as configuration:
         root = Path(temporary)
         journal = root / "journal.jsonl"

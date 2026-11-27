@@ -11,7 +11,7 @@ import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_BIN", ROOT / "target/debug/next-agents"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 REQUESTS = []
 STATUS = 200
 
@@ -48,7 +48,7 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-model-runtime-") as temp:
+        with tempfile.TemporaryDirectory(prefix="magumu-model-runtime-") as temp:
             root = Path(temp)
             environment = {
                 **os.environ,
@@ -56,7 +56,7 @@ def main():
                 "XDG_CONFIG_HOME": str(root / "global"),
                 "XDG_STATE_HOME": str(root / "state"),
             }
-            environment.pop("NEXT_AGENTS_CONFIG", None)
+            environment.pop("MAGUMU_CONFIG", None)
             source = root / "pi.json"
             source.write_text(
                 json.dumps(

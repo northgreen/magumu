@@ -9,7 +9,7 @@ rtk cargo test -p composition_native --test fixed_product \
 ```
 
 `fixed_product`先打印当前可执行文件SHA256，用nm核对不存在
-`next_tool_presenter`、`next_tui`和`next_agent`的实现符号，随后用唯一包名离线晚编译正式
+`magumu_tool_presenter`、`magumu_tui`和`magumu_agent`的实现符号，随后用唯一包名离线晚编译正式
 ToolPresenter薄入口。宿主仅通过ComponentModule的describe和运行时Contract构造数据，
 通过通用Object调用project，不静态导入业务DTO或生成客户端。Option使用已有通用
 Value协议的名义名称；这不是一个适用于任意递归契约的通用表单生成器

@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, rc::Rc, time::Duration};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;

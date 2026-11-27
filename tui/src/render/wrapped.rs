@@ -67,7 +67,7 @@ impl WrappedLines {
         revision: u64,
         width: u16,
         lines: &[Line<'static>],
-    ) -> next_agent::Result<()> {
+    ) -> magumu_agent::Result<()> {
         if self.revision == Some(revision) {
             return Ok(());
         }
@@ -112,7 +112,7 @@ impl WrappedLines {
         &self,
         lines: &[Line<'static>],
         common_lines: usize,
-    ) -> next_agent::Result<NodeBatch> {
+    ) -> magumu_agent::Result<NodeBatch> {
         let common_chunks = self
             .chunks
             .partition_point(|range| range.end <= common_lines);
@@ -131,7 +131,7 @@ impl WrappedLines {
             let end = chunk_end(lines, start);
             next_id = next_id
                 .checked_add(1)
-                .ok_or_else(|| next_agent::Error::InvalidOutput("Document节点ID耗尽".into()))?;
+                .ok_or_else(|| magumu_agent::Error::InvalidOutput("Document节点ID耗尽".into()))?;
             ids.push(next_id);
             edits.push(Edit::Put {
                 node: text_node(next_id, &lines[start..end]),
@@ -273,7 +273,7 @@ fn source_row_counts(
     lines: &[Line<'static>],
     layout: &scene::layout::Layout,
     candidate: &NodeBatch,
-) -> next_agent::Result<Vec<usize>> {
+) -> magumu_agent::Result<Vec<usize>> {
     let mut counts = vec![0usize; lines.len() - candidate.common_lines];
     for (range, id) in candidate.chunks[candidate.common_chunks..]
         .iter()
@@ -294,7 +294,7 @@ fn source_row_counts(
         for row in layout.text[id].iter() {
             let local = boundaries.partition_point(|end| *end <= row.source_line);
             if local >= range.len() {
-                return Err(next_agent::Error::InvalidOutput(
+                return Err(magumu_agent::Error::InvalidOutput(
                     "Document物理行来源索引越界".into(),
                 ));
             }

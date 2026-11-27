@@ -2,8 +2,8 @@
 use composition_compat::ComponentValue;
 use composition_compat::component_interface;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction, appearance},
     scene::{
@@ -20,12 +20,12 @@ struct Replacement {}
 impl Replacement {
     pub fn render(
         &self,
-        request: next_tui::diagram::Request,
-    ) -> composition_compat::Result<next_tui::diagram::Reply> {
-        Ok(next_tui::diagram::Reply {
+        request: magumu_tui::diagram::Request,
+    ) -> composition_compat::Result<magumu_tui::diagram::Reply> {
+        Ok(magumu_tui::diagram::Reply {
             generation: request.generation,
             backend: "test-replacement/v1".into(),
-            rows: vec![next_tui::diagram::Row {
+            rows: vec![magumu_tui::diagram::Row {
                 text: "REPLACED_DIAGRAM".into(),
                 group: "diagram.text".into(),
             }],
@@ -206,7 +206,7 @@ async fn verify_desktop() {
     let narrow = screen(&frame(&desktop, 25).await);
     assert!(!narrow.contains("无法布局"));
     let old = app
-        .provider(next_tui::diagram::INTERFACE)
+        .provider(magumu_tui::diagram::INTERFACE)
         .await
         .unwrap()
         .unwrap();

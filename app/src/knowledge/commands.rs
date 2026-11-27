@@ -5,8 +5,8 @@
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
-use next_agent::{knowledge::KnowledgeRuntime, *};
-use next_tui::components::{BufferClient, DesktopClient, command_registry};
+use magumu_agent::{knowledge::KnowledgeRuntime, *};
+use magumu_tui::components::{BufferClient, DesktopClient, command_registry};
 use std::rc::Rc;
 
 #[derive(composition_host::Component)]
@@ -100,7 +100,7 @@ async fn activate(
     instance
         .registry
         .register(
-            next_tui::SlashCommand {
+            magumu_tui::SlashCommand {
                 name: "/knowledge-status".into(),
                 usage: String::new(),
                 syntax: Default::default(),

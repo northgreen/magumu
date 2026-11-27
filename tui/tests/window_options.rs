@@ -1,8 +1,8 @@
 //! 窗口视觉合同与管理页身份回归；真实按键走同一ActionRegistry本地路径
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use next_agent::{Agent, Snapshot};
-use next_tui::framework::*;
-use next_tui::{BufferKind, Ui, key_action, prepare, render};
+use magumu_agent::{Agent, Snapshot};
+use magumu_tui::framework::*;
+use magumu_tui::{BufferKind, Ui, key_action, prepare, render};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
 fn ui() -> Ui {

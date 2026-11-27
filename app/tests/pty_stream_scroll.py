@@ -21,10 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
     """本地持续SSE验证长历史锚点和滚动，保留原预算并回收进程/服务器。"""
-    code = os.environ.get("NEXT_AGENTS_PTY_CODE") == "1"
-    lines = int(os.environ.get("NEXT_AGENTS_PTY_LINES", "800"))
+    code = os.environ.get("MAGUMU_PTY_CODE") == "1"
+    lines = int(os.environ.get("MAGUMU_PTY_LINES", "800"))
     if not 800 <= lines <= 50_000:
-        raise ValueError("NEXT_AGENTS_PTY_LINES需在800..50000之间")
+        raise ValueError("MAGUMU_PTY_LINES需在800..50000之间")
     tail = f"STREAM_LINE_{lines - 1:04}"
     code_bytes = (
         sum(
@@ -89,7 +89,7 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-stream-scroll-") as directory:
+        with tempfile.TemporaryDirectory(prefix="magumu-stream-scroll-") as directory:
             root = Path(directory)
             config = {
                 "roles": [
@@ -131,7 +131,7 @@ def main():
             process = subprocess.Popen(
                 [
                     os.environ.get(
-                        "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                        "MAGUMU_BIN", str(ROOT / "target/debug/magumu")
                     ),
                     "--config",
                     str(path),
@@ -190,7 +190,7 @@ def main():
                 return json.loads(committed.splitlines()[-1])
 
             try:
-                until(lambda: "NEXT / AGENTS" in visible())
+                until(lambda: "MAGUMU" in visible())
                 os.write(master, b"stream output\r")
                 until(lambda: tail in visible())
                 if code:

@@ -2,7 +2,7 @@
 use composition_compat::{
     ComponentValue, Effect, GuestContext, LocalExecutor, Object, Value as Wire,
 };
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 

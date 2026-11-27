@@ -4,7 +4,7 @@ use crate::{
     scene::text::Line,
 };
 #[cfg(test)]
-pub(super) use next_tool_presenter::highlight_configuration as configuration;
+pub(super) use magumu_tool_presenter::highlight_configuration as configuration;
 fn native(lines: Vec<DocumentLine>) -> Vec<Line<'static>> {
     lines
         .into_iter()
@@ -12,8 +12,8 @@ fn native(lines: Vec<DocumentLine>) -> Vec<Line<'static>> {
         .collect()
 }
 pub(super) fn code(source: &str, name: &str) -> Vec<Line<'static>> {
-    native(next_tool_presenter::highlight_code(source, name))
+    native(magumu_tool_presenter::highlight_code(source, name))
 }
 pub(super) fn stream(source: &str, name: &str) -> Vec<Line<'static>> {
-    native(next_tool_presenter::highlight_stream(source, name))
+    native(magumu_tool_presenter::highlight_stream(source, name))
 }

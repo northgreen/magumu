@@ -1,6 +1,6 @@
 //! 只读取安装元数据和固定纯数据位置；发现过程零进程、零网络。
 use super::read_json;
-use next_agent::{Error, Result};
+use magumu_agent::{Error, Result};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},

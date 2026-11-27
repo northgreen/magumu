@@ -3,7 +3,7 @@
 //! Desktop拥有Buffer与视口。排版/正文缓存只保存派生结果，异步工作须携带
 //! generation并在提交时复核；Ui不跨await或计算池传递RefCell借用
 use crate::editor::Editor;
-use next_agent::*;
+use magumu_agent::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum View {
 /// 共享编辑内容；编辑器cursor是焦点窗口的操作缓存，持久光标在Window.viewport
 pub struct Pane {
     /// 同Buffer各窗口共享的附件草稿；提交才转移到任务，Esc/失焦保留
-    pub attachments: Vec<next_agent::ImageRef>,
+    pub attachments: Vec<magumu_agent::ImageRef>,
     pub(crate) attachment_cancel: tokio_util::sync::CancellationToken,
     /// 草稿和提交历史；切焦点前后保存/恢复独立光标
     pub editor: Editor,
@@ -66,7 +66,7 @@ pub struct Ui {
     pub(crate) diagram_preparation: crate::diagram::Generation,
     pub(crate) diagram_cache_owner: u64,
     pub(crate) history_lines:
-        std::cell::RefCell<BTreeMap<next_agent::Id, crate::render::content::HistoryLines>>,
+        std::cell::RefCell<BTreeMap<magumu_agent::Id, crate::render::content::HistoryLines>>,
     pub(crate) native_documents: BTreeMap<u64, crate::components::content::NativeSlot>,
     pub(crate) projection_cache:
         BTreeMap<crate::framework::BufferId, (u64, composition_core::BindingId, String)>,
@@ -431,7 +431,7 @@ impl Ui {
         let message = if !snapshot.agents.is_empty()
             && snapshot.agents.values().all(|agent| agent.model.is_empty())
         {
-            next_agent::model_selection::CONFIGURATION_GUIDE.into()
+            magumu_agent::model_selection::CONFIGURATION_GUIDE.into()
         } else {
             concat!(
                 "/help for commands · Alt+1 Agents · Alt+2 Tasks · ",
@@ -958,7 +958,7 @@ impl Ui {
                     .cloned()
                     .map(|image| ContentBlock::Image { image })
                     .collect::<Vec<_>>();
-                next_agent::attachments::validate_blocks(&blocks)?;
+                magumu_agent::attachments::validate_blocks(&blocks)?;
                 self.pane().cancel_attachment_read();
                 self.pane().attachments.clear();
                 Command::CreateTaskWithContent {

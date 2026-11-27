@@ -2,8 +2,8 @@
 mod support;
 use composition_compat::{Definition, Loader};
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };

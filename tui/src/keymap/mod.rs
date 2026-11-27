@@ -8,8 +8,8 @@ mod wire;
 pub use config::{Binding, BufferRule, Config, Hydra, InputBehavior, Mode, Target, When};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use defaults::defaults;
+use magumu_agent::{Error, Result};
 pub use matcher::{Context, InputState, Keymaps, Resolution};
-use next_agent::{Error, Result};
 /// 解析规范按键名称，支持Ctrl/Alt/Shift、编辑键及F1–F24
 ///
 /// 空键、重复修饰键和未知名称返回Configuration；BackTab规范为Shift+Tab

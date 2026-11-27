@@ -1,6 +1,6 @@
 //! 图片草稿归编辑Buffer，不归窗口；纯文本粘贴不解析图片路径
-use next_agent::{Agent, Command, ImageRef, Snapshot};
-use next_tui::{Ui, framework::Axis};
+use magumu_agent::{Agent, Command, ImageRef, Snapshot};
+use magumu_tui::{Ui, framework::Axis};
 
 fn ui() -> Ui {
     let mut snapshot = Snapshot::default();
@@ -53,15 +53,15 @@ fn delete_escape_cancel_and_image_only_submission_have_explicit_meaning() {
     let mut ui = ui();
     ui.focus_editor().unwrap();
     ui.pane().attachments.push(image());
-    let escape = next_tui::keymap::parse_key("Esc").unwrap();
-    next_tui::key_action(&mut ui, escape).unwrap();
+    let escape = magumu_tui::keymap::parse_key("Esc").unwrap();
+    magumu_tui::key_action(&mut ui, escape).unwrap();
     assert_eq!(ui.pane().attachments.len(), 1);
-    let remove = next_tui::keymap::parse_key("Alt+Backspace").unwrap();
-    next_tui::key_action(&mut ui, remove).unwrap();
+    let remove = magumu_tui::keymap::parse_key("Alt+Backspace").unwrap();
+    magumu_tui::key_action(&mut ui, remove).unwrap();
     assert!(ui.pane().attachments.is_empty());
     ui.pane().attachments.push(image());
-    let cancel = next_tui::keymap::parse_key("Ctrl+c").unwrap();
-    next_tui::key_action(&mut ui, cancel).unwrap();
+    let cancel = magumu_tui::keymap::parse_key("Ctrl+c").unwrap();
+    magumu_tui::key_action(&mut ui, cancel).unwrap();
     assert!(ui.pane().attachments.is_empty());
     ui.pane().attachments.push(image());
     assert!(matches!(

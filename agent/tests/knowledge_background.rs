@@ -3,8 +3,8 @@
 mod routing;
 #[path = "knowledge_background/scheduling.rs"]
 mod scheduling;
-use next_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
-use next_agent::*;
+use magumu_agent::knowledge::{KnowledgeBackground, KnowledgeRuntime};
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -62,10 +62,10 @@ fn config(enabled: bool) -> Config {
     let mut config = Config::demo();
     config.context_limit = 100000;
     config.max_per_model = 1;
-    config.knowledge = next_knowledge::MaintenanceConfig {
+    config.knowledge = magumu_knowledge::MaintenanceConfig {
         task_models: Default::default(),
         enabled,
-        jobs: next_knowledge::MaintenanceJobs::default(),
+        jobs: magumu_knowledge::MaintenanceJobs::default(),
         model: "test".into(),
         schedule_ms: 60000,
         lease_ms: 60000,
@@ -131,7 +131,7 @@ async fn boot_with_config(
 ) -> (Client, KnowledgeRuntime) {
     let runtime = KnowledgeRuntime::open(
         &root.join("knowledge.sqlite3"),
-        next_knowledge::ProjectIdentity {
+        magumu_knowledge::ProjectIdentity {
             repository: "fixture".into(),
             scope: "repository".into(),
         },
@@ -139,10 +139,10 @@ async fn boot_with_config(
     .unwrap();
     let mut aliases = std::collections::BTreeSet::from(["test".to_string()]);
     for kind in [
-        next_knowledge::JobKind::Verify,
-        next_knowledge::JobKind::Deduplicate,
-        next_knowledge::JobKind::ExtractPrimer,
-        next_knowledge::JobKind::Historian,
+        magumu_knowledge::JobKind::Verify,
+        magumu_knowledge::JobKind::Deduplicate,
+        magumu_knowledge::JobKind::ExtractPrimer,
+        magumu_knowledge::JobKind::Historian,
     ] {
         aliases.extend(
             config
@@ -211,8 +211,10 @@ fn seed_paid_jobs(runtime: &KnowledgeRuntime) {
             .store
             .write(
                 "maintenance",
-                next_knowledge::Draft {
-                    kind: next_knowledge::EntryKind::Memory(next_knowledge::Category::Architecture),
+                magumu_knowledge::Draft {
+                    kind: magumu_knowledge::EntryKind::Memory(
+                        magumu_knowledge::Category::Architecture,
+                    ),
                     content: format!("有输入的付费维护fixture {index}"),
                     sources: vec![source.clone()],
                 },
@@ -257,7 +259,7 @@ async fn maintenance_rejects_text_exceeding_the_requested_output_limit() {
             .await;
             assert_eq!(
                 runtime.maintenance_error(),
-                Some(Error::Knowledge(next_knowledge::Error::Budget))
+                Some(Error::Knowledge(magumu_knowledge::Error::Budget))
             );
             assert!(
                 runtime

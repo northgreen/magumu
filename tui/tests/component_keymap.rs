@@ -1,7 +1,7 @@
 mod support;
 use composition_compat::{Definition, Loader};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
     keymap::parse_key,

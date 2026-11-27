@@ -5,8 +5,8 @@ use composition_native::{
     sdk::{Host, Module, NativeEffect},
     typed::NativeValue,
 };
-use next_tool_presenter::document::Document;
-use next_tool_presenter::{Mode, Registration, Request, ToolPresenter};
+use magumu_tool_presenter::document::Document;
+use magumu_tool_presenter::{Mode, Registration, Request, ToolPresenter};
 use std::collections::BTreeMap;
 
 fn descriptor() -> Contract {

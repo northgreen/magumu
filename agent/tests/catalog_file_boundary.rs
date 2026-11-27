@@ -15,7 +15,7 @@ fn catalog_fifo_is_rejected_before_open_can_block() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         sender
-            .send(next_agent::model_catalog::ModelCatalog::load(&source))
+            .send(magumu_agent::model_catalog::ModelCatalog::load(&source))
             .unwrap();
     });
     let result = receiver.recv_timeout(std::time::Duration::from_secs(2));

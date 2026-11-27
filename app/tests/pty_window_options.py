@@ -17,7 +17,7 @@ def probe(terminal):
 
 def run_case(flavor, mode):
     """所有模型端点均为未使用的本地地址，窗口动作须保持零Run。"""
-    with tempfile.TemporaryDirectory(prefix="next-window-vt-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="magumu-window-vt-") as temporary:
         root = Path(temporary)
         config = {
             "roles": [
@@ -47,7 +47,7 @@ def run_case(flavor, mode):
         terminal = Terminal(root, config)
         evidence = {}
         try:
-            terminal.until(lambda: "NEXT / AGENTS" in terminal.visible(), "初始帧")
+            terminal.until(lambda: "MAGUMU" in terminal.visible(), "初始帧")
             terminal.until(
                 lambda: terminal.screen.buffer[52][159].data == "─",
                 "无外框主面板及实际共享横线",
@@ -89,7 +89,7 @@ def run_case(flavor, mode):
             terminal.close()
             snapshot = terminal.snapshot()
             assert not snapshot.get("runs") and not snapshot.get("tasks")
-            destination = os.environ.get("NEXT_WINDOW_EVIDENCE")
+            destination = os.environ.get("MAGUMU_WINDOW_EVIDENCE")
             if destination:
                 Path(f"{destination}-{flavor}-{mode}.json").write_text(
                     json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"

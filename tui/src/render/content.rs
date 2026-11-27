@@ -8,14 +8,14 @@ const INK: &str = "ui.text";
 const ACCENT: &str = "ui.accent";
 const MUTED: &str = "ui.muted";
 use crate::workspace::BufferKind;
-use next_agent::{Id, RunState, TaskState};
+use magumu_agent::{Id, RunState, TaskState};
 mod chrome;
 mod conversation;
 mod tool_details;
 mod tool_preview;
 
 /// 显式摘要详情同时展示物化代次与回收状态，不把Applied字节误称净省token。
-fn context_summary(session: &next_agent::Session) -> String {
+fn context_summary(session: &magumu_agent::Session) -> String {
     let stats = &session.recovery.stats;
     let mut output = format!(
         "待回收 {} 字节 · 已应用 {} 字节 · 投影修订 {}\n",
@@ -96,7 +96,7 @@ pub(crate) fn history_usage(ui: &Ui) -> (usize, usize) {
         })
 }
 
-pub(crate) fn reconcile_history(ui: &Ui, next: &next_agent::Snapshot) {
+pub(crate) fn reconcile_history(ui: &Ui, next: &magumu_agent::Snapshot) {
     let mut cache = ui.history_lines.borrow_mut();
     cache.retain(|id, history| {
         let Some(session) = next.sessions.get(id) else {
@@ -115,7 +115,7 @@ pub(crate) fn reconcile_history(ui: &Ui, next: &next_agent::Snapshot) {
 }
 pub(crate) async fn prepare_tools(
     ui: &std::rc::Rc<std::cell::RefCell<Ui>>,
-) -> next_agent::Result<()> {
+) -> magumu_agent::Result<()> {
     let sources = {
         let ui = ui.borrow();
         let agents = ui

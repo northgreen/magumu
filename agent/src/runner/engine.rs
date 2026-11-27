@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
     Knowledge {
-        publication: next_knowledge::Publication,
+        publication: magumu_knowledge::Publication,
         reply: oneshot::Sender<Result<()>>,
     },
     Finish {
@@ -47,7 +47,7 @@ pub(crate) enum WorkerEvent {
         binding_revision: u64,
         prompt: String,
         tokens: usize,
-        knowledge_visible: Vec<next_knowledge::Entry>,
+        knowledge_visible: Vec<magumu_knowledge::Entry>,
         reply: oneshot::Sender<Result<()>>,
     },
     Delta {
@@ -95,7 +95,7 @@ pub(crate) enum WorkerEvent {
 }
 pub(crate) struct Prepared {
     pub(super) summary_models: Vec<(String, ContextBuilder, Option<usize>)>,
-    pub(super) summary_thinking: Option<next_knowledge::Thinking>,
+    pub(super) summary_thinking: Option<magumu_knowledge::Thinking>,
     pub(super) context_usage: Option<ContextUsage>,
     pub(super) workspace: crate::protocol::PathValue,
     pub(super) instructions: Option<crate::instructions::InstructionInventory>,

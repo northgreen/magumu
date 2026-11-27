@@ -4,7 +4,7 @@ use composition_native::{
     sdk::{Module, NativeEffect},
     typed::NativeValue,
 };
-use next_agent::{ModelEvent, ModelRequest, TokenInput, components::adapter};
+use magumu_agent::{ModelEvent, ModelRequest, TokenInput, components::adapter};
 
 fn success(value: Wire) -> Wire {
     Wire::Variant {
@@ -70,11 +70,11 @@ fn module() -> Module {
                                 let reply = host
                                     .call(observer.id, "push", vec![event.into_wire()?])
                                     .await?;
-                                Result::<(), next_agent::Error>::from_wire(reply)?
+                                Result::<(), magumu_agent::Error>::from_wire(reply)?
                                     .map_err(|error| error.to_string())?;
                             }
                             Ok(NativeEffect::read(
-                                Ok::<(), next_agent::Error>(()).into_wire()?,
+                                Ok::<(), magumu_agent::Error>(()).into_wire()?,
                             ))
                         })
                     })?;

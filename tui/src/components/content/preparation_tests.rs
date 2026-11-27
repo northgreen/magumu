@@ -1,6 +1,6 @@
 //! 准备与core投影之间更新正文/提供者时，不得把源码回退缓存成稳定历史。
 use super::*;
-use next_agent::*;
+use magumu_agent::*;
 use std::collections::BTreeMap;
 
 const DIAGRAM: &str = "```mermaid\nflowchart LR\n A[PreparedStart] --> B[PreparedEnd]\n```\n";

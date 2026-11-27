@@ -1,5 +1,5 @@
 //! Responses错误终态与HTTP取消不能重放或发布半个工具
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

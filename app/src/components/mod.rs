@@ -35,8 +35,8 @@ mod trust_tests;
 use composition_compat::Contract;
 use composition_compat::{GuestContext, Object, Value as Wire};
 use loading::Prepared;
-use next_agent::*;
-use next_agents::configuration;
+use magumu::configuration;
+use magumu_agent::*;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -154,7 +154,7 @@ impl Manager {
         }
         // 工厂激活前拒绝覆盖已有动态模型，避免已发布候选与目录刷新自碰撞。
         for model in &provider.models {
-            let interface = next_agent::components::model::interface(&provider.model_id(model));
+            let interface = magumu_agent::components::model::interface(&provider.model_id(model));
             if self
                 .application
                 .provider(&interface)
@@ -170,7 +170,7 @@ impl Manager {
         } else if provider.api_key_env.is_some() {
             return Err(Error::Configuration("宿主未安装凭据脱敏登记器".into()));
         }
-        next_agent::components::providers::install(
+        magumu_agent::components::providers::install(
             &self.application,
             std::slice::from_ref(&provider),
         )
@@ -182,7 +182,7 @@ impl Manager {
             for model in &provider.models {
                 if let Some(binding) = self
                     .application
-                    .provider(&next_agent::components::model::interface(
+                    .provider(&magumu_agent::components::model::interface(
                         &provider.model_id(model),
                     ))
                     .await
@@ -492,7 +492,7 @@ impl Manager {
     }
     async fn register(&self, config: &ComponentConfig) -> Result<Option<Registration>> {
         if let ComponentTarget::Model { alias } = &config.target {
-            next_agent::components::model_directory::declare(&self.application, alias).await?;
+            magumu_agent::components::model_directory::declare(&self.application, alias).await?;
         }
         if let ComponentTarget::Tool { spec } = &config.target {
             let registration = self
@@ -519,7 +519,7 @@ impl Manager {
             return Err(error);
         }
         let directory = if let ComponentTarget::Model { alias } = &record.prepared.config.target {
-            next_agent::components::model_directory::remove(&self.application, alias).await
+            magumu_agent::components::model_directory::remove(&self.application, alias).await
         } else {
             Ok(())
         };

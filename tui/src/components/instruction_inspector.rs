@@ -4,7 +4,7 @@ use std::{future::Future, pin::Pin, rc::Rc};
 
 /// 宿主检视的本地实现，返回值保持桥接错误和业务错误两层。
 pub type InspectionFuture<'a> =
-    Pin<Box<dyn Future<Output = composition_compat::Result<next_agent::Result<String>>> + 'a>>;
+    Pin<Box<dyn Future<Output = composition_compat::Result<magumu_agent::Result<String>>> + 'a>>;
 
 /// 可信宿主实现来源页和显式重载，不向普通内容授予文件访问。
 pub trait Handler {
@@ -24,7 +24,7 @@ impl InstructionInspector {
         &self,
         _caller: GuestContext,
         reload: bool,
-    ) -> composition_compat::Result<next_agent::Result<String>> {
+    ) -> composition_compat::Result<magumu_agent::Result<String>> {
         self.handler.inspect(reload).await
     }
 }

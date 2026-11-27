@@ -5,7 +5,7 @@
 Git配置及伪密钥均隔离；仅监听127.0.0.1，不访问付费服务。
 
 运行：python3 app/tests/pty_semantic.py
-固定宿主：NEXT_AGENTS_PTY_BINARY=/tmp/host python3 app/tests/pty_semantic.py
+固定宿主：MAGUMU_PTY_BINARY=/tmp/host python3 app/tests/pty_semantic.py
 可选NEXT_SEMANTIC_EVIDENCE指定JSON证据路径（默认只打印，不保留临时目录）。
 """
 
@@ -32,10 +32,10 @@ from fixtures.semantic_pty_support import (
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(
-    os.environ.get("NEXT_AGENTS_PTY_BINARY")
-    or os.environ.get("NEXT_AGENTS_TEST_BINARY")
-    or os.environ.get("NEXT_AGENTS_BIN")
-    or str(ROOT / "target/debug/next-agents")
+    os.environ.get("MAGUMU_PTY_BINARY")
+    or os.environ.get("MAGUMU_TEST_BINARY")
+    or os.environ.get("MAGUMU_BIN")
+    or str(ROOT / "target/debug/magumu")
 ).resolve()
 SAMPLE_COUNT = 24
 INTER_KEY_SECONDS = 0.015
@@ -76,7 +76,7 @@ def configuration(origin, checker=False):
                 "name": "local",
                 "adapter": "openai-chat-completions",
                 "endpoint": origin + "/chat",
-                "api_key_env": "NEXT_SEMANTIC_FIXTURE_KEY",
+                "api_key_env": "MAGUMU_SEMANTIC_FIXTURE_KEY",
                 "max_concurrent": 2,
                 "models": [
                     {
@@ -249,7 +249,7 @@ def percentiles(samples):
 
 
 def entries(root):
-    databases = list((root / "state/next-agents/knowledge").glob("*.sqlite3"))
+    databases = list((root / "state/magumu/knowledge").glob("*.sqlite3"))
     assert len(databases) == 1, databases
     with sqlite3.connect(databases[0].as_uri() + "?mode=ro", uri=True) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 3
@@ -450,7 +450,7 @@ def main():
     }
     fixture = Loopback()
     try:
-        with tempfile.TemporaryDirectory(prefix="next-semantic-pty-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="magumu-semantic-pty-") as temporary:
             root = Path(temporary)
             semantic_and_git(root / "semantic", fixture, evidence)
             registered_checker(root / "condition", fixture, evidence)
@@ -468,7 +468,7 @@ def main():
     finally:
         fixture.close()
     report = json.dumps(evidence, ensure_ascii=False, indent=2)
-    output = os.environ.get("NEXT_SEMANTIC_EVIDENCE")
+    output = os.environ.get("MAGUMU_SEMANTIC_EVIDENCE")
     if output:
         Path(output).write_text(report + "\n", encoding="utf-8")
     print(report)

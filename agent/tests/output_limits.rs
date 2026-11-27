@@ -1,4 +1,4 @@
-use next_agent::*;
+use magumu_agent::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{

@@ -2,8 +2,8 @@
 use composition_compat::{Definition, Loader};
 use composition_core::{FiberId, View};
 use composition_host::Scope;
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, DesktopSnapshot, InputAction, tool_presenters},
 };

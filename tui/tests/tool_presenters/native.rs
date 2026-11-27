@@ -3,7 +3,7 @@ use super::fixture::Fixture;
 use composition_compat::{Object, Value};
 use composition_host::Scope;
 use composition_native::NativeLibrary;
-use next_agent::ToolSpec;
+use magumu_agent::ToolSpec;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -15,7 +15,7 @@ pub(super) async fn activate(
     object: &Object,
 ) -> composition_compat::Result<Value> {
     let registry = scope
-        .require(next_tui::components::tool_presenters::INTERFACE)
+        .require(magumu_tui::components::tool_presenters::INTERFACE)
         .await
         .expect("展示目录必须仍然可用，不能把依赖缺失误作旧对象拒绝");
     let tool = scope
@@ -88,7 +88,7 @@ path="module.rs"
 [dependencies]
 composition_native={{path={:?}}}
 composition_compat={{path={:?}}}
-next_tool_presenter={{path={:?}}}
+magumu_tool_presenter={{path={:?}}}
 [profile.dev]
 debug=0
 incremental=false

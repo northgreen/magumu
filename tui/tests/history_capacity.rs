@@ -1,7 +1,7 @@
 //! 本地真实组件调用验证：超长历史、跨范围滚动、双窗口和容量故障恢复
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
-use next_agent::*;
-use next_tui::{
+use magumu_agent::*;
+use magumu_tui::{
     Bindings,
     components::{DesktopSession, InputAction},
 };

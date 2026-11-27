@@ -17,7 +17,7 @@ impl Model for CountModel {
         _: ModelRequest,
         events: tokio::sync::mpsc::Sender<ModelEvent>,
         _: tokio_util::sync::CancellationToken,
-    ) -> next_agent::LocalFuture<Result<()>> {
+    ) -> magumu_agent::LocalFuture<Result<()>> {
         self.0.set(self.0.get() + 1);
         Box::pin(async move {
             events
@@ -178,18 +178,18 @@ async fn check_migration() {
         .unwrap()
         .unwrap();
     let desktop =
-        next_tui::components::DesktopSession::mount(&client, next_tui::Bindings::default())
+        magumu_tui::components::DesktopSession::mount(&client, magumu_tui::Bindings::default())
             .await
             .unwrap();
     manager.set_ui(desktop.owner_context());
     desktop
-        .dispatch(next_tui::components::InputAction::Paste(
+        .dispatch(magumu_tui::components::InputAction::Paste(
             "MIGRATION_DRAFT".into(),
         ))
         .await
         .unwrap();
     desktop
-        .dispatch(next_tui::components::InputAction::Invoke {
+        .dispatch(magumu_tui::components::InputAction::Invoke {
             action: "ui.window.vsplit".into(),
             args: serde_json::Value::Null,
         })
@@ -202,7 +202,7 @@ async fn check_migration() {
         &coordinator,
         manifest(
             "coordinator",
-            vec![next_agent::components::coordinator::contract()],
+            vec![magumu_agent::components::coordinator::contract()],
             true,
         )
         .to_string(),
@@ -223,7 +223,7 @@ async fn check_migration() {
         &coordinator,
         manifest(
             "coordinator",
-            vec![next_agent::components::coordinator::contract()],
+            vec![magumu_agent::components::coordinator::contract()],
             false,
         )
         .to_string(),
@@ -290,7 +290,7 @@ async fn check_migration() {
         serde_json::to_value(after.windows).unwrap()
     );
     desktop
-        .dispatch(next_tui::components::InputAction::Paste(
+        .dispatch(magumu_tui::components::InputAction::Paste(
             "AFTER_REVOKE".into(),
         ))
         .await

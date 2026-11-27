@@ -4,7 +4,7 @@
 //! 后台维护由 agent::knowledge 显式启动，本模块只打开存储
 pub mod commands;
 use crate::sources::UserDirectories;
-use next_agent::{knowledge::KnowledgeRuntime, *};
+use magumu_agent::{knowledge::KnowledgeRuntime, *};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -21,7 +21,7 @@ pub fn open(
     let repository = repository_root(&root)?;
     let digest = Sha256::digest(repository.as_os_str().as_encoded_bytes());
     let repository = format!("{digest:x}");
-    let project = next_knowledge::ProjectIdentity {
+    let project = magumu_knowledge::ProjectIdentity {
         repository: repository.clone(),
         scope: "repository".into(),
     };

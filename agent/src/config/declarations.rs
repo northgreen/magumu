@@ -9,10 +9,10 @@ use super::*;
 pub struct AgentSettings {
     /// 前台压缩独立模型、显式fallback和thinking；None继承当前Run模型。
     #[serde(default)]
-    pub summary: next_knowledge::TaskModel,
+    pub summary: magumu_knowledge::TaskModel,
     /// 显式分层Historian独立路由；后台Historian由knowledge.task_models控制。
     #[serde(default)]
-    pub historian: next_knowledge::TaskModel,
+    pub historian: magumu_knowledge::TaskModel,
     /// 启动角色；最终合成必须至少一个，权限仍由 Role::validate 检查。
     #[schemars(length(min = 1))]
     pub roles: Vec<Role>,

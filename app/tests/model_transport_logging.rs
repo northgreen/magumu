@@ -80,7 +80,7 @@ fn run(body: &str, extra_length: usize) -> Vec<serde_json::Value> {
         ]
     });
     std::fs::write(&config, configuration.to_string()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_next-agents"))
+    let output = Command::new(env!("CARGO_BIN_EXE_magumu"))
         .args([
             "--memory",
             "--headless",

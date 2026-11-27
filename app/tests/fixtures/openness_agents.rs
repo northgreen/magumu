@@ -1,5 +1,5 @@
 //! 真正的Coordinator四agent/四Run：本地Model保持生成，取消一项并正常完成其余三项
-use next_agent::*;
+use magumu_agent::*;
 use std::{cell::Cell, collections::BTreeMap, path::Path, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
