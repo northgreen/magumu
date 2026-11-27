@@ -178,13 +178,17 @@ pub(crate) async fn wait_graph(
     root: composition_core::FiberId,
     expected_nodes: usize,
 ) -> Result<()> {
+    let mut changes = app.runtime().subscribe_lifecycle();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let snapshot = app.status().await?;
             if graph_ready(&snapshot, root, expected_nodes)? {
                 return Ok(());
             }
-            tokio::task::yield_now().await;
+            changes
+                .changed()
+                .await
+                .map_err(|_| Error::Core(composition_core::Error::RuntimeClosed))?;
         }
     })
     .await

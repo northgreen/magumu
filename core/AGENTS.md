@@ -70,6 +70,7 @@
 - 目标比较实时借用服务槽与Active/代次身份，只有目标实际变化才重新分配绑定表；与committed的比较不创建临时表。状态快照仅在Unloading分支计算WaitingFor，权限/元数据和在途清理顺序不变
 - `runtime/driver.rs`、`runtime/commands.rs`：状态转换调度、命令处理和完成事件
 - Runtime::subscribe_discovery合并通知注册/退役、发现修订及提供者生命周期变化；查询与纯调用Scope不会自激。订阅后仍读权威发现，通知不携带能力；无settle/shutdown等待者时驱动器跳过完整状态快照构造
+- Runtime::subscribe_lifecycle独立观察全部实例的状态、在途调用与回执变化及关闭，供局部就绪/退役等待；纯查询不自激，也不把临时Scope事件混入UI发现通知。宿主先订阅再读状态，醒来重新核对同一局部树
 - `tests/`：确定性并发场景和有界属性测试参考模型
 - `../example/src/main.rs`：监听器移除与提供者替换示例，属于独立工作区成员
 

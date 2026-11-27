@@ -40,8 +40,14 @@ pub struct Runtime {
     pub(crate) tx: mpsc::UnboundedSender<Command>,
     local: bool,
     pub(super) changes: watch::Sender<u64>,
+    pub(super) lifecycle: watch::Sender<u64>,
 }
 impl Runtime {
+    /// 订阅局部实例、在途调用与回执的生命周期变化，供宿主等待就绪/排空。
+    /// 纯查询不会通知；先订阅后读取权威状态可避免等待边界丢失唤醒。
+    pub fn subscribe_lifecycle(&self) -> watch::Receiver<u64> {
+        self.lifecycle.subscribe()
+    }
     /// 订阅服务图与提供者生命周期变化；查询及纯调用作用域不会自激通知。
     /// 订阅后仍须读取权威发现，通知仅用于合并唤醒，不携带服务能力。
     pub fn subscribe_discovery(&self) -> watch::Receiver<u64> {
@@ -84,7 +90,13 @@ impl Runtime {
     fn create(local: bool) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let (changes, _) = watch::channel(0);
-        let runtime = Self { tx, local, changes };
+        let (lifecycle, _) = watch::channel(0);
+        let runtime = Self {
+            tx,
+            local,
+            changes,
+            lifecycle,
+        };
         driver::Driver::start(runtime.clone(), rx);
         runtime
     }

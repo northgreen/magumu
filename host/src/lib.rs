@@ -418,6 +418,7 @@ impl Application {
         })
     }
     async fn wait_active(&self, id: FiberId) -> Result<()> {
+        let mut changes = self.0.runtime.subscribe_lifecycle();
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let snapshot = self.0.runtime.status().await?;
@@ -431,7 +432,10 @@ impl Application {
                             }),
                         ));
                     }
-                    _ => tokio::task::yield_now().await,
+                    _ => changes
+                        .changed()
+                        .await
+                        .map_err(|_| Error::Core(composition_core::Error::RuntimeClosed))?,
                 }
             }
         })
@@ -442,6 +446,7 @@ impl Application {
     ///
     /// 五秒限制观察，不中止逆操作；不调用全局settle阻塞无关请求
     pub async fn retire(&self, id: FiberId) -> Result<()> {
+        let mut changes = self.0.runtime.subscribe_lifecycle();
         match self.0.runtime.retire(id).await {
             Ok(()) => {}
             Err(composition_core::Error::UnknownFiber(_)) => return Ok(()),
@@ -476,7 +481,10 @@ impl Application {
                         Err(error) => return Err(Error::Core(error)),
                     }
                 }
-                tokio::task::yield_now().await
+                changes
+                    .changed()
+                    .await
+                    .map_err(|_| Error::Core(composition_core::Error::RuntimeClosed))?;
             }
         })
         .await

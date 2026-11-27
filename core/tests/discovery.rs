@@ -10,6 +10,31 @@ const LEFT: Key<u64> = Key::new("batch.left");
 const RIGHT: Key<u64> = Key::new("batch.right");
 
 #[tokio::test]
+async fn private_lifecycle_wakes_without_self_exciting_discovery_or_queries() {
+    let runtime = Runtime::new();
+    let mut lifecycle = runtime.subscribe_lifecycle();
+    let discovery = runtime.subscribe_discovery();
+    let private = runtime
+        .insert(
+            support::component("private", ComponentSpec::new(), |_| async { Ok(()) }),
+            View::default(),
+        )
+        .await
+        .unwrap();
+    support::settled(&runtime).await;
+    lifecycle.changed().await.unwrap();
+    lifecycle.borrow_and_update();
+    assert!(!discovery.has_changed().unwrap());
+    runtime.status().await.unwrap();
+    assert!(!lifecycle.has_changed().unwrap());
+    runtime.retire(private).await.unwrap();
+    support::settled(&runtime).await;
+    lifecycle.changed().await.unwrap();
+    runtime.remove_tree(private).await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn discovery_notifications_ignore_queries_and_wake_on_retirement() {
     let runtime = Runtime::new();
     let mut changes = runtime.subscribe_discovery();

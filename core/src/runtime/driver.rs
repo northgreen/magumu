@@ -23,6 +23,7 @@ pub(super) struct Driver {
     pub shutdown: Vec<Reply<Snapshot>>,
     pub next_effect: u64,
     discovery: (u64, Vec<ProviderStamp>),
+    lifecycle: Vec<LifecycleStamp>,
 }
 #[derive(PartialEq)]
 struct ProviderStamp {
@@ -31,6 +32,13 @@ struct ProviderStamp {
     state: FiberState,
     retired: bool,
     failed_effect: Option<String>,
+}
+#[derive(PartialEq)]
+struct LifecycleStamp {
+    provider: ProviderStamp,
+    calls: usize,
+    receipts: usize,
+    busy: bool,
 }
 impl Driver {
     pub fn start(runtime: Runtime, mut commands: mpsc::UnboundedReceiver<Command>) {
@@ -44,6 +52,7 @@ impl Driver {
             shutdown: Vec::new(),
             next_effect: 0,
             discovery: (0, Vec::new()),
+            lifecycle: Vec::new(),
         };
         let executor = driver.runtime.clone();
         executor.spawn(async move {
@@ -56,11 +65,41 @@ impl Driver {
                 driver.pump();
                 driver.flush_waiters();
                 driver.publish_discovery();
+                driver.publish_lifecycle();
                 if driver.state.closing && driver.state.fibers.is_empty() {
                     break;
                 }
             }
+            // Runtime句柄可继续存活；关闭也必须唤醒等待者去读取RuntimeClosed。
+            driver.runtime.lifecycle.send_modify(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
         });
+    }
+    fn publish_lifecycle(&mut self) {
+        let current = self
+            .state
+            .fibers
+            .iter()
+            .map(|(id, fiber)| LifecycleStamp {
+                provider: ProviderStamp {
+                    id: *id,
+                    epoch: fiber.epoch,
+                    state: fiber.state,
+                    retired: fiber.retired,
+                    failed_effect: fiber.failed_effect.clone(),
+                },
+                calls: fiber.calls,
+                receipts: fiber.receipts.len(),
+                busy: fiber.busy,
+            })
+            .collect();
+        if current != self.lifecycle {
+            self.lifecycle = current;
+            self.runtime.lifecycle.send_modify(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
+        }
     }
     fn publish_discovery(&mut self) {
         let providers = self
