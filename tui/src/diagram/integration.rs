@@ -10,13 +10,8 @@ pub(crate) async fn prepare_markdown(
     source_detail: bool,
     preparation: super::Preparation,
 ) -> next_agent::Result<markdown::Prepared> {
-    if !sources.iter().any(|source| {
-        source
-            .text
-            .as_bytes()
-            .windows(7)
-            .any(|word| word.eq_ignore_ascii_case(b"mermaid"))
-    }) {
+    let (sources, needs_renderer) = markdown::needs_renderer(sources).await?;
+    if !needs_renderer {
         return markdown::prepare_guarded(sources, Some(preparation)).await;
     }
     let provider = application

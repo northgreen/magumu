@@ -548,6 +548,7 @@ impl Ui {
     }
     /// 应用完整权威快照并失效派生投影；同sequence仍允许正文被权威替换
     pub fn update(&mut self, snapshot: Snapshot) {
+        crate::render::content::reconcile_history(self, &snapshot);
         self.content_generation = self.content_generation.wrapping_add(1);
         let focused = self.agent().map(|a| a.id);
         for (id, run) in &snapshot.runs {

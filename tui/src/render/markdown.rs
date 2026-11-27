@@ -8,6 +8,7 @@ use crate::components::document::{NativeBlock, NativeTable};
 use crate::scene::text::{Line, Span, Style};
 pub(crate) use cache::Prepared;
 pub(crate) use cache::Source;
+pub(crate) use cache::needs_renderer;
 #[cfg(test)]
 pub(crate) use cache::prepare;
 pub(crate) use cache::prepare_guarded;

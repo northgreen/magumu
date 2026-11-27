@@ -18,6 +18,7 @@ struct Entry {
     source: Source,
     blocks: Arc<Vec<NativeBlock>>,
     bytes: usize,
+    mermaid: bool,
 }
 #[derive(Default)]
 struct Cache {
@@ -70,6 +71,7 @@ impl Cache {
             + blocks.capacity() * std::mem::size_of::<NativeBlock>()
             + blocks.iter().map(block_bytes).sum::<usize>();
         let entry = Arc::new(Entry {
+            mermaid: contains_mermaid(&source.text),
             source,
             blocks: blocks.into(),
             bytes,
@@ -88,6 +90,32 @@ impl Cache {
         self.entries.push_back(entry.clone());
         entry
     }
+}
+fn contains_mermaid(source: &str) -> bool {
+    source
+        .as_bytes()
+        .windows(7)
+        .any(|word| word.eq_ignore_ascii_case(b"mermaid"))
+}
+
+/// 阴性结果与完整正文版本共用已计费 Entry，不另存无界源码副本。
+/// 新版本（包括跨 chunk 标记和原位编辑）在计算池扫描，避免阻塞收键。
+pub(crate) async fn needs_renderer(
+    sources: Vec<Source>,
+) -> next_agent::Result<(Vec<Source>, bool)> {
+    tokio::task::spawn_blocking(move || {
+        let found = sources.iter().any(|source| {
+            let existing = cache().lock().expect("markdown cache").find_owned(
+                &source.text,
+                source.live,
+                source.owner,
+            );
+            existing.map_or_else(|| contains_mermaid(&source.text), |entry| entry.mermaid)
+        });
+        (sources, found)
+    })
+    .await
+    .map_err(|error| next_agent::Error::Protocol(error.to_string()))
 }
 /// Arc可能与外部/其他行共享；重复计费是保守上界，不能漏掉展开后的容量
 fn style_bytes(style: &Style) -> usize {
@@ -321,6 +349,30 @@ fn prepare_missing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn negative_diagram_versions_detect_split_markers_and_edits() {
+        let owner = new_owner();
+        let make = |text: &str| Source {
+            owner,
+            text: text.into(),
+            live: true,
+            run: Some(123),
+        };
+        let prepared = prepare(vec![make("plain ```MeR")]).await.unwrap();
+        for _ in 0..3 {
+            let (_, found) = needs_renderer(vec![make("plain ```MeR")]).await.unwrap();
+            assert!(!found);
+        }
+        let (_, found) = needs_renderer(vec![make("plain ```MeRMAID\nA-->B")])
+            .await
+            .unwrap();
+        assert!(found, "跨分片与大小写变化必须重新识别");
+        let (_, found) = needs_renderer(vec![make("edited ```mermaid\nA-->B")])
+            .await
+            .unwrap();
+        assert!(found, "同 Run 原位编辑必须失效阴性版本");
+        drop(prepared);
+    }
     #[test]
     fn diagram_cache_owner_isolates_equal_sources_runs_and_runtime_binding_numbers() {
         let mut cache = Cache::default();

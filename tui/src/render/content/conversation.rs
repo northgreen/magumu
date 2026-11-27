@@ -135,17 +135,7 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
     let mut cache = ui.history_lines.borrow_mut();
     cache.retain(|id, _| ui.snapshot.sessions.contains_key(id));
     let history = cache.entry(session_id).or_default();
-    let common = history
-        .messages
-        .iter()
-        .zip(&session.messages)
-        .take_while(|(old, new)| old == new)
-        .count();
-    history.messages.truncate(common);
-    history.ends.truncate(common);
-    history
-        .blocks
-        .truncate(history.ends.last().copied().unwrap_or(0));
+    let common = history.ends.len();
     let paired = if common < session.messages.len() {
         session
             .messages
@@ -170,7 +160,6 @@ fn history(ui: &Ui, session_id: Id, index: &ToolIndex<'_>) -> Vec<NativeBlock> {
             ui.diagram_cache_owner,
         ));
         history.ends.push(history.blocks.len());
-        history.messages.push(message.clone());
     }
     let mut blocks = history.blocks.clone();
     if !session.summaries.is_empty() {

@@ -77,9 +77,33 @@ pub(crate) struct ContentItem {
 }
 #[derive(Default)]
 pub(crate) struct HistoryLines {
-    messages: Vec<next_agent::Message>,
     ends: Vec<usize>,
     blocks: Vec<crate::components::document::NativeBlock>,
+}
+impl HistoryLines {
+    /// 快照替换前按旧/新原文比较后缀边界，缓存只持共享块和位置。
+    pub(crate) fn truncate(&mut self, common: usize) {
+        self.ends.truncate(common);
+        self.blocks.truncate(self.ends.last().copied().unwrap_or(0));
+    }
+}
+
+pub(crate) fn reconcile_history(ui: &Ui, next: &next_agent::Snapshot) {
+    let mut cache = ui.history_lines.borrow_mut();
+    cache.retain(|id, history| {
+        let Some(session) = next.sessions.get(id) else {
+            return false;
+        };
+        let common = ui.snapshot.sessions.get(id).map_or(0, |old| {
+            old.messages
+                .iter()
+                .zip(&session.messages)
+                .take_while(|(old, new)| old == new)
+                .count()
+        });
+        history.truncate(common);
+        true
+    });
 }
 pub(crate) async fn prepare_tools(
     ui: &std::rc::Rc<std::cell::RefCell<Ui>>,
@@ -131,14 +155,9 @@ pub(crate) fn markdown_sources(ui: &Ui) -> Vec<crate::render::markdown::Source> 
             continue;
         };
         if let Some(session) = ui.snapshot.sessions.get(&agent.session) {
-            let common = histories.get(&agent.session).map_or(0, |history| {
-                history
-                    .messages
-                    .iter()
-                    .zip(&session.messages)
-                    .take_while(|(old, new)| old == new)
-                    .count()
-            });
+            let common = histories
+                .get(&agent.session)
+                .map_or(0, |history| history.ends.len());
             sources.extend(
                 session.messages[common..]
                     .iter()
