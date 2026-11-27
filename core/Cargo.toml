@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 tokio.workspace = true
+tracing.workspace = true
 
 [lib]
 name = "composition_core"

@@ -102,7 +102,8 @@ impl Logging {
             .with_default(LevelFilter::OFF)
             .with_target("magumu_agent", level)
             .with_target("magumu", level)
-            .with_target("magumu_tui", level);
+            .with_target("magumu_tui", level)
+            .with_target("magumu_perf", level);
         tracing_subscriber::registry()
             .with(targets)
             .with(

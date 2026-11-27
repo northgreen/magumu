@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+#[path = "contract_metrics.rs"]
+mod metrics;
+
 /// 成功校验只借用路径段；仅在错误边界分配完整地址
 enum ValuePath<'a> {
     Root(&'a str),
@@ -148,6 +151,7 @@ pub struct Contract {
 }
 impl Contract {
     fn check_dynamic(value: &Value, path: &ValuePath<'_>, depth: usize) -> Result<()> {
+        metrics::visit();
         if depth > 64 {
             return Err(Error::InvalidValue {
                 path: path.to_string(),
@@ -284,7 +288,12 @@ impl Contract {
             .methods
             .get(name)
             .ok_or_else(|| Error::UnknownMethod(name.into()))?;
-        self.check(&method.output, value, &ValuePath::Root("output"), 0)
+        let sample = metrics::Sample::start();
+        let result = self.check(&method.output, value, &ValuePath::Root("output"), 0);
+        if let Some(sample) = sample {
+            sample.finish(&self.interface, name);
+        }
+        result
     }
     fn check(
         &self,
@@ -294,9 +303,11 @@ impl Contract {
         depth: usize,
     ) -> Result<()> {
         let invalid = || Error::InvalidValue {
+            // 只在错误路径格式化完整值地址。
             path: path.to_string(),
             expected: format!("{shape:?}"),
         };
+        metrics::visit();
         if depth > 64 {
             return Err(invalid());
         }

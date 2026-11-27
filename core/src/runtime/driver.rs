@@ -24,6 +24,15 @@ pub(super) struct Driver {
     pub next_effect: u64,
     discovery: (u64, Vec<ProviderStamp>),
     lifecycle: Vec<LifecycleStamp>,
+    metrics: Option<Metrics>,
+}
+#[derive(Default)]
+struct Metrics {
+    inputs: u64,
+    pumps: u64,
+    scanned: u64,
+    lifecycle: u64,
+    discovery: u64,
 }
 #[derive(PartialEq)]
 struct ProviderStamp {
@@ -53,6 +62,7 @@ impl Driver {
             next_effect: 0,
             discovery: (0, Vec::new()),
             lifecycle: Vec::new(),
+            metrics: std::env::var_os("MAGUMU_PERF").map(|_| Metrics::default()),
         };
         let executor = driver.runtime.clone();
         executor.spawn(async move {
@@ -83,6 +93,7 @@ impl Driver {
                     driver.publish_lifecycle();
                 }
                 driver.flush_waiters();
+                driver.report_metrics();
                 if driver.state.closing && driver.state.fibers.is_empty() {
                     break;
                 }
@@ -94,6 +105,9 @@ impl Driver {
         });
     }
     fn publish_lifecycle(&mut self) {
+        if let Some(metrics) = &mut self.metrics {
+            metrics.lifecycle += self.state.fibers.len() as u64;
+        }
         let current = self
             .state
             .fibers
@@ -119,6 +133,9 @@ impl Driver {
         }
     }
     fn publish_discovery(&mut self) {
+        if let Some(metrics) = &mut self.metrics {
+            metrics.discovery += self.state.fibers.len() as u64;
+        }
         let providers = self
             .state
             .fibers
@@ -262,8 +279,14 @@ impl Driver {
         }
     }
     fn pump(&mut self) {
+        if let Some(metrics) = &mut self.metrics {
+            metrics.pumps += 1;
+        }
         loop {
             let ids = self.state.fibers.keys().copied().collect::<Vec<_>>();
+            if let Some(metrics) = &mut self.metrics {
+                metrics.scanned += ids.len() as u64;
+            }
             let mut changed = false;
             for id in &ids {
                 if !self.state.target_is_current(*id) {
@@ -286,6 +309,23 @@ impl Driver {
             if !changed {
                 break;
             }
+        }
+    }
+    fn report_metrics(&mut self) {
+        let Some(metrics) = &mut self.metrics else {
+            return;
+        };
+        metrics.inputs += 1;
+        if metrics.inputs % 1024 == 0 {
+            tracing::info!(
+                target: "magumu_perf",
+                inputs = metrics.inputs,
+                pumps = metrics.pumps,
+                scanned = metrics.scanned,
+                lifecycle_nodes = metrics.lifecycle,
+                discovery_nodes = metrics.discovery,
+                "core_work"
+            );
         }
     }
     fn advance(&mut self, id: FiberId) -> bool {
