@@ -4,9 +4,173 @@
 //! 8MiB载荷。范围不是Document.pages：后者会改变用户可见的分页交互
 use super::*;
 use crate::render::content::Projection;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
+use tokio_util::sync::CancellationToken;
+
+const CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+/// 只签发给实际检查过的不可变行来源；Weak防止地址复用或写时修改冒充命中。
+#[derive(Default)]
+pub(crate) struct HistoryCache {
+    entries: BTreeMap<usize, CheckedLines>,
+    retained_bytes: usize,
+    checked_lines: u64,
+    reused_lines: u64,
+}
+struct CheckedLines {
+    source: Weak<Vec<Line<'static>>>,
+    cleaned: Arc<Vec<Line<'static>>>,
+    bytes: usize,
+}
+impl HistoryCache {
+    pub(crate) fn capture(
+        &mut self,
+        mut projection: Projection,
+        cancel: &CancellationToken,
+    ) -> Result<NativeDocument> {
+        check_cancel(cancel)?;
+        if !projection.lines.is_empty()
+            || !projection.items.is_empty()
+            || !projection.pages.is_empty()
+        {
+            return NativeDocument::capture(projection);
+        }
+        self.entries
+            .retain(|_, entry| entry.source.strong_count() > 0);
+        self.retained_bytes = self.entries.values().map(|e| e.bytes).sum();
+        for block in &mut projection.blocks {
+            self.block(block, 1, cancel)?;
+        }
+        tracing::debug!(
+            target: "magumu_perf",
+            checked_lines = self.checked_lines,
+            reused_lines = self.reused_lines,
+            retained_bytes = self.retained_bytes,
+            entries = self.entries.len(),
+            "history_check"
+        );
+        Ok(NativeDocument {
+            blocks: projection.blocks,
+            lines: vec![],
+            items: vec![],
+            pages: vec![],
+        })
+    }
+    fn block(
+        &mut self,
+        block: &mut NativeBlock,
+        depth: usize,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        check_cancel(cancel)?;
+        if depth > 8 || !block.valid_shape() {
+            return Err(Error::InvalidOutput("历史块结构或嵌套无效".into()));
+        }
+        capture_range(vec![NativeBlock {
+            card: block.card.clone(),
+            tool: block.tool.clone(),
+            ..Default::default()
+        }])?;
+        block.lines = self.lines(&block.lines, cancel)?;
+        if let Some(table) = &mut block.table {
+            validate_lines(table.headings.iter().chain(table.rows.iter().flatten()))?;
+            check_cancel(cancel)?;
+            let mut wrapper = NativeBlock {
+                table: Some(table.clone()),
+                ..Default::default()
+            };
+            wrapper.sanitize();
+            *table = wrapper.table.expect("table retained");
+        }
+        for child in Arc::make_mut(&mut block.children) {
+            self.block(child, depth + 1, cancel)?;
+        }
+        Ok(())
+    }
+    fn lines(
+        &mut self,
+        source: &Arc<Vec<Line<'static>>>,
+        cancel: &CancellationToken,
+    ) -> Result<Arc<Vec<Line<'static>>>> {
+        let key = Arc::as_ptr(source) as usize;
+        if let Some(entry) = self.entries.get(&key)
+            && entry
+                .source
+                .upgrade()
+                .is_some_and(|s| Arc::ptr_eq(&s, source))
+        {
+            self.reused_lines += source.len() as u64;
+            return Ok(entry.cleaned.clone());
+        }
+        let overhead = range_overhead();
+        let mut bytes = overhead;
+        let mut cleaned = source.clone();
+        for (index, line) in source.iter().enumerate() {
+            check_cancel(cancel)?;
+            let cost = sizing::line_size_cancelled(line, cancel)?;
+            if cost + overhead > 8_388_608 {
+                return Err(Error::InvalidOutput(
+                    "历史单行超过8MiB；原文仍保存在会话记录中".into(),
+                ));
+            }
+            bytes = bytes.saturating_add(cost + 1);
+            if line.spans.iter().any(|span| {
+                span.content
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
+            }) {
+                for span in &mut Arc::make_mut(&mut cleaned)[index].spans {
+                    span.content = crate::render::safe(&span.content).into();
+                }
+            }
+        }
+        check_cancel(cancel)?;
+        self.checked_lines += source.len() as u64;
+        if bytes <= CACHE_BYTES {
+            // 字节和条目上限只影响复用率，绝不改变当前投影。
+            if self.retained_bytes + bytes > CACHE_BYTES || self.entries.len() >= 4096 {
+                self.entries.clear();
+                self.retained_bytes = 0;
+            }
+            self.retained_bytes += bytes;
+            self.entries.insert(
+                key,
+                CheckedLines {
+                    source: Arc::downgrade(source),
+                    cleaned: cleaned.clone(),
+                    bytes,
+                },
+            );
+        }
+        Ok(cleaned)
+    }
+}
+fn check_cancel(cancel: &CancellationToken) -> Result<()> {
+    if cancel.is_cancelled() {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+fn range_overhead() -> usize {
+    sizing::projection_size(&Projection {
+        blocks: vec![NativeBlock::default()],
+        lines: vec![],
+        items: vec![],
+        pages: vec![],
+    })
+}
+
+#[cfg(test)]
+#[path = "history_cache_tests.rs"]
+mod cache_tests;
 const RANGE_BYTES: usize = 524_288;
 const RANGE_LINES: usize = 1024;
 
+#[cfg(test)]
 impl NativeDocument {
     pub(crate) fn capture_history(mut projection: Projection) -> Result<Self> {
         if !projection.lines.is_empty()
@@ -31,6 +195,7 @@ impl NativeDocument {
         })
     }
 }
+#[cfg(test)]
 fn validate_block_ranges(block: &NativeBlock) -> Result<()> {
     // 卡片元数据独立校验一次，子块按原顺序递归；不能深clone整棵历史树
     let metadata = NativeBlock {

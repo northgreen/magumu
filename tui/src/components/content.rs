@@ -36,6 +36,8 @@ struct ContentProvider {
     state: Rc<RefCell<Ui>>,
     kind: BufferKind,
     identity: composition_core::BindingId,
+    history: std::sync::Arc<std::sync::Mutex<super::document::HistoryCache>>,
+    workers: std::sync::Arc<tokio::sync::Semaphore>,
 }
 #[component_interface(namespace = "ui", name = "content_template", version = 2)]
 impl ContentProvider {
@@ -65,15 +67,32 @@ impl ContentProvider {
                 return Err(foreign("内容准备批次已过期"));
             }
             let projection = crate::render::project_buffer(&state, buffer.id);
-            let slot = slot.map(|slot| slot.document.clone());
+            let slot = slot.map(|slot| (slot.document.clone(), slot.cancel.clone()));
             (projection, slot)
         };
-        if let Some(slot) = slot {
+        if let Some((slot, cancel)) = slot {
             let history = self.kind == BufferKind::Conversation;
+            // 名额由真实计算持有，外层超时只取消，不能提前启动下一份扫描。
+            let permit = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    *slot.borrow_mut() = Some(Err(Error::Cancelled));
+                    return Ok(None);
+                }
+                permit = self.workers.clone().acquire_owned() => permit.map_err(foreign)?,
+            };
+            let cache = self.history.clone();
             let document = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
                 if history {
-                    super::document::NativeDocument::capture_history(projection)
+                    cache
+                        .lock()
+                        .expect("history cache")
+                        .capture(projection, &cancel)
                 } else {
+                    if cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
                     super::document::NativeDocument::capture(projection)
                 }
             })
@@ -102,6 +121,7 @@ pub(crate) struct NativeSlot {
     pub owner: composition_core::BindingId,
     pub document: Rc<RefCell<Option<Result<super::document::NativeDocument>>>>,
     prepared: PreparedContent,
+    cancel: CancellationToken,
 }
 struct PreparedContent {
     generation: u64,
@@ -382,6 +402,8 @@ fn export_content(
         state: instance.state.clone(),
         kind: instance.kind,
         identity: owner.identity(),
+        history: Default::default(),
+        workers: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
     });
     Ok(vec![provider.export_owned(
         &executor,
@@ -769,7 +791,7 @@ async fn project(
     let source = Rc::new(ContentSource {
         state,
         changes,
-        token,
+        token: token.clone(),
         revision,
     })
     .export(&application.executor(), scope.context())
@@ -788,6 +810,7 @@ async fn project(
                 owner: owner.identity(),
                 document: slot.clone(),
                 prepared,
+                cancel: token.clone(),
             },
         );
         let expected = object.contract().interface.clone();

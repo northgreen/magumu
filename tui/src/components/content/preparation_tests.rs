@@ -66,6 +66,8 @@ async fn verify() {
         state: state.clone(),
         kind: BufferKind::Conversation,
         identity: root.context().identity(),
+        history: Default::default(),
+        workers: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
     };
     let document = Rc::new(RefCell::new(None));
 
@@ -88,6 +90,7 @@ async fn verify() {
                     generation,
                     preparation,
                 },
+                cancel: CancellationToken::new(),
             },
         );
         let result = provider
@@ -115,6 +118,7 @@ async fn verify() {
                 generation,
                 preparation,
             },
+            cancel: CancellationToken::new(),
         },
     );
     assert!(

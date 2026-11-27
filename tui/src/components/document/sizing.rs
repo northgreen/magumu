@@ -79,6 +79,40 @@ pub(super) fn line_size(line: &Line<'_>) -> usize {
     Counter.line(line)
 }
 
+/// 大单行每16KiB检查取消；成本与正式JSON计数保持逐字节相同。
+pub(super) fn line_size_cancelled(
+    line: &Line<'_>,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<usize> {
+    let alignment = match line.alignment {
+        None => 4,
+        Some(Alignment::Left) => text("left"),
+        Some(Alignment::Center) => text("center"),
+        Some(Alignment::Right) => text("right"),
+    };
+    let mut cost = r#"{"spans":[],"style":,"alignment":}"#.len()
+        + Counter.style(&line.style)
+        + alignment
+        + line.spans.len().saturating_sub(1);
+    for span in &line.spans {
+        cost += r#"{"text":,"style":}"#.len() + Counter.style(&span.style) + 2 + span.content.len();
+        for chunk in span.content.as_bytes().chunks(16_384) {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            cost += chunk
+                .iter()
+                .map(|byte| match byte {
+                    b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 1,
+                    0..=31 => 5,
+                    _ => 0,
+                })
+                .sum::<usize>();
+        }
+    }
+    Ok(cost)
+}
+
 /// 与历史载荷预算一致的字节计数；不分配整份编码结果
 pub(super) fn document_size(document: &Document) -> usize {
     fn style(style: &DocumentStyle) -> usize {
