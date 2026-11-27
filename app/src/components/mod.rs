@@ -265,7 +265,8 @@ impl Manager {
     pub async fn load_file(&self, path: &Path) -> Result<String> {
         let path = std::fs::canonicalize(path)?;
         let source = loading::read_text(&path, 2 * 1024 * 1024).await?;
-        let document = Config::parse_document(&source)?;
+        let mut document = Config::parse_document(&source)?;
+        languages::resolve_reference(&self.application, &mut document).await?;
         let (mut manifest, settings) = configuration::discovery::component_envelope(&document)?;
         manifest.resolve(path.parent().unwrap_or(Path::new(".")));
         self.load_configured(manifest, Some(path), settings).await

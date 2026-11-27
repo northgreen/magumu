@@ -44,6 +44,10 @@
 Backend/Adapter 目标的版本仍属于生产者协议身份，默认值来自对应工厂合同；
 Provider 的 Adapter 引用则按实际发布服务唯一解析，用户无需重复填写 major
 
+`/component load` 的独立清单同样可以省略消费方 `backend_version`：
+先采用明确的 `requires` 引用，再从当前实际发布的同名 Backend 唯一解析。
+缺失返回 `UnknownBackend`，多 major 返回明确配置歧义，均保持原组件状态
+
 ```sh
 cargo run -p magumu -- --config dist/config.example.json
 cargo run -p magumu -- --trust-project --memory

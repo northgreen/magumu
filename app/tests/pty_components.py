@@ -585,7 +585,6 @@ def main():
                     {
                         "name": "lua-model",
                         "backend": "lua",
-                        "backend_version": 2,
                         "path": str(script),
                         "target": {"kind": "model", "alias": "demo"},
                     }

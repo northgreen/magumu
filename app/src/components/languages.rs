@@ -3,6 +3,54 @@
 //! 依赖 Prepared 与 Backend 公开客户端；仅检查描述，不替换发现或重跑业务脚本
 //! 预检 Scope 显式关闭，长期代码代次租约由加载器和 host::language 持有
 use super::*;
+/// 单独加载的清单按明确依赖或当前实际发布的后端唯一解析major。
+pub(super) async fn resolve_reference(
+    application: &Application,
+    document: &mut serde_json::Value,
+) -> Result<()> {
+    let mut envelope = serde_json::json!({"components": [document.clone()]});
+    resolve_component_versions(&mut envelope)?;
+    *document = envelope["components"][0].take();
+    if document.get("backend_version").is_some() {
+        return Ok(());
+    }
+    let Some(name) = document["backend"].as_str() else {
+        return Ok(());
+    };
+    if name == "native" {
+        return Ok(());
+    }
+    let expected = composition_compat::language::identity(name, 1);
+    let mut majors = std::collections::BTreeSet::new();
+    for contract in application.interfaces().contracts() {
+        let interface = &contract.interface;
+        if interface.namespace == expected.namespace
+            && interface.name == expected.name
+            && application
+                .provider(&interface.key())
+                .await
+                .map_err(bridge)?
+                .is_some()
+        {
+            majors.insert(interface.major);
+        }
+    }
+    let major = selected_major(name, &majors)?;
+    document["backend_version"] = major.into();
+    Ok(())
+}
+
+fn selected_major(name: &str, majors: &std::collections::BTreeSet<u32>) -> Result<u32> {
+    if majors.len() > 1 {
+        return Err(Error::Configuration(format!(
+            "Backend {name} 存在多个major；请明确 backend_version"
+        )));
+    }
+    majors
+        .first()
+        .copied()
+        .ok_or_else(|| Error::Configuration(format!("UnknownBackend：{name} 尚未发布")))
+}
 /// 在短Scope中校验Backend契约、Description和语言身份，不准备业务脚本
 /// 成功或失败都关闭Scope，候选错误不能触发旧工厂重激活
 pub(super) async fn preflight(
@@ -137,6 +185,15 @@ mod tests {
     use super::*;
     use composition_compat::language::{Description, OptionsSchema};
     use serde_json::json;
+    #[test]
+    fn published_backend_selection_rejects_missing_and_ambiguous_majors() {
+        assert!(selected_major("lua", &Default::default()).is_err());
+        assert!(selected_major("lua", &std::collections::BTreeSet::from([1, 2])).is_err());
+        assert_eq!(
+            selected_major("lua", &std::collections::BTreeSet::from([2])).unwrap(),
+            2
+        );
+    }
     #[test]
     fn backend_replacement_checks_both_declared_schema_and_wire_options() {
         let instance = ComponentConfig::parse(
