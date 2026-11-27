@@ -44,6 +44,8 @@ Surface后台准备前后复核Authority、Buffer revision与原Tree revision；
 
 ## 输入和性能
 
+core发现通知也覆盖非ui服务的Publication提交；候选命令注册时的commands_dirty可能在隔离阶段已消费，因此提交唤醒须再次失效命令目录。不能只比较ui提供者列表，否则完整业务装配新增命令会一直隐藏到后续无关刷新
+
 原生键位匹配与编辑走本地快路径，不逐键查询目录、新建Scope或转换完整Editor。命令目录通过commands_dirty/commands_changed失效；注册通知失败仍返回原undo。内容缓存按业务generation、Buffer/query、提供者epoch；同sequence新Snapshot仍增加generation
 
 完整快照同步及Prepare由独立JoinSet监管，退出取消并回收；等待期间新事件由refresh_ticket保留。CPU解析、长内容校验、Markdown/工具预览、布局与着色在计算池执行，不能用spawn_local冒充卸载CPU负载。异步扩展等待期间不持Ui RefCell借用，Scope始终显式清理

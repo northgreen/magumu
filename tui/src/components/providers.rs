@@ -79,14 +79,21 @@ async fn watch_providers(
     let mut presenter_revision = 0;
     let mut inspect = true;
     loop {
-        tokio::select! {
+        let published = tokio::select! {
             biased;
             _ = cancel.cancelled() => return,
             result = discovery.changed() => {
                 if result.is_err() { return; }
                 inspect = true;
+                true
             },
-            _ = tick.tick() => {},
+            _ = tick.tick() => false,
+        };
+        if published {
+            // 非ui服务的Publication也能让候选命令变为可见。
+            // 注册时的dirty可能已在候选隔离阶段消费，提交后须再次失效。
+            state.borrow_mut().commands_dirty = true;
+            super::desktop::touch(&changes);
         }
         // 后台轮询只访问小revision；不借用Ui跨await，也不逐按键RPC
         let appearance = state.borrow().appearance.clone();
