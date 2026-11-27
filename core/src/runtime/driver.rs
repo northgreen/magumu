@@ -14,6 +14,10 @@ use crate::{
 use std::collections::BTreeMap;
 use tokio::sync::mpsc;
 
+#[cfg(test)]
+#[path = "driver_tests.rs"]
+mod tests;
+
 pub(super) struct Driver {
     pub state: State,
     pub runtime: Runtime,
@@ -23,7 +27,7 @@ pub(super) struct Driver {
     pub shutdown: Vec<Reply<Snapshot>>,
     pub next_effect: u64,
     discovery: (u64, Vec<ProviderStamp>),
-    lifecycle: Vec<LifecycleStamp>,
+    lifecycle: BTreeMap<FiberId, LifecycleStamp>,
     metrics: Option<Metrics>,
 }
 #[derive(Default)]
@@ -49,6 +53,33 @@ struct LifecycleStamp {
     receipts: usize,
     busy: bool,
 }
+/// 调用只改变原owner的计数；服务/树变化仍进入完整固定点。
+enum Work {
+    Read,
+    Owner(FiberId),
+    Graph,
+}
+impl Work {
+    fn command(command: &Command) -> Self {
+        match command {
+            Command::DiscoveryRevision(_)
+            | Command::Providers(..)
+            | Command::Provider(..)
+            | Command::Snapshot(_)
+            | Command::ServiceOwner(..) => Self::Read,
+            Command::Pin(who, ..) | Command::Unpin(who) | Command::Call { who, .. } => {
+                Self::Owner(who.fiber)
+            }
+            _ => Self::Graph,
+        }
+    }
+    fn event(event: &Event) -> Self {
+        match event {
+            Event::Call(who, ..) => Self::Owner(who.fiber),
+            _ => Self::Graph,
+        }
+    }
+}
 impl Driver {
     pub fn start(runtime: Runtime, mut commands: mpsc::UnboundedReceiver<Command>) {
         let (events, mut inbox) = mpsc::unbounded_channel();
@@ -61,37 +92,28 @@ impl Driver {
             shutdown: Vec::new(),
             next_effect: 0,
             discovery: (0, Vec::new()),
-            lifecycle: Vec::new(),
+            lifecycle: BTreeMap::new(),
             metrics: std::env::var_os("MAGUMU_PERF").map(|_| Metrics::default()),
         };
         let executor = driver.runtime.clone();
         executor.spawn(async move {
             loop {
-                let changed = tokio::select! {
+                let work = tokio::select! {
                     Some(command) = commands.recv() => {
-                        let readonly = matches!(&command,
-                            Command::DiscoveryRevision(_)
-                            | Command::Providers(..)
-                            | Command::Provider(..)
-                            | Command::Snapshot(_)
-                            | Command::ServiceOwner(..)
-                        );
+                        let work = Work::command(&command);
                         driver.command(command);
-                        !readonly
+                        work
                     },
                     Some(event) = inbox.recv() => {
+                        let work = Work::event(&event);
                         driver.event(event);
-                        true
+                        work
                     },
                     else => break,
                 };
                 // 纯查询只读单写者已推进的状态；状态变更与完成事件已负责泵。
                 // 查询后的额外全图扫描无法产生新事实，反而拖慢短调用链。
-                if changed {
-                    driver.pump();
-                    driver.publish_discovery();
-                    driver.publish_lifecycle();
-                }
+                driver.drive(work);
                 driver.flush_waiters();
                 driver.report_metrics();
                 if driver.state.closing && driver.state.fibers.is_empty() {
@@ -104,6 +126,52 @@ impl Driver {
             });
         });
     }
+    fn drive(&mut self, work: Work) {
+        match work {
+            Work::Read => return,
+            Work::Owner(id)
+                if self.state.fibers.get(&id).is_some_and(|f| {
+                    f.state == FiberState::Active && !f.retired && f.error.is_none()
+                }) =>
+            {
+                // Active且无图变化时，计数/回执既不能改变target，也不能解锁清理。
+                // Loading/Unloading、panic、退役及服务变更一律走完整固定点。
+                self.publish_owner(id);
+                return;
+            }
+            _ => {}
+        }
+        self.pump();
+        self.publish_discovery();
+        self.publish_lifecycle();
+    }
+    fn stamp(&self, id: FiberId) -> LifecycleStamp {
+        let fiber = &self.state.fibers[&id];
+        LifecycleStamp {
+            provider: ProviderStamp {
+                id,
+                epoch: fiber.epoch,
+                state: fiber.state,
+                retired: fiber.retired,
+                failed_effect: fiber.failed_effect.clone(),
+            },
+            calls: fiber.calls,
+            receipts: fiber.receipts.len(),
+            busy: fiber.busy,
+        }
+    }
+    fn publish_owner(&mut self, id: FiberId) {
+        if let Some(metrics) = &mut self.metrics {
+            metrics.lifecycle += 1;
+        }
+        let stamp = self.stamp(id);
+        if self.lifecycle.get(&id) != Some(&stamp) {
+            self.lifecycle.insert(id, stamp);
+            self.runtime.lifecycle.send_modify(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
+        }
+    }
     fn publish_lifecycle(&mut self) {
         if let Some(metrics) = &mut self.metrics {
             metrics.lifecycle += self.state.fibers.len() as u64;
@@ -111,19 +179,8 @@ impl Driver {
         let current = self
             .state
             .fibers
-            .iter()
-            .map(|(id, fiber)| LifecycleStamp {
-                provider: ProviderStamp {
-                    id: *id,
-                    epoch: fiber.epoch,
-                    state: fiber.state,
-                    retired: fiber.retired,
-                    failed_effect: fiber.failed_effect.clone(),
-                },
-                calls: fiber.calls,
-                receipts: fiber.receipts.len(),
-                busy: fiber.busy,
-            })
+            .keys()
+            .map(|id| (*id, self.stamp(*id)))
             .collect();
         if current != self.lifecycle {
             self.lifecycle = current;
