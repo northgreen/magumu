@@ -15,6 +15,7 @@ mod keymap_buffer;
 mod shape_data;
 mod snapshot;
 mod stream_events;
+pub(crate) use stream_events::buffer as buffer_stream_event;
 mod ui_draft;
 pub use document::{
     Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,

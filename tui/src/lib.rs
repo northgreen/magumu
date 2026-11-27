@@ -189,7 +189,11 @@ where
                             && event.sequence == previous.saturating_add(1)
                             && deltas.len() < 4096
                         {
-                            deltas.push(event);
+                            if !components::buffer_stream_event(&mut deltas, event) {
+                                refresh = true;
+                                refresh_ticket = refresh_ticket.wrapping_add(1);
+                                deltas.clear();
+                            }
                         } else {
                             refresh = true;
                             refresh_ticket = refresh_ticket.wrapping_add(1);

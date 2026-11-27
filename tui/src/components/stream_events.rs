@@ -3,6 +3,41 @@ use crate::Ui;
 use next_agent::{Error, Event, EventKind, Result};
 use std::collections::BTreeSet;
 
+/// 缓存只携带当前帧可能显示的进度前缀；保留每个序号供事务预检。
+/// 业务结果与取消/终态事件完全不经过此缓存。
+pub(crate) fn buffer(events: &mut Vec<Event>, mut event: Event) -> bool {
+    if let EventKind::ToolProgress { call, text } = &mut event.kind {
+        let captured = events
+            .iter()
+            .filter_map(|event| match &event.kind {
+                EventKind::ToolProgress {
+                    call: previous,
+                    text,
+                } if previous == call => Some(text.len()),
+                _ => None,
+            })
+            .sum::<usize>();
+        *text = text
+            .chars()
+            .take(8192_usize.saturating_sub(captured))
+            .collect();
+    }
+    let bytes = events.iter().map(event_bytes).sum::<usize>();
+    if events.len() >= 4096 || bytes.saturating_add(event_bytes(&event)) > 8 * 1024 * 1024 {
+        return false;
+    }
+    events.push(event);
+    true
+}
+fn event_bytes(event: &Event) -> usize {
+    std::mem::size_of::<Event>()
+        + match &event.kind {
+            EventKind::TextDelta { text, .. } => text.capacity(),
+            EventKind::ToolProgress { call, text } => call.capacity() + text.capacity(),
+            _ => 0,
+        }
+}
+
 /// 事件只携带调用 ID；跨 Run 复用时要求唯一在途 owner，否则回读快照。
 fn progress_target(ui: &Ui, call: &str) -> Option<usize> {
     let mut targets = ui.snapshot.tools.iter().enumerate().filter(|(_, tool)| {
@@ -90,6 +125,38 @@ mod tests {
     use super::super::desktop::{InputAction, dispatch};
     use crate::{Bindings, Ui};
     use next_agent::{Event, EventKind, Snapshot, ToolExecution};
+
+    #[test]
+    fn progress_frame_keeps_preview_and_every_sequence_with_bounded_payload() {
+        let mut events = Vec::new();
+        for sequence in 1..=100 {
+            assert!(super::buffer(
+                &mut events,
+                progress(sequence, &"x".repeat(20_000))
+            ));
+        }
+        assert_eq!(events.len(), 100);
+        assert_eq!(events.last().unwrap().sequence, 100);
+        let bytes = events
+            .iter()
+            .map(|event| match &event.kind {
+                EventKind::ToolProgress { text, .. } => text.len(),
+                _ => 0,
+            })
+            .sum::<usize>();
+        assert_eq!(bytes, 8192);
+        assert!(!super::buffer(
+            &mut events,
+            Event {
+                sequence: 101,
+                kind: EventKind::TextDelta {
+                    run: 1,
+                    text: "x".repeat(8 * 1024 * 1024)
+                },
+            }
+        ));
+        assert_eq!(events.last().unwrap().sequence, 100);
+    }
 
     fn tool(run: u64) -> ToolExecution {
         ToolExecution {
