@@ -14,6 +14,7 @@ pub mod keymap;
 mod keymap_buffer;
 mod shape_data;
 mod snapshot;
+mod stream_events;
 mod ui_draft;
 pub use document::{
     Document, DocumentBlock, DocumentItem, DocumentLine, DocumentSpan, DocumentStyle,

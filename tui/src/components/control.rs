@@ -248,6 +248,16 @@ impl Control {
         &self,
         input: InputAction,
     ) -> composition_compat::Result<next_agent::Result<InputReply>> {
+        // 高频业务进度仍经受管输入服务，只在真实展示变化时唤醒 Prepare。
+        if matches!(input, InputAction::TextDeltas(_)) {
+            let mut state = self.state.borrow_mut();
+            let generation = state.content_generation;
+            let result = super::desktop::dispatch(&mut state, &Bindings::default(), input);
+            if state.content_generation != generation {
+                super::desktop::touch(&self.changes);
+            }
+            return Ok(result);
+        }
         let safety = if let InputAction::Key(key) = &input {
             crate::keys::safety(&self.state.borrow(), *key).map(|_| *key)
         } else {

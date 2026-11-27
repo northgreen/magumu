@@ -181,7 +181,9 @@ where
                         let previous = deltas.last()
                             .map_or(ui.sequence(), |event: &next_agent::Event| event.sequence);
                         if !refresh
-                            && matches!(event.kind, next_agent::EventKind::TextDelta { .. })
+                            && matches!(event.kind,
+                                next_agent::EventKind::TextDelta { .. }
+                                | next_agent::EventKind::ToolProgress { .. })
                             && event.sequence == previous.saturating_add(1)
                             && deltas.len() < 4096
                         {
@@ -251,6 +253,7 @@ where
                         });
                     }
                 } else if !deltas.is_empty() {
+                    let generation = ui.content_generation();
                     let update = components::InputAction::TextDeltas(
                         std::mem::take(&mut deltas),
                     );
@@ -258,8 +261,10 @@ where
                         refresh = true;
                         refresh_ticket = refresh_ticket.wrapping_add(1);
                     }
-                    dirty = true;
-                    needs_prepare = true;
+                    if generation != ui.content_generation() {
+                        dirty = true;
+                        needs_prepare = true;
+                    }
                 }
                 if dirty {
                     if needs_prepare && preparing.is_empty() {

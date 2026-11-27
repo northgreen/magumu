@@ -322,6 +322,9 @@ impl DesktopSession {
     pub fn sequence(&self) -> u64 {
         self.state.borrow().snapshot.sequence
     }
+    pub(crate) fn content_generation(&self) -> u64 {
+        self.state.borrow().content_generation
+    }
     /// 取出异步动作已完成的业务提交结果；宿主应在subscribe通知后排空
     pub fn take_action_reply(&self) -> Option<InputReply> {
         self.state.borrow_mut().pending_actions.pop_front()
@@ -370,54 +373,7 @@ pub(super) fn dispatch(
             _ => {}
         },
         InputAction::Snapshot(snapshot) => ui.update(*snapshot),
-        InputAction::TextDeltas(events) => {
-            let mut sequence = ui.snapshot.sequence;
-            for event in &events {
-                if event.sequence <= sequence {
-                    continue;
-                }
-                if event.sequence != sequence.saturating_add(1)
-                    || !matches!(
-                        &event.kind,
-                        next_agent::EventKind::TextDelta { run, .. }
-                            if ui.snapshot.runs.contains_key(run)
-                    )
-                {
-                    return Err(Error::Conflict {
-                        expected: sequence.saturating_add(1),
-                        actual: event.sequence,
-                    });
-                }
-                sequence = event.sequence;
-            }
-            let mut affected = std::collections::BTreeSet::new();
-            for event in events {
-                if event.sequence <= ui.snapshot.sequence {
-                    continue;
-                }
-                if let next_agent::EventKind::TextDelta { run, text } = event.kind {
-                    let run = ui.snapshot.runs.get_mut(&run).unwrap();
-                    run.text.push_str(&text);
-                    affected.insert(run.agent);
-                    ui.snapshot.sequence = event.sequence;
-                }
-            }
-            let previous_generation = ui.content_generation;
-            ui.content_generation = ui.content_generation.wrapping_add(1);
-            for (buffer, (generation, _, _)) in &mut ui.projection_cache {
-                if let Some(buffer) = ui.desktop.buffer(*buffer)
-                    && *generation == previous_generation
-                    && buffer.content.kind != crate::BufferKind::Header
-                    && !(buffer.content.kind == crate::BufferKind::Conversation
-                        && buffer
-                            .content
-                            .agent
-                            .is_some_and(|agent| affected.contains(&agent)))
-                {
-                    *generation = ui.content_generation;
-                }
-            }
-        }
+        InputAction::TextDeltas(events) => super::stream_events::apply(ui, events)?,
         InputAction::Prepare { width, height } => {
             crate::render::prepare(ui, Rect::new(0, 0, width, height))
         }
