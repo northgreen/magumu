@@ -30,6 +30,10 @@ pub enum SourceErrorKind {
     InvalidJson,
     /// 配置字段、版本或语义校验失败
     InvalidConfig,
+    /// 用户配置已移除文件版本字段。
+    RemovedConfigVersion,
+    /// Provider协议major由实际发布服务唯一解析。
+    RemovedAdapterVersion,
     /// 工作区边界、平台目录或代次无效
     InvalidScope,
     /// 符号链接无法解析
@@ -55,6 +59,19 @@ impl SourceError {
 }
 impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind {
+            SourceErrorKind::RemovedConfigVersion => {
+                return write!(f, "请删除配置根字段 version: {}", self.path.display());
+            }
+            SourceErrorKind::RemovedAdapterVersion => {
+                return write!(
+                    f,
+                    "请删除Provider字段 adapter_version: {}",
+                    self.path.display()
+                );
+            }
+            _ => {}
+        }
         write!(f, "来源错误 {:?}: {}", self.kind, self.path.display())
     }
 }

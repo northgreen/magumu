@@ -152,11 +152,8 @@ fn no_model_headless_is_structured_and_demo_flag_is_removed() {
     let configuration = directory.path().join("config.json");
     write(
         &configuration,
-        json!({
-            "version": 2,
-            "roles": [{"name": "builder", "system_prompt": "fixture", "tools": []}],
-            "providers": []
-        }),
+        json!({"roles": [{"name": "builder", "system_prompt": "fixture", "tools": []}],
+        "providers": []}),
     );
     let output = cli()
         .args(["--headless", "--memory", "--no-log", "--config"])

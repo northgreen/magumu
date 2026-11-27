@@ -25,9 +25,7 @@ class Model(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        request = json.loads(
-            self.rfile.read(int(self.headers["Content-Length"]))
-        )
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         calls = [m for m in request["messages"] if m["role"] == "tool"]
         if calls:
             delta = {"content": "approved change verified"}
@@ -72,12 +70,9 @@ def main(mode="manual"):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    with tempfile.TemporaryDirectory(
-        prefix="next-agents-approval-"
-    ) as directory:
+    with tempfile.TemporaryDirectory(prefix="next-agents-approval-") as directory:
         root = Path(directory)
         config = {
-            "version": 2,
             "roles": [
                 {
                     "name": "implementer",
@@ -111,9 +106,7 @@ def main(mode="manual"):
         journal = root / "journal.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 110, 0, 0)
-        )
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 110, 0, 0))
 
         def setup():
             os.setsid()
@@ -121,7 +114,9 @@ def main(mode="manual"):
 
         process = subprocess.Popen(
             [
-                os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
+                os.environ.get(
+                    "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                ),
                 "--workspace",
                 directory,
                 "--journal",
@@ -172,9 +167,7 @@ def main(mode="manual"):
                     is True
                 )
             elif mode == "regex":
-                os.write(
-                    master, b'/approve add fs.patch "path":"proof\\.txt"\r'
-                )
+                os.write(master, b'/approve add fs.patch "path":"proof\\.txt"\r')
                 until(
                     lambda: any(
                         settings.get("rules")
@@ -210,8 +203,7 @@ def main(mode="manual"):
             assert (root / "proof.txt").read_text() == "approved content"
             if mode in ("manual", "wake"):
                 assert (
-                    next(iter(snapshot()["interactions"].values()))["answer"]
-                    == "allow"
+                    next(iter(snapshot()["interactions"].values()))["answer"] == "allow"
                 )
             else:
                 assert not snapshot()[

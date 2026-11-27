@@ -1,6 +1,6 @@
 # Provider、模型与API type
 
-应用配置只接受`version: 2`，不兼容旧开发版的根models、context_limit和output_reserve字段。Keymap配置仍是独立的version1文档，不受此变更影响
+应用与独立Keymap配置均使用当前严格声明，省略文件版本字段。请删除旧配置根的`version`及Provider中的`adapter_version`；这两个字段现在明确拒绝。根models、context_limit和output_reserve同样属于非法字段
 
 内置 API type 包含 `openai-chat-completions` 与独立的 `openai-responses`。
 Responses终态、推理续写状态、图片能力声明与剪贴板操作见[图片与Responses](IMAGES.md)
@@ -9,12 +9,10 @@ Responses终态、推理续写状态、图片能力声明与剪贴板操作见[�
 
 ```json
 {
-  "version": 2,
   "roles": [{"name": "reader", "system_prompt": "先检查文件再回答", "tools": ["fs.read", "fs.list"]}],
   "providers": [{
     "name": "primary",
     "adapter": "openai-chat-completions",
-    "adapter_version": 3,
     "endpoint": "https://provider.example/v1/chat/completions",
     "api_key_env": "PRIMARY_API_KEY",
     "timeouts": {"connect_ms": 30000, "response_headers_ms": 180000, "read_idle_ms": null},
@@ -46,7 +44,7 @@ Provider名称与模型本地名称只能包含ASCII字母、数字、点、下�
 
 适配器按开放字符串身份和主版本解析，不依赖宿主中的协议enum或按名称switch。现有agent仍使用generate/tokens模型契约，执行循环不处理供应商JSON
 
-配置根 `version` 是配置文件语法版本；`adapter_version` 是所选 Adapter 工厂的组件接口 major。两者独立演进，当前恰好都是 2。省略 `adapter_version` 或 Adapter 目标的 `version` 时，共用 `ADAPTER_PROTOCOL_MAJOR`，与内置工厂安装身份一致；显式指定其他 major 时只查找该版本，不降级回退
+Provider仅填写Adapter名称，宿主查询实际发布的工厂并解析内部major；缺失或同名多major明确报配置错误。组件目标的version描述发布的协议身份，机器代码旁声明、C ABI和contract版本继续显式校验，与用户配置文件格式分开
 
 ## 预算与参数
 
@@ -181,7 +179,7 @@ model_parameters_schema，让离线JSONLS也能查看专属字段。
 - 客户端tokens(TokenInput) → u64：输入为Text、Messages或Tools；不能计算时使用保守估算，不伪称精确tokenizer
 - observer的push(ModelEvent) → `Result<(), Error>`发布事件，cancelled()等待取消；请求结束必须释放事件发送权，不依赖Lua GC
 
-以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data，不构造组件JSON封包。内置Adapter、Provider.adapter_version及Adapter目标version的默认主版本为3；配置根仍为2，Backend版本仍为1。原生模块须重编译为MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
+以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data。内置Adapter与Adapter目标协议major为3；Provider按发布服务解析，用户文件没有版本字段。原生模块使用MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
 
 ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保留给已有模型实现，UsageDetails是带缓存分项的绝对快照。API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
 

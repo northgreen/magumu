@@ -22,25 +22,22 @@ fn catalog() -> ModelCatalog {
     .unwrap()
 }
 fn document(path: &std::path::Path) -> Value {
-    json!({
-        "version": 2,
-        "roles": [{
-            "name": "builder",
-            "system_prompt": "fixture",
-            "tools": []
-        }],
-        "default_model": "proxy/org/remote",
-        "catalogs": [{"name": "pi", "path": path}],
-        "providers": [{
-            "name": "proxy",
-            "adapter": "openai-chat-completions",
-            "endpoint": "http://127.0.0.1:9/generation",
-            "models": [{
-                "model": "org/remote",
-                "metadata_from": "origin/org/model/v1"
-            }]
+    json!({"roles": [{
+        "name": "builder",
+        "system_prompt": "fixture",
+        "tools": []
+    }],
+    "default_model": "proxy/org/remote",
+    "catalogs": [{"name": "pi", "path": path}],
+    "providers": [{
+        "name": "proxy",
+        "adapter": "openai-chat-completions",
+        "endpoint": "http://127.0.0.1:9/generation",
+        "models": [{
+            "model": "org/remote",
+            "metadata_from": "origin/org/model/v1"
         }]
-    })
+    }]})
 }
 #[test]
 fn metadata_inherits_without_changing_connection_or_remote_identity() {

@@ -94,7 +94,6 @@ pub(super) fn config(value: &Config) -> usize {
         ])
     });
     object(&[
-        ("version", value.version.to_string().len()),
         (
             "prefix_timeout_ms",
             optional_number(value.prefix_timeout_ms),

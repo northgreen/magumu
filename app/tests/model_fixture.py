@@ -18,8 +18,11 @@ def scripted_model(directory):
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            last = next(message for message in reversed(request["messages"])
-                        if not message.get("content", "").startswith("Runtime context ("))
+            last = next(
+                message
+                for message in reversed(request["messages"])
+                if not message.get("content", "").startswith("Runtime context (")
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -62,7 +65,6 @@ def scripted_model(directory):
     configuration.write_text(
         json.dumps(
             {
-                "version": 2,
                 "roles": [
                     {
                         "name": role,

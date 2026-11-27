@@ -383,14 +383,10 @@ impl DesktopSession {
 pub(super) fn touch(changes: &tokio::sync::watch::Sender<u64>) {
     changes.send_modify(|revision| *revision = revision.saturating_add(1));
 }
-pub(super) fn dispatch(
-    ui: &mut Ui,
-    bindings: &Bindings,
-    action: InputAction,
-) -> Result<InputReply> {
+pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
     let mut command = None;
     match action {
-        InputAction::Key(key) => command = key_action(ui, bindings.map(key))?,
+        InputAction::Key(key) => command = key_action(ui, key)?,
         InputAction::Paste(text) => {
             let action = match ui.keymaps.input(&ui.active_mode()) {
                 crate::keymap::InputBehavior::Text => Some("edit.insert"),

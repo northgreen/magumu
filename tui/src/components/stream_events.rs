@@ -123,7 +123,7 @@ fn invalidate(ui: &mut Ui, affected: &BTreeSet<next_agent::Id>) {
 #[cfg(test)]
 mod tests {
     use super::super::desktop::{InputAction, dispatch};
-    use crate::{Bindings, Ui};
+    use crate::Ui;
     use next_agent::{Event, EventKind, Snapshot, ToolExecution};
 
     #[test]
@@ -192,10 +192,8 @@ mod tests {
         let mut snapshot = Snapshot::default();
         snapshot.tools.push(tool(10));
         let mut ui = Ui::new(snapshot);
-        let bindings = Bindings::default();
         let result = dispatch(
             &mut ui,
-            &bindings,
             InputAction::TextDeltas(vec![progress(1, "first"), progress(3, "gap")]),
         );
         assert!(result.is_err());
@@ -203,7 +201,6 @@ mod tests {
         assert!(ui.snapshot.tools[0].progress.is_empty());
         dispatch(
             &mut ui,
-            &bindings,
             InputAction::TextDeltas(vec![progress(1, "first"), progress(2, " last")]),
         )
         .unwrap();
@@ -211,7 +208,6 @@ mod tests {
         assert_eq!(ui.snapshot.tools[0].progress, "first last");
         dispatch(
             &mut ui,
-            &bindings,
             InputAction::TextDeltas(vec![progress(3, &"x".repeat(20_000))]),
         )
         .unwrap();
@@ -219,7 +215,6 @@ mod tests {
         let generation = ui.content_generation;
         dispatch(
             &mut ui,
-            &bindings,
             InputAction::TextDeltas(vec![progress(4, "after cap")]),
         )
         .unwrap();
@@ -239,12 +234,7 @@ mod tests {
             }
             let mut ui = Ui::new(snapshot);
             assert!(
-                dispatch(
-                    &mut ui,
-                    &Bindings::default(),
-                    InputAction::TextDeltas(vec![progress(1, "stale")]),
-                )
-                .is_err()
+                dispatch(&mut ui, InputAction::TextDeltas(vec![progress(1, "stale")]),).is_err()
             );
             assert_eq!(ui.snapshot.sequence, 0);
             assert!(ui.snapshot.tools[0].progress.is_empty());

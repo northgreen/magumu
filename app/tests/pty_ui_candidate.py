@@ -24,16 +24,12 @@ TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 
 def main():
     """真实PTY核对候选失败保旧、成功保窗口身份和零Run，隔离临时配置。"""
-    with tempfile.TemporaryDirectory(
-        prefix="next-ui-candidate-2026-"
-    ) as temporary:
+    with tempfile.TemporaryDirectory(prefix="next-ui-candidate-2026-") as temporary:
         root = Path(temporary)
         binary = root / "fixed-host"
         shutil.copy2(
             Path(
-                os.environ.get(
-                    "NEXT_AGENTS_PTY_BINARY", TARGET / "debug/next-agents"
-                )
+                os.environ.get("NEXT_AGENTS_PTY_BINARY", TARGET / "debug/next-agents")
             ),
             binary,
         )
@@ -42,7 +38,6 @@ def main():
         config.write_text(
             json.dumps(
                 {
-                    "version": 2,
                     "providers": [],
                     "roles": [
                         {
@@ -57,9 +52,7 @@ def main():
         journal = root / "history.jsonl"
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0)
-        )
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
         screen = pyte.Screen(160, 40)
         stream = pyte.ByteStream(screen)
         output = bytearray()
@@ -186,9 +179,7 @@ end
                         "name": "lua-runtime",
                         "backend": "native",
                         "path": str(
-                            TARGET
-                            / "debug"
-                            / ("libcomposition_language_lua" + suffix)
+                            TARGET / "debug" / ("libcomposition_language_lua" + suffix)
                         ),
                         "target": {
                             "kind": "backend",
@@ -198,9 +189,7 @@ end
                     }
                 )
             )
-            command(
-                "/component load " + str(backend), "组件 lua-runtime 已加载"
-            )
+            command("/component load " + str(backend), "组件 lua-runtime 已加载")
             manifest = root / "panel.json"
             manifest.write_text(
                 json.dumps(
@@ -226,9 +215,7 @@ end
             )
             old_identity = panel_identity("OLD")
             # 保留同一个VT并扩宽，使显式NativeRemote运行错误能完整显示。
-            fcntl.ioctl(
-                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 600, 0, 0)
-            )
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 600, 0, 0))
             screen.resize(lines=40, columns=600)
             os.kill(process.pid, signal.SIGWINCH)
             until(lambda: "PANEL_OLD" in visible(), "resize before candidate")
@@ -246,9 +233,7 @@ end
                 "new identity",
             )
             assert panel_identity("NEW") == old_identity
-            snapshots = [
-                json.loads(line) for line in journal.read_bytes().splitlines()
-            ]
+            snapshots = [json.loads(line) for line in journal.read_bytes().splitlines()]
             assert all(
                 not snapshot.get("runs") for snapshot in snapshots
             ), "UI replacement created a Run"

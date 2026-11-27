@@ -15,9 +15,9 @@ pub struct ProviderConfig {
     /// Adapter API type 名称
     #[schemars(schema_with = "identity_schema")]
     pub adapter: String,
-    /// Adapter 工厂接口 major，不是配置文件根 version。
-    #[serde(default = "default_adapter_major")]
-    #[schemars(range(min = 1))]
+    /// 内部已解析的Adapter major；磁盘配置由宿主按服务引用解析。
+    #[serde(skip)]
+    #[schemars(skip)]
     pub adapter_version: u32,
     /// Adapter 解释的连接地址，不得全为空白，由 ProviderConfig::validate 核对
     #[schemars(length(min = 1))]
@@ -97,6 +97,9 @@ impl<'de> serde::Deserialize<'de> for ProviderConfig {
     ) -> std::result::Result<Self, D::Error> {
         use serde::de::Error as _;
         let value = super::document::deserialize(deserializer)?;
+        if value.get("adapter_version").is_some() {
+            return Err(D::Error::custom("请删除Provider字段 adapter_version"));
+        }
         let mut document = serde_json::json!({"providers": [value]});
         crate::model_catalog::resolve_document(&mut document).map_err(D::Error::custom)?;
         Self::deserialize(document["providers"][0].take()).map_err(D::Error::custom)
@@ -156,9 +159,6 @@ fn provider_models_schema(schema: &mut schemars::Schema) {
             }
         ]),
     );
-}
-fn default_adapter_major() -> u32 {
-    crate::components::adapter::ADAPTER_PROTOCOL_MAJOR
 }
 fn concurrency() -> usize {
     4
@@ -228,7 +228,6 @@ impl ProviderConfig {
         }
         if !identity(&self.name)
             || !identity(&self.adapter)
-            || self.adapter_version == 0
             || crate::components::adapter::interface(&self.adapter, self.adapter_version).len()
                 > 256
             || self.max_concurrent == 0

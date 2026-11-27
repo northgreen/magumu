@@ -22,7 +22,6 @@ fn context() -> Context {
 fn typed_conditions_filter_bindings_before_capturing_prefixes() {
     let config = serde_json::from_str(
         r#"{
-        "version": 1,
         "global": [{"keys": ["z"], "action": "global"}],
         "modes": {
             "edit": {
@@ -51,7 +50,7 @@ fn typed_conditions_filter_bindings_before_capturing_prefixes() {
     ));
     assert!(
         Bindings::parse(
-            r#"{"version":1,"global":[{"keys":["F10"],"action":"ui.quit","when":{"modal":false}}]}"#
+            r#"{"global":[{"keys":["F10"],"action":"ui.quit","when":{"modal":false}}]}"#
         )
         .is_err()
     );
@@ -60,18 +59,19 @@ fn typed_conditions_filter_bindings_before_capturing_prefixes() {
 fn strict_parser_rejects_unknown_fields_cycles_duplicate_sequences_and_prefix_ambiguity() {
     assert!(
         Bindings::parse(concat!(
-            r#"{"version":1,"global":[{"keys":["F2"],"consume":true},"#,
+            r#"{"global":[{"keys":["F2"],"consume":true},"#,
             r#"{"keys":["F2"],"consume":true}]}"#,
         ))
         .is_err()
     );
     for input in [
         r#"{"version":2}"#,
-        r#"{"version":1,"extra":true}"#,
-        r#"{"version":1,"modes":{"a":{"extends":["b"]},"b":{"extends":["a"]}}}"#,
-        r#"{"version":1,"global":[{"keys":["F25"],"consume":true}]}"#,
-        r#"{"version":1,"global":[{"keys":["x"],"consume":true},{"keys":["x","y"],"consume":true}]}"#,
-        r#"{"version":1,"global":[{"keys":["Ctrl+x"],"consume":true},{"keys":["Ctrl+x"],"consume":true}]}"#,
+        r#"{"version":1}"#,
+        r#"{"extra":true}"#,
+        r#"{"modes":{"a":{"extends":["b"]},"b":{"extends":["a"]}}}"#,
+        r#"{"global":[{"keys":["F25"],"consume":true}]}"#,
+        r#"{"global":[{"keys":["x"],"consume":true},{"keys":["x","y"],"consume":true}]}"#,
+        r#"{"global":[{"keys":["Ctrl+x"],"consume":true},{"keys":["Ctrl+x"],"consume":true}]}"#,
     ] {
         assert!(
             serde_json::from_str::<Config>(input)
@@ -86,7 +86,6 @@ fn strict_parser_rejects_unknown_fields_cycles_duplicate_sequences_and_prefix_am
 fn unbind_consume_reprocess_and_timeouts_have_explicit_results() {
     let config = serde_json::from_str(
         r#"{
-        "version": 1,
         "prefix_timeout_ms": 5,
         "global": [
             {"keys": ["z"], "action": "global"},
@@ -137,7 +136,6 @@ fn unbind_consume_reprocess_and_timeouts_have_explicit_results() {
 fn local_modes_hydra_and_prefixes_share_one_matcher() {
     let config = serde_json::from_str(
         r#"{
-        "version": 1,
         "global": [
             {"keys": ["Ctrl+w", "v"], "action": "split"},
             {"keys": ["F2"], "hydra": "h"},
@@ -193,7 +191,6 @@ fn local_modes_hydra_and_prefixes_share_one_matcher() {
 fn focus_and_modal_changes_cancel_sequences_and_scoped_hydras() {
     let config = serde_json::from_str(
         r#"{
-        "version": 1,
         "global": [
             {"keys": ["Ctrl+x", "v"], "consume": true},
             {"keys": ["F2"], "hydra": "h"}
@@ -245,7 +242,7 @@ fn default_window_hydra_repeats_actions_and_escape_preserves_draft() {
     key_action(&mut ui, parse_key("i").unwrap()).unwrap();
     assert!(
         Bindings::parse(concat!(
-            r#"{"version":1,"modes":{"edit":{"bindings":["#,
+            r#"{"modes":{"edit":{"bindings":["#,
             r#"{"keys":["Ctrl+j"],"action":"edit.newline"}]}}}"#,
         ))
         .is_ok()

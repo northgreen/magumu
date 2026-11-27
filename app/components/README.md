@@ -26,7 +26,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 `scene.json`使用保留式节点创建自定义布局，只声明高亮组；`theme.json`独立提供配色数据，两者可以分别加载/卸载。主题接口为 `ui.theme_provider/v2.snapshot() -> Theme`，直接返回名义Record，无requires，不持有主题控制入口。主机在配色提供者变更时编译并提交主题，错误保留上一份有效配色；完整协议见[Surface显示树](../../tui/SCENE.md)
 
-也可以把清单对象放进版本2配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":2}`，由Provider选择，完整示例见[Provider指南](../PROVIDERS.md)
+也可以把清单对象放进应用配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":3}`声明内部工厂协议，由Provider按名称选择，完整示例见[Provider指南](../PROVIDERS.md)
 
 ```json
 {

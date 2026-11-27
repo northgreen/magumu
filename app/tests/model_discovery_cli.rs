@@ -58,17 +58,19 @@ fn cli_list_is_offline_and_refresh_keeps_old_candidates_on_failure() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = reservation.local_addr().unwrap();
     drop(reservation);
-    std::fs::write(&config, json!({
-        "version":2,
-        "roles":[{"name":"reader","system_prompt":"test","tools":[]}],
+    std::fs::write(
+        &config,
+        json!({"roles":[{"name":"reader","system_prompt":"test","tools":[]}],
         "providers":[{
             "name":"local", "adapter":"openai-chat-completions",
             "endpoint":format!("http://{address}/do-not-generate"),
             "api_key_env":"DISCOVERY_CLI_TEST_KEY",
             "discovery":{"endpoint":format!("http://{address}/explicit-list?PRIVATE_URL_SENTINEL")},
             "models":[]
-        }]
-    }).to_string()).unwrap();
+        }]})
+        .to_string(),
+    )
+    .unwrap();
     let offline = run(&config, &cache, "list");
     assert!(
         offline.status.success(),

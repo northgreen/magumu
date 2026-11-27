@@ -127,7 +127,6 @@ fn model_failure_logs_status_and_run_context_without_keys_or_error_body() {
     let logs = dir.path().join("logs");
     let config = dir.path().join("config.json");
     let configuration = serde_json::json!({
-        "version": 2,
         "roles": [
             {
                 "name": "reader",

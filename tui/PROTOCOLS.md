@@ -18,7 +18,7 @@
 | `ui.commands/v3` | register/register_completed原子登记SlashCommand.syntax、handler与可选Completer；complete只返回当前参数的值；snapshot返回命令列表 |
 | `ui.command_control/v3` | 注册可信命令及自有Completer，execute接Invocation并返回Result<Execution, AgentError> |
 | `ui.command_handler/v2` | invoke接Invocation并返回Result<Execution, AgentError> |
-| `ui.keymaps/v2` | snapshot返回Config，用户文件仍为严格version1 JSON |
+| `ui.keymaps/v2` | snapshot返回Config，用户文件为严格无版本JSON |
 | `ui.editor/v2` | key接EditorRequest，返回Result<EditorReply, AgentError> |
 | `ui.completion/v3` | filter接包含v3命令描述的Request，只返回原目录内的Choice引用 |
 | `ui.content_类别/v2` | project接ContentRequest和只读ContentSource，返回Option<Document> |

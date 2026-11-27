@@ -25,7 +25,6 @@ try {
   execFileSync(binary, ['config', 'models', 'import-pi', '--source', input,
     '--out', catalog]);
   const value = {
-    version: 2,
     roles: [{ name: 'fixture', system_prompt: 'fixture', tools: [] }],
     catalogs: [{ name: 'pi', path: catalog }],
     default_model: 'local/org/remote',

@@ -17,7 +17,6 @@ def main():
         project = root / "project"
         (project / ".git").mkdir(parents=True)
         config = {
-            "version": 2,
             "default_model": "alpha/two",
             "roles": [{"name": "fixture", "system_prompt": "fixture", "tools": []}],
             "providers": [
@@ -32,14 +31,21 @@ def main():
         }
         terminal = Terminal(root, project, BINARY, config)
         original = (root / "config.json").read_bytes()
+
         def submit(text):
             terminal.send("\x1b[200~" + text + "\x1b[201~")
-            terminal.until(lambda: text.strip() in terminal.visible()
-                           and "斜杠命令" in terminal.visible(), "模型命令候选可见")
+            terminal.until(
+                lambda: text.strip() in terminal.visible()
+                and "斜杠命令" in terminal.visible(),
+                "模型命令候选可见",
+            )
             terminal.send("\x1b")
-            terminal.until(lambda: "斜杠命令" not in terminal.visible(),
-                           "Esc只关闭候选并保留原草稿")
+            terminal.until(
+                lambda: "斜杠命令" not in terminal.visible(),
+                "Esc只关闭候选并保留原草稿",
+            )
             terminal.send("\r")
+
         try:
             terminal.until(
                 lambda: terminal.snapshot() and terminal.snapshot()["agents"],
@@ -78,18 +84,26 @@ def main():
             terminal.dispose()
         empty = root / "empty"
         empty.mkdir()
-        terminal = Terminal(empty, project, BINARY, {
-            "version": 2,
-            "roles": [{"name": "fixture", "system_prompt": "fixture", "tools": []}],
-            "providers": [],
-        })
+        terminal = Terminal(
+            empty,
+            project,
+            BINARY,
+            {
+                "roles": [{"name": "fixture", "system_prompt": "fixture", "tools": []}],
+                "providers": [],
+            },
+        )
         try:
             terminal.wait_text("尚无可用模型")
             terminal.submit("generation requires configured model")
-            terminal.until(lambda: terminal.snapshot()
-                           and any(task["state"] == "Failed" for task in
-                                   terminal.snapshot()["tasks"].values()),
-                           "无模型生成明确失败")
+            terminal.until(
+                lambda: terminal.snapshot()
+                and any(
+                    task["state"] == "Failed"
+                    for task in terminal.snapshot()["tasks"].values()
+                ),
+                "无模型生成明确失败",
+            )
             assert not terminal.snapshot()["runs"]
             terminal.wait_text("NoAvailableModel")
             terminal.close()

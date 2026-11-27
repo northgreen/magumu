@@ -197,9 +197,7 @@ def observe(terminal, root, package, observer, phase, expected):
         TARGET / "debug" / ("lib" + observer + ".so"),
         str(output),
     )
-    command(
-        terminal, "/component load " + str(path), "组件 dual-observer 已加载"
-    )
+    command(terminal, "/component load " + str(path), "组件 dual-observer 已加载")
     terminal.until(output.exists, "真实业务调用证据")
     value = records(output)[0]
     assert value == {
@@ -212,9 +210,7 @@ def observe(terminal, root, package, observer, phase, expected):
         "echo_initialized": 1,
         "child": "host-owned",
     }, value
-    command(
-        terminal, "/component unload dual-observer", "组件 dual-observer 已退役"
-    )
+    command(terminal, "/component unload dual-observer", "组件 dual-observer 已退役")
     terminal.until(lambda: len(records(output)) == 2, "观察者真实清理回执")
     assert records(output)[1] == {"event": "released"}
     return records(output)
@@ -224,12 +220,8 @@ def run(terminal, root, package, frozen):
     """产品树加载、候选替换、三层业务调用和逆操作全走Manager"""
     observer = build(terminal, root, package, frozen)
     library = TARGET / "debug" / ("lib" + package + ".so")
-    path, first_manifest = manifest(
-        root, package, "deployment", library, "First:", "!"
-    )
-    command(
-        terminal, "/component load " + str(path), "组件 dual-components 已加载"
-    )
+    path, first_manifest = manifest(root, package, "deployment", library, "First:", "!")
+    command(terminal, "/component load " + str(path), "组件 dual-components 已加载")
     loaded = inventory(terminal)
     first = next(
         line
@@ -246,9 +238,7 @@ def run(terminal, root, package, frozen):
             if "native_instances=" in line
         ],
     )
-    _, second_manifest = manifest(
-        root, package, "deployment", library, "Second:", "?"
-    )
+    _, second_manifest = manifest(root, package, "deployment", library, "Second:", "?")
     command(
         terminal,
         "/component reload dual-components",
@@ -323,7 +313,6 @@ def main():
         terminal = Terminal(
             root,
             {
-                "version": 2,
                 "roles": [
                     {
                         "name": "reader",
@@ -349,9 +338,7 @@ def main():
             },
         )
         try:
-            terminal.until(
-                lambda: "Builder" in terminal.visible(), "固定产品启动"
-            )
+            terminal.until(lambda: "Builder" in terminal.visible(), "固定产品启动")
             evidence = run(terminal, root, package, frozen)
             terminal.close()
             evidence["terminal_restored"] = True

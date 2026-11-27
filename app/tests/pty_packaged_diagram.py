@@ -17,9 +17,7 @@ def main():
     presentation.Model.requests = []
     presentation.Model.release.clear()
     presentation.OPEN = "```mermaid\nflowchart LR\n A[开始] --> B[完成]\n"
-    presentation.CLOSE = (
-        "```\n\n```mermaid\nmindmap\n root((中心))\n  分支\n```\n"
-    )
+    presentation.CLOSE = "```\n\n```mermaid\nmindmap\n root((中心))\n  分支\n```\n"
     server = ThreadingHTTPServer(("127.0.0.1", 0), presentation.Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -29,7 +27,6 @@ def main():
             root = Path(temporary)
             (root / ".git").mkdir()
             config = {
-                "version": 2,
                 "roles": [
                     {
                         "name": "reader",
@@ -55,9 +52,7 @@ def main():
             }
             terminal = Terminal(root, config)
             try:
-                terminal.until(
-                    lambda: "Builder" in terminal.visible(), "安装宿主启动"
-                )
+                terminal.until(lambda: "Builder" in terminal.visible(), "安装宿主启动")
                 terminal.submit("render packaged diagrams")
                 terminal.until(
                     lambda: "flowchart LR" in terminal.visible(), "未闭合源码"

@@ -193,6 +193,11 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
     let result = async {
         let mut models = Models::new();
         for provider in providers {
+            let mut resolved = provider.clone();
+            if resolved.adapter_version == 0 {
+                resolved.adapter_version = resolve_adapter(application, &resolved.adapter).await?;
+            }
+            let provider = &resolved;
             provider.validate()?;
             validate_provider(application, provider).await?;
             register_budget(application, provider).await?;
@@ -283,6 +288,32 @@ async fn export_provider_model(
     }
     Ok(vec![object])
 }
+/// 只选实际发布的服务；同名多major明确拒绝，目录声明本身不算存活实现。
+async fn resolve_adapter(application: &Application, name: &str) -> Result<u32> {
+    let expected = super::adapter::contract(name, 1).interface;
+    let mut found = None;
+    for contract in application.interfaces().contracts() {
+        let interface = &contract.interface;
+        if interface.namespace != expected.namespace || interface.name != expected.name {
+            continue;
+        }
+        if application
+            .provider(&interface.key())
+            .await
+            .map_err(bridge)?
+            .is_none()
+        {
+            continue;
+        }
+        if found.replace(interface.major).is_some() {
+            return Err(Error::Configuration(format!(
+                "Adapter引用存在多个major，服务名称须唯一：{name}"
+            )));
+        }
+    }
+    found.ok_or_else(|| Error::Configuration(format!("缺失Adapter：{name}")))
+}
+
 async fn validate_provider(application: &Application, provider: &ProviderConfig) -> Result<()> {
     let interface = super::adapter::interface(&provider.adapter, provider.adapter_version);
     if application

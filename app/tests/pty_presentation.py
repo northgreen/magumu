@@ -14,7 +14,9 @@ import threading
 
 from presentation_terminal import BINARY, ROOT, TARGET, Terminal
 
-OPEN = "# LIVE_DIAGRAM\n\n```mermaid\nflowchart LR\n A[DiagramStart] --> B[DiagramEnd]\n"
+OPEN = (
+    "# LIVE_DIAGRAM\n\n```mermaid\nflowchart LR\n A[DiagramStart] --> B[DiagramEnd]\n"
+)
 CLOSE = "```\n\n```mermaid\nmindmap\n root((RootMind))\n  LeafMind\n```\n"
 ERROR = "# ERROR_CASE\n\n```mermaid\npie\n title UNSUPPORTED_ORIGINAL\n```\n"
 
@@ -34,9 +36,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_POST(self):
-        request = json.loads(
-            self.rfile.read(int(self.headers["Content-Length"]))
-        )
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.requests.append(request)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -48,9 +48,7 @@ class Model(BaseHTTPRequestHandler):
             self.emit(CLOSE)
         else:
             self.emit(ERROR)
-        self.wfile.write(
-            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
-        )
+        self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
@@ -76,9 +74,7 @@ incremental=false
 """
     (package / "Cargo.toml").write_text(manifest)
     source = (ROOT / "app/tests/fixtures/diagram_module.rs").read_text()
-    (package / "lib.rs").write_text(
-        source.replace("LATE_DIAGRAM_VERSION", version)
-    )
+    (package / "lib.rs").write_text(source.replace("LATE_DIAGRAM_VERSION", version))
     # 输出写临时文件，避免管道填满时编译器与PTY相互等待。
     with (directory / "build.log").open("wb") as output:
         build = subprocess.Popen(
@@ -137,11 +133,7 @@ def invalid_theme_startup(directory, config):
     """颜色/链接的最终校验失败必须停止启动并恢复终端，不能发送请求。"""
     overrides = [
         {"palette": {"custom": "#not-a-color"}},
-        {
-            "groups": {
-                "diagram.text": {"kind": "link", "group": "missing.group"}
-            }
-        },
+        {"groups": {"diagram.text": {"kind": "link", "group": "missing.group"}}},
         {"groups": {"diagram.text": {"kind": "link", "group": "diagram.text"}}},
         {
             "groups": {
@@ -196,9 +188,7 @@ def main():
     host_digest = hashlib.sha256(BINARY.read_bytes()).hexdigest()
     evidence = {"date": "2026-11-23", "host_sha256": host_digest, "screens": {}}
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="next-presentation-pty-"
-        ) as temporary:
+        with tempfile.TemporaryDirectory(prefix="next-presentation-pty-") as temporary:
             root = Path(temporary)
             (root / ".git").mkdir()
             (root / "AGENTS.md").write_text("PROJECT_PRESENTATION_RULE")
@@ -206,7 +196,6 @@ def main():
             global_root.mkdir(parents=True)
             (global_root / "AGENTS.md").write_text("GLOBAL_PRESENTATION_RULE")
             config = {
-                "version": 2,
                 "roles": [
                     {
                         "name": "reader",
@@ -244,9 +233,7 @@ def main():
             }
             terminal = Terminal(root, config)
             try:
-                terminal.until(
-                    lambda: "Builder" in terminal.visible(), "生产启动"
-                )
+                terminal.until(lambda: "Builder" in terminal.visible(), "生产启动")
                 submit_task(terminal, "render local diagrams", 1)
                 terminal.until(
                     lambda: "flowchart LR" in terminal.visible(),
@@ -262,8 +249,7 @@ def main():
                     in Model.requests[0]["messages"][0]["content"]
                 )
                 assert (
-                    "ROLE_PRESENTATION"
-                    in Model.requests[0]["messages"][0]["content"]
+                    "ROLE_PRESENTATION" in Model.requests[0]["messages"][0]["content"]
                 )
                 Model.release.set()
                 terminal.until(
@@ -274,19 +260,15 @@ def main():
                 terminal.until(
                     lambda: any(
                         task["state"] == "AwaitingReview"
-                        for task in terminal.snapshot()
-                        .get("tasks", {})
-                        .values()
+                        for task in terminal.snapshot().get("tasks", {}).values()
                     ),
                     "实际任务完成",
                 )
-                assert (
-                    terminal.color("DiagramStart") == "12ab34"
-                ), terminal.color("DiagramStart")
+                assert terminal.color("DiagramStart") == "12ab34", terminal.color(
+                    "DiagramStart"
+                )
                 heading_before = terminal.color("LIVE_DIAGRAM")
-                evidence["screens"][
-                    "rendered_mermaid_mindmap"
-                ] = terminal.visible()
+                evidence["screens"]["rendered_mermaid_mindmap"] = terminal.visible()
                 evidence["diagram_override_fg"] = terminal.color("DiagramStart")
                 evidence["mocha_heading_fg"] = heading_before
                 terminal.command("/theme select latte", "主题 latte")
@@ -299,9 +281,7 @@ def main():
                 assert (
                     terminal.color("DiagramStart") == "12ab34"
                 ), "主题选择丢失用户覆盖"
-                terminal.command(
-                    "/theme group diagram.source", "diagram.source ·"
-                )
+                terminal.command("/theme group diagram.source", "diagram.source ·")
                 terminal.command("/theme select unknown", "未知主题")
                 terminal.command("/theme snapshot", "主题 latte")
                 terminal.command("/theme reload", "主题重载")
@@ -345,22 +325,25 @@ def main():
                 ]
                 assert len(records) == 2
                 assert all(
-                    record["instructions"]["generation"] == 1
-                    for record in records
+                    record["instructions"]["generation"] == 1 for record in records
                 )
                 # inventory中的摘要标识冻结来源；system保留实际正文，不注入摘要噪声。
                 digests = {record["instructions"]["digest"] for record in records}
                 assert len(digests) == 1 and len(next(iter(digests))) == 64
-                for marker in ["ROLE_PRESENTATION", "GLOBAL_PRESENTATION_RULE",
-                               "PROJECT_PRESENTATION_RULE"]:
+                for marker in [
+                    "ROLE_PRESENTATION",
+                    "GLOBAL_PRESENTATION_RULE",
+                    "PROJECT_PRESENTATION_RULE",
+                ]:
                     assert all(marker in record["system_prompt"] for record in records)
-                    assert all(any(message["role"] == "system"
-                                   and marker in message["content"]
-                                   for message in request["messages"])
-                               for request in Model.requests)
-                native = native_renderer(
-                    terminal, root, "LateDiagramOne", host_digest
-                )
+                    assert all(
+                        any(
+                            message["role"] == "system" and marker in message["content"]
+                            for message in request["messages"]
+                        )
+                        for request in Model.requests
+                    )
+                native = native_renderer(terminal, root, "LateDiagramOne", host_digest)
                 manifest = root / "renderer.json"
                 manifest.write_text(
                     json.dumps(
@@ -376,14 +359,10 @@ def main():
                         }
                     )
                 )
-                terminal.command(
-                    "/component load " + str(manifest), "LateDiagramOne"
-                )
+                terminal.command("/component load " + str(manifest), "LateDiagramOne")
                 evidence["screens"]["late_native_one"] = terminal.visible()
                 native_renderer(terminal, root, "LateDiagramTwo", host_digest)
-                terminal.command(
-                    "/component reload late-diagram", "LateDiagramTwo"
-                )
+                terminal.command("/component reload late-diagram", "LateDiagramTwo")
                 evidence["screens"]["late_native_two"] = terminal.visible()
                 terminal.command(
                     "/component unload late-diagram", "组件 late-diagram 已退役"
@@ -395,13 +374,8 @@ def main():
                 )
                 after = terminal.snapshot()
                 assert len(after["runs"]) == 2 and not after["tools"]
-                assert (
-                    len(Model.requests) == 2
-                ), "主题或renderer动作重放模型请求"
-                assert (
-                    hashlib.sha256(BINARY.read_bytes()).hexdigest()
-                    == host_digest
-                )
+                assert len(Model.requests) == 2, "主题或renderer动作重放模型请求"
+                assert hashlib.sha256(BINARY.read_bytes()).hexdigest() == host_digest
                 evidence["screens"]["renderer_unloaded"] = terminal.visible()
                 evidence["actual_http_requests"] = len(Model.requests)
                 evidence["runs_after_all_actions"] = len(after["runs"])

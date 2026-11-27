@@ -11,7 +11,7 @@ cargo build -p composition_language_lua
 
 Linux产物为`target/debug/libcomposition_language_lua.so`，macOS为`.dylib`，Windows为`composition_language_lua.dll`。实际运行验证目前覆盖Linux
 
-在应用version2配置的components数组中加入语言运行时，以及使用它的业务组件：
+在应用配置的components数组中加入语言运行时，以及使用它的业务组件：
 
 ```json
 [

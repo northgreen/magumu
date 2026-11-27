@@ -60,4 +60,4 @@ AST结构规则位于rules/，正反例与诊断快照位于rule-tests/，配置
 
 用户文档及角色提示词文档统一使用中文，保留代码标识符、命令、配置字段名和必要的协议原文。文档应描述当前实现，不保存过程汇报
 
-应用配置只接受严格version2，providers定义Adapter引用、连接策略和Model预算；不提供旧开发版配置兼容层，dist配置与测试同步迁移。Keymap仍采用独立version1。模型测试只用本地回环服务器，不调用付费服务；密钥只引用环境变量，日志默认位于项目之外的用户状态目录
+应用与独立Keymap配置均为严格无版本JSON，拒绝根version及Provider.adapter_version。Provider按实际发布的Adapter名称唯一解析major，同名多major明确报歧义；组件目标、机器发布物、ABI与contract保留协议版本。providers定义连接策略和Model预算；样例与测试同步迁移。模型测试只用本地回环服务器，密钥只引用环境变量，日志默认位于项目之外的用户状态目录

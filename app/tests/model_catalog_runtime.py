@@ -101,7 +101,6 @@ def main():
             second["name"] = "alpha"
             second["models"] = [{**model, "name": "second", "model": "remote-second"}]
             config = {
-                "version": 2,
                 "default_model": "alpha/second",
                 "roles": [{"name": "fixture", "system_prompt": "fixture", "tools": []}],
                 "catalogs": [{"name": "pi", "path": str(catalog)}],

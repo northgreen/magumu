@@ -20,7 +20,7 @@ Provider 的 `adapter` 可选择 `openai-responses`，`endpoint` 必须是完整
 ## 输入
 
 在可编辑输入窗口按 `Alt+v` 显式读取剪贴板图片，`Alt+Backspace` 删除最后一张。
-可以在独立 version1 Keymap 中重绑 `edit.paste_image`、`edit.remove_image`。
+可以在独立无版本 Keymap 中重绑 `edit.paste_image`、`edit.remove_image`。
 终端普通粘贴与 bracketed paste 仍是文字，普通路径文字不会触发文件读取
 
 Linux 有 Wayland 环境及 `wl-paste` 时优先使用它；否则使用 X11 与 `xclip`。

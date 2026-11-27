@@ -44,7 +44,7 @@ pub struct ConfigSource {
 pub struct ConfigSnapshot {
     /// 来源合成后的配置正文，不含加载提示词后的运行时扩展，供同一Schema校验。
     pub document: Value,
-    /// 已通过 version2 严格校验并载入角色提示词的配置
+    /// 已通过当前声明严格校验并载入角色提示词的配置
     pub config: Config,
     /// 按加载顺序记录的内置、显式或自动探测来源
     pub sources: Vec<ConfigSource>,
@@ -155,11 +155,8 @@ fn apply_optional(
     let mut candidate = merged.clone();
     policy.merge(&mut candidate, layer);
     validate_document(&candidate, path, false)?;
-    let shape: Config = serde_json::from_value(discovery::startup_document(&candidate))
+    let _: Config = serde_json::from_value(discovery::startup_document(&candidate))
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))?;
-    if shape.version != 2 {
-        return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
-    }
     *merged = candidate;
     Ok(())
 }
@@ -174,6 +171,26 @@ fn load_layer(
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidJson, path))?;
     if !layer.is_object() {
         return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
+    }
+    if layer.get("version").is_some() {
+        return Err(SourceError::new(
+            SourceErrorKind::RemovedConfigVersion,
+            path,
+        ));
+    }
+    if layer
+        .get("providers")
+        .and_then(Value::as_array)
+        .is_some_and(|providers| {
+            providers
+                .iter()
+                .any(|provider| provider.get("adapter_version").is_some())
+        })
+    {
+        return Err(SourceError::new(
+            SourceErrorKind::RemovedAdapterVersion,
+            path,
+        ));
     }
     // 仅供编辑器关联：运行时既不下载URI，也不把它解释成加载指令。
     let reference = layer

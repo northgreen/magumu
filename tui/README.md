@@ -160,14 +160,14 @@ Schema、角色权限、任务来源和知识权威，例如：
 默认不绑定 F1～F4，保留给终端或外部程序。自定义配置中的 agents、tasks、inbox、runtime 动作与 Alt+1～Alt+4 使用相同语义
 
 ```json
-{"Ctrl+j":"newline","F10":"quit","Ctrl+p":"palette"}
+{"global":[{"keys":["Ctrl+j"],"action":"edit.newline"},{"keys":["F10"],"action":"ui.quit"},{"keys":["Ctrl+p"],"action":"ui.detail.palette"}]}
 ```
 
 ```sh
 cargo run -p next-agents -- --keys /你的路径/keys.json
 ```
 
-以上是保留兼容的旧扁平格式，动作名仍为send/newline/cancel/quit/agents/tasks/inbox/runtime/palette。新版version1配置支持语义Action、Mode、Buffer局部映射、序列及Hydra，完整规则见[Keymap指南](KEYMAP.md)。两种格式不能混用，未知动作与非法按键属于配置错误
+严格无版本配置支持语义Action、Mode、Buffer局部映射、序列及Hydra，完整规则见[Keymap指南](KEYMAP.md)。旧扁平键映射和根version均明确拒绝，未知动作与非法按键属于配置错误
 
 ## 绘制与终端保证
 

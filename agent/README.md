@@ -37,7 +37,7 @@ client.shutdown().await?;
 
 必须在 LocalSet 内创建运行时。客户端命令和订阅均有界；先订阅再读取初始快照，忽略序号不大于快照的事件。接收者落后时重新获取快照。只有一个协调器持有权威状态，UI 不自行决定任务完成
 
-组件扩展使用 [结构化协议](PROTOCOL.md)：模型、Adapter与工具执行接口为 v3，其余接口按自身固定主版本，直接传递有类型的请求、图片块、结果、事件和错误。用户配置根仍为 version2，Journal 仍为 JSONL；Provider 的 adapter_version 默认 3，显式旧版本不会回退
+组件扩展使用 [结构化协议](PROTOCOL.md)：模型、Adapter与工具执行接口为 v3，其余接口按自身固定主版本，直接传递有类型的请求、图片块、结果、事件和错误。用户配置根及Provider省略版本字段，Adapter按实际发布名称唯一解析major，歧义明确报错；Journal为JSONL
 
 ## agent、任务与执行
 
@@ -163,7 +163,7 @@ stamp返回操作结果，不承诺即时省token。队列保存在Journal；默
 
 `HttpModel` 支持 OpenAI 兼容 **Chat Completions SSE**：分片 UTF-8、工具参数增量、usage、协议错误及取消。在线传输时，工具名无冲突映射为供应商允许的名称
 
-配置使用version2的Provider/Model结构：Provider选择组件提供的Adapter并配置端点、鉴权、超时和重试；Model定义远端ID、上下文和输出预算。agent以provider/model寻址，切换时预算同步变化。密钥从环境读取，不写日志。内置API type仅实现Chat Completions SSE与Bearer鉴权，其他协议通过Adapter组件接入；配置与扩展契约见[Provider指南](../app/PROVIDERS.md)
+配置使用Provider/Model结构：Provider选择组件提供的Adapter并配置端点、鉴权、超时和重试；Model定义远端ID、上下文和输出预算。agent以provider/model寻址，切换时预算同步变化。密钥从环境读取。内置API type实现Chat Completions与Responses，第三方协议通过Adapter组件接入；配置与扩展契约见[Provider指南](../app/PROVIDERS.md)
 
 测试使用本地回环模拟服务器。真实付费调用需要用户配置，测试套件不会发起
 

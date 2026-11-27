@@ -55,14 +55,10 @@ class Model(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        request = json.loads(
-            self.rfile.read(int(self.headers["Content-Length"]))
-        )
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.requests.append(request)
         tools = [
-            message
-            for message in request["messages"]
-            if message["role"] == "tool"
+            message for message in request["messages"] if message["role"] == "tool"
         ]
         if not tools:
             definitions = request["tools"]
@@ -153,7 +149,6 @@ def main():
         root = Path(temporary)
         (root / "source.rs").write_text(OLD)
         config = {
-            "version": 2,
             "roles": [
                 {
                     "name": "implementer",
@@ -184,9 +179,7 @@ def main():
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
         # 完整卡片及Markdown同时可见；窄屏行为在后半段独立resize验证。
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 140, 140, 0, 0)
-        )
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 140, 140, 0, 0))
         screen = pyte.Screen(140, 140)
         stream = pyte.ByteStream(screen)
         output = bytearray()
@@ -197,7 +190,9 @@ def main():
 
         process = subprocess.Popen(
             [
-                os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
+                os.environ.get(
+                    "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                ),
                 "--workspace",
                 temporary,
                 "--journal",
@@ -263,19 +258,14 @@ def main():
             until(lambda: "NEXT / AGENTS" in visible(), "initial screen")
             send("/yolo on --workspace\r")
             until(
-                lambda: snapshot()
-                .get("approval", {})
-                .get("workspace", {})
-                .get("yolo"),
+                lambda: snapshot().get("approval", {}).get("workspace", {}).get("yolo"),
                 "auto approval",
             )
             send("render all display features\r")
             until(
                 lambda: (
                     len(snapshot().get("tools", [])) == 3
-                    and all(
-                        tool.get("finished_ms") for tool in snapshot()["tools"]
-                    )
+                    and all(tool.get("finished_ms") for tool in snapshot()["tools"])
                 ),
                 "real tools finished",
             )
@@ -291,9 +281,7 @@ def main():
             for name in ["fs.read", "fs.patch", "process.exec"]:
                 assert text.count("TOOL " + name) == 1, (name, text)
             assert "-fn OLD_VISIBLE" in text and "+fn NEW_VISIBLE" in text
-            assert (
-                "STDOUT" in text and "STDERR" in text and "折叠 23 行" in text
-            )
+            assert "STDOUT" in text and "STDERR" in text and "折叠 23 行" in text
             assert (root / "source.rs").read_text() == NEW
             # 默认Mocha的mantle/surface0，直接检查实际VT单元格。
             for marker, expected in [
@@ -306,11 +294,7 @@ def main():
                     marker,
                     screen.buffer[y][x],
                 )
-            y = next(
-                y
-                for y, line in enumerate(rows())
-                if "1 │ fn OLD_VISIBLE" in line
-            )
+            y = next(y for y, line in enumerate(rows()) if "1 │ fn OLD_VISIBLE" in line)
             assert (
                 len(
                     {
@@ -392,9 +376,7 @@ def main():
             assert (
                 len(Model.requests) == 2 and len(snapshot()["runs"]) == 1
             ), "display-only examples cannot execute tools"
-            fcntl.ioctl(
-                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 100, 48, 0, 0)
-            )
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 100, 48, 0, 0))
             screen.resize(lines=100, columns=48)
             os.kill(process.pid, signal.SIGWINCH)
             until(

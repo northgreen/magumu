@@ -96,9 +96,7 @@ def main():
     """固定宿主映像后晚编译候选，经PTY验证迁移和撤权并回收测试产物。"""
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory(
-        prefix="next-authority-2026-"
-    ) as temporary:
+    with tempfile.TemporaryDirectory(prefix="next-authority-2026-") as temporary:
         root = Path(temporary)
         # 测试自己的固定宿主映像；共享target允许其他工作树更新app产物
         binary = root / "fixed-host"
@@ -107,7 +105,6 @@ def main():
         state = root / "state"
         journal = root / "journal.jsonl"
         config = {
-            "version": 2,
             "roles": [
                 {
                     "name": "implementer",
@@ -137,9 +134,7 @@ def main():
         config_path.write_text(json.dumps(config))
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
-        fcntl.ioctl(
-            slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0)
-        )
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
         screen = pyte.Screen(160, 40)
         stream = pyte.ByteStream(screen)
         output = bytearray()
@@ -202,8 +197,7 @@ def main():
                         (label, process.returncode, visible(), output[-3000:])
                     )
             logs = [
-                path.read_text()[-16000:]
-                for path in (root / "logs").glob("*.jsonl")
+                path.read_text()[-16000:] for path in (root / "logs").glob("*.jsonl")
             ]
             raise AssertionError((label, visible(), output[-3000:], logs))
 
@@ -277,9 +271,7 @@ incremental=false
                 ]
             )
             commands_contract = json.loads(
-                subprocess.check_output(
-                    [str(TARGET / "debug/authority_contract")]
-                )
+                subprocess.check_output([str(TARGET / "debug/authority_contract")])
             )
             suffix = ".dylib" if os.uname().sysname == "Darwin" else ".so"
             backend_path = root / "backend.json"
@@ -289,9 +281,7 @@ incremental=false
                         "name": "unknown-backend",
                         "backend": "native",
                         "path": str(
-                            TARGET
-                            / "debug"
-                            / ("libauthority_late_backend" + suffix)
+                            TARGET / "debug" / ("libauthority_late_backend" + suffix)
                         ),
                         "target": {
                             "kind": "backend",
@@ -313,9 +303,7 @@ incremental=false
                         "name": "lua-backend",
                         "backend": "native",
                         "path": str(
-                            TARGET
-                            / "debug"
-                            / ("libcomposition_language_lua" + suffix)
+                            TARGET / "debug" / ("libcomposition_language_lua" + suffix)
                         ),
                         "target": {
                             "kind": "backend",
@@ -325,9 +313,7 @@ incremental=false
                     }
                 )
             )
-            command(
-                "/component load " + str(lua_path), "组件 lua-backend 已加载"
-            )
+            command("/component load " + str(lua_path), "组件 lua-backend 已加载")
             native_contract = contract("app.native_child")
             lua_contract = contract("app.lua_grandchild")
             grand_source = """return function(ctx,input)
@@ -404,16 +390,10 @@ incremental=false
             }
             full_path = root / "full.json"
             full_path.write_text(json.dumps(full))
-            command(
-                "/component trust " + str(full_path), "已明确批准 full-assembly"
-            )
-            saved = json.loads(
-                (state / "next-agents/component-trust.json").read_text()
-            )
+            command("/component trust " + str(full_path), "已明确批准 full-assembly")
+            saved = json.loads((state / "next-agents/component-trust.json").read_text())
             assert str(full_path.resolve()) in saved["full_product"]
-            command(
-                "/component load " + str(full_path), "组件 full-assembly 已加载"
-            )
+            command("/component load " + str(full_path), "组件 full-assembly 已加载")
             command(
                 "/fullassembly probe",
                 "Native:child-input + Lua:grandchild-input",
@@ -423,22 +403,16 @@ incremental=false
                 "source"
             ] = "return function(ctx,input) error('candidate_atomic_failure') end"
             full_path.write_text(json.dumps(full))
-            command(
-                "/component reload full-assembly", "candidate_atomic_failure"
-            )
+            command("/component reload full-assembly", "candidate_atomic_failure")
             command(
                 "/fullassembly probe",
                 "Native:child-input + Lua:grandchild-input",
             )
             command("/component revoke full-assembly", "已撤销 full-assembly")
             command("/fullassembly probe", "CapabilityRevoked")
-            saved = json.loads(
-                (state / "next-agents/component-trust.json").read_text()
-            )
+            saved = json.loads((state / "next-agents/component-trust.json").read_text())
             assert not saved["full_product"]
-            assert (
-                len(Model.requests) == 1
-            ), "装配/失败替换/撤权不能重放Run或HTTP"
+            assert len(Model.requests) == 1, "装配/失败替换/撤权不能重放Run或HTTP"
             assert hashlib.sha256(binary.read_bytes()).hexdigest() == before
             os.write(master, b"\x04")
             until(lambda: process.poll() is not None, "退出并排空清理")

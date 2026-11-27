@@ -1,4 +1,4 @@
-//! 严格 version2 配置边界与实时角色规则；不负责自动发现或授予项目信任
+//! 严格无版本配置边界与实时角色规则；发现及项目信任由宿主管理
 //!
 //! JSON 先检查所有对象的重复键，再反序列化并验证预算、能力和装配契约
 use crate::{Error, Permission, Result};
@@ -84,7 +84,7 @@ impl Role {
         Ok(())
     }
 }
-/// 严格 version2 启动便利聚合；字段由各所有者定义，未知字段仍拒绝
+/// 严格启动便利聚合；字段由各所有者定义，未知字段仍拒绝
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -101,11 +101,7 @@ pub struct Config {
     #[serde(default)]
     #[schemars(length(max = components::MAX_COMPONENTS))]
     pub components: Vec<ComponentConfig>,
-    /// 仅接受 2，不提供旧开发格式兼容
-    #[schemars(extend("const" = CONFIG_VERSION))]
-    pub version: u32,
 }
-const CONFIG_VERSION: u32 = 2;
 impl<'de> serde::Deserialize<'de> for Config {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
@@ -128,10 +124,9 @@ impl<'de> serde::Deserialize<'de> for Config {
         }
         let agent =
             serde_json::from_value(serde_json::Value::Object(agent)).map_err(D::Error::custom)?;
-        let version = object
-            .remove("version")
-            .ok_or_else(|| D::Error::custom("missing field version"))?;
-        let version = serde_json::from_value(version).map_err(D::Error::custom)?;
+        if object.contains_key("version") {
+            return Err(D::Error::custom("请删除应用配置根字段 version"));
+        }
         let theme = match object.remove("theme") {
             Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
             None => theme::ThemeConfig::default(),
@@ -151,7 +146,6 @@ impl<'de> serde::Deserialize<'de> for Config {
             theme,
             knowledge,
             components,
-            version,
         })
     }
 }
@@ -282,9 +276,6 @@ impl Config {
         next_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.knowledge)?)
             .map_err(|error| Error::Configuration(error.to_string()))?;
         components::validate_list(&self.components)?;
-        if self.version != CONFIG_VERSION {
-            return Err(Error::Configuration("invalid version/limits".into()));
-        }
         let provider_models = self
             .providers
             .iter()
@@ -315,7 +306,6 @@ impl Config {
             theme: theme::ThemeConfig::default(),
             components: vec![],
             knowledge: Default::default(),
-            version: CONFIG_VERSION,
         }
     }
     /// 启动时投影知识所需输入，不让后台持有全局配置。

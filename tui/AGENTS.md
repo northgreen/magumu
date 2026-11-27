@@ -4,7 +4,7 @@
 
 主题权威在components/appearance，默认Catppuccin Mocha，四flavor固定官方palette v1.8.0及MIT来源。ThemeSettings是宿主配置可接入的单一结构，app根配置字段不在本crate暗中读取。管理接口ui.theme_control/v3须与v2同样受限；普通内容不接受裸色，详见THEMES.md
 
-固定结构化组件接口直接使用具有显式稳定身份的ComponentValue DTO，不包装String(JSON)。Window、Buffer、公开Desktop因视觉选项及返回能力使用v3；其余接口以PROTOCOLS.md为准。内部约束见components/AGENTS.md；终端/监视/默认工作区等形状未变接口仍为v1，Keymap配置文件仍为version1
+固定结构化组件接口直接使用具有显式稳定身份的ComponentValue DTO，不包装String(JSON)。Window、Buffer、公开Desktop因视觉选项及返回能力使用v3；其余接口以PROTOCOLS.md为准。内部约束见components/AGENTS.md；终端/监视/默认工作区等接口为v1，Keymap用户文件为严格无版本JSON，内部DTO与动作协议仍有版本
 
 ## 分层
 

@@ -20,7 +20,6 @@ def run_case(flavor, mode):
     with tempfile.TemporaryDirectory(prefix="next-window-vt-") as temporary:
         root = Path(temporary)
         config = {
-            "version": 2,
             "roles": [
                 {
                     "name": "reader",

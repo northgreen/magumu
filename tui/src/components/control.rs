@@ -3,7 +3,7 @@
 //! 本地按键先解析语义动作，再按能力派发；公开扩展不能伪造受限业务命令。
 //! RefCell借用只覆盖同步状态访问，等待组件前必须释放，避免回调重入借用冲突
 use super::desktop::{InputAction, InputReply};
-use crate::{Bindings, Ui, View};
+use crate::{Ui, View};
 use composition_compat::{
     Contract, ExportObject, GuestContext, LocalExecutor, Object, component_interface,
 };
@@ -252,7 +252,7 @@ impl Control {
         if matches!(input, InputAction::TextDeltas(_)) {
             let mut state = self.state.borrow_mut();
             let generation = state.content_generation;
-            let result = super::desktop::dispatch(&mut state, &Bindings::default(), input);
+            let result = super::desktop::dispatch(&mut state, input);
             if state.content_generation != generation {
                 super::desktop::touch(&self.changes);
             }
@@ -307,9 +307,7 @@ impl Control {
             .map(|_| reply(&self.state.borrow(), None)),
             InputAction::Key(key) => self.key(key).await,
             InputAction::Mouse(event) => mouse(self, event),
-            input => {
-                super::desktop::dispatch(&mut self.state.borrow_mut(), &Bindings::default(), input)
-            }
+            input => super::desktop::dispatch(&mut self.state.borrow_mut(), input),
         };
         if notify {
             super::desktop::touch(&self.changes);
@@ -477,11 +475,8 @@ fn mouse(control: &Control, event: crossterm::event::MouseEvent) -> next_agent::
     } else {
         None
     };
-    let response = super::desktop::dispatch(
-        &mut control.state.borrow_mut(),
-        &Bindings::default(),
-        InputAction::Mouse(event),
-    )?;
+    let response =
+        super::desktop::dispatch(&mut control.state.borrow_mut(), InputAction::Mouse(event))?;
     if let Some(click) = click {
         if !click.target.valid(&control.state.borrow()) {
             return Err(next_agent::Error::InvalidTransition(

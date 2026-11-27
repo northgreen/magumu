@@ -52,9 +52,7 @@ def main():
                 self.wfile.write(
                     (
                         "data: "
-                        + json.dumps(
-                            {"choices": [{"delta": {"content": text}}]}
-                        )
+                        + json.dumps({"choices": [{"delta": {"content": text}}]})
                         + "\n\n"
                     ).encode()
                 )
@@ -69,16 +67,11 @@ def main():
                     if code:
                         emit(
                             "".join(
-                                f'let STREAM_LINE_{i:04} = "中文历史";\n'
-                                for i in chunk
+                                f'let STREAM_LINE_{i:04} = "中文历史";\n' for i in chunk
                             )
                         )
                     else:
-                        emit(
-                            "".join(
-                                f"STREAM_LINE_{i:04} 中文历史\n" for i in chunk
-                            )
-                        )
+                        emit("".join(f"STREAM_LINE_{i:04} 中文历史\n" for i in chunk))
                 assert resume.wait(60 if lines > 800 else 12)
                 for i in range(25):
                     emit(f"LIVE_DELTA_{i:03}\n")
@@ -96,12 +89,9 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="next-stream-scroll-"
-        ) as directory:
+        with tempfile.TemporaryDirectory(prefix="next-stream-scroll-") as directory:
             root = Path(directory)
             config = {
-                "version": 2,
                 "roles": [
                     {
                         "name": "reviewer",
@@ -132,9 +122,7 @@ def main():
             journal = root / "history.jsonl"
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
-            fcntl.ioctl(
-                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0)
-            )
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
 
             def setup():
                 os.setsid()
@@ -142,7 +130,9 @@ def main():
 
             process = subprocess.Popen(
                 [
-                    os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
+                    os.environ.get(
+                        "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                    ),
                     "--config",
                     str(path),
                     "--workspace",
@@ -168,9 +158,7 @@ def main():
                 # pyte的display对宽字后的空stub做单字符索引，分批PTY更新时会
                 # 抛IndexError；按真实屏幕列读取，保留空stub及全部原有断言。
                 return [
-                    "".join(
-                        screen.buffer[y][x].data for x in range(screen.columns)
-                    )
+                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
                     for y in range(screen.lines)
                 ]
 
@@ -222,9 +210,7 @@ def main():
                         assert (
                             not highlighted
                         ), "超64KiB代码块应保留全文并按明确预算降级着色"
-                        print(
-                            f"PTY CODE syntax=plain bytes={code_bytes} budget=65536"
-                        )
+                        print(f"PTY CODE syntax=plain bytes={code_bytes} budget=65536")
                 bottom = anchors()
                 for _ in range(30):
                     os.write(master, b"\x1b[<65;60;12M")
@@ -273,9 +259,7 @@ def main():
                 assert "STREAM_LINE_0000" in reply and reply.endswith(
                     "STREAM_FINAL_COMPLETE"
                 )
-                assert (
-                    reply.count("STREAM_LINE_") == lines
-                ), "原文不能因显示预算而截断"
+                assert reply.count("STREAM_LINE_") == lines, "原文不能因显示预算而截断"
                 os.write(master, b"\x04")
                 process.wait(timeout=8)
                 pump()
@@ -283,11 +267,7 @@ def main():
                 assert process.returncode == 0, (
                     process.returncode,
                     visible(),
-                    (
-                        diagnostics.read_text()[-20000:]
-                        if diagnostics.exists()
-                        else ""
-                    ),
+                    (diagnostics.read_text()[-20000:] if diagnostics.exists() else ""),
                 )
                 assert termios.tcgetattr(slave) == original
                 print(

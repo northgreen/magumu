@@ -20,7 +20,7 @@
 宿主通过 `DesktopSession::appearance()` 取得可信原生入口，并调用
 `Appearance::configure(expected_revision, ThemeSettings)`。配置和命令汇入同一个权威；配置成功后不会另建一份主题状态
 
-应用严格version2根配置的 `theme` 字段采用以下结构，经具名展示装配调用该入口：
+应用严格配置的 `theme` 字段采用以下结构，经具名展示装配调用该入口：
 
 ```json
 {

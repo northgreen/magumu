@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """真实终端模型候选命令；零启动HTTP、显式刷新与离线缓存、终端恢复"""
+
 import fcntl
 import http.server
 import json
@@ -50,17 +51,31 @@ def main():
             root = Path(temporary)
             config = root / "config.json"
             base = f"http://127.0.0.1:{server.server_port}"
-            config.write_text(json.dumps({
-                "version": 2,
-                "roles": [{"name": "reader", "system_prompt": "test", "tools": []}],
-                "providers": [{
-                    "name": "local", "adapter": "openai-chat-completions",
-                    "endpoint": base + "/never-generate",
-                    "discovery": {"endpoint": base + "/explicit-models"},
-                    "models": [{"name": "active", "model": "active",
-                                "context_length": 8192, "max_output_tokens": 128}],
-                }],
-            }))
+            config.write_text(
+                json.dumps(
+                    {
+                        "roles": [
+                            {"name": "reader", "system_prompt": "test", "tools": []}
+                        ],
+                        "providers": [
+                            {
+                                "name": "local",
+                                "adapter": "openai-chat-completions",
+                                "endpoint": base + "/never-generate",
+                                "discovery": {"endpoint": base + "/explicit-models"},
+                                "models": [
+                                    {
+                                        "name": "active",
+                                        "model": "active",
+                                        "context_length": 8192,
+                                        "max_output_tokens": 128,
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                )
+            )
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 160, 0, 0))
@@ -79,12 +94,25 @@ def main():
                 os.setsid()
                 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-            process = subprocess.Popen([
-                str(BINARY), "--config", str(config), "--memory",
-                "--workspace", str(root), "--log-dir", str(root / "log"),
-                "--log-level", "debug",
-            ], stdin=slave, stdout=slave, stderr=slave,
-                env=environment, preexec_fn=child)
+            process = subprocess.Popen(
+                [
+                    str(BINARY),
+                    "--config",
+                    str(config),
+                    "--memory",
+                    "--workspace",
+                    str(root),
+                    "--log-dir",
+                    str(root / "log"),
+                    "--log-level",
+                    "debug",
+                ],
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                env=environment,
+                preexec_fn=child,
+            )
             log = root / "log/diagnostic.jsonl"
 
             def visible():
@@ -107,17 +135,25 @@ def main():
                     assert time.monotonic() < deadline, (marker, visible())
 
             def command(text, marker):
-                before = log.read_text().count('"event":"model_discovery_command_started"')
+                before = log.read_text().count(
+                    '"event":"model_discovery_command_started"'
+                )
                 os.write(master, b"\x1b")
                 pump(0.2)
                 os.write(master, text.encode())
                 pump(0.2)
                 os.write(master, b"\r")
                 pump(0.3)
-                if log.read_text().count('"event":"model_discovery_command_started"') == before:
+                if (
+                    log.read_text().count('"event":"model_discovery_command_started"')
+                    == before
+                ):
                     os.write(master, b"\r")
                 until(marker)
-                assert log.read_text().count('"event":"model_discovery_command_started"') > before
+                assert (
+                    log.read_text().count('"event":"model_discovery_command_started"')
+                    > before
+                )
 
             try:
                 until("reader")
@@ -136,7 +172,9 @@ def main():
                     pump()
                 assert process.poll() == 0, visible()
                 assert termios.tcgetattr(slave) == original
-                print("模型发现 PTY：离线列表、显式HTTP、待配置候选、旧缓存、零生成、终端恢复")
+                print(
+                    "模型发现 PTY：离线列表、显式HTTP、待配置候选、旧缓存、零生成、终端恢复"
+                )
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGKILL)

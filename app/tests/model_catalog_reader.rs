@@ -27,17 +27,14 @@ async fn published_reader_survives_catalog_removal_and_keeps_capabilities() {
             )
             .unwrap();
             next_agents::model_catalog::save(&catalog, &path).unwrap();
-            let document = json!({
-                "version": 2,
-                "roles": [{"name": "fixture", "system_prompt": "fixture", "tools": []}],
-                "catalogs": [{"name": "pi", "path": path}],
-                "providers": [{
-                    "name": "proxy",
-                    "adapter": "openai-chat-completions",
-                    "endpoint": "http://127.0.0.1:9/generate",
-                    "models": [{"model": "org/remote", "metadata_from": "origin/org/model"}]
-                }]
-            });
+            let document = json!({"roles": [{"name": "fixture", "system_prompt": "fixture", "tools": []}],
+            "catalogs": [{"name": "pi", "path": path}],
+            "providers": [{
+                "name": "proxy",
+                "adapter": "openai-chat-completions",
+                "endpoint": "http://127.0.0.1:9/generate",
+                "models": [{"model": "org/remote", "metadata_from": "origin/org/model"}]
+            }]});
             let original = Config::parse(&document.to_string()).unwrap();
             configuration::discovery::catalog(&document)
                 .unwrap()

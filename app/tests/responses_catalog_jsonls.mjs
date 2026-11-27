@@ -28,8 +28,6 @@ const provider = {
 };
 const config = { roles: [{ name: 'fixture', system_prompt: 'fixture', tools: [] }],
   providers: [provider] };
-// 根格式同时兼容本回归所属代码的当前声明，移除格式版本后自动失效。
-if (JSON.parse(schema).properties.version) config.version = 2;
 let text = JSON.stringify(config);
 let [document, parsed] = parse(text);
 assert.deepEqual(await service.doValidation(document, parsed), []);

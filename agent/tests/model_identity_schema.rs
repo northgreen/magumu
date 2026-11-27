@@ -3,24 +3,21 @@ use composition_config::Definition;
 use next_agent::{Config, ModelConfig, ProviderConfig};
 use serde_json::{Value, json};
 fn document() -> Value {
-    json!({
-        "version": 2,
-        "roles": [{
-            "name": "fixture",
-            "system_prompt": "fixture",
-            "tools": []
-        }],
-        "providers": [{
-            "name": "proxy",
-            "adapter": "openai-chat-completions",
-            "endpoint": "http://127.0.0.1:9/generate",
-            "models": [{
-                "name": "main",
-                "model": "org/remote",
-                "context_length": 32768
-            }]
+    json!({"roles": [{
+        "name": "fixture",
+        "system_prompt": "fixture",
+        "tools": []
+    }],
+    "providers": [{
+        "name": "proxy",
+        "adapter": "openai-chat-completions",
+        "endpoint": "http://127.0.0.1:9/generate",
+        "models": [{
+            "name": "main",
+            "model": "org/remote",
+            "context_length": 32768
         }]
-    })
+    }]})
 }
 #[test]
 fn schema_and_reader_reject_control_and_boundary_whitespace_identities() {

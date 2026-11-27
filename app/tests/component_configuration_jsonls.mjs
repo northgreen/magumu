@@ -27,7 +27,6 @@ const service = getLanguageService({
   },
 });
 const document = {
-  version: 2,
   roles: [{ name: 'fixture', system_prompt: 'fixture', tools: [] }],
   providers: [],
   components: [],

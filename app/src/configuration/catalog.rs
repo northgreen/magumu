@@ -10,9 +10,6 @@ use std::collections::BTreeMap;
 #[schemars(crate = "composition_config::schemars")]
 #[allow(dead_code)]
 struct Envelope {
-    /// 配置格式固定为 version2，不接受旧开发格式。
-    #[schemars(extend("const" = 2))]
-    version: u32,
     /// 待发现的组件声明；设置按候选代码旁的发布物验证。
     #[serde(default)]
     #[schemars(length(max = 64))]
@@ -114,7 +111,7 @@ impl Catalog {
         Ok(())
     }
 
-    /// 独立文件声明只进入目录，不加入 version2 应用字段。
+    /// 独立文件声明只进入目录，与应用字段分开。
     pub fn standalone(&mut self, definition: Definition) -> Result<()> {
         if self.definitions.contains_key(&definition.id) {
             return Err(next_agent::Error::Configuration("配置声明名称冲突".into()));
@@ -177,14 +174,11 @@ impl Catalog {
             {"enum": names},
             {"type": "string"}
         ]);
-        for ((api, version), (options, parameters)) in &self.adapters {
-            let mut selector = json!({
-                "properties":{"adapter":{"const":api}, "adapter_version":{"const":version}},
+        for ((api, _version), (options, parameters)) in &self.adapters {
+            let selector = json!({
+                "properties":{"adapter":{"const":api}},
                 "required":["adapter"]
             });
-            if *version != next_agent::components::adapter::ADAPTER_PROTOCOL_MAJOR {
-                selector["required"] = json!(["adapter", "adapter_version"]);
-            }
             let original = root["properties"]["providers"].take();
             root["properties"]["providers"] = json!({
                 "description":"Provider连接与模型目录，专属选项由所选Adapter声明。",
@@ -232,6 +226,15 @@ impl Catalog {
         options: Value,
         parameters: Value,
     ) -> Result<()> {
+        if self
+            .adapters
+            .keys()
+            .any(|(name, major)| name == api && *major != version)
+        {
+            return Err(next_agent::Error::Configuration(format!(
+                "Adapter引用存在多个major，服务名称须唯一：{api}"
+            )));
+        }
         let options = Definition::new(format!("adapter.{api}.v{version}.options"), options)
             .map_err(configuration_error)?;
         let parameters =

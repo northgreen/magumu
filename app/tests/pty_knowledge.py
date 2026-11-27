@@ -21,9 +21,7 @@ import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(
-    os.environ.get(
-        "NEXT_AGENTS_TEST_BINARY", str(ROOT / "target/debug/next-agents")
-    )
+    os.environ.get("NEXT_AGENTS_TEST_BINARY", str(ROOT / "target/debug/next-agents"))
 )
 
 
@@ -39,9 +37,7 @@ class LocalModel(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            request = json.loads(
-                self.rfile.read(int(self.headers["Content-Length"]))
-            )
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             index = len(self.requests)
             self.requests.append(request)
             descriptions = request.get("tools", [])
@@ -66,17 +62,13 @@ class LocalModel(BaseHTTPRequestHandler):
                 args = {"query": "PTY_PERSISTED_FACT"}
             elif index == 3:
                 results = [
-                    json.loads(
-                        message["content"][message["content"].index("{") :]
-                    )
+                    json.loads(message["content"][message["content"].index("{") :])
                     for message in request["messages"]
                     if message["role"] == "tool"
                 ]
                 results = [result.get("result", result) for result in results]
                 search = next(
-                    result
-                    for result in reversed(results)
-                    if "entries" in result
+                    result for result in reversed(results) if "entries" in result
                 )
                 assert search["entries"][0]["content"] == "PTY_PERSISTED_FACT"
                 source = search["entries"][0]["sources"][0]
@@ -91,9 +83,7 @@ class LocalModel(BaseHTTPRequestHandler):
                 if index == 4:
                     encoded = json.dumps(request, ensure_ascii=False)
                     assert "Denied" in encoded, "跨agent展开必须显式拒绝"
-                    assert (
-                        "SEED_USER_ORIGINAL" not in encoded
-                    ), "共享事实不得泄露全文"
+                    assert "SEED_USER_ORIGINAL" not in encoded, "共享事实不得泄露全文"
                 if index == 6:
                     assert "SEED_USER_ORIGINAL" in json.dumps(
                         request, ensure_ascii=False
@@ -143,9 +133,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), LocalModel)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="next-knowledge-pty-"
-        ) as temporary:
+        with tempfile.TemporaryDirectory(prefix="next-knowledge-pty-") as temporary:
             root = Path(temporary)
             project = root / "project"
             project.mkdir()
@@ -158,7 +146,6 @@ def main():
                 TERM="xterm-256color",
             )
             config = {
-                "version": 2,
                 "roles": [
                     {
                         "name": "writer",
@@ -209,25 +196,18 @@ def main():
                 first.stderr,
                 LocalModel.failure,
             )
-            databases = list(
-                (root / "state/next-agents/knowledge").glob("*.sqlite3")
-            )
+            databases = list((root / "state/next-agents/knowledge").glob("*.sqlite3"))
             assert len(databases) == 1
             with sqlite3.connect(databases[0]) as db:
                 assert db.execute("PRAGMA user_version").fetchone()[0] == 3
                 entry = json.loads(
                     db.execute("SELECT payload FROM entries").fetchone()[0]
                 )
-                assert (
-                    entry["id"] == 1
-                    and entry["content"] == "PTY_PERSISTED_FACT"
-                )
+                assert entry["id"] == 1 and entry["content"] == "PTY_PERSISTED_FACT"
                 assert entry["sources"][0]["revision"] == 1
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
-            fcntl.ioctl(
-                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 160, 0, 0)
-            )
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 160, 0, 0))
             screen = pyte.Screen(160, 60)
             stream = pyte.ByteStream(screen)
 
@@ -246,9 +226,7 @@ def main():
 
             def visible():
                 return "\n".join(
-                    "".join(
-                        screen.buffer[y][x].data for x in range(screen.columns)
-                    )
+                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
                     for y in range(screen.lines)
                 )
 
@@ -289,8 +267,7 @@ def main():
                             continue
                     if latest is not None and len(latest["agents"]) == 2:
                         sessions = {
-                            agent["session"]
-                            for agent in latest["agents"].values()
+                            agent["session"] for agent in latest["agents"].values()
                         }
                         assert len(sessions) == 2
                         reader_id = next(
@@ -314,9 +291,7 @@ def main():
                 records = journal.read_bytes().split(b"\n")[:-1]
                 latest = json.loads(records[-1])
                 denied = [
-                    tool
-                    for tool in latest["tools"]
-                    if tool["name"] == "ctx_expand"
+                    tool for tool in latest["tools"] if tool["name"] == "ctx_expand"
                 ]
                 assert denied[-1]["error"] == {
                     "kind": "Knowledge",
@@ -324,13 +299,9 @@ def main():
                 }, denied
                 os.write(master, b"\x1b[1;3A")
                 until("Builder · local/fixture")
-                os.write(
-                    master, b"\x1b[200~expand my persisted original\x1b[201~\r"
-                )
+                os.write(master, b"\x1b[200~expand my persisted original\x1b[201~\r")
                 until("PTY_KNOWLEDGE_RESTORED")
-                assert (
-                    len(LocalModel.requests) == 7
-                ), "默认关闭的后台不能产生额外HTTP"
+                assert len(LocalModel.requests) == 7, "默认关闭的后台不能产生额外HTTP"
                 assert LocalModel.failure is None
                 os.write(master, b"\x04")
                 deadline = time.monotonic() + 10

@@ -32,7 +32,7 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 生产装配没有隐式DemoModel，--memory仅禁用磁盘历史；无模型保留agent和配置引导，生成任务返回NoAvailableModel且不创建Run。真实HTTP端点和凭据环境变量名必须显式配置
 
-每个Provider可选timeouts对象：connect_ms/response_headers_ms/read_idle_ms，单位正整数毫秒或null无限，省略使用30s/180s/180s。响应头计时含连接过程，流空闲每块重置，不设置HTTP总时限。应用只接受version2的providers结构，不解析旧根models或全局上下文预算。Adapter按组件目标加载，不在app硬编码协议分支。strict配置与真实TLS握手停滞/延迟响应头/停滞流/持续慢流/无限等待取消测试见agent/tests/model_timeouts.rs
+每个Provider可选timeouts对象：connect_ms/response_headers_ms/read_idle_ms，单位正整数毫秒或null无限，省略使用30s/180s/180s。响应头计时含连接过程，流空闲每块重置，无HTTP总时限。应用配置无根version与Provider.adapter_version，拒绝旧根models或全局上下文预算。Adapter按发布名称唯一解析major。strict配置与真实TLS握手停滞/延迟响应头/停滞流/持续慢流/无限等待取消测试见agent/tests/model_timeouts.rs
 
 `sources/`负责标准config/state/cache目录、严格配置分层、可信指令快照、来源服务及命令。Unix使用绝对XDG目录，macOS用Library，Windows用Known Folder API；新建Unix目录0700，已有目录不改。旧历史只探测提示，不自动迁移
 

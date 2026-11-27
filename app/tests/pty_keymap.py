@@ -23,7 +23,6 @@ def main():
     with tempfile.TemporaryDirectory(prefix="next-keymap-") as temporary:
         directory = Path(temporary)
         config = {
-            "version": 1,
             "modes": {
                 "edit": {"bindings": [{"keys": ["F2"], "mode": "browse"}]},
                 "browse": {"bindings": [{"keys": ["F3"], "mode": "writing"}]},

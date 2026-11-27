@@ -54,7 +54,6 @@ fn run(body: &str, extra_length: usize) -> Vec<serde_json::Value> {
     let logs = directory.path().join("logs");
     let config = directory.path().join("config.json");
     let configuration = serde_json::json!({
-        "version": 2,
         "roles": [
             {
                 "name": "reader",

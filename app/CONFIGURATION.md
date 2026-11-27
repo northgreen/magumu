@@ -96,8 +96,7 @@ check失败返回非零状态，不进入TUI。
 
 ```json
 {
-  "$schema": "./config.schema.json",
-  "version": 2
+  "$schema": "./config.schema.json"
 }
 ```
 
@@ -109,7 +108,7 @@ $schema仅是编辑器元数据，运行时不会访问该URI或据此加载代�
 Schema 导出只包含声明，不将实例值或环境变量值填入文档。
 默认导出内置集合；--config 只明确选择要发现的组件集合，并校验选定配置。
 角色、Provider、调度与检索声明归 agent；theme、knowledge 各自独立。
-keymap 是 TUI 的独立 version1 文件；startup 是 CLI 日志/Journal 设置投影，
+keymap 是 TUI 的独立严格无版本文件；startup 是 CLI 日志/Journal 设置投影，
 可用 config check --component startup --config FILE 检查，不是新增的启动文件入口。
 内置启动设置通过受管 Reader 读取，再投影到已有启动 DTO。
 

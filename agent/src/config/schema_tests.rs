@@ -12,24 +12,21 @@ fn compiled() -> CompiledDefinition {
 
 // 样本不从 Config::default 或序列化反推，避免两端错误互相自证。
 fn document() -> Value {
-    json!({
-        "version": 2,
-        "roles": [{
-            "name": "reader",
-            "system_prompt": "只读规则",
-            "tools": []
-        }],
-        "providers": [{
-            "name": "local",
-            "adapter": "openai",
-            "endpoint": "http://localhost:8000/v1",
-            "models": [{
-                "name": "chat",
-                "model": "chat-model",
-                "context_length": 32768
-            }]
+    json!({"roles": [{
+        "name": "reader",
+        "system_prompt": "只读规则",
+        "tools": []
+    }],
+    "providers": [{
+        "name": "local",
+        "adapter": "openai",
+        "endpoint": "http://localhost:8000/v1",
+        "models": [{
+            "name": "chat",
+            "model": "chat-model",
+            "context_length": 32768
         }]
-    })
+    }]})
 }
 
 fn assert_accepts(schema: &CompiledDefinition, value: &Value) -> Config {
@@ -63,7 +60,7 @@ fn complete_schema_passes_documentation_and_serde_defaults() {
     assert_eq!(config.providers[0].timeouts.connect_ms, Some(30_000));
     assert_eq!(config.providers[0].retry.max_attempts, 1);
     let root = schema.schema();
-    assert_eq!(root["properties"]["version"]["const"], 2);
+    assert!(root["properties"].get("version").is_none());
     for key in ["context_limit", "output_reserve"] {
         assert!(root["properties"].get(key).is_none());
     }

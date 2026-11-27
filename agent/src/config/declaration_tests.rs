@@ -48,8 +48,7 @@ fn owner_serde_and_schema_defaults_match_demo_and_root() {
     let owner: AgentSettings = definition.decode(agent_document()).unwrap();
     owner.validate().unwrap();
     let demo = AgentSettings::demo();
-    let mut document = agent_document();
-    document["version"] = json!(2);
+    let document = agent_document();
     let root = Config::parse(&document.to_string()).unwrap();
     for value in [&owner, &root.agent] {
         assert_eq!(value.max_agents, demo.max_agents);
@@ -136,15 +135,20 @@ fn reader_apply_preserves_injected_budgets_and_other_owners() {
 
 #[test]
 fn flattened_root_keeps_duplicate_unknown_and_skip_rejection() {
-    let text = r#"{"version":2,"roles":[{
+    let text = r#"{"roles":[{
         "name":"reader","system_prompt":"规则","tools":[]
     }],"providers":[],"max_steps":1,"max_steps":2}"#;
     assert!(Config::parse_document(text).is_err());
     assert!(Config::parse(text).is_err());
     assert!(serde_json::from_str::<Config>(text).is_err());
-    for name in ["unknown", "agent", "context_limit", "output_reserve"] {
+    for name in [
+        "unknown",
+        "version",
+        "agent",
+        "context_limit",
+        "output_reserve",
+    ] {
         let mut document = agent_document();
-        document["version"] = json!(2);
         document[name] = json!(1);
         assert!(Config::parse(&document.to_string()).is_err(), "{name}");
         assert!(

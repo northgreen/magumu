@@ -209,15 +209,12 @@ async fn malformed_summary_does_not_change_history_and_cancel_during_approval_ex
 fn file_prompt_config_unknown_fields_and_schema_invalid_types_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("review.md"), "Strict read-only reviewer").unwrap();
-    let source = json!({
-        "version": 2,
-        "roles": [{
-            "name": "r",
-            "system_prompt_file": "review.md",
-            "tools": ["fs.read"]
-        }],
-        "providers": []
-    });
+    let source = json!({"roles": [{
+        "name": "r",
+        "system_prompt_file": "review.md",
+        "tools": ["fs.read"]
+    }],
+    "providers": []});
     std::fs::write(dir.path().join("config.json"), source.to_string()).unwrap();
     let config = Config::load(&dir.path().join("config.json")).unwrap();
     assert_eq!(config.roles[0].system_prompt, "Strict read-only reviewer");

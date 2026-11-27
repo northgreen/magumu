@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """隔离Wayland/X11与真实PTY：图片草稿、删除、取消、共享窗口、发送及恢复"""
+
 import base64
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,22 +19,36 @@ import time
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("NEXT_AGENTS_TEST_BINARY", ROOT / "target/debug/next-agents"))
+BINARY = Path(
+    os.environ.get("NEXT_AGENTS_TEST_BINARY", ROOT / "target/debug/next-agents")
+)
 
 
 def png():
     """固定2×2静态PNG，不依赖用户文件或图像软件"""
+
     def chunk(kind, data):
-        return (struct.pack(">I", len(data)) + kind + data
-                + struct.pack(">I", zlib.crc32(kind + data)))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(b"\0" + b"\x01\x02\x03" * 2
-                                          + b"\0" + b"\x01\x02\x03" * 2))
-            + chunk(b"IEND", b""))
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0))
+        + chunk(
+            b"IDAT",
+            zlib.compress(b"\0" + b"\x01\x02\x03" * 2 + b"\0" + b"\x01\x02\x03" * 2),
+        )
+        + chunk(b"IEND", b"")
+    )
 
 
 class Model(BaseHTTPRequestHandler):
     """只接受包含真实图片字节的Responses请求"""
+
     calls = 0
     failures = []
 
@@ -44,18 +59,36 @@ class Model(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert body["store"] is False
-            images = [part for item in body["input"]
-                      for part in item.get("content", [])
-                      if part.get("type") == "input_image"]
+            images = [
+                part
+                for item in body["input"]
+                for part in item.get("content", [])
+                if part.get("type") == "input_image"
+            ]
             assert len(images) == 1
             assert base64.b64decode(images[0]["image_url"].split(",", 1)[1]) == png()
             Model.calls += 1
-            event = {"type": "response.completed", "response": {
-                "status": "completed", "output": [{
-                    "type": "message", "id": "msg_pty", "role": "assistant",
-                    "status": "completed", "content": [{
-                        "type": "output_text", "text": "PTY_IMAGE_ACCEPTED",
-                        "annotations": []}]}]}}
+            event = {
+                "type": "response.completed",
+                "response": {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "id": "msg_pty",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [
+                                {
+                                    "type": "output_text",
+                                    "text": "PTY_IMAGE_ACCEPTED",
+                                    "annotations": [],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
             data = ("data: " + json.dumps(event) + "\r\n\r\n").encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -69,28 +102,47 @@ class Model(BaseHTTPRequestHandler):
 
 class Terminal:
     """每次应用进程拥有独立PTY，校验关闭后的termios"""
+
     def __init__(self, root, config, journal):
         self.master, self.slave = pty.openpty()
         self.original = termios.tcgetattr(self.slave)
-        fcntl.ioctl(self.slave, termios.TIOCSWINSZ,
-                    struct.pack("HHHH", 35, 120, 0, 0))
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
+
         def setup():
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-        self.process = subprocess.Popen([
-            str(BINARY), "--config", str(config), "--journal", str(journal),
-            "--workspace", str(root), "--log-dir", str(root / "logs")],
-            stdin=self.slave, stdout=self.slave, stderr=self.slave,
-            preexec_fn=setup, env={**os.environ, "TERM": "xterm-256color",
-                                  "XDG_STATE_HOME": str(root / "state")})
+
+        self.process = subprocess.Popen(
+            [
+                str(BINARY),
+                "--config",
+                str(config),
+                "--journal",
+                str(journal),
+                "--workspace",
+                str(root),
+                "--log-dir",
+                str(root / "logs"),
+            ],
+            stdin=self.slave,
+            stdout=self.slave,
+            stderr=self.slave,
+            preexec_fn=setup,
+            env={
+                **os.environ,
+                "TERM": "xterm-256color",
+                "XDG_STATE_HOME": str(root / "state"),
+            },
+        )
         self.screen = pyte.Screen(120, 35)
         self.stream = pyte.ByteStream(self.screen)
         self.output = bytearray()
 
     def visible(self):
-        return "\n".join("".join(self.screen.buffer[y][x].data
-                               for x in range(self.screen.columns))
-                         for y in range(self.screen.lines))
+        return "\n".join(
+            "".join(self.screen.buffer[y][x].data for x in range(self.screen.columns))
+            for y in range(self.screen.lines)
+        )
 
     def wait(self, check, label):
         deadline = time.monotonic() + 15
@@ -132,11 +184,17 @@ def main():
     """必须由调用方先建立隔离显示服务，禁止覆盖用户剪贴板"""
     backend = os.environ["NEXT_AGENTS_ISOLATED_CLIPBOARD"]
     assert backend in ("wayland", "x11")
-    command = (["wl-copy", "--foreground", "--type", "image/png"]
-               if backend == "wayland" else
-               ["xclip", "-selection", "clipboard", "-t", "image/png", "-i", "-quiet"])
-    owner = subprocess.Popen(command, stdin=subprocess.PIPE,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    command = (
+        ["wl-copy", "--foreground", "--type", "image/png"]
+        if backend == "wayland"
+        else ["xclip", "-selection", "clipboard", "-t", "image/png", "-i", "-quiet"]
+    )
+    owner = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     owner.stdin.write(png())
     owner.stdin.close()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
@@ -147,13 +205,35 @@ def main():
         with tempfile.TemporaryDirectory(prefix="next-images-pty-") as directory:
             root = Path(directory)
             config = root / "config.json"
-            config.write_text(json.dumps({"version": 2, "roles": [{
-                "name": "reader", "system_prompt": "只回复文字", "tools": []}],
-                "providers": [{"name": "local", "adapter": "openai-responses",
-                    "endpoint": f"http://127.0.0.1:{server.server_port}/responses",
-                    "models": [{"name": "vision", "model": "vision",
-                        "context_length": 64000, "max_output_tokens": 1024,
-                        "input_modalities": ["text", "image"]}]}]}))
+            config.write_text(
+                json.dumps(
+                    {
+                        "roles": [
+                            {
+                                "name": "reader",
+                                "system_prompt": "只回复文字",
+                                "tools": [],
+                            }
+                        ],
+                        "providers": [
+                            {
+                                "name": "local",
+                                "adapter": "openai-responses",
+                                "endpoint": f"http://127.0.0.1:{server.server_port}/responses",
+                                "models": [
+                                    {
+                                        "name": "vision",
+                                        "model": "vision",
+                                        "context_length": 64000,
+                                        "max_output_tokens": 1024,
+                                        "input_modalities": ["text", "image"],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                )
+            )
             journal = root / "journal.jsonl"
             terminal = Terminal(root, config, journal)
             terminal.wait(lambda: b"NEXT / AGENTS" in terminal.output, "启动")
@@ -172,23 +252,42 @@ def main():
             terminal.wait(lambda: terminal.visible().count("[附件1") >= 2, "共享窗口")
             terminal.send(b"PTY_IMAGE_SEND\r")
             terminal.wait(lambda: Model.calls == 1, "真实模型图片请求")
-            terminal.wait(lambda: any(task["state"] == "AwaitingReview"
-                for task in snapshot(journal).get("tasks", {}).values()), "正常完成")
+            terminal.wait(
+                lambda: any(
+                    task["state"] == "AwaitingReview"
+                    for task in snapshot(journal).get("tasks", {}).values()
+                ),
+                "正常完成",
+            )
             terminal.wait(lambda: "PTY_IMAGE_ACCEPTED" in terminal.visible(), "正文")
             terminal.close()
             terminal = None
             saved = snapshot(journal)
-            usage = next(record["context_usage"]
-                         for run in saved["runs"].values()
-                         for record in run["requests"])
+            usage = next(
+                record["context_usage"]
+                for run in saved["runs"].values()
+                for record in run["requests"]
+            )
             assert sum(part["tokens"] for part in usage["segments"]) == usage["input"]
-            assert next(part["tokens"] for part in usage["segments"]
-                        if part["part"] == "Image") > 0
-            assert any(message.get("blocks") for session in saved["sessions"].values()
-                       for message in session["messages"] if message["role"] == "user")
+            assert (
+                next(
+                    part["tokens"]
+                    for part in usage["segments"]
+                    if part["part"] == "Image"
+                )
+                > 0
+            )
+            assert any(
+                message.get("blocks")
+                for session in saved["sessions"].values()
+                for message in session["messages"]
+                if message["role"] == "user"
+            )
             assert "base64" not in journal.read_text()
             terminal = Terminal(root, config, journal)
-            terminal.wait(lambda: "PTY_IMAGE_ACCEPTED" in terminal.visible(), "历史恢复")
+            terminal.wait(
+                lambda: "PTY_IMAGE_ACCEPTED" in terminal.visible(), "历史恢复"
+            )
             assert Model.calls == 1, "恢复不能自动重放模型或工具"
             terminal.close()
             terminal = None

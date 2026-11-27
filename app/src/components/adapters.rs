@@ -64,7 +64,8 @@ pub(super) async fn preflight(
         }
         descriptor.validate()?;
         for provider in providers.iter().filter(|provider| {
-            provider.adapter == *api_type && provider.adapter_version == *version
+            provider.adapter == *api_type
+                && (provider.adapter_version == 0 || provider.adapter_version == *version)
         }) {
             next_agent::components::adapter::validate(&descriptor, provider)?;
             for model in &provider.models {

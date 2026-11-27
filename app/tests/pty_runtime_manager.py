@@ -32,9 +32,7 @@ class Model(BaseHTTPRequestHandler):
         self.end_headers()
         event = {"choices": [{"delta": {"content": "RUNTIME_MODEL_OK"}}]}
         self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
-        self.wfile.write(
-            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
-        )
+        self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
@@ -152,15 +150,12 @@ def main():
         "screens": {},
     }
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="runtime-manager-"
-        ) as temporary:
+        with tempfile.TemporaryDirectory(prefix="runtime-manager-") as temporary:
             root = Path(temporary)
             package = "runtime_pty_" + root.name.replace("-", "_")
             terminal = Terminal(
                 root,
                 {
-                    "version": 2,
                     "roles": [
                         {
                             "name": "reader",
@@ -228,18 +223,14 @@ def main():
                     row = (
                         next(
                             i
-                            for i, line in enumerate(
-                                terminal.visible().splitlines()
-                            )
+                            for i, line in enumerate(terminal.visible().splitlines())
                             if "Builder · local/runtime" in line
                         )
                         + 2
                     )
                     terminal.send(f"\x1b[<0;5;{row}M\x1b[<0;5;{row}m")
                     terminal.send("\x1b[200~" + text + "\x1b[201~")
-                    terminal.until(
-                        lambda: text in terminal.visible(), "命令草稿可见"
-                    )
+                    terminal.until(lambda: text in terminal.visible(), "命令草稿可见")
                     terminal.send("\r")
                     terminal.until(lambda: marker in terminal.visible(), text)
 
@@ -259,16 +250,12 @@ def main():
                     "组件 late-runtime 已加载",
                 )
                 command("/component list ", "受管组件清单已更新")
-                terminal.until(
-                    lambda: inventory_line(), "Manager真实原生树Active"
-                )
+                terminal.until(lambda: inventory_line(), "Manager真实原生树Active")
                 first = inventory_line()
                 evidence["screens"]["loaded"] = terminal.visible()
                 evidence["first"] = first
                 write_manifest("RuntimeTwo")
-                command(
-                    "/component reload late-runtime", "组件 late-runtime 已加载"
-                )
+                command("/component reload late-runtime", "组件 late-runtime 已加载")
                 command("/component list ", "受管组件清单已更新")
                 terminal.until(
                     lambda: inventory_line() and inventory_line() != first,
@@ -277,9 +264,7 @@ def main():
                 second = inventory_line()
                 evidence["second"] = second
                 evidence["screens"]["reloaded"] = terminal.visible()
-                command(
-                    "/component unload late-runtime", "组件 late-runtime 已退役"
-                )
+                command("/component unload late-runtime", "组件 late-runtime 已退役")
                 command("/component list ", "受管组件清单已更新")
                 terminal.until(
                     lambda: "保留代码租约" in terminal.visible()

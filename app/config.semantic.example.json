@@ -1,5 +1,4 @@
 {
-  "version": 2,
   "roles": [{
     "name": "reviewer",
     "system_prompt": "先检索项目证据，再回答问题；来源不足时明确说明",

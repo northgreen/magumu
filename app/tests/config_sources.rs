@@ -134,10 +134,10 @@ fn intermediate_layers_check_shape_and_final_layer_checks_cross_field_invariants
         SourceErrorKind::InvalidConfig
     );
     write(&global, r#"{"version":1}"#);
-    write(&local, r#"{"version":2}"#);
+    write(&local, r#"{}"#);
     assert_eq!(
         load_config(&selection).unwrap_err().kind,
-        SourceErrorKind::InvalidConfig
+        SourceErrorKind::RemovedConfigVersion
     );
 }
 #[test]
@@ -220,7 +220,6 @@ fn strict_layers_reject_null_unknown_duplicate_and_bad_version() {
         r#"{"providers":null}"#,
         r#"{"typo":1}"#,
         r#"{"max_agents":0}"#,
-        r#"{"version":1}"#,
         r#"{"roles":[{"name":"r","system_prompt":"r","tools":[],"typo":1}]}"#,
     ] {
         write(&path, text);
@@ -228,6 +227,13 @@ fn strict_layers_reject_null_unknown_duplicate_and_bad_version() {
             load_config(&selection).unwrap_err().kind,
             SourceErrorKind::InvalidConfig,
             "{text}"
+        );
+    }
+    for version in [1, 2] {
+        write(&path, &json!({"version": version}).to_string());
+        assert_eq!(
+            load_config(&selection).unwrap_err().kind,
+            SourceErrorKind::RemovedConfigVersion
         );
     }
     write(&path, r#"{"max_steps":1,"max_steps":2}"#);

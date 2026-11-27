@@ -1,4 +1,4 @@
-//! 严格version1键位定义与覆盖规则；合并后统一验证，再交给匹配器编译发布
+//! 严格无版本键位定义与覆盖规则；合并后统一验证并编译发布
 use super::{key_name, parse_key};
 use next_agent::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 用户文件及注册贡献的键位定义；协议DTO版本与文件version不是同一字段
 #[derive(schemars::JsonSchema)]
 pub struct Config {
-    /// 文件版本，必须为1
-    #[schemars(extend("const" = 1))]
+    /// 内部DTO标记；用户文件按当前声明解析。
+    #[serde(skip, default = "one")]
+    #[schemars(skip)]
     pub version: u32,
     /// 半截序列超时毫秒数；None不自动超时，Some(0)无效
     #[serde(default)]

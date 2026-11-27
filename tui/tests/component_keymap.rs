@@ -66,8 +66,7 @@ async fn semantic_insert_rebases_shared_view_cursors_once_and_browse_mode_reject
         );
         assert!(snapshot.buffers.iter().any(|buffer| buffer.text == "xabcd"));
         let config =
-            serde_json::from_str(r#"{"version":1,"global":[{"keys":["F2"],"mode":"browse"}]}"#)
-                .unwrap();
+            serde_json::from_str(r#"{"global":[{"keys":["F2"],"mode":"browse"}]}"#).unwrap();
         desktop
             .dispatch(InputAction::ConfigureKeymap(config))
             .await
@@ -97,7 +96,6 @@ async fn safety_bindings_can_be_reassigned_without_a_hidden_ctrl_d_bypass() {
     async fn scenario() {
         let (app, desktop, _dir) = setup().await;
         let config = serde_json::from_value(serde_json::json!({
-            "version": 1,
             "global": [
                 {"keys": ["Ctrl+d"], "consume": true},
                 {"keys": ["F10"], "action": "ui.quit"},
@@ -235,7 +233,6 @@ async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_binding
         let (app, desktop, _dir) = setup().await;
         let original = desktop.inspect().await.unwrap().focused.unwrap();
         let config = serde_json::from_value(serde_json::json!({
-            "version": 1,
             "modes": {
                 "edit": {"bindings": [{"keys": ["F2"], "mode": "browse"}]},
                 "browse": {"bindings": [{"keys": ["F3"], "mode": "edit"}]},
@@ -273,10 +270,9 @@ async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_binding
                 .iter()
                 .any(|buffer| buffer.text == "a")
         );
-        let invalid = serde_json::from_str(
-            r#"{"version":1,"global":[{"keys":["F2"],"action":"missing.action"}]}"#,
-        )
-        .unwrap();
+        let invalid =
+            serde_json::from_str(r#"{"global":[{"keys":["F2"],"action":"missing.action"}]}"#)
+                .unwrap();
         assert!(
             desktop
                 .dispatch(InputAction::ConfigureKeymap(invalid))

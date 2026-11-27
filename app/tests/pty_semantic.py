@@ -46,9 +46,7 @@ def semantic_model(origin, operation, dimensions):
     return {
         "provider": "local",
         "endpoint": origin + "/" + operation,
-        "model": (
-            "embedding-local" if operation == "embeddings" else "rerank-local"
-        ),
+        "model": ("embedding-local" if operation == "embeddings" else "rerank-local"),
         "interface": "knowledge.semantic/v1",
         "dimensions": dimensions,
         "generation": 1,
@@ -64,7 +62,6 @@ def semantic_model(origin, operation, dimensions):
 def configuration(origin, checker=False):
     """关闭阶段也显式填写完整knowledge，独立于retrieval开关。"""
     config = {
-        "version": 2,
         "roles": [
             {
                 "name": "reader",
@@ -85,9 +82,7 @@ def configuration(origin, checker=False):
                     {
                         "name": "chat",
                         "model": (
-                            "frontend-condition"
-                            if checker
-                            else "frontend-semantic"
+                            "frontend-condition" if checker else "frontend-semantic"
                         ),
                         "context_length": 65536,
                         "max_output_tokens": 4096,
@@ -220,9 +215,7 @@ def input_samples(terminal, label, gate=None):
             label,
             terminal.visible(),
         )
-        if len(sent) < SAMPLE_COUNT and now >= (
-            start + len(sent) * INTER_KEY_SECONDS
-        ):
+        if len(sent) < SAMPLE_COUNT and now >= (start + len(sent) * INTER_KEY_SECONDS):
             sent.append(time.perf_counter())
             terminal.send(letters[len(sent) - 1])
         terminal.pump(timeout=0.002)
@@ -373,21 +366,15 @@ def registered_checker(root, fixture, evidence):
     try:
         terminal.wait_text("Builder")
         observe_quiet(terminal, fixture, 0.5, 10)
-        terminal.submit(
-            "write the explicitly registered external-condition note"
-        )
+        terminal.submit("write the explicitly registered external-condition note")
         terminal.wait_text("PTY_NOTE_PENDING_OK")
         terminal.completed(1)
         assert len(fixture.requests) == 12, fixture.requests
-        before = next(
-            entry for entry in entries(root) if entry["content"] == NOTE
-        )
+        before = next(entry for entry in entries(root) if entry["content"] == NOTE)
         assert before["state"] == "Pending", before
         # 注册存在且note已Pending；跨两个未来调度周期仍没有HEAD或维护模型请求。
         observe_quiet(terminal, fixture, 1.8, 12)
-        assert not any(
-            path == "/condition-ready" for path, _ in fixture.requests
-        )
+        assert not any(path == "/condition-ready" for path, _ in fixture.requests)
         terminal.close()
     finally:
         terminal.dispose()
@@ -410,9 +397,7 @@ def registered_checker(root, fixture, evidence):
             )
 
         terminal.until(observed_pending, "真实HEAD观测未成立条件")
-        pending = next(
-            entry for entry in entries(root) if entry["content"] == NOTE
-        )
+        pending = next(entry for entry in entries(root) if entry["content"] == NOTE)
         assert pending["state"] == "Pending", pending
         assert pending["id"] == before["id"]
         assert fixture.chats["frontend-condition"] == 2, "重启不能重放前台模型"
@@ -426,9 +411,7 @@ def registered_checker(root, fixture, evidence):
             )
 
         terminal.until(surfaced, "外部HTTP信号使持久note Ready")
-        after = next(
-            entry for entry in entries(root) if entry["content"] == NOTE
-        )
+        after = next(entry for entry in entries(root) if entry["content"] == NOTE)
         assert after["revision"] == before["revision"] + 1, after
         assert "204" in after["verification"]["Verified"]["evidence"], after
         assert any(
@@ -467,9 +450,7 @@ def main():
     }
     fixture = Loopback()
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="next-semantic-pty-"
-        ) as temporary:
+        with tempfile.TemporaryDirectory(prefix="next-semantic-pty-") as temporary:
             root = Path(temporary)
             semantic_and_git(root / "semantic", fixture, evidence)
             registered_checker(root / "condition", fixture, evidence)

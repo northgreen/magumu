@@ -22,7 +22,7 @@
 }
 ```
 
-这是 Provider 片段，需放在严格 version2 应用配置的 providers 中。启用 discovery 的 Provider 可以暂时没有正式模型。discovery 省略或 null 表示不启用；声明对象时 endpoint 必填，三个限额可以省略。实际约束与中文参考由同一 Schema 生成
+这是 Provider 片段，需放在严格应用配置的 providers 中。启用 discovery 的 Provider 可以暂时没有正式模型。discovery 省略或 null 表示停用；声明对象时 endpoint 必填，三个限额可以省略。实际约束与中文参考由同一 Schema 生成
 
 Provider 所选 Adapter 必须显式导出可选发现能力。内置 Chat Completions 提供 OpenAI models codec；其他 API type 只有在自己的组件声明同一发现协议并提供实现后才可使用。宿主不根据域名、地址或 API 名称猜测支持情况
 

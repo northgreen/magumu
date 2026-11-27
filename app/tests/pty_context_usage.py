@@ -24,11 +24,16 @@ class Model(BaseHTTPRequestHandler):
             + json.dumps({"choices": [{"delta": {"content": "CONTEXT_USAGE_VISIBLE"}}]})
             + "\n\n"
             + "data: "
-            + json.dumps({"choices": [], "usage": {
-                "prompt_tokens": 1000,
-                "completion_tokens": 10,
-                "prompt_tokens_details": {"cached_tokens": 512},
-            }})
+            + json.dumps(
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": 1000,
+                        "completion_tokens": 10,
+                        "prompt_tokens_details": {"cached_tokens": 512},
+                    },
+                }
+            )
             + "\n\n"
             + "data: [DONE]\n\n"
         ).encode()
@@ -47,7 +52,6 @@ def main():
         with tempfile.TemporaryDirectory(prefix="next-ctx-usage-pty-") as folder:
             root = Path(folder)
             config = {
-                "version": 2,
                 "roles": [
                     {
                         "name": "reader",

@@ -112,7 +112,7 @@ async fn register_probe(
         .await
         .unwrap();
     let config = serde_json::from_str(
-        r#"{"version":1,"global":[{
+        r#"{"global":[{
             "keys":["F2"],"action":"example.slow","args":"request"
         }]}"#,
     )

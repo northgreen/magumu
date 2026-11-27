@@ -12,7 +12,6 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
     std::fs::write(dir.path().join("proof.txt"), "observable").unwrap();
     std::fs::write(dir.path().join("prompt.md"), "只读检查工作区").unwrap();
     let mut config = serde_json::json!({
-        "version": 2,
         "roles": [
             {
                 "name": "reader",
@@ -28,7 +27,8 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
     std::fs::write(dir.path().join("config.json"), config.to_string()).unwrap();
     std::fs::write(
         dir.path().join("keys.json"),
-        r#"{"Ctrl+j":"newline","F10":"quit"}"#,
+        r#"{"global":[{"keys":["Ctrl+j"],"action":"edit.newline"},
+            {"keys":["F10"],"action":"ui.quit"}]}"#,
     )
     .unwrap();
     let output = model
@@ -85,7 +85,6 @@ fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_
     )
     .unwrap();
     let config = serde_json::json!({
-        "version": 2,
         "roles": [{"name": "reader", "system_prompt": "只读测试", "tools": []}],
         "providers": [],
         "components": [

@@ -10,7 +10,7 @@
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
   传递，包含授权来源、模型超时与知识错误；不要求业务 JSON 实现证明，
   不改变已有 wire 身份、字段及指纹
-- `config.rs`/`config/providers.rs`：严格版本2 JSON，providers分离连接策略与模型身份/预算；无旧格式转换。提示词路径相对配置文件解析，显式工具白名单和权限标志。context_limit/output_reserve仅是直接注入本地模型的程序内测试默认值，不接受对应磁盘字段；Provider模型预算始终来自Model定义
+- `config.rs`/`config/providers.rs`：严格无版本JSON，拒绝根version与Provider.adapter_version；Provider按实际已发布名称解析major，歧义报错。providers分离连接策略与模型身份/预算。提示词路径相对配置文件解析，显式工具白名单和权限标志。context_limit/output_reserve仅是程序内测试默认值；Provider预算来自Model定义
 - `model_catalog/`定义纯数据目录、三态RawModelDeclaration与逐字段来源；AgentSettings的Serde和配置Reader先完成引用与覆盖解析，再构造有确定身份/预算的ModelConfig。模型ID按第一个斜杠拆分，name省略默认远端ID；跨目录同身份拒绝。配置说明仅从Schema导出
 - `model_selection/`是身份缺失的唯一选择器：requested→当前默认→实际core目录发布顺序首项。default_model与SetDefaultModel只作用于之后的选择，Snapshot包含来源及选择记录；HTTP错误和在途Run不会触发切换。无模型保留agent，调度失败返回NoAvailableModel且不创建Run
 - `config/declarations.rs::AgentSettings`是角色、Provider、调度、检索与Lua工具字段/默认/文档的唯一声明；`Config`仅flatten组合它和其他所有者段，Deref保留借用字段访问。移动字段须经`config.agent`。Schema从同一类型派生，程序内测试预算serde/schema均skip；Reader apply保留已注入预算

@@ -27,9 +27,7 @@ class Model(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        request = json.loads(
-            self.rfile.read(int(self.headers["Content-Length"]))
-        )
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         results = [m for m in request["messages"] if m["role"] == "tool"]
         if results:
             OBSERVED["projected"] = any(
@@ -45,7 +43,7 @@ class Model(BaseHTTPRequestHandler):
             name = next(
                 t["function"]["name"]
                 for t in request["tools"]
-                    if t["function"]["description"].startswith("读取UTF-8")
+                if t["function"]["description"].startswith("读取UTF-8")
             )
             delta = {
                 "tool_calls": [
@@ -78,16 +76,11 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="next-agents-long-"
-        ) as directory:
+        with tempfile.TemporaryDirectory(prefix="next-agents-long-") as directory:
             root = Path(directory)
             for i in range(4):
-                (root / f"doc{i}.md").write_text(
-                    "中文文档 原始内容与代码符号\n" * 500
-                )
+                (root / f"doc{i}.md").write_text("中文文档 原始内容与代码符号\n" * 500)
             config = {
-                "version": 2,
                 "roles": [
                     {
                         "name": "reader",
@@ -117,9 +110,7 @@ def main():
             journal = root / "session.jsonl"
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
-            fcntl.ioctl(
-                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0)
-            )
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
 
             def setup():
                 os.setsid()
@@ -127,7 +118,9 @@ def main():
 
             process = subprocess.Popen(
                 [
-                    os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
+                    os.environ.get(
+                        "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                    ),
                     "--config",
                     str(path),
                     "--journal",

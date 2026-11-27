@@ -90,7 +90,7 @@ fn standalone_keymap_and_startup_have_real_check_and_documentation_entries() {
         assert_eq!(schema["$schema"], composition_config::DRAFT);
         success(&run(root, &["config", "docs", "--component", component]));
     }
-    std::fs::write(root.join("keys.json"), r#"{"version":1}"#).unwrap();
+    std::fs::write(root.join("keys.json"), r#"{}"#).unwrap();
     success(&run(
         root,
         &[
@@ -203,4 +203,35 @@ fn responses_uses_its_own_offline_parameters_and_keeps_adapters_open() {
     document["providers"][0]["adapter"] = json!("third-party-fixture");
     success(&check(&document));
     assert!(!root.join("state").exists());
+}
+
+#[test]
+fn removed_user_version_fields_have_actionable_source_errors() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let base = serde_json::to_value(Config::demo()).unwrap();
+    for (field, document) in [
+        ("version", {
+            let mut document = base.clone();
+            document["version"] = json!(2);
+            document
+        }),
+        ("adapter_version", {
+            let mut document = base.clone();
+            document["providers"] = json!([{
+                "name": "fixture",
+                "adapter": "openai-responses",
+                "adapter_version": 3,
+                "endpoint": "http://127.0.0.1:9/responses",
+                "models": []
+            }]);
+            document
+        }),
+    ] {
+        std::fs::write(root.join("old.json"), document.to_string()).unwrap();
+        let output = run(root, &["config", "check", "--config", "old.json"]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("请删除") && error.contains(field), "{error}");
+    }
 }

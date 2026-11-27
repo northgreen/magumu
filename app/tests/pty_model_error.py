@@ -21,14 +21,19 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def usage_frame():
     """合成供应商用量，仅验证协议与显示，不代表真实服务命中率。"""
-    return "\n\ndata: " + json.dumps({"choices": [], "usage": {
-        "prompt_tokens": 100,
-        "completion_tokens": 4,
-        "prompt_tokens_details": {
-            "cached_tokens": 60,
-            "cache_write_tokens": 10,
-        },
-    }})
+    return "\n\ndata: " + json.dumps(
+        {
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 4,
+                "prompt_tokens_details": {
+                    "cached_tokens": 60,
+                    "cache_write_tokens": 10,
+                },
+            },
+        }
+    )
 
 
 class Model(BaseHTTPRequestHandler):
@@ -41,9 +46,7 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         Model.request_count += 1
-        request = json.loads(
-            self.rfile.read(int(self.headers["Content-Length"]))
-        )
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert len(request.get("prompt_cache_key", "")) == 64
         assert request.get("stream_options") == {"include_usage": True}
         if request["model"] == "truncated-model":
@@ -54,16 +57,10 @@ class Model(BaseHTTPRequestHandler):
             body = (
                 "data: "
                 + json.dumps(
-                    {
-                        "choices": [
-                            {"delta": {"content": "VISIBLE_PARTIAL_REPLY"}}
-                        ]
-                    }
+                    {"choices": [{"delta": {"content": "VISIBLE_PARTIAL_REPLY"}}]}
                 )
                 + "\n\ndata: "
-                + json.dumps(
-                    {"choices": [{"delta": {}, "finish_reason": "length"}]}
-                )
+                + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]})
                 + usage_frame()
                 + "\n\ndata: [DONE]\n\n"
             ).encode()
@@ -71,20 +68,14 @@ class Model(BaseHTTPRequestHandler):
         elif request["model"] == "invalid-model":
             status = 400
             body = json.dumps(
-                {
-                    "error": {
-                        "message": "Unsupported model name; use valid-model"
-                    }
-                }
+                {"error": {"message": "Unsupported model name; use valid-model"}}
             ).encode()
             content_type = "application/json"
         else:
             status = 200
             body = (
                 "data: "
-                + json.dumps(
-                    {"choices": [{"delta": {"content": "模型已连接"}}]}
-                )
+                + json.dumps({"choices": [{"delta": {"content": "模型已连接"}}]})
                 + usage_frame()
                 + usage_frame()
                 + "\n\ndata: [DONE]\n\n"
@@ -103,15 +94,10 @@ def main(truncated=False):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="next-agents-error-"
-        ) as directory:
+        with tempfile.TemporaryDirectory(prefix="next-agents-error-") as directory:
             root = Path(directory)
-            endpoint = (
-                f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
-            )
+            endpoint = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
             config = {
-                "version": 2,
                 "roles": [
                     {
                         "name": "reader",
@@ -124,10 +110,12 @@ def main(truncated=False):
                         "name": "local",
                         "adapter": "openai-chat-completions",
                         "endpoint": endpoint,
-                        "options": {"prompt_cache": {
-                            "key_mode": "enabled",
-                            "stream_usage": True,
-                        }},
+                        "options": {
+                            "prompt_cache": {
+                                "key_mode": "enabled",
+                                "stream_usage": True,
+                            }
+                        },
                         "models": [
                             {
                                 "name": "bad",
@@ -159,9 +147,7 @@ def main(truncated=False):
             journal = root / "session.jsonl"
             master, slave = pty.openpty()
             original = termios.tcgetattr(slave)
-            fcntl.ioctl(
-                slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0)
-            )
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
 
             def setup():
                 os.setsid()
@@ -169,7 +155,9 @@ def main(truncated=False):
 
             process = subprocess.Popen(
                 [
-                    os.environ.get("NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")),
+                    os.environ.get(
+                        "NEXT_AGENTS_BIN", str(ROOT / "target/debug/next-agents")
+                    ),
                     "--config",
                     str(config_path),
                     "--journal",
@@ -200,9 +188,7 @@ def main(truncated=False):
             def visible():
                 # 宽字增量覆盖可能保留空stub；按实际VT单元格投影，避免索引空串。
                 return "\n".join(
-                    "".join(
-                        screen.buffer[y][x].data for x in range(screen.columns)
-                    )
+                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
                     for y in range(screen.lines)
                 ).encode()
 
@@ -258,9 +244,9 @@ def main(truncated=False):
                         next(iter(snapshot()["runs"].values()))["text"]
                         == "VISIBLE_PARTIAL_REPLY"
                     )
-                    finish = next(iter(snapshot()["runs"].values()))[
-                        "requests"
-                    ][-1]["finish"]
+                    finish = next(iter(snapshot()["runs"].values()))["requests"][-1][
+                        "finish"
+                    ]
                     assert finish == {
                         "reason": "length",
                         "raw_reason": "length",
@@ -287,30 +273,39 @@ def main(truncated=False):
                 until(lambda: "模型已连接".encode() in visible())
                 until(lambda: "缓存 60/100 · 写 10".encode() in visible())
                 completed = next(
-                    run for run in snapshot()["runs"].values()
+                    run
+                    for run in snapshot()["runs"].values()
                     if run["state"] == "Completed"
                 )
                 assert completed["input_tokens"] == 100
                 assert completed["requests"][-1]["usage"]["cache_read"] == 60
                 os.write(master, b"\x1b[18~")
-                until(lambda: "物化代次".encode() in visible()
-                      and b"M0" in visible() and b"M1" in visible())
+                until(
+                    lambda: "物化代次".encode() in visible()
+                    and b"M0" in visible()
+                    and b"M1" in visible()
+                )
                 os.write(master, b"\x1b")
                 until(lambda: "物化代次".encode() not in visible())
                 before_flush = Model.request_count
                 os.write(master, b"/ctx-flush \r")
-                until(lambda: all(
-                    session["recovery"].get("materialized") is None
-                    for session in snapshot().get("sessions", {}).values()
-                ))
+                until(
+                    lambda: all(
+                        session["recovery"].get("materialized") is None
+                        for session in snapshot().get("sessions", {}).values()
+                    )
+                )
                 assert Model.request_count == before_flush
                 assert len(snapshot()["runs"]) == 2, "刷新不能创建或重放Run"
                 before_inspect = snapshot()
                 os.write(master, b"/inspect context -- PTY_INSPECT_DRAFT\r")
-                until(lambda: b"INSPECT CONTEXT" in visible()
-                      and "没有发送生成请求或提交回收".encode() in visible())
+                until(
+                    lambda: b"INSPECT CONTEXT" in visible()
+                    and "没有发送生成请求或提交回收".encode() in visible()
+                )
                 assert "只读统一上下文预览".encode() in visible()
                 until(lambda: "上下文概览".encode() in visible())
+
                 # 检查实际VT单元格，不能只靠排版函数返回了高亮组就宣称有样式。
                 def label_style(label):
                     for y in range(screen.lines):
@@ -322,17 +317,15 @@ def main(truncated=False):
                                     return row[x].fg, row[x].bg, row[x].bold
                     raise AssertionError(f"检视文字不可见：{label}")
 
-                assert label_style("上下文概览") != label_style("只读统一上下文预览"), (
-                    "概览标题和辅助说明应由主题呈现不同层级"
-                )
+                assert label_style("上下文概览") != label_style(
+                    "只读统一上下文预览"
+                ), "概览标题和辅助说明应由主题呈现不同层级"
                 assert Model.request_count == before_flush
                 assert snapshot()["sessions"] == before_inspect["sessions"]
                 assert snapshot()["runs"] == before_inspect["runs"]
                 os.write(master, b"\x1b")
                 until(lambda: b"INSPECT CONTEXT" not in visible())
-                assert any(
-                    r["state"] == "Failed" for r in snapshot()["runs"].values()
-                )
+                assert any(r["state"] == "Failed" for r in snapshot()["runs"].values())
                 os.write(master, b"\x04")
                 process.wait(timeout=8)
                 assert process.returncode == 0

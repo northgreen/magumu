@@ -1,6 +1,6 @@
 # 动作、模式与按键
 
-键盘、斜杠命令和命令面板使用同一条动作派发链。ActionRegistry（`ui.actions/v2`）管理动作描述与外部处理器；KeymapService（`ui.keymaps/v2`）保存规则目录并发布Config。两者是独立core组件，使用同一个Application；用户配置文件仍是严格version1 JSON
+键盘、斜杠命令和命令面板使用同一条动作派发链。ActionRegistry（`ui.actions/v2`）管理动作描述与外部处理器；KeymapService（`ui.keymaps/v2`）保存规则目录并发布Config。两者是独立core组件，使用同一个Application；用户配置文件是严格无版本JSON，旧根version与扁平键映射明确拒绝
 
 Desktop保存焦点、每个Window的活动Mode、未完成序列和Hydra状态。Buffer共享绑定定义，显示同一个Buffer的两个Window可以分别处于edit和browse；文本共享，模式和视口独立
 
@@ -45,7 +45,6 @@ Alt+1～4切默认视图，Alt+↑↓切agent；F5～8打开工具、差异、�
 
 ```json
 {
-  "version": 1,
   "prefix_timeout_ms": 3000,
   "global": [
     {"keys": ["F2"], "mode": "browse"},

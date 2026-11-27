@@ -51,10 +51,10 @@ fn generated_interface_identities_respect_shared_directory_limits() {
 #[test]
 fn default_adapter_major_matches_the_installed_factory_contract() {
     use components::adapter::{ADAPTER_PROTOCOL_MAJOR, AdapterFactory, OPENAI};
-    // provider() 的 JSON 省略 adapter_version，实际解析默认值。
+    // 磁盘配置保留待解析标记，运行时从实际发布的服务选择major。
     let config = provider("http://localhost/test".into());
-    assert_eq!(config.adapter_version, ADAPTER_PROTOCOL_MAJOR);
-    let contract = components::adapter::contract(OPENAI, config.adapter_version);
+    assert_eq!(config.adapter_version, 0);
+    let contract = components::adapter::contract(OPENAI, ADAPTER_PROTOCOL_MAJOR);
     assert_eq!(
         contract.interface.major,
         AdapterFactory::contract().interface.major
