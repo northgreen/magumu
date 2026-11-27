@@ -57,15 +57,32 @@ impl Driver {
         let executor = driver.runtime.clone();
         executor.spawn(async move {
             loop {
-                tokio::select! {
-                    Some(command) = commands.recv() => driver.command(command),
-                    Some(event) = inbox.recv() => driver.event(event),
+                let changed = tokio::select! {
+                    Some(command) = commands.recv() => {
+                        let readonly = matches!(&command,
+                            Command::DiscoveryRevision(_)
+                            | Command::Providers(..)
+                            | Command::Provider(..)
+                            | Command::Snapshot(_)
+                            | Command::ServiceOwner(..)
+                        );
+                        driver.command(command);
+                        !readonly
+                    },
+                    Some(event) = inbox.recv() => {
+                        driver.event(event);
+                        true
+                    },
                     else => break,
+                };
+                // 纯查询只读单写者已推进的状态；状态变更与完成事件已负责泵。
+                // 查询后的额外全图扫描无法产生新事实，反而拖慢短调用链。
+                if changed {
+                    driver.pump();
+                    driver.publish_discovery();
+                    driver.publish_lifecycle();
                 }
-                driver.pump();
                 driver.flush_waiters();
-                driver.publish_discovery();
-                driver.publish_lifecycle();
                 if driver.state.closing && driver.state.fibers.is_empty() {
                     break;
                 }
