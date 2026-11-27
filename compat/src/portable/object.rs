@@ -1,31 +1,37 @@
 //! 已知对象保留完整指纹和Object Shape；回调保持显式能力方向
 use super::{CallContext, CallEffect, PortableExport};
-use crate::{ComponentValue, Contract, Error, LocalFuture, Result, Shape, Value};
+use crate::{
+    ComponentValue, Contract, ContractDescriptor, Error, LocalFuture, Result, Shape, Value,
+};
 use std::{collections::BTreeMap, marker::PhantomData};
 
 /// 本地Object或实例内外部能力，保留完整契约而不暴露实现
 #[derive(Clone, Debug)]
 pub struct ServiceObject {
     value: Value,
-    contract: Contract,
+    descriptor: ContractDescriptor,
 }
 impl ServiceObject {
     /// 从已授予能力恢复，拒绝普通数据和无描述回调
     pub fn from_value(value: Value) -> Result<Self> {
-        let contract = match &value {
-            Value::Object(object) => object.contract().clone(),
-            Value::Transport(cap) => cap
-                .contract()
-                .cloned()
-                .ok_or(Error::ValueType("object capability"))?,
+        let descriptor = match &value {
+            Value::Object(object) => object.descriptor(),
+            Value::Transport(cap) => ContractDescriptor::new(
+                cap.contract()
+                    .cloned()
+                    .ok_or(Error::ValueType("object capability"))?,
+            )?,
             _ => return Err(Error::ValueType("object capability")),
         };
-        contract.validate()?;
-        Ok(Self { value, contract })
+        Ok(Self { value, descriptor })
     }
     /// 借用冻结描述，不授予其他服务访问权限
     pub fn contract(&self) -> &Contract {
-        &self.contract
+        self.descriptor.contract()
+    }
+    /// 冻结描述的完整指纹；不缓存owner、caller或实时权限检查。
+    pub fn fingerprint(&self) -> &str {
+        self.descriptor.fingerprint()
     }
     /// 转交原能力，不能更换其owner或传输实例
     pub fn into_value(self) -> Value {
@@ -38,16 +44,16 @@ impl ServiceObject {
         method: &str,
         args: Vec<Value>,
     ) -> Result<Value> {
-        self.contract.check_arguments(method, &args)?;
+        self.descriptor.check_arguments(method, &args)?;
         let output = context.invoke(self.value.clone(), method, args).await?;
-        self.contract.check_output(method, &output)?;
+        self.descriptor.check_output(method, &output)?;
         Ok(output)
     }
 }
 impl From<crate::Object> for ServiceObject {
     fn from(object: crate::Object) -> Self {
         Self {
-            contract: object.contract().clone(),
+            descriptor: object.descriptor(),
             value: Value::Object(object),
         }
     }
@@ -69,7 +75,7 @@ impl<T: PortableExport> Clone for ServiceRef<T> {
 impl<T: PortableExport> ServiceRef<T> {
     /// 对比完整指纹，不只比较方法名或Rust TypeId
     pub fn new(object: ServiceObject) -> Result<Self> {
-        if object.contract.fingerprint()? != T::contract_fingerprint()?.as_ref() {
+        if object.fingerprint() != T::contract_fingerprint()?.as_ref() {
             return Err(Error::ContractMismatch("portable reference".into()));
         }
         Ok(Self {

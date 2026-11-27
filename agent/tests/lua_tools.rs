@@ -94,6 +94,14 @@ async fn isolated_finite_c_call_does_not_busy_poll_the_host_thread() {
             let host_cpu = thread_cpu() - cpu;
             cancel.cancel();
             let result = call.await;
+            let status = app.status().await.unwrap();
+            assert!(
+                status
+                    .fibers
+                    .iter()
+                    .all(|fiber| { fiber.name != "lua-tool-call" && fiber.name != "tool-io" }),
+                "工具返回前必须排空VM及输入输出作用域: {status:?}"
+            );
             drop(registration);
             host.close().await.unwrap();
             app.shutdown().await.unwrap();

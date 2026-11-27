@@ -22,9 +22,15 @@ GuestContext::invoke在进入core.effect前同时检查caller目录与Endpoint�
 值校验成功路径只借用地址段，错误时再生成完整InvalidValue.path；字段集合、名义身份和深度预算保持严格。生成接口通过ExportObject::contract_fingerprint复用固定身份的成功指纹，不缓存对象/owner/权限；new_at的不同运行时身份仍计算完整契约指纹，不能复用默认身份结果
 ContractDescriptor构造时完整校验并冻结类型图及规范指纹，
 调用只省略不可变描述的重复验证，实际值仍逐字段检查。
+ServiceObject沿用本地Object的同一冻结Descriptor，传输能力在恢复边界
+构造受检Descriptor；中立客户端比较完整冻结指纹，克隆共享类型图。
+中立调用同样复用Descriptor检查实际值，权限与owner租约仍逐调用实时校验
 生成接口复用固定DTO描述；动态身份各自生成完整描述，最多缓存64项。
 描述缓存不含Object、owner、caller、目录或CallLease；
 可变Contract的公开check方法仍每次验证描述
+Object受管分派在输入校验后和输出校验前交还LocalSet调度权，
+大型Journal/Reader连续就绪调用须给快照与取消观察运行机会；
+代码租约及Effect.undo跨该边界保留，值校验仍完整执行
 portable_contract不使用静态堆缓存：可卸载模块中的Rust静态值没有自动卸载析构，避免描述图跨每次映像加载遗留。宿主本地固定接口的描述缓存与此边界区分
 - `object.rs`：自描述对象与所属代次租约，输入先校验、输出失败保留逆操作
 - `convert.rs`：ComponentValue、ExportObject、类型化ObjectRef与TypedEffect；宏实现位于compat-macros

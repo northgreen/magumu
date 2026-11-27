@@ -217,8 +217,8 @@ pub(super) fn client(client: &Ident, ty: &Type, methods: &[TokenStream]) -> Toke
             ) -> ::composition_compat::Result<Self> {
                 use ::composition_compat::ExportObject;
                 let object = object.into();
-                let expected = <#ty as ExportObject>::contract_at(interface);
-                if object.contract().fingerprint()? != expected.fingerprint()? {
+                let expected = <#ty as ExportObject>::contract_descriptor_at(interface)?;
+                if object.fingerprint() != expected.fingerprint() {
                     return Err(::composition_compat::Error::ContractMismatch(
                         "portable client".into(),
                     ));

@@ -295,7 +295,7 @@ impl Worker {
                     finish: None,
                     model: prepared.model_name.clone(),
                     system_prompt: request.messages[0].content.clone(),
-                    tools: request.tools.clone(),
+                    tools: request.tools.clone().into(),
                     context_revision: prepared.session.context_revision,
                     runtime_context: crate::runtime_context_message(&prepared.live).content,
                 },

@@ -22,10 +22,10 @@ pub struct Interfaces(Arc<RwLock<InterfaceRegistry>>);
 struct InterfaceRegistry {
     capabilities: BTreeMap<String, crate::Object>,
     grants: Vec<crate::CapabilityGrant>,
-    metadata_contracts: BTreeMap<String, crate::Contract>,
+    metadata_contracts: BTreeMap<String, crate::ContractDescriptor>,
     policies: BTreeMap<String, PolicyAdapter>,
     keys: BTreeMap<String, Key<Service>>,
-    contracts: BTreeMap<String, crate::Contract>,
+    contracts: BTreeMap<String, crate::ContractDescriptor>,
     native: BTreeMap<String, NativeInterface>,
 }
 type PolicyAdapter = Arc<
@@ -44,7 +44,7 @@ impl Interfaces {
             .expect("interface lock")
             .contracts
             .values()
-            .cloned()
+            .map(|descriptor| descriptor.contract().clone())
             .collect()
     }
     /// 复用显式授予接口的服务槽；保留描述发现，但不给出其余服务的解析能力
@@ -179,7 +179,7 @@ impl Interfaces {
     {
         let contract = S::contract();
         let name = contract.interface.key();
-        contract.validate()?;
+        let descriptor = crate::ContractDescriptor::new(contract.clone())?;
         let mut metadata_types = BTreeMap::new();
         let metadata_shape = M::shape(&mut metadata_types);
         let metadata_contract = crate::Contract {
@@ -193,7 +193,7 @@ impl Interfaces {
                 },
             )]),
         };
-        metadata_contract.validate()?;
+        let metadata_contract = crate::ContractDescriptor::new(metadata_contract)?;
         let resolve = Arc::new(
             move |ctx: GuestContext| -> crate::LocalFuture<Result<crate::Object>> {
                 let dispatcher = dispatcher.clone();
@@ -204,7 +204,7 @@ impl Interfaces {
         if registry.keys.contains_key(&name) || registry.native.contains_key(&name) {
             return Err(Error::Duplicate(name));
         }
-        registry.contracts.insert(name.clone(), contract);
+        registry.contracts.insert(name.clone(), descriptor);
         registry
             .metadata_contracts
             .insert(name.clone(), metadata_contract.clone());
@@ -255,11 +255,11 @@ impl Interfaces {
     }
     /// 同名契约必须完全一致；脚本和原生组件共享同一个内核服务槽
     pub fn declare_contract(&self, contract: crate::Contract) -> Result<String> {
-        let fingerprint = contract.fingerprint()?;
         let name = contract.interface.key();
+        let descriptor = crate::ContractDescriptor::new(contract)?;
         let mut registry = self.0.write().expect("interface lock");
         if let Some(previous) = registry.contracts.get(&name) {
-            if previous.fingerprint()? != fingerprint {
+            if previous.fingerprint() != descriptor.fingerprint() {
                 return Err(Error::ContractMismatch(name));
             }
             return Ok(name);
@@ -268,11 +268,15 @@ impl Interfaces {
             .keys
             .entry(name.clone())
             .or_insert_with(|| Key::unique("compat.interface"));
-        registry.contracts.insert(name.clone(), contract);
+        registry.contracts.insert(name.clone(), descriptor);
         Ok(name)
     }
     /// 克隆已登记描述；不存在返回UnknownInterface，不授予解析或调用能力
     pub fn describe(&self, name: &str) -> Result<crate::Contract> {
+        self.descriptor(name)
+            .map(|descriptor| descriptor.contract().clone())
+    }
+    fn descriptor(&self, name: &str) -> Result<crate::ContractDescriptor> {
         self.0
             .read()
             .expect("interface lock")
@@ -288,7 +292,7 @@ impl Interfaces {
             .expect("interface lock")
             .metadata_contracts
             .get(name)
-            .cloned()
+            .map(|descriptor| descriptor.contract().clone())
             .ok_or_else(|| Error::UnknownInterface(name.into()))
     }
 }
@@ -587,8 +591,8 @@ impl GuestContext {
         object: crate::Object,
     ) -> Result<()> {
         let name = object.contract().interface.key();
-        let registered = self.interfaces.describe(&name)?;
-        if registered.fingerprint()? != object.fingerprint() {
+        let registered = self.interfaces.descriptor(&name)?;
+        if registered.fingerprint() != object.fingerprint() {
             return Err(Error::ContractMismatch(name));
         }
         self.provide(
@@ -618,11 +622,11 @@ impl GuestContext {
                 .await
                 .map(|object| self.interfaces.guard_object(object));
         }
-        let contract = self.interfaces.describe(interface)?;
+        let contract = self.interfaces.descriptor(interface)?;
         let Value::Object(object) = self.call(interface, Value::Null).await? else {
             return Err(Error::ValueType("object service"));
         };
-        if contract.fingerprint()? != object.fingerprint() {
+        if contract.fingerprint() != object.fingerprint() {
             return Err(Error::ContractMismatch(interface.into()));
         }
         Ok(self.interfaces.guard_object(object))

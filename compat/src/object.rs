@@ -128,6 +128,9 @@ impl Object {
     pub fn contract(&self) -> &Contract {
         self.inner.descriptor.contract()
     }
+    pub(crate) fn descriptor(&self) -> crate::ContractDescriptor {
+        self.inner.descriptor.clone()
+    }
     /// 冻结描述的规范指纹，不缓存对象或调用者权限
     pub fn fingerprint(&self) -> &str {
         self.inner.descriptor.fingerprint()
@@ -244,7 +247,11 @@ where
         return Err(Error::ValueType("arguments"));
     };
     descriptor.check_arguments(&method, &arguments)?;
+    // 大型纯数据转换及校验同样共享LocalSet预算；每个受管分派边界
+    // 交还调度权，避免连续就绪的Journal/Reader调用饿住快照请求。
+    tokio::task::yield_now().await;
     let effect = handler(context, method.clone(), arguments).await?;
+    tokio::task::yield_now().await;
     // 输出类型错误只改变结果，不能丢掉已成功获取资源的逆操作。
     let value = effect.value.and_then(|value| {
         descriptor.check_output(&method, &value)?;

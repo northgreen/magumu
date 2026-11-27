@@ -4,6 +4,43 @@ use next_agent::*;
 use std::{collections::BTreeMap, rc::Rc};
 
 #[test]
+fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
+    let record = RequestRecord {
+        context_usage: None,
+        usage: None,
+        instructions: None,
+        finish: None,
+        model: "local/test".into(),
+        system_prompt: "冻结规则".into(),
+        tools: vec![ToolSpec {
+            name: "test.frozen".into(),
+            description: "冻结工具".into(),
+            input: serde_json::json!({"type": "object"}),
+            output: serde_json::json!({"type": "string"}),
+            generation: 17,
+            permission: Permission::Read,
+            parallel: true,
+        }]
+        .into(),
+        context_revision: 3,
+        runtime_context: "真实运行环境".into(),
+    };
+    let mut copy = record.clone();
+    assert!(std::sync::Arc::ptr_eq(&record.tools, &copy.tools));
+    let json = serde_json::to_value(&record).unwrap();
+    assert!(json["tools"].is_array());
+    let wire = record.clone().into_value().unwrap();
+    let restored = RequestRecord::from_value(wire).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), json);
+    let restored: RequestRecord = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), json);
+    // 显式修改使用写时复制，既有审计事实保持原Schema与代次。
+    std::sync::Arc::make_mut(&mut copy.tools)[0].input = serde_json::json!({"type": "null"});
+    assert_eq!(record.tools[0].input["type"], "object");
+    assert_eq!(record.tools[0].generation, 17);
+}
+
+#[test]
 fn changed_contracts_publish_explicit_versions_and_named_fields() {
     let contracts = [
         components::model::contract("protocol"),

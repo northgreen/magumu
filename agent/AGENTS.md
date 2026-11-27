@@ -62,6 +62,10 @@
 - `lua.rs`：通过共享Application解析已装配的Lua Backend，异步准备受限工厂；不依赖mlua或静态LuaJit。每次工具调用新状态、调用级清理；缺失Backend明确报错，不隐式安装解释器
 
 Lua工具的三秒激活观察等待订阅core生命周期通知，先订阅再读状态；同步C执行隔离后也不以status/yield_now占满宿主线程。取消及超时仍保留真实调用、scope和代码租约，已接受的执行排空后才完成回收
+激活观察超时也先退役并排空真实VM与IO作用域，再交还原Language错误；
+同步C排空没有硬抢占时限，Faulted清理保留明确错误及代码所有权
+RequestRecord.tools以Arc切片共享已冻结工具Schema，Actor/Journal快照克隆
+共享原审计定义；wire与JSON仍保留完整列表及原协议身份，显式修改需写时复制
 
 诊断事件使用 tracing，不在库内安装全局 subscriber 或写终端。Run future 及 spawn_local 的模型/摘要任务通过 Instrument 传播 span，事件带稳定 agent/task/run 身份和阶段。日志不包含提示词、消息、工具参数/正文或原始错误字符串；使用 Error::kind() 和 HTTP 状态，未知模型工具名不原样记日志。宿主负责日志文件、级别、脱敏和刷新
 

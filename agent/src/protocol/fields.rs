@@ -30,6 +30,20 @@ impl<T: ProtocolField> ProtocolField for Vec<T> {
         value.into_iter().map(T::from_wire).collect()
     }
 }
+// 审计快照共享不可变工具定义；wire仍为完整列表，恢复不依赖进程内缓存。
+impl<T: ProtocolField + Clone> ProtocolField for std::sync::Arc<[T]> {
+    type Wire = Vec<T::Wire>;
+    fn to_wire(self) -> Result<Self::Wire> {
+        self.iter().cloned().map(ProtocolField::to_wire).collect()
+    }
+    fn from_wire(value: Self::Wire) -> Result<Self> {
+        value
+            .into_iter()
+            .map(T::from_wire)
+            .collect::<Result<Vec<_>>>()
+            .map(Into::into)
+    }
+}
 impl<T: ProtocolField> ProtocolField for Option<T> {
     type Wire = Option<T::Wire>;
     fn to_wire(self) -> Result<Self::Wire> {

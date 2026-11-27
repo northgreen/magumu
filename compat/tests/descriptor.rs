@@ -83,3 +83,33 @@ fn mutable_contract_cannot_change_a_prepared_descriptor() {
         .insert("invalid".into(), Shape::Ref("missing".into()));
     assert!(ContractDescriptor::new(original).is_err());
 }
+
+#[test]
+fn restricted_registry_preserves_frozen_graph_and_rejects_invalid_redeclarations() {
+    let interfaces = composition_compat::Interfaces::default();
+    let original = Service::contract();
+    let name = interfaces.declare_contract(original.clone()).unwrap();
+    let restricted = interfaces.restricted(std::slice::from_ref(&name)).unwrap();
+
+    // 公开描述是独立可变副本；修改它不能污染已冻结目录。
+    let mut changed = restricted.describe(&name).unwrap();
+    changed.methods.get_mut("echo").unwrap().output = Shape::Null;
+    assert!(matches!(
+        interfaces.declare_contract(changed.clone()),
+        Err(Error::ContractMismatch(_))
+    ));
+    changed
+        .types
+        .insert("broken".into(), Shape::Ref("absent".into()));
+    assert!(matches!(
+        interfaces.declare_contract(changed),
+        Err(Error::InvalidContract(_))
+    ));
+    assert_eq!(interfaces.describe(&name).unwrap(), original);
+    assert_eq!(restricted.describe(&name).unwrap(), original);
+
+    // 受限目录拥有描述，不依赖原目录或缓存中的弱引用维持有效性。
+    drop(interfaces);
+    assert_eq!(restricted.describe(&name).unwrap(), original);
+    assert_eq!(restricted.declare_contract(original).unwrap(), name);
+}

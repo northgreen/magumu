@@ -272,7 +272,7 @@ impl Tool for LuaTool {
                     .map_err(|error| Error::Protocol(error.to_string()))?,
             };
             let mut lifecycle = runtime.subscribe_lifecycle();
-            let snapshot = tokio::time::timeout(Duration::from_secs(3), async {
+            let activation = tokio::time::timeout(Duration::from_secs(3), async {
                 loop {
                     let snapshot = runtime
                         .status()
@@ -297,7 +297,15 @@ impl Tool for LuaTool {
             .map_err(|_| Error::Language {
                 backend: "luajit".into(),
                 message: "工具组件未在3秒内完成激活".into(),
-            })??;
+            })
+            .and_then(|result| result);
+            // 激活观察超时仍拥有已接受的VM执行；先撤销并排空真实调用，
+            // 再交还错误，避免上层关闭时遗留C调用和代码租约。
+            if activation.is_err() {
+                drain_call(&runtime, id).await?;
+                application.retire(owner).await.map_err(foreign_error)?;
+            }
+            let snapshot = activation?;
             let error = snapshot.get(id).and_then(|s| s.error.clone());
             application.retire(id).await.map_err(foreign_error)?;
             application.retire(owner).await.map_err(foreign_error)?;
@@ -316,6 +324,48 @@ impl Tool for LuaTool {
                 .ok_or_else(|| Error::InvalidOutput("Lua returned no output".into()))?;
             from_foreign(value)
         })
+    }
+}
+
+/// 排空已接受的执行，无硬抢占；生命周期通知避免等待同步C时占满宿主核。
+async fn drain_call(runtime: &Runtime, id: composition_core::FiberId) -> Result<()> {
+    let mut changes = runtime.subscribe_lifecycle();
+    runtime
+        .retire(id)
+        .await
+        .map_err(composition_compat::Error::from)
+        .map_err(foreign_error)?;
+    loop {
+        let snapshot = runtime
+            .status()
+            .await
+            .map_err(composition_compat::Error::from)
+            .map_err(foreign_error)?;
+        let Some(status) = snapshot.get(id) else {
+            return Ok(());
+        };
+        if status.state == composition_core::FiberState::Faulted {
+            return Err(foreign_error(composition_compat::Error::Core(
+                composition_core::Error::Faulted(snapshot),
+            )));
+        }
+        if status.retired
+            && matches!(
+                status.state,
+                composition_core::FiberState::Inactive | composition_core::FiberState::Failed
+            )
+            && status.pending_effects == 0
+        {
+            match runtime.remove_tree(id).await {
+                Ok(()) | Err(composition_core::Error::UnknownFiber(_)) => return Ok(()),
+                Err(composition_core::Error::NotRemovable(_)) => {}
+                Err(error) => return Err(foreign_error(error.into())),
+            }
+        }
+        changes
+            .changed()
+            .await
+            .map_err(|_| foreign_error(composition_core::Error::RuntimeClosed.into()))?;
     }
 }
 fn foreign_error(error: composition_compat::Error) -> Error {

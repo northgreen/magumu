@@ -38,6 +38,10 @@ DTO显式派生PortableValue逐字段/枚举分支建立证明，普通Component
 仍可使用本地Endpoint/ObjectRef。portable_value.rs只生成类型证明，
 不改变wire身份或值转换。不能只依赖token黑名单判断跨部署签名。
 interface/shared.rs负责桥及客户端，旧本地接口生成保持原行为。
+中立客户端new_at复用ExportObject::contract_descriptor_at的完整受检描述，
+避免每次contract_at+fingerprint重复构造及验证类型图。
+portable接口沿用其无静态堆缓存的默认实现，
+宿主固定接口及动态身份仍遵守已有缓存预算
 export_owned生成具名dispatch_owned桥，保留caller、代码owner及执行器，
 错误到CallEffect和本地undo的转换不放在对象工厂捕获闭包内。
 Component的portable选项在同一字段模型上转交portable_assembly.rs，

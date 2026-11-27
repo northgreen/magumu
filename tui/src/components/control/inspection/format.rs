@@ -242,7 +242,7 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
         }
         writer.group = "ui.title";
         writer.print(format_args!("\n工具定义（{}个）\n", request.tools.len()))?;
-        for tool in &request.tools {
+        for tool in request.tools.iter() {
             writer.group = "ui.title";
             writer.print(format_args!("\n{}\n", tool.name))?;
             writer.group = "ui.text";

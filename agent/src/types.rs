@@ -277,8 +277,8 @@ pub struct RequestRecord {
     pub model: String,
     /// 可信系统规则的冻结文本
     pub system_prompt: String,
-    /// 本次请求的工具定义快照
-    pub tools: Vec<ToolSpec>,
+    /// 本次请求的冻结工具定义；快照克隆共享Schema，修改须显式复制。
+    pub tools: std::sync::Arc<[ToolSpec]>,
     /// 请求准备时对应的会话上下文修订
     pub context_revision: u64,
     /// 本次运行环境数据文本

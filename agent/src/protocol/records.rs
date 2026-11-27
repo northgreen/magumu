@@ -72,7 +72,7 @@ wire_struct!(request_record, RequestRecord, "agent.request_record", version = 3,
     usage: Option<ModelUsage>,
     instructions: Option<crate::instructions::InstructionInventory>,
     finish: Option<ModelFinish>, model: String, system_prompt: String,
-    tools: Vec<ToolSpec>, context_revision: u64, runtime_context: String,
+    tools: std::sync::Arc<[ToolSpec]>, context_revision: u64, runtime_context: String,
 });
 wire_struct!(tool_spec, ToolSpec, "agent.tool_spec", {
     name: String, description: String, input: serde_json::Value,

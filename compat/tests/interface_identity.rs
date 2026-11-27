@@ -137,6 +137,12 @@ async fn generated_owned_export_uses_original_owner_and_runtime_identity() {
             let owner = runtime.insert(component, View::default()).await.unwrap();
             runtime.settle().await.unwrap();
             let (context, object) = saved.borrow_mut().take().unwrap();
+            let portable = portable::ServiceObject::from(object.clone());
+            assert!(
+                std::ptr::eq(portable.contract(), object.contract()),
+                "本地中立能力必须共享已冻结描述，不能再复制完整类型图"
+            );
+            drop(portable);
             assert!(NamedServiceClient::new(object.clone(), context.clone()).is_err());
             let client =
                 NamedServiceClient::new_at(object.clone(), context.clone(), identity()).unwrap();
