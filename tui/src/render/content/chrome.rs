@@ -142,7 +142,8 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         } else {
             " 请求估算 "
         };
-        let mut fields = vec![span(origin.into(), "ui.muted")];
+        // 固定供应商用量放在可变组成之前，窄终端也能看到真实缓存指标。
+        let mut fields = vec![span(format!("{origin}{} · ", cache_status(ui)), "ui.muted")];
         for (part, cells) in status.parts.iter().zip(status.bar_cells(24)) {
             if cells > 0 {
                 fields.push(span("█".repeat(cells), part.group()));
@@ -155,7 +156,6 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                 part.group(),
             )
         }));
-        fields.push(span(format!(" · {}", cache_status(ui)), "ui.muted"));
         row(fields, "ui.statusbar")
     } else {
         row(
