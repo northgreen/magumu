@@ -6,7 +6,7 @@ Git配置及伪密钥均隔离；仅监听127.0.0.1，不访问付费服务。
 
 运行：python3 app/tests/pty_semantic.py
 固定宿主：MAGUMU_PTY_BINARY=/tmp/host python3 app/tests/pty_semantic.py
-可选NEXT_SEMANTIC_EVIDENCE指定JSON证据路径（默认只打印，不保留临时目录）。
+可选MAGUMU_SEMANTIC_EVIDENCE指定JSON证据路径（默认只打印，不保留临时目录）。
 """
 
 import hashlib

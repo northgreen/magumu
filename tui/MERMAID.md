@@ -18,7 +18,11 @@ cargo build -p magumu -p magumu_diagram_worker --bins
 
 分发使用 `sh app/package.sh /path/to/install`，同时安装应用、worker和推荐配置；可设置`MAGUMU_PROFILE=dev`使用开发构建。不能只复制magumu而遗漏worker
 
-Windows使用 `pwsh -File app/package.ps1 -Destination 'C:\Apps\next agents'`，同时复制两个`.exe`和示例配置。标准安装优先查找宿主邻接的worker；特殊部署可用`MAGUMU_DIAGRAM_WORKER`指定绝对可执行路径，拒绝相对路径。路径直接交给系统进程API，不经过shell；可包含空格、中文和shell元字符。此变量是可信程序路径配置，不能指向不可信文件
+Windows使用 `pwsh -File app/package.ps1 -Destination 'C:\Apps\magumu'`，
+同时复制两个`.exe`和示例配置。标准安装优先查找宿主邻接的worker；
+特殊部署可用`MAGUMU_DIAGRAM_WORKER`指定绝对可执行路径，拒绝相对路径。
+路径直接交给系统进程API，可包含空格、中文和shell元字符。
+此变量属于可信程序路径配置，应指向可信可执行文件
 
 宿主与worker使用`NEXT-DIAGRAM/1`版本前缀；版本不匹配、坏UTF-8或畸形回复均返回`Backend`并保留源码。更新安装时应同时替换两产物
 
