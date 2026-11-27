@@ -930,6 +930,20 @@ impl Ui {
                 dependencies: vec![],
             },
         };
+        self.with_user_attachments(command).map(Some)
+    }
+    /// 已展开指导资料作为普通用户数据提交，正文中的 @ 不再次解释为文件。
+    pub(crate) fn expanded_user_message(&mut self, text: String) -> Result<Option<Command>> {
+        let command = Command::CreateTask {
+            title: text,
+            acceptance: "User acceptance required".into(),
+            parent: None,
+            dependencies: vec![],
+        };
+        self.with_user_attachments(command).map(Some)
+    }
+    /// 两条用户消息入口共享显式图片附件及清理路径。
+    fn with_user_attachments(&mut self, command: Command) -> Result<Command> {
         let command = match command {
             Command::CreateTask {
                 title,
@@ -957,7 +971,7 @@ impl Ui {
             }
             command => command,
         };
-        Ok(Some(command))
+        Ok(command)
     }
     fn attach_files(&self, text: String) -> Result<String> {
         let Some(agent) = self.agent() else {

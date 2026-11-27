@@ -42,6 +42,11 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
+            Definition::typed::<crate::sources::skills::Settings>("skills")
+                .map_err(configuration_error)?,
+            Some("skills"),
+        )?;
+        catalog.mount(
             Definition::new("agent", next_agent::declarations::agent_schema())
                 .map_err(configuration_error)?,
             None,

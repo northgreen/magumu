@@ -533,6 +533,12 @@ pub(super) async fn execute_command(
     let request = capture_command(&state.borrow(), text)?;
     let output = super::command_registry::execute(application, root, request.clone()).await?;
     match output {
+        super::command_registry::Execution::UserText(text) => {
+            let mut state = state.borrow_mut();
+            validate_command_target(&state, &request)?;
+            let command = state.expanded_user_message(text)?;
+            Ok(reply(&state, command))
+        }
         // 内置窗口命令可主动切焦点；业务提交的返回值必须仍属于原目标。
         super::command_registry::Execution::Builtin(response) => {
             if response.command.is_some() || response.quitting {

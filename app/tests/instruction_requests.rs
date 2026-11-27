@@ -103,6 +103,20 @@ async fn actual_requests() {
     let project = temp.path().join("project");
     fs::create_dir_all(project.join(".git")).unwrap();
     let global = temp.path().join("global");
+    write(
+        &global.join("skills/g/SKILL.md"),
+        concat!(
+            "---\nname: global-skill\ndescription: GLOBAL_SKILL_METADATA\n",
+            "---\nGLOBAL_SKILL_PRIVATE_BODY\n",
+        ),
+    );
+    write(
+        &project.join(".next-agents/skills/p/SKILL.md"),
+        concat!(
+            "---\nname: project-skill\ndescription: PROJECT_SKILL_METADATA\n",
+            "---\nPROJECT_SKILL_PRIVATE_BODY\n",
+        ),
+    );
     write(&global.join("AGENTS.md"), "GLOBAL_OLD");
     write(&global.join("APPEND_SYSTEM.md"), "GLOBAL_APPEND_SHADOWED");
     write(&project.join("AGENTS.md"), "PROJECT_RULE");
@@ -124,7 +138,7 @@ async fn actual_requests() {
         captured.send(read_request(&mut first).await).await.unwrap();
         wait.await.unwrap();
         respond(&mut first).await;
-        for _ in 0..3 {
+        for _ in 0..4 {
             let (mut stream, _) = listener.accept().await.unwrap();
             captured
                 .send(read_request(&mut stream).await)
@@ -145,6 +159,15 @@ async fn actual_requests() {
     )
     .await
     .unwrap();
+    let skills = sources::skills::SkillCatalog::open(
+        global.clone(),
+        ProjectScope::discover(&project, &project, true).unwrap(),
+        Default::default(),
+    )
+    .unwrap();
+    sources::skills::service::install(&app, skills)
+        .await
+        .unwrap();
     sources::context::install(&app).await.unwrap();
     let mut config = Config::demo();
     config.roles.truncate(1);
@@ -186,6 +209,9 @@ async fn actual_requests() {
         .unwrap()
         .unwrap();
     let old_system = first["messages"][0]["content"].as_str().unwrap().to_owned();
+    assert!(old_system.contains("GLOBAL_SKILL_METADATA"));
+    assert!(old_system.contains("PROJECT_SKILL_METADATA"));
+    assert!(!old_system.contains("SKILL_PRIVATE_BODY"));
     let fragments = [
         "Host:",
         "GLOBAL_OLD",
@@ -204,7 +230,10 @@ async fn actual_requests() {
             .contains("TASK_DATA_ONLY")
     );
     let scope = app
-        .scope("source_test", vec!["app.sources/v1".into()])
+        .scope(
+            "source_test",
+            vec!["app.sources/v1".into(), "app.skills/v1".into()],
+        )
         .await
         .unwrap();
     let sources = sources::service::SourceServiceClient::new(
@@ -312,6 +341,7 @@ async fn actual_requests() {
         old_system
     );
     let other = temp.path().join("other-worktree");
+    verify_skill_revocation(&scope, &client, agent, &project, &mut requests).await;
     // 断言：另一工作树只收到全局规则，不继承已批准项目的正文或信任。
     fs::create_dir_all(other.join(".jj")).unwrap();
     write(&other.join("AGENTS.md"), "OTHER_UNTRUSTED_PROJECT");
@@ -331,12 +361,54 @@ async fn actual_requests() {
     assert!(other_system.contains("GLOBAL_APPEND_SHADOWED"));
     assert!(!other_system.contains("NOT_PUBLISHED"));
     assert!(!other_system.contains("PROJECT_RULE"));
+    assert!(other_system.contains("GLOBAL_SKILL_METADATA"));
+    assert!(!other_system.contains("PROJECT_SKILL_METADATA"));
     assert!(!other_system.contains("OTHER_UNTRUSTED_PROJECT"));
     completed(&client, fourth_task).await;
     // 回收：先关闭短 Scope，再等待应用组件和本地服务全部退出。
     scope.close().await.unwrap();
     app.shutdown().await.unwrap();
     server.await.unwrap();
+}
+
+/// 同一真实 agent 撤回项目技能后，下一 HTTP 请求剔除目录且旧使用被拒绝。
+async fn verify_skill_revocation(
+    scope: &composition_host::Scope,
+    client: &Client,
+    agent: Id,
+    project: &Path,
+    requests: &mut mpsc::Receiver<Value>,
+) {
+    let service = sources::skills::service::SkillServiceClient::new(
+        scope.require("app.skills/v1").await.unwrap(),
+        scope.context(),
+    )
+    .unwrap();
+    let old = service.snapshot().await.unwrap();
+    service.revoke_project().await.unwrap().unwrap();
+    let denied = service
+        .expand_for(
+            project.to_path_buf().into(),
+            "project-skill".into(),
+            old.generation,
+            String::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(denied.kind, SourceErrorKind::OutsideTrustedRoot);
+    let task = assign(client, agent, "AFTER_SKILL_TRUST_REVOCATION").await;
+    let request = requests.recv().await.unwrap();
+    let system = request["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("GLOBAL_SKILL_METADATA"));
+    assert!(!system.contains("PROJECT_SKILL_METADATA"));
+    assert!(!system.contains("SKILL_PRIVATE_BODY"));
+    assert!(
+        request
+            .get("tools")
+            .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty))
+    );
+    completed(client, task).await;
 }
 
 /// 同一生产适配器必须同时保留投影、旧原文恢复、字面检索和指令来源。

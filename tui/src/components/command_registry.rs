@@ -85,6 +85,22 @@ pub struct CommandControl {
 }
 #[component_interface(namespace = "ui", name = "command_control", version = 3)]
 impl CommandControl {
+    /// 撤回调用 owner 的动态命令；其他 owner 的注册保持原样。
+    pub async fn unregister(
+        &self,
+        caller: GuestContext,
+        name: String,
+    ) -> composition_compat::Result<()> {
+        let removed = self.registry.entries.remove_owned(&name, caller.identity());
+        if removed {
+            let desktop = self.registry.desktop.borrow().clone();
+            if let Some(desktop) = desktop {
+                desktop.commands_dirty().await?;
+            }
+            super::desktop::touch(&self.registry.changes);
+        }
+        Ok(())
+    }
     /// 原子登记可信命令及自有参数提供者，回执按同一owner撤销
     pub async fn register_completed(
         &self,
@@ -135,6 +151,17 @@ fn typed_registration(effect: Effect) -> composition_compat::Result<TypedEffect<
 mod contract_tests {
     use super::*;
     use composition_compat::{InterfaceId, Method, Shape};
+    #[test]
+    fn public_handler_cannot_submit_expanded_user_text() {
+        assert!(matches!(
+            validate_execution(Execution::UserText("data".into()), false),
+            Err(Error::InvalidOutput(_))
+        ));
+        assert!(matches!(
+            validate_execution(Execution::UserText("data".into()), true),
+            Ok(Execution::UserText(_))
+        ));
+    }
     #[test]
     fn generated_public_and_control_directories_keep_previous_contracts() {
         let handler = InterfaceId {
@@ -204,6 +231,13 @@ mod contract_tests {
         control
             .methods
             .insert("register_completed".into(), completed);
+        control.methods.insert(
+            "unregister".into(),
+            Method {
+                arguments: vec![Shape::String],
+                output: Shape::Null,
+            },
+        );
         let request = CompleteRequest::shape(&mut public.types);
         let output = Result::<Vec<CompleteValue>>::shape(&mut public.types);
         public.methods.insert(
@@ -441,6 +475,8 @@ pub struct Invocation {
 #[component_value(name = "ui.command.execution", version = 2)]
 /// 处理器结果；公共回调返回Builtin会被拒绝，不以文本内容提升权限
 pub enum Execution {
+    /// 可信宿主展开的普通用户消息，仍走原窗口提交路径。
+    UserText(String),
     /// 只展示提示，不提交业务操作
     Notice(String),
     /// 仅受限控制门面允许的宿主操作结果
@@ -467,9 +503,11 @@ fn validate(spec: &SlashCommand) -> Result<()> {
     if !spec.name.starts_with('/')
         || spec.name.len() < 2
         || spec.name.len() > 40
-        || !spec.name[1..]
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "_-".contains(character))
+        || !spec.name[1..].chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || "_-".contains(character)
+                || (spec.name.starts_with("/skill:") && character == ':')
+        })
         || spec.usage.len() > 8192
         || spec.description.is_empty()
         || spec.description.len() > 256
@@ -769,6 +807,8 @@ impl Registry {
 /// 权限判定属于目录，不信任扩展自己声明的Execution分支。
 fn validate_execution(output: Execution, trusted: bool) -> Result<Execution> {
     match output {
+        Execution::UserText(text) if trusted => Ok(Execution::UserText(text)),
+        Execution::UserText(_) => Err(Error::InvalidOutput("公共命令回调不能提交用户消息".into())),
         Execution::Builtin(reply) if trusted => Ok(Execution::Builtin(reply)),
         Execution::Builtin(_) => Err(Error::InvalidOutput("公共命令回调不能返回业务操作".into())),
         Execution::Notice(message) => {

@@ -17,8 +17,13 @@ pub struct InstalledConfiguration {
     agent: ConfigRef<next_agent::declarations::AgentSettings>,
     theme: ConfigRef<next_agent::theme::ThemeConfig>,
     knowledge: ConfigRef<next_knowledge::MaintenanceConfig>,
+    skills: ConfigRef<crate::sources::skills::Settings>,
 }
 impl InstalledConfiguration {
+    /// 只读取 Skills 所有者的限域设置，不扩展中央 Config。
+    pub async fn skills(&self) -> Result<crate::sources::skills::Settings> {
+        Ok(self.skills.read().await.map_err(bridge)?.value)
+    }
     /// 从真实配置服务读取所属段，投影到既有启动便利 DTO；只在启动调用一次。
     pub async fn bootstrap(&self, mut config: next_agent::Config) -> Result<next_agent::Config> {
         let loaded_roles = config.roles.clone();
@@ -60,7 +65,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         .map_err(bridge)?;
     let control = controller(&scope).await?;
     let catalog = Catalog::builtin()?;
-    for id in ["agent", "theme", "knowledge"] {
+    for id in ["agent", "theme", "knowledge", "skills"] {
         let definition = catalog.definition(id).expect("builtin declaration").clone();
         let value = if id == "agent" {
             agent_value(document, &definition)?
@@ -69,6 +74,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 Some(value) => value.clone(),
                 None if id == "theme" => {
                     serde_json::to_value(next_agent::theme::ThemeConfig::default())?
+                }
+                None if id == "skills" => {
+                    serde_json::to_value(crate::sources::skills::Settings::default())?
                 }
                 None => serde_json::to_value(next_knowledge::MaintenanceConfig::default())?,
             }
@@ -82,11 +90,13 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let agent = resolve(&control, &scope, "agent").await?;
     let theme = resolve(&control, &scope, "theme").await?;
     let knowledge = resolve(&control, &scope, "knowledge").await?;
+    let skills = resolve(&control, &scope, "skills").await?;
     Ok(InstalledConfiguration {
         _scope: scope,
         agent,
         theme,
         knowledge,
+        skills,
     })
 }
 

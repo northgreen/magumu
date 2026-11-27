@@ -40,6 +40,12 @@ pub enum SourceErrorKind {
     BrokenSymlink,
     /// 同一打开文件的长度或修改时间在读取期间变化
     ChangedDuringRead,
+    /// YAML 元数据缺失、类型、重复键或位置声明无效。
+    InvalidFrontmatter,
+    /// 显式使用引用了旧技能目录代次。
+    StaleSkill,
+    /// 技能元数据或规范路径与已冻结条目发生变化。
+    SkillChanged,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// 可安全展示的来源错误；不保存底层可能包含正文的解析错误
@@ -101,7 +107,7 @@ pub(super) fn read_text(path: &Path, root: &Path) -> SourceResult<(String, PathB
         canonical,
     ))
 }
-fn trusted_path(path: &Path, root: &Path) -> SourceResult<PathBuf> {
+pub(super) fn trusted_path(path: &Path, root: &Path) -> SourceResult<PathBuf> {
     if path.to_str().is_none() || root.to_str().is_none() {
         return Err(SourceError::new(SourceErrorKind::InvalidEncoding, path));
     }

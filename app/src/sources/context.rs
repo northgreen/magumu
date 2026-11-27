@@ -16,14 +16,16 @@ use next_agent::{
 };
 
 #[derive(composition_host::Component)]
-/// 完整 context/v2 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
+/// 完整 context/v3 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
 pub struct InstructionContext {
     #[inject]
     sources: SourceServiceClient,
+    #[inject]
+    skills: super::skills::service::SkillServiceClient,
     #[input]
     application: Application,
 }
-#[component_interface(namespace = "agent", name = "context", version = 2)]
+#[component_interface(namespace = "agent", name = "context", version = 3)]
 impl InstructionContext {
     /// 按 Projection 中的冻结工作区选择来源，先固定快照再构建模型上下文
     /// 返回同一快照的 inventory；来源错误在业务 Result 中返回，桥接错误外传
@@ -42,7 +44,12 @@ impl InstructionContext {
         };
         // generation/digest属于审计清单，不能随重载观测值改变系统前缀。
         // 真正的指令正文变化仍由物化器签名立即触发新代次。
+        let skills = match self.skills.snapshot_for(input.workspace.clone()).await? {
+            Ok(skills) => skills,
+            Err(error) => return Ok(Err(error.into_agent_error())),
+        };
         input.system = snapshot.prompt_for_role(&input.system).assemble();
+        input.system.push_str(&skills.system());
         Ok(self.native().project(input).await?.map(|mut output| {
             output.instructions = Some(snapshot.inventory());
             output

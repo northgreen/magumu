@@ -9,6 +9,7 @@ pub(crate) mod files;
 mod instructions;
 mod paths;
 pub mod service;
+pub mod skills;
 
 pub use configuration::{ConfigSelection, ConfigSnapshot, ConfigSource, load_config};
 pub use files::{SourceError, SourceErrorKind, SourceResult};

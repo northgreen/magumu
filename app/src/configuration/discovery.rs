@@ -236,6 +236,9 @@ pub fn component_envelope(document: &Value) -> Result<(ComponentConfig, Option<V
 /// Config 仅作为既有启动便利 DTO，不再拥有第三方 settings 的字段权威。
 pub fn startup_document(document: &Value) -> Value {
     let mut document = document.clone();
+    if let Some(object) = document.as_object_mut() {
+        object.remove("skills");
+    }
     if let Some(components) = document.get_mut("components").and_then(Value::as_array_mut) {
         for component in components {
             if let Some(object) = component.as_object_mut() {

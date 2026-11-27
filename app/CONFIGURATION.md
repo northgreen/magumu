@@ -157,7 +157,10 @@ JSONLS据Schema显示属性补全、悬浮说明、默认值提示和静态诊�
 $schema仅是编辑器元数据，运行时不会访问该URI或据此加载代码。
 Schema 导出只包含声明，不将实例值或环境变量值填入文档。
 默认导出内置集合；--config 只明确选择要发现的组件集合，并校验选定配置。
-角色、Provider、调度与检索声明归 agent；theme、knowledge 各自独立。
+角色、Provider、调度与检索声明归 agent；theme、knowledge、skills 各自独立。
+`skills.paths` 以声明文件目录解析，严格字段、读取预算、信任与两种 slash
+入口见 [Skills 使用说明](SKILLS.md)。系统稳定前缀只追加技能元数据，
+正文在显式使用或现有角色允许的文件读取后进入用户/工具历史。
 keymap 是 TUI 的独立严格无版本文件；startup 是 CLI 日志/Journal 设置投影，
 可用 config check --component startup --config FILE 检查，不是新增的启动文件入口。
 内置启动设置通过受管 Reader 读取，再投影到已有启动 DTO。

@@ -36,6 +36,8 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 `sources/`负责标准config/state/cache目录、严格配置分层、可信指令快照、来源服务及命令。Unix使用绝对XDG目录，macOS用Library，Windows用Known Folder API；新建Unix目录0700，已有目录不改。旧历史只探测提示，不自动迁移
 
+`sources/skills.rs`及`skills/`拥有独立Settings/Schema、SkillCatalog和受管app.skills/v1。只冻结frontmatter元数据，正文在显式use读取；默认global/skills及可信项目.next-agents/skills，额外根跟随配置来源信任。system目录排除正文和计数，稳定排序；跨工作树与撤权必须移除项目项。两种slash入口共用展开及正常用户提交，正文@保持数据；命令/参数候选按generation/revision拒绝迟到结果。用户规则见SKILLS.md，测试skills.rs、skill_commands.rs和pty_skills.py
+
 自动配置为内置默认→全局config.json→可信项目.next-agents/config.json；--config优先于NEXT_AGENTS_CONFIG，显式模式仅一个外部配置。每层先拒绝重复键/未知字段，数组整体替换，null仅明确可空字段合法；路径先按各来源文件目录解析再合并。--trust-project仅由可信CLI授予当前工作树批准，不接受项目文本自行授权
 
 `model_catalog/`从Pi安装元数据发现1.5.2纯数据manifest v6，先内置目录、再较新models-store缓存、最后models.json覆盖。仅读有界常规JSON文件及元数据白名单；Unix非阻塞open防止预检后被替换为FIFO。不执行JS、命令或认证。`config models import-pi/list/show`为零业务启动CLI；输出原子替换。测试使用合成目录，真实安装验收隔离PI_CODING_AGENT_DIR，避免读取用户凭据

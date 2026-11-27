@@ -239,6 +239,27 @@ fn validate_document(value: &Value, path: &Path, final_layer: bool) -> SourceRes
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
 }
 fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
+    if let Some(paths) = layer
+        .pointer_mut("/skills/paths")
+        .and_then(Value::as_array_mut)
+    {
+        for path in paths {
+            if let Some(text) = path.as_str()
+                && Path::new(text).is_relative()
+            {
+                if text.is_empty() {
+                    return Err(SourceError::new(SourceErrorKind::InvalidConfig, base));
+                }
+                let resolved = std::path::absolute(base.join(text))
+                    .map_err(|_| SourceError::new(SourceErrorKind::InvalidScope, base))?;
+                *path = Value::from(
+                    resolved
+                        .to_str()
+                        .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidEncoding, base))?,
+                );
+            }
+        }
+    }
     for (array, field) in [
         ("roles", "system_prompt_file"),
         ("components", "path"),

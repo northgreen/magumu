@@ -186,7 +186,7 @@ async fn run() -> Result<()> {
     }
     let instructions = InstructionStore::open(InstructionLoader {
         global: directories.config.clone(),
-        project,
+        project: project.clone(),
     })?;
     if instruction_sources {
         println!(
@@ -238,8 +238,23 @@ async fn run() -> Result<()> {
             .await
             .map_err(|e| Error::Protocol(e.to_string()))?;
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
-        sources::context::install(&application).await?;
         let configuration = configuration::install(&application, &loaded.document).await?;
+        let project_settings = selection.explicit.is_none()
+            && selection.environment.is_none()
+            && loaded.winners.get("/skills/paths").is_some_and(|path| {
+                loaded
+                    .sources
+                    .iter()
+                    .any(|source| &source.path == path && source.trusted_root == project.root)
+            });
+        let skills = sources::skills::SkillCatalog::open_scoped(
+            directories.config.clone(),
+            project.clone(),
+            configuration.skills().await?,
+            project_settings,
+        )?;
+        sources::skills::service::install(&application, skills).await?;
+        sources::context::install(&application).await?;
         let config = configuration.bootstrap(loaded.config).await?;
         config.validate()?;
         let theme = config.theme.clone();
@@ -405,6 +420,7 @@ async fn run() -> Result<()> {
                 .and_then(|r| r)
             } else {
                 let setup_application = application.clone();
+                let skill_client = client.clone();
                 next_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
                     let parent = ui.owner_context();
                     manager.set_ui(parent.clone());
@@ -418,6 +434,8 @@ async fn run() -> Result<()> {
                         .await?;
                     manager.install_commands(&parent).await?;
                     sources::commands::install(&setup_application, &parent).await?;
+                    sources::skills::commands::install(&setup_application, &parent, skill_client)
+                        .await?;
                     next_agents::model_discovery::commands::install(
                         &setup_application,
                         &parent,
