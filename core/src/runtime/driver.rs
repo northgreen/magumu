@@ -22,6 +22,15 @@ pub(super) struct Driver {
     pub waiters: Vec<Reply<Snapshot>>,
     pub shutdown: Vec<Reply<Snapshot>>,
     pub next_effect: u64,
+    discovery: (u64, Vec<ProviderStamp>),
+}
+#[derive(PartialEq)]
+struct ProviderStamp {
+    id: FiberId,
+    epoch: u64,
+    state: FiberState,
+    retired: bool,
+    failed_effect: Option<String>,
 }
 impl Driver {
     pub fn start(runtime: Runtime, mut commands: mpsc::UnboundedReceiver<Command>) {
@@ -34,6 +43,7 @@ impl Driver {
             waiters: Vec::new(),
             shutdown: Vec::new(),
             next_effect: 0,
+            discovery: (0, Vec::new()),
         };
         let executor = driver.runtime.clone();
         executor.spawn(async move {
@@ -45,11 +55,34 @@ impl Driver {
                 }
                 driver.pump();
                 driver.flush_waiters();
+                driver.publish_discovery();
                 if driver.state.closing && driver.state.fibers.is_empty() {
                     break;
                 }
             }
         });
+    }
+    fn publish_discovery(&mut self) {
+        let providers = self
+            .state
+            .fibers
+            .iter()
+            .filter(|(_, fiber)| !fiber.component.spec.provide.is_empty())
+            .map(|(id, fiber)| ProviderStamp {
+                id: *id,
+                epoch: fiber.epoch,
+                state: fiber.state,
+                retired: fiber.retired,
+                failed_effect: fiber.failed_effect.clone(),
+            })
+            .collect();
+        let current = (self.state.revision, providers);
+        if current != self.discovery {
+            self.discovery = current;
+            self.runtime.changes.send_modify(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
+        }
     }
     pub fn receipt(&mut self, id: FiberId, label: String, undo: Undo) {
         if undo.is_noop() {
@@ -139,6 +172,10 @@ impl Driver {
         }
     }
     fn flush_waiters(&mut self) {
+        // 无观察者时无需为每次收键/内容调用克隆整份运行时快照。
+        if self.waiters.is_empty() && self.shutdown.is_empty() {
+            return;
+        }
         // Faulted可能无限钉住Unloading提供者，立即交出等待图以免settle掩盖故障
         let fault = self
             .state

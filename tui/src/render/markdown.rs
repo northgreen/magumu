@@ -14,6 +14,7 @@ pub(crate) use cache::prepare;
 pub(crate) use cache::prepare_guarded;
 pub(crate) use cache::prepare_renderer;
 pub(crate) use cache::ready;
+pub(crate) use cache::{release_owner, usage};
 /// 每个Desktop独立缓存身份，隔离相同BindingId来自不同Runtime的renderer结果
 pub(crate) fn new_owner() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

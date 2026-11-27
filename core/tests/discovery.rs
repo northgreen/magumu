@@ -9,6 +9,35 @@ use std::sync::{
 const LEFT: Key<u64> = Key::new("batch.left");
 const RIGHT: Key<u64> = Key::new("batch.right");
 
+#[tokio::test]
+async fn discovery_notifications_ignore_queries_and_wake_on_retirement() {
+    let runtime = Runtime::new();
+    let mut changes = runtime.subscribe_discovery();
+    runtime.status().await.unwrap();
+    runtime.discovery_revision().await.unwrap();
+    assert!(!changes.has_changed().unwrap());
+    let provider = runtime
+        .insert(pair("observed", Arc::default()), View::default())
+        .await
+        .unwrap();
+    support::settled(&runtime).await;
+    changes.changed().await.unwrap();
+    changes.borrow_and_update();
+    runtime.status().await.unwrap();
+    assert!(!changes.has_changed().unwrap(), "查询不能自激刷新");
+    runtime.retire(provider).await.unwrap();
+    support::settled(&runtime).await;
+    changes.changed().await.unwrap();
+    assert!(
+        runtime
+            .provider(LEFT.service(), View::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    runtime.shutdown().await.unwrap();
+}
+
 fn pair(label: &str, count: Arc<AtomicUsize>) -> Component {
     support::component(
         label,

@@ -73,6 +73,22 @@ pub struct DesktopSession {
     services: Rc<RefCell<DesktopServices>>,
     root: Scope,
 }
+/// 只读派生缓存计量；共享正文与业务快照分开，字节数为保守容量上界。
+#[derive(Clone, Copy, Debug)]
+pub struct CacheUsage {
+    /// 本Desktop在进程Markdown缓存中持有的项数。
+    pub markdown_entries: usize,
+    /// 本Desktop按展开容量计费的Markdown缓存字节数。
+    pub markdown_bytes: usize,
+    /// 进程全部Desktop共享的Markdown缓存容量上限。
+    pub markdown_budget: usize,
+    /// 历史缓存只保留已投影消息的结束位置，原文来自业务Snapshot。
+    pub history_messages: usize,
+    /// 历史缓存持有的语义块数，块内不可变行使用Arc共享。
+    pub history_blocks: usize,
+    /// 与可见Buffer/宽度/分页绑定的派生排版分区数。
+    pub wrapped_partitions: usize,
+}
 struct DesktopServices {
     scope: Scope,
     input: super::input::InputServiceClient,
@@ -84,6 +100,21 @@ struct DesktopServices {
     ),
 }
 impl DesktopSession {
+    /// 观察当前缓存容量与共享索引规模，不触发内容解析或完整快照传输。
+    pub fn cache_usage(&self) -> CacheUsage {
+        let state = self.state.borrow();
+        let (entries, bytes, budget) = crate::render::markdown::usage(state.diagram_cache_owner);
+        let (messages, blocks) = crate::render::content::history_usage(&state);
+        let wrapped_partitions = state.wrap_cache.borrow().len();
+        CacheUsage {
+            markdown_entries: entries,
+            markdown_bytes: bytes,
+            markdown_budget: budget,
+            history_messages: messages,
+            history_blocks: blocks,
+            wrapped_partitions,
+        }
+    }
     /// 可信宿主装配入口，不在公开Desktop契约中导出主题控制能力
     pub fn appearance(&self) -> Option<super::appearance::Appearance> {
         self.state.borrow().appearance.clone()
@@ -325,6 +356,10 @@ impl DesktopSession {
     pub(crate) fn content_generation(&self) -> u64 {
         self.state.borrow().content_generation
     }
+    pub(crate) fn input_timer_active(&self) -> bool {
+        let state = self.state.borrow();
+        !state.input_state.pending.is_empty() || state.input_state.hydra.is_some()
+    }
     /// 取出异步动作已完成的业务提交结果；宿主应在subscribe通知后排空
     pub fn take_action_reply(&self) -> Option<InputReply> {
         self.state.borrow_mut().pending_actions.pop_front()
@@ -334,7 +369,9 @@ impl DesktopSession {
         super::argument_completion::drain(&self.state).await?;
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;
-        self.root.close().await.map_err(bridge)
+        let result = self.root.close().await.map_err(bridge);
+        crate::render::markdown::release_owner(self.state.borrow().diagram_cache_owner);
+        result
     }
     pub(crate) fn state(&self) -> Rc<RefCell<Ui>> {
         self.state.clone()

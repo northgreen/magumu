@@ -7,6 +7,8 @@ Schema是结构约束与字段说明的唯一来源。Rust从serde类型和文�
 外置组件提交同样的Definition。注册前检查Schema、文档、默认值与示例，
 校验器编译后复用。组件调用使用Data/DTO，不将Schema包装成JSON字符串。
 
+示例校验同根复用引用Registry及PatternCache，逐字段保留default/examples拒绝与原始JSON Pointer。CompilationScope限同线程同步装配批次，按完整Schema指纹和定义身份复用有效编译结果，最多16项/8MiB源码；最后作用域退出释放强引用。app的来源分层至最终Catalog校验共用批次，运行时没有全局常驻编译缓存
+
 错误只包含原因码、定义身份和JSON Pointer，不调用标准校验错误的Display，
 避免把敏感实例值带入日志。描述和示例属于组件发布物，不含当前有效配置。
 

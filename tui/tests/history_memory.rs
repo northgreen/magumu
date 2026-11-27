@@ -143,6 +143,32 @@ async fn append_requested_live_curve() {
             }
             // 真实工作集可以随正文增大；旧全文版本不能随追加次数线性驻留
             assert!(samples[3] - samples[0] < 12 * 1024 * 1024);
+            let usage = desktop.cache_usage();
+            assert!(usage.markdown_bytes <= usage.markdown_budget);
+            assert_eq!(usage.history_messages, 100);
+            eprintln!("cache_usage visible={usage:?} requested_live={}", live());
+            desktop
+                .dispatch(InputAction::Key(crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('2'),
+                    crossterm::event::KeyModifiers::ALT,
+                )))
+                .await
+                .unwrap();
+            prepare(&desktop).await;
+            eprintln!(
+                "cache_usage hidden={:?} requested_live={}",
+                desktop.cache_usage(),
+                live()
+            );
+            desktop
+                .dispatch(InputAction::Key(crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('1'),
+                    crossterm::event::KeyModifiers::ALT,
+                )))
+                .await
+                .unwrap();
+            prepare(&desktop).await;
+            assert_eq!(desktop.cache_usage().history_messages, 100);
             let inspect = desktop.inspect().await.unwrap();
             assert!(!inspect.buffers.iter().any(|buffer| buffer.offline));
             drop(inspect);

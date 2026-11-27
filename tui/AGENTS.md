@@ -1,6 +1,6 @@
 # 多 agent TUI 与窗口框架
 
-包名 `next_tui`，Ratatui 0.30、Crossterm 0.29。UI、agent 与脚本在同一 LocalSet 合作执行，不把解释器移到绘制线程
+包名 `next_tui`，Ratatui 0.30、Crossterm 0.29。UI与agent在同一LocalSet合作执行；生产动态模块及Lua VM在compat-native专属执行线程，通过拥有型ABI封包调用，宿主能力与core租约留在原LocalSet
 
 主题权威在components/appearance，默认Catppuccin Mocha，四flavor固定官方palette v1.8.0及MIT来源。ThemeSettings是宿主配置可接入的单一结构，app根配置字段不在本crate暗中读取。管理接口ui.theme_control/v3须与v2同样受限；普通内容不接受裸色，详见THEMES.md
 
@@ -44,6 +44,8 @@ Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一
 先订阅再取快照，事件缺口时重新同步。最多每秒绘制 30 次，不乐观宣称业务成功。Ctrl+C 的取消使用 CancelCurrent，不依赖旧 agent.current 快照。窗口操作只改变界面，不创建模型任务
 
 连续TextDelta按事件sequence在每帧批量应用到只读业务副本，不为每个正文片段重新传输完整Snapshot。批次先整体检查连续性及Run存在性；旧事件忽略，缺口/丢事件/结构变更重新获取权威快照，不能部分修改后报错。正文增量只使对应agent会话与顶栏失效。历史消息的排版缓存按内容比较未变前缀，不能只依赖消息数或context_revision；同sequence权威快照仍可替换内容
+
+ToolProgress共用连续增量通道，要求唯一在途调用owner；ID歧义、终态或序号缺口回读快照。仅更新有界展示副本及关联会话/工具详情，达到展示上限后仍接收事件并推进sequence，完整业务结果保持原路径。提供者图监视订阅core发现通知；100ms轮询只保留外部主题revision与本地展示目录修订检查
 
 模型、邮件、工具和粘贴内容均为数据，不能作为原始控制序列输出终端。附件经路径和大小检查。诊断日志只记录窗口/Tab/Buffer 身份和动作，不写草稿或对话正文
 

@@ -92,6 +92,9 @@ where
     let mut changes = ui.subscribe();
     let mut input = EventStream::new();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(1));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = true;
     let mut needs_prepare = true;
     let mut has_prepared = false;
@@ -101,7 +104,6 @@ where
     let mut refresh_ticket = 0u64;
     let mut syncing = tokio::task::JoinSet::new();
     let mut deltas = Vec::new();
-    let mut frames = 0_u8;
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
     let mut pending = Vec::new();
     let mut quitting = false;
@@ -212,7 +214,12 @@ where
                 refresh_ticket = refresh_ticket.wrapping_add(1);
                 dirty = true;
             }
-            _ = tick.tick() => {
+            _ = heartbeat.tick(), if ui.running() => {
+                dirty = true;
+                needs_prepare = true;
+            },
+            _ = tick.tick(), if dirty || needs_prepare || refresh
+                || !deltas.is_empty() || ui.input_timer_active() => {
                 while let Some(response) = ui.take_action_reply() {
                     if let Some(command) = response.command {
                         queue_command(
@@ -228,11 +235,6 @@ where
                     }
                 }
                 if ui.expire_input() {
-                    dirty = true;
-                    needs_prepare = true;
-                }
-                frames = (frames + 1) % 30;
-                if frames == 0 && ui.running() {
                     dirty = true;
                     needs_prepare = true;
                 }

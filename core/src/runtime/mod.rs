@@ -10,7 +10,7 @@ mod state;
 use crate::{Component, Error, FiberId, Result, Snapshot, View};
 use protocol::Command;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// 已隔离激活的候选服务；expected精确绑定旧提供者身份及代次
 #[derive(Clone)]
@@ -39,8 +39,14 @@ pub struct DiscoveryCommit {
 pub struct Runtime {
     pub(crate) tx: mpsc::UnboundedSender<Command>,
     local: bool,
+    pub(super) changes: watch::Sender<u64>,
 }
 impl Runtime {
+    /// 订阅服务图与提供者生命周期变化；查询及纯调用作用域不会自激通知。
+    /// 订阅后仍须读取权威发现，通知仅用于合并唤醒，不携带服务能力。
+    pub fn subscribe_discovery(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
     /// 查询注册及退役变化修订，供候选准备后乐观提交使用
     pub async fn discovery_revision(&self) -> Result<u64> {
         self.request(Command::DiscoveryRevision).await
@@ -77,7 +83,8 @@ impl Runtime {
     }
     fn create(local: bool) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
-        let runtime = Self { tx, local };
+        let (changes, _) = watch::channel(0);
+        let runtime = Self { tx, local, changes };
         driver::Driver::start(runtime.clone(), rx);
         runtime
     }

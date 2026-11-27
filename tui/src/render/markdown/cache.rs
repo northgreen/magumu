@@ -37,6 +37,27 @@ static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
 fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(|| Mutex::new(Cache::default()))
 }
+pub(crate) fn release_owner(owner: u64) {
+    let mut cache = cache().lock().expect("markdown cache");
+    cache.entries.retain(|entry| entry.source.owner != owner);
+    cache.pending.retain(|entry| {
+        entry
+            .upgrade()
+            .is_some_and(|entry| entry.source.owner != owner)
+    });
+    cache.bytes = cache.entries.iter().map(|entry| entry.bytes).sum();
+}
+pub(crate) fn usage(owner: u64) -> (usize, usize, usize) {
+    let cache = cache().lock().expect("markdown cache");
+    let owned = cache
+        .entries
+        .iter()
+        .filter(|entry| entry.source.owner == owner);
+    let (entries, bytes) = owned.fold((0, 0), |(count, bytes), entry| {
+        (count + 1, bytes + entry.bytes)
+    });
+    (entries, bytes, BUDGET)
+}
 impl Cache {
     #[cfg(test)]
     fn find(&self, source: &str, live: bool) -> Option<Arc<Entry>> {
@@ -349,6 +370,24 @@ fn prepare_missing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn owner_cleanup_releases_its_budget_without_removing_other_desktops() {
+        let owner = new_owner();
+        let other = new_owner();
+        let make = |owner| Source {
+            owner,
+            text: "shared text".into(),
+            live: false,
+            run: None,
+        };
+        let prepared = prepare(vec![make(owner), make(other)]).await.unwrap();
+        assert!(usage(owner).1 > 0);
+        release_owner(owner);
+        assert_eq!(usage(owner).1, 0);
+        assert!(usage(other).1 > 0);
+        assert_eq!(prepared._entries.len(), 2, "在途Arc租约保持正文");
+        release_owner(other);
+    }
     #[tokio::test]
     async fn negative_diagram_versions_detect_split_markers_and_edits() {
         let owner = new_owner();

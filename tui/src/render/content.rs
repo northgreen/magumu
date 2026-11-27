@@ -87,6 +87,14 @@ impl HistoryLines {
         self.blocks.truncate(self.ends.last().copied().unwrap_or(0));
     }
 }
+pub(crate) fn history_usage(ui: &Ui) -> (usize, usize) {
+    ui.history_lines
+        .borrow()
+        .values()
+        .fold((0, 0), |(messages, blocks), history| {
+            (messages + history.ends.len(), blocks + history.blocks.len())
+        })
+}
 
 pub(crate) fn reconcile_history(ui: &Ui, next: &next_agent::Snapshot) {
     let mut cache = ui.history_lines.borrow_mut();

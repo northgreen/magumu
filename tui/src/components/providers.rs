@@ -70,16 +70,22 @@ async fn watch_providers(
     cancel: CancellationToken,
 ) {
     let runtime = application.runtime();
+    let mut discovery = runtime.subscribe_discovery();
     let interfaces = application.interfaces();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut previous = vec![];
     let mut previous_discovery = None;
     let mut presenter_revision = 0;
+    let mut inspect = true;
     loop {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => return,
+            result = discovery.changed() => {
+                if result.is_err() { return; }
+                inspect = true;
+            },
             _ = tick.tick() => {},
         }
         // 后台轮询只访问小revision；不借用Ui跨await，也不逐按键RPC
@@ -90,6 +96,11 @@ async fn watch_providers(
             state.borrow_mut().message = format!("配色更新失败（保留原主题）：{error}");
             changes.send_modify(|_| {});
         }
+        let revision = state.borrow().tool_presenters.revision();
+        if !inspect && revision == presenter_revision {
+            continue;
+        }
+        inspect = false;
         let Ok(snapshot) = runtime.status().await else {
             return;
         };
@@ -120,7 +131,6 @@ async fn watch_providers(
         let Ok(diagram) = application.provider(crate::diagram::INTERFACE).await else {
             continue;
         };
-        let revision = state.borrow().tool_presenters.revision();
         // 生命周期、发现槽与附属目录各自发布，不能用其中一项代替全部变化。
         if current == previous
             && previous_discovery == Some((editor, diagram))
