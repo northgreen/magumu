@@ -19,7 +19,7 @@ pub(super) fn spans(status: &ContextStatus, width: usize) -> Vec<Span<'static>> 
         groups.fill("diagnostic.error");
     }
     let mut cells = (0..width)
-        .map(|column| if column < filled { "━" } else { "┄" }.to_owned())
+        .map(|column| if column < filled { "▬" } else { "┄" }.to_owned())
         .collect::<Vec<_>>();
     let (used, remaining) = labels(status, width);
     overlay(&mut cells, 0, &used);
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(text.width(), 48);
         assert!(text.contains("19.4%"));
         assert!(text.contains("余806 (80.6%)"));
-        assert!(text.contains('━') && text.contains('┄'));
+        assert!(text.contains('▬') && text.contains('┄'));
         assert!(!text.contains('▁'));
         assert!(!text.contains("已用") && !text.contains("tokens"));
     }
