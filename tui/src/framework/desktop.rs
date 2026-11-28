@@ -227,6 +227,7 @@ impl<B> Desktop<B> {
                 buffer,
                 mode,
                 viewport: Viewport::default(),
+                output_selection: OutputSelection::default(),
                 focusable,
                 title: None,
                 options: WindowOptions::default(),
@@ -290,6 +291,7 @@ impl<B> Desktop<B> {
             .ok_or(FrameworkError::UnknownWindow)?;
         w.buffer = buffer;
         w.viewport = Viewport::default();
+        w.output_selection.clear();
         Ok(())
     }
     /// 设置最小列/行数；未知窗口返回UnknownWindow，实际布局仍受屏幕大小限制
@@ -301,6 +303,13 @@ impl<B> Desktop<B> {
         w.min_width = width;
         w.min_height = height;
         Ok(())
+    }
+    /// 修改单个Window的源选区；共享Buffer的其他窗口保持原状。
+    pub fn output_selection_mut(&mut self, id: WindowId) -> FrameworkResult<&mut OutputSelection> {
+        self.windows
+            .get_mut(&id)
+            .map(|w| &mut w.output_selection)
+            .ok_or(FrameworkError::UnknownWindow)
     }
     /// 设置标题覆盖和边框；不改变Buffer，未知窗口返回UnknownWindow
     pub fn decorate_window(

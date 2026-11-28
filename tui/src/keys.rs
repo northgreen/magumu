@@ -60,7 +60,14 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
                 ui.desktop.buffer(buffer).unwrap().content.agent,
             )
         });
-    let transient = if kind == BufferKind::Editor {
+    let output_active = !ui.focused_editable()
+        && ui
+            .desktop
+            .window(window)
+            .is_some_and(|view| view.output_selection.mode != crate::framework::OutputMode::Browse);
+    let transient = if output_active {
+        Some("output_visual".into())
+    } else if kind == BufferKind::Editor {
         let pane = ui.pane();
         (!pane.completion.candidates(&pane.editor).is_empty()).then(|| "candidates".into())
     } else {

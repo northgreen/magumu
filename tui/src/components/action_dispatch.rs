@@ -235,6 +235,11 @@ async fn invoke_with_target(
     target: Option<super::scene_actions::Target>,
 ) -> Result<InputReply> {
     let (action, version) = super::action_registry::reference(action);
+    if matches!(action, "output.copy" | "output.source") {
+        crate::actions::validate(action, &args)?;
+        crate::workspace::selection::copy(app, root, state, action == "output.source").await?;
+        return Ok(reply(&state.borrow(), None));
+    }
     if let Some(text) = action.strip_prefix("command:") {
         return super::control::execute_command(
             app,

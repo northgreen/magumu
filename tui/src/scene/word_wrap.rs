@@ -12,6 +12,7 @@ mod regression_tests;
 struct Glyph<'a> {
     text: &'a str,
     run: &'a Run,
+    bytes: std::ops::Range<usize>,
 }
 impl Glyph<'_> {
     fn width(&self) -> usize {
@@ -62,6 +63,7 @@ impl<'a> Wrapper<'a> {
                     Glyph {
                         text: " ",
                         run: glyph.run,
+                        bytes: glyph.bytes.clone(),
                     },
                     width,
                 );
@@ -116,6 +118,7 @@ impl<'a> Wrapper<'a> {
                         glyph.run.highlight.as_deref(),
                         &glyph.run.groups,
                     );
+                    row.source(glyph.bytes.clone(), glyph.width() as u16);
                 }
                 row
             })
@@ -135,6 +138,7 @@ fn fitting_rows(runs: &[Run], width: u16) -> Option<Vec<TextRow>> {
     let mut rows = Vec::new();
     let mut row = TextRow::default();
     let mut occupied = false;
+    let mut offset = 0;
     for run in runs {
         for segment in run.text.split_inclusive('\n') {
             let text = segment.strip_suffix('\n').unwrap_or(segment);
@@ -152,8 +156,18 @@ fn fitting_rows(runs: &[Run], width: u16) -> Option<Vec<TextRow>> {
                     groups: run.groups.clone(),
                 });
                 row.width = columns as u16;
+                let mut column = 0;
+                for (byte, glyph) in text.grapheme_indices(true) {
+                    row.sources.push(super::flow::SourceCell {
+                        column,
+                        width: glyph.width() as u16,
+                        bytes: offset + byte..offset + byte + glyph.len(),
+                    });
+                    column += glyph.width() as u16;
+                }
                 occupied = true;
             }
+            offset += segment.len();
             if segment.ends_with('\n') {
                 rows.push(row);
                 row = TextRow {
@@ -188,7 +202,14 @@ fn wrapped_rows(runs: &[Run], width: u16) -> Vec<TextRow> {
             wrapper = Wrapper::default();
             source_line += 1;
         } else if let Some(run) = runs.get(index) {
-            wrapper.push(Glyph { text, run }, width as usize);
+            wrapper.push(
+                Glyph {
+                    text,
+                    run,
+                    bytes: offset..offset + text.len(),
+                },
+                width as usize,
+            );
         }
     }
     rows.extend(wrapper.finish().into_iter().map(|mut row| {

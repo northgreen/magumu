@@ -16,12 +16,24 @@ pub struct Fragment {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 /// 一条排版屏幕行，保留逻辑源行索引供滚动锚点回溯
 pub struct TextRow {
+    /// 可见字素到Text节点UTF-8范围的映射；tab展开格共享同一范围。
+    pub sources: Vec<SourceCell>,
     /// 有序可见片段
     pub fragments: Vec<Fragment>,
     /// 终端单元格宽度，不是字符或字节数
     pub width: u16,
     /// 零起点逻辑源行索引，折行后的多行可共享此索引
     pub source_line: usize,
+}
+/// 一组完整字素占用的终端列及其原始字节范围。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceCell {
+    /// 当前屏幕行内的起始列。
+    pub column: u16,
+    /// 占用终端列数。
+    pub width: u16,
+    /// 原Text节点中的UTF-8字节范围。
+    pub bytes: std::ops::Range<usize>,
 }
 impl TextRow {
     pub(super) fn push(&mut self, text: &str, highlight: Option<&str>, groups: &[String]) {
@@ -40,6 +52,13 @@ impl TextRow {
         self.width = self
             .width
             .saturating_add(text.width().min(u16::MAX as usize) as u16);
+    }
+    pub(super) fn source(&mut self, bytes: std::ops::Range<usize>, width: u16) {
+        self.sources.push(SourceCell {
+            column: self.width.saturating_sub(width),
+            width,
+            bytes,
+        });
     }
     fn ellipsis(&mut self, width: u16) {
         while self.width >= width {
@@ -144,8 +163,16 @@ pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
                         }
                         if glyph_width > usize::from(width) {
                             result.last_mut().unwrap().push("�", group, groups);
+                            result
+                                .last_mut()
+                                .unwrap()
+                                .source(offset..offset + glyph.len(), 1);
                         } else {
                             result.last_mut().unwrap().push(&expanded, group, groups);
+                            result
+                                .last_mut()
+                                .unwrap()
+                                .source(offset..offset + glyph.len(), glyph_width as u16);
                         }
                     }
                     Overflow::Clip => clipped = true,
@@ -156,6 +183,10 @@ pub fn rows(node: &Node, width: u16) -> Result<Vec<TextRow>> {
                 }
             } else {
                 result.last_mut().unwrap().push(&expanded, group, groups);
+                result
+                    .last_mut()
+                    .unwrap()
+                    .source(offset..offset + glyph.len(), glyph_width as u16);
             }
         }
         if result.len() > 131_072 {

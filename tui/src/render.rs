@@ -585,6 +585,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
             )
     {
         crate::scene::paint::copy_cells(&cache.cells, frame.buffer_mut(), inner);
+        crate::workspace::selection::paint(ui, id, frame.buffer_mut());
         return;
     }
     // 等待后台新内容时仍保留原单元格；绘制路径不能重新排版或复制全部历史
@@ -599,6 +600,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
             crate::scene::paint::preserve_wide_transitions(&previous.cells, &mut cells);
         }
         crate::scene::paint::copy_cells(&cells, frame.buffer_mut(), inner);
+        crate::workspace::selection::paint(ui, id, frame.buffer_mut());
         return;
     }
     if let Some(cache) = ui.document_frames.get(&id)
@@ -606,6 +608,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         && cache.owner == buffer.content.provider
     {
         crate::scene::paint::copy_cells(&cache.cells, frame.buffer_mut(), inner);
+        crate::workspace::selection::paint(ui, id, frame.buffer_mut());
     }
 }
 pub(crate) fn document_lines(

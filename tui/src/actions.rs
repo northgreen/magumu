@@ -12,6 +12,17 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
     // 动作清单由提供者声明，不从任何键位定义反推
     [
         "ui.quit",
+        "output.visual",
+        "output.lines",
+        "output.left",
+        "output.right",
+        "output.up",
+        "output.down",
+        "output.home",
+        "output.end",
+        "output.copy",
+        "output.source",
+        "output.clear",
         "ui.cancel",
         "ui.escape",
         "ui.window.vsplit",
@@ -193,6 +204,10 @@ fn tool_reference(args: &serde_json::Value) -> Result<crate::components::documen
     })
 }
 fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
+    if id.starts_with("output.") {
+        crate::workspace::selection::execute(ui, id)?;
+        return Ok(Outcome::Done(None));
+    }
     let mut command = None;
     match id {
         "ui.quit" => ui.quitting = true,

@@ -5,9 +5,11 @@
 mod desktop;
 mod focus;
 mod layout;
+mod selection;
 pub use desktop::*;
 pub use layout::*;
 use ratatui::layout::Rect;
+pub use selection::*;
 
 #[derive(
     Clone,
@@ -117,6 +119,8 @@ pub struct Window {
     pub buffer: BufferId,
     /// 本窗口的滚动、编辑光标和选择
     pub viewport: Viewport,
+    /// 只读正文的源锚点选区；独立于编辑与列表选择。
+    pub output_selection: OutputSelection,
     /// 平铺或浮动位置
     pub mode: WindowMode,
     /// 是否接受键盘焦点；不影响鼠标遮挡命中

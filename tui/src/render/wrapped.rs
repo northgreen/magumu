@@ -1,6 +1,7 @@
 //! Document上层适配的保留式节点与行索引；滚动只裁切既有Layout，主题只参与paint
 use crate::scene::{self, Batch, Content, Edit, Geometry, Node, Overflow, Run, Tree, text::Line};
 use ratatui::{buffer::Buffer, layout::Rect};
+mod selection;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,

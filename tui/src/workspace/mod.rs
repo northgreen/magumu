@@ -6,6 +6,7 @@ pub(crate) mod motion;
 #[cfg(test)]
 mod motion_tests;
 pub(crate) mod scene;
+pub(crate) mod selection;
 mod windows;
 use crate::{
     framework::*,

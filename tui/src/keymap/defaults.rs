@@ -44,6 +44,8 @@ pub fn defaults() -> Config {
         ..Binding::default()
     });
     let browse = bindings(&[
+        ("v", "output.visual"),
+        ("V", "output.lines"),
         ("j", "ui.select.down"),
         ("k", "ui.select.up"),
         ("Up", "ui.select.up"),
@@ -73,6 +75,28 @@ pub fn defaults() -> Config {
         ("PageDown", "ui.scroll.page_down"),
     ]);
     let modes = BTreeMap::from([
+        (
+            "output_visual".into(),
+            Mode {
+                extends: vec![],
+                input: Some(super::InputBehavior::Ignore),
+                bindings: bindings(&[
+                    ("h", "output.left"),
+                    ("Left", "output.left"),
+                    ("l", "output.right"),
+                    ("Right", "output.right"),
+                    ("k", "output.up"),
+                    ("Up", "output.up"),
+                    ("j", "output.down"),
+                    ("Down", "output.down"),
+                    ("Home", "output.home"),
+                    ("End", "output.end"),
+                    ("y", "output.copy"),
+                    ("Y", "output.source"),
+                    ("Esc", "output.clear"),
+                ]),
+            },
+        ),
         (
             "browse".into(),
             Mode {

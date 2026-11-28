@@ -416,6 +416,7 @@ pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
             }
         }
         InputAction::Mouse(event) => match event.kind {
+            _ if crate::workspace::selection::mouse(ui, event) => {}
             MouseEventKind::Down(MouseButton::Left) => ui.click(event.column, event.row)?,
             MouseEventKind::ScrollUp => ui.scroll_at(event.column, event.row, -3),
             MouseEventKind::ScrollDown => ui.scroll_at(event.column, event.row, 3),

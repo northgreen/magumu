@@ -1,0 +1,277 @@
+//! 输出选区的源坐标、只读移动和复制；不改变Buffer正文或编辑器。
+use crate::{
+    Ui,
+    framework::{OutputMode, SourcePoint, WindowId},
+};
+use magumu_agent::{Error, Result};
+use std::hash::{Hash, Hasher};
+use unicode_segmentation::UnicodeSegmentation;
+mod clipboard;
+mod paint;
+#[cfg(test)]
+mod tests;
+pub(crate) use clipboard::copy;
+pub(crate) use paint::paint;
+
+pub(crate) fn with_layout<T>(
+    ui: &Ui,
+    window: WindowId,
+    action: impl FnOnce(&crate::render::wrapped::WrappedLines, ratatui::layout::Rect) -> T,
+) -> Option<T> {
+    let view = ui.desktop.window(window)?;
+    let area = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .find(|place| place.window == window)?
+        .area;
+    let area = view.content_rect(area);
+    let layouts = ui.wrap_cache.borrow();
+    let layout = layouts.get(&(view.buffer, area.width.max(1), view.viewport.selection))?;
+    Some(action(layout, area))
+}
+fn owner(ui: &Ui, window: WindowId) -> Option<u64> {
+    let view = ui.desktop.window(window)?;
+    let id = ui.desktop.buffer(view.buffer)?.content.provider?;
+    Some(digest(&id))
+}
+fn digest(value: &impl Hash) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+fn text(ui: &Ui, window: WindowId, line: usize) -> Option<String> {
+    with_layout(ui, window, |layout, _| {
+        layout.source_line(line).map(ToString::to_string)
+    })?
+}
+fn guard(ui: &Ui, window: WindowId, point: SourcePoint) -> Option<u64> {
+    let text = text(ui, window, point.line)?;
+    let end = next(&text, point.byte);
+    Some(digest(&text.get(..end)?))
+}
+fn next(text: &str, byte: usize) -> usize {
+    text.get(byte..)
+        .and_then(|tail| tail.graphemes(true).next())
+        .map_or(byte, |g| byte + g.len())
+}
+/// 来源被删除、重绑、换页或退役后立即拒绝使用旧选区。
+pub(crate) fn valid(ui: &Ui, window: WindowId) -> bool {
+    let Some(view) = ui.desktop.window(window) else {
+        return false;
+    };
+    let selection = &view.output_selection;
+    if selection.mode == OutputMode::Browse {
+        return false;
+    }
+    let Some(buffer) = ui.desktop.buffer(view.buffer) else {
+        return false;
+    };
+    selection.buffer == Some(view.buffer)
+        && selection.owner == owner(ui, window)
+        && selection.page == view.viewport.selection
+        && !buffer.content.offline
+        && guard(ui, window, selection.anchor) == Some(selection.guards[0])
+        && guard(ui, window, selection.head) == Some(selection.guards[1])
+}
+fn begin(ui: &mut Ui, window: WindowId, point: SourcePoint, mode: OutputMode) -> Result<()> {
+    let view = ui.desktop.window(window).unwrap();
+    let buffer = ui.desktop.buffer(view.buffer).unwrap();
+    if buffer.content.pane.is_some() || buffer.content.offline {
+        return Err(Error::InvalidTransition(
+            "当前窗口没有可选择的只读正文".into(),
+        ));
+    }
+    let expected = guard(ui, window, point).ok_or_else(missing)?;
+    let selected = crate::framework::OutputSelection {
+        mode,
+        anchor: point,
+        head: point,
+        guards: [expected; 2],
+        owner: owner(ui, window),
+        buffer: Some(view.buffer),
+        page: view.viewport.selection,
+        dragging: false,
+    };
+    *ui.desktop.output_selection_mut(window).unwrap() = selected;
+    ui.desktop.viewport_mut(window).unwrap().follow = false;
+    ui.message = "输出Visual · hjkl/方向键扩展 · y复制阅读文本 · Y复制源码 · Esc退出".into();
+    Ok(())
+}
+fn missing() -> Error {
+    Error::InvalidTransition("选区来源已改变或正文尚未准备".into())
+}
+fn extend(ui: &mut Ui, window: WindowId, point: SourcePoint) -> Result<()> {
+    if !valid(ui, window) {
+        ui.desktop.output_selection_mut(window).unwrap().clear();
+        return Err(missing());
+    }
+    let expected = guard(ui, window, point).ok_or_else(missing)?;
+    let selected = ui.desktop.output_selection_mut(window).unwrap();
+    selected.head = point;
+    selected.guards[1] = expected;
+    Ok(())
+}
+/// 语义Action入口；物理键只由Keymap解释。
+pub(crate) fn execute(ui: &mut Ui, action: &str) -> Result<()> {
+    let window = ui.desktop.focused().ok_or_else(missing)?;
+    if action == "output.clear" {
+        ui.desktop.output_selection_mut(window).unwrap().clear();
+        return Ok(());
+    }
+    if matches!(action, "output.visual" | "output.lines") {
+        let scroll = ui.desktop.window(window).unwrap().viewport.scroll;
+        let point = with_layout(ui, window, |layout, _| {
+            layout.source_hit(scroll as usize, 0)
+        })
+        .flatten()
+        .ok_or_else(missing)?;
+        let mode = if action == "output.lines" {
+            OutputMode::VisualLine
+        } else {
+            OutputMode::Visual
+        };
+        return begin(ui, window, point, mode);
+    }
+    if !valid(ui, window) {
+        return Err(missing());
+    }
+    let mut point = ui.desktop.window(window).unwrap().output_selection.head;
+    let line = text(ui, window, point.line).ok_or_else(missing)?;
+    match action {
+        "output.left" => {
+            if point.byte > 0 {
+                point.byte = line[..point.byte]
+                    .grapheme_indices(true)
+                    .next_back()
+                    .map_or(0, |(i, _)| i);
+            } else if point.line > 0 {
+                point.line -= 1;
+                let previous = text(ui, window, point.line).ok_or_else(missing)?;
+                point.byte = previous
+                    .grapheme_indices(true)
+                    .next_back()
+                    .map_or(0, |(i, _)| i);
+            }
+        }
+        "output.right" => {
+            let byte = next(&line, point.byte);
+            if byte < line.len() {
+                point.byte = byte;
+            } else if text(ui, window, point.line + 1).is_some() {
+                point.line += 1;
+                point.byte = 0;
+            }
+        }
+        "output.up" => {
+            point.line = point.line.saturating_sub(1);
+            point.byte = 0;
+        }
+        "output.down" => {
+            if text(ui, window, point.line + 1).is_some() {
+                point.line += 1;
+            }
+            point.byte = 0;
+        }
+        "output.home" => point.byte = 0,
+        "output.end" => {
+            point.byte = line
+                .grapheme_indices(true)
+                .next_back()
+                .map_or(0, |(i, _)| i)
+        }
+        _ => return Err(Error::Unknown(action.into())),
+    }
+    extend(ui, window, point)?;
+    let row = with_layout(ui, window, |layout, _| layout.screen_line(point.line)).unwrap_or(0);
+    let height = with_layout(ui, window, |_, area| area.height as usize).unwrap_or(1);
+    let viewport = ui.desktop.viewport_mut(window).unwrap();
+    if row < viewport.scroll as usize {
+        viewport.scroll = row as u16;
+    }
+    if row >= viewport.scroll as usize + height {
+        viewport.scroll = row.saturating_sub(height.saturating_sub(1)) as u16;
+    }
+    Ok(())
+}
+/// 鼠标选择只接管只读Document；组件点击和编辑窗口沿原路径。
+pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+    if event.modifiers.contains(KeyModifiers::SHIFT) {
+        return false;
+    }
+    let Some(window) = ui.desktop.hit_test(ui.last_area, event.column, event.row) else {
+        return false;
+    };
+    let view = ui.desktop.window(window).unwrap();
+    let content = &ui.desktop.buffer(view.buffer).unwrap().content;
+    if content.pane.is_some() || content.scene.is_some() {
+        return false;
+    }
+    let dragging = view.output_selection.dragging;
+    let scroll = view.viewport.scroll;
+    let horizontal = view.viewport.horizontal;
+    let point = with_layout(ui, window, |layout, area| {
+        area.contains((event.column, event.row).into())
+            .then(|| {
+                layout.source_hit(
+                    scroll as usize + (event.row - area.y) as usize,
+                    event.column - area.x + horizontal,
+                )
+            })
+            .flatten()
+    })
+    .flatten();
+    let Some(point) = point else { return false };
+    let result = match event.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            let _ = ui.focus_window(window);
+            let result = begin(ui, window, point, OutputMode::Visual);
+            ui.desktop.output_selection_mut(window).unwrap().dragging = true;
+            result
+        }
+        MouseEventKind::Drag(MouseButton::Left) if dragging => extend(ui, window, point),
+        MouseEventKind::Up(MouseButton::Left) if dragging => {
+            ui.desktop.output_selection_mut(window).unwrap().dragging = false;
+            extend(ui, window, point)
+        }
+        _ => return false,
+    };
+    if let Err(error) = result {
+        ui.message = error.to_string();
+    }
+    true
+}
+/// 显式复制时才收集选中源字节；物理折行不会引入换行。
+pub(crate) fn selected_text(ui: &Ui, window: WindowId) -> Result<String> {
+    if !valid(ui, window) {
+        return Err(missing());
+    }
+    let selection = &ui.desktop.window(window).unwrap().output_selection;
+    let (start, end) = selection.ordered();
+    let mut result = String::new();
+    for index in start.line..=end.line {
+        let line = text(ui, window, index).ok_or_else(missing)?;
+        let first = if index == start.line && selection.mode == OutputMode::Visual {
+            start.byte
+        } else {
+            0
+        };
+        let last = if index == end.line && selection.mode == OutputMode::Visual {
+            next(&line, end.byte)
+        } else {
+            line.len()
+        };
+        if index > start.line {
+            result.push('\n');
+        }
+        result.push_str(line.get(first..last).ok_or_else(missing)?);
+        if result.len() > crate::components::clipboard::MAX_TEXT_BYTES {
+            return Err(Error::InvalidOutput("选区超过1MiB复制预算".into()));
+        }
+    }
+    if selection.mode == OutputMode::VisualLine {
+        result.push('\n');
+    }
+    Ok(result)
+}
