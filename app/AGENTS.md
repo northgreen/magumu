@@ -74,6 +74,12 @@ PTY屏幕断言依赖app/tests/requirements.txt中的pyte，通过VT屏幕模型
 核对完整Markdown/代码、共享分隔列与终端末列；逐次VT draw捕获自动换行，
 退出前持续排空PTY并核对原文及终端恢复。
 
+`pty_smooth_scroll.py`比较默认平滑与低运动模式，按真实VT源行检查目标合并、
+反向、PageUp/Down、活动中切Tab和resize；每模式20次单键采样、到位后
+600ms输出及进程CPU tick。ZWJ测试直接读pyte单元格，避开display单码点
+拼行限制；宽字边界仍由Screen.draw逐次检查。流式回看测试按12次滚轮的
+36行目标等待终态，再核对追加内容前后锚点，不能用固定延时假定动画结束。
+
 `python3 app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v2和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见tui/KEYMAP.md
 
 `config_sources.rs`/`instruction_sources.rs`/`source_cli.rs`只用合成目录或隔离HOME/XDG。`instruction_requests.rs`捕获本地HTTP实际system、在途重载、RequestRecord保留及多worktree信任边界。`python3 app/tests/pty_sources.py`验证真实来源命令、候选接受/派发、重载失败保旧、正文不显示和终端恢复，不创建模型任务

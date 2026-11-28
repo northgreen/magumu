@@ -3,6 +3,8 @@ pub(crate) mod buffers;
 mod focus;
 mod input;
 pub(crate) mod motion;
+#[cfg(test)]
+mod motion_tests;
 pub(crate) mod scene;
 mod windows;
 use crate::{
@@ -437,10 +439,10 @@ impl Ui {
         }
     }
     pub(crate) fn scroll_window(&mut self, id: WindowId, delta: i32) {
-        self.finish_scroll(id);
         if scene::scroll(self, id, None, delta) {
             return;
         }
+        self.finish_scroll(id);
         let limit = crate::render::scroll_limit(self, id).unwrap_or(u16::MAX);
         let conversation = self
             .desktop

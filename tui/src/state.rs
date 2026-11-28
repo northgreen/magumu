@@ -419,6 +419,10 @@ impl Ui {
         let _ = compiled;
         self.action_generation = u64::MAX;
         self.sync_actions();
+        let scroll = self.keymaps.config.scroll.unwrap_or_default();
+        if !scroll.enabled || scroll.reduced_motion {
+            self.finish_all_scroll();
+        }
         Ok(())
     }
     /// 从业务快照构建默认工作区，不发模型请求或读取用户配置

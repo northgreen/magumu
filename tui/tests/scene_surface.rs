@@ -11,6 +11,7 @@ use ratatui::{Terminal, backend::TestBackend, style::Color};
 use serde_json::json;
 use std::{collections::BTreeMap, rc::Rc};
 
+#[track_caller]
 fn locate(cells: &ratatui::buffer::Buffer, label: &str) -> (u16, u16) {
     for y in cells.area.y..cells.area.bottom() {
         for x in cells.area.x..cells.area.right() {
@@ -22,7 +23,12 @@ fn locate(cells: &ratatui::buffer::Buffer, label: &str) -> (u16, u16) {
             }
         }
     }
-    panic!("label not visible: {label}")
+    let rows = cells
+        .content
+        .chunks(cells.area.width as usize)
+        .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+        .collect::<Vec<_>>();
+    panic!("label not visible: {label}\n{}", rows.join("\n"))
 }
 
 #[tokio::test]
@@ -122,6 +128,42 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
             }
             let cells = prepare(&desktop).await;
             locate(&cells, "RIGHT_03");
+            // 两个区域同时运动；右侧即时单行只结束右侧票据。
+            let left_point = locate(&cells, "LEFT_00");
+            let right_point = locate(&cells, "RIGHT_03");
+            wheel_at(&desktop, left_point, MouseEventKind::ScrollDown).await;
+            wheel_at(&desktop, right_point, MouseEventKind::ScrollDown).await;
+            wheel_at(
+                &desktop,
+                right_point,
+                MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            )
+            .await;
+            desktop
+                .dispatch(InputAction::Invoke {
+                    action: "ui.scroll".into(),
+                    args: json!({"lines":-3}),
+                })
+                .await
+                .unwrap();
+            let cells = prepare(&desktop).await;
+            locate(&cells, "LEFT_00");
+            locate(&cells, "RIGHT_03");
+            settle_scene(&desktop).await;
+            let cells = prepare(&desktop).await;
+            let left_point = locate(&cells, "LEFT_03");
+            locate(&cells, "RIGHT_03");
+            wheel_at(&desktop, left_point, MouseEventKind::ScrollUp).await;
+            settle_scene(&desktop).await;
+            let cells = prepare(&desktop).await;
+            locate(&cells, "LEFT_00");
+            let right_point = locate(&cells, "RIGHT_03");
+            wheel_at(
+                &desktop,
+                right_point,
+                MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            )
+            .await;
             desktop
                 .dispatch(InputAction::Invoke {
                     action: "ui.scroll".into(),
@@ -171,6 +213,28 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
             app.shutdown().await.unwrap();
         })
         .await
+}
+async fn wheel_at(
+    desktop: &DesktopSession,
+    point: (u16, u16),
+    kind: crossterm::event::MouseEventKind,
+) {
+    desktop
+        .dispatch(InputAction::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: point.0,
+            row: point.1,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        }))
+        .await
+        .unwrap();
+}
+async fn settle_scene(desktop: &DesktopSession) {
+    let now = std::time::Instant::now();
+    for frame in 1..40 {
+        desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+        prepare(desktop).await;
+    }
 }
 fn batch(revision: u64, label: &str) -> Value {
     let mut left = node(1, text_content(label.into()));

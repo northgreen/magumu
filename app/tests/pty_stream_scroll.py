@@ -223,10 +223,10 @@ def main():
                     lambda: bool(anchors())
                     and anchors()[-1] != tail.removeprefix("STREAM_LINE_")
                 )
-                # 等待已收到的滚动事件显示完，记录历史锚点，再继续流式输出
-                deadline = time.monotonic() + 0.3
-                while time.monotonic() < deadline:
-                    pump()
+                # 12次滚轮各三行；等真实目标到位再冻结阅读锚点。
+                # 动画中间帧仍在移动，不能用固定0.3秒误认为终态。
+                expected = max(0, int(bottom[0]) - 36)
+                until(lambda: bool(anchors()) and int(anchors()[0]) == expected)
                 before = anchors()
                 resume.set()
                 if code:

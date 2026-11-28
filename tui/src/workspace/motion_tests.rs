@@ -1,0 +1,34 @@
+//! resize间隙与动画重绘的确定性回归，直接读取私有运动票据。
+use super::*;
+use ratatui::layout::Rect;
+
+fn document() -> (Ui, crate::framework::WindowId) {
+    let mut ui = Ui::new(Default::default());
+    let mut content = AppBuffer::extension();
+    content.lines = (0..300)
+        .map(|i| crate::scene::text::Line::raw(format!("LINE_{i:03} 中文")))
+        .collect();
+    let buffer = ui.desktop.create_buffer("motion", content);
+    let window = ui.desktop.focused().unwrap();
+    ui.bind_window(window, buffer).unwrap();
+    crate::prepare(&mut ui, Rect::new(0, 0, 120, 35));
+    ui.scroll_focused(i32::MIN);
+    (ui, window)
+}
+#[test]
+fn input_during_resize_keeps_last_successful_coordinate_space() {
+    let (mut ui, window) = document();
+    let buffer = ui.desktop.window(window).unwrap().buffer;
+    ui.scroll_page(40);
+    // 终端已改尺寸而新布局尚未提交，目标继续在旧索引上累加。
+    ui.last_area = Rect::new(0, 0, 80, 35);
+    ui.scroll_page(20);
+    assert_eq!(ui.scroll_motions[&(window, buffer, None)].motion.target, 60);
+    crate::prepare(&mut ui, Rect::new(0, 0, 80, 35));
+    let now = std::time::Instant::now();
+    for frame in 1..100 {
+        ui.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+    }
+    assert_eq!(ui.viewport().scroll, 60);
+    assert!(!ui.scroll_active());
+}

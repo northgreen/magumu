@@ -63,7 +63,7 @@ impl Ui {
         let content = &self.desktop.buffer(buffer).unwrap().content;
         let owner = content.provider;
         let conversation = content.kind == crate::BufferKind::Conversation;
-        let limit = u32::from(crate::render::scroll_limit(self, id).unwrap_or(0));
+        let limit = u32::from(self.motion_limit(id));
         let moving = self
             .scroll_motions
             .entry((id, buffer, None))
@@ -103,7 +103,7 @@ impl Ui {
                 changed |= super::scene::advance(self, key, &mut moving, now);
             } else {
                 let old = window.viewport.scroll;
-                let limit = crate::render::scroll_limit(self, key.0).unwrap_or(0);
+                let limit = self.motion_limit(key.0);
                 if window.viewport.follow {
                     moving.motion.target = limit.into();
                 }
@@ -144,10 +144,23 @@ impl Ui {
             if key.2.is_some() {
                 super::scene::finish(self, key, &moving);
             } else {
-                let limit = crate::render::scroll_limit(self, id).unwrap_or(0);
+                let limit = self.motion_limit(id);
                 self.desktop.viewport_mut(id).unwrap().scroll =
                     moving.motion.target.min(limit.into()) as u16;
             }
         }
+    }
+    /// resize准备间隙仍使用最后成功索引坐标；新布局提交时统一映射源锚点。
+    /// 即时输入的严格几何检查保持原路径，运动目标不会被暂缺的新宽度清零。
+    fn motion_limit(&self, id: WindowId) -> u16 {
+        let Some(window) = self.desktop.window(id) else {
+            return 0;
+        };
+        self.scroll_bounds
+            .get(&id)
+            .filter(|(buffer, _, page, _)| {
+                *buffer == window.buffer && *page == window.viewport.selection
+            })
+            .map_or(0, |(_, _, _, max)| *max)
     }
 }

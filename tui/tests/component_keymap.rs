@@ -158,6 +158,14 @@ async fn independent_action_and_keymap_components_run_lua_buffer_bindings_and_re
                 id='example.probe',description='测试动作',
                 version=1,parameters={kind='Dynamic'},
             },handler})
+            local changed_motion=pcall(function()
+                p.call(buffer,'ui.buffer/v3','keymap',{{
+                    version=1,
+                    scroll={enabled=false,reduced_motion=false},
+                    buffers={{buffer='test.keys'}},
+                }})
+            end)
+            assert(not changed_motion)
             p.call(buffer,'ui.buffer/v3','keymap',{{
                 version=1,
                 buffers={{

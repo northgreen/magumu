@@ -9,6 +9,7 @@ pub(super) fn bind(
 ) -> Result<()> {
     config.tag(&format!("component:{:?}", owner));
     if !config.global.is_empty()
+        || config.scroll.is_some()
         || config.buffers.len() != 1
         || config.buffers[0].buffer != key
         || config

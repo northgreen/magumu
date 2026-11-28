@@ -175,10 +175,13 @@ fn disabled_and_reduced_motion_are_immediate_and_schema_is_strict() {
         serde_json::json!({"scroll":{"reduced_motion":true}}),
     ] {
         let mut ui = setup();
+        ui.scroll_page(20);
         ui.configure_keymap(serde_json::from_value(value).unwrap())
             .unwrap();
+        assert_eq!(ui.viewport().scroll, 20);
+        assert!(!ui.scroll_active());
         ui.scroll_page(10);
-        assert_eq!(ui.viewport().scroll, 10);
+        assert_eq!(ui.viewport().scroll, 30);
         assert!(!ui.advance_scroll(Instant::now()));
     }
     for value in [
