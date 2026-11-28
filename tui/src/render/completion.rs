@@ -47,15 +47,7 @@ pub(super) fn render_completion(
     }
     let items = candidates
         .iter()
-        .map(|command| {
-            ListItem::new(Line::from(vec![
-                Span::styled(
-                    format!("{:<12}", command.name),
-                    theme(ui).style("ui.accent"),
-                ),
-                Span::raw(command.description.clone()),
-            ]))
-        })
+        .map(|command| ListItem::new(candidate_line(ui, command)))
         .collect::<Vec<_>>();
     frame.render_stateful_widget(
         List::new(items)
@@ -71,6 +63,33 @@ pub(super) fn render_completion(
             .style(theme(ui).style("ui.muted")),
         Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
     );
+}
+fn candidate_line(ui: &Ui, item: &crate::commands::MenuItem) -> Line<'static> {
+    let mut spans = vec![];
+    let mut start = 0;
+    for range in &item.matches {
+        spans.push(Span::styled(
+            item.name[start..range.start].to_owned(),
+            theme(ui).style("ui.accent"),
+        ));
+        spans.push(Span::styled(
+            item.name[range.clone()].to_owned(),
+            theme(ui).style("ui.accent").add_modifier(
+                ratatui::style::Modifier::BOLD | ratatui::style::Modifier::UNDERLINED,
+            ),
+        ));
+        start = range.end;
+    }
+    spans.push(Span::styled(
+        item.name[start..].to_owned(),
+        theme(ui).style("ui.accent"),
+    ));
+    let padding = 12usize
+        .saturating_sub(unicode_width::UnicodeWidthStr::width(item.name.as_str()))
+        .max(1);
+    spans.push(Span::raw(" ".repeat(padding)));
+    spans.push(Span::raw(item.description.clone()));
+    Line::from(spans)
 }
 use ratatui::{
     text::{Line, Span},

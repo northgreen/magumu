@@ -83,11 +83,19 @@ impl CompletionPolicy {
             && request.text.starts_with('/')
             && !request.text.chars().any(char::is_whitespace)
         {
-            request
+            let mut commands = request
                 .commands
                 .into_iter()
-                .filter(|command| command.name.starts_with(&request.text))
-                .map(|command| Choice {
+                .filter_map(|command| {
+                    let (rank, _) =
+                        crate::commands::matcher::matches(&request.text, &command.name)?;
+                    Some((rank, command))
+                })
+                .collect::<Vec<_>>();
+            commands.sort_by(|a, b| a.0.cmp(&b.0));
+            commands
+                .into_iter()
+                .map(|(_, command)| Choice {
                     name: command.name,
                     generation: command.generation,
                 })
@@ -151,7 +159,7 @@ pub(super) async fn refresh(
     }
     let provider = application.provider(INTERFACE).await.map_err(bridge)?;
     if provider.is_some() && provider == state.borrow().native_completion {
-        // 内置前缀过滤是纯本地操作，不创建Scope或编码整份命令目录。
+        // 内置匹配是纯本地操作，不创建Scope或编码整份命令目录。
         let mut state = state.borrow_mut();
         state.pane().completion.projection = None;
         state.completion_owner = provider;

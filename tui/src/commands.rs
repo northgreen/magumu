@@ -14,6 +14,7 @@
 //! 或返回一段看起来像命令的文本获得宿主权限
 use crate::editor::Editor;
 pub(crate) mod entities;
+pub(crate) mod matcher;
 mod syntax;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -168,6 +169,8 @@ pub(crate) struct MenuItem {
     pub description: String,
     pub usage: String,
     pub edit: Option<crate::command_syntax::TextEdit>,
+    /// 原名称中的UTF-8字素范围，绘制只读取这些范围。
+    pub matches: Vec<std::ops::Range<usize>>,
 }
 impl Completion {
     /// Esc 隐藏当前草稿的菜单后，不再刷新它的后台源；修改文本或光标会恢复。
@@ -224,13 +227,20 @@ impl Completion {
         } else {
             self.catalogue
                 .iter()
-                .filter(|command| command.name.starts_with(&editor.text))
+                .filter(|command| matcher::matches(&editor.text, &command.name).is_some())
                 .cloned()
                 .collect::<Vec<_>>()
         };
+        let mut candidates = candidates;
+        if self.projection.is_none() {
+            candidates
+                .sort_by_key(|command| matcher::matches(&editor.text, &command.name).map(|m| m.0));
+        }
         candidates
             .into_iter()
             .map(|command| MenuItem {
+                matches: matcher::matches(&editor.text, &command.name)
+                    .map_or_else(Vec::new, |m| m.1),
                 name: command.name,
                 description: command.description,
                 usage: command.usage,
@@ -254,30 +264,45 @@ impl Completion {
         let mut values = vec![];
         for kind in &context.kinds {
             match kind {
-                ArgumentKind::Literal(value) => values.push((value.clone(), "字面量".into())),
-                ArgumentKind::Enum(items) => {
-                    values.extend(items.iter().map(|value| (value.clone(), "枚举".into())))
+                ArgumentKind::Literal(value) => {
+                    values.push((value.clone(), "字面量".into(), true));
                 }
+                ArgumentKind::Enum(items) => values.extend(
+                    items
+                        .iter()
+                        .map(|value| (value.clone(), "枚举".into(), true)),
+                ),
                 ArgumentKind::Entity(entity) => values.extend(
                     self.values
                         .iter()
                         .filter(|(source, _, _)| source == entity)
-                        .map(|(_, value, label)| (value.clone(), label.clone())),
+                        .map(|(_, value, label)| (value.clone(), label.clone(), false)),
                 ),
                 _ => {}
             }
         }
         values.sort();
         values.dedup_by(|a, b| a.0 == b.0);
-        values
+        let mut ranked = values
             .into_iter()
-            .filter(|(value, _)| value.starts_with(&context.prefix))
+            .filter_map(|(value, label, fuzzy)| {
+                if !fuzzy && !value.starts_with(&context.prefix) {
+                    return None;
+                }
+                let (rank, matches) = matcher::matches(&context.prefix, &value)?;
+                Some((rank, value, label, matches))
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by(|a, b| a.0.cmp(&b.0));
+        ranked
+            .into_iter()
             .take(100)
-            .filter_map(|(value, description)| {
+            .filter_map(|(_, value, description, matches)| {
                 let edit = context.edit(&editor.text, &value, true).ok()?;
                 Some(MenuItem {
                     name: value,
                     description,
+                    matches,
                     usage: command.usage.clone(),
                     edit: Some(edit),
                 })
@@ -306,6 +331,7 @@ impl Completion {
                         .edit(&editor.text, &value.value, !directory)
                         .ok()?;
                     Some(MenuItem {
+                        matches: vec![],
                         name: value.label.clone(),
                         description: value.description.clone(),
                         usage: "Tab填入 · Enter执行原草稿".into(),
@@ -327,6 +353,7 @@ impl Completion {
                     .edit(&editor.text, &value, !entry.directory)
                     .ok()?;
                 Some(MenuItem {
+                    matches: vec![],
                     name: entry.value.clone(),
                     description: if entry.directory { "目录" } else { "文件" }.into(),
                     usage: "Tab填入 · 输入前缀缩小范围".into(),
@@ -377,6 +404,64 @@ impl Completion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fuzzy_names_keep_canonical_edits_and_stable_ranking() {
+        let mut editor = Editor::default();
+        editor.insert("/mdl");
+        let mut completion = Completion {
+            catalogue: builtins(),
+            ..Default::default()
+        };
+        let candidates = completion.candidates(&editor);
+        assert_eq!(candidates[0].name, "/model");
+        assert_eq!(candidates[0].matches, vec![1..2, 3..4, 5..6]);
+        completion.accept(&mut editor);
+        assert_eq!(editor.text, "/model ");
+
+        editor.text = "/task".into();
+        editor.cursor = editor.text.len();
+        let candidates = completion.candidates(&editor);
+        assert_eq!(candidates[0].name, "/task");
+        assert_eq!(candidates[1].name, "/taskdep");
+        completion.catalogue.clear();
+        assert!(completion.candidates(&editor).is_empty());
+        completion.accept(&mut editor);
+        assert_eq!(editor.text, "/task");
+    }
+
+    #[test]
+    fn fuzzy_literals_replace_only_the_current_utf8_token() {
+        let mut editor = Editor::default();
+        editor.insert("/model dflt 保留中文");
+        editor.cursor = "/model dflt".len();
+        let mut completion = Completion {
+            catalogue: builtins(),
+            ..Default::default()
+        };
+        assert!(!completion.intercept_enter(&editor));
+        let candidates = completion.candidates(&editor);
+        assert_eq!(candidates[0].name, "default");
+        completion.navigate(1, candidates.len());
+        assert!(completion.intercept_enter(&editor));
+        completion.accept(&mut editor);
+        assert_eq!(editor.text, "/model default 保留中文");
+    }
+
+    #[test]
+    fn raw_tail_and_entities_keep_their_declared_matching_semantics() {
+        use crate::command_syntax::Entity;
+        let mut completion = Completion {
+            catalogue: builtins(),
+            values: vec![(Entity::Model, "demo".into(), "本地".into())],
+            ..Default::default()
+        };
+        for text in ["/model dm", "/approve -- ^正.*则$", "/send 1 mdl"] {
+            let mut editor = Editor::default();
+            editor.insert(text);
+            assert!(completion.candidates(&editor).is_empty(), "{text}");
+        }
+    }
+
     #[test]
     fn filtering_and_dismissal_follow_the_current_query() {
         let mut editor = Editor::default();

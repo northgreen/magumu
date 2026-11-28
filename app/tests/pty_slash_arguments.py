@@ -112,6 +112,23 @@ def main():
 
         try:
             until(lambda: "Builder" in visible(), "初始agent")
+            # 子序列命中有真实样式；Enter只写规范名称，保持零模型请求。
+            text("/mdl")
+            until(lambda: "/model" in visible(), "模糊命令候选")
+            assert any(
+                cell.underscore and cell.bold
+                for row in screen.buffer.values()
+                for cell in row.values()
+            ), "命中字符须有粗体下划线"
+            text("\r")
+            until(lambda: "/model " in visible(), "模糊命令只补全规范名称")
+            assert not snapshot().get("runs")
+            clear()
+            text("/model dflt")
+            until(lambda: "default" in visible(), "模糊子命令候选")
+            text("\t")
+            until(lambda: "/model default " in visible(), "子命令规范名称")
+            clear()
             # 选中两个命令中的第二条，再输入字符缩减为一条；绘制可能先于Prepare。
             text("/task")
             pause()
