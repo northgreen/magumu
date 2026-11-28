@@ -322,7 +322,11 @@ fn paragraph_scroll_limit(ui: &Ui, id: WindowId, area: Rect) -> u16 {
 /// 仅绘制已准备内容，不改变Desktop、候选、内容或光标状态
 pub fn render(frame: &mut Frame, ui: &Ui) {
     let area = frame.area();
-    frame.render_widget(Block::default().style(theme(ui).style("ui.surface")), area);
+    let surface = theme(ui).style("ui.surface");
+    // Frame的Buffer恰好覆盖area，顺序访问避免空Block逐坐标重复求索引。
+    for cell in &mut frame.buffer_mut().content {
+        cell.set_style(surface);
+    }
     if area.width < 48 || area.height < 12 {
         frame.render_widget(
             Paragraph::new(
@@ -674,6 +678,12 @@ fn panel(ui: &Ui, title: &str) -> Block<'static> {
         .border_style(theme(ui).style("ui.muted"))
 }
 pub(crate) fn safe(text: &str) -> String {
+    if !text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return text.to_owned();
+    }
     text.chars()
         .map(|c| {
             if c.is_control() && c != '\n' && c != '\t' {
@@ -712,6 +722,22 @@ fn styled_text(text: &str) -> Vec<crate::scene::text::Line<'static>> {
 #[cfg(test)]
 mod stable_frame_tests {
     use super::*;
+    #[test]
+    fn cleaning_fast_path_preserves_exact_control_character_mapping() {
+        for text in ["中文 clean \n\t", "", "\u{85}\u{1b}[31m正文\0", "👩‍💻"] {
+            let expected = text
+                .chars()
+                .map(|c| {
+                    if c.is_control() && c != '\n' && c != '\t' {
+                        '�'
+                    } else {
+                        c
+                    }
+                })
+                .collect::<String>();
+            assert_eq!(safe(text), expected);
+        }
+    }
     #[test]
     fn pending_revision_reuses_successful_cells_without_repainting_old_layout() {
         let mut ui = Ui::new(magumu_agent::Snapshot::default());
