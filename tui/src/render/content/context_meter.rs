@@ -22,6 +22,9 @@ pub(super) fn spans(status: &ContextStatus, width: usize) -> Vec<Span<'static>> 
         .map(|column| if column < filled { "▬" } else { "┄" }.to_owned())
         .collect::<Vec<_>>();
     let (used, remaining) = labels(status, width);
+    // 数值与轨道的交界留白，不能只在整条外侧加边距。
+    let used = format!("{used} ");
+    let remaining = format!(" {remaining}");
     overlay(&mut cells, 0, &used);
     let right = width.saturating_sub(remaining.width());
     if right > used.width() {
@@ -110,6 +113,8 @@ mod tests {
         assert_eq!(text.width(), 48);
         assert!(text.contains("19.4%"));
         assert!(text.contains("余806 (80.6%)"));
+        assert!(text.starts_with("19.4% "));
+        assert!(text.ends_with(" 余806 (80.6%)"));
         assert!(text.contains('▬') && text.contains('┄'));
         assert!(!text.contains('▁'));
         assert!(!text.contains("已用") && !text.contains("tokens"));

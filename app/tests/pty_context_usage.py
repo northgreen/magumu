@@ -121,6 +121,9 @@ def main():
                     assert "▁" not in status_row
                     assert "分项占input" not in status_row
                     assert "System:" not in status_row
+                    meter = status_row.split("请求估算", 1)[-1]
+                    assert meter[meter.index("%") + 1] == " "
+                    assert meter[meter.index("余") - 1] == " "
                     assert "上下文 " not in terminal.visible().splitlines()[-1]
                 before = Model.calls
                 command("/inspect context ")
