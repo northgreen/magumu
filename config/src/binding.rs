@@ -49,7 +49,7 @@ impl<T: JsonSchema + DeserializeOwned> ConfigBinding<T> {
     }
 }
 
-/// 受检的单段读取引用；不保存全局配置，也不重复构造Schema。
+/// 受检的单段读取引用；不保存全局配置，或者重复构造Schema。
 pub struct ConfigRef<T> {
     reader: ConfigurationReaderClient,
     identity: (String, String, u64),

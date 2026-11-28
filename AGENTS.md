@@ -1,10 +1,9 @@
-Cargo 工作区使用 Rust 2024，resolver 为 3
-
-## 项目规范
+# 项目规范
 每次提交之前必须检查以下项目：
 
 - 单行代码不要超过80字，如果超出则酌情修改
 - 要有完善的注释以及文档注释
+- 文档是否符合用语规范
 
 在工作结束之后要检查：
 
@@ -12,15 +11,42 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - 临时文件以及无用工作区均已移除
 
 注意应该优先使用合并或者变基来合并子工作区更改而不是复制提交，除非万不得已
+合并子工作区更多用变基更好以
+对于自己产生的变化要保持历史的线性化，无论何种工作方式比如多工作区等等
+除非是合并他人的pr
 
-## 项目组成
-- `acp/`：ACP薄宿主、可唤醒字节传输及真实Run子进程回收；包名`magumu_acp`，边界见`acp/AGENTS.md`
-- `acp-protocol/`：SDK无关的ACP拥有型DTO和固定调用声明；包名`magumu_acp_protocol`
-- `acp-module/`：官方SDK稳定v1双向协议的独立cdylib；包名`magumu_acp_module`，使用库内专属reactor和原宿主能力
+优先验证当前使用平台是否工作合适，对于其他平台的兼容不主动破坏
+
+测试的时候如果需要数据除非这个数据是来自真实的事故，否则切勿使用固定的数据，而是使用属性测试
+
+## 文档用语规范
+
+不可自设误解，例如：
+```
+不是A而是B
+```
+如果此时**上文**没有提到A，那么这句话就是不合个的，正确的做法是不转折只说B
+无人误解，谁问你了？？？
+
+不可使用否定排比，例如：
+```
+展示器不重新读取文件或执行命令，不修改工具终态、授权和原始结果
+```
+否定排比请改用否定并列句：
+```
+展示器不重新读取文件或执行命令亦或修改工具终态以及授权和原始结果
+```
+尽管这种句子可能看起来不完美但是比否定排比更具有可读性
+
+介绍性的文档比如readme应当由浅入深，逐步引导读者理解这个模块等等
+项目根readme应当大概介绍这个项目
+
+# 项目组成
+Cargo 工作区使用 Rust 2024，resolver 为 3
+
+- `acp/`：官方SDK稳定v1 stdio双向连接、完整Agent执行后端及受管取消；包名`magumu_acp`，边界见`acp/AGENTS.md`
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
 - `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
-- `dual-components/`：Echo/Greeter、多接口与子图的同源可部署业务；`dual-components-module/` 为其 cdylib 薄入口
-- `tool-presenter/`：真实工具展示和 Document 协议的同源实现；`tool-presenter-module/` 为其 cdylib 薄入口
 - `compat/`：语言无关的组件定义、本地执行、值和可调用句柄；包名 `composition_compat`
 - `host/`：agent与TUI共享的Application组合根、服务装配和调用作用域；包名composition_host
 - `compat-macros/`：目标语言无关的ComponentValue派生及component_interface对象/客户端生成；包名composition_compat_macros
@@ -47,6 +73,7 @@ cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p magumu -p magumu_diagram_worker --bins
+
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_windows.py
@@ -56,7 +83,7 @@ ast-grep scan --filter '^rust-component-inline-control-flow$' --report-style sho
 
 AST结构规则位于rules/，正反例与诊断快照位于rule-tests/，配置入口sgconfig.yml。默认warning扫描组件工厂/回调的大型内联分派和深层闭包；显式--error可作失败门禁，不能用自动fix改资源清理。规则边界见rules/README.md
 
-不要引入成员级锁文件，也不要在 core 中复制可执行示例。根 README 面向使用者；目录约束写入对应 AGENTS.md；示例不得依赖内核私有模块
+不要引入成员级锁文件或者在 core 中复制可执行示例。根 README 面向使用者；目录约束写入对应 AGENTS.md；示例不得依赖内核私有模块
 
 源码和测试都必须正常分行。tracing!/select!/json!等宏内部不能因rustfmt未展开而保留整段单行：日志每个字段独立，select每个分支展开，配置结构逐字段，测试按准备/触发/断言/回收组织。组件工厂只装配、克隆并转交具名实现；注册、方法分派、清理和复杂投影不能藏在嵌套闭包中。保持原字段、错误类型、取消顺序和断言，不能靠删逻辑或缩弱测试提升可读性
 
