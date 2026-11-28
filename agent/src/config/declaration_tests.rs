@@ -23,7 +23,8 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
     let root = Definition::typed::<Config>("application").unwrap();
     let root = root.schema.into_json().unwrap();
     let fields = owner["properties"].as_object().unwrap();
-    assert_eq!(fields.len(), 15);
+    assert_eq!(fields.len(), 16);
+    assert!(fields.contains_key("capabilities"));
     assert!(fields.contains_key("default_role"));
     assert!(fields.contains_key("permissions"));
     assert!(fields.contains_key("resources"));

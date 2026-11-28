@@ -12,12 +12,32 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 /// 能力成员的真实类型；展示文案从未参与名称解析。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ComponentValue)]
 #[serde(tag = "kind", content = "name", rename_all = "snake_case")]
+#[schemars(transform = member_schema)]
 #[component_value(name = "agent.capability_member", version = 1)]
 pub enum Member {
     /// 精确工具名，实际注册代次在请求准备时冻结。
     Tool(String),
     /// 精确能力名，递归展开并保留来源链。
     Capability(String),
+}
+
+/// serde 的相邻标记没有 Rust 字段，说明仍取自同一变体文档。
+fn member_schema(schema: &mut schemars::Schema) {
+    let Some(branches) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) else {
+        return;
+    };
+    for branch in branches {
+        let description = branch.get("description").cloned()
+            .unwrap_or_else(|| "精确成员身份".into());
+        for name in ["kind", "name"] {
+            if let Some(field) = branch.get_mut("properties")
+                .and_then(|properties| properties.get_mut(name))
+                .and_then(|field| field.as_object_mut())
+            {
+                field.insert("description".into(), description.clone());
+            }
+        }
+    }
 }
 
 /// 配置与外部组件共用的能力定义。
