@@ -21,6 +21,7 @@ pub enum View {
 #[derive(Clone, Default)]
 /// 共享编辑内容；编辑器cursor是焦点窗口的操作缓存，持久光标在Window.viewport
 pub struct Pane {
+    pub(crate) undo: crate::vim::undo::Undo,
     /// 同Buffer各窗口共享的附件草稿；提交才转移到任务，Esc/失焦保留
     pub attachments: Vec<magumu_agent::ImageRef>,
     pub(crate) attachment_cancel: tokio_util::sync::CancellationToken,
@@ -39,6 +40,8 @@ impl Pane {
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
+    pub(crate) vim_views:
+        BTreeMap<(crate::framework::WindowId, crate::framework::BufferId), crate::vim::State>,
     pub(crate) scene_views: BTreeMap<
         (crate::framework::WindowId, crate::framework::BufferId),
         crate::workspace::scene::View,
@@ -447,6 +450,7 @@ impl Ui {
         Self {
             pending_actions: Default::default(),
             scroll_motions: Default::default(),
+            vim_views: Default::default(),
             appearance: None,
             scene_frames: BTreeMap::new(),
             scene_views: BTreeMap::new(),

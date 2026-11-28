@@ -405,6 +405,14 @@ pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
     match action {
         InputAction::Key(key) => command = key_action(ui, key)?,
         InputAction::Paste(text) => {
+            if crate::vim::enabled(ui) {
+                crate::vim::paste(ui, &text);
+                return Ok(InputReply {
+                    command: None,
+                    auto_assign: None,
+                    quitting: ui.quitting,
+                });
+            }
             let action = match ui.keymaps.input(&ui.active_mode()) {
                 crate::keymap::InputBehavior::Text => Some("edit.insert"),
                 crate::keymap::InputBehavior::Palette => Some("palette.insert"),

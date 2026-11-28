@@ -99,6 +99,22 @@ pub fn defaults() -> Config {
             },
         ),
         (
+            "vim".into(),
+            Mode {
+                extends: vec![],
+                bindings: {
+                    let mut vim = edit.clone();
+                    vim.extend(bindings(&[
+                        ("Alt+y", "edit.copy"),
+                        ("Alt+p", "edit.paste"),
+                        ("Ctrl+s", "edit.submit"),
+                    ]));
+                    vim
+                },
+                input: Some(super::InputBehavior::Text),
+            },
+        ),
+        (
             "browse".into(),
             Mode {
                 extends: vec![],

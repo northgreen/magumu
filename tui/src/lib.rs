@@ -14,6 +14,7 @@ pub mod configuration;
 mod editor;
 pub mod keymap;
 mod keys;
+mod vim;
 pub use keys::key_action;
 pub mod framework;
 pub mod scene;

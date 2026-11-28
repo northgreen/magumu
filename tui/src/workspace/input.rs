@@ -62,6 +62,9 @@ impl Ui {
         let after = pane.editor.text.clone();
         let cursor = pane.editor.cursor;
         if before != after {
+            if crate::vim::enabled(self) {
+                crate::vim::record(self, window, buffer, before.clone());
+            }
             let mut prefix = before
                 .bytes()
                 .zip(after.bytes())
@@ -119,9 +122,16 @@ impl Ui {
             let _ = self.desktop.update_buffer(buffer, |_| {});
         }
         self.save_cursor();
+        if crate::vim::enabled(self) {
+            crate::vim::updated(self, window, buffer);
+        }
     }
     /// 仅在焦点可编辑时插入原文，随后同步其他视图字节光标；只读窗口无操作
     pub fn insert_text(&mut self, text: &str) {
+        if crate::vim::enabled(self) {
+            crate::vim::paste(self, text);
+            return;
+        }
         if self
             .desktop
             .focused()

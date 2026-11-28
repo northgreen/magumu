@@ -66,6 +66,7 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "candidate.submit",
         "candidate.dismiss",
         "edit.insert",
+        "edit.vim",
         "edit.submit",
         "edit.paste_image",
         "edit.remove_image",
@@ -146,6 +147,10 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
         );
     }
     ui.edit_after(before);
+    if crate::vim::enabled(ui) && (id.starts_with("candidate.") || id.starts_with("edit.history."))
+    {
+        ui.pane().undo.split();
+    }
     if ui.focused_editable()
         && id.starts_with("edit.")
         && let Some(window) = ui.desktop.focused()
@@ -156,6 +161,13 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
 }
 pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
     let valid = match id {
+        "edit.vim" => args.as_object().is_some_and(|args| {
+            args.len() == 1
+                && args
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|key| crate::keymap::parse_key(key).is_ok())
+        }),
         "ui.tool.details" => tool_reference(args).is_ok(),
         "edit.insert" | "palette.insert" | "buffers.insert" => {
             args.as_object().is_some_and(|args| {
@@ -211,6 +223,7 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
     }
     let mut command = None;
     match id {
+        "edit.vim" => return crate::vim::key(ui, args),
         "ui.quit" => ui.quitting = true,
         "ui.cancel" => {
             if ui.focused_editable() {

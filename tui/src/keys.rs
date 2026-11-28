@@ -98,6 +98,12 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
                     action = "edit.submit".into();
                 }
             }
+            if crate::vim::route(ui, key, Some(&action)) {
+                return Some((
+                    "edit.vim".into(),
+                    serde_json::json!({"key": crate::keymap::key_name(key)}),
+                ));
+            }
             if let Some(reason) = ui.unavailable_actions.get(&action) {
                 ui.message = reason.clone();
                 ui.input_state.cancel();
@@ -120,6 +126,12 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
             None
         }
         Resolution::Unbound => {
+            if crate::vim::route(ui, key, None) {
+                return Some((
+                    "edit.vim".into(),
+                    serde_json::json!({"key": crate::keymap::key_name(key)}),
+                ));
+            }
             if let KeyCode::Char(character) = key.code
                 && !key
                     .modifiers

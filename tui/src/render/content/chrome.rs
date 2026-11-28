@@ -159,7 +159,7 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                 span(
                     format!(
                         " [{}] {} ",
-                        ui.active_mode(),
+                        crate::vim::status(ui),
                         agent.map_or("无agent", |a| a.name.as_str())
                     ),
                     "ui.mode",
