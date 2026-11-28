@@ -101,6 +101,7 @@ async fn scenario() {
             tools
                 .register(
                     ToolSpec {
+                        default_policy: None,
                         name: name.into(),
                         description: "测试资源文件变化".into(),
                         input: json!({"type": "object", "additionalProperties": false}),
@@ -115,13 +116,11 @@ async fn scenario() {
         );
     }
     let mut config = Config::demo();
+    // 固定足够的对话预算，七轮HTTP只验证资源流程，摘要另有专门回归。
+    config.context_limit = 131072;
     let role = &mut config.agent.roles[0];
     role.tools.extend(
         [
-            "resource.request",
-            "resource.status",
-            "resource.extend",
-            "resource.release",
             "test.grow",
             "test.clean",
         ]
@@ -180,6 +179,13 @@ async fn scenario() {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
+            assert_ne!(
+                snapshot.tasks[&task].state,
+                TaskState::Failed,
+                "资源闭环失败：{:?}；通知：{:?}",
+                snapshot.tasks[&task].error,
+                snapshot.notices
+            );
             for interaction in snapshot.interactions.values() {
                 if interaction.answer.is_none() && !interaction.expired {
                     client

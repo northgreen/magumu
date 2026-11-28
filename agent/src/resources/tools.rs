@@ -116,6 +116,7 @@ pub fn register(tools: &Tools, client: &Client) -> Result<Vec<Registration>> {
         }
         registrations.push(tools.register(
             ToolSpec {
+                default_policy: None,
                 name: name.into(),
                 description: description.into(),
                 input,

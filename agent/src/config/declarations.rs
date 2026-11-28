@@ -243,6 +243,9 @@ fn demo_roles() -> Vec<Role> {
         "agent.send",
         "agent.ask",
         "history.read",
+        "resource.request",
+        "resource.status",
+        "resource.release",
         "ctx_search",
         "ctx_expand",
         "ctx_memory",
@@ -252,6 +255,7 @@ fn demo_roles() -> Vec<Role> {
     let mut writer = reader.clone();
     writer.extend([
         "fs.patch",
+        "resource.extend",
         "ctx_reduce",
         "process.exec",
         "agent.delegate",

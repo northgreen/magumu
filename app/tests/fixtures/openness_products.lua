@@ -12,6 +12,10 @@ return function(ctx)
     end
     local context = ctx:object(ctx:describe('agent.context/v3'), context_handlers)
     local policy = ctx:object(ctx:describe('agent.policy/v2'), {
+        -- 此替换夹具只验证普通授权；资源风险确认不能自动批准。
+        resource_confirmation = function()
+            error('resource confirmation requires the host user interaction')
+        end,
         authorize = function()
             audit:hit('policy.authorize')
             local allowed = ctx:variant('agent.authorization/v2', 'Allowed', {})

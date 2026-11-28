@@ -91,6 +91,7 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
     );
     let (events, _) = tokio::sync::broadcast::channel(16);
     let engine = Engine {
+        _resource_registrations: vec![],
         knowledge: None,
         historians: BTreeMap::new(),
         permission_matcher: PolicyMatcher::compile(&snapshot.approval, &config.permissions)
