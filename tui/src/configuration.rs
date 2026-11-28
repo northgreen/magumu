@@ -1,8 +1,15 @@
 //! TUI 发布的独立文件配置声明；不挂载 Desktop 或探测终端。
 use schemars::JsonSchema;
 mod clipboard;
+mod images;
 mod scroll;
 pub use clipboard::ClipboardSettings;
+pub use images::{ImageProtocol, ImageSettings};
+
+/// 终端图片显示设置，由TUI发布，同一类型用于真实装配。
+pub fn images_schema() -> serde_json::Value {
+    schema_for::<ImageSettings>()
+}
 pub use scroll::ScrollSettings;
 
 /// 主题文件设置由 TUI 认领；沿用共享磁盘 DTO，不复制样式规则。

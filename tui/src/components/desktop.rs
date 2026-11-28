@@ -100,6 +100,15 @@ struct DesktopServices {
     ),
 }
 impl DesktopSession {
+    /// 可信宿主在挂载终端前提交显示预算；普通Surface没有原图读取能力。
+    pub fn configure_images(
+        &self,
+        settings: crate::configuration::ImageSettings,
+    ) -> Result<()> {
+        settings.validate()?;
+        self.state.borrow_mut().image_settings = settings;
+        Ok(())
+    }
     /// 观察当前缓存容量与共享索引规模，不触发内容解析或完整快照传输。
     pub fn cache_usage(&self) -> CacheUsage {
         let state = self.state.borrow();

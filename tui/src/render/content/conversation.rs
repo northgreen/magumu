@@ -207,6 +207,7 @@ fn message_blocks(
             lines.push(Line::raw(safe(&description)));
         }
         blocks.push(card(lines, USER_BG));
+        blocks.extend(crate::images::content_blocks(&message.blocks));
     } else if message.role == "tool" {
         let mut lines = vec![Line::styled(
             format!(
@@ -217,6 +218,7 @@ fn message_blocks(
         )];
         lines.extend(styled_text(&tool_preview(&message.content)));
         blocks.push(card(lines, TOOL_BG));
+        blocks.extend(crate::images::content_blocks(&message.blocks));
     } else {
         if !message.content.is_empty() {
             blocks.push(text(vec![Line::styled(
@@ -406,6 +408,10 @@ fn tool_card(
             Style::group(MUTED),
         ));
         block.lines = lines.into();
+    }
+    let images = crate::images::tool_blocks(&ui.snapshot, source);
+    if !images.is_empty() {
+        std::sync::Arc::make_mut(&mut block.children).extend(images);
     }
     if source.finished_ms.is_some() && view.is_some() {
         ui.tool_cards.borrow_mut().insert(reference, block.clone());

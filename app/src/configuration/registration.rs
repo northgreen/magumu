@@ -19,11 +19,16 @@ pub struct InstalledConfiguration {
     knowledge: ConfigRef<magumu_knowledge::MaintenanceConfig>,
     skills: ConfigRef<crate::sources::skills::Settings>,
     clipboard: ConfigRef<magumu_tui::configuration::ClipboardSettings>,
+    images: ConfigRef<magumu_tui::configuration::ImageSettings>,
 }
 impl InstalledConfiguration {
     /// 读取TUI剪贴板所有者的显式写入策略。
     pub async fn clipboard(&self) -> Result<magumu_tui::configuration::ClipboardSettings> {
         Ok(self.clipboard.read().await.map_err(bridge)?.value)
+    }
+    /// 从图片所有者Reader读取严格显示配置。
+    pub async fn images(&self) -> Result<magumu_tui::configuration::ImageSettings> {
+        Ok(self.images.read().await.map_err(bridge)?.value)
     }
     /// 只读取 Skills 所有者的限域设置，不扩展中央 Config。
     pub async fn skills(&self) -> Result<crate::sources::skills::Settings> {
@@ -73,7 +78,14 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         .map_err(bridge)?;
     let control = controller(&scope).await?;
     let catalog = Catalog::builtin()?;
-    for id in ["agent", "theme", "knowledge", "skills", "clipboard"] {
+    for id in [
+        "agent",
+        "theme",
+        "knowledge",
+        "skills",
+        "clipboard",
+        "images",
+    ] {
         let definition = catalog.definition(id).expect("builtin declaration").clone();
         let value = if id == "agent" {
             agent_value(document, &definition)?
@@ -89,6 +101,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 None if id == "clipboard" => {
                     serde_json::to_value(magumu_tui::configuration::ClipboardSettings::default())?
                 }
+                None if id == "images" => {
+                    serde_json::to_value(magumu_tui::configuration::ImageSettings::default())?
+                }
                 None => serde_json::to_value(magumu_knowledge::MaintenanceConfig::default())?,
             }
         };
@@ -103,6 +118,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let knowledge = resolve(&control, &scope, "knowledge").await?;
     let skills = resolve(&control, &scope, "skills").await?;
     let clipboard = resolve(&control, &scope, "clipboard").await?;
+    let images = resolve(&control, &scope, "images").await?;
     Ok(InstalledConfiguration {
         _scope: scope,
         agent,
@@ -110,6 +126,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         knowledge,
         skills,
         clipboard,
+        images,
     })
 }
 

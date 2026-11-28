@@ -272,6 +272,7 @@ async fn run() -> Result<()> {
         let config = configuration.bootstrap(loaded.config).await?;
         config.validate()?;
         let theme = config.theme.clone();
+        let images = configuration.images().await?;
         // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models = BTreeMap::new();
@@ -472,7 +473,8 @@ async fn run() -> Result<()> {
                     .await?;
                     magumu::knowledge::commands::install(&setup_application, &parent, knowledge)
                         .await?;
-                    presentation::configure(&ui, theme).await
+                ui.configure_images(images)?;
+                presentation::configure(&ui, theme).await
                 })
                 .await
             }

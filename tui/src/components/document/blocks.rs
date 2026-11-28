@@ -9,6 +9,8 @@ const MAX_LINES: usize = 65_536;
 pub(crate) struct NativeBlock {
     /// 图表网格按显示列裁剪；连线不可交给段落折行器重排
     pub clip_grid: bool,
+    /// 可信投影提交的原始附件引用；扩展正文不能伪造此字段。
+    pub image: Option<magumu_agent::ImageRef>,
     pub lines: std::sync::Arc<Vec<Line<'static>>>,
     pub card: Option<(Style, u16)>,
     pub table: Option<std::sync::Arc<NativeTable>>,
@@ -35,7 +37,8 @@ pub(crate) struct NativeTable {
 impl NativeBlock {
     /// 相同不可变来源可直接复用；新来源仍按完整值比较，保持编辑失效语义。
     pub(crate) fn same_contents(&self, other: &Self) -> bool {
-        self.clip_grid == other.clip_grid
+        self.image == other.image
+            && self.clip_grid == other.clip_grid
             && self.card == other.card
             && self.tool == other.tool
             && (std::sync::Arc::ptr_eq(&self.lines, &other.lines) || self.lines == other.lines)

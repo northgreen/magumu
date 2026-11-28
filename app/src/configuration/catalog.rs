@@ -54,6 +54,11 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
+            Definition::new("images", magumu_tui::configuration::images_schema())
+                .map_err(configuration_error)?,
+            Some("images"),
+        )?;
+        catalog.mount(
             Definition::typed::<crate::sources::skills::Settings>("skills")
                 .map_err(configuration_error)?,
             Some("skills"),

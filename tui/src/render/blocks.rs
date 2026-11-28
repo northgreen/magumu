@@ -18,6 +18,7 @@ pub(crate) struct BlockLayout {
     sources: Vec<Arc<Line<'static>>>,
     source_ends: Vec<usize>,
     source_hashes: Vec<u64>,
+    images: Vec<ImagePlacement>,
 }
 pub(crate) struct ReadingAnchor {
     index: usize,
@@ -107,13 +108,74 @@ impl BlockLayout {
             self.blocks.push(block.clone());
         }
         self.revision = Some(revision);
+        self.images.clear();
+        for (index, block) in self.blocks.iter().enumerate() {
+            let row = index.checked_sub(1).map_or(0, |i| self.ends[i]);
+            collect_images(block, width, 0, row, &mut self.images);
+        }
         self.lines.clone()
     }
 }
-/// 测试使用正式源映射布局，避免维护另一份只对测试生效的排版器。
-#[cfg(test)]
+/// 几何计数与测试共用正式源映射布局，避免两套排版高度产生偏移。
 pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
     selection::layout(block, width, &mut vec![])
+}
+
+impl BlockLayout {
+    /// 图片框以逻辑行定位；最终屏幕坐标由同一WrappedLines前缀索引转换。
+    pub(crate) fn images(&self) -> &[ImagePlacement] {
+        &self.images
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ImagePlacement {
+    pub image: magumu_agent::ImageRef,
+    pub row: usize,
+    pub x: u16,
+    pub width: u16,
+}
+
+fn collect_images(
+    block: &NativeBlock,
+    width: u16,
+    x: u16,
+    row: usize,
+    output: &mut Vec<ImagePlacement>,
+) {
+    // 普通卡片没有图像时不重复排版它的正文；流式文本热路径直接跳过。
+    if !has_image(block) {
+        return;
+    }
+    if let Some(image) = &block.image {
+        output.push(ImagePlacement {
+            image: image.clone(),
+            row: row + block.lines.len(),
+            x,
+            width,
+        });
+        return;
+    }
+    let Some((_, requested)) = &block.card else {
+        return;
+    };
+    let padding = (*requested).min(width.saturating_sub(1) / 2);
+    let body = width.saturating_sub(padding * 2).max(1);
+    let mut row = row
+        + 1
+        + block
+            .lines
+            .iter()
+            .map(|line| wrap_card_line(line, body as usize).len())
+            .sum::<usize>();
+    for child in block.children.iter() {
+        collect_images(child, body, x + padding, row, output);
+        row += layout_block(child, body).len();
+    }
+}
+
+fn has_image(block: &NativeBlock) -> bool {
+    block.image.is_some() || block.children.iter().any(has_image)
 }
 /// 字素作为不可分单元，宽字跨右边界时不输出半个字符
 fn clip_grid(line: &Line<'_>, width: u16) -> Line<'static> {
@@ -136,7 +198,6 @@ fn clip_grid(line: &Line<'_>, width: u16) -> Line<'static> {
 }
 
 /// 对卡片逐字素折行，padding在此之前扣除；计数和绘制均使用这些实际行
-#[cfg(test)]
 fn wrap_card_line(line: &Line<'_>, width: usize) -> Vec<Vec<Span<'static>>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();

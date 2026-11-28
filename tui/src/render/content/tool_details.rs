@@ -73,6 +73,7 @@ pub(super) fn build(ui: &Ui, agent: Option<Id>, reference: Option<&ToolRef>) -> 
             ..Default::default()
         });
     }
+    blocks.extend(crate::images::tool_blocks(&ui.snapshot, source));
     Projection {
         blocks,
         lines: vec![],

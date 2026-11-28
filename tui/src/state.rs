@@ -58,6 +58,7 @@ pub struct Ui {
         std::rc::Rc<std::cell::RefCell<crate::keymap::registry::Directory>>,
     pub(crate) native_editor: Option<composition_core::BindingId>,
     pub(crate) external_editor: bool,
+    pub(crate) image_settings: crate::configuration::ImageSettings,
     pub(crate) action_directory: crate::components::action_registry::Directory,
     pub(crate) keymaps: crate::keymap::Keymaps,
     pub(crate) input_state: crate::keymap::InputState,
@@ -462,6 +463,7 @@ impl Ui {
             keymap_directory: Default::default(),
             native_editor: None,
             external_editor: false,
+            image_settings: Default::default(),
             action_directory: Default::default(),
             keymaps: crate::keymap::Keymaps::compile(crate::keymap::defaults())
                 .expect("内置Keymap有效"),

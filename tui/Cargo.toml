@@ -24,6 +24,8 @@ pulldown-cmark.workspace = true
 magumu_diagram_worker = { workspace = true, features = ["component"] }
 libc.workspace = true
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+ratatui-image = { version = "=11.1.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
