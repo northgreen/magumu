@@ -57,6 +57,13 @@ async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapsho
             if predicate(&snapshot) {
                 return snapshot;
             }
+            if let Some(task) = snapshot
+                .tasks
+                .values()
+                .find(|task| task.state == TaskState::Failed)
+            {
+                panic!("权限验收任务提前失败：{:?}", task.error);
+            }
             events.recv().await.unwrap();
         }
     })
@@ -236,6 +243,9 @@ async fn every_builtin_and_special_entry_is_reviewed_even_with_yolo() {
             let tools = Tools::default();
             let _registrations = tools.builtins().unwrap();
             let mut config = Config::demo();
+            // 本场景同时声明全部内置工具，独立验证每个入口均受字段规则约束。
+            // 预算边界由context测试覆盖，此处保留全部工具及其完整Schema。
+            config.context_limit = 131072;
             let expected = config.roles[0].tools.clone();
             config.permissions = expected.iter().map(|tool| deny(tool)).collect();
             let client = start(
