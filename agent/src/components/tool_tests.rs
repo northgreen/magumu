@@ -41,6 +41,7 @@ fn generated_tool_and_observer_reject_previous_wire_contracts() {
         previous_observer.fingerprint().unwrap()
     );
     let spec = ToolSpec {
+        default_policy: None,
         name: "s".into(),
         description: "sample".into(),
         generation: 42,

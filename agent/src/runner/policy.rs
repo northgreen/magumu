@@ -24,7 +24,10 @@ impl Engine {
             return Err(Error::Cancelled);
         }
         if spec.generation != 0 && !self.tools.available(spec) {
-            return Err(Error::Unknown("工具代次已变更".into()));
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::Generation,
+                self.snapshot.approval.revision,
+            ));
         }
         if !self.task_allows(t.id, &spec.name, &spec.permission)
             || !role.allows(&spec.name, &spec.permission)
@@ -35,7 +38,10 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|c| !c.allows(&spec.name, &spec.permission))
         {
-            return Err(Error::PermissionDenied(spec.name.clone()));
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::HardBoundary,
+                self.snapshot.approval.revision,
+            ));
         }
         Ok(())
     }
@@ -54,7 +60,14 @@ impl Engine {
         {
             spec.permission = Permission::Write;
         }
-        self.check_tool_authority(run, &spec)?;
+        crate::schema::validate(&spec.input, &call.arguments)?;
+        if let Err(error) = self
+            .check_tool_authority(run, &spec)
+            .and_then(|()| self.check_permission_path(run, &spec, &call))
+        {
+            self.audit_permission_failure(run, &spec, &call, &error);
+            return Err(error);
+        }
         let agent = self.snapshot.runs[&run].agent;
         let role = &self.snapshot.roles[&self.snapshot.agents[&agent].role];
         let needs_confirmation =
@@ -68,19 +81,49 @@ impl Engine {
                         | "agent.delegate"
                         | "agent.handoff"
                 );
-        let source = needs_confirmation
+        let decision = self.permission_decision(run, &spec, &call, needs_confirmation)?;
+        if let crate::permission::Decision::Deny(denial) = decision {
+            return Err(Error::PermissionRejected(denial));
+        }
+        let policy_allowed = matches!(decision, crate::permission::Decision::Allow { .. });
+        if needs_confirmation && let crate::permission::Decision::Allow { source, rule } = &decision
+        {
+            self.record_auto_grant(
+                run,
+                &call.id,
+                &spec.name,
+                ApprovalSource::Policy {
+                    source: source.clone(),
+                    rule: rule.clone(),
+                    revision: self.snapshot.approval.revision,
+                },
+            );
+        }
+        let source = (needs_confirmation && !policy_allowed)
             .then(|| self.automatic_source(agent, &spec.name, &call.arguments))
             .flatten();
         let was_auto = self.auto_grants.contains_key(&(run, call.id.clone()));
-        if approved && was_auto && source.is_none() {
-            return Err(Error::PermissionDenied("自动授权已撤销".into()));
+        if approved && was_auto && source.is_none() && !policy_allowed {
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::Stale,
+                self.snapshot.approval.revision,
+            ));
         }
         let approved = if let Some(source) = source {
+            let (label, rule) = match &source {
+                ApprovalSource::Yolo { .. } => ("yolo", None),
+                ApprovalSource::Rule { id, .. } => ("legacy", Some(id.to_string())),
+                ApprovalSource::Policy { source, rule, .. } => (source.as_str(), rule.clone()),
+            };
+            self.audit_permission_approval(run, &call.id, label, rule);
             self.record_auto_grant(run, &call.id, &spec.name, source);
             true
         } else {
-            approved && !was_auto
+            policy_allowed || (approved && !was_auto)
         };
+        if approved && !policy_allowed && !self.auto_grants.contains_key(&(run, call.id.clone())) {
+            self.audit_permission_approval(run, &call.id, "human", None);
+        }
         let r = self.snapshot.runs[&run].clone();
         let a = self.snapshot.agents[&r.agent].clone();
         let t = self.snapshot.tasks[&r.task].clone();
@@ -110,8 +153,9 @@ impl Engine {
                     || (target_role.execute && !role.execute)
                     || (target_role.manage && !role.manage)
                 {
-                    return Err(Error::PermissionDenied(
-                        "handoff exceeds sender authority".into(),
+                    return Err(crate::permission::PermissionDenied::error(
+                        crate::permission::DenialKind::HardBoundary,
+                        self.snapshot.approval.revision,
                     ));
                 }
                 self.command_internal(Command::Handoff {
@@ -122,7 +166,7 @@ impl Engine {
                 return Ok(Authorization::Special(json!({"handoff_requested":target})));
             }
             "component.load" => {
-                let definition: LuaToolDefinition = serde_json::from_value(call.arguments)?;
+                let definition: LuaToolDefinition = serde_json::from_value(call.arguments.clone())?;
                 crate::tools::validate_spec(&definition.spec())?;
                 let client = self.client.clone();
                 let (reply, wait) = oneshot::channel();
@@ -139,7 +183,7 @@ impl Engine {
                             definition,
                             compiled,
                             reply,
-                            origin: Some((run, spec)),
+                            origin: Some((run, spec, call)),
                         };
                         client
                             .tx
@@ -177,8 +221,9 @@ impl Engine {
                     || (target.execute && !role.execute)
                     || (target.manage && !role.manage)
                 {
-                    return Err(Error::PermissionDenied(
-                        "agent role exceeds creator authority".into(),
+                    return Err(crate::permission::PermissionDenied::error(
+                        crate::permission::DenialKind::HardBoundary,
+                        self.snapshot.approval.revision,
                     ));
                 }
                 let id = self.command_internal(Command::CreateAgent {
@@ -316,8 +361,9 @@ impl Engine {
             .get(&run)
             .ok_or_else(|| Error::Unknown("history run".into()))?;
         if source.agent != agent.id && source.task != task.id {
-            return Err(Error::PermissionDenied(
-                "history belongs to another task".into(),
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::HardBoundary,
+                self.snapshot.approval.revision,
             ));
         }
         if let Some(runtime) = &self.knowledge {
@@ -542,6 +588,7 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
     ]
     .into_iter()
     .map(|(name, permission, input)| ToolSpec {
+        default_policy: None,
         name: name.into(),
         description: name.into(),
         input,

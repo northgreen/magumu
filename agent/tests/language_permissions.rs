@@ -142,7 +142,10 @@ async fn preparation_revocation() {
                 assert!(snapshot.lua_tools.is_empty());
                 assert!(snapshot.tools.iter().any(|tool| matches!(
                     &tool.error,
-                    Some(Error::PermissionDenied(name)) if name == "component.load"
+                    Some(Error::PermissionRejected(permission::PermissionDenied {
+                        kind: permission::DenialKind::HardBoundary,
+                        ..
+                    }))
                 )));
                 break;
             }

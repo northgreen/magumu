@@ -163,6 +163,7 @@ async fn explicit_cancel_overrides_pending_pause_and_handoff() {
 }
 fn spec() -> ToolSpec {
     ToolSpec {
+        default_policy: None,
         name: "test.dynamic".into(),
         description: "test".into(),
         input: json!({"type":"object"}),

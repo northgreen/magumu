@@ -25,6 +25,7 @@ impl Tool for Sample {
 }
 fn spec() -> ToolSpec {
     ToolSpec {
+        default_policy: None,
         name: "sample.read".into(),
         description: "sample".into(),
         input: json!({"type":"object"}),

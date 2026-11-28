@@ -35,6 +35,7 @@ async fn readonly_parallel_tools_overlap_and_finish_with_paired_results() {
             let _registration = tools
                 .register(
                     ToolSpec {
+                        default_policy: None,
                         name: "test.parallel".into(),
                         description: "rendezvous".into(),
                         input: json!({"type":"object"}),

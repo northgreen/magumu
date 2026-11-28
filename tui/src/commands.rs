@@ -53,8 +53,6 @@ macro_rules! commands {
     };
 }
 commands![
-    ("/yolo", "开关自动批准，默认当前agent"),
-    ("/approve", "管理按工具参数JSON匹配的自动批准正则"),
     ("/keymap", "查看当前有效Keymap定义"),
     ("/theme", "主题选择、重载与来源"),
     ("/describe-key", "解释按键，不执行动作"),
@@ -116,9 +114,27 @@ pub(crate) fn builtins() -> Vec<SlashCommand> {
             shortcut: None,
             generation: 0,
         })
+        .chain(
+            magumu_agent::permission::commands::descriptors()
+                .into_iter()
+                .map(|d| SlashCommand {
+                    name: d.name,
+                    usage: d.syntax.usage(),
+                    syntax: d.syntax,
+                    description: d.description,
+                    shortcut: None,
+                    generation: 0,
+                }),
+        )
         .collect()
 }
 pub(crate) fn builtin_syntax(name: &str) -> Option<crate::command_syntax::CommandSyntax> {
+    if let Some(d) = magumu_agent::permission::commands::descriptors()
+        .into_iter()
+        .find(|d| d.name == name)
+    {
+        return Some(d.syntax);
+    }
     COMMANDS
         .iter()
         .any(|command| command.name == name)
@@ -369,7 +385,7 @@ mod tests {
             ..Default::default()
         };
         editor.insert("/");
-        assert_eq!(completion.candidates(&editor).len(), COMMANDS.len());
+        assert_eq!(completion.candidates(&editor).len(), builtins().len());
         editor.insert("mo");
         assert_eq!(completion.candidates(&editor)[0].name, "/model");
         completion.dismiss();

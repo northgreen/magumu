@@ -30,9 +30,10 @@ wire_enum!(#[derive(PortableValue)]
 approval_scope, ApprovalScope, "agent.approval_scope",
     units [Workspace], tuples [Agent(agent: Id)], records []);
 wire_enum!(#[derive(PortableValue)]
-approval_source, ApprovalSource, "agent.approval_source",
+approval_source, ApprovalSource, "agent.approval_source", version = 2,
 units [], tuples [], records [
     Yolo { scope: ApprovalScope }, Rule { scope: ApprovalScope, id: Id },
+    Policy { source: String, rule: Option<String>, revision: u64 },
 ]);
 wire_enum!(stop_reason, StopReason, "agent.stop_reason",
     units [Stop, Length, ToolUse, ContentFilter, Error, Aborted], tuples [], records []);
@@ -50,12 +51,13 @@ timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
 wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
 wire_enum!(#[derive(PortableValue)]
-error, Error, "agent.error", version = 2,
+error, Error, "agent.error", version = 3,
 units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
     PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
     InvalidOutput(message: String), Model(message: String), Io(message: String), PartialEffects(message: String),
-    Protocol(message: String), Knowledge(error: magumu_knowledge::Error)],
+    Protocol(message: String), Knowledge(error: magumu_knowledge::Error),
+    PermissionRejected(denial: crate::permission::PermissionDenied)],
 records [
     Conflict { expected: u64, actual: u64 },
     ModelIncomplete { reason: String }, ModelTransport { phase: ModelTimeoutPhase },
@@ -81,12 +83,13 @@ portable_wire!(
     ModelTimeoutPhase => timeout_phase,
     Error => error,
 );
-wire_enum!(command, Command, "agent.command", version = 3,
+wire_enum!(command, Command, "agent.command", version = 4,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],
 records [
     SetYolo { scope: ApprovalScope, enabled: bool },
+    ReplacePermissions { scope: ApprovalScope, rules: Vec<crate::permission::Rule> },
     AddApprovalRule { scope: ApprovalScope, tool: String, pattern: String },
     RemoveApprovalRule { scope: ApprovalScope, id: Id },
     ClearApprovalRules { scope: ApprovalScope },

@@ -230,6 +230,7 @@ async fn wait_for_completed_run(client: &Client) {
 }
 fn sample_spec() -> ToolSpec {
     ToolSpec {
+        default_policy: None,
         name: "sample.read".into(),
         description: "sample".into(),
         input: json!({"type":"object"}),

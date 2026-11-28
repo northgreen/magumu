@@ -7,6 +7,9 @@ use super::*;
 use crate::components::adapter::{Capabilities, Descriptor, OpenRequest};
 use crate::model_catalog::{Metadata, Price, ResolvedMetadata};
 use crate::model_selection::ModelSelection;
+identity_field!(crate::permission::Rule);
+identity_field!(crate::permission::Audit);
+identity_field!(crate::permission::PermissionDenied);
 wire_struct!(model_selection, ModelSelection, "agent.model_selection", {
     requested: Option<String>, resolved: String, reason: String,
 });
@@ -74,7 +77,8 @@ wire_struct!(request_record, RequestRecord, "agent.request_record", version = 3,
     finish: Option<ModelFinish>, model: String, system_prompt: String,
     tools: std::sync::Arc<[ToolSpec]>, context_revision: u64, runtime_context: String,
 });
-wire_struct!(tool_spec, ToolSpec, "agent.tool_spec", {
+wire_struct!(tool_spec, ToolSpec, "agent.tool_spec", version = 2, {
+    default_policy: Option<Vec<crate::permission::Rule>>,
     name: String, description: String, input: serde_json::Value,
     output: serde_json::Value, generation: u64, permission: Permission, parallel: bool,
 });
@@ -149,14 +153,16 @@ wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", {
 wire_struct!(model_timeouts, ModelTimeouts, "agent.model_timeouts", {
     connect_ms: Option<u64>, response_headers_ms: Option<u64>, read_idle_ms: Option<u64>,
 });
-wire_struct!(approval_settings, ApprovalSettings, "agent.approval_settings", {
+wire_struct!(approval_settings, ApprovalSettings, "agent.approval_settings", version = 2, {
     yolo: Option<bool>, rules: Vec<ApprovalRule>,
+    permissions: Vec<crate::permission::Rule>,
 });
 wire_struct!(approval_rule, ApprovalRule, "agent.approval_rule", {
     id: Id, tool: String, pattern: String,
 });
-wire_struct!(approval_policy, ApprovalPolicy, "agent.approval_policy", {
+wire_struct!(approval_policy, ApprovalPolicy, "agent.approval_policy", version = 2, {
     workspace: ApprovalSettings, agents: BTreeMap<Id, ApprovalSettings>,
+    revision: u64, audit: Vec<crate::permission::Audit>,
 });
 wire_struct!(model_request, ModelRequest, "agent.model_request", version = 3, {
     thinking: Option<magumu_knowledge::Thinking>,

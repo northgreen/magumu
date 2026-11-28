@@ -421,6 +421,7 @@ async fn denied_tool_and_unknown_schema_are_explicit() {
         assert!(matches!(
             tools.register(
                 ToolSpec {
+                    default_policy: None,
                     name: "bad".into(),
                     description: "".into(),
                     input: json!({"type":"string","pattern":"x"}),
@@ -453,7 +454,13 @@ async fn denied_tool_and_unknown_schema_are_explicit() {
         let a = agent(&client, dir.path(), "reviewer").await;
         let t = task(&client, a, "try write").await;
         let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
-        assert!(matches!(s.tools[0].error, Some(Error::PermissionDenied(_))));
+        assert!(matches!(
+            s.tools[0].error,
+            Some(Error::PermissionRejected(permission::PermissionDenied {
+                kind: permission::DenialKind::HardBoundary,
+                ..
+            }))
+        ));
         assert!(!dir.path().join("x").exists());
         client.shutdown().await.unwrap();
     }
@@ -506,7 +513,13 @@ async fn approval_rechecks_live_role_and_rejects_stale_task_commands() {
             .await
             .unwrap();
         let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
-        assert!(matches!(s.tools[0].error, Some(Error::PermissionDenied(_))));
+        assert!(matches!(
+            s.tools[0].error,
+            Some(Error::PermissionRejected(permission::PermissionDenied {
+                kind: permission::DenialKind::HardBoundary,
+                ..
+            }))
+        ));
         assert!(!dir.path().join("x").exists());
         client.shutdown().await.unwrap();
     }

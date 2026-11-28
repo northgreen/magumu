@@ -122,6 +122,40 @@ impl crate::coordinator::Engine {
             .last()
             .copied()
             .ok_or_else(|| Error::InvalidTransition("ctx任务尚无原文执行来源".into()))?;
+        let permission = if modifies {
+            Permission::Write
+        } else {
+            spec.permission.clone()
+        };
+        if !role.allows(tool.name(), &permission)
+            || !self.task_allows(task.id, tool.name(), &permission)
+            || task
+                .authority
+                .as_ref()
+                .is_some_and(|tools| !tools.iter().any(|name| name == tool.name()))
+            || task
+                .ceiling
+                .as_ref()
+                .is_some_and(|ceiling| !ceiling.allows(tool.name(), &permission))
+        {
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::HardBoundary,
+                self.snapshot.approval.revision,
+            ));
+        }
+        let mut spec = spec.clone();
+        spec.permission = permission;
+        let call = ToolCall {
+            id: format!("user-ctx-{}", self.snapshot.sequence),
+            name: tool.name().into(),
+            arguments: arguments.clone(),
+        };
+        // 显式用户命令已包含人工意图，仍受字段拒绝和角色硬边界约束。
+        if let crate::permission::Decision::Deny(denial) =
+            self.review_permission((id, task.id, run), &agent.workspace, &spec, &call, false)?
+        {
+            return Err(Error::PermissionRejected(denial));
+        }
         match tool {
             ContextTool::Memory | ContextTool::Note => {
                 self.knowledge_tool(&agent, &task, tool.name(), arguments)

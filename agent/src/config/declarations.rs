@@ -10,6 +10,12 @@ pub struct AgentSettings {
     /// 前台压缩独立模型、显式fallback和thinking；None继承当前Run模型。
     #[serde(default)]
     pub summary: magumu_knowledge::TaskModel,
+    /// 用户工具权限策略，默认空表；agent运行状态可覆盖。
+    /// 精确tool、四种effect和类型化字段条件；null表示省略condition。
+    #[serde(default)]
+    #[schemars(length(max = 128))]
+    #[schemars(extend("examples" = [[{"id":"deny-shell","tool":"process.exec","effect":"deny"}]]))]
+    pub permissions: Vec<crate::permission::Rule>,
     /// 显式分层Historian独立路由；后台Historian由knowledge.task_models控制。
     #[serde(default)]
     pub historian: magumu_knowledge::TaskModel,
@@ -95,6 +101,7 @@ impl AgentSettings {
         }
         self.validate_roles()?;
         self.default_role()?;
+        crate::permission::CompiledRules::compile(&self.permissions)?;
         for route in [&self.summary, &self.historian] {
             route
                 .candidates("__current__")
@@ -176,6 +183,7 @@ impl AgentSettings {
             default_model: None,
             model_metadata: BTreeMap::new(),
             max_agents: parallel(),
+            permissions: Vec::new(),
             max_per_model: parallel(),
             max_steps: steps(),
             context_limit: budget(),

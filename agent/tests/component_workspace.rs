@@ -32,6 +32,7 @@ impl Tool for Exclusive {
 }
 fn spec(name: &str) -> ToolSpec {
     ToolSpec {
+        default_policy: None,
         name: name.into(),
         description: "exclusive".into(),
         input: serde_json::json!({"type":"object"}),

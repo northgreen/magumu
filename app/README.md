@@ -53,7 +53,7 @@ cargo run -p magumu -- --config app/config.example.json
 
 ## 自动授权
 
-默认需要确认的工具操作保持人工批准。可通过可信用户命令开启YOLO，或只批准手动正则匹配的操作；两者都不能扩大角色、任务、工作区路径或组件能力范围，也不会自动回答提问
+所有工具调用统一检查权限；默认需要确认的操作保持人工批准。可信用户可配置字段允许/拒绝，或开启YOLO和Legacy正则自动批准。明确拒绝先于YOLO，角色、任务、工作区及代次硬边界保持。完整字段格式、默认/null/regex语义与转换示例见[统一工具权限](../agent/PERMISSIONS.md)
 
 ```text
 /yolo                       查看当前agent状态
@@ -76,7 +76,7 @@ cargo run -p magumu -- --config app/config.example.json
 
 规则使用精确工具名称，正则匹配该次调用的紧凑JSON参数；键按名称排序，字符串保留JSON转义。匹配任意子串即批准；完整限制请显式加`^`和`$`。正则尾部按原文读取，**不加shell外层引号、不使用`/regex/`分隔符**；空格和反斜杠原样保留。上述process.exec规则仅匹配`{"args":["--version"],"program":"cargo"}`，不会把program/args拼接成命令字符串。Rust regex语法不支持环视和反向引用，无效、过长或过于复杂的表达式会明确拒绝；每范围最多128条
 
-策略随Journal恢复，重启后继续生效；状态栏显示当前agent的YOLO状态和有效规则数，`/approve list`打开可滚动规则窗口。自动批准在工具记录的approval字段保留来源（Yolo或规则ID/范围），诊断日志不记录正则或工具参数
+策略随Journal恢复，重启后继续生效；状态栏显示当前agent的YOLO状态和有效Legacy规则数。`/approve list`显示旧正则规则，`/permission list`和`/permission explain`显示字段策略及脱敏检查。自动批准在工具记录的approval字段保留来源和修订，诊断日志省略正则及工具参数
 
 开启或添加匹配规则会重新处理仍有效的待批准请求。等待工作区锁时关闭YOLO或删除匹配规则，真正执行前会再次检查并拒绝过期自动批准；已经执行的副作用不会回滚。普通人工批准仍仅对应本次调用
 

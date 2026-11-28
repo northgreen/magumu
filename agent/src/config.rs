@@ -176,6 +176,7 @@ impl LuaToolDefinition {
     /// 生成只读、可并行的未注册声明；真实 generation 在注册时分配
     pub fn spec(&self) -> crate::ToolSpec {
         crate::ToolSpec {
+            default_policy: None,
             name: self.name.clone(),
             description: self.description.clone(),
             input: self.input.clone(),

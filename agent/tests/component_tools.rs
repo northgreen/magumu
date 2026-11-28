@@ -87,6 +87,7 @@ impl Tool for Counter {
 }
 fn spec() -> ToolSpec {
     ToolSpec {
+        default_policy: None,
         name: "test.count".into(),
         description: "test".into(),
         input: serde_json::json!({"type":"object","additionalProperties":false}),

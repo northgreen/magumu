@@ -8,6 +8,7 @@ mod contract_tests {
     #[test]
     fn generated_readonly_binding_keeps_runtime_identity_and_previous_contract() {
         let spec = ToolSpec {
+            default_policy: None,
             name: "fs.read".into(),
             description: "read".into(),
             input: serde_json::json!({"type":"object"}),

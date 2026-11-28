@@ -40,6 +40,7 @@ impl Engine {
                 Ok(0)
             }
             Command::SetYolo { scope, enabled } => self.set_yolo(scope, enabled),
+            Command::ReplacePermissions { scope, rules } => self.replace_permissions(scope, rules),
             Command::AddApprovalRule {
                 scope,
                 tool,
@@ -585,7 +586,19 @@ impl Engine {
         if sender.is_closed() {
             return Err(Error::InvalidTransition("interaction cancelled".into()));
         }
-        self.confirm_answer(sender, typed);
+        if answer == "deny" && matches!(i.kind, InteractionKind::Approval { .. }) {
+            let error = crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::Human,
+                self.snapshot.approval.revision,
+            );
+            let run = i.run;
+            if let Some((spec, call)) = self.waiting_approvals.get(&id).cloned() {
+                self.audit_permission_failure(run, &spec, &call, &error);
+            }
+            self.confirm(sender, Err(error));
+        } else {
+            self.confirm_answer(sender, typed);
+        }
         if let Some((_, call)) = self.waiting_approvals.remove(&id) {
             self.auto_grants
                 .remove(&(self.snapshot.interactions[&id].run, call.id));

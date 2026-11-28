@@ -17,6 +17,8 @@ struct BuiltinCommands {
     control: super::control::ControlClient,
     #[inject]
     theme: super::appearance::ThemeManagerClient,
+    #[inject]
+    permission: magumu_agent::components::policy::PermissionControlClient,
 }
 #[component_interface(namespace = "ui", name = "builtin_commands", version = 1)]
 impl BuiltinCommands {
@@ -33,6 +35,7 @@ pub struct CommandHandler {
     application: Application,
     control: super::control::ControlClient,
     theme: super::appearance::ThemeManagerClient,
+    permission: magumu_agent::components::policy::PermissionControlClient,
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
 impl CommandHandler {
@@ -45,6 +48,27 @@ impl CommandHandler {
         invocation: registry::Invocation,
     ) -> composition_compat::Result<Result<registry::Execution>> {
         let words = invocation.text.split_whitespace().collect::<Vec<_>>();
+        if matches!(words.first(), Some(&"/yolo" | &"/approve" | &"/permission")) {
+            let permission = self.permission.in_context(context);
+            match permission
+                .prepare(invocation.text.clone(), invocation.agent)
+                .await?
+            {
+                Ok(Some(command)) => {
+                    return Ok(Ok(registry::Execution::Builtin(InputReply {
+                        command: Some(command),
+                        auto_assign: None,
+                        quitting: false,
+                    })));
+                }
+                Err(error) => return Ok(Err(error)),
+                Ok(None) => {}
+            }
+            return Ok(permission
+                .execute(invocation.text, invocation.agent)
+                .await?
+                .map(registry::Execution::Notice));
+        }
         if words.starts_with(&["/inspect", "instructions"]) {
             let reload = match words.as_slice() {
                 ["/inspect", "instructions"] => false,
@@ -141,6 +165,7 @@ async fn activate(
         application: instance.application.clone(),
         control,
         theme: instance.theme.clone(),
+        permission: instance.permission.clone(),
     })
     .export(&executor, owner.clone())?;
     let completer = Rc::new(theme::ThemeCompleter {
@@ -148,6 +173,9 @@ async fn activate(
     })
     .export(&executor, owner.clone())?;
     for spec in crate::commands::builtins() {
+        if matches!(spec.name.as_str(), "/yolo" | "/approve" | "/permission") {
+            continue;
+        }
         if spec.name == "/theme" {
             instance
                 .directory
@@ -159,6 +187,20 @@ async fn activate(
                 .await?;
             continue;
         }
+        instance
+            .directory
+            .register(spec, ObjectRef::new(handler.clone())?)
+            .await?;
+    }
+    for descriptor in instance.permission.commands().await? {
+        let spec = crate::commands::SlashCommand {
+            name: descriptor.name,
+            usage: descriptor.syntax.usage(),
+            syntax: descriptor.syntax,
+            description: descriptor.description,
+            shortcut: None,
+            generation: 0,
+        };
         instance
             .directory
             .register(spec, ObjectRef::new(handler.clone())?)

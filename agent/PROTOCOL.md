@@ -22,6 +22,7 @@
 | `agent.coordinator/v2` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
 | `agent.events/v2` | `next()`、`close()` | `Result<Event, Error>`、`()` |
 | `agent.policy/v2` | `authorize(Request)` | `Result<AuthorizationReply, Error>` |
+| `agent.permission_control/v1` | `commands()`、`execute(String, Option<Id>)` | `Vec<Descriptor>`、`Result<String, Error>` |
 | `agent.answer/v2` | `wait(CancellationService)` | `Result<Answer, Error>` |
 | `agent.journal/v2` | `append(Snapshot)` | `Result<(), Error>` |
 | `agent.workspace/v2` | `acquire(PathValue, CancellationService)` | `Result<(), Error>` |
@@ -51,9 +52,11 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
 DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺失字段和错误身份直接拒绝。
 稳定身份由protocol/字段清单声明，不能使用Rust模块路径充当身份。
 
-- `agent.command/v3`融合FlushContext、SetDefaultModel、CreateTaskWithContent
+- `agent.command/v4`包含ReplacePermissions及原有用户管理命令
 - `agent.snapshot/v2`携带默认模型来源和requested/resolved/reason选择记录
-- `agent.error/v2`包含NoAvailableModel，可信管理入口保持与模型工具隔离
+- `agent.error/v3`包含PermissionRejected的脱敏类型化权限分类
+- `agent.tool_spec/v2`包含可空default_policy；authorization_request/v2引用完整工具声明
+- `agent.approval_policy/v2`与approval_settings/v2保留旧规则并增加字段规则、revision与audit；approval_source/v2保留字段策略来源
 - `agent.model_request/v3`携带可空cache_key及thinking；thinking使用
   `knowledge.thinking/v1`的Off/Minimal/Low/Medium/High无载荷枚举
 - `agent.context_compression/v2`与`agent.context_historian/v2`携带可空thinking

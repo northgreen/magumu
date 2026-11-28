@@ -43,7 +43,7 @@ pub(crate) struct PreparedLua {
     pub definition: LuaToolDefinition,
     pub compiled: composition_host::language::Compiled,
     pub reply: oneshot::Sender<Result<Id>>,
-    pub origin: Option<(Id, ToolSpec)>,
+    pub origin: Option<(Id, ToolSpec, ToolCall)>,
 }
 /// 可信用户的有界命令客户端；模型不得任意生成此管理 API 的命令
 #[derive(Clone)]
@@ -233,6 +233,7 @@ pub(crate) struct Engine {
     /// 显式Historian归Coordinator所有；关闭等待取消和作用域回收完成。
     pub historians: BTreeMap<Id, HistorianJob>,
     pub approval_matcher: crate::approval::ApprovalMatcher,
+    pub permission_matcher: crate::permission::PolicyMatcher,
     pub auto_grants: BTreeMap<(Id, String), ApprovalSource>,
     pub waiting_approvals: BTreeMap<Id, (ToolSpec, ToolCall)>,
     pub writer: Option<mpsc::UnboundedSender<crate::checkpoint::Write>>,
@@ -428,6 +429,10 @@ fn start_host_with_knowledge(
     let engine = Engine {
         knowledge,
         historians: BTreeMap::new(),
+        permission_matcher: crate::permission::PolicyMatcher::compile(
+            &snapshot.approval,
+            &config.permissions,
+        )?,
         approval_matcher: crate::approval::ApprovalMatcher::compile(
             &snapshot.approval,
             &snapshot.agents,
@@ -639,8 +644,8 @@ fn start_host_with_knowledge(
                         reply,
                         origin,
                     } = *prepared;
-                    let authority = origin.map_or(Ok(()), |(run, spec)| {
-                        engine.check_tool_authority(run, &spec)
+                    let authority = origin.map_or(Ok(()), |(run, spec, call)| {
+                        engine.recheck_permission(run, &spec, &call)
                     });
                     let result = if engine.stopping {
                         Err(Error::Interrupted)

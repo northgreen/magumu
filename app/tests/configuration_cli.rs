@@ -75,6 +75,20 @@ fn schema_and_docs_export_the_declared_documentation_without_starting_the_app() 
         "相同集合的导出必须逐字节稳定"
     );
     assert!(schema["properties"]["roles"].is_object());
+    assert_eq!(
+        schema["properties"]["permissions"]["$ref"],
+        "#/definitions/agent/properties/permissions"
+    );
+    let permissions = &schema["definitions"]["agent"]["properties"]["permissions"];
+    assert_eq!(permissions["default"], serde_json::json!([]));
+    assert_eq!(permissions["maxItems"], 128);
+    assert!(
+        permissions["description"]
+            .as_str()
+            .unwrap()
+            .contains("权限")
+    );
+    assert_eq!(permissions["examples"][0][0]["effect"], "deny");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("MUST_NOT_APPEAR"));
     assert!(
         !schema["properties"]

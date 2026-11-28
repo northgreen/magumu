@@ -119,6 +119,7 @@ async fn isolated_finite_c_call_does_not_busy_poll_the_host_thread() {
 }
 fn spec(name: &str) -> ToolSpec {
     ToolSpec {
+        default_policy: None,
         name: name.into(),
         description: "Lua test".into(),
         input: json!({

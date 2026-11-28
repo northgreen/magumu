@@ -395,12 +395,13 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
             s.tasks[&first].state == TaskState::AwaitingReview
         })
         .await;
-        assert!(
-            state
-                .tools
-                .iter()
-                .any(|t| matches!(&t.error, Some(Error::PermissionDenied(_))))
-        );
+        assert!(state.tools.iter().any(|t| matches!(
+            &t.error,
+            Some(Error::PermissionRejected(permission::PermissionDenied {
+                kind: permission::DenialKind::HardBoundary,
+                ..
+            }))
+        )));
         assert!(!waiting(&state));
         client.shutdown().await.unwrap();
         let tools = Tools::default();
@@ -426,12 +427,13 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
             s.tasks[&first].state == TaskState::AwaitingReview
         })
         .await;
-        assert!(
-            state
-                .tools
-                .iter()
-                .any(|t| matches!(&t.error, Some(Error::PermissionDenied(_))))
-        );
+        assert!(state.tools.iter().any(|t| matches!(
+            &t.error,
+            Some(Error::PermissionRejected(permission::PermissionDenied {
+                kind: permission::DenialKind::HardBoundary,
+                ..
+            }))
+        )));
         assert!(!dir.path().join("a").exists());
         client.shutdown().await.unwrap();
     }

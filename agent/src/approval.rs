@@ -24,6 +24,8 @@ pub struct ApprovalSettings {
     pub yolo: Option<bool>,
     /// 精确工具名和参数 JSON 正则规则
     pub rules: Vec<ApprovalRule>,
+    /// 统一字段策略；旧rules保持整份JSON正则语义。
+    pub permissions: Vec<crate::permission::Rule>,
 }
 /// 由可信用户配置的自动批准规则，正则在策略更新时编译
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,6 +44,10 @@ pub struct ApprovalRule {
 pub struct ApprovalPolicy {
     /// 工作区默认规则
     pub workspace: ApprovalSettings,
+    /// 权限变更单调修订，旧检查点缺省为0。
+    pub revision: u64,
+    /// 所有工具检查的脱敏记录，保留最近4096条。
+    pub audit: Vec<crate::permission::Audit>,
     /// 按 Agent ID 的局部覆盖
     pub agents: BTreeMap<Id, ApprovalSettings>,
 }
@@ -49,6 +55,15 @@ pub struct ApprovalPolicy {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum ApprovalSource {
+    /// 类型化字段策略批准，绑定实时修订及脱敏来源。
+    Policy {
+        /// 配置来源。
+        source: String,
+        /// 命中规则ID。
+        rule: Option<String>,
+        /// 决策时权限修订。
+        revision: u64,
+    },
     /// 范围 YOLO 批准
     Yolo {
         /// 生效配置范围
@@ -168,6 +183,14 @@ impl ApprovalMatcher {
     }
 }
 impl crate::coordinator::Engine {
+    pub(crate) fn check_approval_revision(&self) -> Result<()> {
+        self.snapshot
+            .approval
+            .revision
+            .checked_add(1)
+            .map(|_| ())
+            .ok_or_else(|| Error::InvalidTransition("权限修订耗尽".into()))
+    }
     fn check_approval_scope(&self, scope: &ApprovalScope) -> Result<()> {
         if let ApprovalScope::Agent(id) = scope
             && !self.snapshot.agents.contains_key(id)
@@ -177,6 +200,7 @@ impl crate::coordinator::Engine {
         Ok(())
     }
     pub(crate) fn set_yolo(&mut self, scope: ApprovalScope, enabled: bool) -> Result<Id> {
+        self.check_approval_revision()?;
         self.check_approval_scope(&scope)?;
         // 工作区命令明确作用于所有agent；清除既有局部开关，保留各自正则规则
         if scope == ApprovalScope::Workspace {
@@ -199,6 +223,7 @@ impl crate::coordinator::Engine {
         tool: String,
         pattern: String,
     ) -> Result<Id> {
+        self.check_approval_revision()?;
         self.check_approval_scope(&scope)?;
         compile_rule(&tool, &pattern)?;
         if self
@@ -225,6 +250,7 @@ impl crate::coordinator::Engine {
         scope: ApprovalScope,
         id: Option<Id>,
     ) -> Result<Id> {
+        self.check_approval_revision()?;
         self.check_approval_scope(&scope)?;
         if let Some(id) = id
             && !self
@@ -252,7 +278,17 @@ impl crate::coordinator::Engine {
         self.approval_matcher
             .source(&self.snapshot.approval, agent, tool, args)
     }
-    fn refresh_approval_policy(&mut self) -> Result<()> {
+    pub(crate) fn refresh_approval_policy(&mut self) -> Result<()> {
+        self.snapshot.approval.revision = self
+            .snapshot
+            .approval
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| Error::InvalidTransition("权限修订耗尽".into()))?;
+        self.permission_matcher = crate::permission::PolicyMatcher::compile(
+            &self.snapshot.approval,
+            &self.config.permissions,
+        )?;
         self.approval_matcher =
             ApprovalMatcher::compile(&self.snapshot.approval, &self.snapshot.agents)?;
         self.publish(EventKind::Changed);
@@ -275,6 +311,19 @@ impl crate::coordinator::Engine {
                     .is_none_or(|sender| sender.is_closed())
                 || self.check_tool_authority(run, &spec).is_err()
             {
+                continue;
+            }
+            let decision = self.permission_decision(run, &spec, &call, true)?;
+            if let crate::permission::Decision::Deny(denial) = decision {
+                if let Some(sender) = self.answers.remove(&id) {
+                    self.confirm(sender, Err(Error::PermissionRejected(denial)));
+                }
+                self.waiting_approvals.remove(&id);
+                self.snapshot.interactions.get_mut(&id).unwrap().answer = Some("deny".into());
+                continue;
+            }
+            if matches!(decision, crate::permission::Decision::Allow { .. }) {
+                self.answer(id, "allow".into())?;
                 continue;
             }
             if let Some(source) = self.automatic_source(agent, &spec.name, &call.arguments) {
@@ -326,6 +375,13 @@ impl ApprovalSource {
     /// 返回批准来源说明，不用说明文本反解析规则或范围
     pub fn label(&self) -> String {
         match self {
+            Self::Policy {
+                source,
+                rule,
+                revision,
+            } => {
+                format!("字段策略 {rule:?} / {source} / revision {revision}")
+            }
             Self::Yolo { scope } => format!("YOLO / {}", scope.label()),
             Self::Rule { scope, id } => format!("正则规则 #{id} / {}", scope.label()),
         }

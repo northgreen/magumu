@@ -86,7 +86,7 @@ async fn hold_workspace(app: &Application, root: std::path::PathBuf) -> composit
 async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_file_write() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for mode in ["yolo", "rule", "role"] {
+            for mode in ["yolo", "rule", "role", "permission", "permission_deny"] {
                 let dir = tempfile::tempdir().unwrap();
                 std::fs::write(dir.path().join("a"), "before").unwrap();
                 let app = Application::new();
@@ -124,7 +124,20 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                     .await
                     .unwrap();
                 let scope = hold_workspace(&app, dir.path().into()).await;
-                let rule = if mode == "rule" {
+                let rule = if mode.starts_with("permission") {
+                    client
+                        .command(Command::ReplacePermissions {
+                            scope: ApprovalScope::Agent(agent),
+                            rules: vec![permission::Rule {
+                                id: "write".into(),
+                                tool: "fs.patch".into(),
+                                effect: permission::Effect::Allow,
+                                condition: None,
+                            }],
+                        })
+                        .await
+                        .unwrap()
+                } else if mode == "rule" {
                     client
                         .command(Command::AddApprovalRule {
                             scope: ApprovalScope::Agent(agent),
@@ -165,6 +178,19 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                 .await;
 
                 let command = match mode {
+                    "permission" | "permission_deny" => Command::ReplacePermissions {
+                        scope: ApprovalScope::Agent(agent),
+                        rules: if mode == "permission" {
+                            vec![]
+                        } else {
+                            vec![permission::Rule {
+                                id: "write-denied".into(),
+                                tool: "fs.patch".into(),
+                                effect: permission::Effect::Deny,
+                                condition: None,
+                            }]
+                        },
+                    },
                     "rule" => Command::RemoveApprovalRule {
                         scope: ApprovalScope::Agent(agent),
                         id: rule,
@@ -190,12 +216,18 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                     std::fs::read_to_string(dir.path().join("a")).unwrap(),
                     "before"
                 );
-                assert!(
-                    snapshot
-                        .tools
-                        .iter()
-                        .any(|t| matches!(&t.error, Some(Error::PermissionDenied(_))))
-                );
+                assert!(snapshot.tools.iter().any(
+                    |t| matches!(&t.error, Some(Error::PermissionRejected(
+                        permission::PermissionDenied { kind, .. }
+                    )) if *kind == if mode == "role" {
+                        permission::DenialKind::HardBoundary
+                    } else if mode == "permission_deny" {
+                        permission::DenialKind::FieldRule
+                    } else {
+                        permission::DenialKind::Stale
+                    }
+                    )
+                ));
                 client.shutdown().await.unwrap();
                 app.shutdown().await.unwrap();
             }

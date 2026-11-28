@@ -72,6 +72,7 @@ async fn portable_tool_presenter_publishes_its_structured_reflection_contract() 
             let (application, client, manager) = setup().await;
             let directory = tempfile::tempdir().unwrap();
             let spec = ToolSpec {
+                default_policy: None,
                 name: "fs.read".into(),
                 description: "reflection fixture".into(),
                 input: serde_json::json!({"type": "object"}),
@@ -157,6 +158,7 @@ async fn loading_a_tool_publishes_its_catalog_and_readonly_ui_binding_before_fir
             let (application, client, manager) = setup().await;
             let directory = tempfile::tempdir().unwrap();
             let spec = ToolSpec {
+                default_policy: None,
                 name: "late.tool".into(),
                 description: "late".into(),
                 input: serde_json::json!({"type": "object"}),

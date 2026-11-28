@@ -194,6 +194,7 @@ pub async fn check_product_contracts() {
     let request = magumu_agent::components::policy::Request {
         run: 0,
         spec: magumu_agent::ToolSpec {
+            default_policy: None,
             name: "local-read".into(),
             description: "本地协议探针".into(),
             input: serde_json::json!({}),

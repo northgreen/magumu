@@ -10,7 +10,7 @@
 - input_data.rs：保留原生KeyEvent/MouseEvent调用体验，在组件边界转换协议；Editor工作区沿用agent无损PathValue
 - bridge.rs：Command/Snapshot/Event直接转交agent客户端；受管订阅先注册清理后发布，关闭UI不关闭agent，清理关闭流、等待泵并回收Scope
 - action_registry.rs/action_dispatch.rs：独立ui.actions/v2；Descriptor和Invocation含明确字段，动作实现归提供者，动态args保持无能力数据树并逐调用校验Schema。DispatchTarget捕获Window/Buffer/owner/handler及命令generation；准备、租约后复核、执行、返回校验、提交分开，不能把await后的检查挪到前面。可信本地操作不RPC；扩展后台任务同视图非重入，queued与真实core调用busy分别回收。action_dispatch/file_completion.rs固定原编辑文本、光标及Buffer revision，迟到补全不覆盖新草稿
-- command_registry.rs/builtin_commands.rs：ui.commands/v3与受限ui.command_control/v3；SlashCommand.syntax生成usage，注册原子绑定handler/可选argument_completer/v1。公共回调只允许Notice；Completer只返回语义值和源revision，宿主决定单token范围/引用，不调用handler。公开注册不能声明宿主路径源。/yolo和/approve共用语法，仍经Coordinator写盘确认
+- command_registry.rs/builtin_commands.rs：ui.commands/v3与受限ui.command_control/v3；SlashCommand.syntax生成usage，注册原子绑定handler/可选argument_completer/v1。公共回调只允许Notice；Completer只返回语义值和源revision，宿主决定单token范围/引用，不调用handler。公开注册不能声明宿主路径源。权限命令从agent.permission_control取得业务含义，描述和解析同源，仍经Journal写盘确认
 - control/inspection.rs：/inspect context在Actor外调用私有检视能力，
   等待时不持Ui借用，返回复核原Window/Buffer/revision/agent。
   排版在计算池，每页最多64KiB/4096换行，只保留选中页；控制符转义，

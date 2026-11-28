@@ -201,6 +201,7 @@ fn spec(name: &str) -> ToolSpec {
         })
     };
     ToolSpec {
+        default_policy: None,
         name: name.into(),
         description: match name {
             "ctx_reduce" => concat!(

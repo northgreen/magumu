@@ -15,20 +15,6 @@ fn raw(id: &str) -> A {
 fn values(id: &str, values: &[&str]) -> A {
     A::required(id, K::Enum(values.iter().map(|v| (*v).into()).collect()))
 }
-fn scope() -> Vec<OptionSpec> {
-    [
-        ("--agent", Some(entity("agentID", E::Agent))),
-        ("--workspace", None),
-    ]
-    .into_iter()
-    .map(|(name, value)| OptionSpec {
-        name: name.into(),
-        value,
-        repeatable: false,
-        exclusive_group: Some("scope".into()),
-    })
-    .collect()
-}
 fn route(arguments: Vec<A>) -> Route {
     Route {
         arguments,
@@ -42,32 +28,6 @@ pub(super) fn builtin(name: &str) -> S {
             values("操作", &["memory", "note", "search", "expand", "reduce"]),
             raw("JSON参数"),
         ],
-        "/yolo" => {
-            return S {
-                routes: vec![Route {
-                    arguments: vec![values("状态", &["on", "off", "status"]).optional()],
-                    options: scope(),
-                    placement: OptionPlacement::Suffix,
-                }],
-            };
-        }
-        "/approve" => {
-            return S {
-                routes: [
-                    vec![literal("add"), entity("TOOL", E::Tool), raw("REGEX")],
-                    vec![literal("list").optional()],
-                    vec![literal("remove"), entity("规则ID", E::ApprovalRule)],
-                    vec![literal("clear")],
-                ]
-                .into_iter()
-                .map(|arguments| Route {
-                    arguments,
-                    options: scope(),
-                    placement: OptionPlacement::Prefix,
-                })
-                .collect(),
-            };
-        }
         "/inspect" => {
             return S {
                 routes: vec![

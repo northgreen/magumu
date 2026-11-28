@@ -301,7 +301,13 @@ async fn pending_knowledge_write_rechecks_live_role_before_mutation() {
                 let rejected = complete(&client, task).await;
                 assert!(rejected.tools.iter().any(|execution| {
                     execution.name == name
-                        && execution.error == Some(Error::PermissionDenied(name.into()))
+                        && matches!(
+                            &execution.error,
+                            Some(Error::PermissionRejected(permission::PermissionDenied {
+                                kind: permission::DenialKind::HardBoundary,
+                                ..
+                            }))
+                        )
                 }));
                 // 读取仍可执行，实际SQLite中没有被批准等待竞态偷写的条目。
                 let task = assign(&client).await;
@@ -320,7 +326,13 @@ async fn pending_knowledge_write_rechecks_live_role_before_mutation() {
                 drop(client);
                 let (_, restored) = Journal::open(&journal_path).unwrap();
                 assert!(restored.tools.iter().any(|execution| {
-                    execution.error == Some(Error::PermissionDenied(name.into()))
+                    matches!(
+                        &execution.error,
+                        Some(Error::PermissionRejected(permission::PermissionDenied {
+                            kind: permission::DenialKind::HardBoundary,
+                            ..
+                        }))
+                    )
                 }));
             }
         })
@@ -802,7 +814,13 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         );
         assert!(snapshot.tools.iter().any(|tool| {
             tool.arguments["content"] == "UNAUTHORIZED"
-                && tool.error == Some(Error::PermissionDenied("ctx_memory".into()))
+                && matches!(
+                    &tool.error,
+                    Some(Error::PermissionRejected(permission::PermissionDenied {
+                        kind: permission::DenialKind::HardBoundary,
+                        ..
+                    }))
+                )
         }));
         assert!(snapshot.tools.iter().any(|tool| {
             tool.arguments["principal"] == "maintenance"

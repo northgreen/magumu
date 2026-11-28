@@ -141,6 +141,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         );
         let (tx, _rx) = tokio::sync::mpsc::channel(8);
         let tool = ToolSpec {
+            default_policy: None,
             name: "test.tool".into(),
             description: "test".into(),
             input: serde_json::json!({"type":"object"}),

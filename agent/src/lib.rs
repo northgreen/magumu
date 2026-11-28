@@ -5,8 +5,11 @@
 //! Journal 保存原始事实，上下文摘要与回收仅改变模型投影，不删除原文
 mod approval;
 mod checkpoint;
+/// 命令提供者与UI适配共用的解析及补全语法。
+pub mod command_syntax;
 pub mod components;
 mod config;
+pub mod permission;
 pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings, ApprovalSource};
 pub mod attachments;
 pub mod clipboard;
@@ -83,6 +86,8 @@ pub enum Error {
     InvalidTransition(String),
     /// 实时角色、任务上限或路径权限拒绝
     PermissionDenied(String),
+    /// 统一权限组件的脱敏类型化拒绝。
+    PermissionRejected(permission::PermissionDenied),
     /// 工具缺失、撤销或注册代次不匹配
     ToolUnavailable(String),
     /// 输入参数未通过业务或 Schema 校验
@@ -192,7 +197,7 @@ impl Error {
             Self::Unknown(_) => "Unknown",
             Self::Conflict { .. } => "Conflict",
             Self::InvalidTransition(_) => "InvalidTransition",
-            Self::PermissionDenied(_) => "PermissionDenied",
+            Self::PermissionDenied(_) | Self::PermissionRejected(_) => "PermissionDenied",
             Self::ToolUnavailable(_) => "ToolUnavailable",
             Self::InvalidArguments(_) => "InvalidArguments",
             Self::InvalidOutput(_) => "InvalidOutput",

@@ -42,6 +42,7 @@ fn regex_uses_json_boundaries_and_exact_tool_and_explicit_agent_off_overrides_wo
     policy.agents.insert(
         2,
         ApprovalSettings {
+            permissions: vec![],
             yolo: Some(false),
             rules: vec![],
         },

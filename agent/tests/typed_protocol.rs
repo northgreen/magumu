@@ -13,6 +13,7 @@ fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
         model: "local/test".into(),
         system_prompt: "冻结规则".into(),
         tools: vec![ToolSpec {
+            default_policy: None,
             name: "test.frozen".into(),
             description: "冻结工具".into(),
             input: serde_json::json!({"type": "object"}),
@@ -46,6 +47,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         components::model::contract("protocol"),
         components::model::ModelObserver::contract(),
         components::tool::contract(&ToolSpec {
+            default_policy: None,
             name: "test.protocol".into(),
             description: "协议验证".into(),
             input: serde_json::json!({"type": "object"}),
@@ -168,6 +170,7 @@ async fn native_tool_rejects_non_json_data_before_any_business_effect() {
             let _registration = tools
                 .register(
                     ToolSpec {
+                        default_policy: None,
                         name: "test.data".into(),
                         description: "data boundary".into(),
                         input: serde_json::json!({"type": "object"}),

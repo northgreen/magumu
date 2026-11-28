@@ -157,6 +157,19 @@ def main(mode="manual"):
 
         try:
             until(lambda: b"MAGUMU" in output)
+            if mode in ("permission", "deny"):
+                rules = [{"id": "pty-rule", "tool": "fs.patch",
+                          "effect": "deny" if mode == "deny" else "allow"}]
+                command = "/permission set " + json.dumps(rules) + "\r"
+                os.write(master, command.encode())
+                until(lambda: any(
+                    settings.get("permissions") for settings in snapshot()
+                    .get("approval", {}).get("agents", {}).values()
+                ))
+                if mode in ("permission", "deny"):
+                    os.write(master, b"/yolo on --workspace\r")
+                    until(lambda: snapshot().get("approval", {})
+                          .get("workspace", {}).get("yolo") is True)
             if mode == "yolo":
                 os.write(master, b"/yolo on --workspace\r")
                 until(
@@ -178,7 +191,7 @@ def main(mode="manual"):
                     )
                 )
             os.write(master, b"write proof\r")
-            if mode in ("manual", "wake"):
+            if mode in ("manual", "wake", "deny_wake"):
                 until(
                     lambda: any(
                         t["state"] == "AwaitingInput"
@@ -188,7 +201,9 @@ def main(mode="manual"):
                 assert not (
                     root / "proof.txt"
                 ).exists(), "write happened before approval"
-                if mode == "wake":
+                if mode == "deny_wake":
+                    os.write(master, b'/permission set [{"id":"pty-deny","tool":"fs.patch","effect":"deny"}]\r')
+                elif mode == "wake":
                     os.write(master, b"/yolo on\r")
                 else:
                     os.write(master, b"\x1b3")  # Alt+3：收件箱
@@ -200,6 +215,22 @@ def main(mode="manual"):
                     for t in snapshot().get("tasks", {}).values()
                 )
             )
+            if mode in ("deny", "deny_wake"):
+                assert not (root / "proof.txt").exists()
+                error = snapshot()["tools"][0]["error"]
+                assert error["kind"] == "PermissionRejected", error
+                assert error["detail"]["kind"] == "FieldRule", error
+                assert any(a["decision"] == "deny" and a["rule"]
+                           for a in snapshot()["approval"]["audit"])
+                os.write(master, b"\x04")
+                process.wait(timeout=8)
+                assert process.returncode == 0
+                assert termios.tcgetattr(slave) == original
+                print(f"PTY PASS: {mode} typed denial -> no file effect")
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+                return
             assert (root / "proof.txt").read_text() == "approved content"
             if mode in ("manual", "wake"):
                 assert (
@@ -212,7 +243,8 @@ def main(mode="manual"):
             assert snapshot()["tools"][0]["state"] == "completed"
             if mode != "manual":
                 assert snapshot()["tools"][0]["approval"]["kind"] == (
-                    "Rule" if mode == "regex" else "Yolo"
+                    "Rule" if mode == "regex" else
+                    "Policy" if mode == "permission" else "Yolo"
                 )
             os.write(master, b"\x04")
             process.wait(timeout=8)

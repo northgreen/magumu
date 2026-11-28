@@ -24,6 +24,7 @@
 - `state.rs::Pane.attachments`：编辑Buffer共享图片草稿，不属于Window。Alt+v触发异步edit.paste_image，先读取平台MIME、有界回收进程，返回复核原Window/Buffer。Alt+Backspace删末张，Esc取消在途读取保留草稿，Ctrl+C清空非空草稿；提交CreateTaskWithContent后转移引用。附件只显示描述不在UI内复制二进制；未提交草稿不落Journal
 - `editor.rs`：共享文本编辑器和字素簇布局；实际绘制与光标定位使用同一硬折行规则
 - `bindings.rs`、`commands.rs`：物理按键映射、拥有型命令描述和窗口局部候选状态；生产目录来自core注册服务，默认描述仅由内置命令提供者发布
+- `command_syntax.rs`重导出agent共享语法；/yolo、/approve、/permission的声明与执行属于权限组件，可信PermissionControl由内置适配器注入，UI只登记与呈现
 
 ## 交互不变量
 

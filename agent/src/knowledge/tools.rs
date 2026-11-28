@@ -342,6 +342,7 @@ fn spec(name: &str) -> ToolSpec {
     };
     // 只读是基础能力，实际修改由policy逐action提升为Write并实时复核。
     ToolSpec {
+        default_policy: None,
         name: name.into(),
         description: concat!(
             "独立项目知识库；修改需写权限与证据，revision为CAS；",

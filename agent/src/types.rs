@@ -288,6 +288,9 @@ pub struct RequestRecord {
 /// 版本化工具声明；同名新注册不能满足旧 generation 的授权
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ToolSpec {
+    /// 工具默认权限规则；省略或null保留类别默认确认。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_policy: Option<Vec<crate::permission::Rule>>,
     /// 精确工具名，也用于角色白名单匹配
     pub name: String,
     /// 模型可见说明
@@ -544,7 +547,14 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
-    /// 切换指定范围的自动批准模式
+    /// 原子替换指定范围的完整字段权限规则。
+    ReplacePermissions {
+        /// 可信用户选择的作用范围。
+        scope: crate::ApprovalScope,
+        /// 该范围完整的新规则集合。
+        rules: Vec<crate::permission::Rule>,
+    },
+    /// 切换YOLO，仅代替人工确认。
     SetYolo {
         /// 工作区或 agent 范围
         scope: crate::ApprovalScope,
@@ -744,6 +754,7 @@ pub enum Command {
 impl Command {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            Self::ReplacePermissions { .. } => "ReplacePermissions",
             Self::SetYolo { .. } => "SetYolo",
             Self::AddApprovalRule { .. } => "AddApprovalRule",
             Self::RemoveApprovalRule { .. } => "RemoveApprovalRule",

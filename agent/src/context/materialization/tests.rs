@@ -162,6 +162,7 @@ fn model_rules_budget_idle_and_explicit_rebuild_do_not_reuse_old_epoch() {
         MaterializationReason::ModelChanged
     );
     let tools = vec![ToolSpec {
+        default_policy: None,
         name: "test.read".into(),
         description: "read".into(),
         input: serde_json::json!({"type":"object"}),

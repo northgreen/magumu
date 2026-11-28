@@ -430,6 +430,7 @@ impl Tools {
         ] {
             registrations.push(self.register(
                 ToolSpec {
+                    default_policy: None,
                     name: name.into(),
                     description: description.into(),
                     input,
@@ -445,6 +446,12 @@ impl Tools {
     }
 }
 pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
+    if let Some(rules) = &spec.default_policy {
+        crate::permission::CompiledRules::compile(rules)?;
+        if rules.iter().any(|rule| rule.tool != spec.name) {
+            return Err(Error::Configuration("工具默认策略须匹配自身工具名".into()));
+        }
+    }
     if spec.name.starts_with("agent.")
         || spec.name.starts_with("component.")
         || spec.name == "history.read"

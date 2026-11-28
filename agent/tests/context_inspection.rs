@@ -127,6 +127,7 @@ async fn idle_scenario() {
             tools
                 .register(
                     ToolSpec {
+                        default_policy: None,
                         name: name.into(),
                         description: name.into(),
                         input: json!({"type":"object"}),

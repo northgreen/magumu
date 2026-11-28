@@ -22,6 +22,7 @@ impl Tool for Echo {
 }
 fn spec(input: serde_json::Value) -> ToolSpec {
     ToolSpec {
+        default_policy: None,
         name: "schema.test".into(),
         description: "test".into(),
         input,

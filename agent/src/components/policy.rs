@@ -72,6 +72,35 @@ struct PolicyService {
     client: Client,
     executor: LocalExecutor,
 }
+/// 可信用户的权限控制能力；普通组件清单禁止申请。
+pub struct PermissionControl {
+    client: Client,
+}
+#[component_interface(namespace = "agent", name = "permission_control", version = 1)]
+impl PermissionControl {
+    /// 将可信用户文本解析为所属命令；UI仍沿原宿主提交队列执行。
+    pub fn prepare(
+        &self,
+        text: String,
+        agent: Option<Id>,
+    ) -> composition_compat::Result<Result<Option<Command>>> {
+        Ok(crate::permission::commands::prepare(&text, agent).map(|(_, command)| command))
+    }
+    /// 权限所有者发布命令及其唯一参数语法。
+    pub fn commands(
+        &self,
+    ) -> composition_compat::Result<Vec<crate::permission::commands::Descriptor>> {
+        Ok(crate::permission::commands::descriptors())
+    }
+    /// 提交可信用户文本，变更在Journal检查点成功后返回。
+    pub async fn execute(
+        &self,
+        text: String,
+        agent: Option<Id>,
+    ) -> composition_compat::Result<Result<String>> {
+        Ok(crate::permission::commands::execute(&self.client, &text, agent).await)
+    }
+}
 #[component_interface(namespace = "agent", name = "policy", version = 2)]
 impl PolicyService {
     pub async fn authorize(
@@ -102,7 +131,7 @@ impl AnswerService {
 }
 /// 将执行时快照送到单写者重新判定，不接受模型任意主体身份
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.authorization_request", version = 1)]
+#[component_value(name = "agent.authorization_request", version = 2)]
 pub struct Request {
     /// 精确 Run ID，沿它核对 Task lease 与 Agent 归属
     pub run: Id,
@@ -176,7 +205,7 @@ pub(crate) async fn install(application: &Application, client: Client) -> Result
     Ok(())
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![contract()],exports=export_policy_assembly)]
+#[component(contracts=vec![contract(), PermissionControl::contract()],exports=export_policy_assembly)]
 struct PolicyAssembly {
     #[inject]
     _coordinator: super::coordinator::CoordinatorServiceClient,
@@ -188,11 +217,13 @@ fn export_policy_assembly(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    Ok(vec![export_policy(
-        &executor,
-        owner,
-        instance.client.clone(),
-    )?])
+    Ok(vec![
+        Rc::new(PermissionControl {
+            client: instance.client.clone(),
+        })
+        .export(&executor, owner.clone())?,
+        export_policy(&executor, owner, instance.client.clone())?,
+    ])
 }
 fn export_policy(
     executor: &LocalExecutor,

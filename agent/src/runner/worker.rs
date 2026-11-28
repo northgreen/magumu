@@ -573,7 +573,12 @@ impl Worker {
         let spec = snapshot
             .iter()
             .find(|s| s.name == call.name)
-            .ok_or_else(|| Error::PermissionDenied(format!("tool {} not visible", call.name)))?
+            .ok_or_else(|| {
+                crate::permission::PermissionDenied::error(
+                    crate::permission::DenialKind::HardBoundary,
+                    0,
+                )
+            })?
             .clone();
         crate::schema::validate(&spec.input, &call.arguments)?;
         match self.authorize(spec.clone(), call.clone(), false).await? {
@@ -674,9 +679,9 @@ fn question_output(answer: crate::components::policy::Answer) -> Result<Value> {
 fn require_approval(answer: crate::components::policy::Answer) -> Result<()> {
     match answer {
         crate::components::policy::Answer::Approval { allowed: true } => Ok(()),
-        crate::components::policy::Answer::Approval { allowed: false } => {
-            Err(Error::PermissionDenied("user denied operation".into()))
-        }
+        crate::components::policy::Answer::Approval { allowed: false } => Err(
+            crate::permission::PermissionDenied::error(crate::permission::DenialKind::Human, 0),
+        ),
         _ => Err(Error::Protocol("expected approval answer".into())),
     }
 }
@@ -708,7 +713,12 @@ mod answer_tests {
         assert!(require_approval(Answer::Approval { allowed: true }).is_ok());
         assert!(matches!(
             require_approval(Answer::Approval { allowed: false }),
-            Err(Error::PermissionDenied(_))
+            Err(Error::PermissionRejected(
+                crate::permission::PermissionDenied {
+                    kind: crate::permission::DenialKind::Human,
+                    ..
+                }
+            ))
         ));
         assert_eq!(
             prepared_output(Answer::PreparedLua).unwrap()["registered"],
