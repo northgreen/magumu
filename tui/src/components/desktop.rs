@@ -360,6 +360,21 @@ impl DesktopSession {
         let state = self.state.borrow();
         !state.input_state.pending.is_empty() || state.input_state.hydra.is_some()
     }
+    pub(crate) fn scroll_active(&self) -> bool {
+        !self.state.borrow().scroll_motions.is_empty()
+    }
+    /// 以宿主单调时钟推进窗口滚动；返回是否需要准备新的整行画面。
+    /// 此入口仅更新本地视口，后续Prepare或生产帧循环负责提交单元格。
+    pub fn advance_scroll(&self, now: std::time::Instant) -> bool {
+        self.state.borrow_mut().advance_scroll(now)
+    }
+    /// 只重绘已缓存正文；动画不会重新请求内容组件或解析历史。
+    pub(crate) async fn prepare_scroll(&self) -> Result<()> {
+        let area = self.state.borrow().last_area;
+        crate::render::scene_jobs::prepare(&self.state, area).await?;
+        crate::render::finish_prepare(&mut self.state.borrow_mut(), area);
+        Ok(())
+    }
     /// 取出异步动作已完成的业务提交结果；宿主应在subscribe通知后排空
     pub fn take_action_reply(&self) -> Option<InputReply> {
         self.state.borrow_mut().pending_actions.pop_front()

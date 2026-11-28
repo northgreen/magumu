@@ -95,6 +95,18 @@ pub(super) fn config(value: &Config) -> usize {
     });
     object(&[
         (
+            "scroll",
+            value.scroll.map_or(4, |settings| {
+                object(&[
+                    ("enabled", if settings.enabled { 4 } else { 5 }),
+                    (
+                        "reduced_motion",
+                        if settings.reduced_motion { 4 } else { 5 },
+                    ),
+                ])
+            }),
+        ),
+        (
             "prefix_timeout_ms",
             optional_number(value.prefix_timeout_ms),
         ),
@@ -110,6 +122,7 @@ mod tests {
     #[test]
     fn counting_matches_external_configuration_encoding() {
         for mut config in [Config::default(), crate::keymap::defaults()] {
+            config.scroll = Some(crate::configuration::ScrollSettings::default());
             config.global.push(Binding {
                 hint: "中文\n\"\\".into(),
                 ..Binding::action(&["F2"], "ui.quit")

@@ -110,6 +110,7 @@ pub struct Ui {
         (crate::framework::WindowId, crate::framework::BufferId),
         crate::framework::Viewport,
     >,
+    pub(crate) scroll_motions: crate::workspace::motion::Motions,
     pub(crate) completion_views: BTreeMap<
         (crate::framework::WindowId, crate::framework::BufferId),
         crate::commands::Completion,
@@ -441,6 +442,7 @@ impl Ui {
         };
         Self {
             pending_actions: Default::default(),
+            scroll_motions: Default::default(),
             appearance: None,
             scene_frames: BTreeMap::new(),
             scene_views: BTreeMap::new(),

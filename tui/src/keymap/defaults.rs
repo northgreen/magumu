@@ -174,6 +174,7 @@ pub fn defaults() -> Config {
     Config {
         version: 1,
         prefix_timeout_ms: None,
+        scroll: None,
         global,
         modes,
         buffers: vec![],

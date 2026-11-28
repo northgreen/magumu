@@ -115,6 +115,12 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
                 .unwrap();
             let cells = prepare(&desktop).await;
             locate(&cells, "LEFT_00");
+            let now = std::time::Instant::now();
+            for frame in 1..40 {
+                desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+                prepare(&desktop).await;
+            }
+            let cells = prepare(&desktop).await;
             locate(&cells, "RIGHT_03");
             desktop
                 .dispatch(InputAction::Invoke {

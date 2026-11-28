@@ -144,6 +144,7 @@ impl WindowService {
         {
             return Err(error("光标不是有效UTF-8边界"));
         }
+        state.finish_scroll(self.window);
         *state.desktop.viewport_mut(self.window).map_err(error)? = view;
         if state.desktop.focused() == Some(self.window) {
             state.sync_focus();

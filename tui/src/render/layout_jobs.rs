@@ -201,7 +201,10 @@ fn restore_readers(ui: &mut Ui, job: &Job) {
             let window = ui.desktop.window(place.window)?;
             (window.buffer == job.key.0
                 && window.viewport.selection == job.key.2
-                && !window.viewport.follow
+                && (!window.viewport.follow
+                    || ui
+                        .scroll_motions
+                        .contains_key(&(window.id, window.buffer, None)))
                 && window.content_rect(place.area).width.max(1) == job.key.1)
                 .then_some((window.id, window.viewport.scroll))
         })
@@ -215,10 +218,10 @@ fn restore_readers(ui: &mut Ui, job: &Job) {
         else {
             continue;
         };
-        let restored = {
+        let restore = |scroll: u16| {
             let wrappers = ui.wrap_cache.borrow();
             let Some(old) = wrappers.get(&(buffer, width, page)) else {
-                continue;
+                return scroll as usize;
             };
             let logical = old.logical_line(scroll as usize);
             let row = (scroll as usize).saturating_sub(old.screen_line(logical));
@@ -234,6 +237,18 @@ fn restore_readers(ui: &mut Ui, job: &Job) {
             job.wrapped.screen_line(target)
                 + row.min(job.wrapped.row_height(target).saturating_sub(1))
         };
+        let restored = restore(scroll);
+        if let Some(moving) = ui.scroll_motions.get(&(id, buffer, None)) {
+            let target = restore(moving.motion.target as u16);
+            ui.scroll_motions
+                .get_mut(&(id, buffer, None))
+                .unwrap()
+                .motion
+                .relocate(
+                    restored.min(u16::MAX as usize) as u32,
+                    target.min(u16::MAX as usize) as u32,
+                );
+        }
         ui.desktop.viewport_mut(id).unwrap().scroll = restored.min(u16::MAX as usize) as u16;
     }
 }

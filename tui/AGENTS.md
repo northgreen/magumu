@@ -41,6 +41,12 @@ Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一
 
 滚动事件提交前必须使用同一换行索引夹紧上下边界，不能等异步Prepare才纠正：终端会在Prepare前绘制，越界视口会产生回弹闪动。键盘/鼠标共用scroll_window；边界无位移保留follow状态，回到底部同步恢复跟随。增量运算使用足够宽整数，极端delta也不能溢出
 
+滚轮与翻页经workspace/motion累加目标；scroll_window保留即时语义。
+动画只推进Window展示行，follow按目标意图更新，Prepare在活动期保持显示/目标分离。
+布局提交同时恢复展示及目标源锚点；生产30fps循环只在运动存在时启用动画分支，
+prepare_scroll只paint已有正文和准备Surface，不重新请求正文组件。
+虚拟时钟测试见smooth_scroll.rs，真实轨迹见app/tests/pty_smooth_scroll.py
+
 先订阅再取快照，事件缺口时重新同步。最多每秒绘制 30 次，不乐观宣称业务成功。Ctrl+C 的取消使用 CancelCurrent，不依赖旧 agent.current 快照。窗口操作只改变界面，不创建模型任务
 
 连续TextDelta按事件sequence在每帧批量应用到只读业务副本，不为每个正文片段重新传输完整Snapshot。批次先整体检查连续性及Run存在性；旧事件忽略，缺口/丢事件/结构变更重新获取权威快照，不能部分修改后报错。正文增量只使对应agent会话与顶栏失效。历史消息的排版缓存按内容比较未变前缀，不能只依赖消息数或context_revision；同sequence权威快照仍可替换内容

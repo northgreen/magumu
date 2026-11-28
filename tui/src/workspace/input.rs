@@ -195,7 +195,13 @@ impl Ui {
     /// 滚动命中窗口最内层Scroll或列表选择；delta为有符号行/条目增量
     pub fn scroll_at(&mut self, x: u16, y: u16, delta: i32) {
         if let Some(id) = self.desktop.hit_test(self.last_area, x, y) {
-            if super::scene::scroll(self, id, Some((x, y)), delta) {
+            if self
+                .desktop
+                .window(id)
+                .and_then(|w| self.desktop.buffer(w.buffer))
+                .is_some_and(|b| b.content.scene.is_some())
+            {
+                self.scroll_animated(id, Some((x, y)), delta);
                 return;
             }
             let window = self.desktop.window(id).unwrap();
@@ -214,7 +220,7 @@ impl Ui {
                     .clamp(0, count.saturating_sub(1) as i64)
                     as usize;
             } else {
-                self.scroll_window(id, delta);
+                self.scroll_animated(id, Some((x, y)), delta);
             }
             if self.desktop.focused() == Some(id) {
                 self.sync_focus();

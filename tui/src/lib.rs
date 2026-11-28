@@ -19,6 +19,7 @@ pub mod framework;
 pub mod scene;
 pub use bindings::Bindings;
 mod render;
+mod scroll_motion;
 mod state;
 mod workspace;
 pub use commands::SlashCommand;
@@ -231,7 +232,16 @@ where
                 needs_prepare = true;
             },
             _ = tick.tick(), if dirty || needs_prepare || refresh
-                || !deltas.is_empty() || ui.input_timer_active() => {
+                || !deltas.is_empty() || ui.input_timer_active()
+                || ui.scroll_active() => {
+                if preparing.is_empty() && !needs_prepare
+                    && ui.advance_scroll(std::time::Instant::now()) {
+                    dirty = true;
+                    if !needs_prepare {
+                        let ui = ui.clone();
+                        preparing.spawn_local(async move { ui.prepare_scroll().await });
+                    }
+                }
                 while let Some(response) = ui.take_action_reply() {
                     if let Some(command) = response.command {
                         queue_command(

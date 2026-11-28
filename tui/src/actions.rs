@@ -283,8 +283,8 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 id.ends_with("modal_inbox"),
             )?;
         }
-        "ui.scroll.page_up" => ui.scroll_focused(-10),
-        "ui.scroll.page_down" => ui.scroll_focused(10),
+        "ui.scroll.page_up" => ui.scroll_page(-10),
+        "ui.scroll.page_down" => ui.scroll_page(10),
         "ui.scroll" => ui.scroll_focused(
             args.get("lines")
                 .and_then(|v| v.as_i64())

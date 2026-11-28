@@ -17,6 +17,9 @@ pub struct Config {
     /// 半截序列超时毫秒数；None不自动超时，Some(0)无效
     #[serde(default)]
     pub prefix_timeout_ms: Option<u64>,
+    /// 窗口滚动偏好；省略采用默认平滑滚动，低运动优先。
+    #[serde(default)]
+    pub scroll: Option<crate::configuration::ScrollSettings>,
     /// 全局最低优先级绑定；退出/取消安全入口由宿主先行处理
     #[serde(default)]
     pub global: Vec<Binding>,
@@ -35,6 +38,7 @@ impl Default for Config {
         Self {
             version: 1,
             prefix_timeout_ms: None,
+            scroll: None,
             global: vec![],
             modes: BTreeMap::new(),
             buffers: vec![],
@@ -446,6 +450,9 @@ impl Config {
     }
     /// 按规范键序列覆盖同名规则，Hydra整体替换；不在此验证最终定义
     pub fn overlay(&mut self, other: Config) {
+        if other.scroll.is_some() {
+            self.scroll = other.scroll;
+        }
         if other.prefix_timeout_ms.is_some() {
             self.prefix_timeout_ms = other.prefix_timeout_ms;
         }

@@ -269,11 +269,12 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
     }
     // Prepare与输入共用边界；跟随是窗口状态，不随共享Buffer复制给其他窗口
     let max = paragraph_scroll_limit(ui, id, area);
-    if buffer.kind == BufferKind::Conversation && view.follow {
+    let moving = ui.scroll_motions.contains_key(&(id, window.buffer, None));
+    if buffer.kind == BufferKind::Conversation && view.follow && !moving {
         view.scroll = max;
     } else {
         view.scroll = view.scroll.min(max);
-        if buffer.kind == BufferKind::Conversation && view.scroll == max {
+        if buffer.kind == BufferKind::Conversation && view.scroll == max && !moving {
             view.follow = true;
         }
     }

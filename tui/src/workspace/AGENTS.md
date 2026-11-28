@@ -9,6 +9,8 @@ ActionRegistry和buffers模式键位。普通字符用于搜索，选择/搜索�
 - `focus.rs`：窗口焦点与业务选择同步、默认视图切换、agent 切换、编辑器操作缓存
 - `windows.rs`：窗口分割、浮动平铺转换、浮层和 Tab 创建、斜杠布局命令
 - `input.rs`：共享文本修改的光标重定位、粘贴、鼠标及候选浮窗生命周期
+- `motion.rs`：Window/Buffer/Scroll私有目标与显示运动，单调时钟由宿主注入；
+  数学状态机在../scroll_motion.rs，键位文件scroll设置由configuration/scroll.rs声明
 
 会话和编辑内容由 agent 对应 Buffer 持有；任务、收件箱、运行时和概览等是共享 Buffer。工具详情、差异、摘要、提示词属于对应 agent 的内容，Window 不直接拥有这些业务记录
 

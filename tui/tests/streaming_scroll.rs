@@ -102,6 +102,17 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                 })
                 .await
                 .unwrap();
+            let now = std::time::Instant::now();
+            for frame in 1..40 {
+                desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+                desktop
+                    .dispatch(InputAction::Prepare {
+                        width: 120,
+                        height: 35,
+                    })
+                    .await
+                    .unwrap();
+            }
             let before = view(&mut terminal);
             assert!(before.contains("HISTORY_"));
             for _ in 0..10 {
@@ -169,6 +180,17 @@ async fn stream_deltas_preserve_scroll_and_reject_gaps_without_partial_mutation(
                     }))
                     .await
                     .unwrap();
+            }
+            desktop
+                .dispatch(InputAction::Prepare {
+                    width: 120,
+                    height: 35,
+                })
+                .await
+                .unwrap();
+            let now = std::time::Instant::now();
+            for frame in 1..40 {
+                desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
             }
             desktop
                 .dispatch(InputAction::Prepare {

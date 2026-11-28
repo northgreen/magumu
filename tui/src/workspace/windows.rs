@@ -204,6 +204,7 @@ impl Ui {
         if self.desktop.modal().is_some() {
             return Err(framework_error(FrameworkError::ModalBlocked));
         }
+        self.finish_all_scroll();
         self.save_cursor();
         let buffer = self
             .desktop
@@ -274,6 +275,7 @@ impl Ui {
     }
     /// 环绕切页并恢复焦点缓存；delta为页数，负数向前
     pub fn cycle_tab(&mut self, delta: isize) -> Result<()> {
+        self.finish_all_scroll();
         self.save_cursor();
         self.desktop.cycle_tab(delta).map_err(framework_error)?;
         self.sync_focus();

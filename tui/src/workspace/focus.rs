@@ -63,6 +63,9 @@ impl Ui {
     }
     /// 聚焦指定窗口并同步业务选择；框架错误转InvalidTransition，不记录正文
     pub fn focus_window(&mut self, id: WindowId) -> Result<()> {
+        if self.desktop.focused() != Some(id) {
+            self.finish_focused_scroll();
+        }
         self.save_cursor();
         self.desktop.focus(id).map_err(framework_error)?;
         self.sync_focus();
@@ -79,6 +82,7 @@ impl Ui {
     }
     /// 在模态允许范围环绕切焦点，保存/恢复各视图的编辑缓存
     pub fn cycle_focus(&mut self, delta: isize) -> Result<()> {
+        self.finish_focused_scroll();
         self.save_cursor();
         self.desktop.cycle_focus(delta).map_err(framework_error)?;
         self.sync_focus();
@@ -86,6 +90,7 @@ impl Ui {
     }
     /// 选择默认业务Tab并聚焦其输入或主窗口；模态阻止时保留当前页
     pub fn select_view(&mut self, view: View) -> Result<()> {
+        self.finish_all_scroll();
         self.save_cursor();
         let index = match view {
             View::Agents => 0,

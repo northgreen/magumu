@@ -41,11 +41,12 @@ Alt+1～4切默认视图，Alt+↑↓切agent；F5～8打开工具、差异、�
 
 ## 配置
 
-用`--keys PATH`加载严格的版本1 JSON：
+用`--keys PATH`加载严格的无版本JSON：
 
 ```json
 {
   "prefix_timeout_ms": 3000,
+  "scroll": {"enabled": true, "reduced_motion": false},
   "global": [
     {"keys": ["F2"], "mode": "browse"},
     {"keys": ["F3"], "mode": "edit"}
@@ -83,7 +84,23 @@ Alt+1～4切默认视图，Alt+↑↓切agent；F5～8打开工具、差异、�
 
 when支持editable、modal、agent布尔条件和精确mode名称，例如`"when":{"editable":false}`。条件不成立时继续下层，不执行任意脚本表达式；退出/取消的全局安全入口不能添加条件
 
-旧扁平配置如`{"Ctrl+j":"newline","F10":"quit"}`仍可用：只在加载边界转换成Action绑定，不再让生产输入转成另一个物理键。原默认键保留。新旧格式不能混用
+旧扁平键位、根version、未知字段及重复字段均会被拒绝
+
+### 平滑滚动
+
+滚轮与PageUp/Down默认平滑，单行键、`ui.scroll`及定位保持即时。
+`scroll.enabled=false`或`scroll.reduced_motion=true`立即滚动；省略scroll采用
+上述示例默认值，设置由同一键位Schema声明，布尔字段拒绝null和数值
+
+连续输入累计到目标，反向直接修正目标。每个Window与嵌套Scroll独立保存
+运动状态；切窗提交原窗口合法目标，换Buffer回收旧运动。向上回看立即退出
+跟随，目标回到底部后接续最新流内容。resize以源行锚点映射展示和目标，
+宽字仍按正文真实换行边界裁剪
+
+运动复用最高30fps帧循环；到位即移除运动票据，稳定内容只重绘缓存。
+内部曲线参考本机vim-smoothie提交`df1e324`（2026年核对）：
+`10 + 10 * |剩余距离|^0.9`行/秒，保留小数行余量，迟帧dt最多50ms，
+每步夹紧到目标。速度系数属于实现细节，配置只公开动画和低运动开关
 
 ### 规则与冲突
 

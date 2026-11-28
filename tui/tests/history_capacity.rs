@@ -137,6 +137,11 @@ async fn verify_history() {
             .unwrap();
     }
     prepare(&desktop).await;
+    let now = std::time::Instant::now();
+    for frame in 1..100 {
+        desktop.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+    }
+    prepare(&desktop).await;
     let before = desktop.inspect().await.unwrap();
     let views = before
         .windows

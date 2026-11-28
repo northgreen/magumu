@@ -1,5 +1,7 @@
 //! TUI 发布的独立文件配置声明；不挂载 Desktop 或探测终端。
 use schemars::JsonSchema;
+mod scroll;
+pub use scroll::ScrollSettings;
 
 /// 主题文件设置由 TUI 认领；沿用共享磁盘 DTO，不复制样式规则。
 /// 颜色、链接环和 provider 可用性由 Appearance 的具名运行时检查负责。

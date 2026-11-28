@@ -2,6 +2,7 @@
 pub(crate) mod buffers;
 mod focus;
 mod input;
+pub(crate) mod motion;
 pub(crate) mod scene;
 mod windows;
 use crate::{
@@ -173,6 +174,7 @@ impl Ui {
     }
     /// 保存旧Buffer视口并恢复新Buffer的窗口局部视图；未知身份转InvalidTransition
     pub fn bind_window(&mut self, window: WindowId, buffer: BufferId) -> Result<()> {
+        self.finish_scroll(window);
         let old = self
             .desktop
             .window(window)
@@ -435,6 +437,7 @@ impl Ui {
         }
     }
     pub(crate) fn scroll_window(&mut self, id: WindowId, delta: i32) {
+        self.finish_scroll(id);
         if scene::scroll(self, id, None, delta) {
             return;
         }
