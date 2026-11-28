@@ -112,11 +112,9 @@ async fn exercise(explicit: bool) {
     let mut config = Config::demo();
     // 固定压缩阈值夹具的规则成本；默认角色模板独立验证。
     config.roles[1].system_prompt = "只读审查，保留来源与原文".into();
-    // 固定原有工具成本：新增知识Schema可触发硬预算摘录，反而跳过压缩阈值。
-    // 本用例保留原墓碑/连续后缀与实际双请求断言，知识权限另由wiring验证。
-    config.roles[1].tools.retain(|name| {
-        !matches!(name.as_str(), "ctx_memory" | "ctx_note") && !name.starts_with("resource.")
-    });
+    // 固定工具集合，使旧原文位于软压缩阈值和硬上限之间。
+    // 新增工具Schema的成本由预算测试覆盖；墓碑与双请求断言保持。
+    config.roles[1].tools = vec!["fs.list".into()];
     config.context_limit = 33000;
     config.output_reserve = 2000;
     let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
