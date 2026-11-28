@@ -210,10 +210,18 @@ impl CompiledField {
             FieldTest::Null => value.is_some_and(Value::is_null),
             FieldTest::Eq(expected) => value.is_some_and(|v| equal(v, expected)),
             FieldTest::Enum(values) => value.is_some_and(|v| values.iter().any(|s| equal(v, s))),
-            FieldTest::Regex(_) => value
-                .and_then(Value::as_str)
-                .filter(|s| s.len() <= 8192)
-                .is_some_and(|s| self.regex.as_ref().unwrap().is_match(s)),
+            FieldTest::Regex(_) => {
+                let Some(input) = value.and_then(Value::as_str) else {
+                    return Ok(false);
+                };
+                // 超预算使整次准入失败，不能退回外层规则或YOLO。
+                if input.len() > 8192 {
+                    return Err(Error::InvalidArguments(
+                        "权限正则字段字符串超过8192字节预算".into(),
+                    ));
+                }
+                self.regex.as_ref().unwrap().is_match(input)
+            }
         })
     }
 }

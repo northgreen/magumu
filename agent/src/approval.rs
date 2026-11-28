@@ -1,5 +1,8 @@
 //! 自动批准只替代人工确认；角色、任务租约和工具代次仍由实时授权检查
 #[cfg(test)]
+#[path = "approval_regressions.rs"]
+mod regressions;
+#[cfg(test)]
 #[path = "approval_tests.rs"]
 mod tests;
 use crate::*;
@@ -322,8 +325,18 @@ impl crate::coordinator::Engine {
                 self.snapshot.interactions.get_mut(&id).unwrap().answer = Some("deny".into());
                 continue;
             }
-            if matches!(decision, crate::permission::Decision::Allow { .. }) {
+            if let crate::permission::Decision::Allow { source, rule } = decision {
                 self.answer(id, "allow".into())?;
+                self.record_auto_grant(
+                    run,
+                    &call.id,
+                    &spec.name,
+                    ApprovalSource::Policy {
+                        source,
+                        rule,
+                        revision: self.snapshot.approval.revision,
+                    },
+                );
                 continue;
             }
             if let Some(source) = self.automatic_source(agent, &spec.name, &call.arguments) {
