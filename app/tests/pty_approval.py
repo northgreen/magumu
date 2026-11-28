@@ -101,6 +101,10 @@ def main(mode="manual"):
                 "api_key_env": None,
             }
         ]
+        if mode == "config_deny":
+            config["permissions"] = [
+                {"id": "config-deny", "tool": "fs.patch", "effect": "deny"}
+            ]
         path = root / "config.json"
         path.write_text(json.dumps(config))
         journal = root / "journal.jsonl"
@@ -157,6 +161,10 @@ def main(mode="manual"):
 
         try:
             until(lambda: b"MAGUMU" in output)
+            if mode == "config_deny":
+                os.write(master, b"/yolo on --workspace\r")
+                until(lambda: snapshot().get("approval", {})
+                      .get("workspace", {}).get("yolo") is True)
             if mode in ("permission", "deny"):
                 rules = [{"id": "pty-rule", "tool": "fs.patch",
                           "effect": "deny" if mode == "deny" else "allow"}]
@@ -215,11 +223,13 @@ def main(mode="manual"):
                     for t in snapshot().get("tasks", {}).values()
                 )
             )
-            if mode in ("deny", "deny_wake"):
+            if mode in ("deny", "deny_wake", "config_deny"):
                 assert not (root / "proof.txt").exists()
                 error = snapshot()["tools"][0]["error"]
                 assert error["kind"] == "PermissionRejected", error
                 assert error["detail"]["kind"] == "FieldRule", error
+                if mode == "config_deny":
+                    assert error["detail"]["source"] == "user", error
                 assert any(a["decision"] == "deny" and a["rule"]
                            for a in snapshot()["approval"]["audit"])
                 os.write(master, b"\x04")
