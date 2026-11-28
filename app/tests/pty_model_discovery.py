@@ -116,7 +116,11 @@ def main():
             log = root / "log/diagnostic.jsonl"
 
             def visible():
-                return "\n".join(screen.display)
+                # pyte.display会索引宽字的空占位；逐真实列读取当前VT，保持屏幕断言。
+                return "\n".join(
+                    "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                    for y in range(screen.lines)
+                )
 
             def pump(seconds=0.1):
                 deadline = time.monotonic() + seconds
