@@ -18,12 +18,21 @@ impl Tool for Builtin {
             let execution = self.execute(ctx, args);
             return Box::pin(async move { execution.await.map(Into::into) });
         }
-        Box::pin(read_content(ctx, args, self.1.clone()))
+        Box::pin(super::file_read::read(ctx, args, self.1.clone()))
     }
     fn execute(&self, ctx: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
         let name = self.0;
         let application = self.2.borrow().clone();
+        let store = self.1.clone();
         Box::pin(async move {
+            if name == "fs.read" {
+                return super::file_read::read(ctx, args, store)
+                    .await
+                    .map(|output| output.value);
+            }
+            if name == "fs.search" {
+                return super::file_search::search(&ctx, args).await;
+            }
             if name == "process.exec" {
                 let application =
                     application.ok_or_else(|| Error::Protocol("进程工具缺少已绑定宿主".into()))?;
@@ -36,21 +45,6 @@ impl Tool for Builtin {
             )
             .await?;
             match name {
-                "fs.read" => {
-                    if tokio::fs::metadata(&path).await?.len() > 1_048_576 {
-                        return Err(Error::Io(
-                            "file exceeds 1MiB; use a bounded file adapter".into(),
-                        ));
-                    }
-                    let bytes = tokio::fs::read(&path).await?;
-                    if bytes.len() > 1_048_576 {
-                        return Err(Error::Io(
-                            "file exceeds 1MiB; use a bounded file adapter".into(),
-                        ));
-                    }
-                    let text = String::from_utf8(bytes).map_err(|e| Error::Io(e.to_string()))?;
-                    Ok(json!({"content":text}))
-                }
                 "fs.list" => {
                     let mut dir = tokio::fs::read_dir(path).await?;
                     let mut entries = Vec::new();
@@ -91,103 +85,14 @@ impl Tool for Builtin {
                         })?;
                     Ok(json!({"written":true}))
                 }
-                "fs.search" => search(&ctx, path, args["query"].as_str().unwrap_or("")).await,
                 _ => Err(Error::ToolUnavailable(name.into())),
             }
         })
     }
 }
-/// 路径规范化和权限仍来自工作区服务；图片按签名识别
-async fn read_content(
-    ctx: ToolContext,
-    args: Value,
-    store: crate::AttachmentStore,
-) -> Result<crate::ToolOutput> {
-    let path = crate::components::workspace::resolve_tool(
-        &ctx,
-        args["path"].as_str().unwrap_or("").into(),
-        false,
-    )
-    .await?;
-    let bytes = crate::attachments::read_path(&path).await?;
-    if ctx.cancel.is_cancelled() {
-        return Err(Error::Cancelled);
-    }
-    if crate::attachments::is_image(&bytes) {
-        let source = path
-            .strip_prefix(&ctx.workspace)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .into_owned();
-        let image = tokio::task::spawn_blocking(move || store.import(&bytes, source))
-            .await
-            .map_err(|_| Error::Io("图片导入任务失败".into()))??;
-        if ctx.cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
-        return Ok(crate::ToolOutput {
-            value: json!({"content": format!("图片 {}×{} {} ({}字节)",
-                image.width, image.height, image.mime, image.bytes)}),
-            content: vec![crate::ContentBlock::Image { image }],
-        });
-    }
-    if bytes.len() > 1_048_576 {
-        return Err(Error::Io(
-            "file exceeds 1MiB; use a bounded file adapter".into(),
-        ));
-    }
-    let text = String::from_utf8(bytes).map_err(|e| Error::Io(e.to_string()))?;
-    Ok(json!({"content": text}).into())
-}
 fn hash(text: &str) -> u64 {
     text.bytes()
         .fold(0, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
-}
-async fn search(ctx: &ToolContext, path: PathBuf, query: &str) -> Result<Value> {
-    let mut stack = vec![path];
-    let mut matches = Vec::new();
-    let mut visited = 0;
-    while let Some(path) = stack.pop() {
-        if ctx.cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
-        visited += 1;
-        if visited > 10000 {
-            break;
-        }
-        let meta = tokio::fs::symlink_metadata(&path).await?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            if path
-                .file_name()
-                .is_some_and(|n| n == ".git" || n == ".jj" || n == "target")
-            {
-                continue;
-            }
-            let mut dir = tokio::fs::read_dir(path).await?;
-            while let Some(entry) = dir.next_entry().await? {
-                stack.push(entry.path());
-            }
-        } else if meta.len() <= 1_048_576
-            && let Ok(text) = tokio::fs::read_to_string(&path).await
-        {
-            for (i, line) in text.lines().enumerate() {
-                if line.contains(query) {
-                    matches.push(json!({
-                        "path": path.strip_prefix(&ctx.workspace).unwrap_or(&path),
-                        "line": i + 1,
-                        "text": line.chars().take(500).collect::<String>(),
-                    }));
-                    if matches.len() >= 200 {
-                        return Ok(json!({"matches":matches,"truncated":true}));
-                    }
-                }
-            }
-        }
-    }
-    Ok(json!({"matches":matches,"truncated":visited>10000}))
 }
 async fn execute_process(
     ctx: ToolContext,

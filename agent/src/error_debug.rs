@@ -33,6 +33,16 @@ impl fmt::Debug for Error {
                 .field("expected", expected)
                 .field("actual", actual)
                 .finish(),
+            Self::FileAccess { path, reason } => f
+                .debug_struct(self.kind())
+                .field("path", path)
+                .field("reason", reason)
+                .finish(),
+            Self::SourceChanged { expected, actual } => f
+                .debug_struct(self.kind())
+                .field("expected", expected)
+                .field("actual", actual)
+                .finish(),
             Self::ModelIncomplete { reason } => {
                 f.debug_struct(self.kind()).field("reason", reason).finish()
             }

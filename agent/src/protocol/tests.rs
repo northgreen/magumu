@@ -66,6 +66,14 @@ fn structured_errors_preserve_every_inspectable_field() {
             truncated: true,
         },
         Error::PartialEffects("already written".into()),
+        Error::FileAccess {
+            path: "a".into(),
+            reason: FileFailure::OutsideWorkspace,
+        },
+        Error::SourceChanged {
+            expected: "before".into(),
+            actual: "after".into(),
+        },
     ];
     for error in errors {
         let value = error.clone().into_value().unwrap();
@@ -102,8 +110,8 @@ fn retry_rules_keep_structured_codes_and_reject_previous_nominal_errors() {
     let Value::Variant { type_name, .. } = &mut value else {
         panic!("错误须使用名义Variant");
     };
-    assert_eq!(type_name, "agent.error/v3");
-    *type_name = "agent.error/v2".into();
+    assert_eq!(type_name, "agent.error/v4");
+    *type_name = "agent.error/v3".into();
     assert!(Error::from_value(value).is_err());
 }
 

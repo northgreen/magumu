@@ -569,14 +569,20 @@ async fn schema_configuration_and_workspace_boundaries_are_strict() {
     let dir = tempfile::tempdir().unwrap();
     assert!(matches!(
         resolve(dir.path(), "../escape", true),
-        Err(Error::PermissionDenied(_))
+        Err(Error::FileAccess {
+            reason: FileFailure::OutsideWorkspace,
+            ..
+        })
     ));
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(std::env::temp_dir(), dir.path().join("outside")).unwrap();
         assert!(matches!(
             resolve(dir.path(), "outside/file", true),
-            Err(Error::PermissionDenied(_))
+            Err(Error::FileAccess {
+                reason: FileFailure::OutsideWorkspace,
+                ..
+            })
         ));
     }
 }

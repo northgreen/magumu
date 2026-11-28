@@ -79,6 +79,7 @@ pub(crate) enum WorkerEvent {
         spec: ToolSpec,
         call: ToolCall,
         approved: bool,
+        catalog: Option<Vec<ToolSpec>>,
         reply: oneshot::Sender<Result<Authorization>>,
     },
     ToolDone {
@@ -463,9 +464,10 @@ impl Engine {
                 spec,
                 call,
                 approved,
+                catalog,
                 reply,
             } => {
-                let result = self.authorize(run, spec, call, approved);
+                let result = self.authorize(run, spec, call, approved, catalog);
                 self.confirm(reply, result);
             }
             WorkerEvent::ToolDone { run, call, result } => {

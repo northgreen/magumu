@@ -3,6 +3,8 @@
 //! Schema 在注册及调用边缘校验；模型可见快照不能替代锁后的实时授权
 use crate::{Error, Id, LocalFuture, Permission, Result, ToolSpec};
 mod builtin;
+mod file_read;
+mod file_search;
 use builtin::Builtin;
 use serde_json::{Value, json};
 use std::{
@@ -364,13 +366,8 @@ impl Tools {
         for (name, description, input, permission) in [
             (
                 "fs.read",
-                "读取UTF-8文件或静态PNG/JPEG/WebP图片；图片返回视觉内容",
-                json!({
-                    "type": "object",
-                    "properties": {"path": {"type": "string"}},
-                    "required": ["path"],
-                    "additionalProperties": false
-                }),
+                file_read::DESCRIPTION,
+                file_read::schema(),
                 Permission::Read,
             ),
             (
@@ -386,16 +383,8 @@ impl Tools {
             ),
             (
                 "fs.search",
-                "Search UTF-8 files by literal text",
-                json!({
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"},
-                        "query": {"type": "string", "minLength": 1},
-                    },
-                    "required": ["path", "query"],
-                    "additionalProperties": false,
-                }),
+                file_search::DESCRIPTION,
+                file_search::schema(),
                 Permission::Read,
             ),
             (
@@ -454,6 +443,7 @@ pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {
     }
     if spec.name.starts_with("agent.")
         || spec.name.starts_with("component.")
+        || spec.name.starts_with("tools.")
         || spec.name == "history.read"
         || matches!(
             spec.name.as_str(),

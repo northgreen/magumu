@@ -250,7 +250,8 @@ fn demo_roles() -> Vec<Role> {
         "ctx_expand",
         "ctx_memory",
         "ctx_note",
-        "component.list",
+        "tools.list",
+        "tools.capabilities",
     ];
     let mut writer = reader.clone();
     writer.extend([

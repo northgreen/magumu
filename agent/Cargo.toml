@@ -20,6 +20,7 @@ reqwest.workspace = true
 tracing.workspace = true
 httpdate = "1"
 sha2 = "0.10"
+unicode-segmentation.workspace = true
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 

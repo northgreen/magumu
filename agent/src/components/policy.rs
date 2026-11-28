@@ -298,6 +298,18 @@ async fn request_authorization(
         return Ok(Err(error));
     }
     let (reply, answer) = oneshot::channel();
+    let catalog = if matches!(
+        request.spec.name.as_str(),
+        "tools.list" | "tools.capabilities"
+    ) {
+        Some(
+            super::catalog::snapshot(&client.application())
+                .await
+                .map_err(foreign)?,
+        )
+    } else {
+        None
+    };
     client
         .tx
         .send(Input::Worker(WorkerEvent::Authorize {
@@ -305,6 +317,7 @@ async fn request_authorization(
             spec: request.spec,
             call: request.call,
             approved: request.approved,
+            catalog,
             reply,
         }))
         .await

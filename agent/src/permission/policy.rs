@@ -87,6 +87,25 @@ impl PolicyMatcher {
     }
 }
 impl crate::coordinator::Engine {
+    /// 仅解释当前调用主体的字段策略；复用正式匹配器，保持审计状态只读。
+    pub(crate) fn explain_field_policy(
+        &self,
+        agent: Id,
+        task: Id,
+        run: Id,
+        spec: &ToolSpec,
+        arguments: &serde_json::Value,
+    ) -> Result<Option<Decision>> {
+        let root = &self.snapshot.agents[&agent].workspace;
+        let input = json!({
+            "arguments": arguments, "workspace": root.to_str(),
+            "agent": agent, "task": task, "run": run,
+            "tool": spec.name, "generation": spec.generation,
+            "permission": spec.permission,
+        });
+        self.permission_matcher
+            .decide(agent, spec, &input, root, self.snapshot.approval.revision)
+    }
     pub(crate) fn check_permission_path(
         &self,
         run: Id,

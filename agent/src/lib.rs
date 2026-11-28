@@ -133,6 +133,20 @@ pub enum Error {
         #[serde(default)]
         retry_after_ms: Option<u64>,
     },
+    /// 文件访问失败，保留可操作的明确分类。
+    FileAccess {
+        /// 失败的访问路径。
+        path: String,
+        /// 路径格式、边界、缺失、权限或文件类型。
+        reason: FileFailure,
+    },
+    /// 续页来源已变化，调用方须从第一页重新读取。
+    SourceChanged {
+        /// 游标绑定的来源版本。
+        expected: String,
+        /// 当前来源版本。
+        actual: String,
+    },
     /// 文件或子进程 I/O 失败
     Io(String),
     /// 写入可能已开始，调用者须检查实际状态后再决定是否重试
@@ -216,6 +230,8 @@ impl Error {
             Self::ModelTransport { .. } => "ModelTransport",
             Self::ModelTimeout { .. } => "ModelTimeout",
             Self::ModelHttp { .. } => "ModelHttp",
+            Self::FileAccess { .. } => "FileAccess",
+            Self::SourceChanged { .. } => "SourceChanged",
             Self::Io(_) => "Io",
             Self::PartialEffects(_) => "PartialEffects",
             Self::CommandFailed { .. } => "CommandFailed",

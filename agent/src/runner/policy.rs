@@ -5,7 +5,7 @@
 use super::Authorization;
 use crate::coordinator::Engine;
 use crate::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::oneshot;
 
 impl Engine {
@@ -51,6 +51,7 @@ impl Engine {
         mut spec: ToolSpec,
         call: ToolCall,
         approved: bool,
+        catalog: Option<Vec<ToolSpec>>,
     ) -> Result<Authorization> {
         if matches!(spec.name.as_str(), "ctx_memory" | "ctx_note")
             && !matches!(
@@ -204,10 +205,15 @@ impl Engine {
                 })?;
                 return Ok(Authorization::Special(json!({"retired":true})));
             }
-            "component.list" => {
-                return Ok(Authorization::Special(
-                    json!({"components":self.tools.snapshot()}),
-                ));
+            "tools.list" => return self.tool_directory(&a, &t, catalog.unwrap_or_default()),
+            "tools.capabilities" => {
+                return self.tool_capabilities(
+                    run,
+                    &a,
+                    &t,
+                    &call.arguments,
+                    catalog.unwrap_or_default(),
+                );
             }
             "agent.create" => {
                 let name = call.arguments["role"].as_str().unwrap_or("");
@@ -353,72 +359,6 @@ impl Engine {
         self.publish(EventKind::Changed);
         Ok(Authorization::Allowed)
     }
-    fn history(&self, agent: &Agent, task: &Task, args: Value) -> Result<Authorization> {
-        let run = args["run"].as_u64().unwrap_or(0);
-        let source = self
-            .snapshot
-            .runs
-            .get(&run)
-            .ok_or_else(|| Error::Unknown("history run".into()))?;
-        if source.agent != agent.id && source.task != task.id {
-            return Err(crate::permission::PermissionDenied::error(
-                crate::permission::DenialKind::HardBoundary,
-                self.snapshot.approval.revision,
-            ));
-        }
-        if let Some(runtime) = &self.knowledge {
-            let session = &self.snapshot.sessions[&self.snapshot.agents[&source.agent].session];
-            let start = args["message_start"].as_u64().unwrap_or(0) as usize;
-            let count = args["message_limit"].as_u64().unwrap_or(20) as usize;
-            for entry in &session.recovery.sources {
-                let selected = if args["call"].is_string() {
-                    session.messages[entry.ordinal].run == Some(run)
-                } else {
-                    (start..start.saturating_add(count)).contains(&entry.ordinal)
-                };
-                if selected
-                    && runtime
-                        .store
-                        .source_deleted(&runtime.source(&entry.reference)?)
-                        .map_err(Error::Knowledge)?
-                {
-                    return Err(Error::Knowledge(magumu_knowledge::Error::DeletedSource));
-                }
-            }
-        }
-        let text = if let Some(id) = args["call"].as_str() {
-            let execution = self
-                .snapshot
-                .tools
-                .iter()
-                .find(|e| e.run == run && e.id == id)
-                .ok_or_else(|| Error::Unknown("artifact".into()))?;
-            serde_json::to_string(execution)?
-        } else {
-            let messages =
-                &self.snapshot.sessions[&self.snapshot.agents[&source.agent].session].messages;
-            let start = args["message_start"].as_u64().unwrap_or(0) as usize;
-            if start > messages.len() {
-                return Err(Error::InvalidArguments(
-                    "history message_start exceeds history".into(),
-                ));
-            }
-            let count = args["message_limit"]
-                .as_u64()
-                .map(|n| n.min(20) as usize)
-                .unwrap_or(messages.len());
-            serde_json::to_string(
-                &messages[start..start.saturating_add(count).min(messages.len())],
-            )?
-        };
-        let offset = args["offset"].as_u64().unwrap_or(0) as usize;
-        let limit = args["limit"].as_u64().unwrap_or(4096).min(8192) as usize;
-        Ok(Authorization::Special(json!({
-            "text": text.chars().skip(offset).take(limit).collect::<String>(),
-            "offset": offset,
-            "total_chars": text.chars().count()
-        })))
-    }
     fn approval_interaction(
         &mut self,
         run: Id,
@@ -477,11 +417,16 @@ impl Engine {
 pub(super) fn special_specs() -> Vec<ToolSpec> {
     [
         (
-            "component.list",
+            "tools.list",
             Permission::Read,
             json!({
                 "type": "object", "additionalProperties": false
             }),
+        ),
+        (
+            "tools.capabilities",
+            Permission::Read,
+            super::capabilities::schema(),
         ),
         (
             "component.load",
@@ -527,19 +472,7 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
         (
             "history.read",
             Permission::Read,
-            json!({
-                "type": "object",
-                "properties": {
-                    "run": {"type": "integer"},
-                    "call": {"type": "string"},
-                    "message_start": {"type": "integer", "minimum": 0},
-                    "message_limit": {"type": "integer", "minimum": 1, "maximum": 20},
-                    "offset": {"type": "integer", "minimum": 0},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 8192}
-                },
-                "required": ["run"],
-                "additionalProperties": false
-            }),
+            super::history::schema(),
         ),
         (
             "agent.handoff",
@@ -590,7 +523,12 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
     .map(|(name, permission, input)| ToolSpec {
         default_policy: None,
         name: name.into(),
-        description: name.into(),
+        description: match name {
+            "history.read" => super::history::DESCRIPTION,
+            "tools.list" => "列出当前角色与任务共同授权的工具目录；包含工具Schema与代次，绝非组件图。旧component.list更名为tools.list，用户角色须显式改名。例：{}",
+            "tools.capabilities" => super::capabilities::DESCRIPTION,
+            _ => name,
+        }.into(),
         input,
         output: json!({"type": "object"}),
         generation: 0,

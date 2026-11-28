@@ -51,7 +51,7 @@ timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
 wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
 wire_enum!(#[derive(PortableValue)]
-error, Error, "agent.error", version = 3,
+error, Error, "agent.error", version = 4,
 units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
     PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
@@ -61,6 +61,8 @@ tuples [Configuration(message: String), Unknown(message: String), InvalidTransit
     Resource(error: crate::resources::ResourceError)],
 records [
     Conflict { expected: u64, actual: u64 },
+    FileAccess { path: String, reason: FileFailure },
+    SourceChanged { expected: String, actual: String },
     ModelIncomplete { reason: String }, ModelTransport { phase: ModelTimeoutPhase },
     ModelTimeout { phase: ModelTimeoutPhase, timeout_ms: u64 },
     ModelHttp { status: u16, code: Option<Box<str>>, message: String,
@@ -68,6 +70,10 @@ records [
     CommandFailed { code: Option<i32>, stdout: String, stderr: String, truncated: bool },
     Language { backend: String, message: String },
 ]);
+wire_enum!(#[derive(PortableValue)]
+file_failure, FileFailure, "agent.file_failure",
+units [InvalidPath, OutsideWorkspace, Missing, Permission, NotRegular],
+tuples [], records []);
 // 仅为展示快照依赖的协议闭包建立证明，检查目标仍是关联 Wire DTO。
 macro_rules! portable_wire {
     ($($domain:ty => $module:ident),* $(,)?) => {$(
@@ -80,6 +86,7 @@ macro_rules! portable_wire {
     )*};
 }
 portable_wire!(
+    FileFailure => file_failure,
     ApprovalScope => approval_scope,
     ApprovalSource => approval_source,
     ModelTimeoutPhase => timeout_phase,
