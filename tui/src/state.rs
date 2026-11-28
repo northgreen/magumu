@@ -59,6 +59,7 @@ pub struct Ui {
     pub(crate) native_editor: Option<composition_core::BindingId>,
     pub(crate) external_editor: bool,
     pub(crate) image_settings: crate::configuration::ImageSettings,
+    pub(crate) image_store: Option<magumu_agent::AttachmentStore>,
     pub(crate) action_directory: crate::components::action_registry::Directory,
     pub(crate) keymaps: crate::keymap::Keymaps,
     pub(crate) input_state: crate::keymap::InputState,
@@ -464,6 +465,7 @@ impl Ui {
             native_editor: None,
             external_editor: false,
             image_settings: Default::default(),
+            image_store: None,
             action_directory: Default::default(),
             keymaps: crate::keymap::Keymaps::compile(crate::keymap::defaults())
                 .expect("内置Keymap有效"),

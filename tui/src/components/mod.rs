@@ -47,6 +47,7 @@ pub use bridge::AgentBridge;
 pub use buffer::{BufferService as BufferInterface, BufferServiceClient as BufferClient};
 pub use desktop::{CacheUsage, DesktopSession, InputAction, InputReply, desktop_contract};
 pub use desktop_service::{DesktopApi as DesktopInterface, DesktopApiClient as DesktopClient};
+pub use desktop_service::{ImageImport, ImageImportClient};
 pub use snapshot::{
     BufferSnapshot, DesktopSnapshot, DocumentLayoutSnapshot, TabSnapshot, WindowSnapshot,
 };

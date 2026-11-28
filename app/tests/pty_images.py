@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import pyte
 import select
 import struct
@@ -137,6 +138,28 @@ class Terminal:
         self.screen = pyte.Screen(120, 35)
         self.stream = pyte.ByteStream(self.screen)
         self.output = bytearray()
+        self.graphics_pending = b""
+
+    def feed(self, data):
+        """图形APC单独收集；VT文本解释器只接收文字控制流"""
+        data = self.graphics_pending + data
+        self.graphics_pending = b""
+        clean = bytearray()
+        while data:
+            start = data.find(b"\x1b_")
+            if start < 0:
+                if data.endswith(b"\x1b"):
+                    self.graphics_pending = b"\x1b"
+                    data = data[:-1]
+                clean.extend(data)
+                break
+            clean.extend(data[:start])
+            end = data.find(b"\x1b\\", start)
+            if end < 0:
+                self.graphics_pending = data[start:]
+                break
+            data = data[end + 2:]
+        self.stream.feed(bytes(clean))
 
     def visible(self):
         return "\n".join(
@@ -151,7 +174,7 @@ class Terminal:
             if ready:
                 data = os.read(self.master, 65536)
                 self.output.extend(data)
-                self.stream.feed(data)
+                self.feed(data)
             if check():
                 return
             assert self.process.poll() is None, (label, self.output[-2000:])
@@ -162,7 +185,16 @@ class Terminal:
 
     def close(self):
         self.send(b"\x04")
-        self.process.wait(timeout=15)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([self.master], [], [], 0.03)
+            if ready:
+                data = os.read(self.master, 65536)
+                self.output.extend(data)
+                self.feed(data)
+            if self.process.poll() is not None:
+                break
+        self.process.wait(timeout=1)
         assert self.process.returncode == 0
         assert termios.tcgetattr(self.slave) == self.original
         os.close(self.master)
@@ -208,6 +240,8 @@ def main():
             config.write_text(
                 json.dumps(
                     {
+                        "images": {"protocol": os.environ.get(
+                            "MAGUMU_IMAGE_PROTOCOL", "disabled")},
                         "roles": [
                             {
                                 "name": "reader",
@@ -239,6 +273,15 @@ def main():
             terminal.wait(lambda: b"MAGUMU" in terminal.output, "启动")
             terminal.send(b"\x1bv")
             terminal.wait(lambda: "[附件1" in terminal.visible(), "图片草稿")
+            if os.environ.get("MAGUMU_IMAGE_PROTOCOL") == "kitty":
+                terminal.wait(lambda: re.search(
+                    rb"\x1b_G[^\x1b]*\x1b\\", terminal.output), "Kitty传输")
+                commands = re.findall(rb"\x1b_G([^\x1b]*)\x1b\\", terminal.output)
+                payload = b"".join(part.split(b";", 1)[1]
+                    for part in commands if b";" in part and b"a=d" not in part)
+                decoded = base64.b64decode(payload)
+                assert decoded == bytes([1, 2, 3, 255]) * 4, (
+                    len(decoded), commands, decoded[:32])
             assert Model.calls == 0
             terminal.send(b"\x1b\x7f")
             terminal.wait(lambda: "[附件1" not in terminal.visible(), "删除附件")
@@ -261,6 +304,8 @@ def main():
             )
             terminal.wait(lambda: "PTY_IMAGE_ACCEPTED" in terminal.visible(), "正文")
             terminal.close()
+            if os.environ.get("MAGUMU_IMAGE_PROTOCOL") == "kitty":
+                assert b"a=d,d=I,i=" in terminal.output, "退出须释放本进程图像"
             terminal = None
             saved = snapshot(journal)
             usage = next(

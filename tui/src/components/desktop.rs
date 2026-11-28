@@ -100,6 +100,10 @@ struct DesktopServices {
     ),
 }
 impl DesktopSession {
+    /// 可信宿主注入独立附件根；不会将Store读能力授予普通组件。
+    pub fn configure_attachment_store(&self, store: magumu_agent::AttachmentStore) {
+        self.state.borrow_mut().image_store = Some(store);
+    }
     /// 可信宿主在挂载终端前提交显示预算；普通Surface没有原图读取能力。
     pub fn configure_images(&self, settings: crate::configuration::ImageSettings) -> Result<()> {
         settings.validate()?;

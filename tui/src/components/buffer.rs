@@ -222,7 +222,11 @@ impl BoundBuffer {
         self.authority.touch();
         Ok(revision)
     }
-    fn update(&self, expected: u64, document: super::document::NativeDocument) -> Result<u64> {
+    pub(super) fn update(
+        &self,
+        expected: u64,
+        document: super::document::NativeDocument,
+    ) -> Result<u64> {
         let mut ui = self.authority.state.borrow_mut();
         let target = ui
             .desktop

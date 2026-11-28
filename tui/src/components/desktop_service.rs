@@ -1,5 +1,6 @@
 //! Desktop能力装配与内容绑定生命周期。业务状态只在Ui中，注册表仅保存能力归属
 mod cleanup;
+mod image_import;
 use super::{
     authority::Authority,
     buffer::BoundBuffer,
@@ -18,6 +19,7 @@ use composition_compat::{
 };
 use composition_core::{ActivationOwner, BindingId};
 use composition_host::Application;
+pub use image_import::{ImageImport, ImageImportClient};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, rc::Rc};
@@ -54,6 +56,7 @@ struct DesktopService {
     changes: watch::Sender<u64>,
     drafts: Rc<RefCell<Vec<std::rc::Weak<super::ui_draft::Draft>>>>,
     resource: composition_core::PublicationResource,
+    image_jobs: std::sync::Arc<tokio::sync::Semaphore>,
 }
 /// 普通内容可持有的Desktop门面；只允许attach/detach自身内容
 pub struct DesktopApi {
@@ -149,6 +152,7 @@ pub(super) async fn install(
         changes,
         drafts: Rc::new(RefCell::new(Vec::new())),
         resource: Default::default(),
+        image_jobs: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
     };
     application
         .install_in::<DesktopAssembly>(
@@ -171,6 +175,7 @@ pub(super) async fn install(
             vec![
                 engine_contract(desktop_contract()).interface.key(),
                 engine_contract(super::control::contract()).interface.key(),
+                engine_contract(ImageImport::contract()).interface.key(),
             ],
         )
         .await?;
@@ -181,6 +186,7 @@ pub(super) async fn install(
     contracts = vec![
         engine_contract(desktop_contract()),
         engine_contract(super::control::contract()),
+        engine_contract(ImageImport::contract()),
     ],
     exports = export_desktop,
 )]
@@ -210,17 +216,22 @@ fn export_desktop(
         changes: instance.desktop.changes.clone(),
     };
     let public = instance.desktop.export(&owner, &executor)?;
+    let images = Rc::new(ImageImport::new(
+        instance.desktop.clone(),
+        owner.core_owner(),
+    ))
+    .export(&executor, owner.clone())?;
     let private = control.export(owner.clone(), &executor)?;
     let snapshot = private.clone();
     let authority = composition_host::authority::Authority::new_typed::<super::DesktopSnapshot, _>(
-        vec![public.clone(), private.clone()],
+        vec![public.clone(), private.clone(), images.clone()],
         move |caller| {
             let snapshot = snapshot.clone();
             Box::pin(async move { snapshot.invoke(&caller, "snapshot", vec![]).await })
         },
     )?;
     *instance.authority_slot.borrow_mut() = Some((owner.clone(), authority));
-    [public, private]
+    [public, private, images]
         .into_iter()
         .map(|source| {
             Object::export(

@@ -191,8 +191,9 @@ impl TerminalClient {
     pub async fn mount(desktop: &DesktopSession) -> Result<Self> {
         let application = desktop.application();
         let state = desktop.state();
-        let graphics =
+        let mut graphics =
             crate::images::terminal::Graphics::new(state.borrow().image_settings.clone());
+        graphics.store = state.borrow().image_store.clone();
         let changed = graphics.subscribe();
         let graphics = Rc::new(RefCell::new(Some(graphics)));
         let root = desktop.root_context();

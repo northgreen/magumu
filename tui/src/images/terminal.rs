@@ -53,6 +53,7 @@ pub(crate) struct Graphics {
     live_ids: Vec<u32>,
     used: BTreeMap<Key, u64>,
     epoch: u64,
+    pub(crate) store: Option<AttachmentStore>,
 }
 impl Graphics {
     pub(crate) fn new(settings: ImageSettings) -> Self {
@@ -80,6 +81,7 @@ impl Graphics {
             live_ids: Vec::new(),
             used: BTreeMap::new(),
             epoch: 0,
+            store: None,
         }
     }
     pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
@@ -137,11 +139,16 @@ impl Graphics {
         let changed = self.changed.clone();
         let cell = self.cell;
         let limit = self.settings.preview_pixels;
+        let store = self.store.clone();
         self.worker = Some(tokio::task::spawn_blocking(move || {
             let results = jobs
                 .into_iter()
                 .map(|(key, (place, id, charge))| {
-                    (key, prepare_image(&place, id, charge, cell, limit))
+                    let entry = match &store {
+                        Some(store) => prepare_from_store(store, &place, id, charge, cell, limit),
+                        None => prepare_image(&place, id, charge, cell, limit),
+                    };
+                    (key, entry)
                 })
                 .collect();
             if tx.blocking_send(results).is_ok() {
@@ -265,8 +272,8 @@ fn prepare_from_store(
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|error| error.to_string())?;
-    let width = u32::from(place.area.width) * u32::from(cell.0);
-    let height = u32::from(place.area.height) * u32::from(cell.1);
+    let width = (u32::from(place.area.width) * u32::from(cell.0)).min(image.width());
+    let height = (u32::from(place.area.height) * u32::from(cell.1)).min(image.height());
     let scale = (f64::from(limit) / (f64::from(width) * f64::from(height)))
         .sqrt()
         .min(1.0);
