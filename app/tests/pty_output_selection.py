@@ -19,9 +19,10 @@ import threading
 import time
 
 import pyte
+from fixtures.semantic_pty_support import environment as isolated_environment
 
 ROOT = Path(__file__).resolve().parents[2]
-BINARY = Path(os.environ.get("MAGUMU_PTY_BINARY", ROOT / "target/debug/magumu"))
+BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 BODY = "## 标题 **粗体**\n\n```rust\n  COPY_ANCHOR 中文é\n    let value = 7;\n```\n"
 
 
@@ -65,14 +66,7 @@ class Session:
         }
         path = root / "config.json"
         path.write_text(json.dumps(config), encoding="utf-8")
-        environment = {
-            **os.environ,
-            "TERM": "xterm-256color",
-            "HOME": str(root),
-            "XDG_CONFIG_HOME": str(root / "config"),
-            "XDG_STATE_HOME": str(root / "state"),
-            "XDG_CACHE_HOME": str(root / "cache"),
-        }
+        environment = isolated_environment(root)
         environment.pop("DISPLAY", None)
         environment.pop("WAYLAND_DISPLAY", None)
 
@@ -207,11 +201,21 @@ def scenario(root, endpoint, enabled):
         session.until(lambda: len(session.copies()) == 2, "resize再次复制")
         assert session.copies()[-1] == "COPY_ANCHOR"
         session.send("\x1b")
-        session.drag("标题", 2)
+        session.until(
+            lambda: "已退出输出选择" in session.visible(),
+            "Esc清除上一个源选区",
+        )
+        heading_x, heading_y = session.drag("标题", 2)
+        session.until(
+            lambda: session.screen.buffer[heading_y][heading_x].reverse,
+            "标题新选区已生效",
+        )
         session.send("Y")
         session.until(lambda: len(session.copies()) == 3, "显式复制Markdown源码")
         assert session.copies()[-1] == "## 标题 **粗体**", session.copies()
+        session.until(lambda: "已复制源码" in session.visible(), "源码复制受管回执完成")
         session.send("\x1b")
+        session.until(lambda: "已退出输出选择" in session.visible(), "关闭标题选区")
         before = bytes(session.bytes)
         session.send("\x1bm")
         session.until(

@@ -4,18 +4,7 @@ use crate::scene::text::RawSource;
 use std::sync::Arc;
 
 fn raw(ui: &Ui, window: WindowId, index: usize) -> Option<RawSource> {
-    let view = ui.desktop.window(window)?;
-    with_layout(ui, window, |layout, area| {
-        let blocks = ui.block_layouts.borrow();
-        let line = if ui.desktop.buffer(view.buffer)?.content.blocks.is_empty() {
-            layout.source_line(index)?
-        } else {
-            blocks
-                .get(&(view.buffer, area.width.max(1)))?
-                .source(index)?
-        };
-        line.raw_source.clone()
-    })?
+    with_source(ui, window, index, |line, _| line.raw_source.clone())?
 }
 pub(super) fn source_text(ui: &Ui, window: WindowId) -> Result<String> {
     if !valid(ui, window) {
@@ -27,12 +16,12 @@ pub(super) fn source_text(ui: &Ui, window: WindowId) -> Result<String> {
     let mut pending: Option<RawSource> = None;
     for index in start.line..=end.line {
         if let Some(raw) = raw(ui, window, index) {
-            if let Some(previous) = &mut pending {
-                if Arc::ptr_eq(&previous.text, &raw.text) {
-                    previous.range.start = previous.range.start.min(raw.range.start);
-                    previous.range.end = previous.range.end.max(raw.range.end);
-                    continue;
-                }
+            if let Some(previous) = &mut pending
+                && Arc::ptr_eq(&previous.text, &raw.text)
+            {
+                previous.range.start = previous.range.start.min(raw.range.start);
+                previous.range.end = previous.range.end.max(raw.range.end);
+                continue;
             }
             flush(&mut result, pending.take());
             pending = Some(raw);

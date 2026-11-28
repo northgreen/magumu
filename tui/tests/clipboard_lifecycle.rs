@@ -12,7 +12,13 @@ async fn clipboard_replacement_rejects_old_clients_and_releases_endpoints() {
         .run_until(async {
             let app = Application::new();
             app.start().await.unwrap();
-            let service = app.install::<Clipboard>(ClipboardInputs {}).await.unwrap();
+            let root = app.scope_root("clipboard.owner", vec![]).await.unwrap();
+            let inputs = || ClipboardInputs {
+                settings: Default::default(),
+                application: app.clone(),
+                root: root.context(),
+            };
+            let service = app.install::<Clipboard>(inputs()).await.unwrap();
             let original = {
                 let scope = app
                     .scope("clipboard.first", vec![INTERFACE.into()])
@@ -33,7 +39,7 @@ async fn clipboard_replacement_rejects_old_clients_and_releases_endpoints() {
             };
 
             service.retire().await.unwrap();
-            app.install::<Clipboard>(ClipboardInputs {}).await.unwrap();
+            app.install::<Clipboard>(inputs()).await.unwrap();
             app.runtime().settle().await.unwrap();
             let scope = app
                 .scope("clipboard.replacement", vec![INTERFACE.into()])
@@ -56,6 +62,7 @@ async fn clipboard_replacement_rejects_old_clients_and_releases_endpoints() {
                 Err(ClipboardError::TooLarge)
             );
             scope.close().await.unwrap();
+            root.close().await.unwrap();
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
         })

@@ -110,37 +110,10 @@ impl BlockLayout {
         self.lines.clone()
     }
 }
+/// 测试使用正式源映射布局，避免维护另一份只对测试生效的排版器。
+#[cfg(test)]
 pub(super) fn layout_block(block: &NativeBlock, width: u16) -> Vec<Line<'static>> {
-    if block.clip_grid {
-        return block
-            .lines
-            .iter()
-            .map(|line| clip_grid(line, width))
-            .collect();
-    }
-    if let Some(table) = &block.table {
-        return table::layout(table, width as usize);
-    }
-    // 普通正文由保留式Text页按宽度排版，卡片/表格只补充上层语义布局
-    let Some((style, requested)) = &block.card else {
-        return block.lines.as_ref().clone();
-    };
-    let padding = (*requested).min(width.saturating_sub(1) / 2) as usize;
-    let body_width = width as usize - padding * 2;
-    let mut output = vec![blank(width, style.clone())];
-    let children = block
-        .children
-        .iter()
-        .flat_map(|child| layout_block(child, body_width as u16));
-    for line in block.lines.iter().cloned().chain(children) {
-        output.extend(
-            wrap_card_line(&line, body_width)
-                .into_iter()
-                .map(|row| pad_row(row, width as usize, padding, style.clone(), line.alignment)),
-        );
-    }
-    output.push(blank(width, style.clone()));
-    output
+    selection::layout(block, width, &mut vec![])
 }
 /// 字素作为不可分单元，宽字跨右边界时不输出半个字符
 fn clip_grid(line: &Line<'_>, width: u16) -> Line<'static> {

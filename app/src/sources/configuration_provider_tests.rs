@@ -37,3 +37,25 @@ fn missing_credential_declaration_remains_valid_after_defaults_merge() {
     definition.validate(&merged).unwrap();
     Config::parse(&discovery::startup_document(&merged).to_string()).unwrap();
 }
+
+#[test]
+fn owned_clipboard_settings_validate_without_entering_startup_dto() {
+    let mut merged = ConfigSnapshot::demo().document;
+    builtin_merge_policy().merge(
+        &mut merged,
+        serde_json::json!({
+            "clipboard": {"osc52": true},
+            "roles": [{
+                "name": "reviewer",
+                "system_prompt": "local test",
+                "tools": []
+            }],
+            "providers": [provider("local", None)]
+        }),
+    );
+    let definition = discovery::catalog(&merged).unwrap().compile().unwrap();
+    definition.validate(&merged).unwrap();
+    let startup = discovery::startup_document(&merged);
+    assert!(startup.get("clipboard").is_none());
+    Config::parse(&startup.to_string()).unwrap();
+}

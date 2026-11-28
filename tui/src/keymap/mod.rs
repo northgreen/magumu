@@ -65,11 +65,22 @@ pub fn parse_key(text: &str) -> Result<KeyEvent> {
     }
     Err(Error::Configuration("按键为空".into()))
 }
-/// 生成稳定的Ctrl→Alt→Shift顺序名称，将BackTab统一为Shift+Tab
+/// 生成稳定键名；可打印大写字符已携带Shift语义，避免终端重复修饰导致失配。
+/// 字符绑定与真实输入共用此规范化，BackTab统一为Shift+Tab。
 pub fn key_name(mut key: KeyEvent) -> String {
     if key.code == KeyCode::BackTab {
         key.code = KeyCode::Tab;
         key.modifiers |= KeyModifiers::SHIFT;
+    }
+    if let KeyCode::Char(character) = key.code {
+        if key.modifiers.contains(KeyModifiers::SHIFT) && character.is_ascii_lowercase() {
+            key.code = KeyCode::Char(character.to_ascii_uppercase());
+        }
+        if let KeyCode::Char(character) = key.code
+            && (character.is_uppercase() || character.is_ascii_punctuation())
+        {
+            key.modifiers.remove(KeyModifiers::SHIFT);
+        }
     }
     let mut text = String::new();
     for (flag, name) in [

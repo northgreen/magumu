@@ -45,44 +45,45 @@ fn digest(value: &impl Hash) -> u64 {
     value.hash(&mut hasher);
     hasher.finish()
 }
-fn text(ui: &Ui, window: WindowId, line: usize) -> Option<String> {
+
+/// 源坐标独立于宽度。resize的新画面准备期间，复制仍可读取同修订旧布局的源。
+/// 只接受当前Buffer修订与当前页，禁止用旧内容缓存补偿真正的来源变更。
+fn with_source<T>(
+    ui: &Ui,
+    window: WindowId,
+    index: usize,
+    action: impl FnOnce(&crate::scene::text::Line<'static>, u64) -> T,
+) -> Option<T> {
     let view = ui.desktop.window(window)?;
-    if !ui.desktop.buffer(view.buffer)?.content.blocks.is_empty() {
-        return with_layout(ui, window, |_, area| {
-            let blocks = ui.block_layouts.borrow();
-            let source = blocks
-                .get(&(view.buffer, area.width.max(1)))?
-                .source(line)?;
-            let text = source.to_string();
-            let range = source.copy_range.clone().unwrap_or(0..text.len());
-            text.get(range).map(str::to_owned)
-        })?;
+    let buffer = ui.desktop.buffer(view.buffer)?;
+    if !buffer.content.blocks.is_empty() {
+        let layouts = ui.block_layouts.borrow();
+        let (_, layout) = layouts
+            .iter()
+            .find(|((id, _), layout)| *id == view.buffer && layout.current(buffer.revision))?;
+        return Some(action(layout.source(index)?, layout.source_prefix(index)));
     }
-    with_layout(ui, window, |layout, _| {
-        layout.source_line(line).map(ToString::to_string)
+    let layouts = ui.wrap_cache.borrow();
+    let (_, layout) = layouts.iter().find(|((id, _, page), layout)| {
+        *id == view.buffer && *page == view.viewport.selection && layout.current(buffer.revision)
+    })?;
+    Some(action(
+        layout.source_line(index)?,
+        layout.source_prefix(index),
+    ))
+}
+
+fn text(ui: &Ui, window: WindowId, line: usize) -> Option<String> {
+    with_source(ui, window, line, |source, _| {
+        let text = source.to_string();
+        let range = source.copy_range.clone().unwrap_or(0..text.len());
+        text.get(range).map(str::to_owned)
     })?
 }
 fn guard(ui: &Ui, window: WindowId, point: SourcePoint) -> Option<u64> {
     let text = text(ui, window, point.line)?;
     let end = next(&text, point.byte);
-    let view = ui.desktop.window(window)?;
-    let prefix = with_layout(ui, window, |layout, area| {
-        if ui
-            .desktop
-            .buffer(view.buffer)
-            .unwrap()
-            .content
-            .blocks
-            .is_empty()
-        {
-            layout.source_prefix(point.line)
-        } else {
-            ui.block_layouts
-                .borrow()
-                .get(&(view.buffer, area.width.max(1)))
-                .map_or(0, |blocks| blocks.source_prefix(point.line))
-        }
-    })?;
+    let prefix = with_source(ui, window, point.line, |_, prefix| prefix)?;
     Some(digest(&(prefix, text.get(..end)?)))
 }
 fn next(text: &str, byte: usize) -> usize {
@@ -192,6 +193,7 @@ pub(crate) fn execute(ui: &mut Ui, action: &str) -> Result<()> {
     let window = ui.desktop.focused().ok_or_else(missing)?;
     if action == "output.clear" {
         ui.desktop.output_selection_mut(window).unwrap().clear();
+        ui.message = "已退出输出选择".into();
         return Ok(());
     }
     if matches!(action, "output.visual" | "output.lines") {

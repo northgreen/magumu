@@ -72,6 +72,15 @@ fn card_padding_wrap_tabs_and_markdown_raw_keep_original_sources() {
         "中文👩‍💻粗体\n  缩进\t代码保持\n"
     );
     ui.last_area.width = 10;
+    assert_eq!(
+        selected_text(&ui, window).unwrap(),
+        "中文👩‍💻粗体\n  缩进\t代码保持\n",
+        "新的视觉宽度尚未排版时，当前修订的源选区仍可复制"
+    );
+    assert_eq!(
+        source_text(&ui, window).unwrap(),
+        "**中文👩‍💻粗体**\n  缩进\t代码保持\n"
+    );
     refresh(&mut ui, window, 8);
     assert!(valid(&ui, window));
     assert_eq!(
@@ -87,6 +96,11 @@ fn graphemes_newlines_resize_and_streaming_keep_source_bytes() {
     execute(&mut ui, "output.right").unwrap();
     assert_eq!(selected_text(&ui, window).unwrap(), "中👩‍💻e\u{301}");
     ui.last_area.width = 7;
+    assert_eq!(
+        selected_text(&ui, window).unwrap(),
+        "中👩‍💻e\u{301}",
+        "普通文本也保留同修订源数据，不等待resize帧"
+    );
     refresh(&mut ui, window, 5);
     assert!(valid(&ui, window));
     assert_eq!(selected_text(&ui, window).unwrap(), "中👩‍💻e\u{301}");
