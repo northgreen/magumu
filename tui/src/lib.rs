@@ -243,7 +243,7 @@ where
                     needs_prepare = true;
                 }
                 if refresh {
-                    if syncing.is_empty() {
+                    if syncing.is_empty() && preparing.is_empty() {
                         let (bridge, ui, ticket) = (
                             bridge.clone(), ui.clone(), refresh_ticket,
                         );
@@ -258,7 +258,10 @@ where
                             (ticket, result)
                         });
                     }
-                } else if !deltas.is_empty() {
+                } else if !deltas.is_empty() && preparing.is_empty() {
+                    // 展示副本在本次准备期间冻结，业务Actor继续完整消费。
+                    // 增量邮箱保持原事件/字节上限；准备完成后一次应用最新批次，
+                    // 避免25Hz正文不断使同一计算过期，导致纯流窗口永久饥饿。
                     let generation = ui.content_generation();
                     let update = components::InputAction::TextDeltas(
                         std::mem::take(&mut deltas),
