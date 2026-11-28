@@ -52,7 +52,8 @@ wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
 wire_enum!(#[derive(PortableValue)]
 error, Error, "agent.error", version = 4,
-units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel],
+units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel,
+    NetworkAuditBeforeSend, NetworkAuditAfterSend],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
     PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
     InvalidOutput(message: String), Model(message: String), Io(message: String), PartialEffects(message: String),

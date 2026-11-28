@@ -48,6 +48,12 @@ fn client(request: &Request) -> Result<Client> {
 }
 /// 一次遍历。总字节与条目计数包含重复页；失败不返回不完整列表。
 pub async fn discover(request: Request) -> Result<Candidates> {
+    discover_audited(request, None).await
+}
+pub(crate) async fn discover_audited(
+    request: Request,
+    audit: Option<&crate::network_audit::Client>,
+) -> Result<Candidates> {
     request.settings.validate()?;
     request.timeouts.validate()?;
     let first = endpoint(&request.settings.endpoint)?;
@@ -66,8 +72,23 @@ pub async fn discover(request: Request) -> Result<Candidates> {
         if !traversal.urls.insert(url.as_str().to_owned()) {
             return Err(protocol("发现分页循环"));
         }
-        let response = send(&client, url.clone(), key.as_deref(), &request).await?;
-        let page = read_page(response, &request, &mut traversal.bytes).await?;
+        let page = crate::network_audit::observe(
+            audit,
+            crate::network_audit::Purpose::Discovery,
+            url.as_str(),
+            |meter| {
+                let client = &client;
+                let request = &request;
+                let key = key.as_deref();
+                let url = url.clone();
+                let total = &mut traversal.bytes;
+                async move {
+                    let response = send(client, url, key, request, &meter).await?;
+                    read_page(response, request, total, &meter).await
+                }
+            },
+        )
+        .await?;
         traversal.pages += 1;
         next = page.next(&url, &first)?;
         traversal.append(page, request.settings.max_entries)?;
@@ -106,7 +127,13 @@ impl Traversal {
         Ok(())
     }
 }
-async fn send(client: &Client, url: Url, key: Option<&str>, request: &Request) -> Result<Response> {
+async fn send(
+    client: &Client,
+    url: Url,
+    key: Option<&str>,
+    request: &Request,
+    meter: &crate::network_audit::Meter,
+) -> Result<Response> {
     let mut builder = client.get(url);
     if let Some(key) = key {
         builder = builder.bearer_auth(key);
@@ -118,6 +145,7 @@ async fn send(client: &Client, url: Url, key: Option<&str>, request: &Request) -
     )
     .await?
     .map_err(|error| transport(error, Phase::ResponseHeaders))?;
+    meter.headers(response.status().as_u16());
     if response.status().is_redirection() {
         return Err(protocol("发现默认拒绝重定向"));
     }
@@ -145,7 +173,12 @@ fn retry_after(response: &Response) -> Option<u64> {
             .min(u64::MAX as u128) as u64,
     )
 }
-async fn read_page(mut response: Response, request: &Request, total: &mut usize) -> Result<Page> {
+async fn read_page(
+    mut response: Response,
+    request: &Request,
+    total: &mut usize,
+    meter: &crate::network_audit::Meter,
+) -> Result<Page> {
     let limit = request.settings.max_bytes as usize;
     if response
         .content_length()
@@ -163,6 +196,7 @@ async fn read_page(mut response: Response, request: &Request, total: &mut usize)
         .await?
         .map_err(|error| transport(error, Phase::ResponseBody))?;
         let Some(chunk) = chunk else { break };
+        meter.chunk(chunk.len());
         if chunk.len() > limit - *total {
             return Err(protocol("发现响应字节超过限额"));
         }

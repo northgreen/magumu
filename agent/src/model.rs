@@ -234,6 +234,7 @@ impl Model for ScriptedModel {
 /// 内置 Chat Completions SSE 适配器，分阶段限时并保留明确终态错误
 #[derive(Clone)]
 pub struct HttpModel {
+    audit: Option<crate::network_audit::Client>,
     images: bool,
     attachments: Option<crate::AttachmentStore>,
     cache: crate::PromptCacheConfig,
@@ -277,6 +278,7 @@ impl HttpModel {
         }
         let client = builder.build().map_err(|e| Error::Model(e.to_string()))?;
         Ok(Self {
+            audit: None,
             images: false,
             attachments: None,
             cache: crate::PromptCacheConfig::default(),
@@ -316,10 +318,18 @@ impl Model for HttpModel {
             async move {
                 let started = std::time::Instant::now();
                 tracing::info!(event = "model_request_started", "发起模型请求");
-                let result = tokio::select! {
-                    _ = cancel.cancelled()=>Err(Error::Cancelled),
-                    result=this.stream(request,events)=>result,
-                };
+                let result = crate::network_audit::observe(
+                    this.audit.as_ref(),
+                    crate::network_audit::Purpose::Chat,
+                    &this.endpoint,
+                    |meter| async {
+                        tokio::select! {
+                            _ = cancel.cancelled() => Err(Error::Cancelled),
+                            result = this.stream(request, events, meter) => result,
+                        }
+                    },
+                )
+                .await;
                 let elapsed_ms = started.elapsed().as_millis() as u64;
                 match &result {
                     Ok(()) => tracing::info!(
@@ -361,6 +371,11 @@ impl Model for HttpModel {
     }
 }
 impl HttpModel {
+    /// 受管宿主注入同一Application的审计客户端；连接池身份保持原样。
+    pub fn with_network_audit(mut self, audit: crate::network_audit::Client) -> Self {
+        self.audit = Some(audit);
+        self
+    }
     /// 图片能力必须来自解析后的模型元数据；未知时保持拒绝
     pub fn with_image_input(mut self, enabled: bool) -> Self {
         self.images = enabled;
@@ -381,7 +396,12 @@ impl HttpModel {
         self.parameters = parameters;
         self
     }
-    async fn stream(&self, request: ModelRequest, events: mpsc::Sender<ModelEvent>) -> Result<()> {
+    async fn stream(
+        &self,
+        request: ModelRequest,
+        events: mpsc::Sender<ModelEvent>,
+        meter: crate::network_audit::Meter,
+    ) -> Result<()> {
         let mut diagnostics = crate::model_diagnostics::StreamLog::new();
         let messages = self.chat_messages(&request.messages)?;
         let mut body = json!({"model":self.model,"messages":messages,"stream":true});
@@ -419,7 +439,7 @@ impl HttpModel {
             &self.provider,
             request.cache_key.as_deref(),
         )?;
-        let response = self.post(&body, &mut diagnostics).await?;
+        let response = self.post(&body, &mut diagnostics, &meter).await?;
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
         let mut parser = SseParser {
@@ -448,6 +468,7 @@ impl HttpModel {
                     phase: crate::ModelTimeoutPhase::ResponseBody,
                 }
             })?;
+            meter.chunk(chunk.len());
             diagnostics.chunk(chunk.len());
             buffer.extend_from_slice(&chunk);
             diagnostics.pending = buffer.len();
@@ -489,6 +510,7 @@ impl HttpModel {
         &self,
         response: reqwest::Response,
         diagnostics: &mut crate::model_diagnostics::StreamLog,
+        meter: &crate::network_audit::Meter,
     ) -> Error {
         let status = response.status().as_u16();
         let retry_after_ms = response
@@ -532,6 +554,7 @@ impl HttpModel {
                 }
                 _ => break,
             };
+            meter.chunk(chunk.len());
             diagnostics.chunk(chunk.len());
             let remaining = 8192_usize.saturating_sub(body.len());
             body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
@@ -760,6 +783,7 @@ mod error_tests {
                         .unwrap();
                 });
                 let model = HttpModel {
+                    audit: None,
                     images: false,
                     attachments: None,
                     cache: Default::default(),

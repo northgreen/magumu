@@ -5,6 +5,7 @@ impl HttpModel {
         &self,
         body: &Value,
         diagnostics: &mut crate::model_diagnostics::StreamLog,
+        meter: &crate::network_audit::Meter,
     ) -> Result<reqwest::Response> {
         let mut http = self.client.post(&self.endpoint).json(body);
         if let Some(key) = &self.key {
@@ -20,9 +21,10 @@ impl HttpModel {
             diagnostics.transport(&error, "response_headers");
             self.transport_error(&error)
         })?;
+        meter.headers(response.status().as_u16());
         diagnostics.headers(&response);
         if !response.status().is_success() {
-            return Err(self.http_error(response, diagnostics).await);
+            return Err(self.http_error(response, diagnostics, meter).await);
         }
         Ok(response)
     }

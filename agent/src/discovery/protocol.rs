@@ -21,7 +21,9 @@ pub struct Request {
 }
 
 /// OpenAI models codec 的组件实现，可由 Chat 和 Responses 同源导出。
-pub struct Discovery;
+pub struct Discovery {
+    audit: crate::network_audit::Client,
+}
 #[component_interface(namespace = "api", name = "discovery_template", version = 1)]
 impl Discovery {
     /// 声明认证和分页方式；不联网。未知 Adapter 可实现同一协议。
@@ -45,7 +47,7 @@ impl Discovery {
         let result = tokio::select! {
             biased;
             _ = cancel.wait() => Err(crate::Error::Cancelled),
-            result = super::http::discover(request) => result,
+            result = super::http::discover_audited(request, Some(&self.audit)) => result,
         };
         Ok(result)
     }
@@ -77,6 +79,11 @@ pub fn export_openai(
     api_type: &str,
     executor: &LocalExecutor,
     owner: GuestContext,
+    audit: crate::network_audit::Client,
 ) -> composition_compat::Result<Object> {
-    Rc::new(Discovery).export_owned(executor, owner.core_owner(), contract(api_type).interface)
+    Rc::new(Discovery { audit }).export_owned(
+        executor,
+        owner.core_owner(),
+        contract(api_type).interface,
+    )
 }

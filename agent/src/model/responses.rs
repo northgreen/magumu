@@ -30,10 +30,15 @@ impl ResponsesModel {
             &self.0.model,
         )
     }
-    async fn stream(&self, request: ModelRequest, events: mpsc::Sender<ModelEvent>) -> Result<()> {
+    async fn stream(
+        &self,
+        request: ModelRequest,
+        events: mpsc::Sender<ModelEvent>,
+        meter: crate::network_audit::Meter,
+    ) -> Result<()> {
         let body = self.body(&request)?;
         let mut log = crate::model_diagnostics::StreamLog::new();
-        let response = self.0.post(&body, &mut log).await?;
+        let response = self.0.post(&body, &mut log, &meter).await?;
         let mut stream = response.bytes_stream();
         let mut parser = Parser::new(&request.tools, self.domain());
         let mut buffer = Vec::new();
@@ -50,6 +55,7 @@ impl ResponsesModel {
                     phase: crate::ModelTimeoutPhase::ResponseBody,
                 }
             })?;
+            meter.chunk(chunk.len());
             log.chunk(chunk.len());
             buffer.extend_from_slice(&chunk);
             if buffer.len() > 1_048_576 {
@@ -95,10 +101,18 @@ impl Model for ResponsesModel {
     ) -> LocalFuture<Result<()>> {
         let this = self.clone();
         Box::pin(async move {
-            tokio::select! {
-                _ = cancel.cancelled() => Err(Error::Cancelled),
-                result = this.stream(request, events) => result,
-            }
+            crate::network_audit::observe(
+                this.0.audit.as_ref(),
+                crate::network_audit::Purpose::Responses,
+                &this.0.endpoint,
+                |meter| async {
+                    tokio::select! {
+                        _ = cancel.cancelled() => Err(Error::Cancelled),
+                        result = this.stream(request, events, meter) => result,
+                    }
+                },
+            )
+            .await
         })
     }
 }

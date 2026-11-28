@@ -35,6 +35,8 @@ pub use context_usage::{ContextUsage, ContextUsagePart, ContextUsageSegment};
 mod model_diagnostics;
 pub mod model_selection;
 mod model_timeouts;
+/// 可靠、独立的网络请求生命周期审计。
+pub mod network_audit;
 mod prompt_cache;
 mod retry_failure;
 pub use retry_failure::RetryFailure;
@@ -78,6 +80,10 @@ pub enum Error {
     Configuration(String),
     /// 尚无已发布模型；保留配置引导，不创建模拟成功请求。
     NoAvailableModel,
+    /// required审计开始记录失败；请求尚未发送。
+    NetworkAuditBeforeSend,
+    /// HTTP可能已完成，required审计终态保存失败；禁止重放请求。
+    NetworkAuditAfterSend,
     /// 请求的业务身份不存在
     Unknown(String),
     /// 乐观版本或预期文件内容不匹配
@@ -218,6 +224,8 @@ impl Error {
         match self {
             Self::Configuration(_) => "Configuration",
             Self::NoAvailableModel => "NoAvailableModel",
+            Self::NetworkAuditBeforeSend => "NetworkAuditBeforeSend",
+            Self::NetworkAuditAfterSend => "NetworkAuditAfterSend",
             Self::Unknown(_) => "Unknown",
             Self::Conflict { .. } => "Conflict",
             Self::InvalidTransition(_) => "InvalidTransition",

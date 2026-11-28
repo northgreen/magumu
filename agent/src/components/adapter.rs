@@ -82,6 +82,7 @@ impl ApiModelService {
 }
 /// 内置 Adapter 工厂，共享同 Provider 配置的连接池，不在 open 时生成回复
 pub struct AdapterFactory {
+    application: Application,
     attachments: crate::AttachmentStore,
     responses: bool,
     pools: Rc<std::cell::RefCell<BTreeMap<ConnectionKey, HttpModel>>>,
@@ -155,9 +156,11 @@ impl AdapterFactory {
         let mut pools = self.pools.borrow_mut();
         let model = match pools.entry(key) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(HttpModel::new(&settings)?).clone()
-            }
+            std::collections::btree_map::Entry::Vacant(entry) => entry
+                .insert(HttpModel::new(&settings)?.with_network_audit(
+                    crate::network_audit::Client::new(self.application.clone()),
+                ))
+                .clone(),
         };
         let model = model
             .with_image_input(images)
@@ -376,6 +379,7 @@ pub async fn install_builtin_with_attachments(
     application: &Application,
     attachments: crate::AttachmentStore,
 ) -> Result<()> {
+    crate::network_audit::ensure(application).await?;
     application
         .interfaces()
         .declare_contract(client_contract())
@@ -388,6 +392,7 @@ pub async fn install_builtin_with_attachments(
     for builtin in builtin_registry() {
         application
             .install::<BuiltinAdapterAssembly>(BuiltinAdapterAssemblyInputs {
+                application: application.clone(),
                 name: builtin.name.into(),
                 attachments: attachments.clone(),
             })
@@ -406,6 +411,8 @@ pub async fn install_builtin_with_attachments(
 )]
 struct BuiltinAdapterAssembly {
     #[input]
+    application: Application,
+    #[input]
     name: String,
     #[input]
     attachments: crate::AttachmentStore,
@@ -416,6 +423,7 @@ fn export_builtin_adapter(
     executor: composition_compat::LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
     let adapter = Rc::new(AdapterFactory {
+        application: instance.application.clone(),
         attachments: instance.attachments.clone(),
         responses: instance.name == RESPONSES,
         pools: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
@@ -426,7 +434,12 @@ fn export_builtin_adapter(
         owner.core_owner(),
         contract(&instance.name, ADAPTER_PROTOCOL_MAJOR).interface,
     )?;
-    let discovery = crate::discovery::protocol::export_openai(&instance.name, &executor, owner)?;
+    let discovery = crate::discovery::protocol::export_openai(
+        &instance.name,
+        &executor,
+        owner,
+        crate::network_audit::Client::new(instance.application.clone()),
+    )?;
     Ok(vec![factory, discovery])
 }
 pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {

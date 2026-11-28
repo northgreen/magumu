@@ -25,6 +25,8 @@ impl fmt::Debug for Error {
             | Self::PartialEffects(v)
             | Self::Protocol(v) => f.debug_tuple(self.kind()).field(v).finish(),
             Self::NoAvailableModel
+            | Self::NetworkAuditBeforeSend
+            | Self::NetworkAuditAfterSend
             | Self::ContextBudgetExceeded
             | Self::Cancelled
             | Self::Interrupted => f.write_str(self.kind()),
