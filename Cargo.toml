@@ -19,6 +19,7 @@ members = [
     "dual-components-module",
     "tool-presenter",
     "tool-presenter-module",
+    "mcp",
 ]
 resolver = "3"
 
