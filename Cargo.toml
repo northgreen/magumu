@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "acp",
     "core",
     "config",
     "compat",

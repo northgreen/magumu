@@ -54,6 +54,7 @@ async fn run() -> Result<()> {
     let mut memory = false;
     let mut bindings = magumu_tui::Bindings::default();
     let mut headless = false;
+    let mut acp_stdio = false;
     let mut prompt = "Inspect this workspace".to_string();
     let mut log_directory = None;
     let mut no_log = false;
@@ -126,6 +127,7 @@ async fn run() -> Result<()> {
                     })?))
             }
             "--headless" => headless = true,
+            "--acp-stdio" => acp_stdio = true,
             "--prompt" => {
                 prompt = args
                     .next()
@@ -140,6 +142,7 @@ async fn run() -> Result<()> {
                     "旧数据：magumu migrate [--dry-run | --apply] [--project PATH]\n",
                     "模型候选：models list|discover --provider NAME [--config FILE]\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
+                    "--acp-stdio：ACP v1独占stdio，无TUI；cwd限制到workspace\n",
                     "[--prompt TEXT] [--trust-project]\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
                     "来源：--config-sources · --instruction-sources（查询后退出）\n",
@@ -374,7 +377,7 @@ async fn run() -> Result<()> {
             }
         }
         snapshot = client.snapshot().await?;
-        if snapshot.agents.is_empty() {
+        if snapshot.agents.is_empty() && !acp_stdio {
             client
                 .command(Command::CreateAgent {
                     name: "Builder".into(),
@@ -386,7 +389,15 @@ async fn run() -> Result<()> {
             snapshot = client.snapshot().await?;
         }
         let outcome = async {
-            if headless {
+            if acp_stdio {
+                magumu_acp::component::run(
+                    client.clone(),
+                    default_workspace.clone(),
+                    default_role.clone(),
+                    requested_model.clone().unwrap_or_default(),
+                )
+                .await
+            } else if headless {
                 let agent = *snapshot.agents.keys().next().unwrap();
                 let task = client
                     .command(Command::CreateTask {
