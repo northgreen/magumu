@@ -9,7 +9,7 @@ use std::{
 /// 由调用方按Buffer/宽度/页选择隔离的派生布局；同宽稳定前缀共享节点与行索引
 pub(crate) struct WrappedLines {
     revision: Option<u64>,
-    lines: std::sync::Arc<Vec<Line<'static>>>,
+    lines: std::sync::Arc<Vec<Arc<Line<'static>>>>,
     offsets: std::sync::Arc<Vec<usize>>,
     charges: std::sync::Arc<Vec<usize>>,
     tree: Arc<Tree>,
@@ -67,11 +67,22 @@ impl WrappedLines {
     /// 在当前宽度分区内更新内容；树、几何和源行计数全部成功后才发布候选
     ///
     /// width变化须由上层选择另一个WrappedLines，不能只复用同revision的旧宽缓存
+    #[cfg(test)]
     pub fn update(
         &mut self,
         revision: u64,
         width: u16,
         lines: &[Line<'static>],
+    ) -> magumu_agent::Result<()> {
+        let lines = lines.iter().cloned().map(Arc::new).collect::<Vec<_>>();
+        self.update_shared(revision, width, &lines)
+    }
+    /// 已受检的行共享原对象；后台候选只复制指针索引，保持旧成功画面可读。
+    pub(crate) fn update_shared(
+        &mut self,
+        revision: u64,
+        width: u16,
+        lines: &[Arc<Line<'static>>],
     ) -> magumu_agent::Result<()> {
         if self.revision == Some(revision) {
             return Ok(());
@@ -80,7 +91,7 @@ impl WrappedLines {
             .lines
             .iter()
             .zip(lines)
-            .take_while(|(old, new)| old == new)
+            .take_while(|(old, new)| Arc::ptr_eq(old, new) || old == new)
             .count();
         if common_lines == lines.len() && common_lines == self.lines.len() && self.layout.is_some()
         {
@@ -115,7 +126,7 @@ impl WrappedLines {
     }
     fn prepare_nodes(
         &self,
-        lines: &[Line<'static>],
+        lines: &[Arc<Line<'static>>],
         common_lines: usize,
     ) -> magumu_agent::Result<NodeBatch> {
         let common_chunks = self
@@ -159,7 +170,7 @@ impl WrappedLines {
     }
     fn publish_source(
         &mut self,
-        lines: &[Line<'static>],
+        lines: &[Arc<Line<'static>>],
         counts: Vec<usize>,
         candidate: &NodeBatch,
     ) {
@@ -296,7 +307,7 @@ impl WrappedLines {
     }
 }
 fn source_row_counts(
-    lines: &[Line<'static>],
+    lines: &[Arc<Line<'static>>],
     layout: &scene::layout::Layout,
     candidate: &NodeBatch,
 ) -> magumu_agent::Result<Vec<usize>> {
@@ -329,7 +340,7 @@ fn source_row_counts(
     }
     Ok(counts)
 }
-fn document_groups(lines: &[Line<'static>]) -> BTreeSet<String> {
+fn document_groups(lines: &[Arc<Line<'static>>]) -> BTreeSet<String> {
     lines
         .iter()
         .flat_map(|line| {
@@ -354,7 +365,7 @@ fn document_root(children: Vec<u64>) -> Node {
         content: Content::Column { children, gap: 0 },
     }
 }
-fn text_node(id: u64, lines: &[Line<'static>]) -> Node {
+fn text_node(id: u64, lines: &[Arc<Line<'static>>]) -> Node {
     let mut runs = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if index > 0 {
@@ -399,7 +410,7 @@ fn text_node(id: u64, lines: &[Line<'static>]) -> Node {
         },
     }
 }
-fn chunk_end(lines: &[Line<'static>], start: usize) -> usize {
+fn chunk_end(lines: &[Arc<Line<'static>>], start: usize) -> usize {
     use ratatui::layout::Alignment;
     let left = |line: &Line<'_>| line.alignment.is_none_or(|align| align == Alignment::Left);
     if !left(&lines[start]) {

@@ -13,7 +13,7 @@ pub(crate) struct BlockLayout {
     revision: Option<u64>,
     blocks: Vec<NativeBlock>,
     ends: Vec<usize>,
-    lines: Arc<Vec<Line<'static>>>,
+    lines: Arc<Vec<Arc<Line<'static>>>>,
 }
 pub(crate) struct ReadingAnchor {
     index: usize,
@@ -66,7 +66,7 @@ impl BlockLayout {
         revision: u64,
         width: u16,
         blocks: &[NativeBlock],
-    ) -> Arc<Vec<Line<'static>>> {
+    ) -> Arc<Vec<Arc<Line<'static>>>> {
         if self.revision == Some(revision) {
             return self.lines.clone();
         }
@@ -74,14 +74,14 @@ impl BlockLayout {
             .blocks
             .iter()
             .zip(blocks)
-            .take_while(|(old, new)| old == new)
+            .take_while(|(old, new)| old.same_contents(new))
             .count();
         let lines = Arc::make_mut(&mut self.lines);
         lines.truncate(common.checked_sub(1).map_or(0, |last| self.ends[last]));
         self.blocks.truncate(common);
         self.ends.truncate(common);
         for block in &blocks[common..] {
-            lines.extend(layout_block(block, width.max(1)));
+            lines.extend(layout_block(block, width.max(1)).into_iter().map(Arc::new));
             self.ends.push(lines.len());
             self.blocks.push(block.clone());
         }

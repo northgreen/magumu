@@ -33,6 +33,20 @@ pub(crate) struct NativeTable {
     pub rows: Vec<Vec<Line<'static>>>,
 }
 impl NativeBlock {
+    /// 相同不可变来源可直接复用；新来源仍按完整值比较，保持编辑失效语义。
+    pub(crate) fn same_contents(&self, other: &Self) -> bool {
+        self.clip_grid == other.clip_grid
+            && self.card == other.card
+            && self.tool == other.tool
+            && (std::sync::Arc::ptr_eq(&self.lines, &other.lines) || self.lines == other.lines)
+            && match (&self.table, &other.table) {
+                (None, None) => true,
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || a == b,
+                _ => false,
+            }
+            && (std::sync::Arc::ptr_eq(&self.children, &other.children)
+                || self.children == other.children)
+    }
     pub fn source_lines(&self) -> Box<dyn Iterator<Item = &Line<'static>> + '_> {
         Box::new(
             self.lines

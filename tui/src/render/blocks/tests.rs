@@ -76,6 +76,11 @@ fn block_cache_reuses_revision_and_replaces_only_changed_suffix() {
     let mut changed = blocks;
     changed[1] = card("new tail");
     let output = layout.update(2, 20, &changed);
+    assert!(Arc::ptr_eq(&first[1], &output[1]));
+    assert!(!Arc::ptr_eq(
+        &first[first.len() - 2],
+        &output[output.len() - 2]
+    ));
     assert_eq!(&output[..3], &first[..3]);
     assert!(
         output

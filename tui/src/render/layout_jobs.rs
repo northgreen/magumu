@@ -32,13 +32,29 @@ struct Job {
 }
 impl Job {
     fn run(mut self) -> magumu_agent::Result<Self> {
+        let started = std::time::Instant::now();
         let lines = if self.blocks.is_empty() {
-            self.source.clone()
+            self.source
+                .iter()
+                .cloned()
+                .map(Arc::new)
+                .collect::<Vec<_>>()
+                .into()
         } else {
             self.block_layout
                 .update(self.revision, self.key.1, &self.blocks)
         };
-        self.wrapped.update(self.revision, self.key.1, &lines)?;
+        let blocks_us = started.elapsed().as_micros() as u64;
+        self.wrapped
+            .update_shared(self.revision, self.key.1, &lines)?;
+        tracing::debug!(
+            target: "magumu_perf",
+            buffer = self.key.0.0,
+            lines = lines.len(),
+            blocks_us,
+            wrapped_us = started.elapsed().as_micros() as u64 - blocks_us,
+            "document_layout"
+        );
         Ok(self)
     }
 }
