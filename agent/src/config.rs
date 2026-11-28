@@ -43,7 +43,12 @@ pub struct Role {
     pub system_prompt_file: Option<PathBuf>,
     /// 精确工具名列表，不支持通配匹配
     #[schemars(transform = schema::role_tools)]
+    #[serde(default)]
     pub tools: Vec<String>,
+    /// 精确能力名；与 tools 有序合并，工具选择仍受权限位和任务上限裁剪。
+    #[serde(default)]
+    #[schemars(extend("examples" = [["builtin.read", "user.review"]]))]
+    pub capabilities: Vec<String>,
     /// 是否允许写工具
     #[serde(default)]
     pub write: bool,
@@ -82,6 +87,13 @@ impl Role {
             ));
         }
         let mut unique = BTreeSet::new();
+        if self.capabilities.iter().any(|name| {
+            name.is_empty() || name.trim() != name
+                || name.chars().any(char::is_control) || !unique.insert(name)
+        }) {
+            return Err(Error::Configuration("empty or duplicate role capability".into()));
+        }
+        unique.clear();
         if self.tools.iter().any(|t| t.is_empty() || !unique.insert(t)) {
             return Err(Error::Configuration("empty or duplicate role tool".into()));
         }

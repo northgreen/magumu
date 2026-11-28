@@ -90,7 +90,10 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
         },
     );
     let (events, _) = tokio::sync::broadcast::channel(16);
+    let selection = crate::capability::Directory::new(&[]).unwrap()
+        .resolve(&config.roles[0]).unwrap();
     let engine = Engine {
+        capabilities: crate::capability::Directory::new(&[]).unwrap(),
         _resource_registrations: vec![],
         knowledge: None,
         historians: BTreeMap::new(),
@@ -122,6 +125,7 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
         controls: BTreeMap::from([(
             3,
             Control {
+                selection,
                 cancel: CancellationToken::new(),
                 pause: false,
                 handoff: None,

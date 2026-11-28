@@ -48,6 +48,7 @@ pub(crate) struct PreparedLua {
 /// 可信用户的有界命令客户端；模型不得任意生成此管理 API 的命令
 #[derive(Clone)]
 pub struct Client {
+    capabilities: crate::capability::Directory,
     owns_host: bool,
     ready: watch::Receiver<Option<Result<()>>>,
     application: Application,
@@ -55,6 +56,10 @@ pub struct Client {
     events: broadcast::Sender<Event>,
 }
 impl Client {
+    /// 可信宿主的候选发布权威；此句柄从未导出给模型或扩展组件。
+    pub fn capabilities(&self) -> crate::capability::Directory {
+        self.capabilities.clone()
+    }
     pub(crate) async fn wait_ready(&self) -> Result<()> {
         let mut ready = self.ready.clone();
         loop {
@@ -134,6 +139,7 @@ impl Client {
         &self,
         agent: Id,
     ) -> Result<crate::runner::InspectionSeed> {
+        crate::capability::service::snapshot(&self.application).await?;
         let catalog = crate::components::catalog::snapshot(&self.application).await?;
         let (reply, receiver) = oneshot::channel();
         self.tx
@@ -222,6 +228,7 @@ impl Client {
     }
 }
 pub(crate) struct Control {
+    pub selection: crate::capability::Selection,
     pub cancel: CancellationToken,
     pub pause: bool,
     pub handoff: Option<Id>,
@@ -229,6 +236,7 @@ pub(crate) struct Control {
     pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
 pub(crate) struct Engine {
+    pub capabilities: crate::capability::Directory,
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
     /// 显式Historian归Coordinator所有；关闭等待取消和作用域回收完成。
     pub historians: BTreeMap<Id, HistorianJob>,
@@ -366,6 +374,16 @@ fn start_host_with_knowledge(
 ) -> Result<Client> {
     config.validate()?;
     tools.attach(application.clone())?;
+    let capabilities = match &tools.capabilities {
+        Some(directory) => directory.clone(),
+        None => crate::capability::Directory::new(&config.capabilities)?,
+    };
+    for role in &config.roles {
+        capabilities.resolve(role)?;
+    }
+    if let Some(knowledge) = &knowledge {
+        *knowledge.capabilities.borrow_mut() = capabilities.clone();
+    }
     if config
         .roles
         .iter()
@@ -407,6 +425,7 @@ fn start_host_with_knowledge(
     let (ready, readiness) = watch::channel(None);
     let (done, completion) = watch::channel(None);
     let client = Client {
+        capabilities: capabilities.clone(),
         owns_host,
         ready: readiness,
         application: application.clone(),
@@ -429,6 +448,7 @@ fn start_host_with_knowledge(
     }
     .into();
     let engine = Engine {
+        capabilities,
         knowledge,
         historians: BTreeMap::new(),
         permission_matcher: crate::permission::PolicyMatcher::compile(
@@ -475,6 +495,14 @@ fn start_host_with_knowledge(
         if let Err(error) = application.start().await {
             engine.storage_error = Some(Error::Protocol(error.to_string()));
             engine.stopping = true;
+        }
+        if !engine.stopping {
+            if let Err(error) = crate::capability::service::install(
+                &application, engine.capabilities.clone(),
+            ).await {
+                engine.storage_error = Some(error);
+                engine.stopping = true;
+            }
         }
         if !engine.stopping {
             match crate::components::journal::install(&application, journal).await {
@@ -811,6 +839,16 @@ impl Drop for ActorLifetime {
     }
 }
 impl Engine {
+    /// 所有模型可见性、实际执行和委派均消费目录的同一展开结果。
+    pub(crate) fn role_allows(&self, role: &Role, name: &str, permission: &Permission) -> bool {
+        self.capabilities.resolve(role).is_ok_and(|selection| selection.contains(name))
+            && match permission {
+                Permission::Read => true,
+                Permission::Write => role.write,
+                Permission::Execute => role.execute,
+                Permission::Manage => role.manage,
+            }
+    }
     pub(crate) fn task_allows(&self, task: Id, name: &str, permission: &Permission) -> bool {
         let mut current = Some(task);
         while let Some(id) = current {
@@ -820,13 +858,13 @@ impl Engine {
                 .is_some_and(|v| !v.iter().any(|n| n == name))
                 || t.ceiling
                     .as_ref()
-                    .is_some_and(|r| !r.allows(name, permission))
+                    .is_some_and(|r| !self.role_allows(r, name, permission))
             {
                 return false;
             }
             if let Some(agent) = t.assigned {
                 let role = &self.snapshot.roles[&self.snapshot.agents[&agent].role];
-                if !role.allows(name, permission) {
+                if !self.role_allows(role, name, permission) {
                     return false;
                 }
             }

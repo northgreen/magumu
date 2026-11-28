@@ -90,7 +90,7 @@ impl crate::coordinator::Engine {
             .ok_or_else(|| Error::Unknown("context agent".into()))?
             .clone();
         let role = &self.snapshot.roles[&agent.role];
-        if !role.tools.iter().any(|name| name == tool.name()) {
+        if !self.capabilities.resolve(role)?.contains(tool.name()) {
             return Err(Error::PermissionDenied("ctx不在角色白名单".into()));
         }
         let specs = if matches!(tool, ContextTool::Memory | ContextTool::Note) {
@@ -127,7 +127,7 @@ impl crate::coordinator::Engine {
         } else {
             spec.permission.clone()
         };
-        if !role.allows(tool.name(), &permission)
+        if !self.role_allows(role, tool.name(), &permission)
             || !self.task_allows(task.id, tool.name(), &permission)
             || task
                 .authority
@@ -136,7 +136,7 @@ impl crate::coordinator::Engine {
             || task
                 .ceiling
                 .as_ref()
-                .is_some_and(|ceiling| !ceiling.allows(tool.name(), &permission))
+                .is_some_and(|ceiling| !self.role_allows(ceiling, tool.name(), &permission))
         {
             return Err(crate::permission::PermissionDenied::error(
                 crate::permission::DenialKind::HardBoundary,

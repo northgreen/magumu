@@ -62,6 +62,7 @@ struct Registry {
 /// LocalSet 内共享的工具目录；调用经应用级服务、授权及工作区锁
 #[derive(Clone, Default)]
 pub struct Tools {
+    pub(crate) capabilities: Option<crate::capability::Directory>,
     registry: Rc<RefCell<Registry>>,
     application: Rc<RefCell<Option<crate::Application>>>,
 }
@@ -91,6 +92,12 @@ impl Drop for Registration {
     }
 }
 impl Tools {
+    /// 复用 Coordinator 启动前装配的目录权威；须传入 install 的同一句柄。
+    /// 扩展登记只产生候选，可信宿主批准和角色更新仍独立进行。
+    pub fn with_capabilities(mut self, directory: crate::capability::Directory) -> Self {
+        self.capabilities = Some(directory);
+        self
+    }
     /// 已加载的语言无关工具服务复用同一校验、授权和生命周期链
     pub fn register_service(&self, spec: ToolSpec, interface: &str) -> Result<Registration> {
         let application = self.host();

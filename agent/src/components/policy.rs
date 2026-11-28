@@ -293,6 +293,7 @@ async fn request_authorization(
     context: GuestContext,
     request: Request,
 ) -> composition_compat::Result<Result<AuthorizationReply>> {
+    crate::capability::service::snapshot(&client.application()).await.map_err(foreign)?;
     if !current_tool(&client, &request.spec).await? {
         let error = Error::ToolUnavailable(request.spec.name);
         return Ok(Err(error));

@@ -31,6 +31,7 @@ impl Worker {
         Err(Error::Protocol("上下文在准备期间持续变化".into()))
     }
     async fn prepare_once(&self) -> Result<Prepared> {
+        crate::capability::service::snapshot(&self.client.application()).await?;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::Prepare {
             run: self.run,
@@ -310,6 +311,7 @@ impl Worker {
             self.send(WorkerEvent::Request {
                 run: self.run,
                 record: RequestRecord {
+                    selection: prepared.selection.clone(),
                     context_usage: prepared.context_usage.clone(),
                     usage: None,
                     instructions: prepared.instructions.clone(),

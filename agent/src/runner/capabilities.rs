@@ -53,7 +53,7 @@ impl Engine {
         let names = args["tool"]
             .as_str()
             .map(|name| vec![name.to_owned()])
-            .unwrap_or_else(|| role.tools.clone());
+            .unwrap_or(self.capabilities.resolve(role)?.names());
         catalog.extend(super::policy::special_specs());
         let entries = names
             .iter()
@@ -63,6 +63,7 @@ impl Engine {
             "agent": agent.id, "role": agent.role, "task": task.id, "run": run,
             "workspace": agent.workspace, "policy_revision": self.snapshot.approval.revision,
             "entries": entries, "scope": "current_subject_tools_only",
+            "selection": self.capabilities.resolve(role)?,
             "rename": {"component.list": "tools.list"}
         })))
     }
@@ -76,13 +77,13 @@ impl Engine {
         arguments: Option<&Value>,
     ) -> Result<Value> {
         let role = &self.snapshot.roles[&agent.role];
-        if !role.tools.iter().any(|tool| tool == name) {
+        if !self.capabilities.resolve(role)?.contains(name) {
             return Ok(json!({"tool": name, "status": "role_whitelist"}));
         }
         let Some(spec) = catalog.iter().find(|spec| spec.name == name) else {
             return Ok(json!({"tool": name, "status": "component_missing"}));
         };
-        if !role.allows(name, &spec.permission) {
+        if !self.role_allows(role, name, &spec.permission) {
             return Ok(json!({"tool": name, "status": "role_permission"}));
         }
         if !self.task_allows(task.id, name, &spec.permission) {

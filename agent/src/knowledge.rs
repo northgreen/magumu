@@ -72,6 +72,7 @@ impl knowledge::SourceAuthority for Authority {
 /// LocalSet 内项目知识接线，区分共享事实主体与原文主体
 #[derive(Clone)]
 pub struct KnowledgeRuntime {
+    pub(crate) capabilities: Rc<RefCell<crate::capability::Directory>>,
     source_cursor: Rc<std::cell::Cell<u64>>,
     semantic: Rc<RefCell<Option<semantic::SemanticRuntime>>>,
     maintenance_config: Rc<RefCell<knowledge::MaintenanceConfig>>,
@@ -89,6 +90,7 @@ impl KnowledgeRuntime {
         let store = knowledge::KnowledgeStore::open(path, project.clone(), authority.clone())
             .map_err(bridge)?;
         let runtime = Self {
+            capabilities: Rc::new(RefCell::new(crate::capability::Directory::new(&[])?)),
             source_cursor: Default::default(),
             semantic: Default::default(),
             store,
@@ -270,6 +272,7 @@ impl KnowledgeRuntime {
     /// current 明确是 Task ID；没有当前任务时才取最新 assigned 任务
     /// 共享证据只加到 facts 主体，不能把可读事实转换为其来源全文读取权
     pub(crate) fn refresh(&self, snapshot: &Snapshot) {
+        let directory = self.capabilities.borrow();
         let mut grants = BTreeMap::new();
         let mut searchers = BTreeSet::new();
         let shared: BTreeSet<_> = self
@@ -303,9 +306,11 @@ impl KnowledgeRuntime {
             let Some(role) = snapshot.roles.get(&agent.role) else {
                 continue;
             };
+            let tools = directory.resolve(role).map(|selection| selection.names())
+                .unwrap_or_default();
             if !["ctx_memory", "ctx_note", "ctx_search", "ctx_expand"]
                 .iter()
-                .any(|tool| role.tools.iter().any(|name| name == tool))
+                .any(|tool| tools.iter().any(|name| name == tool))
             {
                 continue;
             }
@@ -322,8 +327,7 @@ impl KnowledgeRuntime {
                 .collect();
             let mut allowed: BTreeSet<String> = allowed;
             // Git档案仍遵循原仓库检索许可；共享事实证据只授予事实门面。
-            if role
-                .tools
+            if tools
                 .iter()
                 .any(|name| matches!(name.as_str(), "ctx_search" | "ctx_memory"))
             {
@@ -340,7 +344,7 @@ impl KnowledgeRuntime {
                 grants.insert(fact_principal(agent, task), facts);
             }
             grants.insert(principal(agent, task), allowed);
-            if role.tools.iter().any(|tool| tool == "ctx_search") {
+            if tools.iter().any(|tool| tool == "ctx_search") {
                 searchers.insert(principal(agent, task));
                 searchers.insert(fact_principal(agent, task));
             }

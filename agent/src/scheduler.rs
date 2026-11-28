@@ -122,6 +122,7 @@ impl Engine {
         self.controls.insert(
             id,
             Control {
+                selection: Default::default(),
                 cancel: cancel.clone(),
                 pause: false,
                 handoff: None,

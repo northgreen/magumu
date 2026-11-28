@@ -261,6 +261,9 @@ pub struct Run {
 /// 与实际模型请求同时冻结的审计元数据，不重新读取提示词文件
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RequestRecord {
+    /// 实际工具选择的冻结来源链；旧审计缺失时为空，拒绝据此扩大授权。
+    #[serde(default)]
+    pub selection: crate::capability::Selection,
     /// 请求准备时冻结的输入预算分解；旧历史缺失时明确为未知。
     #[serde(default)]
     pub context_usage: Option<crate::ContextUsage>,

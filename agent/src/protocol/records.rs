@@ -70,7 +70,9 @@ wire_struct!(run, Run, "agent.run", {
     tools: Vec<ToolSpec>, text: String, error: Option<Error>, steps: usize,
     input_tokens: u64, output_tokens: u64, requests: Vec<RequestRecord>,
 });
-wire_struct!(request_record, RequestRecord, "agent.request_record", version = 3, {
+identity_field!(crate::capability::Selection);
+wire_struct!(request_record, RequestRecord, "agent.request_record", version = 4, {
+    selection: crate::capability::Selection,
     context_usage: Option<ContextUsage>,
     usage: Option<ModelUsage>,
     instructions: Option<crate::instructions::InstructionInventory>,
@@ -127,7 +129,8 @@ wire_struct!(component_dependency, ComponentDependency, "agent.component_depende
     slot: String, provider: String, provider_id: String, epoch: u64,
 });
 wire_struct!(event, Event, "agent.event", { sequence: u64, kind: EventKind });
-wire_struct!(role, Role, "agent.role", {
+wire_struct!(role, Role, "agent.role", version = 2, {
+    capabilities: Vec<String>,
     name: String, system_prompt: String, system_prompt_file: Option<PathBuf>,
     tools: Vec<String>, write: bool, execute: bool, manage: bool, confirm_write: bool,
 });

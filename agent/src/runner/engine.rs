@@ -111,6 +111,7 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    pub(super) selection: crate::capability::Selection,
     pub(super) summary_models: Vec<(String, ContextBuilder, Option<usize>)>,
     pub(super) summary_thinking: Option<magumu_knowledge::Thinking>,
     pub(super) context_usage: Option<ContextUsage>,
@@ -609,7 +610,7 @@ impl Engine {
                                         .tools
                                         .snapshot()
                                         .into_iter()
-                                        .filter(|s| role.allows(&s.name, &s.permission))
+                                        .filter(|s| self.role_allows(role, &s.name, &s.permission))
                                         .collect::<Vec<_>>();
                                     self.builder(&a.model)
                                         .build(
@@ -672,6 +673,8 @@ impl Engine {
             return Err(Error::Unknown(a.model.clone()));
         }
         let tools = self.context_tools(a, Some(task), catalog)?;
+        let mut selection = self.capabilities.resolve(&role)?;
+        selection.tools.retain(|selected| tools.iter().any(|spec| spec.name == selected.name));
         let system = PromptInstructions::for_role(&role);
         let live = self.context_runtime(a, Some(task), Some(run), &tools);
         let session = self.snapshot.sessions[&a.session].clone();
@@ -708,7 +711,9 @@ impl Engine {
         r.tools = tools.clone();
         r.steps += 1;
         r.state = RunState::Generating;
+        self.controls.get_mut(&run).unwrap().selection = selection.clone();
         Ok(Prepared {
+            selection,
             summary_models,
             summary_thinking,
             context_usage: None,

@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, rc::Rc};
 #[test]
 fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
     let record = RequestRecord {
+        selection: Default::default(),
         context_usage: None,
         usage: None,
         instructions: None,

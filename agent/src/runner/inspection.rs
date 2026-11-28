@@ -37,7 +37,7 @@ impl Engine {
         Ok(all
             .into_iter()
             .filter(|spec| {
-                role.allows(&spec.name, &spec.permission)
+                self.role_allows(role, &spec.name, &spec.permission)
                     && task.is_none_or(|task| {
                         self.task_allows(task.id, &spec.name, &spec.permission)
                             && task
@@ -47,7 +47,7 @@ impl Engine {
                             && task
                                 .ceiling
                                 .as_ref()
-                                .is_none_or(|ceiling| ceiling.allows(&spec.name, &spec.permission))
+                                .is_none_or(|ceiling| self.role_allows(ceiling, &spec.name, &spec.permission))
                     })
             })
             .collect())

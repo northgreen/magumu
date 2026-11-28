@@ -219,7 +219,8 @@ impl Engine {
                 let authority = parent_role.map(|(p, a)| {
                     let role = &self.snapshot.roles[&self.snapshot.agents[&a].role];
                     let inherited = self.snapshot.tasks[&p].authority.as_ref();
-                    role.tools
+                    self.capabilities.resolve(role).map(|selection| selection.names())
+                        .unwrap_or_default()
                         .iter()
                         .filter(|name| inherited.is_none_or(|v| v.contains(name)))
                         .cloned()
@@ -227,6 +228,9 @@ impl Engine {
                 });
                 let ceiling = parent_role.map(|(p, a)| {
                     let mut role = self.snapshot.roles[&self.snapshot.agents[&a].role].clone();
+                    role.tools = self.capabilities.resolve(&role)
+                        .map(|selection| selection.names()).unwrap_or_default();
+                    role.capabilities.clear();
                     if let Some(parent) = &self.snapshot.tasks[&p].ceiling {
                         role.write &= parent.write;
                         role.execute &= parent.execute;
@@ -453,6 +457,7 @@ impl Engine {
             }
             Command::UpdateRole(role) => {
                 role.validate()?;
+                self.capabilities.resolve(&role)?;
                 if role.system_prompt.trim().is_empty() {
                     return Err(Error::Configuration(
                         "resolve prompt file before role update".into(),

@@ -212,6 +212,7 @@ impl Engine {
                     && (!role.execute || old.execute)
                     && (!role.manage || old.manage)
                     && role.tools.iter().all(|tool| old.tools.contains(tool))
+                    && role.capabilities.iter().all(|name| old.capabilities.contains(name))
             }),
             _ => false,
         }

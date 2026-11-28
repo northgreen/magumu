@@ -15,6 +15,17 @@ impl Engine {
         let a = &self.snapshot.agents[&r.agent];
         let t = &self.snapshot.tasks[&r.task];
         let role = &self.snapshot.roles[&a.role];
+        let live = self.capabilities.resolve(role)?;
+        let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
+        if !live.retains(&control.selection, &spec.name)
+            || !r.tools.iter().any(|frozen| frozen.name == spec.name
+                && frozen.generation == spec.generation)
+        {
+            return Err(crate::permission::PermissionDenied::error(
+                crate::permission::DenialKind::Stale,
+                self.snapshot.approval.revision,
+            ));
+        }
         if self
             .controls
             .get(&run)
@@ -30,13 +41,13 @@ impl Engine {
             ));
         }
         if !self.task_allows(t.id, &spec.name, &spec.permission)
-            || !role.allows(&spec.name, &spec.permission)
+            || !self.role_allows(role, &spec.name, &spec.permission)
             || t.authority
                 .as_ref()
                 .is_some_and(|v| !v.contains(&spec.name))
             || t.ceiling
                 .as_ref()
-                .is_some_and(|c| !c.allows(&spec.name, &spec.permission))
+                .is_some_and(|c| !self.role_allows(c, &spec.name, &spec.permission))
         {
             return Err(crate::permission::PermissionDenied::error(
                 crate::permission::DenialKind::HardBoundary,
@@ -146,10 +157,9 @@ impl Engine {
                     .get(&target)
                     .ok_or_else(|| Error::Unknown("agent".into()))?;
                 let target_role = &self.snapshot.roles[&target_agent.role];
-                if target_role
-                    .tools
+                if self.capabilities.resolve(target_role)?.names()
                     .iter()
-                    .any(|tool| !role.tools.contains(tool))
+                    .any(|tool| !self.capabilities.resolve(role).is_ok_and(|s| s.contains(tool)))
                     || (target_role.write && !role.write)
                     || (target_role.execute && !role.execute)
                     || (target_role.manage && !role.manage)
@@ -222,7 +232,8 @@ impl Engine {
                     .roles
                     .get(name)
                     .ok_or_else(|| Error::Unknown("role".into()))?;
-                if target.tools.iter().any(|tool| !role.tools.contains(tool))
+                if self.capabilities.resolve(target)?.names().iter()
+                    .any(|tool| !self.capabilities.resolve(role).is_ok_and(|s| s.contains(tool)))
                     || (target.write && !role.write)
                     || (target.execute && !role.execute)
                     || (target.manage && !role.manage)

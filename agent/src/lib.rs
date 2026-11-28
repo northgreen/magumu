@@ -5,6 +5,8 @@
 //! Journal 保存原始事实，上下文摘要与回收仅改变模型投影，不删除原文
 mod approval;
 mod checkpoint;
+/// 显式工具组目录、统一展开与可信候选发布。
+pub mod capability;
 /// 命令提供者与UI适配共用的解析及补全语法。
 pub mod command_syntax;
 pub mod components;

@@ -25,6 +25,10 @@ pub struct AgentSettings {
     /// 启动角色；最终合成必须至少一个，权限仍由 Role::validate 检查。
     #[schemars(length(min = 1))]
     pub roles: Vec<Role>,
+    /// 用户工具组：显式 tool/capability 成员，拒绝未知引用、环和深度超限。
+    /// 配置来自可信宿主，初始组已获批准；动态组件只可提交待批准候选。
+    #[serde(default)]
+    pub capabilities: Vec<crate::capability::Definition>,
     /// 首次创建及显式按默认创建时使用的角色名称；须引用 roles 中的名称。
     /// 省略或 null 选择 roles 首项；恢复历史和显式角色保持原选择。
     /// 模型由 default_model 独立选择，权限始终受所选角色约束。
@@ -104,6 +108,7 @@ impl AgentSettings {
             return Err(Error::Configuration("invalid version/limits".into()));
         }
         self.validate_roles()?;
+        crate::capability::validate_config(&self.capabilities, &self.roles)?;
         self.default_role()?;
         crate::permission::CompiledRules::compile(&self.permissions)?;
         for route in [&self.summary, &self.historian] {
@@ -182,6 +187,7 @@ impl AgentSettings {
             summary: Default::default(),
             historian: Default::default(),
             roles: demo_roles(),
+            capabilities: vec![],
             default_role: None,
             providers: vec![],
             catalogs: vec![],
@@ -267,6 +273,7 @@ fn demo_roles() -> Vec<Role> {
     ]);
     vec![
         Role {
+            capabilities: vec![],
             name: "implementer".into(),
             system_prompt: include_str!("../../prompts/implementer.md").into(),
             system_prompt_file: None,
@@ -277,6 +284,7 @@ fn demo_roles() -> Vec<Role> {
             confirm_write: true,
         },
         Role {
+            capabilities: vec![],
             name: "reviewer".into(),
             system_prompt: include_str!("../../prompts/reviewer.md").into(),
             system_prompt_file: None,
