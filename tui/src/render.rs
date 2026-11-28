@@ -33,6 +33,7 @@ pub(crate) struct DocumentFrame {
         bool,
     ),
     cells: ratatui::buffer::Buffer,
+    owner: Option<composition_core::BindingId>,
 }
 fn prepare_document_frames(ui: &mut Ui, area: Rect) {
     let placements = ui.desktop.arrange(area);
@@ -120,7 +121,7 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         if ui
             .document_frames
             .get(&placement.window)
-            .is_some_and(|cache| cache.key == key)
+            .is_some_and(|cache| cache.key == key && cache.owner == content.provider)
         {
             continue;
         }
@@ -133,8 +134,14 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         if let Some(previous) = ui.document_frames.get(&placement.window) {
             crate::scene::paint::preserve_wide_transitions(&previous.cells, &mut cells);
         }
-        ui.document_frames
-            .insert(placement.window, DocumentFrame { key, cells });
+        ui.document_frames.insert(
+            placement.window,
+            DocumentFrame {
+                key,
+                cells,
+                owner: content.provider,
+            },
+        );
     }
 }
 
@@ -557,10 +564,13 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     }
     let view = &window.viewport;
     if let Some(cache) = ui.document_frames.get(&id)
+        && cache.owner == buffer.content.provider
         && cache.key
             == (
                 window.buffer,
-                buffer.revision,
+                // 新revision尚在计算时继续复制旧成功帧；不能每次绘制重paint
+                // 整份旧历史。owner/几何/视口/主题/焦点仍须精确匹配。
+                cache.key.1,
                 inner,
                 view.scroll,
                 view.horizontal,
@@ -697,4 +707,38 @@ fn styled_text(text: &str) -> Vec<crate::scene::text::Line<'static>> {
             Line::styled(line, style)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod stable_frame_tests {
+    use super::*;
+    #[test]
+    fn pending_revision_reuses_successful_cells_without_repainting_old_layout() {
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
+        ui.select_view(crate::View::Tasks).unwrap();
+        let area = Rect::new(0, 0, 120, 40);
+        prepare(&mut ui, area);
+        let window = ui
+            .desktop
+            .windows()
+            .find(|window| {
+                ui.desktop.buffer(window.buffer).unwrap().content.kind == BufferKind::Tasks
+            })
+            .unwrap()
+            .id;
+        let buffer = ui.desktop.window(window).unwrap().buffer;
+        let cache = ui.document_frames.get_mut(&window).unwrap();
+        let position = (cache.cells.area.x, cache.cells.area.y);
+        cache.cells[position].set_symbol("F");
+        ui.desktop.buffer_mut(buffer).unwrap().revision += 1;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|frame| render(frame, &ui)).unwrap();
+        assert_eq!(terminal.backend().buffer()[position].symbol(), "F");
+        // 新成功批次才替换旧帧，原布局和新正文语义保持一致。
+        ui.snapshot.sequence += 1;
+        prepare(&mut ui, area);
+        terminal.draw(|frame| render(frame, &ui)).unwrap();
+        assert_ne!(terminal.backend().buffer()[position].symbol(), "F");
+    }
 }
