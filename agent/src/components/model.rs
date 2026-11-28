@@ -186,7 +186,19 @@ impl ModelObserver {
             .ok_or(composition_compat::Error::Closed)?;
         // 取消由独立能力通知生产者；Worker持续排空已接受事件后保存部分正文。
         // 消费者退出会关闭通道，解除背压，不能让取消丢弃本批已接收的前缀。
-        let result = events.send(event).await.map_err(|_| Error::Cancelled);
+        let result = tokio::select! {
+            biased;
+            result = events.reserve() => match result {
+                Ok(permit) => { permit.send(event); Ok(()) }
+                Err(_) => Err(Error::Cancelled),
+            },
+            _ = self.root_cancel.cancelled() => {
+                events.try_send(event).map_err(|_| Error::Cancelled)
+            },
+            _ = self.cancel.cancelled() => {
+                events.try_send(event).map_err(|_| Error::Cancelled)
+            },
+        };
         Ok(result)
     }
 }
