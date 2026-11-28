@@ -605,7 +605,7 @@ pub(super) async fn prepare(
         return Ok(());
     }
     let revision = *changes.borrow();
-    let plans = {
+    let mut plans = {
         let state = state.borrow();
         state
             .desktop
@@ -632,6 +632,14 @@ pub(super) async fn prepare(
             })
             .collect::<Vec<_>>()
     };
+    // 权威快照可在任何await使批次过期；先提交当前正文，防止chrome反复
+    // 消耗整批生命周期，让持续进度下的Tasks/Conversation永远排在队尾。
+    plans.sort_by_key(|(_, kind, ..)| {
+        matches!(
+            kind,
+            BufferKind::Header | BufferKind::Status | BufferKind::Agents
+        )
+    });
     let status = application.status().await.map_err(bridge)?;
     for (buffer, kind, agent, expected, query, previous) in plans {
         if *changes.borrow() != revision
