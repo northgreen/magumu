@@ -321,7 +321,8 @@ async fn run() -> Result<()> {
             (Journal::memory(), Snapshot::default())
         };
         let _registrations = tools.builtins()?;
-        let first_role = config.roles[0].name.clone();
+        let default_role = config.default_role()?.name.clone();
+        let default_workspace = workspace.clone();
         let manifests = config.components.clone();
         let provider_definitions = config.providers.clone();
         let knowledge = magumu::knowledge::open(&directories, &workspace, memory)?;
@@ -372,7 +373,7 @@ async fn run() -> Result<()> {
             client
                 .command(Command::CreateAgent {
                     name: "Builder".into(),
-                    role: first_role,
+                    role: default_role.clone(),
                     model,
                     workspace,
                 })
@@ -434,6 +435,7 @@ async fn run() -> Result<()> {
             } else {
                 let setup_application = application.clone();
                 let skill_client = client.clone();
+                let default_client = client.clone();
                 magumu_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
                     let parent = ui.owner_context();
                     manager.set_ui(parent.clone());
@@ -446,6 +448,14 @@ async fn run() -> Result<()> {
                         )
                         .await?;
                     manager.install_commands(&parent).await?;
+                    magumu::default_agent::install(
+                        &setup_application,
+                        &parent,
+                        default_client,
+                        default_role,
+                        default_workspace,
+                    )
+                    .await?;
                     sources::commands::install(&setup_application, &parent).await?;
                     sources::skills::commands::install(&setup_application, &parent, skill_client)
                         .await?;

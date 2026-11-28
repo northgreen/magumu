@@ -25,6 +25,38 @@ fn selection(root: &Path) -> ConfigSelection {
 }
 
 #[test]
+fn default_role_resolves_after_layered_role_replacement_and_null_reset() {
+    let temp = tempfile::tempdir().unwrap();
+    let selection = selection(temp.path());
+    let global = selection.directories.config.join("config.json");
+    let project = selection.project.join(".magumu/config.json");
+    write(&global, r#"{"default_role":"project-reader"}"#);
+    write(
+        &project,
+        r#"{"roles":[{
+            "name":"project-reader","system_prompt":"规则","tools":[]
+        }]}"#,
+    );
+    let loaded = load_config(&selection).unwrap();
+    assert_eq!(loaded.config.default_role().unwrap().name, "project-reader");
+    assert!(loaded.winners["/default_role"].ends_with("global/config.json"));
+    write(&project, r#"{"default_role":null}"#);
+    let loaded = load_config(&selection).unwrap();
+    assert_eq!(loaded.config.default_role().unwrap().name, "implementer");
+    write(&project, r#"{}"#);
+    assert_eq!(
+        load_config(&selection).unwrap_err().kind,
+        SourceErrorKind::InvalidConfig
+    );
+    write(&global, r#"{"default_role":3}"#);
+    write(&project, r#"{"default_role":null}"#);
+    assert_eq!(
+        load_config(&selection).unwrap_err().kind,
+        SourceErrorKind::InvalidConfig
+    );
+}
+
+#[test]
 fn reviewer_example_preserves_read_only_knowledge_access() {
     let role: magumu_agent::Role =
         serde_json::from_str(include_str!("../roles/reviewer.json")).unwrap();

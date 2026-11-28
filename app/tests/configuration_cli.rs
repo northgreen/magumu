@@ -27,6 +27,34 @@ fn success(output: &Output) {
     );
 }
 #[test]
+fn default_role_schema_and_check_use_existing_roles_before_startup() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let mut value = serde_json::to_value(Config::demo()).unwrap();
+    value["default_role"] = json!("reviewer");
+    let path = root.join("roles.json");
+    std::fs::write(&path, value.to_string()).unwrap();
+    success(&run(root, &["config", "check", "--config", "roles.json"]));
+    let output = run(root, &["config", "schema", "--config", "roles.json"]);
+    success(&output);
+    let schema: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let field = &schema["definitions"]["agent"]["properties"]["default_role"];
+    assert_eq!(field["enum"], json!([null, "implementer", "reviewer"]));
+    assert_eq!(field["default"], Value::Null);
+    assert!(field["description"].as_str().unwrap().contains("首次创建"));
+    assert_eq!(field["examples"], json!(["implementer", "reviewer"]));
+    for invalid in [json!("missing"), json!(""), json!(9)] {
+        value["default_role"] = invalid;
+        std::fs::write(&path, value.to_string()).unwrap();
+        let output = run(root, &["config", "check", "--config", "roles.json"]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("InvalidConfig"), "{error}");
+    }
+    assert!(!root.join("state").exists());
+    assert!(!root.join("home").exists());
+}
+#[test]
 fn schema_and_docs_export_the_declared_documentation_without_starting_the_app() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();

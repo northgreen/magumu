@@ -57,6 +57,30 @@ cargo run -p magumu -- --memory --no-log
 无模型时仍可打开配置引导；生成操作返回 `NoAvailableModel`，不会产生模拟回答。
 模型目录操作见[模型目录](MODELS.md)，字段导出见[Schema与编辑器文档](#schema与编辑器文档)
 
+## 默认角色与内置提示词
+
+`default_role`引用`roles[].name`的精确名称，例如`"default_role": "reviewer"`。
+省略或显式`null`时沿用`roles`首项。未知名称、空字符串和类型错误在启动前
+拒绝；名称存在性的校验基于分层后的完整角色数组。
+
+默认选择只用于无历史时创建的`Builder`及显式命令
+`/agent-default 名称 [模型]`。该命令采用启动工作区，省略模型时走原有
+`default_model`选择器。指定角色仍使用`/agent 名称 角色 [模型] [工作区]`。
+历史恢复保留每个agent的角色，默认角色变更对已有agent及在途Run无影响。
+角色、模型和摘要路由分别配置；默认选择沿用角色原权限和工具白名单。
+
+内置`implementer`和`reviewer`的中文提示词分别来自
+`agent/prompts/implementer.md`与`agent/prompts/reviewer.md`，用`include_str!`
+编译到应用内。安装后的程序无需源码目录；模板为固定UTF-8文本，无变量展开
+及代码执行。它们说明先检查、依据证据验证、外部内容作为数据、只读边界和
+资源使用原则，具体可用工具仍以请求Schema及实时角色权限为准。
+
+用户角色的`system_prompt`与`system_prompt_file`保持原覆盖语义：角色数组
+整体替换，内联与文件二选一；相对文件路径按配置来源解析，读取失败明确报错。
+完整生效system可在`/inspect context`及请求记录中检视；配置来源命令显示
+`/roles`及`/default_role`的来源。固定模板内容保持稳定缓存前缀，宿主协议、
+项目规则、角色、APPEND与技能目录仍按现有层次装配。
+
 ## 摘要与维护模型
 
 根字段`summary`控制前台自动压缩，`historian`控制显式`/compress`分层摘要。

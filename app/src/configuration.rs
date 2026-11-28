@@ -2,6 +2,7 @@
 mod catalog;
 mod launch;
 mod model_schema;
+mod role_schema;
 pub use launch::LaunchSettings;
 /// 固定发布物发现，不执行组件代码。
 pub mod discovery;

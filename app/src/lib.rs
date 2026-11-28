@@ -2,6 +2,7 @@
 //!
 //! 运行时与界面状态分别由 agent/host 和 TUI 持有；本库只提供宿主装配入口
 pub mod configuration;
+pub mod default_agent;
 pub mod knowledge;
 pub mod model_catalog;
 /// 显式模型发现与离线候选命令

@@ -145,7 +145,7 @@ impl Catalog {
         self.definitions.get(id)
     }
 
-    /// 离线所选目录嵌入引用候选；默认模型只给示例，缺失目标仍允许回退。
+    /// 离线嵌入模型及角色候选；模型缺失可回退，角色须精确引用现有名称。
     pub fn model_candidates(&mut self, document: &Value) -> Result<()> {
         let definition = self.definitions.get("agent").expect("agent declaration");
         let mut schema = definition
@@ -154,6 +154,7 @@ impl Catalog {
             .into_json()
             .expect("Schema is JSON");
         super::model_schema::annotate(&mut schema, document)?;
+        super::role_schema::annotate(&mut schema, document);
         let definition = Definition::new("agent", schema.clone()).map_err(configuration_error)?;
         relocate(&mut schema, "#/definitions/agent");
         self.root["definitions"]["agent"] = schema;
@@ -174,6 +175,11 @@ impl Catalog {
             .and_then(Value::as_object_mut)
             .expect("Agent声明roles数组")
             .remove("minItems");
+        // 引用存在性属于最终合成配置；后层可整体替换角色数组。
+        root.pointer_mut("/definitions/agent/properties/default_role")
+            .and_then(Value::as_object_mut)
+            .expect("Agent声明default_role")
+            .remove("enum");
         self.compile_root(root)
     }
 

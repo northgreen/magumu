@@ -10,6 +10,8 @@ Windows双产物打包入口`package.ps1`使用命名Mutex，路径按参数原�
 
 包名和二进制名 `magumu`。main.rs 负责单线程 Tokio 与 LocalSet、严格配置加载、模型适配器注册、内置工具注册守卫、日志恢复，以及 TUI 或无界面模式选择
 
+`default_agent.rs`在全局命令目录注册`/agent-default 名称 [模型]`，冻结启动配置的默认角色和工作区，经原Client::command创建；显式`/agent`及历史角色保持原选择。所选配置导出的Schema通过configuration/role_schema.rs将default_role限定为现角色名称或null
+
 `knowledge.rs`按repository身份在私有state/knowledge目录打开独立SQLite，--memory使用内存库；Git common-dir与JJ repo指针共享仓库事实。agent::knowledge负责实时来源授权、原文索引和ctx工具，KnowledgeBackground等待模型就绪后按严格knowledge配置决定是否spawn维护。默认关闭无后台HTTP，关闭先撤权取消再等待回收；用户合同见KNOWLEDGE.md
 
 `pty_knowledge.py`以Headless写库后真实重启，验证新agent读取共享事实但展开他人来源返回`Knowledge(Denied)`，再切回原agent核对精确原文；默认关闭维护时总计7次前台HTTP、零后台请求
