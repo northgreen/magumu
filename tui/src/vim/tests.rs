@@ -5,7 +5,7 @@ use magumu_agent::Snapshot;
 use proptest::prelude::*;
 use unicode_segmentation::UnicodeSegmentation;
 
-fn ui(text: &str) -> Ui {
+pub(super) fn ui(text: &str) -> Ui {
     let mut ui = Ui::empty(Snapshot::default());
     let mut content = AppBuffer::extension();
     content.kind = BufferKind::Editor;
@@ -16,19 +16,19 @@ fn ui(text: &str) -> Ui {
     ui.desktop.select_tab(tab).unwrap();
     ui.focus_window(window).unwrap();
     let config = serde_json::from_value(serde_json::json!({
-        "buffers":[{"buffer":"builtin.editor.*","mode":"vim"}]
+        "buffers":[{"buffer":"builtin.editor.0","mode":"vim"}]
     }))
     .unwrap();
     ui.configure_keymap(config).unwrap();
     ui.pane().editor.text = text.into();
     ui
 }
-fn keys(ui: &mut Ui, names: &[&str]) {
+pub(super) fn keys(ui: &mut Ui, names: &[&str]) {
     for key in names {
         key_action(ui, keymap::parse_key(key).unwrap()).unwrap();
     }
 }
-fn text(ui: &mut Ui) -> String {
+pub(super) fn text(ui: &mut Ui) -> String {
     ui.pane().editor.text.clone()
 }
 
@@ -38,7 +38,7 @@ fn table_driven_commands() {
         ("hello world", vec!["d", "w"], "world"),
         ("hello world", vec!["2", "d", "w"], ""),
         ("one\ntwo\nthree", vec!["2", "d", "d"], "three"),
-        ("one two", vec!["c", "w", "中", "Esc"], "中two"),
+        ("one two", vec!["c", "w", "中", "Esc"], "中 two"),
         ("中e\u{301}👩‍💻", vec!["l", "x"], "中👩‍💻"),
         ("abc", vec!["v", "l", "d"], "c"),
         ("one\ntwo", vec!["V", "y", "p"], "one\none\ntwo"),

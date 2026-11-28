@@ -380,6 +380,15 @@ impl Control {
                 }
             }
         }
+        if matches!(action.as_str(), "edit.copy" | "edit.paste") {
+            return super::editor::clipboard::invoke(
+                &self.application,
+                &self.root,
+                &self.state,
+                action == "edit.paste",
+            )
+            .await;
+        }
         if action.starts_with("edit.") && self.state.borrow().external_editor {
             return super::editor::external_key(
                 &self.application,

@@ -347,9 +347,15 @@ pub(crate) async fn accept(
         ui.pane().completion.path = None;
         return Err(Error::InvalidTransition("候选来源或编辑目标已变化".into()));
     }
+    if crate::vim::enabled(&ui) {
+        ui.pane().undo.split();
+    }
     let before = ui.edit_before();
     let pane = ui.pane();
     pane.completion.accept(&mut pane.editor);
     ui.edit_after(before);
+    if crate::vim::enabled(&ui) {
+        ui.pane().undo.split();
+    }
     Ok(())
 }

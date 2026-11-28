@@ -55,7 +55,8 @@ impl Default for Config {
 pub struct Mode {
     /// 未匹配键的处理；None沿继承链查找
     pub input: Option<InputBehavior>,
-    /// 父模式名，校验拒绝未知引用、环和过深继承
+    /// 父模式名，校验拒绝未知引用、环和过深继承。
+    /// 将默认edit的extends设为["vim"]显式启用Vim常用子集；省略保持普通编辑。
     pub extends: Vec<String>,
     /// 当前模式的显式绑定
     pub bindings: Vec<Binding>,

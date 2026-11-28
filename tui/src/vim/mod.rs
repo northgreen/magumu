@@ -2,8 +2,15 @@
 mod engine;
 mod integration;
 mod motion;
+pub(crate) mod paint;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_latency;
+#[cfg(test)]
+mod tests_more;
+#[cfg(test)]
+mod tests_transactions;
 pub(crate) mod undo;
 use crossterm::event::KeyEvent;
 
@@ -14,6 +21,11 @@ pub(crate) enum Mode {
     Insert,
     Visual,
     VisualLine,
+}
+#[derive(Clone, Default)]
+pub(crate) struct Register {
+    pub(crate) text: String,
+    pub(crate) linewise: bool,
 }
 #[derive(Clone, Copy, Debug)]
 struct Operator {
@@ -39,6 +51,9 @@ pub(crate) struct State {
     recording: Vec<Input>,
     changed: bool,
     replay: bool,
+    insert_count: usize,
+    insert_keys: Vec<KeyEvent>,
+    error: Option<String>,
     pub(crate) revision: u64,
 }
 impl State {
@@ -49,7 +64,8 @@ impl State {
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "VISUAL LINE",
         };
-        let operator = self.pending.map_or(String::new(), |p| p.key.to_string());
+        let operator =
+            self.pending.map_or(String::new(), |p| p.key.to_string());
         let count = if self.count == 0 {
             String::new()
         } else {
@@ -73,4 +89,7 @@ impl State {
         self.changed = false;
     }
 }
-pub(crate) use integration::{enabled, key, paste, record, route, status, updated};
+pub(crate) use integration::{
+    changes_text, copied, enabled, key, moved, paste, record, route, status,
+    tracks, updated,
+};

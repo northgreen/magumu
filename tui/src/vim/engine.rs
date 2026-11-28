@@ -5,7 +5,12 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl State {
     /// 返回 true 只表示明确提交；字素操作始终修改唯一 Editor。
-    pub(super) fn feed(&mut self, editor: &mut Editor, undo: &mut Undo, key: KeyEvent) -> bool {
+    pub(super) fn feed(
+        &mut self,
+        editor: &mut Editor,
+        undo: &mut Undo,
+        key: KeyEvent,
+    ) -> bool {
         if key.code == KeyCode::Char('.') && self.mode == Mode::Normal {
             self.repeat(editor, undo);
             return false;
@@ -14,12 +19,21 @@ impl State {
             self.recording.push(Input::Key(key));
         }
         let submit = self.step(editor, undo, key);
-        if self.mode == Mode::Normal && self.pending.is_none() && !self.goto && self.count == 0 {
+        if self.mode == Mode::Normal
+            && self.pending.is_none()
+            && !self.goto
+            && self.count == 0
+        {
             self.finish();
         }
         submit
     }
-    pub(super) fn paste(&mut self, editor: &mut Editor, undo: &mut Undo, text: &str) {
+    pub(super) fn paste(
+        &mut self,
+        editor: &mut Editor,
+        undo: &mut Undo,
+        text: &str,
+    ) {
         undo.split();
         editor.insert(text);
         self.changed = true;
@@ -32,18 +46,38 @@ impl State {
         }
     }
     fn repeat(&mut self, editor: &mut Editor, undo: &mut Undo) {
-        let count = self.count.max(1);
+        let count = self.count;
         self.reset_pending();
         self.recording.clear();
+        let mut inputs = self.last.clone();
+        if count > 0 {
+            while matches!(
+                inputs.first(),
+                Some(Input::Key(KeyEvent {
+                    code: KeyCode::Char('0'..='9'),
+                    ..
+                }))
+            ) {
+                inputs.remove(0);
+            }
+            for c in count.to_string().chars().rev() {
+                inputs.insert(
+                    0,
+                    Input::Key(KeyEvent::new(
+                        KeyCode::Char(c),
+                        KeyModifiers::NONE,
+                    )),
+                );
+            }
+        }
         self.replay = true;
-        for _ in 0..count {
-            for input in self.last.clone() {
-                match input {
-                    Input::Key(key) => {
-                        self.feed(editor, undo, key);
-                    }
-                    Input::Paste(text) => self.paste(editor, undo, &text),
+        undo.split();
+        for input in inputs {
+            match input {
+                Input::Key(key) => {
+                    self.feed(editor, undo, key);
                 }
+                Input::Paste(text) => self.paste(editor, undo, &text),
             }
         }
         self.replay = false;
@@ -52,30 +86,53 @@ impl State {
     fn step(&mut self, e: &mut Editor, undo: &mut Undo, key: KeyEvent) -> bool {
         if key.code == KeyCode::Esc {
             if self.mode == Mode::Insert {
-                e.left();
+                let inputs = std::mem::take(&mut self.insert_keys);
+                if inputs.len().saturating_mul(self.insert_count) > 65536 {
+                    self.error = Some("插入重复超过65536个动作预算".into());
+                    return false;
+                }
+                for _ in 1..self.insert_count {
+                    for key in &inputs {
+                        self.insert(e, *key);
+                    }
+                }
+                self.insert_count = 1;
+                if e.cursor > motion::line_start(&e.text, e.cursor) {
+                    e.left();
+                }
             }
             self.mode = Mode::Normal;
             self.reset_pending();
-            undo.split();
             motion::clamp(e);
             return false;
         }
         if self.mode == Mode::Insert {
+            self.insert_keys.push(key);
             return self.insert(e, key);
         }
         motion::clamp(e);
         if key.code == KeyCode::Enter {
-            return true;
+            return self.mode == Mode::Normal;
         }
-        if key.code == KeyCode::Char('r') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        if key.code == KeyCode::Char('r')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+        {
             for _ in 0..self.take_count() {
                 undo.restore(e, true);
             }
             motion::clamp(e);
             return false;
         }
-        let KeyCode::Char(c) = key.code else {
-            return false;
+        let c = match key.code {
+            KeyCode::Char(c) => c,
+            KeyCode::Left | KeyCode::Backspace => 'h',
+            KeyCode::Right => 'l',
+            KeyCode::Up => 'k',
+            KeyCode::Down => 'j',
+            KeyCode::Home => '0',
+            KeyCode::End => '$',
+            KeyCode::Delete => 'x',
+            _ => return false,
         };
         if key
             .modifiers
@@ -123,7 +180,9 @@ impl State {
     }
     fn normal(&mut self, e: &mut Editor, undo: &mut Undo, c: char) {
         if c.is_ascii_digit() && (c != '0' || self.count > 0) {
-            self.count = (self.count.saturating_mul(10) + (c as usize - '0' as usize)).min(10000);
+            self.count = (self.count.saturating_mul(10)
+                + (c as usize - '0' as usize))
+                .min(10000);
             return;
         }
         if c == 'g' && !self.goto {
@@ -158,15 +217,26 @@ impl State {
             return;
         }
         if motion::apply(e, c, count) {
+            motion::clamp(e);
             return;
         }
         self.command(e, undo, c, count);
     }
-    fn command(&mut self, e: &mut Editor, undo: &mut Undo, c: char, count: usize) {
+    fn command(
+        &mut self,
+        e: &mut Editor,
+        undo: &mut Undo,
+        c: char,
+        count: usize,
+    ) {
         match c {
             'i' | 'a' | 'I' | 'A' | 'o' | 'O' => {
                 match c {
-                    'a' => e.right(),
+                    'a' => {
+                        if e.cursor < motion::line_end(&e.text, e.cursor) {
+                            e.right();
+                        }
+                    }
                     'I' => {
                         motion::apply(e, '^', 1);
                     }
@@ -185,6 +255,8 @@ impl State {
                     _ => {}
                 }
                 undo.split();
+                self.insert_count = count;
+                self.insert_keys.clear();
                 self.mode = Mode::Insert;
             }
             'v' | 'V' => {
@@ -219,14 +291,30 @@ impl State {
             _ => self.reset_pending(),
         }
     }
-    fn operator(&mut self, e: &mut Editor, op: Operator, c: char, count: usize) {
+    fn operator(
+        &mut self,
+        e: &mut Editor,
+        op: Operator,
+        c: char,
+        count: usize,
+    ) {
         let count = op.count.saturating_mul(count).min(10000);
         if c == op.key {
             self.operate(e, op.key, motion::lines(e, count), true);
             return;
         }
         let start = e.cursor;
-        if !motion::apply(e, c, count) {
+        let motion_key = if op.key == 'c'
+            && c == 'w'
+            && !e.text[e.cursor..].starts_with(char::is_whitespace)
+        {
+            'e'
+        } else {
+            c
+        };
+        if op.key == 'c' && c == 'w' && motion_key == 'e' {
+            e.cursor = motion::change_word(&e.text, e.cursor, count);
+        } else if !motion::apply(e, motion_key, count) {
             return;
         }
         let end = e.cursor;
@@ -239,12 +327,12 @@ impl State {
             if range.end < e.text.len() {
                 range.end += 1;
             }
-        } else if matches!(c, 'e' | '$') {
+        } else if matches!(motion_key, 'e' | '$') {
             range.end = motion::next(&e.text, range.end);
         }
         self.operate(e, op.key, range, linewise);
     }
-    fn selection(&self, e: &Editor) -> std::ops::Range<usize> {
+    pub(crate) fn selection(&self, e: &Editor) -> std::ops::Range<usize> {
         let mut start = self.anchor.min(e.cursor).min(e.text.len());
         let mut end = self.anchor.max(e.cursor).min(e.text.len());
         if self.mode == Mode::VisualLine {
@@ -258,12 +346,25 @@ impl State {
         }
         start..end
     }
-    fn operate(&mut self, e: &mut Editor, op: char, range: std::ops::Range<usize>, lines: bool) {
+    fn operate(
+        &mut self,
+        e: &mut Editor,
+        op: char,
+        mut range: std::ops::Range<usize>,
+        lines: bool,
+    ) {
         self.register = e.text[range.clone()].into();
         self.linewise = lines;
+        if lines && !self.register.ends_with('\n') {
+            self.register.push('\n');
+        }
+        if op == 'd' && lines && range.end == e.text.len() && range.start > 0 {
+            range.start -= 1;
+        }
         e.cursor = range.start;
         if op != 'y' {
-            let replacement = if op == 'c' && lines && range.end < e.text.len() {
+            let replacement = if op == 'c' && lines && range.end < e.text.len()
+            {
                 "\n"
             } else {
                 ""
@@ -286,10 +387,13 @@ impl State {
             return;
         }
         if self.register.len().saturating_mul(count) > 8 * 1024 * 1024 {
+            self.error = Some("寄存器放置超过8MiB预算".into());
             return;
         }
         if self.linewise {
-            if after {
+            if e.text.is_empty() {
+                e.cursor = 0;
+            } else if after {
                 e.end();
                 if e.cursor < e.text.len() {
                     e.right();

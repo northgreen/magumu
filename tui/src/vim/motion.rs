@@ -61,7 +61,9 @@ fn word(text: &str, mut at: usize, key: char) -> usize {
             at = next(text, at);
         }
         let kind = class(text, at);
-        while at < text.len() && next(text, at) < text.len() && class(text, next(text, at)) == kind
+        while at < text.len()
+            && next(text, at) < text.len()
+            && class(text, next(text, at)) == kind
         {
             at = next(text, at);
         }
@@ -86,7 +88,9 @@ pub(super) fn apply(editor: &mut Editor, key: char, count: usize) -> bool {
                 }
             }
             'j' | 'k' => editor.vertical(key == 'j'),
-            'w' | 'b' | 'e' => editor.cursor = word(&editor.text, editor.cursor, key),
+            'w' | 'b' | 'e' => {
+                editor.cursor = word(&editor.text, editor.cursor, key)
+            }
             '0' => editor.home(),
             '^' => {
                 editor.home();
@@ -105,7 +109,6 @@ pub(super) fn apply(editor: &mut Editor, key: char, count: usize) -> bool {
             _ => unreachable!(),
         }
     }
-    clamp(editor);
     true
 }
 pub(super) fn lines(editor: &Editor, count: usize) -> std::ops::Range<usize> {
@@ -118,4 +121,18 @@ pub(super) fn lines(editor: &Editor, count: usize) -> std::ops::Range<usize> {
         }
     }
     start..end
+}
+pub(super) fn change_word(text: &str, mut at: usize, count: usize) -> usize {
+    for _ in 1..count {
+        at = word(text, at, 'w');
+    }
+    let kind = class(text, at);
+    while at < text.len() {
+        let following = next(text, at);
+        if following == text.len() || class(text, following) != kind {
+            break;
+        }
+        at = following;
+    }
+    at
 }

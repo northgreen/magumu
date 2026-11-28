@@ -23,6 +23,10 @@ pub fn keymap_schema() -> serde_json::Value {
         "description":"编辑器使用的Schema URI，仅为文档关联；运行时不会访问网络。",
         "type":"string"
     });
+    schema["examples"] = serde_json::json!([
+        {"modes":{"edit":{"extends":["vim"]}}},
+        {"buffers":[{"buffer":"builtin.editor.2","mode":"vim"}]}
+    ]);
     schema
 }
 

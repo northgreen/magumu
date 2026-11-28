@@ -5,6 +5,9 @@ use composition_compat::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use magumu_agent::{Application, Error, Result};
+pub(crate) mod clipboard;
+#[cfg(test)]
+mod clipboard_tests;
 /// 外部语义编辑策略接口；本地编辑不逐键创建RPC
 pub const INTERFACE: &str = "ui.editor/v2";
 #[cfg(test)]
@@ -149,7 +152,7 @@ impl EditorPolicy {
     }
 }
 /// 外部编辑策略接收规范化的语义事件，用户物理键位不改变策略的动作含义
-pub(super) fn semantic_event(
+pub(crate) fn semantic_event(
     action: &str,
     args: &serde_json::Value,
     fallback: KeyEvent,

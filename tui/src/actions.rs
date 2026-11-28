@@ -67,6 +67,8 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "candidate.dismiss",
         "edit.insert",
         "edit.vim",
+        "edit.copy",
+        "edit.paste",
         "edit.submit",
         "edit.paste_image",
         "edit.remove_image",
@@ -132,7 +134,14 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
             "动作与焦点Buffer不符：{id}"
         )));
     }
-    let before = if matches!(id, "ui.command.start" | "palette.submit") {
+    if crate::vim::enabled(ui)
+        && (matches!(id, "candidate.accept" | "candidate.submit")
+            || id.starts_with("edit.history."))
+    {
+        ui.pane().undo.split();
+    }
+    let movement = id == "edit.vim" && !crate::vim::changes_text(ui, args);
+    let before = if movement || matches!(id, "ui.command.start" | "palette.submit") {
         None
     } else {
         ui.edit_before()
@@ -147,6 +156,9 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
         );
     }
     ui.edit_after(before);
+    if movement {
+        crate::vim::moved(ui);
+    }
     if crate::vim::enabled(ui) && (id.starts_with("candidate.") || id.starts_with("edit.history."))
     {
         ui.pane().undo.split();

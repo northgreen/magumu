@@ -62,7 +62,7 @@ impl Ui {
         let after = pane.editor.text.clone();
         let cursor = pane.editor.cursor;
         if before != after {
-            if crate::vim::enabled(self) {
+            if crate::vim::tracks(self, buffer) {
                 crate::vim::record(self, window, buffer, before.clone());
             }
             let mut prefix = before
@@ -122,7 +122,7 @@ impl Ui {
             let _ = self.desktop.update_buffer(buffer, |_| {});
         }
         self.save_cursor();
-        if crate::vim::enabled(self) {
+        if crate::vim::tracks(self, buffer) {
             crate::vim::updated(self, window, buffer);
         }
     }
@@ -170,6 +170,9 @@ impl Ui {
                 return Ok(());
             }
             self.focus_window(parent)?;
+            if crate::vim::enabled(self) {
+                self.pane().undo.split();
+            }
             let before = self.edit_before();
             let pane = self.pane();
             let count = pane.completion.candidates(&pane.editor).len();
@@ -181,6 +184,9 @@ impl Ui {
                 pane.completion.accept(&mut pane.editor);
             }
             self.edit_after(before);
+            if crate::vim::enabled(self) {
+                self.pane().undo.split();
+            }
             return Ok(());
         }
         if window.focusable {

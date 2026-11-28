@@ -550,7 +550,19 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 image.bytes
             ));
         }
-        frame.render_widget(Paragraph::new(input).scroll((scroll, 0)), inner);
+        let selected =
+            crate::vim::paint::selected(ui, id, &editor, width, theme(ui).style("ui.mode"));
+        let paragraph = if let Some(mut selected) = selected {
+            let wrapped = editor.wrapped_lines(width).join("\n");
+            let suffix = input.strip_prefix(&wrapped).unwrap_or("");
+            if let Some(line) = selected.lines.last_mut() {
+                line.spans.push(ratatui::text::Span::raw(suffix.to_owned()));
+            }
+            Paragraph::new(selected)
+        } else {
+            Paragraph::new(input)
+        };
+        frame.render_widget(paragraph.scroll((scroll, 0)), inner);
         if focused
             && row >= scroll as usize
             && row < (scroll as usize + height)

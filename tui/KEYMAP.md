@@ -86,6 +86,42 @@ when支持editable、modal、agent布尔条件和精确mode名称，例如`"when
 
 旧扁平键位、根version、未知字段及重复字段均会被拒绝
 
+### Vim常用编辑子集
+
+默认维持直接输入。用以下严格无版本Keymap显式启用；所有可编辑窗口首次进入Normal：
+
+```json
+{"modes":{"edit":{"extends":["vim"]}}}
+```
+
+也可只给一个准确Buffer语义键设置`mode: "vim"`，例如
+`{"buffers":[{"buffer":"builtin.editor.2","mode":"vim"}]}`。
+Buffer规则是精确名称匹配；`*`没有通配含义。`/keymap`可查看当前目录。
+配置Schema公开这两个示例，拒绝未知字段、错误类型和继承环；无需用户version。
+
+支持Normal、Insert、Visual、VisualLine；状态栏显示有效模式和待完成的操作/计数。
+`h/j/k/l/w/b/e/0/^/$/gg/G`移动，`i/a/I/A/o/O`插入，`x`删除，
+`d/c/y`配合运动或`dd/cc/yy`操作整行；前置和运动计数相乘，最大10000。
+`v/V`切换字符/行选区，`p/P`放置共享Buffer匿名寄存器，`u/Ctrl+r`撤销/重做，
+`.`重复最近一次修改，前置计数覆盖原修改的前置计数。Visual按字素绘制，沿用
+主题`ui.mode`，输出窗口的只读Visual与编辑策略相互独立。
+
+Insert内Enter换行，Normal内Enter提交。`Ctrl+s`是两种模式均可用的明确提交动作；
+通过Keymap重绑`edit.submit`可替换它，终端无需提供Ctrl+Enter。
+Esc先关闭补全，再返回Normal。`Ctrl+d`退出、`Ctrl+c`清草稿/取消依旧优先。
+Bracketed paste始终插入原文；插入会话、operator、补全应用、粘贴各自是撤销事务。
+正文与最多128项/8MiB的撤销日志归Buffer；Window分别保存模式、光标和半截操作。
+其他窗口修改后，过期Visual范围及半截operator失效；共享寄存器可跨窗口yank/put。
+
+`Alt+y`调用`edit.copy`，复制Visual原文或整个草稿；`Alt+p`调用`edit.paste`，
+通过可替换`ui.clipboard/v1`读写平台UTF-8文本。平台失败显示明确类型，复制失败保留
+Visual选区。异步返回核对原Window/Buffer/revision/字节光标。普通`y/p`使用Buffer
+匿名寄存器，平台剪贴板仅由显式动作访问；平台读取以一次原文粘贴事务提交。
+
+这是明确的常用子集：Ex、宏、具名寄存器、text objects、块选择与多光标未提供。
+实现保留原字素Editor；2026年核验modalkit0.0.32的官方按键层与EditRope执行层后，
+此处采用宿主可审计的小状态机，保持Buffer正文与撤销的唯一权威。
+
 ### 平滑滚动
 
 滚轮与PageUp/Down默认平滑，单行键、`ui.scroll`及定位保持即时。

@@ -99,6 +99,8 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
                 }
             }
             if crate::vim::route(ui, key, Some(&action)) {
+                let key =
+                    crate::components::editor::semantic_event(&action, &args, key).unwrap_or(key);
                 return Some((
                     "edit.vim".into(),
                     serde_json::json!({"key": crate::keymap::key_name(key)}),

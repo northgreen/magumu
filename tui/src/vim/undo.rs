@@ -15,23 +15,39 @@ pub(crate) struct Undo {
     restoring: bool,
 }
 impl Undo {
+    pub(crate) fn completed(&mut self) {
+        self.restoring = false;
+    }
     pub(crate) fn split(&mut self) {
         self.group = None;
     }
-    pub(crate) fn record(&mut self, text: String, cursor: usize, window: WindowId, insert: bool) {
+    pub(crate) fn record(
+        &mut self,
+        text: String,
+        cursor: usize,
+        window: WindowId,
+        insert: bool,
+    ) {
         if std::mem::take(&mut self.restoring) {
             return;
         }
+        self.future.clear();
         if self.group != Some(window) {
             self.past.push(Snapshot { text, cursor });
             self.trim();
         }
-        self.future.clear();
         self.group = insert.then_some(window);
     }
     fn trim(&mut self) {
         let mut size: usize = self.past.iter().map(|s| s.text.len()).sum();
-        while self.past.len() > 128 || size > 8 * 1024 * 1024 {
+        size += self.future.iter().map(|s| s.text.len()).sum::<usize>();
+        while self.past.len() + self.future.len() > 128
+            || size > 8 * 1024 * 1024
+        {
+            if !self.future.is_empty() {
+                size -= self.future.remove(0).text.len();
+                continue;
+            }
             size -= self.past.remove(0).text.len();
         }
     }
@@ -51,5 +67,6 @@ impl Undo {
             editor.history_index = None;
             self.restoring = true;
         }
+        self.trim();
     }
 }
