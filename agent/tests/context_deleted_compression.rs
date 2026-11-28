@@ -114,12 +114,9 @@ async fn exercise(explicit: bool) {
     config.roles[1].system_prompt = "只读审查，保留来源与原文".into();
     // 固定原有工具成本：新增知识Schema可触发硬预算摘录，反而跳过压缩阈值。
     // 本用例保留原墓碑/连续后缀与实际双请求断言，知识权限另由wiring验证。
-    config.roles[1]
-        .tools
-        .retain(|name| {
-            !matches!(name.as_str(), "ctx_memory" | "ctx_note")
-                && !name.starts_with("resource.")
-        });
+    config.roles[1].tools.retain(|name| {
+        !matches!(name.as_str(), "ctx_memory" | "ctx_note") && !name.starts_with("resource.")
+    });
     config.context_limit = 33000;
     config.output_reserve = 2000;
     let client = start(config, models, Tools::default(), journal, snapshot).unwrap();

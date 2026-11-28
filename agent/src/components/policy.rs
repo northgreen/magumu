@@ -221,13 +221,19 @@ pub enum Answer {
 }
 pub(crate) async fn install(application: &Application, client: Client) -> Result<()> {
     application
-        .install::<PolicyAssembly>(PolicyAssemblyInputs { client })
+        .install::<PolicyAssembly>(PolicyAssemblyInputs {
+            client: client.clone(),
+        })
+        .await
+        .map_err(bridge)?;
+    application
+        .install::<PermissionAssembly>(PermissionAssemblyInputs { client })
         .await
         .map_err(bridge)?;
     Ok(())
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![contract(), PermissionControl::contract()],exports=export_policy_assembly)]
+#[component(contracts=vec![contract()],exports=export_policy_assembly)]
 struct PolicyAssembly {
     #[inject]
     _coordinator: super::coordinator::CoordinatorServiceClient,
@@ -239,13 +245,36 @@ fn export_policy_assembly(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    Ok(vec![
-        Rc::new(PermissionControl {
-            client: instance.client.clone(),
-        })
-        .export(&executor, owner.clone())?,
-        export_policy(&executor, owner, instance.client.clone())?,
-    ])
+    Ok(vec![export_policy(
+        &executor,
+        owner,
+        instance.client.clone(),
+    )?])
+}
+
+// 可信控制与可替换授权门面分别持有代码owner，共享唯一Coordinator状态。
+// 替换授权实现不能连带撤销用户的管理入口。
+#[derive(composition_host::Component)]
+#[component(
+    contracts = vec![PermissionControl::contract()],
+    exports = export_permission_assembly
+)]
+struct PermissionAssembly {
+    #[inject]
+    _coordinator: super::coordinator::CoordinatorServiceClient,
+    #[input]
+    client: Client,
+}
+
+fn export_permission_assembly(
+    instance: Rc<PermissionAssembly>,
+    owner: GuestContext,
+    executor: LocalExecutor,
+) -> composition_compat::Result<Vec<Object>> {
+    let service = Rc::new(PermissionControl {
+        client: instance.client.clone(),
+    });
+    Ok(vec![service.export(&executor, owner)?])
 }
 fn export_policy(
     executor: &LocalExecutor,

@@ -119,13 +119,8 @@ async fn scenario() {
     // 固定足够的对话预算，七轮HTTP只验证资源流程，摘要另有专门回归。
     config.context_limit = 131072;
     let role = &mut config.agent.roles[0];
-    role.tools.extend(
-        [
-            "test.grow",
-            "test.clean",
-        ]
-        .map(String::from),
-    );
+    role.tools
+        .extend(["test.grow", "test.clean"].map(String::from));
     role.confirm_write = false;
     role.manage = true;
     config.agent.resources.task_disk_bytes = NonZeroU64::new(4096).unwrap();

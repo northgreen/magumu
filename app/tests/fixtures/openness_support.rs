@@ -146,6 +146,11 @@ pub async fn check_product_contracts() {
         CallbackProbe::contract(),
     ];
     let mut old = BTreeMap::new();
+    let control_name = magumu_agent::components::policy::PermissionControl::contract()
+        .interface
+        .key();
+    let original_control = app.provider(&control_name).await.unwrap();
+    assert!(original_control.is_some());
     for contract in &provides {
         let name = contract.interface.key();
         old.insert(name.clone(), app.provider(&name).await.ok().flatten());
@@ -163,6 +168,7 @@ pub async fn check_product_contracts() {
         .unwrap()
         .unwrap();
     let instance = graph.replace(revision, candidate).await.unwrap().unwrap();
+    assert_eq!(app.provider(&control_name).await.unwrap(), original_control);
     for (name, previous) in old {
         assert_ne!(app.provider(&name).await.unwrap(), previous, "{name}");
     }
