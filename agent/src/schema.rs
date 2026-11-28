@@ -11,6 +11,7 @@ pub fn check_schema(schema: &Value) -> Result<()> {
             "$schema",
             "type",
             "description",
+            "examples",
             "properties",
             "required",
             "additionalProperties",
@@ -50,6 +51,15 @@ pub fn check_schema(schema: &Value) -> Result<()> {
         return Err(Error::Configuration(
             "schema description must be string".into(),
         ));
+    }
+    if let Some(examples) = obj.get("examples") {
+        let examples = examples
+            .as_array()
+            .ok_or_else(|| Error::Configuration("schema examples must be array".into()))?;
+        for example in examples {
+            validate_at(schema, example, "examples")
+                .map_err(|_| Error::Configuration("invalid schema example".into()))?;
+        }
     }
     for (key, allowed) in [
         ("properties", ty == "object"),

@@ -3,7 +3,11 @@
 //! 写入开始后的失败可能已有副作用，返回 PartialEffects，调用方不能盲目重试
 use super::*;
 
-pub(super) struct Builtin(pub(super) &'static str, pub(super) crate::AttachmentStore);
+pub(super) struct Builtin(
+    pub(super) &'static str,
+    pub(super) crate::AttachmentStore,
+    pub(super) Rc<RefCell<Option<crate::Application>>>,
+);
 impl Tool for Builtin {
     fn execute_content(
         &self,
@@ -18,9 +22,12 @@ impl Tool for Builtin {
     }
     fn execute(&self, ctx: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
         let name = self.0;
+        let application = self.2.borrow().clone();
         Box::pin(async move {
             if name == "process.exec" {
-                return execute_process(ctx, args).await;
+                let application =
+                    application.ok_or_else(|| Error::Protocol("进程工具缺少已绑定宿主".into()))?;
+                return execute_process(ctx, args, application).await;
             }
             let path = crate::components::workspace::resolve_tool(
                 &ctx,
@@ -182,7 +189,11 @@ async fn search(ctx: &ToolContext, path: PathBuf, query: &str) -> Result<Value> 
     }
     Ok(json!({"matches":matches,"truncated":visited>10000}))
 }
-async fn execute_process(ctx: ToolContext, args: Value) -> Result<Value> {
+async fn execute_process(
+    ctx: ToolContext,
+    args: Value,
+    application: crate::Application,
+) -> Result<Value> {
     use tokio::io::AsyncReadExt;
     let mut command = tokio::process::Command::new(args["program"].as_str().unwrap_or(""));
     command
@@ -202,6 +213,14 @@ async fn execute_process(ctx: ToolContext, args: Value) -> Result<Value> {
     command.process_group(0);
     let mut child = command.spawn()?;
     let pid = child.id();
+    if let Some(pid) = pid
+        && let Err(error) = crate::resources::child(&application, ctx.run, pid).await
+    {
+        terminate_group(Some(pid)).await;
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Err(error);
+    }
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let progress = ctx.progress.clone();

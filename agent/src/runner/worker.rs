@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
 impl Worker {
-    async fn send(&self, event: WorkerEvent) -> Result<()> {
+    pub(crate) async fn send(&self, event: WorkerEvent) -> Result<()> {
         self.client
             .tx
             .send(Input::Worker(event))
@@ -130,7 +130,7 @@ impl Worker {
                 let worker = worker.borrow_mut().take();
                 Box::pin(async move {
                     let result = match worker {
-                        Some(worker) => worker.loop_run().await,
+                        Some(worker) => crate::resources::run(&worker).await,
                         None => Err(Error::Protocol("Run执行入口已消费，不能重放".into())),
                     };
                     Ok(composition_compat::Effect::read(
@@ -301,9 +301,10 @@ impl Worker {
         }
         Ok(next)
     }
-    async fn loop_run(&self) -> Result<()> {
+    pub(crate) async fn loop_run(&self) -> Result<()> {
         let mut seen_calls = std::collections::BTreeSet::new();
         for _ in 0..self.max_steps {
+            crate::resources::boundary(self).await?;
             if self.cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
@@ -642,11 +643,24 @@ impl Worker {
                 move || {
                     Box::pin(async move {
                         match crate::components::policy::authorize(
-                            &client, run, check_spec, check_call, true,
+                            &client,
+                            run,
+                            check_spec.clone(),
+                            check_call,
+                            true,
                         )
                         .await?
                         {
-                            Authorization::Allowed => Ok(()),
+                            Authorization::Allowed => {
+                                if matches!(
+                                    check_spec.permission,
+                                    Permission::Write | Permission::Execute
+                                ) && !check_spec.name.starts_with("resource.")
+                                {
+                                    crate::resources::admit(&client.application(), run).await?;
+                                }
+                                Ok(())
+                            }
                             _ => Err(Error::PermissionDenied(
                                 "authorization changed while queued".into(),
                             )),

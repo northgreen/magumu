@@ -258,6 +258,7 @@ pub(crate) struct Engine {
     pub stop_waiters: Vec<oneshot::Sender<Result<()>>>,
     pub lua: LuaTools,
     pub registrations: BTreeMap<String, Registration>,
+    pub _resource_registrations: Vec<Registration>,
     pub storage_error: Option<Error>,
 }
 pub(crate) struct HistorianJob {
@@ -414,6 +415,7 @@ fn start_host_with_knowledge(
     };
     let lua = LuaTools::in_application(application.clone())?;
     let registrations = BTreeMap::new();
+    let resource_registrations = crate::resources::register(&tools, &client)?;
     for definition in &config.lua_tools {
         snapshot.lua_tools.retain(|d| d.name != definition.name);
         snapshot.lua_tools.push(definition.clone());
@@ -461,6 +463,7 @@ fn start_host_with_knowledge(
         stop_waiters: vec![],
         lua,
         registrations,
+        _resource_registrations: resource_registrations,
         storage_error: None,
     };
     tokio::task::spawn_local(async move {
@@ -549,6 +552,13 @@ fn start_host_with_knowledge(
         }
         if !engine.stopping
             && let Err(error) = crate::components::workspace::install(&application).await
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
+        }
+        if !engine.stopping
+            && let Err(error) =
+                crate::resources::install(&application, engine.config.resources.clone()).await
         {
             engine.storage_error = Some(error);
             engine.stopping = true;

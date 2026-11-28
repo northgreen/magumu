@@ -129,6 +129,12 @@ impl Engine {
             },
         );
         let worker = crate::runner::Worker {
+            resource_project: self.snapshot.sessions[&a.session]
+                .recovery
+                .project
+                .id
+                .clone(),
+            resource_lease: self.snapshot.runs[&id].lease,
             run: id,
             agent: a,
             task,

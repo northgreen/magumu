@@ -9,6 +9,15 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    ResourceRecord {
+        status: crate::resources::Status,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    ResourceNotice {
+        run: Id,
+        revision: u64,
+        active: bool,
+    },
     Knowledge {
         publication: magumu_knowledge::Publication,
         reply: oneshot::Sender<Result<()>>,
@@ -117,6 +126,8 @@ pub(crate) enum Authorization {
     Special(Value),
 }
 pub(crate) struct Worker {
+    pub resource_project: String,
+    pub resource_lease: u64,
     pub run: Id,
     pub agent: Agent,
     pub task: Id,
@@ -151,6 +162,36 @@ impl Engine {
             return;
         }
         match event {
+            WorkerEvent::ResourceRecord { status, reply } => {
+                let run = status.owner.run;
+                let valid = self.snapshot.runs.get(&run).is_some_and(|execution| {
+                    execution.agent == status.owner.agent
+                        && execution.task == status.owner.task
+                        && execution.lease == status.owner.lease
+                });
+                if !valid {
+                    let _ = reply.send(Err(Error::Cancelled));
+                } else {
+                    self.snapshot.resources.insert(run, status);
+                    self.publish(EventKind::Changed);
+                    self.confirm(reply, Ok(()));
+                }
+            }
+            WorkerEvent::ResourceNotice {
+                run,
+                revision,
+                active,
+            } => {
+                self.snapshot.notices.push(format!(
+                    "资源观测 Run {run} 修订 {revision}：{}",
+                    if active {
+                        "达到阈值，请清理或请求扩容"
+                    } else {
+                        "告警解除"
+                    }
+                ));
+                self.publish(EventKind::Changed);
+            }
             WorkerEvent::Knowledge { publication, reply } => {
                 let result = self.consume_knowledge(publication);
                 self.confirm(reply, result);

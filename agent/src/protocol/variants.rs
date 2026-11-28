@@ -57,7 +57,8 @@ tuples [Configuration(message: String), Unknown(message: String), InvalidTransit
     PermissionDenied(message: String), ToolUnavailable(name: String), InvalidArguments(message: String),
     InvalidOutput(message: String), Model(message: String), Io(message: String), PartialEffects(message: String),
     Protocol(message: String), Knowledge(error: magumu_knowledge::Error),
-    PermissionRejected(denial: crate::permission::PermissionDenied)],
+    PermissionRejected(denial: crate::permission::PermissionDenied),
+    Resource(error: crate::resources::ResourceError)],
 records [
     Conflict { expected: u64, actual: u64 },
     ModelIncomplete { reason: String }, ModelTransport { phase: ModelTimeoutPhase },

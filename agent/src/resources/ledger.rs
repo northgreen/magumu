@@ -1,0 +1,292 @@
+//! 纯内存预留权威；重复 request 是设置绝对额度，避免重试重复预留。
+use super::{
+    ResourceSettings,
+    sensor::{DiskObservation, ProcessObservation},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf};
+
+/// 可信宿主冻结的身份；模型参数中没有这些字段。
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "agent.resource_owner", version = 1)]
+pub struct Owner {
+    /// 稳定项目身份，由宿主指定。
+    pub project: String,
+    /// 实际规范工作区。
+    #[serde(with = "path_json")]
+    pub workspace: crate::protocol::PathValue,
+    /// 执行 agent。
+    pub agent: crate::Id,
+    /// 实际 task。
+    pub task: crate::Id,
+    /// 实际 Run。
+    pub run: crate::Id,
+    /// 任务租约版本。
+    pub lease: u64,
+}
+mod path_json {
+    use crate::protocol::PathValue;
+    use serde::{Deserialize, Serialize};
+    pub fn serialize<S: serde::Serializer>(
+        value: &PathValue,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let path: std::path::PathBuf = value
+            .clone()
+            .try_into()
+            .map_err(serde::ser::Error::custom)?;
+        path.serialize(serializer)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<PathValue, D::Error> {
+        Ok(std::path::PathBuf::deserialize(deserializer)?.into())
+    }
+}
+/// 可解释的资源失败，作为组件内层业务错误返回。
+#[derive(
+    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+)]
+#[component_value(name = "agent.resource_error", version = 1)]
+#[derive(composition_compat::PortableValue)]
+pub enum ResourceError {
+    /// 根或配置无效。
+    Invalid,
+    /// scope 已释放或真实执行租约失效。
+    Released,
+    /// 单申请超过固定硬上限。
+    RequestLimit,
+    /// 所有 agent 的预留和超过全局硬上限。
+    Overbooked,
+    /// 文件系统可用容量低于安全保底。
+    DiskLow,
+    /// 扫描或容量传感器缺少足够事实。
+    ObservationUnknown,
+    /// 工作区总量已经达到硬配置上限。
+    WorkspaceLimit,
+}
+/// scope 状态，包含批准量和实际共享事实，永远分开预留与物理空闲。
+#[derive(Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue)]
+#[component_value(name = "agent.resource_status", version = 1)]
+pub struct Status {
+    /// 当前任务累计CPU秒目标，与核心当量和并发目标分别报告。
+    pub cpu_seconds: u64,
+    /// 当前任务核心当量目标，本期为合作式提示。
+    pub cpu_cores: u64,
+    /// 当前任务并发目标，本期为合作式提示。
+    pub concurrency: u64,
+    /// 应用级共享RSS提醒目标，禁止表述为agent独占内存。
+    pub host_memory_target_bytes: u64,
+    /// 冻结执行身份。
+    pub owner: Owner,
+    /// 活动新增磁盘申请；release 后归零。
+    pub reserved_disk_bytes: u64,
+    /// 当前全局活动预留总量。
+    pub global_reserved_disk_bytes: u64,
+    /// 全局硬上限。
+    pub global_disk_bytes: u64,
+    /// 启动完整扫描的实际分配字节；基线缺失时为空。
+    pub baseline_bytes: Option<u64>,
+    /// 工作区共享新增量；共享宿主写入无法精确归因到某个 agent。
+    pub workspace_added_bytes: Option<u64>,
+    /// 根共享实际总量，含 target 和已有数据。
+    pub disk: DiskObservation,
+    /// 宿主共享进程与已归属子树事实。
+    pub process: ProcessObservation,
+    /// 超过采样间隔或最近扫描尚未完成。
+    pub stale: bool,
+    /// 预算或告警修订号。
+    pub revision: u64,
+    /// 当前磁盘额度告警是否仍存在。
+    pub alerted: bool,
+    /// 已释放预留；目录实际占用仍保留。
+    pub released: bool,
+}
+pub(super) struct Claim {
+    pub children: Vec<super::process::ProcessRoot>,
+    pub process: ProcessObservation,
+    pub owner: Owner,
+    pub root: PathBuf,
+    pub reserved: u64,
+    pub approved: u64,
+    pub released: bool,
+    pub alerted: bool,
+    pub last_alert_ms: Option<u64>,
+    pub revision: u64,
+    pub delivered_revision: u64,
+}
+#[derive(Default)]
+pub(super) struct RootSample {
+    pub cursor: Option<super::scan::Cursor>,
+    pub baseline: Option<u64>,
+    pub disk: DiskObservation,
+    pub process: ProcessObservation,
+}
+pub(super) struct Ledger {
+    pub config: ResourceSettings,
+    pub claims: BTreeMap<crate::Id, Claim>,
+    pub samples: BTreeMap<PathBuf, RootSample>,
+}
+impl Ledger {
+    pub fn new(config: ResourceSettings) -> Self {
+        Self {
+            config,
+            claims: BTreeMap::new(),
+            samples: BTreeMap::new(),
+        }
+    }
+    pub fn total(&self) -> u64 {
+        self.claims.values().map(|c| c.reserved).sum()
+    }
+    pub fn request(&mut self, run: crate::Id, bytes: u64) -> Result<Status, ResourceError> {
+        if bytes == 0 {
+            return Err(ResourceError::Invalid);
+        }
+        if bytes > self.config.request_disk_max_bytes.get() {
+            return Err(ResourceError::RequestLimit);
+        }
+        let claim = self.claims.get(&run).ok_or(ResourceError::Released)?;
+        if claim.released {
+            return Err(ResourceError::Released);
+        }
+        let total = self.total().saturating_sub(claim.reserved);
+        if total
+            .checked_add(bytes)
+            .is_none_or(|n| n > self.config.global_disk_bytes.get())
+        {
+            return Err(ResourceError::Overbooked);
+        }
+        if bytes > claim.reserved && claim.reserved > 0 {
+            self.admit(run)?;
+        }
+        let claim = self.claims.get_mut(&run).ok_or(ResourceError::Released)?;
+        if claim.reserved != bytes {
+            claim.reserved = bytes;
+            claim.approved = bytes;
+            claim.revision += 1;
+        }
+        self.status(run)
+    }
+    pub fn admit(&self, run: crate::Id) -> Result<(), ResourceError> {
+        let claim = self.claims.get(&run).ok_or(ResourceError::Released)?;
+        if claim.released {
+            return Err(ResourceError::Released);
+        }
+        let sample = self
+            .samples
+            .get(&claim.root)
+            .ok_or(ResourceError::ObservationUnknown)?;
+        if sample
+            .disk
+            .filesystem_available_bytes
+            .iter()
+            .flatten()
+            .any(|n| *n < self.config.filesystem_floor_bytes.get())
+        {
+            return Err(ResourceError::DiskLow);
+        }
+        if sample
+            .disk
+            .allocated_bytes
+            .is_some_and(|n| n >= self.config.workspace_total_bytes.get())
+        {
+            return Err(ResourceError::WorkspaceLimit);
+        }
+        Ok(())
+    }
+    pub fn release(&mut self, run: crate::Id) -> Result<Status, ResourceError> {
+        let claim = self.claims.get_mut(&run).ok_or(ResourceError::Released)?;
+        if !claim.released {
+            claim.reserved = 0;
+            claim.released = true;
+            claim.revision += 1;
+        }
+        self.status(run)
+    }
+    pub fn status(&self, run: crate::Id) -> Result<Status, ResourceError> {
+        let claim = self.claims.get(&run).ok_or(ResourceError::Released)?;
+        let sample = self
+            .samples
+            .get(&claim.root)
+            .ok_or(ResourceError::ObservationUnknown)?;
+        Ok(Status {
+            cpu_seconds: self.config.task_cpu_seconds.get(),
+            cpu_cores: self.config.task_cpu_cores.get(),
+            concurrency: self.config.task_concurrency.get(),
+            host_memory_target_bytes: self.config.host_memory_bytes.get(),
+            owner: claim.owner.clone(),
+            reserved_disk_bytes: claim.reserved,
+            global_reserved_disk_bytes: self.total(),
+            global_disk_bytes: self.config.global_disk_bytes.get(),
+            baseline_bytes: sample.baseline,
+            workspace_added_bytes: sample
+                .disk
+                .allocated_bytes
+                .zip(sample.baseline)
+                .map(|(total, base)| total.saturating_sub(base)),
+            disk: sample.disk.clone(),
+            process: claim.process.clone(),
+            stale: super::now_ms().saturating_sub(sample.disk.sampled_at_ms)
+                > self.config.scan_interval_ms.get(),
+            revision: claim.revision,
+            alerted: claim.alerted,
+            released: claim.released,
+        })
+    }
+    /// 阈值边沿加冷却，恢复至滞回线后才允许后续再次提醒。
+    pub fn alerts(&mut self, target: crate::Id) -> Vec<(crate::Id, u64, bool)> {
+        let now = super::now_ms();
+        let mut events = vec![];
+        for (run, claim) in &mut self.claims {
+            if *run != target {
+                continue;
+            }
+            let Some(sample) = self.samples.get(&claim.root) else {
+                continue;
+            };
+            let added = sample
+                .disk
+                .allocated_bytes
+                .zip(sample.baseline)
+                .map(|(n, base)| n.saturating_sub(base));
+            let low = sample
+                .disk
+                .filesystem_available_bytes
+                .iter()
+                .flatten()
+                .any(|n| *n < self.config.filesystem_floor_bytes.get());
+            let memory = claim
+                .process
+                .host_rss_bytes
+                .is_some_and(|n| n >= self.config.host_memory_bytes.get());
+            let cpu = claim
+                .process
+                .child_tree_cpu_ms
+                .is_some_and(|n| n >= self.config.task_cpu_seconds.get().saturating_mul(1000));
+            let reached = low || memory || cpu || added.is_some_and(|n| n >= claim.approved);
+            let recovered = !low
+                && !memory
+                && !cpu
+                && added.is_some_and(|n| {
+                    n <= claim
+                        .approved
+                        .saturating_mul(u64::from(self.config.recovery_percent))
+                        / 100
+                });
+            let cooled = claim
+                .last_alert_ms
+                .is_none_or(|last| now.saturating_sub(last) >= self.config.alert_cooldown_ms.get());
+            if (!claim.alerted && reached && cooled) || (claim.alerted && recovered) {
+                claim.alerted = !claim.alerted;
+                claim.revision += 1;
+                if claim.alerted {
+                    claim.last_alert_ms = Some(now);
+                }
+                events.push((*run, claim.revision, claim.alerted));
+            }
+        }
+        events
+    }
+}

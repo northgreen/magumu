@@ -105,6 +105,7 @@ impl PortableValue for ToolExecution {
     }
 }
 wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 2, {
+    resources: BTreeMap<Id, crate::resources::Status>,
     default_model: Option<String>, default_model_source: String,
     model_selections: BTreeMap<Id, ModelSelection>,
     model_metadata: BTreeMap<String, ResolvedMetadata>,

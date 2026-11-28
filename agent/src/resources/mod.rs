@@ -1,0 +1,34 @@
+//! 资源申请、共享事实及安全边界提醒；所有生产调用经 core 组件。
+#[cfg(test)]
+mod boundary_tests;
+mod config;
+mod ledger;
+mod process;
+mod runtime;
+mod scan;
+pub mod sensor;
+mod service;
+#[cfg(test)]
+mod tests;
+mod tools;
+pub use config::ResourceSettings;
+pub use ledger::{Owner, ResourceError, Status};
+pub(crate) use runtime::{admit, boundary, child, install, run};
+pub use service::{
+    ResourceBudget, ResourceBudgetClient, ResourceBudgetInputs, ResourceScope, ResourceScopeClient,
+};
+pub use tools::register;
+
+/// 可信宿主使用的私有管理接口，普通扩展只能持有自己的 ResourceScope。
+pub const INTERFACE: &str = "agent.resource_budget/v1";
+pub(super) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+pub(super) fn bridge(error: composition_compat::Error) -> crate::Error {
+    crate::Error::Protocol(format!("资源组件调用失败：{error}"))
+}

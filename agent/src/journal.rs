@@ -91,6 +91,15 @@ impl Journal {
                 run.state = RunState::Interrupted;
             }
         }
+        for status in snapshot.resources.values_mut() {
+            if !status.released {
+                status.reserved_disk_bytes = 0;
+                status.global_reserved_disk_bytes = 0;
+                status.released = true;
+                status.stale = true;
+                status.revision = status.revision.saturating_add(1);
+            }
+        }
         for agent in snapshot.agents.values_mut() {
             agent.current = None;
             agent.queue.clear();

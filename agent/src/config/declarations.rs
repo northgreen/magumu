@@ -7,6 +7,9 @@ use super::*;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, remote = "Self")]
 pub struct AgentSettings {
+    /// 资源申请、共享磁盘扫描与告警；配置仅在应用启动时生效。
+    #[serde(default)]
+    pub resources: crate::resources::ResourceSettings,
     /// 前台压缩独立模型、显式fallback和thinking；None继承当前Run模型。
     #[serde(default)]
     pub summary: magumu_knowledge::TaskModel,
@@ -89,6 +92,7 @@ impl AgentSettings {
     /// 校验 Agent 自有预算、角色、Provider、检索与纯转换工具。
     /// 不读取文件、不检查主题或外部组件、不发模型请求。
     pub fn validate(&self) -> Result<()> {
+        self.resources.validate()?;
         if self.max_agents == 0
             || self.max_per_model == 0
             || self.max_steps == 0
@@ -174,6 +178,7 @@ impl AgentSettings {
     /// 离线演示角色与同源默认限制；不配置远端 Provider。
     pub fn demo() -> Self {
         Self {
+            resources: Default::default(),
             summary: Default::default(),
             historian: Default::default(),
             roles: demo_roles(),

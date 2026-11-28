@@ -452,6 +452,7 @@ fn privileged(name: &str) -> bool {
             "agent.coordinator",
             "agent.coordinator_engine",
             "agent.context_inspection",
+            "agent.resource_budget",
             "agent.context_tools",
             "agent.policy",
             "agent.permission_control",

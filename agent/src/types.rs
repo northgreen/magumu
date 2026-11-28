@@ -413,6 +413,9 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 按真实Run保存的资源申请及最近观测；恢复保留事实并释放中断预留。
+    #[serde(default)]
+    pub resources: BTreeMap<Id, crate::resources::Status>,
     /// 可信用户的自动批准配置
     #[serde(default)]
     pub approval: crate::ApprovalPolicy,

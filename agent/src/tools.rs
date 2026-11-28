@@ -439,7 +439,7 @@ impl Tools {
                     permission,
                     parallel: name != "fs.patch" && name != "process.exec",
                 },
-                Builtin(name, store.clone()),
+                Builtin(name, store.clone(), self.application.clone()),
             )?);
         }
         Ok(registrations)

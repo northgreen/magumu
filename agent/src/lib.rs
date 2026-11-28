@@ -152,6 +152,8 @@ pub enum Error {
     Protocol(String),
     /// 保留知识组件的明确授权、墓碑、租约与预算错误
     Knowledge(magumu_knowledge::Error),
+    /// 资源额度、低空间或观测能力拒绝，保留明确业务类型。
+    Resource(resources::ResourceError),
     /// 显式语言后端的准备或执行失败
     Language {
         /// 后端身份
@@ -219,6 +221,7 @@ impl Error {
             Self::CommandFailed { .. } => "CommandFailed",
             Self::Protocol(_) => "Protocol",
             Self::Knowledge(_) => "Knowledge",
+            Self::Resource(_) => "Resource",
             Self::Language { .. } => "Language",
             Self::Interrupted => "Interrupted",
         }
@@ -236,3 +239,5 @@ impl From<serde_json::Error> for Error {
 }
 pub mod knowledge;
 pub mod model_catalog;
+/// 资源额度、共享监测与受管模型工具。
+pub mod resources;
