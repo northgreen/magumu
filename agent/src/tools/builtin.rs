@@ -249,11 +249,11 @@ async fn execute_process(
         biased;
         _ = ctx.cancel.cancelled() => {
             terminate_group(pid).await;
-            let _ = child.kill().await;
-            child.wait().await?;
+            let _ = child.start_kill();
+            crate::resources::wait_child(&application, ctx.run, &mut child).await?;
             None
         },
-        status = child.wait() => Some(status?),
+        status = crate::resources::wait_child(&application, ctx.run, &mut child) => Some(status?),
     };
     let mut capture = Box::pin(async move {
         Ok::<_, Error>((

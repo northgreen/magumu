@@ -22,6 +22,11 @@ pub(super) fn root(pid: u32) -> Option<ProcessRoot> {
         start: fact.start,
     })
 }
+/// 调用方已经用WNOWAIT确认退出，读取后由原Child负责reap。
+#[cfg(target_os = "linux")]
+pub(super) fn terminal_cpu(pid: u32) -> Option<u64> {
+    fact(pid).map(|fact| fact.cpu)
+}
 /// 单批有界读取proc；实际值属于子树，宿主总量仍独立保留。
 pub(super) fn sample(roots: &[ProcessRoot]) -> ProcessObservation {
     let mut observation = super::sensor::process();
@@ -105,6 +110,8 @@ fn fact(pid: u32) -> Option<Fact> {
         rss: value(21)?.checked_mul(page)?,
         cpu: value(11)?
             .checked_add(value(12)?)?
+            .checked_add(value(13)?)?
+            .checked_add(value(14)?)?
             .checked_mul(1000)?
             .checked_div(ticks)?,
     })

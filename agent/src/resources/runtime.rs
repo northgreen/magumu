@@ -157,6 +157,15 @@ pub(super) async fn checkpoint(client: &crate::Client, status: Status) -> Result
 /// 模型请求构造前取一次告警数据，保留原 system 前缀及在途 HTTP。
 pub(crate) async fn boundary(worker: &Worker) -> Result<()> {
     let (scope, client) = bound(&worker.client.application(), worker.run).await?;
+    if let Some((revision, active)) = client.poll_alert().await.map_err(bridge)? {
+        worker
+            .send(WorkerEvent::ResourceNotice {
+                run: worker.run,
+                revision,
+                active,
+            })
+            .await?;
+    }
     let reminder = client.take_reminder().await.map_err(bridge)?;
     if let Some(text) = reminder {
         worker

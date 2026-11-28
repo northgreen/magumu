@@ -77,6 +77,13 @@ pub(super) async fn sample(
     }
     for (run, process) in processes {
         if let Some(claim) = ledger.claims.get_mut(&run) {
+            let mut process = process;
+            process.completed_child_cpu_ms = claim.completed_cpu_ms;
+            process.child_cpu_complete = claim.cpu_complete;
+            process.child_tree_cpu_ms = match (process.child_tree_cpu_ms, claim.completed_cpu_ms) {
+                (Some(live), Some(done)) => Some(live.saturating_add(done)),
+                (live, done) => live.or(done),
+            };
             claim.process = process;
         }
     }

@@ -68,6 +68,32 @@ impl ResourceBudget {
         }
         Ok(())
     }
+    /// 回收真实进程后累计终态CPU；重复完成按登记PID幂等核销。
+    pub fn finish_child(
+        &self,
+        run: crate::Id,
+        pid: u32,
+        cpu_ms: Option<u64>,
+    ) -> composition_compat::Result<()> {
+        let mut state = self.state.borrow_mut();
+        let Some(claim) = state.claims.get_mut(&run) else {
+            return Ok(());
+        };
+        let before = claim.children.len();
+        claim.children.retain(|root| root.pid != pid);
+        if before == claim.children.len() {
+            return Ok(());
+        }
+        if let Some(cpu) = cpu_ms {
+            claim.completed_cpu_ms = Some(claim.completed_cpu_ms.unwrap_or(0).saturating_add(cpu));
+        } else {
+            claim.cpu_complete = false;
+        }
+        claim.process.completed_child_cpu_ms = claim.completed_cpu_ms;
+        claim.process.child_tree_cpu_ms = claim.completed_cpu_ms;
+        claim.process.child_cpu_complete = claim.cpu_complete;
+        Ok(())
+    }
 }
 impl ResourceBudget {
     async fn open_claim(&self, owner: Owner) -> Result<(), ResourceError> {
@@ -116,6 +142,8 @@ impl ResourceBudget {
             state.claims.insert(
                 owner.run,
                 Claim {
+                    completed_cpu_ms: None,
+                    cpu_complete: cfg!(target_os = "linux"),
                     children: vec![],
                     process: Default::default(),
                     owner: owner.clone(),

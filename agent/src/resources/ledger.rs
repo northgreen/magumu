@@ -109,6 +109,8 @@ pub struct Status {
     pub released: bool,
 }
 pub(super) struct Claim {
+    pub completed_cpu_ms: Option<u64>,
+    pub cpu_complete: bool,
     pub children: Vec<super::process::ProcessRoot>,
     pub process: ProcessObservation,
     pub owner: Owner,

@@ -42,6 +42,8 @@ fn injected(available: Option<u64>) -> Ledger {
     ledger.claims.insert(
         3,
         Claim {
+            completed_cpu_ms: None,
+            cpu_complete: true,
             owner,
             root: root.clone(),
             reserved: 4096,

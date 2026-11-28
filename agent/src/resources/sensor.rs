@@ -24,6 +24,10 @@ pub struct DiskObservation {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, composition_compat::ComponentValue)]
 #[component_value(name = "agent.resource_process", version = 1)]
 pub struct ProcessObservation {
+    /// 已回收工具的累计CPU毫秒，来自回收前的内核终态事实。
+    pub completed_child_cpu_ms: Option<u64>,
+    /// 所有已结束登记进程均取得终态CPU；平台缺能力时为false。
+    pub child_cpu_complete: bool,
     /// 应用进程常驻内存，包含所有 agent 的共享分配。
     pub host_rss_bytes: Option<u64>,
     /// 应用累计 CPU 毫秒，包含所有 agent。

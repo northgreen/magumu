@@ -1,7 +1,11 @@
 //! 资源申请、共享事实及安全边界提醒；所有生产调用经 core 组件。
 #[cfg(test)]
 mod boundary_tests;
+mod child_wait;
 mod config;
+pub(crate) use child_wait::wait_child;
+#[cfg(test)]
+mod child_tests;
 mod ledger;
 mod process;
 mod runtime;
