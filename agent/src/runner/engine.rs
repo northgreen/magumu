@@ -17,7 +17,7 @@ pub(crate) enum WorkerEvent {
         reply: oneshot::Sender<Result<Authorization>>,
     },
     ResourceRecord {
-        status: crate::resources::Status,
+        status: Box<crate::resources::Status>,
         reply: oneshot::Sender<Result<()>>,
     },
     ResourceNotice {
@@ -203,7 +203,7 @@ impl Engine {
                 if !valid {
                     let _ = reply.send(Err(Error::Cancelled));
                 } else {
-                    self.snapshot.resources.insert(run, status);
+                    self.snapshot.resources.insert(run, *status);
                     self.publish(EventKind::Changed);
                     self.confirm(reply, Ok(()));
                 }

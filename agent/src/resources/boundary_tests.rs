@@ -4,6 +4,34 @@ use super::*;
 use std::num::NonZeroU64;
 
 #[test]
+fn request_targets_are_positive_atomic_and_cannot_expand_configured_limits() {
+    let mut state = injected(Some(20 << 30));
+    let allocation = Allocation {
+        disk_bytes: 4096,
+        cpu_seconds: Some(30),
+        cpu_cores: Some(1),
+        concurrency: Some(2),
+        memory_bytes: Some(2 << 30),
+    };
+    let status = request::apply(&mut state, 3, allocation.clone(), false).unwrap();
+    assert_eq!(status.cpu_seconds, 30);
+    assert_eq!(status.cpu_cores, 1);
+    assert_eq!(status.concurrency, 2);
+    assert_eq!(status.host_memory_target_bytes, 2 << 30);
+    for cpu in [0, 601] {
+        let invalid = Allocation {
+            cpu_seconds: Some(cpu),
+            ..allocation.clone()
+        };
+        assert_eq!(
+            request::apply(&mut state, 3, invalid, true).unwrap_err(),
+            ResourceError::RequestLimit
+        );
+        assert_eq!(state.status(3).unwrap().cpu_seconds, 30);
+    }
+}
+
+#[test]
 fn cursor_finishes_a_tree_larger_than_one_batch() {
     let temp = tempfile::tempdir().unwrap();
     for index in 0..30 {
@@ -42,6 +70,10 @@ fn injected(available: Option<u64>) -> Ledger {
     ledger.claims.insert(
         3,
         Claim {
+            cpu_seconds: 600,
+            cpu_cores: 2,
+            concurrency: 4,
+            memory_bytes: 4 << 30,
             completed_cpu_ms: None,
             cpu_complete: true,
             owner,

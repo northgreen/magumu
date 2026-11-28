@@ -21,14 +21,20 @@ impl Tool for ResourceTool {
                 return Err(Error::Cancelled);
             }
             let (scope, client) = runtime::bound(&application, context.run).await?;
-            let bytes = arguments["disk_bytes"].as_u64().unwrap_or_default();
+            let allocation = Allocation {
+                disk_bytes: arguments["disk_bytes"].as_u64().unwrap_or_default(),
+                cpu_seconds: arguments["cpu_seconds"].as_u64(),
+                cpu_cores: arguments["cpu_cores"].as_u64(),
+                concurrency: arguments["concurrency"].as_u64(),
+                memory_bytes: arguments["memory_bytes"].as_u64(),
+            };
             let result = match name {
-                "resource.request" => client.request(bytes).await,
+                "resource.request" => client.request_limits(allocation).await,
                 "resource.extend" => {
                     let object = scope.require(INTERFACE).await.map_err(bridge)?;
                     let admin =
                         ResourceBudgetClient::new(object, scope.context()).map_err(bridge)?;
-                    admin.approved_extend(context.run, bytes).await
+                    admin.approved_limits(context.run, allocation).await
                 }
                 "resource.release" => client.release().await,
                 _ => client.status().await,
@@ -75,7 +81,7 @@ pub fn register(tools: &Tools, client: &Client) -> Result<Vec<Registration>> {
             Permission::Read,
         ),
     ] {
-        let input = if bytes {
+        let mut input = if bytes {
             json!({
                 "type": "object",
                 "description": "当前真实执行的磁盘申请，身份由宿主绑定",
@@ -91,6 +97,23 @@ pub fn register(tools: &Tools, client: &Client) -> Result<Vec<Registration>> {
                 "type": "object", "properties": {}, "additionalProperties": false
             })
         };
+        if bytes {
+            for (field, description, example) in [
+                ("cpu_seconds", "累计CPU秒目标，正整数，省略保留当前值", 60),
+                ("cpu_cores", "核心当量目标，正整数，独立于CPU秒", 1),
+                ("concurrency", "并发目标，正整数，本期为合作式提示", 2),
+                (
+                    "memory_bytes",
+                    "共享宿主内存提醒目标字节，正整数，非agent独占RSS",
+                    1073741824,
+                ),
+            ] {
+                input["properties"][field] = json!({
+                    "type": "integer", "minimum": 1,
+                    "description": description, "examples": [example],
+                });
+            }
+        }
         registrations.push(tools.register(
             ToolSpec {
                 name: name.into(),

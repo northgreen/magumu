@@ -183,7 +183,10 @@ impl ResourceObserver {
         self.client
             .tx
             .send(crate::coordinator::Input::Worker(
-                crate::runner::WorkerEvent::ResourceRecord { status, reply },
+                crate::runner::WorkerEvent::ResourceRecord {
+                    status: Box::new(status),
+                    reply,
+                },
             ))
             .await
             .map_err(|_| composition_compat::Error::Closed)

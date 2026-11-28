@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import statistics
 import struct
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ import pyte
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUESTS = []
+SCAN = os.environ.get("MAGUMU_RESOURCE_SCAN") == "1"
 
 
 class Model(BaseHTTPRequestHandler):
@@ -34,7 +36,8 @@ class Model(BaseHTTPRequestHandler):
         REQUESTS.append(body)
         script = (
             "from pathlib import Path; import time; "
-            "Path('resource-proof').write_bytes(b'a'*16384); time.sleep(2)"
+            "Path('resource-proof').write_bytes(b'a'*16384); "
+            + ("time.sleep(4)" if SCAN else "time.sleep(2)")
         )
         calls = [
             ("resource.request", {"disk_bytes": 4096}),
@@ -91,6 +94,9 @@ def main():
         state = Path(directory)
         workspace = state / "workspace"
         workspace.mkdir()
+        if SCAN:
+            for index in range(2000):
+                (workspace / f"scan-{index}").touch()
         config = {
             "roles": [
                 {
@@ -128,6 +134,10 @@ def main():
                 }
             ],
         }
+        if SCAN:
+            config["resources"].update(scan_max_entries=16,
+                                        scan_max_duration_ms=2,
+                                        host_memory_bytes=1)
         path = state / "config.json"
         path.write_text(json.dumps(config))
         journal = state / "journal.jsonl"
@@ -191,15 +201,33 @@ def main():
                 )
             )
             os.write(master, b"\x1b3")
-            until(lambda: "INBOX" in "\n".join(screen.display))
+            until(lambda: "INBOX" in "\n".join(screen.display)
+                  and tool in "\n".join(screen.display))
             os.write(master, b"y")
+            until(lambda: any(i["kind"].get("Approval", {}).get("tool") == tool
+                              and i["answer"] == "allow"
+                              for i in snapshot().get("interactions", {}).values()))
             os.write(master, b"\x1b1")
 
         try:
             until(lambda: "MAGUMU" in "\n".join(screen.display))
             os.write(master, b"resource runtime\r")
             approve("process.exec")
+            latencies = []
+            if SCAN:
+                typed = ""
+                for character in "scanlatency":
+                    typed += character
+                    started = time.monotonic()
+                    os.write(master, character.encode())
+                    until(lambda: typed in "\n".join(screen.display))
+                    latencies.append((time.monotonic() - started) * 1000)
+                assert any(value["disk"]["partial"]
+                           for value in snapshot()["resources"].values())
+                os.write(master, b"\x03")
             until(lambda: any("达到阈值" in text for text in visible))
+            assert any(t["name"] == "process.exec" and t["state"] == "running"
+                       for t in snapshot().get("tools", [])), "资源通知须在工具仍运行时可见"
             assert not any(
                 t["state"] == "AwaitingReview"
                 for t in snapshot().get("tasks", {}).values()
@@ -222,6 +250,9 @@ def main():
             assert process.returncode == 0
             assert termios.tcgetattr(slave) == original
             print("PTY PASS: running tool notification, approval, release, VT restore")
+            if latencies:
+                print(f"bounded scan VT key latency P95={statistics.quantiles(latencies, n=20)[18]:.1f}ms "
+                      f"max={max(latencies):.1f}ms files=2000")
         finally:
             if process.poll() is None:
                 process.kill()

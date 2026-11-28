@@ -109,6 +109,10 @@ pub struct Status {
     pub released: bool,
 }
 pub(super) struct Claim {
+    pub cpu_seconds: u64,
+    pub cpu_cores: u64,
+    pub concurrency: u64,
+    pub memory_bytes: u64,
     pub completed_cpu_ms: Option<u64>,
     pub cpu_complete: bool,
     pub children: Vec<super::process::ProcessRoot>,
@@ -263,10 +267,10 @@ impl Ledger {
         Ok(Status {
             global_disk: self.global.disk.clone(),
             global_baseline_bytes: self.global.baseline,
-            cpu_seconds: self.config.task_cpu_seconds.get(),
-            cpu_cores: self.config.task_cpu_cores.get(),
-            concurrency: self.config.task_concurrency.get(),
-            host_memory_target_bytes: self.config.host_memory_bytes.get(),
+            cpu_seconds: claim.cpu_seconds,
+            cpu_cores: claim.cpu_cores,
+            concurrency: claim.concurrency,
+            host_memory_target_bytes: claim.memory_bytes,
             owner: claim.owner.clone(),
             reserved_disk_bytes: claim.reserved,
             global_reserved_disk_bytes: self.total(),
@@ -323,11 +327,11 @@ impl Ledger {
             let memory = claim
                 .process
                 .host_rss_bytes
-                .is_some_and(|n| n >= self.config.host_memory_bytes.get());
+                .is_some_and(|n| n >= claim.memory_bytes);
             let cpu = claim
                 .process
                 .child_tree_cpu_ms
-                .is_some_and(|n| n >= self.config.task_cpu_seconds.get().saturating_mul(1000));
+                .is_some_and(|n| n >= claim.cpu_seconds.saturating_mul(1000));
             let reached = low || memory || cpu || added.is_some_and(|n| n >= claim.approved);
             let recovered = !low
                 && !memory

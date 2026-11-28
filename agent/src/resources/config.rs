@@ -9,7 +9,7 @@ use std::num::NonZeroU64;
 pub struct ResourceSettings {
     /// 可信宿主额外监测的共享根，使用绝对路径，最多十六项。
     /// 适用于外置共享target；模型工具没有修改此名单的能力。
-    #[schemars(length(max = 16))]
+    #[schemars(schema_with = "shared_roots_schema")]
     pub shared_roots: Vec<std::path::PathBuf>,
     /// 每任务默认新增磁盘申请，单位字节，正整数。
     #[schemars(extend("examples" = [1073741824]))]
@@ -52,6 +52,19 @@ pub struct ResourceSettings {
     /// 应用进程常驻内存提醒目标，正整数字节；共享宿主按应用汇总。
     #[schemars(extend("examples" = [4294967296u64]))]
     pub host_memory_bytes: NonZeroU64,
+}
+fn shared_roots_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let pattern = if cfg!(windows) {
+        r"^(?:[A-Za-z]:[\\/]|\\\\)"
+    } else {
+        "^/"
+    };
+    schemars::Schema::try_from(serde_json::json!({
+        "type": "array", "maxItems": 16, "default": [],
+        "items": {"type": "string", "pattern": pattern,
+            "description": "当前平台的绝对共享目录路径，由可信宿主配置"}
+    }))
+    .expect("固定共享根Schema有效")
 }
 impl Default for ResourceSettings {
     fn default() -> Self {

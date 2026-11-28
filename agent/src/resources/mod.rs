@@ -5,8 +5,10 @@ mod boundary_tests;
 mod child_wait;
 mod config;
 mod monitor;
+mod request;
 pub(crate) use child_wait::wait_child;
 pub use monitor::ResourceObserver;
+pub use request::Allocation;
 #[cfg(test)]
 mod child_tests;
 mod ledger;

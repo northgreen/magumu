@@ -72,7 +72,25 @@ impl ResourceBudget {
         run: crate::Id,
         disk_bytes: u64,
     ) -> composition_compat::Result<Result<Status, ResourceError>> {
-        Ok(self.state.borrow_mut().request(run, disk_bytes))
+        Ok(request::apply(
+            &mut self.state.borrow_mut(),
+            run,
+            Allocation::disk(disk_bytes),
+            true,
+        ))
+    }
+    /// 人工扩容也受可信CPU/内存上限约束，模型估算从未当作实测量。
+    pub fn approved_limits(
+        &self,
+        run: crate::Id,
+        allocation: Allocation,
+    ) -> composition_compat::Result<Result<Status, ResourceError>> {
+        Ok(request::apply(
+            &mut self.state.borrow_mut(),
+            run,
+            allocation,
+            true,
+        ))
     }
     /// 真实spawn回执登记进程出生身份；普通ResourceScope没有此能力。
     pub async fn child(&self, run: crate::Id, pid: u32) -> composition_compat::Result<()> {
@@ -157,9 +175,14 @@ impl ResourceBudget {
                 }
             }
             state.samples.entry(root.clone()).or_default();
+            let defaults = state.config.clone();
             state.claims.insert(
                 owner.run,
                 Claim {
+                    cpu_seconds: defaults.task_cpu_seconds.get(),
+                    cpu_cores: defaults.task_cpu_cores.get(),
+                    concurrency: defaults.task_concurrency.get(),
+                    memory_bytes: defaults.host_memory_bytes.get(),
                     completed_cpu_ms: None,
                     cpu_complete: cfg!(target_os = "linux"),
                     children: vec![],
@@ -206,6 +229,18 @@ pub struct ResourceScope {
 }
 #[component_interface(namespace = "agent", name = "resource_scope", version = 1)]
 impl ResourceScope {
+    /// 设置本Scope的合作式意图，绝对上限由可信配置固定。
+    pub fn request_limits(
+        &self,
+        allocation: Allocation,
+    ) -> composition_compat::Result<Result<Status, ResourceError>> {
+        Ok(request::apply(
+            &mut self.state.borrow_mut(),
+            self.run,
+            allocation,
+            false,
+        ))
+    }
     /// 设置绝对申请量；多次相同申请保持同一预留与修订。
     pub fn request(
         &self,

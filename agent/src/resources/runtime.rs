@@ -113,7 +113,10 @@ pub(super) async fn checkpoint(client: &crate::Client, status: Status) -> Result
     client
         .tx
         .send(crate::coordinator::Input::Worker(
-            WorkerEvent::ResourceRecord { status, reply },
+            WorkerEvent::ResourceRecord {
+                status: Box::new(status),
+                reply,
+            },
         ))
         .await
         .map_err(|_| Error::Interrupted)?;

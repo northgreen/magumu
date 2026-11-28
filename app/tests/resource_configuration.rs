@@ -40,6 +40,7 @@ fn resources_are_strict_in_the_actual_isolated_config_command() {
         ("scan_max_entries", json!(1000001)),
         ("scan_interval_ms", json!(99)),
         ("typo", json!(1)),
+        ("shared_roots", json!(["relative-target"])),
     ] {
         let mut invalid = valid.clone();
         invalid["resources"][name] = value;

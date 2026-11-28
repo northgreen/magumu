@@ -557,6 +557,23 @@ impl Ui {
         crate::render::content::reconcile_history(self, &snapshot);
         self.content_generation = self.content_generation.wrapping_add(1);
         let focused = self.agent().map(|a| a.id);
+        // 资源事件按权威修订显示在通知行，长工具期间无需等下一轮模型正文。
+        for (run, status) in &snapshot.resources {
+            let previous = self.snapshot.resources.get(run);
+            let changed = previous
+                .is_none_or(|old| old.alerted != status.alerted || old.revision != status.revision);
+            if changed && (status.alerted || previous.is_some_and(|old| old.alerted)) {
+                self.message = format!(
+                    "资源观测 Run {run} 修订 {}：{}",
+                    status.revision,
+                    if status.alerted {
+                        "达到阈值，请清理或请求扩容"
+                    } else {
+                        "告警解除"
+                    }
+                );
+            }
+        }
         for (id, run) in &snapshot.runs {
             if run.state == RunState::Failed
                 && self
