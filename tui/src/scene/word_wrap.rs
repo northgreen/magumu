@@ -106,7 +106,7 @@ pub(super) fn rows(runs: &[Run], width: u16) -> Vec<TextRow> {
     fitting_rows(runs, width).unwrap_or_else(|| wrapped_rows(runs, width))
 }
 
-/// 单一样式、字节长度已在列宽内的完整源行无需逐字素入队再重组。
+/// 单一样式、显示宽度已在列宽内的完整源行无需逐字素入队再重组。
 /// 多Run同一行、控制符及可能折行的输入仍交给原词边界算法。
 fn fitting_rows(runs: &[Run], width: u16) -> Option<Vec<TextRow>> {
     let mut rows = Vec::new();
@@ -115,7 +115,7 @@ fn fitting_rows(runs: &[Run], width: u16) -> Option<Vec<TextRow>> {
     for run in runs {
         for segment in run.text.split_inclusive('\n') {
             let text = segment.strip_suffix('\n').unwrap_or(segment);
-            if text.len() > usize::from(width)
+            if text.width() > usize::from(width)
                 || text.chars().any(char::is_control)
                 || (!text.is_empty() && occupied)
             {
@@ -173,6 +173,19 @@ fn wrapped_rows(runs: &[Run], width: u16) -> Vec<TextRow> {
 mod fitting_tests {
     use super::*;
     use proptest::prelude::*;
+    #[test]
+    fn chinese_source_fits_its_natural_display_width() {
+        let text = "let HISTORY_48800 = \"中文历史\";";
+        let runs = vec![Run {
+            text: text.into(),
+            highlight: None,
+            groups: vec![],
+        }];
+        let width = text.width() as u16;
+        assert!(text.len() > usize::from(width));
+        assert!(fitting_rows(&runs, width).is_some());
+        assert_eq!(rows(&runs, width), wrapped_rows(&runs, width));
+    }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
         #[test]
