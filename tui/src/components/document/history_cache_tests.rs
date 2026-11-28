@@ -81,6 +81,35 @@ fn unchanged_sources_are_not_kept_alive_by_the_cache_itself() {
     assert_eq!(cache.entries.len(), 1);
 }
 
+#[tokio::test]
+async fn timeout_keeps_real_worker_slot_until_cooperative_exit() {
+    let slots = Arc::new(tokio::sync::Semaphore::new(1));
+    let permit = slots.clone().acquire_owned().await.unwrap();
+    let token = CancellationToken::new();
+    let cancelled = token.clone();
+    let (started, entered) = tokio::sync::oneshot::channel();
+    let (release, blocking) = std::sync::mpsc::channel();
+    let mut worker = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        started.send(()).unwrap();
+        blocking.recv().unwrap();
+        HistoryCache::default()
+            .capture(history(48_800), &cancelled)
+            .map(|_| ())
+    });
+    entered.await.unwrap();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(5), &mut worker,)
+            .await
+            .is_err()
+    );
+    token.cancel();
+    assert_eq!(slots.available_permits(), 0);
+    release.send(()).unwrap();
+    assert!(matches!(worker.await.unwrap(), Err(Error::Cancelled)));
+    assert_eq!(slots.available_permits(), 1);
+}
+
 fn history(count: usize) -> Projection {
     Projection {
         blocks: vec![NativeBlock {

@@ -110,7 +110,7 @@ impl HistoryCache {
         }
         let overhead = range_overhead();
         let mut bytes = overhead;
-        let mut cleaned = source.clone();
+        let mut cleaned: Option<Vec<Line<'static>>> = None;
         for (index, line) in source.iter().enumerate() {
             check_cancel(cancel)?;
             let cost = sizing::line_size_cancelled(line, cancel)?;
@@ -120,18 +120,29 @@ impl HistoryCache {
                 ));
             }
             bytes = bytes.saturating_add(cost + 1);
-            if line.spans.iter().any(|span| {
-                span.content
-                    .chars()
-                    .any(|c| c.is_control() && c != '\n' && c != '\t')
-            }) {
-                for span in &mut Arc::make_mut(&mut cleaned)[index].spans {
-                    span.content = crate::render::safe(&span.content).into();
+            let needs_cleaning = line_needs_cleaning(line, cancel)?;
+            if needs_cleaning && cleaned.is_none() {
+                let mut copy = Vec::with_capacity(source.len());
+                // 只复制已经受检的前缀；未来尾部尚未通过单行预算。
+                for previous in &source[..index] {
+                    check_cancel(cancel)?;
+                    copy.push(previous.clone());
                 }
+                cleaned = Some(copy);
+            }
+            if let Some(output) = &mut cleaned {
+                let mut line = line.clone();
+                if needs_cleaning {
+                    for span in &mut line.spans {
+                        span.content = safe_cancelled(&span.content, cancel)?.into();
+                    }
+                }
+                output.push(line);
             }
         }
         check_cancel(cancel)?;
         self.checked_lines += source.len() as u64;
+        let cleaned = cleaned.map_or_else(|| source.clone(), Arc::new);
         if bytes <= CACHE_BYTES {
             // 字节和条目上限只影响复用率，绝不改变当前投影。
             if self.retained_bytes + bytes > CACHE_BYTES || self.entries.len() >= 4096 {
@@ -158,6 +169,33 @@ fn check_cancel(cancel: &CancellationToken) -> Result<()> {
     } else {
         Ok(())
     }
+}
+fn line_needs_cleaning(line: &Line<'_>, cancel: &CancellationToken) -> Result<bool> {
+    for span in &line.spans {
+        for (index, c) in span.content.chars().enumerate() {
+            if index % 4096 == 0 {
+                check_cancel(cancel)?;
+            }
+            if c.is_control() && c != '\n' && c != '\t' {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+fn safe_cancelled(text: &str, cancel: &CancellationToken) -> Result<String> {
+    let mut output = String::with_capacity(text.len());
+    for (index, c) in text.chars().enumerate() {
+        if index % 4096 == 0 {
+            check_cancel(cancel)?;
+        }
+        output.push(if c.is_control() && c != '\n' && c != '\t' {
+            '�'
+        } else {
+            c
+        });
+    }
+    Ok(output)
 }
 fn range_overhead() -> usize {
     sizing::projection_size(&Projection {
