@@ -72,7 +72,7 @@ pub(crate) fn retry_http_status(status: u16) -> bool {
 }
 
 /// 只读取完整、受限 JSON 对象；非 JSON 或截断响应使用固定错误说明。
-/// 仅 error.code 接受严格字符串；既不猜数值类型，也不匹配正文中的伪字段。
+/// error.code 须为严格字符串；正文中的伪字段没有结构化身份。
 pub(crate) fn http_detail(body: &[u8], key: Option<&str>) -> (Option<String>, String) {
     let parsed = (body.len() < 8192)
         .then(|| serde_json::from_slice::<HttpEnvelope>(body).ok())

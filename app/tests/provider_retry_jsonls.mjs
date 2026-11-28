@@ -47,6 +47,11 @@ try {
   assert.equal(defs.RetryPolicy.properties.max_attempts.default, 1);
   assert.deepEqual(defs.RetryPolicy.properties.rules.default, []);
   assert.ok(defs.RetryRule.examples.length > 0);
+  const target = schema.definitions.application.definitions.ComponentTarget;
+  const adapterTarget = target.oneOf.find(item =>
+    item.properties?.kind?.const === 'adapter');
+  assert.equal(adapterTarget.properties.version.default, 5,
+    '导出Adapter默认major须与当前typed契约一致');
   for (const name of ['http_status', 'code', 'message_regex', 'max_attempts']) {
     const position = document.getText().indexOf(`"${name}"`) + 2;
     const hover = await service.doHover(document,
