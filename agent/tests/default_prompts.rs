@@ -1,0 +1,82 @@
+//! 编译内嵌中文模板、严格默认角色引用及用户覆盖的独立回归。
+use magumu_agent::{Config, Error};
+use serde_json::json;
+
+#[test]
+fn embedded_templates_are_stable_and_keep_role_permissions() {
+    let first = Config::demo();
+    let second = Config::demo();
+    for (role, other) in first.roles.iter().zip(&second.roles) {
+        assert_eq!(role.system_prompt, other.system_prompt);
+        assert!(role.system_prompt.contains("工具输出"));
+        assert!(role.system_prompt.contains("资源"));
+        assert!(role.system_prompt_file.is_none());
+        assert!(!role.system_prompt.contains("/tmp/"));
+        assert!(!role.system_prompt.contains("/home/"));
+        assert!(!role.system_prompt.contains("{{"));
+    }
+    assert!(first.roles[0].system_prompt.contains("修改前先检查"));
+    let reviewer = &first.roles[1];
+    assert!(reviewer.system_prompt.contains("保持只读"));
+    assert!(!reviewer.write);
+    assert!(!reviewer.execute);
+    assert!(!reviewer.manage);
+}
+
+#[test]
+fn default_role_is_an_exact_existing_name_and_independent_of_model() {
+    let mut config = Config::demo();
+    assert_eq!(config.default_role().unwrap().name, "implementer");
+    config.agent.default_role = Some("reviewer".into());
+    config.agent.default_model = Some("local/small".into());
+    config.validate().unwrap();
+    assert_eq!(config.default_role().unwrap().name, "reviewer");
+    assert_eq!(config.default_model.as_deref(), Some("local/small"));
+    for name in ["missing", "", " reviewer", "Reviewer"] {
+        config.agent.default_role = Some(name.into());
+        assert!(matches!(config.validate(), Err(Error::Configuration(ref e))
+            if e.starts_with("/default_role:")));
+    }
+}
+
+#[test]
+fn custom_roles_and_override_keep_their_original_prompt_semantics() {
+    let document = json!({
+        "roles": [{
+            "name": "custom",
+            "system_prompt": "用户内联覆盖",
+            "tools": []
+        }],
+        "providers": [],
+        "default_role": "custom"
+    });
+    let config = Config::parse(&document.to_string()).unwrap();
+    assert_eq!(config.default_role().unwrap().system_prompt, "用户内联覆盖");
+    let mut both = document;
+    both["roles"][0]["system_prompt_file"] = json!("missing.md");
+    assert!(Config::parse(&both.to_string()).is_err());
+    both["roles"][0]["system_prompt"] = json!("");
+    assert!(Config::parse(&both.to_string()).is_ok());
+    both["default_role"] = json!("missing");
+    assert!(Config::parse(&both.to_string()).is_err());
+}
+
+#[test]
+fn file_override_is_relative_and_missing_file_still_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("config.json");
+    let document = json!({
+        "roles": [{
+            "name": "custom",
+            "system_prompt_file": "rules.md",
+            "tools": []
+        }],
+        "providers": [],
+        "default_role": "custom"
+    });
+    std::fs::write(&path, document.to_string()).unwrap();
+    assert!(Config::load(&path).is_err());
+    std::fs::write(temp.path().join("rules.md"), "用户文件覆盖").unwrap();
+    let config = Config::load(&path).unwrap();
+    assert_eq!(config.default_role().unwrap().system_prompt, "用户文件覆盖");
+}

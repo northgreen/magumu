@@ -23,7 +23,7 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
     let root = Definition::typed::<Config>("application").unwrap();
     let root = root.schema.into_json().unwrap();
     let fields = owner["properties"].as_object().unwrap();
-    assert_eq!(fields.len(), 12);
+    assert_eq!(fields.len(), 13);
     assert!(fields.contains_key("summary"));
     assert!(fields.contains_key("historian"));
     for (name, schema) in fields {
