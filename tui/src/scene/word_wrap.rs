@@ -115,14 +115,20 @@ fn fitting_rows(runs: &[Run], width: u16) -> Option<Vec<TextRow>> {
     for run in runs {
         for segment in run.text.split_inclusive('\n') {
             let text = segment.strip_suffix('\n').unwrap_or(segment);
-            if text.width() > usize::from(width)
+            let columns = text.width();
+            if columns > usize::from(width)
                 || text.chars().any(char::is_control)
                 || (!text.is_empty() && occupied)
             {
                 return None;
             }
             if !text.is_empty() {
-                row.push(text, run.highlight.as_deref(), &run.groups);
+                row.fragments.push(super::flow::Fragment {
+                    text: text.into(),
+                    highlight: run.highlight.clone(),
+                    groups: run.groups.clone(),
+                });
+                row.width = columns as u16;
                 occupied = true;
             }
             if segment.ends_with('\n') {
@@ -188,6 +194,24 @@ mod fitting_tests {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
+        #[test]
+        fn natural_width_matches_grapheme_reference_without_tabs(
+            chars in prop::collection::vec(any::<char>(), 0..200),
+        ) {
+            let text = chars.into_iter().filter(|c| *c != '\t').collect::<String>();
+            let expected = text.split('\n').map(|line| {
+                line.graphemes(true).map(|g| g.width() as u32).sum::<u32>()
+            }).max().unwrap_or(0);
+            let node = super::super::Node {
+                id: 1, highlight: None, click: None,
+                geometry: Default::default(),
+                content: super::super::Content::Text {
+                    runs: vec![Run { text, highlight: None, groups: vec![] }],
+                    overflow: super::super::Overflow::WordWrap,
+                },
+            };
+            prop_assert_eq!(super::super::flow::natural_width(&node), expected);
+        }
         #[test]
         fn fitting_path_matches_grapheme_reference(
             texts in prop::collection::vec("[a-z 中文é\u{301}\u{a0}]{0,30}", 0..30),

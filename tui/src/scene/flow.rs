@@ -65,6 +65,15 @@ pub fn natural_width(node: &Node) -> u32 {
     };
     // 与真实排版采用相同的tab stop，跨Run的字素不能被样式边界切开
     let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+    if !text.contains('\t') {
+        // 整个字符串的Unicode宽度处理跨Run组合字素；无tab时无需逐字素
+        // 重建分段再重复调用相同宽度算法。
+        return text
+            .split('\n')
+            .map(|line| line.width() as u32)
+            .max()
+            .unwrap_or(0);
+    }
     text.split('\n')
         .map(|line| {
             let mut width = 0u32;
