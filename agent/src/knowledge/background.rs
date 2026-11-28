@@ -39,9 +39,11 @@ impl KnowledgeBackground {
                     .map_err(|e| Error::Protocol(e.to_string()))?
                     .is_none()
             {
+                crate::network_audit::ensure(&application).await?;
                 application
                     .install::<super::semantic::SemanticProvider>(
                         super::semantic::SemanticProviderInputs {
+                            application: application.clone(),
                             providers: config.providers.clone(),
                         },
                     )

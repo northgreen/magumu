@@ -418,6 +418,7 @@ async fn responses_thinking_is_encoded_as_reasoning_effort_over_real_http() {
             model
                 .generate(
                     ModelRequest {
+                        audit: None,
                         thinking: Some(Thinking::Low),
                         cache_key: None,
                         messages: vec![Message::text("user", "local input")],

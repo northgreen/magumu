@@ -145,6 +145,7 @@ async fn retained_client_still_generates(app: &Application, listener: tokio::net
     model
         .generate(
             ModelRequest {
+                audit: None,
                 thinking: None,
                 cache_key: None,
                 messages: vec![Message::text("user", "test")],

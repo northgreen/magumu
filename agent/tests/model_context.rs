@@ -362,6 +362,7 @@ async fn http_stream_reassembles_fragmented_utf8_and_tool_arguments() {
         model
             .generate(
                 ModelRequest {
+                    audit: None,
                     thinking: None,
                     cache_key: None,
                     messages: vec![Message::text("user", "hi")],
@@ -424,6 +425,7 @@ async fn http_cancellation_does_not_wait_for_remote_completion() {
                 .generate(
                     ModelRequest {
                         thinking: None,
+                        audit: None,
                         cache_key: None,
                         messages: vec![],
                         tools: vec![],

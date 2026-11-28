@@ -93,6 +93,7 @@ async fn default_and_null_limits_use_model_cap_in_actual_requests() {
             models["local/test"]
                 .generate(
                     ModelRequest {
+                        audit: None,
                         thinking: None,
                         cache_key: None,
                         messages: vec![],

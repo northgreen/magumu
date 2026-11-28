@@ -90,6 +90,7 @@ async fn scenario() {
             model
                 .generate(
                     ModelRequest {
+                        audit: None,
                         thinking: None,
                         cache_key: None,
                         messages: vec![],

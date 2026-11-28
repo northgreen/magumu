@@ -15,6 +15,8 @@ network_audit::install(
 let audit = Client::new(application.clone());
 ```
 
+应用配置根字段`network_audit`与Settings同源，严格拒绝未知字段、null及越界值。
+正式宿主在Adapter装配前安装到用户状态目录`network-audit/`，与日志开关独立。
 `root=None`用于显式内存宿主与测试。`ensure`只在服务缺席时装配默认
 内存实现；正式持久化宿主应在内置Adapter安装前显式调用`install`
 每条记录上限4096字节，默认保留1024条、24小时，最多4096条、七天
@@ -44,6 +46,9 @@ let result = correlate(source, audit.observe(
 每次真实HTTP请求单独调用，包含重试和OAuth刷新请求；上层重试循环保持原样
 `Meter`只累计状态、应用层响应字节和块数，存储空间与响应长度无关
 `correlate(Correlation, future)`显式传递关联；跨`spawn_local`时重新包装
+原生模型请求通过ModelRequest.audit显式穿过core及异步任务边界；
+Worker绑定真实project/agent/task/run/session，Provider分配逻辑request并递增attempt。
+失败记录追加RetryDecision，包含是否调度、首事件锁存和退避毫秒数。
 项目字段仅接受最多128位十六进制稳定身份，未知关联保留`None`
 `endpoint`仅提取`http`/`https`，原URL、路径、查询及URL哈希均排除
 
@@ -60,6 +65,7 @@ required终态写盘失败返回`Error::NetworkAuditAfterSend`，请求可能已
 - `begin(Start) -> Result<u64, Failure>`，附core清理回执
 - `finish(id, Outcome, Progress) -> Result<(), Failure>`
 - `page(after, limit) -> Result<Page, Failure>`，`limit`为1..100
+- `retry(request, attempt, RetryDecision) -> Result<(), Failure>`
 
 这些签名的外层均有`composition_compat::Result`；调用方须区分组件传输失败
 `Page.next`是续页after游标，`gaps`是当前实例写入缺口数，`evicted`是淘汰数
@@ -67,8 +73,9 @@ required终态写盘失败返回`Error::NetworkAuditAfterSend`，请求可能已
 
 ## 覆盖与隐私边界
 
-当前实际接线：内置Chat Completions、Responses生成的每次HTTP尝试，及
-两种内置Adapter的`/v1/models`逐页发现
+当前实际接线：内置Chat Completions、Responses生成的每次HTTP尝试、
+两种内置Adapter的`/v1/models`逐页发现、语义embedding/rerank及使用这些
+受管模型和语义服务的知识维护
 低层独立`HttpModel::new`需要显式`with_network_audit(Client)`注入
 第三方Adapter、第三方扩展自发IO及独立HTTP SDK无法由此组件强制拦截
 MCP/OAuth用途枚举与受管客户端已提供，协议接线由相应所有者完成

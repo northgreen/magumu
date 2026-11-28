@@ -16,6 +16,7 @@ async fn page(application: &Application) -> Page {
 }
 fn request() -> ModelRequest {
     ModelRequest {
+        audit: None,
         thinking: None,
         cache_key: None,
         messages: vec![],

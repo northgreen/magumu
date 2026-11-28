@@ -47,6 +47,9 @@ impl TokenInput {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 /// 已构造的请求输入；调用方在Provider层解析模型默认值，适配器只编码最终输出上限
 pub struct ModelRequest {
+    /// 显式网络关联，穿过core调度及spawn边界；不编码进供应商JSON。
+    #[serde(default)]
+    pub audit: Option<crate::network_audit::Correlation>,
     /// 当前用途的显式推理覆盖；None继承模型参数，不改变工具权限。
     #[serde(default)]
     pub thinking: Option<magumu_knowledge::Thinking>,
@@ -318,16 +321,20 @@ impl Model for HttpModel {
             async move {
                 let started = std::time::Instant::now();
                 tracing::info!(event = "model_request_started", "发起模型请求");
-                let result = crate::network_audit::observe(
-                    this.audit.as_ref(),
-                    crate::network_audit::Purpose::Chat,
-                    &this.endpoint,
-                    |meter| async {
-                        tokio::select! {
-                            _ = cancel.cancelled() => Err(Error::Cancelled),
-                            result = this.stream(request, events, meter) => result,
-                        }
-                    },
+                let source = request.audit.clone().unwrap_or_default();
+                let result = crate::network_audit::correlate(
+                    source,
+                    crate::network_audit::observe(
+                        this.audit.as_ref(),
+                        crate::network_audit::Purpose::Chat,
+                        &this.endpoint,
+                        |meter| async {
+                            tokio::select! {
+                                _ = cancel.cancelled() => Err(Error::Cancelled),
+                                result = this.stream(request, events, meter) => result,
+                            }
+                        },
+                    ),
                 )
                 .await;
                 let elapsed_ms = started.elapsed().as_millis() as u64;
@@ -799,6 +806,7 @@ mod error_tests {
                 let error = model
                     .generate(
                         ModelRequest {
+                            audit: None,
                             thinking: None,
                             cache_key: None,
                             messages: vec![],

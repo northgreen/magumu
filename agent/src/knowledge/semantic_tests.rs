@@ -343,8 +343,10 @@ async fn setup(url: &str) -> (KnowledgeRuntime, SemanticRuntime) {
         )
         .await
         .unwrap();
+    crate::network_audit::ensure(&application).await.unwrap();
     application
         .install::<SemanticProvider>(SemanticProviderInputs {
+            application: application.clone(),
             providers: vec![provider],
         })
         .await

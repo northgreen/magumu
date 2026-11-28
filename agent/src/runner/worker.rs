@@ -385,6 +385,14 @@ impl Worker {
         prepared: &Prepared,
         request: ModelRequest,
     ) -> Result<(String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>)> {
+        let mut request = request;
+        let mut source =
+            crate::network_audit::Correlation::project(&prepared.session.recovery.project.id);
+        source.agent = Some(self.agent.id);
+        source.task = Some(self.task);
+        source.run = Some(self.run);
+        source.session = Some(prepared.session.id);
+        request.audit = Some(source);
         let (tx, mut rx) = mpsc::channel(32);
         let model =
             crate::components::model::client(self.client.application(), &prepared.model_name);

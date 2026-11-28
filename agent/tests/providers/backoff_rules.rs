@@ -67,6 +67,7 @@ async fn rule_backoff_releases_the_shared_permit_and_cancel_drains_scopes() {
                 model
                     .generate(
                         ModelRequest {
+                            audit: None,
                             thinking: None,
                             cache_key: None,
                             messages: vec![],
@@ -136,6 +137,7 @@ async fn usage_or_end_before_transport_failure_prevents_replaying_http() {
                 let result = models["primary/fast"]
                     .generate(
                         ModelRequest {
+                            audit: None,
                             thinking: None,
                             cache_key: None,
                             messages: vec![],

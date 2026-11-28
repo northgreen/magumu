@@ -2,6 +2,13 @@
 
 本地多 agent 运行时与全屏调度台
 
+独立网络审计默认保存脱敏生命周期元数据到用户状态目录`network-audit/`，
+与`--no-log`分离。严格JSON配置字段`network_audit`支持`mode`（默认
+`best_effort`，可选`required`）、`max_records`（默认1024，1..4096）与
+`retention_ms`（默认86400000，1..604800000）。required模式在开始记录
+保存失败时拒绝发送请求；best_effort继续业务并累计可查询缺口。
+审计接口与准确覆盖边界见[网络审计](../agent/NETWORK_AUDIT.md)。
+
 模型流异常可在诊断日志中查看`model_transport_error`：phase区分响应头与响应体，reason_chain保留脱敏的错误分类链，计数显示中断前收到的字节/块/帧。`model_stream_protocol_error`区分SSE坏帧和缺少DONE，`model_stream_stopped.completed`表示是否验证完整终态。日志不含URL、密钥或正文，不会因记录日志自动重试请求
 
 agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型、工具、内容和命令。清单格式、依赖授权、替换与卸载见[动态组件指南](components/README.md)

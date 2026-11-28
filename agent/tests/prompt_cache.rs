@@ -93,6 +93,7 @@ async fn provider_scenario() {
         models["local/test"]
             .generate(
                 ModelRequest {
+                    audit: None,
                     thinking: None,
                     cache_key: prompt_cache_scope("project", 4, "conversation"),
                     messages: vec![Message::text("user", "question")],

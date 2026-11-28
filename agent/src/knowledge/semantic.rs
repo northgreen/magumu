@@ -10,6 +10,9 @@ use tokio_util::sync::CancellationToken;
 /// 内置语义 HTTP 服务，显式开放协议，不隐式借用聊天请求格式
 #[derive(composition_host::Component)]
 pub struct SemanticProvider {
+    /// 复用宿主组合根与网络审计owner。
+    #[input]
+    pub application: Application,
     /// 仅从这些 Provider 取得连接、凭据引用和 origin 边界
     #[input]
     pub providers: Vec<ProviderConfig>,
@@ -25,11 +28,21 @@ impl SemanticProvider {
     ) -> composition_compat::Result<Result<EmbedReply>> {
         let control =
             crate::components::control::CancellationServiceClient::new(control.object, context)?;
-        Ok(tokio::select! {
-            biased;
-            _ = control.wait() => Err(Error::Cancelled),
-            result = self.embed_http(input) => result,
-        })
+        let audit = crate::network_audit::Client::new(self.application.clone());
+        let endpoint = input.endpoint.clone();
+        Ok(audit
+            .observe(
+                crate::network_audit::Purpose::Embedding,
+                &endpoint,
+                |meter| async move {
+                    tokio::select! {
+                        biased;
+                        _ = control.wait() => Err(Error::Cancelled),
+                        result = self.embed_http(input, &meter) => result,
+                    }
+                },
+            )
+            .await)
     }
     /// 重排已授权候选；仅返回位置顺序，control 取消停止真实 HTTP
     pub async fn rerank(
@@ -40,11 +53,21 @@ impl SemanticProvider {
     ) -> composition_compat::Result<Result<RerankReply>> {
         let control =
             crate::components::control::CancellationServiceClient::new(control.object, context)?;
-        Ok(tokio::select! {
-            biased;
-            _ = control.wait() => Err(Error::Cancelled),
-            result = self.rerank_http(input) => result,
-        })
+        let audit = crate::network_audit::Client::new(self.application.clone());
+        let endpoint = input.endpoint.clone();
+        Ok(audit
+            .observe(
+                crate::network_audit::Purpose::Rerank,
+                &endpoint,
+                |meter| async move {
+                    tokio::select! {
+                        biased;
+                        _ = control.wait() => Err(Error::Cancelled),
+                        result = self.rerank_http(input, &meter) => result,
+                    }
+                },
+            )
+            .await)
     }
 }
 impl SemanticProvider {
@@ -75,7 +98,11 @@ impl SemanticProvider {
         }
         Ok(request)
     }
-    async fn embed_http(&self, input: EmbedRequest) -> Result<EmbedReply> {
+    async fn embed_http(
+        &self,
+        input: EmbedRequest,
+        meter: &crate::network_audit::Meter,
+    ) -> Result<EmbedReply> {
         #[derive(Deserialize)]
         struct Item {
             index: u32,
@@ -99,7 +126,7 @@ impl SemanticProvider {
                 "dimensions": input.dimensions,
                 "encoding_format": "float",
             }));
-        let response: Response = bounded_response(request).await?;
+        let response: Response = bounded_response(request, meter).await?;
         let [item]: [Item; 1] = response
             .data
             .try_into()
@@ -114,7 +141,11 @@ impl SemanticProvider {
             input_tokens: response.usage.prompt_tokens,
         })
     }
-    async fn rerank_http(&self, input: RerankRequest) -> Result<RerankReply> {
+    async fn rerank_http(
+        &self,
+        input: RerankRequest,
+        meter: &crate::network_audit::Meter,
+    ) -> Result<RerankReply> {
         #[derive(Deserialize)]
         struct Item {
             index: u32,
@@ -137,7 +168,7 @@ impl SemanticProvider {
                 "documents": input.documents,
                 "return_documents": false,
             }));
-        let response: Response = bounded_response(request).await?;
+        let response: Response = bounded_response(request, meter).await?;
         Ok(RerankReply {
             model: input.model,
             generation: input.generation,
@@ -152,11 +183,13 @@ impl SemanticProvider {
 }
 async fn bounded_response<T: serde::de::DeserializeOwned>(
     request: reqwest::RequestBuilder,
+    meter: &crate::network_audit::Meter,
 ) -> Result<T> {
     let mut response = request
         .send()
         .await
         .map_err(|_| Error::Protocol("语义HTTP传输失败".into()))?;
+    meter.headers(response.status().as_u16());
     if !response.status().is_success() {
         return Err(Error::Protocol(format!(
             "语义HTTP状态{}",
@@ -169,6 +202,7 @@ async fn bounded_response<T: serde::de::DeserializeOwned>(
         .await
         .map_err(|_| Error::Protocol("语义HTTP读取失败".into()))?
     {
+        meter.chunk(chunk.len());
         if bytes.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
             return Err(Error::Protocol("语义HTTP响应超过2MiB".into()));
         }

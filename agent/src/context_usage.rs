@@ -207,6 +207,7 @@ mod tests {
     #[test]
     fn body_tags_do_not_change_structural_attribution() {
         let request = ModelRequest {
+            audit: None,
             thinking: None,
             cache_key: None,
             tools: vec![],
@@ -234,6 +235,7 @@ mod tests {
             },
         });
         let request = ModelRequest {
+            audit: None,
             thinking: None,
             messages: vec![message],
             tools: vec![],

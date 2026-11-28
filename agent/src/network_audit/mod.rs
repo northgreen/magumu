@@ -18,6 +18,9 @@ pub const INTERFACE: &str = "network.audit/v1";
 /// 审计设置；宿主注入存储根，配置本身无法重定向任意文件。
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(extend("examples" = [{
+    "mode": "best_effort", "max_records": 1024, "retention_ms": 86400000
+}]))]
 pub struct Settings {
     /// best_effort继续请求并显示缺口；required在发送前拒绝缺失开始记录。
     pub mode: Mode,
@@ -133,6 +136,18 @@ impl NetworkAudit {
     pub fn mode(&self) -> composition_compat::Result<Mode> {
         Ok(self.mode)
     }
+    /// 更新真实尝试的重试决定；未知attempt显式Stale。
+    pub async fn retry(
+        &self,
+        request: u64,
+        attempt: u32,
+        decision: RetryDecision,
+    ) -> composition_compat::Result<std::result::Result<(), Failure>> {
+        Ok(work(self.store.clone(), move |store| {
+            store.retry(request, attempt, decision)
+        })
+        .await)
+    }
 }
 impl NetworkAudit {
     async fn begin_record(&self, start: Start) -> std::result::Result<u64, Failure> {
@@ -213,5 +228,7 @@ fn bridge(_: composition_compat::Error) -> Error {
 
 mod client;
 pub use client::{Client, Meter, correlate, correlation, observe};
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod tests;

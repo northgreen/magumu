@@ -301,6 +301,12 @@ async fn run() -> Result<()> {
             manager.approve_full_product(path).await?;
         }
         manager.protect_credentials_with(diagnostics.credential_protector());
+        magumu_agent::network_audit::install(
+            &application,
+            config.network_audit.clone(),
+            Some(directories.state.join("network-audit")),
+        )
+        .await?;
         magumu_agent::components::adapter::install_builtin(&application).await?;
         manager.install_prerequisites(&config.components).await?;
         models.extend(

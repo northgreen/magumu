@@ -90,6 +90,7 @@ async fn generate(frames: Vec<Value>) -> (magumu_agent::Result<()>, Vec<ModelEve
 
 fn request() -> ModelRequest {
     ModelRequest {
+        audit: None,
         thinking: None,
         cache_key: None,
         messages: vec![Message::text("user", "local test")],

@@ -114,6 +114,9 @@ impl Role {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// 独立网络审计；默认仅脱敏元数据，关闭日志仍保持审计。
+    #[serde(default)]
+    pub network_audit: crate::network_audit::Settings,
     /// Agent 所有者定义的角色、模型与执行设置，共用原根字段布局。
     #[serde(flatten)]
     pub agent: declarations::AgentSettings,
@@ -158,6 +161,12 @@ impl<'de> serde::Deserialize<'de> for Config {
             Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
             None => theme::ThemeConfig::default(),
         };
+        let network_audit = object
+            .remove("network_audit")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(D::Error::custom)?
+            .unwrap_or_default();
         let knowledge = match object.remove("knowledge") {
             Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
             None => magumu_knowledge::MaintenanceConfig::default(),
@@ -169,6 +178,7 @@ impl<'de> serde::Deserialize<'de> for Config {
             return Err(D::Error::custom(format!("unknown field `{key}`")));
         }
         Ok(Self {
+            network_audit,
             agent,
             theme,
             knowledge,
@@ -298,6 +308,7 @@ impl Config {
     ///
     /// 无网络和模型请求；任一约束失败返回 Configuration，不隐式纠正配置
     pub fn validate(&self) -> Result<()> {
+        self.network_audit.validate()?;
         self.agent.validate()?;
         self.theme.validate()?;
         self.retrieval.validate_project_budget(&self.knowledge)?;
@@ -330,6 +341,7 @@ impl Config {
     /// 返回离线演示默认角色及限制；Provider 为空，不调用真实服务
     pub fn demo() -> Self {
         Self {
+            network_audit: Default::default(),
             agent: declarations::AgentSettings::demo(),
             theme: theme::ThemeConfig::default(),
             components: vec![],

@@ -55,6 +55,7 @@ impl HostModel {
             "其他维护无适用修改时返回空actions。不可虚构证据或来源"
         );
         let mut request = ModelRequest {
+            audit: None,
             thinking: input.thinking.clone(),
             cache_key: None,
             messages: vec![

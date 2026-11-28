@@ -426,7 +426,10 @@ async fn generate(
     request: ModelRequest,
     observer: Object,
 ) -> Result<()> {
-    let input = prepare_request(service, request)?;
+    let mut input = prepare_request(service, request)?;
+    static AUDIT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    input.audit.get_or_insert_with(Default::default).request =
+        Some(AUDIT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let policy = service.policy.clone();
     let published = Rc::new(Cell::new(false));
     let observer_client = super::model::ModelObserverClient::new(observer.clone(), context.clone())
@@ -436,6 +439,7 @@ async fn generate(
     let mut first_failure = None;
     // 每条规则的次数同样包含首次；全局硬上限为配置允许的十次。
     for attempt in 1..=10 {
+        input.audit.as_mut().expect("source initialized").attempt = attempt;
         let budget = tokio::select! {
             biased;
             _ = &mut cancelled => return Err(Error::Cancelled),
@@ -483,13 +487,32 @@ async fn generate(
             published = failure.published,
             "Provider尝试失败"
         );
-        let Some(decision) = policy.retry.select(error, published.get()) else {
+        let decision = policy.retry.select(error, published.get());
+        let scheduled = decision
+            .as_ref()
+            .is_some_and(|decision| attempt < decision.policy.max_attempts);
+        let delay = if scheduled {
+            retry_delay(&result, decision.as_ref().unwrap().policy, attempt)
+        } else {
+            0
+        };
+        // 自定义Adapter可能自发IO，缺少原生审计记录时Stale保持诊断缺口。
+        let _ = crate::network_audit::Client::new(service.application.clone())
+            .retry(
+                input.audit.as_ref().expect("source initialized"),
+                crate::network_audit::RetryDecision {
+                    scheduled,
+                    published: published.get(),
+                    delay_ms: delay,
+                },
+            )
+            .await;
+        let Some(decision) = decision else {
             return result;
         };
         if attempt >= decision.policy.max_attempts {
             return result;
         }
-        let delay = retry_delay(&result, decision.policy, attempt);
         tracing::info!(
             event = "provider_retry_scheduled",
             rule_id = decision.rule_id.unwrap_or("default"),

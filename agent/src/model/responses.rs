@@ -101,16 +101,20 @@ impl Model for ResponsesModel {
     ) -> LocalFuture<Result<()>> {
         let this = self.clone();
         Box::pin(async move {
-            crate::network_audit::observe(
-                this.0.audit.as_ref(),
-                crate::network_audit::Purpose::Responses,
-                &this.0.endpoint,
-                |meter| async {
-                    tokio::select! {
-                        _ = cancel.cancelled() => Err(Error::Cancelled),
-                        result = this.stream(request, events, meter) => result,
-                    }
-                },
+            let source = request.audit.clone().unwrap_or_default();
+            crate::network_audit::correlate(
+                source,
+                crate::network_audit::observe(
+                    this.0.audit.as_ref(),
+                    crate::network_audit::Purpose::Responses,
+                    &this.0.endpoint,
+                    |meter| async {
+                        tokio::select! {
+                            _ = cancel.cancelled() => Err(Error::Cancelled),
+                            result = this.stream(request, events, meter) => result,
+                        }
+                    },
+                ),
             )
             .await
         })

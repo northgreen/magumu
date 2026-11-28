@@ -35,6 +35,49 @@ pub struct Client {
     application: Application,
 }
 impl Client {
+    /// 可信检视入口；每页查询复用同一core权限边界，零额外HTTP。
+    pub async fn page(&self, after: u64, limit: u32) -> Result<Page> {
+        let scope = self
+            .application
+            .scope("network.inspect", vec![INTERFACE.into()])
+            .await
+            .map_err(bridge)?;
+        let result = async {
+            let object = scope.require(INTERFACE).await.map_err(bridge)?;
+            NetworkAuditClient::new(object, scope.context())
+                .map_err(bridge)?
+                .page(after, limit)
+                .await
+                .map_err(bridge)?
+                .map_err(|_| Error::Io("network audit page unavailable".into()))
+        }
+        .await;
+        let cleanup = scope.close().await.map_err(bridge);
+        result.and_then(|page| cleanup.map(|_| page))
+    }
+    /// Provider在原策略判定后追加决定，失败保持可查询gap。
+    pub async fn retry(&self, source: &Correlation, decision: RetryDecision) -> Result<()> {
+        let Some(request) = source.request else {
+            return Ok(());
+        };
+        let scope = self
+            .application
+            .scope("network.retry", vec![INTERFACE.into()])
+            .await
+            .map_err(bridge)?;
+        let result = async {
+            let object = scope.require(INTERFACE).await.map_err(bridge)?;
+            let client = NetworkAuditClient::new(object, scope.context()).map_err(bridge)?;
+            client
+                .retry(request, source.attempt, decision)
+                .await
+                .map_err(bridge)?
+                .map_err(|_| Error::NetworkAuditAfterSend)
+        }
+        .await;
+        let cleanup = scope.close().await.map_err(bridge);
+        result.and(cleanup)
+    }
     /// 调用前宿主须安装network.audit/v1。
     pub fn new(application: Application) -> Self {
         Self { application }

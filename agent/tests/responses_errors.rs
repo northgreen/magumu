@@ -21,6 +21,7 @@ async fn open() -> (ResponsesModel, tokio::net::TcpListener) {
 }
 fn request() -> ModelRequest {
     ModelRequest {
+        audit: None,
         thinking: None,
         messages: vec![Message::text("user", "test")],
         tools: vec![],

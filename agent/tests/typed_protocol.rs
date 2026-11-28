@@ -167,6 +167,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
 #[test]
 fn fixed_dtos_reject_old_json_unknown_fields_and_wrong_identity() {
     let request = ModelRequest {
+        audit: None,
         thinking: None,
         cache_key: None,
         messages: vec![],

@@ -272,6 +272,7 @@ async fn generate(model: Rc<dyn Model>) -> Result<Vec<ModelEvent>> {
     let result = model
         .generate(
             ModelRequest {
+                audit: None,
                 thinking: None,
                 cache_key: None,
                 messages: vec![Message::text("user", "test")],
@@ -484,6 +485,21 @@ async fn provider_retries_only_before_events_and_binds_remote_model_parameters()
                 .any(|event| matches!(event,ModelEvent::Text(text)if text=="ok"))
         );
         server.await.unwrap();
+        let audit = magumu_agent::network_audit::Client::new(app.clone())
+            .page(0, 100)
+            .await
+            .unwrap();
+        assert_eq!(audit.records.len(), 3);
+        let logical = audit.records[0].start.correlation.request;
+        assert!(logical.is_some());
+        for (index, record) in audit.records.iter().enumerate() {
+            assert_eq!(record.start.correlation.request, logical);
+            assert_eq!(record.start.correlation.attempt, index as u32 + 1);
+            if index < 2 {
+                assert!(record.retry.as_ref().unwrap().scheduled);
+                assert!(!record.retry.as_ref().unwrap().published);
+            }
+        }
         app.shutdown().await.unwrap();
         assert_eq!(app.executor().live_endpoints(), 0);
     }
@@ -653,6 +669,7 @@ async fn retry_after_backoff_is_cancellable_and_does_not_start_a_second_attempt(
             Duration::from_millis(500),
             models["primary/fast"].generate(
                 ModelRequest {
+                    audit: None,
                     thinking: None,
                     cache_key: None,
                     messages: vec![],
@@ -717,6 +734,7 @@ async fn missing_adapter_and_unknown_model_options_fail_without_a_demo_fallback(
                     .generate(
                         ModelRequest {
                             thinking: None,
+                            audit: None,
                             cache_key: None,
                             messages: vec![],
                             tools: vec![],
@@ -787,6 +805,7 @@ async fn cancelling_a_model_waiting_for_provider_quota_does_not_send_a_request()
                 models["primary/large"].generate(
                     ModelRequest {
                         thinking: None,
+                        audit: None,
                         cache_key: None,
                         messages: vec![],
                         tools: vec![],
@@ -847,6 +866,7 @@ async fn cancelling_an_active_provider_stream_closes_the_connection_and_cleans_a
                 models["primary/fast"].generate(
                     ModelRequest {
                         thinking: None,
+                        audit: None,
                         cache_key: None,
                         messages: vec![],
                         tools: vec![],

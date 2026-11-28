@@ -78,6 +78,16 @@ pub struct Correlation {
     /// 从1开始的传输尝试序号。
     pub attempt: u32,
 }
+impl Correlation {
+    /// 哈希项目身份，避免项目路径及本地用户名进入记录。
+    pub fn project(id: &str) -> Self {
+        use sha2::{Digest, Sha256};
+        Self {
+            project: Some(format!("{:x}", Sha256::digest(id.as_bytes()))),
+            ..Self::default()
+        }
+    }
+}
 
 /// 开始元数据；route只收录固定协议标签，不收URL或头。
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
@@ -145,6 +155,20 @@ pub struct Record {
     pub progress: Progress,
     /// 审计保存存在缺口。
     pub gap: bool,
+    /// Provider失败后的重试判定，独立于HTTP终态。
+    #[serde(default)]
+    pub retry: Option<RetryDecision>,
+}
+/// 每次失败的重放边界及退避，不保存可包含秘密的规则文本。
+#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[component_value(name = "network.audit_retry", version = 1)]
+pub struct RetryDecision {
+    /// 是否准备下一次尝试；后续费用准入仍可能拒绝。
+    pub scheduled: bool,
+    /// 是否已经发布首事件。
+    pub published: bool,
+    /// 选定退避毫秒数；未调度为零。
+    pub delay_ms: u64,
 }
 
 /// 最多100条记录与全局缺口计数。

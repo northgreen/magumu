@@ -780,6 +780,7 @@ impl Engine {
             instructions: None,
             binding_revision: a.revision,
             request: ModelRequest {
+                audit: None,
                 thinking: None,
                 cache_key: crate::prompt_cache_scope(
                     &session.recovery.project.id,

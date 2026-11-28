@@ -112,6 +112,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
             models[alias]
                 .generate(
                     ModelRequest {
+                        audit: None,
                         thinking: Some(magumu_knowledge::Thinking::High),
                         cache_key: None,
                         messages: vec![],
@@ -156,6 +157,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
                     .generate(
                         ModelRequest {
                             thinking: None,
+                            audit: None,
                             cache_key: None,
                             messages: vec![],
                             tools: vec![tool],

@@ -59,6 +59,7 @@ impl Store {
             if !metadata.file_type().is_file() || metadata.len() > 4096 {
                 return Err(Failure::Storage);
             }
+            let _secure = private_file(&path, false)?;
             let bytes = fs::read(&path).map_err(|_| Failure::Storage)?;
             let mut record: Record =
                 serde_json::from_slice(&bytes).map_err(|_| Failure::Storage)?;
@@ -91,6 +92,7 @@ impl Store {
             outcome: None,
             progress: Progress::default(),
             gap: false,
+            retry: None,
         };
         self.persist(&record)?;
         self.records.insert(id, record);
@@ -132,6 +134,26 @@ impl Store {
             next,
             gaps: self.gaps,
             evicted: self.evicted,
+        })
+    }
+    pub fn retry(
+        &mut self,
+        request: u64,
+        attempt: u32,
+        decision: super::RetryDecision,
+    ) -> Result<(), Failure> {
+        let record = self
+            .records
+            .values_mut()
+            .find(|record| {
+                record.start.correlation.request == Some(request)
+                    && record.start.correlation.attempt == attempt
+            })
+            .ok_or(Failure::Stale)?;
+        record.retry = Some(decision);
+        let record = record.clone();
+        self.persist(&record).inspect_err(|_| {
+            self.gaps = self.gaps.saturating_add(1);
         })
     }
     fn prune(&mut self, admission: bool) -> Result<(), Failure> {

@@ -188,6 +188,7 @@ fn body_replays_original_items_and_rejects_foreign_domain() {
         summary: vec![],
     });
     let mut request = ModelRequest {
+        audit: None,
         thinking: None,
         cache_key: None,
         messages: vec![message],
