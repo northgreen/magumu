@@ -92,6 +92,7 @@ where
     let bridge = components::AgentBridge::mount(&ui, &client).await?;
     let mut events = bridge.subscribe();
     let terminal = components::TerminalClient::mount(&ui).await?;
+    let mut graphics = terminal.subscribe();
     let mut changes = ui.subscribe();
     let mut input = EventStream::new();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
@@ -114,6 +115,9 @@ where
     let mut quitting = false;
     while !quitting {
         tokio::select! {
+            _ = graphics.changed() => {
+                dirty = true;
+            }
             _ = changes.changed() => {
                 dirty = true;
                 needs_prepare = true;

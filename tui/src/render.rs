@@ -518,6 +518,10 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         );
     }
     if buffer.content.pane.is_some() {
+        let inner = crate::images::geometry::editor_text(
+            inner,
+            !buffer.content.pane.as_ref().unwrap().attachments.is_empty(),
+        );
         let mut editor = buffer.content.pane.as_ref().unwrap().editor.clone();
         editor.cursor = window.viewport.cursor.min(editor.text.len());
         while !editor.text.is_char_boundary(editor.cursor) {

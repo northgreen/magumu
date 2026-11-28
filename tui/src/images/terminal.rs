@@ -2,8 +2,11 @@
 use super::geometry::Placement;
 use crate::configuration::{ImageProtocol, ImageSettings};
 use magumu_agent::AttachmentStore;
-use ratatui::{Frame, layout::{Rect, Size}};
-use ratatui_image::{Image, protocol::{Protocol, kitty::Kitty}};
+use ratatui::{Frame, layout::Size};
+use ratatui_image::{
+    Image,
+    protocol::{Protocol, kitty::Kitty},
+};
 use std::{collections::BTreeMap, io::Write};
 use tokio::sync::{mpsc, watch};
 
@@ -20,14 +23,21 @@ struct Key {
 impl Key {
     fn new(place: &Placement) -> Self {
         Self {
-            digest: place.image.digest.clone(), mime: place.image.mime.clone(),
-            bytes: place.image.bytes, width: place.image.width,
-            height: place.image.height, columns: place.area.width,
+            digest: place.image.digest.clone(),
+            mime: place.image.mime.clone(),
+            bytes: place.image.bytes,
+            width: place.image.width,
+            height: place.image.height,
+            columns: place.area.width,
             rows: place.area.height,
         }
     }
 }
-struct Entry { protocol: Protocol, id: u32, charge: usize }
+struct Entry {
+    protocol: Protocol,
+    id: u32,
+    charge: usize,
+}
 type Prepared = (Key, Result<Entry, String>);
 
 pub(crate) struct Graphics {
@@ -41,58 +51,99 @@ pub(crate) struct Graphics {
     changed: watch::Sender<u64>,
     next_id: u32,
     live_ids: Vec<u32>,
+    used: BTreeMap<Key, u64>,
+    epoch: u64,
 }
 impl Graphics {
     pub(crate) fn new(settings: ImageSettings) -> Self {
         let enabled = enabled(settings.protocol);
-        let cell = crossterm::terminal::window_size().ok().and_then(|size| {
-            let w = size.width.checked_div(size.columns)?;
-            let h = size.height.checked_div(size.rows)?;
-            (w > 0 && h > 0).then_some((w, h))
-        }).unwrap_or((10, 20));
+        let cell = crossterm::terminal::window_size()
+            .ok()
+            .and_then(|size| {
+                let w = size.width.checked_div(size.columns)?;
+                let h = size.height.checked_div(size.rows)?;
+                (w > 0 && h > 0).then_some((w, h))
+            })
+            .unwrap_or((10, 20));
         let (sender, completed) = mpsc::channel(1);
         let (changed, _) = watch::channel(0);
-        Self { settings, enabled, cell, cache: BTreeMap::new(),
-            worker: None, sender, completed, changed, next_id: 100,
-            live_ids: Vec::new() }
+        Self {
+            settings,
+            enabled,
+            cell,
+            cache: BTreeMap::new(),
+            worker: None,
+            sender,
+            completed,
+            changed,
+            next_id: 100,
+            live_ids: Vec::new(),
+            used: BTreeMap::new(),
+            epoch: 0,
+        }
     }
     pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
     }
     /// 一个实际计算名额，最多8张可见图片；paint永远只用已成功的协议。
     pub(crate) fn prepare(&mut self, places: &[Placement]) {
-        if !self.enabled { return }
+        if !self.enabled {
+            return;
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        for place in places.iter().take(8) {
+            self.used.insert(Key::new(place), self.epoch);
+        }
         while let Ok(results) = self.completed.try_recv() {
             for (key, entry) in results {
-                if let Ok(entry) = &entry { self.live_ids.push(entry.id); }
+                if let Ok(entry) = &entry {
+                    self.live_ids.push(entry.id);
+                }
                 self.cache.insert(key, entry);
             }
         }
-        if self.worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
             return;
         }
         self.worker.take();
         let mut jobs = BTreeMap::new();
-        let mut charge = self.cache.values().filter_map(|entry| entry.as_ref().ok())
-            .map(|entry| entry.charge).sum::<usize>();
+        let mut charge = self
+            .cache
+            .values()
+            .filter_map(|entry| entry.as_ref().ok())
+            .map(|entry| entry.charge)
+            .sum::<usize>();
         for place in places.iter().take(8) {
             let key = Key::new(place);
-            if self.cache.contains_key(&key) || jobs.contains_key(&key) { continue }
+            if self.cache.contains_key(&key) || jobs.contains_key(&key) {
+                continue;
+            }
             let cost = estimate(place, self.cell);
-            if charge.saturating_add(cost) > self.settings.cache_bytes { continue }
+            if charge.saturating_add(cost) > self.settings.cache_bytes {
+                continue;
+            }
             charge += cost;
             self.next_id = self.next_id.wrapping_add(1).max(100);
             jobs.insert(key, (place.clone(), self.next_id, cost));
         }
-        if jobs.is_empty() { return }
+        if jobs.is_empty() {
+            return;
+        }
         let tx = self.sender.clone();
         let changed = self.changed.clone();
         let cell = self.cell;
         let limit = self.settings.preview_pixels;
         self.worker = Some(tokio::task::spawn_blocking(move || {
-            let results = jobs.into_iter().map(|(key, (place, id, charge))| {
-                (key, prepare_image(&place, id, charge, cell, limit))
-            }).collect();
+            let results = jobs
+                .into_iter()
+                .map(|(key, (place, id, charge))| {
+                    (key, prepare_image(&place, id, charge, cell, limit))
+                })
+                .collect();
             if tx.blocking_send(results).is_ok() {
                 changed.send_modify(|revision| *revision = revision.wrapping_add(1));
             }
@@ -105,15 +156,35 @@ impl Graphics {
             }
         }
     }
-    /// 淘汰时先删除终端资源，主循环继续画元数据；下次可见才重新准备。
+    /// 隐藏图片保留有界缓存，placeholder随普通文本擦除；预算紧张才删除数据。
     pub(crate) fn prune(&mut self, places: &[Placement], out: &mut impl Write) {
-        let mut retired = Vec::new();
-        self.cache.retain(|key, entry| {
-            let keep = places.iter().take(8).any(|place| Key::new(place) == *key);
-            if !keep && let Ok(entry) = entry { retired.push(entry.id); }
-            keep
-        });
-        for id in retired { self.delete(id, out); }
+        let needed = places
+            .iter()
+            .take(8)
+            .filter(|place| !self.cache.contains_key(&Key::new(place)))
+            .map(|place| estimate(place, self.cell))
+            .sum::<usize>();
+        let mut charge = self
+            .cache
+            .values()
+            .filter_map(|e| e.as_ref().ok())
+            .map(|entry| entry.charge)
+            .sum::<usize>();
+        while self.cache.len() > 64 || charge.saturating_add(needed) > self.settings.cache_bytes {
+            let victim = self
+                .cache
+                .keys()
+                .filter(|key| !places.iter().take(8).any(|place| Key::new(place) == **key))
+                .min_by_key(|key| self.used.get(*key).copied().unwrap_or(0))
+                .cloned();
+            let Some(key) = victim else { break };
+            self.used.remove(&key);
+            if let Some(Ok(entry)) = self.cache.remove(&key) {
+                charge = charge.saturating_sub(entry.charge);
+                self.delete(entry.id, out);
+            }
+        }
+        self.used.retain(|key, _| self.cache.contains_key(key));
     }
     fn delete(&mut self, id: u32, out: &mut impl Write) {
         // 大写I同时释放图像数据，只删除本Terminal签发的ID。
@@ -121,10 +192,14 @@ impl Graphics {
         self.live_ids.retain(|live| *live != id);
     }
     pub(crate) async fn finish(&mut self) {
-        if let Some(worker) = self.worker.take() { let _ = worker.await; }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.await;
+        }
         while let Ok(results) = self.completed.try_recv() {
             for (_, entry) in results {
-                if let Ok(entry) = entry { self.live_ids.push(entry.id); }
+                if let Ok(entry) = entry {
+                    self.live_ids.push(entry.id);
+                }
             }
         }
     }
@@ -132,7 +207,9 @@ impl Graphics {
 impl Drop for Graphics {
     fn drop(&mut self) {
         let mut out = std::io::stdout();
-        for id in self.live_ids.clone() { self.delete(id, &mut out); }
+        for id in self.live_ids.clone() {
+            self.delete(id, &mut out);
+        }
         let _ = out.flush();
     }
 }
@@ -151,25 +228,63 @@ fn enabled(protocol: ImageProtocol) -> bool {
 }
 fn estimate(place: &Placement, cell: (u16, u16)) -> usize {
     // RGBA+base64+转义串副本保守收费，图像原始解码最多64MiB且只有一个工作名额。
-    usize::from(place.area.width) * usize::from(cell.0)
-        * usize::from(place.area.height) * usize::from(cell.1) * 24 + 4096
+    usize::from(place.area.width)
+        * usize::from(cell.0)
+        * usize::from(place.area.height)
+        * usize::from(cell.1)
+        * 24
+        + 4096
 }
 fn prepare_image(
-    place: &Placement, id: u32, charge: usize,
-    cell: (u16, u16), limit: u32,
+    place: &Placement,
+    id: u32,
+    charge: usize,
+    cell: (u16, u16),
+    limit: u32,
 ) -> Result<Entry, String> {
     let store = AttachmentStore::user().map_err(|error| error.to_string())?;
-    let bytes = store.read(&place.image).map_err(|error| error.to_string())?;
-    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+    prepare_from_store(&store, place, id, charge, cell, limit)
+}
+fn prepare_from_store(
+    store: &AttachmentStore,
+    place: &Placement,
+    id: u32,
+    charge: usize,
+    cell: (u16, u16),
+    limit: u32,
+) -> Result<Entry, String> {
+    let bytes = store
+        .read(&place.image)
+        .map_err(|error| error.to_string())?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|error| error.to_string())?;
     let width = u32::from(place.area.width) * u32::from(cell.0);
     let height = u32::from(place.area.height) * u32::from(cell.1);
     let scale = (f64::from(limit) / (f64::from(width) * f64::from(height)))
-        .sqrt().min(1.0);
-    let image = image.thumbnail((f64::from(width) * scale) as u32,
-        (f64::from(height) * scale) as u32);
-    let size = Size::new(image.width().div_ceil(u32::from(cell.0)) as u16,
-        image.height().div_ceil(u32::from(cell.1)) as u16);
-    let kitty = Kitty::new(image, size, id, false, false)
-        .map_err(|error| error.to_string())?;
-    Ok(Entry { protocol: Protocol::Kitty(kitty), id, charge })
+        .sqrt()
+        .min(1.0);
+    let image = image.thumbnail(
+        (f64::from(width) * scale) as u32,
+        (f64::from(height) * scale) as u32,
+    );
+    let size = Size::new(
+        image.width().div_ceil(u32::from(cell.0)) as u16,
+        image.height().div_ceil(u32::from(cell.1)) as u16,
+    );
+    let kitty = Kitty::new(image, size, id, false, false).map_err(|error| error.to_string())?;
+    Ok(Entry {
+        protocol: Protocol::Kitty(kitty),
+        id,
+        charge,
+    })
 }
+
+#[cfg(test)]
+mod tests;

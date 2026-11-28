@@ -30,17 +30,22 @@ pub struct ImageSettings {
 }
 impl Default for ImageSettings {
     fn default() -> Self {
-        Self { protocol: ImageProtocol::Auto, cache_bytes: 16 * 1024 * 1024,
-            preview_pixels: 262144 }
+        Self {
+            protocol: ImageProtocol::Auto,
+            cache_bytes: 16 * 1024 * 1024,
+            preview_pixels: 262144,
+        }
     }
 }
 impl ImageSettings {
     /// 与Schema相同的预算约束，供直接宿主装配验证。
     pub fn validate(&self) -> magumu_agent::Result<()> {
         if !(1048576..=67108864).contains(&self.cache_bytes)
-            || !(4096..=1048576).contains(&self.preview_pixels) {
+            || !(4096..=1048576).contains(&self.preview_pixels)
+        {
             return Err(magumu_agent::Error::Configuration(
-                "图片显示预算超出允许范围".into()));
+                "图片显示预算超出允许范围".into(),
+            ));
         }
         Ok(())
     }

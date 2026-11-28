@@ -101,10 +101,7 @@ struct DesktopServices {
 }
 impl DesktopSession {
     /// 可信宿主在挂载终端前提交显示预算；普通Surface没有原图读取能力。
-    pub fn configure_images(
-        &self,
-        settings: crate::configuration::ImageSettings,
-    ) -> Result<()> {
+    pub fn configure_images(&self, settings: crate::configuration::ImageSettings) -> Result<()> {
         settings.validate()?;
         self.state.borrow_mut().image_settings = settings;
         Ok(())

@@ -473,8 +473,8 @@ async fn run() -> Result<()> {
                     .await?;
                     magumu::knowledge::commands::install(&setup_application, &parent, knowledge)
                         .await?;
-                ui.configure_images(images)?;
-                presentation::configure(&ui, theme).await
+                    ui.configure_images(images)?;
+                    presentation::configure(&ui, theme).await
                 })
                 .await
             }

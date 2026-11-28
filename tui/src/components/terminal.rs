@@ -17,7 +17,13 @@ use std::{
     rc::Rc,
 };
 const INTERFACE: &str = "ui.terminal/v1";
-type TerminalSlot = Rc<RefCell<Option<(Terminal<CrosstermBackend<Stdout>>, crate::Guard)>>>;
+type TerminalSlot = Rc<RefCell<Option<TerminalState>>>;
+struct TerminalState {
+    terminal: Terminal<CrosstermBackend<Stdout>>,
+    graphics: crate::images::terminal::Graphics,
+    // 字段按声明顺序释放，图像删除须在恢复备用屏幕之前完成。
+    _guard: crate::Guard,
+}
 fn contract() -> Contract {
     TerminalService::contract()
 }
@@ -64,16 +70,28 @@ impl TerminalService {
     }
     pub fn size(&self) -> composition_compat::Result<(u16, u16)> {
         let mut slot = self.terminal.borrow_mut();
-        let (terminal, _) = slot.as_mut().ok_or(composition_compat::Error::Closed)?;
+        let terminal = &mut slot
+            .as_mut()
+            .ok_or(composition_compat::Error::Closed)?
+            .terminal;
         terminal.autoresize().map_err(foreign)?;
         let area = terminal.get_frame().area();
         Ok((area.width, area.height))
     }
     pub fn draw(&self) -> composition_compat::Result<()> {
         let mut slot = self.terminal.borrow_mut();
-        let (terminal, _) = slot.as_mut().ok_or(composition_compat::Error::Closed)?;
-        terminal
-            .draw(|frame| crate::render::render(frame, &self.state.borrow()))
+        let state = slot.as_mut().ok_or(composition_compat::Error::Closed)?;
+        let area = state.terminal.get_frame().area();
+        let ui = self.state.borrow();
+        let places = crate::images::geometry::visible(&ui, area);
+        state.graphics.prune(&places, &mut stdout());
+        state.graphics.prepare(&places);
+        state
+            .terminal
+            .draw(|frame| {
+                crate::render::render(frame, &ui);
+                state.graphics.paint(frame, &places);
+            })
             .map_err(foreign)?;
         Ok(())
     }
@@ -82,6 +100,7 @@ async fn activate(
     owner: GuestContext,
     executor: LocalExecutor,
     state: Rc<RefCell<crate::Ui>>,
+    graphics: Rc<RefCell<Option<crate::images::terminal::Graphics>>>,
 ) -> composition_compat::Result<Object> {
     enable_raw_mode().map_err(foreign)?;
     let guard = crate::Guard;
@@ -93,7 +112,15 @@ async fn activate(
     )
     .map_err(foreign)?;
     let terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(foreign)?;
-    let terminal = Rc::new(RefCell::new(Some((terminal, guard))));
+    let graphics = graphics
+        .borrow_mut()
+        .take()
+        .ok_or(composition_compat::Error::Closed)?;
+    let terminal = Rc::new(RefCell::new(Some(TerminalState {
+        terminal,
+        graphics,
+        _guard: guard,
+    })));
     register_cleanup(&owner, &executor, terminal.clone()).await?;
     Rc::new(TerminalService {
         terminal,
@@ -109,6 +136,8 @@ struct TerminalAssembly {
     _desktop: super::desktop_service::DesktopApiClient,
     #[input]
     state: Rc<RefCell<crate::Ui>>,
+    #[input]
+    graphics: Rc<RefCell<Option<crate::images::terminal::Graphics>>>,
 }
 async fn activate_terminal(
     instance: Rc<TerminalAssembly>,
@@ -116,7 +145,13 @@ async fn activate_terminal(
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
     Ok(vec![
-        activate(owner, executor, instance.state.clone()).await?,
+        activate(
+            owner,
+            executor,
+            instance.state.clone(),
+            instance.graphics.clone(),
+        )
+        .await?,
     ])
 }
 async fn register_cleanup(
@@ -131,7 +166,10 @@ async fn register_cleanup(
                 Wire::Null,
                 Box::new(move |_| {
                     Box::pin(async move {
-                        terminal.borrow_mut().take();
+                        let state = terminal.borrow_mut().take();
+                        if let Some(mut state) = state {
+                            state.graphics.finish().await;
+                        }
                         Ok(())
                     })
                 }),
@@ -143,6 +181,7 @@ async fn register_cleanup(
 }
 /// 可信宿主终端客户端；终端后端和恢复Guard由受管服务唯一持有
 pub struct TerminalClient {
+    changed: tokio::sync::watch::Receiver<u64>,
     scope: composition_host::Scope,
     client: TerminalServiceClient,
     service: composition_host::Service,
@@ -152,9 +191,13 @@ impl TerminalClient {
     pub async fn mount(desktop: &DesktopSession) -> Result<Self> {
         let application = desktop.application();
         let state = desktop.state();
+        let graphics =
+            crate::images::terminal::Graphics::new(state.borrow().image_settings.clone());
+        let changed = graphics.subscribe();
+        let graphics = Rc::new(RefCell::new(Some(graphics)));
         let root = desktop.root_context();
         let service = application
-            .install_in::<TerminalAssembly>(&root, TerminalAssemblyInputs { state })
+            .install_in::<TerminalAssembly>(&root, TerminalAssemblyInputs { state, graphics })
             .await
             .and_then(composition_host::InstalledComponent::into_service)
             .map_err(bridge)?;
@@ -165,10 +208,15 @@ impl TerminalClient {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = TerminalServiceClient::new(object, scope.context()).map_err(bridge)?;
         Ok(Self {
+            changed,
             scope,
             client,
             service,
         })
+    }
+    /// 图像后台准备完成通知，不增加高频轮询。
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changed.clone()
     }
     /// 同步终端尺寸后返回(列数, 行数)；关闭或IO失败转Protocol
     pub async fn size(&self) -> Result<(u16, u16)> {
