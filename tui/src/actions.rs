@@ -12,6 +12,7 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
     // 动作清单由提供者声明，不从任何键位定义反推
     [
         "ui.quit",
+        "ui.mouse.toggle",
         "output.visual",
         "output.lines",
         "output.left",

@@ -241,6 +241,7 @@ pub fn startup_document(document: &Value) -> Value {
     let mut document = document.clone();
     if let Some(object) = document.as_object_mut() {
         object.remove("skills");
+        object.remove("clipboard");
     }
     if let Some(components) = document.get_mut("components").and_then(Value::as_array_mut) {
         for component in components {

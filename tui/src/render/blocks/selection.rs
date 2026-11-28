@@ -3,6 +3,13 @@ use super::*;
 use crate::scene::{self, text::SourceMap};
 
 impl BlockLayout {
+    pub(crate) fn source_prefix(&self, index: usize) -> u64 {
+        index
+            .checked_sub(1)
+            .and_then(|i| self.source_hashes.get(i))
+            .copied()
+            .unwrap_or(0)
+    }
     pub(crate) fn source(&self, index: usize) -> Option<&Line<'static>> {
         self.sources.get(index).map(AsRef::as_ref)
     }

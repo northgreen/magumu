@@ -10,6 +10,7 @@ fn bindings(pairs: &[(&str, &str)]) -> Vec<Binding> {
 pub fn defaults() -> Config {
     let mut global = bindings(&[
         ("Ctrl+d", "ui.quit"),
+        ("Alt+m", "ui.mouse.toggle"),
         ("Ctrl+c", "ui.cancel"),
         ("Esc", "ui.escape"),
         ("Alt+1", "ui.view.agents"),

@@ -17,6 +17,7 @@ pub(crate) struct BlockLayout {
     lines: Arc<Vec<Arc<Line<'static>>>>,
     sources: Vec<Arc<Line<'static>>>,
     source_ends: Vec<usize>,
+    source_hashes: Vec<u64>,
 }
 pub(crate) struct ReadingAnchor {
     index: usize,
@@ -89,6 +90,7 @@ impl BlockLayout {
                 .map_or(0, |last| self.source_ends[last]),
         );
         self.source_ends.truncate(common);
+        self.source_hashes.truncate(self.sources.len());
         for block in &blocks[common..] {
             lines.extend(
                 selection::layout(block, width.max(1), &mut self.sources)
@@ -97,6 +99,11 @@ impl BlockLayout {
             );
             self.ends.push(lines.len());
             self.source_ends.push(self.sources.len());
+            for line in &self.sources[self.source_hashes.len()..] {
+                let previous = self.source_hashes.last().copied().unwrap_or(0);
+                self.source_hashes
+                    .push(crate::scene::text::prefix_hash(previous, line));
+            }
             self.blocks.push(block.clone());
         }
         self.revision = Some(revision);

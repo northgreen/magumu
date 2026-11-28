@@ -1,5 +1,18 @@
 //! 语义行的来源标签；只存坐标，原始正文由现有块与Markdown缓存共享。
 use std::{ops::Range, sync::Arc};
+/// 缓存原逻辑行的前缀摘要，检测选区中段删除或改写；不分配正文副本。
+pub(crate) fn prefix_hash(previous: u64, line: &super::Line<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    previous.hash(&mut hasher);
+    for span in &line.spans {
+        span.content.hash(&mut hasher);
+    }
+    if let Some(raw) = &line.raw_source {
+        raw.text[raw.range.clone()].hash(&mut hasher);
+    }
+    hasher.finish()
+}
 /// 块布局产生的显示字节到原逻辑行字节的投影。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SourceMap {

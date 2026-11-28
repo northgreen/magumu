@@ -1,5 +1,6 @@
 //! 独立受管文本剪贴板；调用者仅传文本，不取得进程或终端句柄。
 mod platform;
+pub(crate) mod terminal;
 use composition_compat::{Contract, ExportObject, GuestContext, component_interface};
 
 /// 文本剪贴板的稳定接口；读取仅访问平台剪贴板，不查询终端。
@@ -38,7 +39,14 @@ impl std::error::Error for ClipboardError {}
 
 /// 平台文本能力；进程按调用创建、有界等待并回收，无常驻后台任务。
 #[derive(composition_host::Component)]
-pub struct Clipboard {}
+pub struct Clipboard {
+    #[input]
+    settings: crate::configuration::ClipboardSettings,
+    #[input]
+    application: magumu_agent::Application,
+    #[input]
+    root: GuestContext,
+}
 #[component_interface(namespace = "ui", name = "clipboard", version = 1)]
 impl Clipboard {
     /// 写入原始UTF-8字节；超长在启动后端之前拒绝。
@@ -49,7 +57,14 @@ impl Clipboard {
         if text.len() > MAX_TEXT_BYTES {
             return Ok(Err(ClipboardError::TooLarge));
         }
-        Ok(platform::write(text).await)
+        let result = platform::write(text.clone()).await;
+        if result.is_ok() || !self.settings.osc52 {
+            return Ok(result);
+        }
+        if text.len() > 65_536 {
+            return Ok(Err(ClipboardError::TooLarge));
+        }
+        Ok(self.write_terminal(text).await)
     }
     /// 读取有界UTF-8文本；终端OSC52读取始终禁用。
     pub async fn read_text(&self) -> composition_compat::Result<Result<String, ClipboardError>> {
@@ -64,9 +79,17 @@ pub fn contract() -> Contract {
 pub(crate) async fn install(
     application: &magumu_agent::Application,
     root: &GuestContext,
+    settings: crate::configuration::ClipboardSettings,
 ) -> magumu_agent::Result<()> {
     application
-        .install_in::<Clipboard>(root, ClipboardInputs {})
+        .install_in::<Clipboard>(
+            root,
+            ClipboardInputs {
+                settings,
+                application: application.clone(),
+                root: root.clone(),
+            },
+        )
         .await
         .map_err(|error| magumu_agent::Error::Protocol(format!("剪贴板装配：{error}")))?;
     Ok(())

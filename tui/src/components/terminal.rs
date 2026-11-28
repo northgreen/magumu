@@ -5,7 +5,7 @@ use composition_compat::{
     component_interface,
 };
 use crossterm::{
-    event::{EnableBracketedPaste, EnableMouseCapture},
+    event::{DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
     execute,
     terminal::{EnterAlternateScreen, enable_raw_mode},
 };
@@ -27,12 +27,41 @@ fn bridge(error: composition_compat::Error) -> Error {
 fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
-struct TerminalService {
+pub(super) struct TerminalService {
+    mouse_capture: std::cell::Cell<bool>,
     terminal: TerminalSlot,
     state: Rc<RefCell<crate::Ui>>,
 }
 #[component_interface(namespace = "ui", name = "terminal", version = 1)]
 impl TerminalService {
+    /// 切换应用鼠标捕获；关闭后终端可原生拖选，键盘保持可用。
+    pub fn toggle_mouse(&self) -> composition_compat::Result<bool> {
+        let enabled = !self.mouse_capture.get();
+        if enabled {
+            execute!(stdout(), EnableMouseCapture).map_err(foreign)?;
+        } else {
+            execute!(stdout(), DisableMouseCapture).map_err(foreign)?;
+        }
+        self.mouse_capture.set(enabled);
+        Ok(enabled)
+    }
+    /// 显式复制专用：编码并输出有界OSC52，不支持终端剪贴板读取。
+    pub fn write_clipboard(&self, text: String) -> composition_compat::Result<std::result::Result<(), String>> {
+        use std::io::Write;
+        let slot = self.terminal.borrow();
+        if slot.is_none() {
+            return Err(composition_compat::Error::Closed);
+        }
+        let sequence =
+            super::clipboard::terminal::sequence(&text).map_err(|error| error.to_string());
+        Ok(sequence.and_then(|sequence| {
+            let mut output = stdout().lock();
+            output
+                .write_all(sequence.as_bytes())
+                .and_then(|_| output.flush())
+                .map_err(|error| error.to_string())
+        }))
+    }
     pub fn size(&self) -> composition_compat::Result<(u16, u16)> {
         let mut slot = self.terminal.borrow_mut();
         let (terminal, _) = slot.as_mut().ok_or(composition_compat::Error::Closed)?;
@@ -66,7 +95,12 @@ async fn activate(
     let terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(foreign)?;
     let terminal = Rc::new(RefCell::new(Some((terminal, guard))));
     register_cleanup(&owner, &executor, terminal.clone()).await?;
-    Rc::new(TerminalService { terminal, state }).export(&executor, owner)
+    Rc::new(TerminalService {
+        terminal,
+        state,
+        mouse_capture: std::cell::Cell::new(true),
+    })
+    .export(&executor, owner)
 }
 #[derive(composition_host::Component)]
 #[component(contracts=vec![contract()],exports_async=activate_terminal)]

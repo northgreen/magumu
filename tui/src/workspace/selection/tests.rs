@@ -38,6 +38,7 @@ fn refresh(ui: &mut Ui, window: WindowId, width: u16) {
     ui.wrap_cache
         .borrow_mut()
         .insert((buffer, width, 0), layout);
+    reconcile(ui);
 }
 #[test]
 fn card_padding_wrap_tabs_and_markdown_raw_keep_original_sources() {

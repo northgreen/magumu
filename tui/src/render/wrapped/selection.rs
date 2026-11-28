@@ -3,6 +3,13 @@ use super::*;
 use crate::framework::SourcePoint;
 
 impl WrappedLines {
+    pub(crate) fn source_prefix(&self, index: usize) -> u64 {
+        index
+            .checked_sub(1)
+            .and_then(|i| self.source_hashes.get(i))
+            .copied()
+            .unwrap_or(0)
+    }
     /// 借用逻辑源行；读取选择只在明确复制时构造输出字节。
     pub(crate) fn source_line(&self, line: usize) -> Option<&Line<'static>> {
         self.lines.get(line).map(AsRef::as_ref)

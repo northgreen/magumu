@@ -252,6 +252,7 @@ async fn run() -> Result<()> {
             .map_err(|e| Error::Protocol(e.to_string()))?;
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
         let configuration = configuration::install(&application, &loaded.document).await?;
+        bindings = bindings.with_clipboard(configuration.clipboard().await?);
         let project_settings = selection.explicit.is_none()
             && selection.environment.is_none()
             && loaded.winners.get("/skills/paths").is_some_and(|path| {

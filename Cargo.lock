@@ -1618,6 +1618,7 @@ dependencies = [
 name = "magumu_tui"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "composition_compat",
  "composition_host",
  "composition_lua",

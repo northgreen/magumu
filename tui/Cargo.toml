@@ -23,6 +23,7 @@ tracing.workspace = true
 pulldown-cmark.workspace = true
 magumu_diagram_worker = { workspace = true, features = ["component"] }
 libc.workspace = true
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [

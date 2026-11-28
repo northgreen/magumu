@@ -5,9 +5,15 @@ use magumu_agent::{Error, Result};
 #[derive(Clone, Default)]
 /// 已在边界验证的用户键位输入；实际路由使用编译后的动作规则。
 pub struct Bindings {
+    pub(crate) clipboard: crate::configuration::ClipboardSettings,
     config: Option<crate::keymap::Config>,
 }
 impl Bindings {
+    /// 可信启动装配注入剪贴板设置；普通Keymap文件无法启用OSC52。
+    pub fn with_clipboard(mut self, settings: crate::configuration::ClipboardSettings) -> Self {
+        self.clipboard = settings;
+        self
+    }
     /// 解析严格JSON键位，合并默认规则并编译；安全入口必须保留。
     /// 用户文件没有版本字段，重复键和未知字段均在边界拒绝。
     pub fn parse(text: &str) -> Result<Self> {
@@ -18,6 +24,7 @@ impl Bindings {
         let config = serde_json::from_value(value)?;
         let bindings = Self {
             config: Some(config),
+            clipboard: Default::default(),
         };
         bindings.compiled()?;
         Ok(bindings)

@@ -161,6 +161,7 @@ pub(crate) fn begin_prepare(ui: &mut Ui, area: Rect) {
     ui.sync_candidates();
 }
 pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
+    crate::workspace::selection::reconcile(ui);
     ui.selected_tools
         .retain(|id, _| ui.desktop.window(*id).is_some());
     ui.scroll_bounds

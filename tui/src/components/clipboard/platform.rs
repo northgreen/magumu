@@ -5,7 +5,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 type Result<T> = std::result::Result<T, Error>;
 
-fn command(read: bool) -> Result<tokio::process::Command> {
+fn command(read: bool, x11: bool) -> Result<tokio::process::Command> {
     let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
         (if read { "pbpaste" } else { "pbcopy" }, &[])
     } else if cfg!(windows) {
@@ -15,7 +15,7 @@ fn command(read: bool) -> Result<tokio::process::Command> {
             "[Console]::InputEncoding=[Text.UTF8Encoding]::new(); Set-Clipboard -Value ([Console]::In.ReadToEnd())"
         };
         return Ok(powershell(script));
-    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+    } else if !x11 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
         if read {
             (
                 "wl-paste",
@@ -49,10 +49,20 @@ fn powershell(script: &str) -> tokio::process::Command {
     command
 }
 pub(super) async fn write(text: String) -> Result<()> {
-    run(command(false)?, Some(text)).await.map(|_| ())
+    operate(false, Some(text)).await.map(|_| ())
 }
 pub(super) async fn read() -> Result<String> {
-    String::from_utf8(run(command(true)?, None).await?).map_err(|_| Error::InvalidUtf8)
+    String::from_utf8(operate(true, None).await?).map_err(|_| Error::InvalidUtf8)
+}
+async fn operate(read: bool, text: Option<String>) -> Result<Vec<u8>> {
+    let result = run(command(read, false)?, text.clone()).await;
+    let fallback = cfg!(target_os = "linux")
+        && std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && std::env::var_os("DISPLAY").is_some();
+    if result.is_err() && fallback {
+        return run(command(read, true)?, text).await;
+    }
+    result
 }
 async fn run(mut command: tokio::process::Command, text: Option<String>) -> Result<Vec<u8>> {
     command
@@ -105,6 +115,16 @@ fn io_error(error: std::io::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn clipboard_drains_stdout_while_writing_large_stdin() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large-clipboard");
+        let text = "x".repeat(256 * 1024);
+        let mut command = tokio::process::Command::new("tee");
+        command.arg(&path);
+        assert_eq!(run(command, Some(text.clone())).await.unwrap(), text.as_bytes());
+        assert_eq!(std::fs::read(path).unwrap(), text.as_bytes());
+    }
 
     #[tokio::test]
     async fn observes_exact_clipboard_bytes_and_bounded_failure() {

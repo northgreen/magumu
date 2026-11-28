@@ -1,6 +1,8 @@
 //! TUI 发布的独立文件配置声明；不挂载 Desktop 或探测终端。
 use schemars::JsonSchema;
+mod clipboard;
 mod scroll;
+pub use clipboard::ClipboardSettings;
 pub use scroll::ScrollSettings;
 
 /// 主题文件设置由 TUI 认领；沿用共享磁盘 DTO，不复制样式规则。
@@ -8,6 +10,10 @@ pub use scroll::ScrollSettings;
 pub fn theme_schema() -> serde_json::Value {
     // 类型化Reader核对完整Schema指纹，说明须由共享DTO声明，不能事后改写。
     schema_for::<magumu_agent::theme::ThemeConfig>()
+}
+/// 只读导出剪贴板所有者的配置Schema与中文字段说明。
+pub fn clipboard_schema() -> serde_json::Value {
+    schema_for::<ClipboardSettings>()
 }
 
 /// 独立严格键位文件；继承、动作和安全入口由编译器检查。

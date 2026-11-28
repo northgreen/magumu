@@ -35,6 +35,8 @@ pub struct OutputSelection {
     pub buffer: Option<super::BufferId>,
     /// 原分页索引，换页后旧选区失效。
     pub page: usize,
+    /// 最近完成源校验的Buffer修订；paint只比较该修订，不复制正文。
+    pub revision: u64,
     /// 鼠标左键拖动状态。
     pub dragging: bool,
 }

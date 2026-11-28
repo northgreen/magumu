@@ -65,7 +65,25 @@ fn text(ui: &Ui, window: WindowId, line: usize) -> Option<String> {
 fn guard(ui: &Ui, window: WindowId, point: SourcePoint) -> Option<u64> {
     let text = text(ui, window, point.line)?;
     let end = next(&text, point.byte);
-    Some(digest(&text.get(..end)?))
+    let view = ui.desktop.window(window)?;
+    let prefix = with_layout(ui, window, |layout, area| {
+        if ui
+            .desktop
+            .buffer(view.buffer)
+            .unwrap()
+            .content
+            .blocks
+            .is_empty()
+        {
+            layout.source_prefix(point.line)
+        } else {
+            ui.block_layouts
+                .borrow()
+                .get(&(view.buffer, area.width.max(1)))
+                .map_or(0, |blocks| blocks.source_prefix(point.line))
+        }
+    })?;
+    Some(digest(&(prefix, text.get(..end)?)))
 }
 fn next(text: &str, byte: usize) -> usize {
     text.get(byte..)
@@ -88,8 +106,7 @@ pub(crate) fn valid(ui: &Ui, window: WindowId) -> bool {
         && selection.owner == owner(ui, window)
         && selection.page == view.viewport.selection
         && !buffer.content.offline
-        && guard(ui, window, selection.anchor) == Some(selection.guards[0])
-        && guard(ui, window, selection.head) == Some(selection.guards[1])
+        && selection.revision == buffer.revision
 }
 fn begin(ui: &mut Ui, window: WindowId, point: SourcePoint, mode: OutputMode) -> Result<()> {
     let view = ui.desktop.window(window).unwrap();
@@ -108,6 +125,7 @@ fn begin(ui: &mut Ui, window: WindowId, point: SourcePoint, mode: OutputMode) ->
         owner: owner(ui, window),
         buffer: Some(view.buffer),
         page: view.viewport.selection,
+        revision: buffer.revision,
         dragging: false,
     };
     *ui.desktop.output_selection_mut(window).unwrap() = selected;
@@ -117,6 +135,46 @@ fn begin(ui: &mut Ui, window: WindowId, point: SourcePoint, mode: OutputMode) ->
 }
 fn missing() -> Error {
     Error::InvalidTransition("选区来源已改变或正文尚未准备".into())
+}
+/// 只在准备阶段重新核对变化来源；稳定重绘只比较修订与owner。
+pub(crate) fn reconcile(ui: &mut Ui) {
+    let windows = ui
+        .desktop
+        .windows()
+        .filter(|view| view.output_selection.mode != OutputMode::Browse)
+        .map(|view| view.id)
+        .collect::<Vec<_>>();
+    for window in windows {
+        let view = ui.desktop.window(window).unwrap();
+        let selection = view.output_selection.clone();
+        let buffer = ui.desktop.buffer(view.buffer).unwrap();
+        let revision = buffer.revision;
+        let identity = selection.buffer == Some(view.buffer)
+            && selection.owner == owner(ui, window)
+            && selection.page == view.viewport.selection
+            && !buffer.content.offline;
+        if !identity {
+            ui.desktop.output_selection_mut(window).unwrap().clear();
+            continue;
+        }
+        if selection.revision == revision {
+            continue;
+        }
+        let first = guard(ui, window, selection.anchor);
+        let last = guard(ui, window, selection.head);
+        // 异步排版尚未提交时保留源锚点，当前旧帧隐藏选区。
+        if first.is_none() || last.is_none() {
+            if with_layout(ui, window, |_, _| ()).is_some() {
+                ui.desktop.output_selection_mut(window).unwrap().clear();
+            }
+            continue;
+        }
+        if first == Some(selection.guards[0]) && last == Some(selection.guards[1]) {
+            ui.desktop.output_selection_mut(window).unwrap().revision = revision;
+        } else {
+            ui.desktop.output_selection_mut(window).unwrap().clear();
+        }
+    }
 }
 fn extend(ui: &mut Ui, window: WindowId, point: SourcePoint) -> Result<()> {
     if !valid(ui, window) {

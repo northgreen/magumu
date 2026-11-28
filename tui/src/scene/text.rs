@@ -3,6 +3,7 @@ use super::highlight::ResolvedTheme;
 use ratatui::{layout::Alignment, style::Modifier};
 use std::{borrow::Cow, fmt, sync::Arc};
 mod selection;
+pub(crate) use selection::prefix_hash;
 pub use selection::{RawSource, SourceMap};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

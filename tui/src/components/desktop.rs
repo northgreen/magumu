@@ -173,7 +173,8 @@ impl DesktopSession {
         .await
         .map_err(bridge)?;
         super::workspace::install(&application, &root.context()).await?;
-        super::clipboard::install(&application, &root.context()).await?;
+        super::clipboard::install(&application, &root.context(), bindings.clipboard.clone())
+            .await?;
         super::editor::install(&application, &root.context(), state.clone()).await?;
         let native_editor = application
             .provider(super::editor::INTERFACE)
@@ -416,6 +417,9 @@ pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
             }
         }
         InputAction::Mouse(event) => match event.kind {
+            _ if event
+                .modifiers
+                .contains(crossterm::event::KeyModifiers::SHIFT) => {}
             _ if crate::workspace::selection::mouse(ui, event) => {}
             MouseEventKind::Down(MouseButton::Left) => ui.click(event.column, event.row)?,
             MouseEventKind::ScrollUp => ui.scroll_at(event.column, event.row, -3),

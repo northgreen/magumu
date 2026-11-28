@@ -69,6 +69,11 @@ impl Catalog {
             Some("theme"),
         )?;
         catalog.mount(
+            Definition::new("clipboard", magumu_tui::configuration::clipboard_schema())
+                .map_err(configuration_error)?,
+            Some("clipboard"),
+        )?;
+        catalog.mount(
             Definition::new("knowledge", magumu_knowledge::configuration::schema())
                 .map_err(configuration_error)?,
             Some("knowledge"),

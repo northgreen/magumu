@@ -18,6 +18,7 @@ pub(crate) struct WrappedLines {
     chunks: Vec<std::ops::Range<usize>>,
     next_id: u64,
     source_rows: Arc<BTreeMap<usize, usize>>,
+    source_hashes: Arc<Vec<u64>>,
     engine: Arc<scene::layout::Engine>,
     layout: Option<Arc<scene::layout::Layout>>,
 }
@@ -186,6 +187,8 @@ impl WrappedLines {
             }
         }
         let cached = std::sync::Arc::make_mut(&mut self.lines);
+        let hashes = Arc::make_mut(&mut self.source_hashes);
+        hashes.truncate(candidate.common_lines);
         let offsets = std::sync::Arc::make_mut(&mut self.offsets);
         let charges = std::sync::Arc::make_mut(&mut self.charges);
         cached.truncate(candidate.common_lines);
@@ -198,6 +201,8 @@ impl WrappedLines {
             charges.push(0);
         }
         for (line, count) in lines[candidate.common_lines..].iter().zip(counts) {
+            let previous = hashes.last().copied().unwrap_or(0);
+            hashes.push(crate::scene::text::prefix_hash(previous, line));
             offsets.push(offsets.last().unwrap().saturating_add(count));
             cached.push(line.clone());
             // 覆盖源行、Tree文本及排版片段副本；同主题无需另一份几何。
