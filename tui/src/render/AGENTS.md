@@ -21,6 +21,11 @@ DocumentFrame和Surface单元格key包含Window焦点，几何复用判断不包
 Buffer立即释放对应条目。正文revision、宽度、分页、视口及主题仍按原键失效，
 主题只重新paint。预算只限制派生缓存，保留完整业务历史。
 
+BlockLayout及WrappedLines用Arc共享不可变单行，候选只复制行指针索引，稳定
+历史前缀保留实际行身份；改变的后缀重新排版，旧成功布局继续供绘制和锚点读取。
+正文revision正在准备时，同owner/Buffer/几何/视口/主题/焦点的成功单元格帧
+继续直接复制；新owner或视觉键变化不能命中旧帧。新成功批次才替换其内容。
+
 WordWrap对单一样式且显示宽度容得下的完整源行直接组装TextRow，含中文时
 按Unicode显示列判断。多Run跨字素、控制符及需要折行的输入走原词边界算法，
 128组Unicode差分保持来源行、样式、空白和折行语义。
