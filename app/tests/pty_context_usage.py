@@ -92,8 +92,8 @@ def main():
                 terminal.until(
                     lambda: (
                         "请求估算" in terminal.visible()
-                        and "剩余" in terminal.visible()
-                        and "▁" in terminal.visible()
+                        and "余" in terminal.visible()
+                        and "┄" in terminal.visible()
                     ),
                     "真实请求八项用量",
                 )
@@ -113,8 +113,12 @@ def main():
                         lambda: "缓存 512/1000" in terminal.visible(),
                         f"{width}列缓存用量保留",
                     )
-                    assert "已用" in terminal.visible()
-                    assert "剩余" in terminal.visible()
+                    status_row = terminal.visible().splitlines()[-2]
+                    assert "余" in status_row and "%" in status_row
+                    assert "┄" in status_row
+                    assert "已用" not in status_row
+                    assert "tokens" not in status_row
+                    assert "▁" not in status_row
                     assert "上下文 " not in terminal.visible().splitlines()[-1]
                 before = Model.calls
                 command("/inspect context ")

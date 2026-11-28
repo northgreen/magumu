@@ -86,10 +86,12 @@ Completion保持无遮罩。真彩色前景以六分之一权重向主题目标�
 上下文条只消费Ui.context_status显示插口中的冻结用量；尚未接入时显示
 “上下文未知”，不会从历史字符数构造精确分量。上游须提供agent、revision、
 source计数口径、used/capacity与互斥parts；切换agent后过滤另一agent的用量。
-细条用▁表示输入内部组成，分项百分比以input总量为分母。同行总已用与剩余
-百分比以扣除输出预留和安全余量的input_budget为分母，超预算显示超出token，
-剩余固定为零；硬窗口和输出预留在检视详情中展示。缓存事实置于可变组成前，
-底部模式行保留模式和模型/路径，移除重复的上下文读数
+细条使用垂直居中的━，┄表示尚可使用的输入余量；整条宽度对应扣除输出预留
+和安全余量后的input_budget。已用区按输入分量着色，条内左侧标注使用率，
+右侧标注剩余token与百分比；窄窗口只保留余量百分比。超预算显示超出量，
+余量固定为零；硬窗口和输出预留在检视详情中展示。条外不再重复已用/剩余
+读数。分项图例仍以input总量为分母。窄窗口把供应商缓存事实放到模式行，
+宽窗口置于色条前；底部模式行不显示重复的上下文读数
 
 内置主题包含 ui.text/surface/muted/accent/title、ui.border.focused/unfocused、ui.selected.focused/unfocused；diagnostic.error/warning/info/success；diff.add/delete/context/header；Markdown、syntax 捕获与工具状态组
 

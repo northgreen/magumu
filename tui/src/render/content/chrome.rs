@@ -1,6 +1,7 @@
 //! 顶底栏提供语义字段；左右对齐与裁切留给每个窗口的绘制几何
 use super::*;
 use crate::scene::text::Span;
+use unicode_width::UnicodeWidthStr;
 
 fn span(text: String, group: &str) -> Span<'static> {
     Span::styled(text, Style::group(group))
@@ -121,32 +122,23 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         } else {
             " 请求估算 "
         };
-        // 固定供应商用量放在可变组成之前，窄终端也能看到真实缓存指标。
-        let group = if status.used > status.input_budget {
-            "diagnostic.error"
-        } else {
-            "ui.statusbar"
-        };
         let narrow = ui.last_area.width < 80;
-        let label = if narrow {
-            status
-                .budget_label()
-                .replace(" tokens ", "")
-                .replace(" tokens", "")
-                .replace(" · ", "·")
-        } else {
-            status.budget_label()
-        };
-        let mut fields = vec![
-            span(format!(" {label} · "), group),
-            span(format!("{} · ", cache_status(ui)), "ui.muted"),
-            span(origin.into(), "ui.muted"),
-        ];
-        for (part, cells) in status.parts.iter().zip(status.bar_cells(24)) {
-            if cells > 0 {
-                fields.push(span("▁".repeat(cells), part.group()));
-            }
+        let cache = cache_status(ui);
+        let mut fields = vec![span(" ".into(), "ui.statusbar")];
+        if !narrow {
+            fields.push(span(format!("{cache} · "), "ui.muted"));
         }
+        fields.push(span(origin.into(), "ui.muted"));
+        // 总预算包含余量，而不是把已用部分放大成一根始终满格的组成条。
+        // 窄屏的供应商缓存移至下一行，当前行优先保留完整轨道。
+        let occupied = fields
+            .iter()
+            .map(|field| field.content.width())
+            .sum::<usize>();
+        let width = usize::from(ui.last_area.width)
+            .saturating_sub(occupied + 2)
+            .min(48);
+        fields.extend(super::context_meter::spans(status, width));
         fields.push(span(" 分项占input · ".into(), "ui.muted"));
         fields.extend(status.parts.iter().map(|part| {
             span(
@@ -244,16 +236,19 @@ mod tests {
                 .map(|cell| cell.symbol())
                 .collect::<String>();
             let visible = text.replace(' ', "");
-            assert!(visible.contains("已用106.7%"), "{width}: {text}");
-            assert!(visible.contains("剩余0"), "{width}: {text}");
+            assert!(visible.contains("106.7%"), "{width}: {text}");
+            assert!(visible.contains("余0"), "{width}: {text}");
             assert!(visible.contains("超出100"), "{width}: {text}");
             assert!(visible.contains("缓存"), "{width}: {text}");
+            assert!(!visible.contains("已用"), "{width}: {text}");
+            assert!(!visible.contains("tokens"), "{width}: {text}");
+            assert!(!visible.contains('▁'), "{width}: {text}");
             let error = crate::render::theme(&ui).style("diagnostic.error");
             assert!(
                 buffer
                     .content
                     .iter()
-                    .any(|cell| { cell.symbol() == "已" && Some(cell.fg) == error.fg })
+                    .any(|cell| { cell.symbol() == "1" && Some(cell.fg) == error.fg })
             );
         }
     }

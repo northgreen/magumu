@@ -10,6 +10,7 @@ const MUTED: &str = "ui.muted";
 use crate::workspace::BufferKind;
 use magumu_agent::{Id, RunState, TaskState};
 mod chrome;
+mod context_meter;
 mod conversation;
 mod tool_details;
 mod tool_preview;
