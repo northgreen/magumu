@@ -54,8 +54,9 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 
 - `agent.command/v4`包含ReplacePermissions及原有用户管理命令
 - `agent.snapshot/v2`携带默认模型来源和requested/resolved/reason选择记录
-- `agent.error/v3`包含PermissionRejected的脱敏类型化权限分类、
-  结构化ModelHttp.code及NoAvailableModel
+- `agent.error/v4`包含PermissionRejected的脱敏类型化权限分类、
+  结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
+  SourceChanged携带expected/actual。旧v3名义身份明确拒绝
 - `agent.tool_spec/v2`包含可空default_policy；authorization_request/v2引用完整工具声明
 - `agent.approval_policy/v2`与approval_settings/v2保留旧规则并增加字段规则、revision与audit；approval_source/v2保留字段策略来源
 - `agent.retry_policy/v2`携带有序rules，`agent.retry_rule/v1`保留独立条件及可选次数/退避
@@ -145,9 +146,19 @@ return ctx:variant('Result', 'ok', nil)
 
 Option显式使用some/none，禁止用nil省略必需字段。
 精确无符号整数使用ctx:integer(text,false)；空List保留标记，空Map保持Map。
-Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_client/v4。
+Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_client/v5。
 纯转换工具IO为tool.input/v2和tool.output/v2，仅传Data且未获其他服务权限。
 观察者和回答对象归原调用者作用域，完成后显式唤醒取消等待并撤销发送权。
+
+### 分页数据与原生/Lua边界
+
+`fs.read`、`fs.search`和`history.read`的JSON结果仍通过ToolOutput.value的
+开放Data传输；C ABI与Lua共享相同Data契约，无语言专属分页编码。
+`fs.read`的next是含来源版本及字节/行坐标的对象；缺失complete表示完整性未知，
+禁止将旧结果或未知partial视作完整。history.read的offset以Unicode标量计，
+metadata独立于原文text；JSON对象正文只编码一次，禁止再包整条审计记录字符串。
+fixture见`tests/fixtures/tool_page.json`，公开Lua工具往返和原生ComponentValue
+往返共同核对该结构。FFI动态模块必须同步重编译Error v4，C ABI自身版本保持。
 
 ## 生命周期与验证
 

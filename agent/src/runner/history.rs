@@ -35,7 +35,12 @@ pub(super) fn schema() -> Value {
 }
 
 impl Engine {
-    pub(super) fn history(&self, agent: &Agent, task: &Task, args: Value) -> Result<Authorization> {
+    pub(super) fn history(
+        &mut self,
+        agent: &Agent,
+        task: &Task,
+        args: Value,
+    ) -> Result<Authorization> {
         let run = args["run"].as_u64().unwrap_or(0);
         let source = self
             .snapshot
@@ -45,7 +50,13 @@ impl Engine {
         if source.agent != agent.id && source.task != task.id {
             return Err(Error::PermissionDenied("history run".into()));
         }
-        let session = &self.snapshot.sessions[&self.snapshot.agents[&source.agent].session];
+        let source_task = source.task;
+        let session_id = self.snapshot.agents[&source.agent].session;
+        // 同轮追加的工具消息尚未经过下一次Prepare，也必须先登记稳定身份。
+        // synchronize保留已有来源和墓碑，原文变更仍显式拒绝。
+        synchronize(self.snapshot.sessions.get_mut(&session_id).unwrap())
+            .map_err(history_recovery_error)?;
+        let session = &self.snapshot.sessions[&session_id];
         if let Some(call) = args["call"].as_str() {
             if args.get("message").is_some()
                 || args.get("message_start").is_some()
@@ -82,7 +93,7 @@ impl Engine {
                 }
             };
             let metadata = json!({
-                "kind": "tool_execution", "run": run, "task": source.task,
+                "kind": "tool_execution", "run": run, "task": source_task,
                 "agent": execution.agent, "call": execution.id, "name": execution.name,
                 "tool_session": execution.tool_session,
                 "tool_generation": execution.tool_generation,
@@ -119,7 +130,7 @@ impl Engine {
                         "id": call.id, "name": call.name})
                 }).collect::<Vec<_>>(),
                 "recorded_at_ms": message.recorded_at_ms, "finish": message.finish,
-                "blocks": message.blocks}));
+                "block_count": message.blocks.len()}));
         }
         paginate(
             json!({"kind": "messages", "session": session.id,
@@ -178,6 +189,72 @@ fn raw_value(value: Option<&Value>) -> Result<String> {
         None => Ok(String::new()),
         Some(Value::String(text)) => Ok(text.clone()),
         Some(value) => Ok(serde_json::to_string(value)?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(text: &str, args: Value) -> Value {
+        let result = paginate(
+            json!({"run": 19, "call": "read"}),
+            vec![],
+            "output",
+            text,
+            &args,
+        )
+        .unwrap();
+        let Authorization::Special(value) = result else {
+            panic!("history must produce structured data");
+        };
+        value
+    }
+
+    #[test]
+    fn raw_output_json_is_encoded_once_and_version_checked() {
+        let text = "中文😀\r\n\"quoted\"";
+        assert_eq!(raw_value(Some(&json!(text))).unwrap(), text);
+        let object = json!({"text": text, "complete": false});
+        let raw = raw_value(Some(&object)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), object);
+        let first = page(&raw, json!({"limit": 4}));
+        let second = page(
+            &raw,
+            json!({
+                "offset": 4, "version": first["version"]
+            }),
+        );
+        assert_eq!(
+            format!(
+                "{}{}",
+                first["text"].as_str().unwrap(),
+                second["text"].as_str().unwrap()
+            ),
+            raw
+        );
+        assert!(matches!(
+            paginate(
+                json!({"run": 19, "call": "read"}),
+                vec![],
+                "output",
+                "changed",
+                &json!({"version": first["version"]})
+            ),
+            Err(Error::SourceChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn error_body_preserves_type_and_fields() {
+        let error = Error::SourceChanged {
+            expected: "before".into(),
+            actual: "after".into(),
+        };
+        let raw = serde_json::to_string(&error).unwrap();
+        let result = page(&raw, json!({"limit": 8192}));
+        let restored: Error = serde_json::from_str(result["text"].as_str().unwrap()).unwrap();
+        assert_eq!(restored, error);
     }
 }
 fn selection(session: &Session, args: &Value) -> Result<(usize, usize)> {

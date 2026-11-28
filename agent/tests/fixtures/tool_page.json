@@ -1,0 +1,15 @@
+{
+  "text": "中文😀\r\n续片",
+  "start_line": 72,
+  "start_line_byte": 4096,
+  "complete": false,
+  "total_lines": null,
+  "next": {
+    "version": "fixture-v1",
+    "byte": 8192,
+    "line": 73,
+    "line_byte": 6,
+    "end_line": null
+  },
+  "legacy_unknown": {"text": "旧结果", "partial": "unknown"}
+}

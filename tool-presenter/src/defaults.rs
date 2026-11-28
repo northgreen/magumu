@@ -18,7 +18,14 @@ pub(super) fn project(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
             let count = content.lines().count();
-            let start = source.arguments["start_line"].as_u64().unwrap_or(1);
+            // 输出坐标为实际页首；续页参数自身没有 start_line。
+            let start = output
+                .and_then(|value| value["start_line"].as_u64())
+                .or_else(|| source.arguments["start_line"].as_u64())
+                .unwrap_or(1);
+            let fragment = output
+                .and_then(|value| value["start_line_byte"].as_u64())
+                .unwrap_or(0);
             let range = if count == 0 {
                 if output
                     .and_then(|value| value.get("content").or_else(|| value.get("text")))
@@ -38,6 +45,20 @@ pub(super) fn project(
                 )
             };
             lines.push(Line::raw(format!("路径 {} · {range}", crate::safe(path))));
+            if fragment > 0 {
+                lines.push(Line::raw(format!("首行续片 · 行内字节偏移 {fragment}")));
+            }
+            if let Some(value) = output {
+                let status = match value["complete"].as_bool() {
+                    Some(true) => "所选范围已完整返回",
+                    Some(false) => "分页未完成；使用 next 续读",
+                    None => "完整性未知；请核对原始记录",
+                };
+                lines.push(Line::raw(status));
+                if value["complete"] == false && !value["next"].is_null() {
+                    lines.push(Line::raw(format!("next {}", value["next"])));
+                }
+            }
             let source_code = content.lines().take(limit).collect::<Vec<_>>().join("\n");
             let extension = std::path::Path::new(path)
                 .extension()

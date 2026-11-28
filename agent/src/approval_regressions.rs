@@ -149,6 +149,7 @@ fn authorize(
         spec: spec.clone(),
         call: call.clone(),
         approved,
+        catalog: None,
         reply,
     });
     flush(engine);

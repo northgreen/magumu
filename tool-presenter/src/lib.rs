@@ -3,6 +3,8 @@
 mod defaults;
 pub mod document;
 mod highlight;
+#[cfg(test)]
+mod page_tests;
 mod text;
 mod worker;
 use composition_compat::{Component, component_interface};

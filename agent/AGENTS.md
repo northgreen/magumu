@@ -7,7 +7,7 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型/Adapter接口为v5，观察者为v4，Error为v3；ModelRequest为v3，Context为v3，Compression与
+  模型/Adapter接口为v5，观察者为v4，Error为v4；ModelRequest为v3，Context为v3，Compression与
   HistorianWork为v2；工具执行、模型事件/命令保持v3。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
@@ -56,6 +56,10 @@
 - `config/retrieval.rs`与`knowledge/`：显式语义Provider协议、持久费用准入、真实HTTP取消、模型/Binding代次隔离；Git提交为限量派生档案而非事实。条件检查只消费结构化外部信号与明确授予的工具，禁止隐式shell/网络/对话判断；用户合同见app/KNOWLEDGE.md
 - `knowledge/visibility.rs`：Worker从实际模型投影的配对知识工具结果读取类型化Entry，ContextBuilt通过revision/绑定校验后由Coordinator冻结；搜索前再次按实时授权与完整Entry版本校验可见ID。授权入口显式传递Run ID查询冻结记录，Agent.current为Task ID，不能当Run键。来源类别、note作用域、可见ID在候选截断和远端embedding/rerank前生效。启用knowledge维护时，其费用窗口/token/微货币硬限额须与embedding/rerank一致；默认停用维护不限制检索配置
 - `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell
+- `runner/history.rs`将元数据和Unicode标量正文页分离，每页复核权限、墓碑和版本；
+  消息metadata只含block_count，避免正文块绕过分页重复传输。
+  `tools.list`只发布当前主体工具目录，`tools.capabilities`解释当前主体的授权边界；
+  两者均不发布宿主组件图。分页使用说明见`../app/TOOLS.md`。
 - `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
 - `context/materialization*`：默认project以M0/M1与原文坐标重放稳定前缀，
