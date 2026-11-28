@@ -576,12 +576,12 @@ impl Engine {
                     .tools
                     .iter_mut()
                     .find(|t| t.run == run && t.id == call)
-                    && tool.progress.len() < 8192
+                    && let Some(text) = super::progress::append(&mut tool.progress, text)
                 {
-                    tool.progress
-                        .extend(text.chars().take(8192 - tool.progress.len()));
+                    // 展示已饱和时没有新事实；完整stdout由工具结果路径保留。
+                    // 空发布会持续制造序号缺口恢复及整份Snapshot的重复遍历。
+                    self.publish(EventKind::ToolProgress { call, text });
                 }
-                self.publish(EventKind::ToolProgress { call, text })
             }
         }
     }

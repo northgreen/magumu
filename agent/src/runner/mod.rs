@@ -4,6 +4,7 @@ mod context_tools;
 mod engine;
 mod inspection;
 mod policy;
+mod progress;
 mod worker;
 pub(crate) use context_tools::specs as context_specs;
 pub(crate) use engine::{Authorization, Prepared, Worker, WorkerEvent};
