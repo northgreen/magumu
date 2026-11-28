@@ -276,7 +276,9 @@ where
                     }
                 }
                 if dirty {
-                    if needs_prepare && preparing.is_empty() {
+                    if needs_prepare && preparing.is_empty()
+                        && syncing.is_empty() && !refresh
+                    {
                         let (width, height) = terminal.size().await?;
                         let ui = ui.clone();
                         preparing.spawn_local(async move {
