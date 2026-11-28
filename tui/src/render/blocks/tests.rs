@@ -22,6 +22,25 @@ fn embedded_card_newlines_are_padded_and_counted_as_real_rows() {
     assert_eq!(lines[2].to_string(), " second     ");
 }
 #[test]
+fn card_and_table_tabs_expand_without_losing_following_wide_text() {
+    let source = Line::raw("a\t界\tZ");
+    for width in 2..20 {
+        let rows = wrap_card_line(&source, width);
+        assert!(
+            rows.iter()
+                .all(|row| { row.iter().map(|span| span.content.width()).sum::<usize>() <= width })
+        );
+        let rendered = rows
+            .iter()
+            .flatten()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        assert_eq!(rendered.replace(' ', ""), "a界Z");
+        assert!(!rendered.contains('\t'));
+    }
+    assert_eq!(source.to_string(), "a\t界\tZ");
+}
+#[test]
 fn card_and_table_adapters_do_not_split_graphemes_at_semantic_style_boundaries() {
     let line = Line::from(vec![
         Span::styled("👩", Style::group("ui.accent")),

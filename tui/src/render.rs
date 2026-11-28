@@ -583,11 +583,7 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 focused,
             )
     {
-        for y in cache.cells.area.y..cache.cells.area.bottom() {
-            for x in cache.cells.area.x..cache.cells.area.right() {
-                frame.buffer_mut()[(x, y)] = cache.cells[(x, y)].clone();
-            }
-        }
+        crate::scene::paint::copy_cells(&cache.cells, frame.buffer_mut(), inner);
         return;
     }
     // 等待后台新内容时仍保留原单元格；绘制路径不能重新排版或复制全部历史
@@ -601,20 +597,14 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         if let Some(previous) = ui.document_frames.get(&id) {
             crate::scene::paint::preserve_wide_transitions(&previous.cells, &mut cells);
         }
-        for y in inner.y..inner.bottom() {
-            for x in inner.x..inner.right() {
-                frame.buffer_mut()[(x, y)] = cells[(x, y)].clone();
-            }
-        }
+        crate::scene::paint::copy_cells(&cells, frame.buffer_mut(), inner);
         return;
     }
-    if let Some(cache) = ui.document_frames.get(&id) {
-        let visible = cache.cells.area.intersection(area);
-        for y in visible.y..visible.bottom() {
-            for x in visible.x..visible.right() {
-                frame.buffer_mut()[(x, y)] = cache.cells[(x, y)].clone();
-            }
-        }
+    if let Some(cache) = ui.document_frames.get(&id)
+        && cache.key.0 == window.buffer
+        && cache.owner == buffer.content.provider
+    {
+        crate::scene::paint::copy_cells(&cache.cells, frame.buffer_mut(), inner);
     }
 }
 pub(crate) fn document_lines(

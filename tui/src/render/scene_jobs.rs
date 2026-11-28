@@ -249,10 +249,6 @@ pub(crate) fn draw(frame: &mut ratatui::Frame, ui: &Ui, window: WindowId, area: 
     if let Some(cached) = ui.scene_frames.get(&window)
         && cached.cells.area == area
     {
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                frame.buffer_mut()[(x, y)] = cached.cells[(x, y)].clone();
-            }
-        }
+        paint::copy_cells(&cached.cells, frame.buffer_mut(), area);
     }
 }

@@ -480,8 +480,7 @@ mod tests {
         widgets::{Paragraph, Widget, Wrap},
     };
     #[test]
-    fn indexed_view_matches_full_paragraph_for_unicode_styles_whitespace_and_all_scroll_positions()
-    {
+    fn indexed_view_matches_bounded_rows_for_unicode_styles_whitespace_and_all_scroll_positions() {
         let lines = vec![
             Line::from("hello world 中文 emoji 👩‍💻"),
             Line::from("     indent and spaces  "),
@@ -496,25 +495,58 @@ mod tests {
         let theme = crate::components::theme_provider::default_theme()
             .compile(0)
             .unwrap();
-        let native = lines
-            .iter()
-            .map(|line| line.resolve(&theme))
-            .collect::<Vec<_>>();
         for width in [1, 2, 7, 12, 25] {
+            // Paragraph的宽字边界本身会越界；只用它绘制已受约束的独立行。
+            // 此处逐源行排版作为分页索引的对照，检查每一个滚动位置及样式。
+            let native = lines
+                .iter()
+                .flat_map(|line| {
+                    let source = [Arc::new(line.clone())];
+                    let tree = Tree::default()
+                        .apply_document(
+                            Batch {
+                                revision: 0,
+                                edits: vec![
+                                    Edit::Put {
+                                        node: text_node(2, &source),
+                                    },
+                                    Edit::Root { id: 2 },
+                                ],
+                            },
+                            &document_groups(&source),
+                        )
+                        .unwrap();
+                    let full = scene::layout::Engine::default()
+                        .layout(&tree, Rect::new(0, 0, width, u16::MAX), &BTreeMap::new())
+                        .unwrap();
+                    full.text[&2]
+                        .iter()
+                        .map(|row| {
+                            assert!(row.width <= width);
+                            ratatui::text::Line::from(
+                                row.fragments
+                                    .iter()
+                                    .map(|fragment| {
+                                        let style = fragment.groups.iter().fold(
+                                            ratatui::style::Style::default(),
+                                            |style, group| style.patch(theme.style(group)),
+                                        );
+                                        ratatui::text::Span::styled(fragment.text.clone(), style)
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
             let mut layout = WrappedLines::default();
             layout.update(1, width, &lines).unwrap();
-            assert_eq!(
-                layout.count(),
-                Paragraph::new(native.clone())
-                    .wrap(Wrap { trim: false })
-                    .line_count(width)
-            );
+            assert_eq!(layout.count(), native.len());
             for scroll in 0..layout.count() {
                 let area = Rect::new(0, 0, width, 4);
                 let mut expected = Buffer::empty(area);
                 Paragraph::new(native.clone())
                     .style(theme.style("ui.surface"))
-                    .wrap(Wrap { trim: false })
                     .scroll((scroll as u16, 0))
                     .render(area, &mut expected);
                 let actual = layout.paint(area, scroll, 0, &theme);

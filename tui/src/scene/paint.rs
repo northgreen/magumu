@@ -10,6 +10,23 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+#[cfg(test)]
+#[path = "paint_tests.rs"]
+mod tests;
+
+/// 复制成功帧时重新按当前正文裁剪；缩放等待中的旧帧也只能写完整字素。
+pub(crate) fn copy_cells(source: &Buffer, target: &mut Buffer, clip: Rect) {
+    let area = source.area.intersection(clip).intersection(target.area);
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
+            let cell = &source[(x, y)];
+            if usize::from(x) + cell.symbol().width() <= usize::from(area.right()) {
+                target[(x, y)] = cell.clone();
+            }
+        }
+    }
+}
 /// 主题可合法不赋背景色。此时某些VT不会在宽字缩为窄字时自动清掉原占位格，
 /// 而终端diff会把未变的空格省略；只强制更新这些受影响的格子，不重画整行
 pub(crate) fn preserve_wide_transitions(previous: &Buffer, next: &mut Buffer) {
@@ -79,7 +96,7 @@ pub fn paint(
         }
         fill(buffer, visible, style);
         match &node.content {
-            Content::Text { overflow, .. } => {
+            Content::Text { .. } => {
                 let Some(rows) = layout.text.get(&node.id) else {
                     continue;
                 };
@@ -105,9 +122,7 @@ pub fn paint(
                         for glyph in fragment.text.graphemes(true) {
                             let width = glyph.width() as i64;
                             if x >= i64::from(visible.x)
-                                && (x + width <= i64::from(visible.right())
-                                    || (*overflow == super::Overflow::WordWrap
-                                        && x < i64::from(visible.right())))
+                                && x + width <= i64::from(visible.right())
                                 && width > 0
                             {
                                 buffer[(x as u16, y)].set_symbol(glyph).set_style(style);

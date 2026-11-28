@@ -29,6 +29,9 @@ BlockLayout及WrappedLines用Arc共享不可变单行，候选只复制行指针
 WordWrap对单一样式且显示宽度容得下的完整源行直接组装TextRow，含中文时
 按Unicode显示列判断。多Run跨字素、控制符及需要折行的输入走原词边界算法，
 128组Unicode差分保持来源行、样式、空白和折行语义。
+折行须计入新字素的完整宽度，tab按四列stop展开；卡片/表格采用同一tab规则。
+Document和Surface成功帧复制只写当前content_rect内的完整字素。旧帧fallback
+须复核Buffer及provider，缩放过渡不能借外框宽度覆盖分隔线或终端末列。
 
 输入滚动使用最近已展示画面的scroll_bounds，不能为了夹紧边界在收键路径重新计算长文换行。新的排版完成前，旧索引/单元格继续可读，避免空白和回弹。宽字的占位格背景需补回，防止卡片出现样式孔洞
 

@@ -37,7 +37,7 @@ Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一
 
 ## 绘制与运行时
 
-滚动上限使用同一个 Paragraph 换行器的 line_count，不能用字符宽度除以行宽估算。工具正文默认折叠，完整保留结果在工具 Buffer 中。Run 的生成、压缩、工具、等待、完成和失败分别展示，失败不能仅显示为空闲
+滚动上限使用scene保留式文本的实际屏幕行索引；宽字完整折行，不能用字符宽度除以行宽估算。工具正文默认折叠，完整保留结果在工具 Buffer 中。Run 的生成、压缩、工具、等待、完成和失败分别展示，失败不能仅显示为空闲
 
 滚动事件提交前必须使用同一换行索引夹紧上下边界，不能等异步Prepare才纠正：终端会在Prepare前绘制，越界视口会产生回弹闪动。键盘/鼠标共用scroll_window；边界无位移保留follow状态，回到底部同步恢复跟随。增量运算使用足够宽整数，极端delta也不能溢出
 
@@ -81,6 +81,7 @@ cargo clippy -p magumu_tui --all-targets -- -D warnings
 ```sh
 cargo build -p magumu
 python3 app/tests/pty_windows.py
+python3 app/tests/pty_window_wrap.py
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 python3 app/tests/pty_model_error.py

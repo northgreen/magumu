@@ -10,6 +10,9 @@ Batch/Edit/Node/Content/Geometry及高亮/主题类型使用显式稳定身份�
 - highlight/capability.rs：终端能力捕获与auto/truecolor/256/16/mono量化只变paint样式。ResolvedTheme共享不可变样式表，各Window用with_focus选择ui.selected视觉状态，不能把焦点或颜色塞入几何key。主题JSON的palette/groups重复键必须拒绝
 - flow.rs：字素与文本测量，跨Run拼接后识别组合字素，不按样式边界切开emoji。片段只保存组名；物理折行与源码分开，不修改原始字符串
 - text.rs：上层Document/Markdown使用的语义Line/Span/Style，Style共享组引用且只在paint时解析主题；不使用Ratatui颜色字段编码语义ID。word_wrap.rs保持文档词边界折行及source_line索引
+  WordWrap入队前须计入当前完整字素宽度；四列tab展开为布局空格。
+  一列视口的双宽字显示占位符，原始Run保留。paint及缓存复制均只写完整字素，
+  不能因WordWrap允许越过clip；缩放旧帧也受当前Window.content_rect裁剪。
 - word_wrap对单一样式、显示列宽已容纳整行且没有控制符的源行直接组装片段；
   需要折行、多Run跨字素、tab/CR等输入沿原算法。中文按Unicode显示宽度判定，
   不能用UTF-8字节数代替自然宽度。128组差分验证样式、空白和source_line。

@@ -2,7 +2,7 @@
 use crate::components::document::NativeBlock;
 use crate::scene::text::{Line, Span, Style};
 use ratatui::layout::Alignment;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 mod table;
@@ -163,33 +163,36 @@ fn wrap_card_line(line: &Line<'_>, width: usize) -> Vec<Vec<Span<'static>>> {
             used = 0;
             continue;
         }
-        let count = grapheme.width();
-        if used + count > width && used > 0 {
-            rows.push(std::mem::take(&mut row));
-            used = 0;
-        }
-        // 极窄窗口不能容纳宽字，显示明确占位，不能越界写下一列
-        let (symbol, count) = if count > width {
-            ("�", 1)
-        } else {
-            (grapheme, count)
-        };
         let style = line
             .style
             .clone()
             .patch(line.spans[span_index].style.clone());
-        if let Some(last) = row
-            .last_mut()
-            .filter(|last: &&mut Span<'static>| last.style == style)
-        {
-            last.content.to_mut().push_str(symbol);
+        // tab先展开再逐格排版，卡片和表格与正文使用同一四列stop。
+        let expanded = if grapheme == "\t" {
+            Cow::Owned(" ".repeat(4 - used % 4))
         } else {
-            row.push(Span::styled(symbol.to_owned(), style));
+            Cow::Borrowed(grapheme)
+        };
+        for glyph in expanded.graphemes(true) {
+            if used + glyph.width() > width && used > 0 {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
+            }
+            let symbol = if glyph.width() > width { "�" } else { glyph };
+            push_card_span(&mut row, symbol, &style);
+            used += symbol.width();
         }
-        used += count;
     }
     rows.push(row);
     rows
+}
+/// 合并相邻同语义片段；组合字素在跨span拼接后才分段。
+fn push_card_span(row: &mut Vec<Span<'static>>, symbol: &str, style: &Style) {
+    if let Some(last) = row.last_mut().filter(|last| last.style == *style) {
+        last.content.to_mut().push_str(symbol);
+    } else {
+        row.push(Span::styled(symbol.to_owned(), style.clone()));
+    }
 }
 fn pad_row(
     mut row: Vec<Span<'static>>,

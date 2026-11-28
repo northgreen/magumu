@@ -24,6 +24,12 @@ def main():
         prefix="magumu-windows-"
     ) as directory:
         root = Path(directory)
+        # 窗口操作零模型请求；显式空Provider配置隔离用户全局连接与凭据。
+        config = root / "config.json"
+        config.write_text(json.dumps({
+            "roles": [{"name": "reviewer", "system_prompt": "test", "tools": []}],
+            "providers": [],
+        }))
         journal = root / "history.jsonl"
         logs = root / "logs"
         master, slave = pty.openpty()
@@ -39,6 +45,8 @@ def main():
         process = subprocess.Popen(
             [
                 os.environ.get("MAGUMU_BIN", str(ROOT / "target/debug/magumu")),
+                "--config",
+                str(config),
                 "--workspace",
                 directory,
                 "--journal",

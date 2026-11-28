@@ -1,8 +1,12 @@
-//! 保留式文本的词边界折行；与终端Paragraph的trim=false规则保持一致
+//! 保留式文本的词边界折行；按完整字素的显示列宽约束每一行
 use super::{flow::TextRow, tree::Run};
 use std::collections::VecDeque;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+#[cfg(test)]
+#[path = "word_wrap_tests.rs"]
+mod regression_tests;
 
 #[derive(Clone)]
 struct Glyph<'a> {
@@ -50,20 +54,39 @@ impl<'a> Wrapper<'a> {
             remaining -= glyph.width();
         }
     }
-    fn push(&mut self, glyph: Glyph<'a>, width: usize) {
-        let size = glyph.width();
-        if size > width {
+    fn push(&mut self, mut glyph: Glyph<'a>, width: usize) {
+        // 与测量和硬折行共用四列tab stop；原始Run保持完整。
+        if glyph.text == "\t" {
+            for _ in 0..4 - self.column() % 4 {
+                self.push_glyph(
+                    Glyph {
+                        text: " ",
+                        run: glyph.run,
+                    },
+                    width,
+                );
+            }
             return;
         }
+        // 一列视口无法容纳双宽字，显示占位符但保留树中的原始字素。
+        if glyph.width() > width {
+            glyph.text = "�";
+        }
+        self.push_glyph(glyph, width);
+    }
+    /// 已提交片段及待提交词/空白共用同一显示列坐标。
+    fn column(&self) -> usize {
+        self.line_width + self.space_width + self.word_width
+    }
+    fn push_glyph(&mut self, glyph: Glyph<'a>, width: usize) {
+        let size = glyph.width();
         let whitespace = glyph.whitespace();
         if (self.previous_word && whitespace)
-            || (self.line.is_empty() && self.word_width + self.space_width + size > width)
+            || (self.line.is_empty() && self.column() + size > width)
         {
             self.finish_segment();
         }
-        if self.line_width >= width
-            || (size > 0 && self.line_width + self.space_width + self.word_width >= width)
-        {
+        if self.line_width >= width || (size > 0 && self.column() + size > width) {
             self.finish_row(width);
             if whitespace && self.spaces.is_empty() {
                 return;
