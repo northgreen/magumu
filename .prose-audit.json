@@ -1,0 +1,38 @@
+{
+  "rules": [
+    {
+      "id": "avoid-unprompted-correction",
+      "description": "禁止使用“不是……而是……”句式",
+      "message": "不要否认一个没人提出来的误解",
+      "severity": "error",
+      "languages": ["zh"],
+      "engine": "matcher",
+      "patterns": [
+        [
+          {"TEXT": {"REGEX": "不是$"}},
+          {"OP": "*"},
+          {"TEXT": {"REGEX": "^而是"}}
+        ],
+        [
+          {"TEXT": {"REGEX": "不$"}},
+          {"TEXT": "是"},
+          {"OP": "*"},
+          {"TEXT": {"REGEX": "^而是"}}
+        ],
+        [
+          {"TEXT": {"REGEX": "不是$"}},
+          {"OP": "*"},
+          {"TEXT": "而"},
+          {"TEXT": "是"}
+        ],
+        [
+          {"TEXT": {"REGEX": "不$"}},
+          {"TEXT": "是"},
+          {"OP": "*"},
+          {"TEXT": "而"},
+          {"TEXT": "是"}
+        ]
+      ]
+    }
+  ]
+}
