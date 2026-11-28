@@ -1,16 +1,16 @@
 -- 同一真实Assembly替换四个生产契约；计数接口让调用路径可观察
 return function(ctx)
     local audit = ctx:require('test.openness_audit/v1')
-    local original = ctx:require('test.context_baseline/v2')
+    local original = ctx:require('test.context_baseline/v3')
     local context_handlers = {}
-    for method, _ in pairs(ctx:describe('agent.context/v3').methods) do
+    for method, _ in pairs(ctx:describe('agent.context/v4').methods) do
         local selected = method
         context_handlers[method] = function(args)
             audit:hit('context.' .. selected)
             return original[selected](original, unpack(args))
         end
     end
-    local context = ctx:object(ctx:describe('agent.context/v3'), context_handlers)
+    local context = ctx:object(ctx:describe('agent.context/v4'), context_handlers)
     local policy = ctx:object(ctx:describe('agent.policy/v2'), {
         -- 此替换夹具只验证普通授权；资源风险确认不能自动批准。
         resource_confirmation = function()

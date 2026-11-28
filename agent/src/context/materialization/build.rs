@@ -73,7 +73,7 @@ impl ContextBuilder {
             epoch,
             model: input.model_name.into(),
             project: input.session.recovery.project.id.clone(),
-            system_digest: fingerprint(&system_message(input.system).content)?,
+            system_digest: fingerprint(&input.system)?,
             tools_digest: fingerprint(&input.tools)?,
             budget: self.budget()?,
             source_count: input.session.messages.len(),

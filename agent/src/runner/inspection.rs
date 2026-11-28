@@ -11,7 +11,7 @@ pub(crate) struct InspectionSeed {
     pub lease: Option<u64>,
     pub run: Option<Id>,
     pub builder: ContextBuilder,
-    pub system: String,
+    pub system: PromptInstructions,
     pub live: String,
     pub tools: Vec<ToolSpec>,
     pub output_limit: Option<usize>,
@@ -131,6 +131,7 @@ impl Engine {
                 .map(|run| run.id)
         });
         let tools = self.context_tools(agent, task, catalog)?;
+        let system = PromptInstructions::for_role(role);
         Ok(InspectionSeed {
             live: self.context_runtime(agent, task, run, &tools),
             tools,
@@ -141,7 +142,7 @@ impl Engine {
             run,
             builder: self.builder(&agent.model),
             output_limit: self.context_output_limit(&agent.model),
-            system: role.system_prompt.clone(),
+            system,
             protection: self.projection_protection(&agent.model)?,
             knowledge: self.knowledge.clone(),
             durable: self.commits.is_empty()

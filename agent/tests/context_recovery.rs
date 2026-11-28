@@ -297,12 +297,13 @@ fn frozen_instruction_sections_have_one_order_and_no_disk_reads() {
         project: vec![section("root"), section("nested")],
         role: vec![section("role")],
         append: vec![section("append")],
+        skills: vec![section("skills")],
     };
     let frozen = input.clone();
     input.project[0].text = "new-generation".into();
     assert_eq!(
         frozen.assemble(),
-        "host\n\nglobal\n\nroot\n\nnested\n\nrole\n\nappend"
+        "host\n\nglobal\n\nroot\n\nnested\n\nrole\n\nappend\n\nskills"
     );
     assert_eq!(frozen.generation, 23);
     assert_eq!(frozen.sources()[2].0, "synthetic:root");

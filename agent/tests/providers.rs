@@ -116,7 +116,7 @@ fn context_probe(
             .push((input.builder.limit, input.builder.output_reserve));
         input
             .builder
-            .build(
+            .build_instructions(
                 &input.session,
                 &input.system,
                 &input.live,

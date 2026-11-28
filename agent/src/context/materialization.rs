@@ -242,7 +242,22 @@ impl ContextBuilder {
                 > self.budget()? * 4 / 5)
     }
     /// 使用不可变的会话快照构造候选；不提交账本，不改变原文或扩大预算。
+    #[cfg(test)]
     pub(crate) fn materialize(
+        &self,
+        session: &Session,
+        system: &str,
+        live: &str,
+        tools: &[ToolSpec],
+        model: &dyn Model,
+        model_name: &str,
+    ) -> Result<MaterializedProjection> {
+        let system = PromptInstructions::interactive(system).assemble();
+        self.materialize_frozen(session, &system, live, tools, model, model_name)
+    }
+
+    /// 接收在受管上下文边界冻结的完整分层规则，避免再次添加公共规范。
+    pub(crate) fn materialize_frozen(
         &self,
         session: &Session,
         system: &str,
@@ -361,7 +376,7 @@ impl ContextBuilder {
             Some(ModelChanged)
         } else if cached.project != session.recovery.project.id {
             Some(ProjectChanged)
-        } else if cached.system_digest != fingerprint(&system_message(system).content)? {
+        } else if cached.system_digest != fingerprint(&system)? {
             Some(SystemChanged)
         } else if cached.tools_digest != fingerprint(&tools)? {
             Some(ToolsChanged)

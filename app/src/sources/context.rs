@@ -16,7 +16,7 @@ use magumu_agent::{
 };
 
 #[derive(composition_host::Component)]
-/// 完整 context/v3 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
+/// 完整 context/v4 的指令装饰器；恢复与压缩状态由原生 ContextService 管理
 pub struct InstructionContext {
     #[inject]
     sources: SourceServiceClient,
@@ -25,7 +25,7 @@ pub struct InstructionContext {
     #[input]
     application: Application,
 }
-#[component_interface(namespace = "agent", name = "context", version = 3)]
+#[component_interface(namespace = "agent", name = "context", version = 4)]
 impl InstructionContext {
     /// 按 Projection 中的冻结工作区选择来源，先固定快照再构建模型上下文
     /// 返回同一快照的 inventory；来源错误在业务 Result 中返回，桥接错误外传
@@ -48,10 +48,16 @@ impl InstructionContext {
             Ok(skills) => skills,
             Err(error) => return Ok(Err(error.into_agent_error())),
         };
-        input.system = snapshot.prompt_for_role(&input.system).assemble();
-        input.system.push_str(&skills.system());
+        snapshot.apply_to(&mut input.system);
+        let skill_text = skills.system();
+        input.system.skills.push(magumu_agent::InstructionSection {
+            source: "app.skills:catalog".into(),
+            digest: super::configuration::digest(skill_text.as_bytes()),
+            text: skill_text,
+        });
+        let inventory = snapshot.inventory_for_prompt(&input.system);
         Ok(self.native().project(input).await?.map(|mut output| {
-            output.instructions = Some(snapshot.inventory());
+            output.instructions = Some(inventory);
             output
         }))
     }

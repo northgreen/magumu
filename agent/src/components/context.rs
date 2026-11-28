@@ -49,10 +49,10 @@ mod tests {
 }
 
 /// 上下文管线的固定接口身份
-pub const INTERFACE: &str = "agent.context/v3";
+pub const INTERFACE: &str = "agent.context/v4";
 /// 单次模型视图构造输入，由协调器冻结并授权
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_projection", version = 1)]
+#[component_value(name = "agent.context_projection", version = 2)]
 pub struct Projection {
     /// 协调器在 Prepare 时冻结的可信工作区；不能从 live 文本反推路径。
     pub workspace: crate::protocol::PathValue,
@@ -60,8 +60,8 @@ pub struct Projection {
     pub session: Session,
     /// 本次硬预算和预留
     pub builder: ContextBuilder,
-    /// 冻结可信系统规则
-    pub system: String,
+    /// 已分层冻结的交互规则；公共规范与角色来源独立，禁止二次注入。
+    pub system: PromptInstructions,
     /// 当前任务/邮件等运行数据，不是新系统规则
     pub live: String,
     /// 角色过滤后的工具快照
@@ -155,7 +155,7 @@ impl ContextService {
         Self { application }
     }
 }
-#[component_interface(namespace = "agent", name = "context", version = 3)]
+#[component_interface(namespace = "agent", name = "context", version = 4)]
 impl ContextService {
     /// 可替换生成器，费用准入在宿主；请求沿当前Run/维护job的受管作用域。
     pub async fn historian(
@@ -381,9 +381,10 @@ fn task_model(
 }
 async fn project_native(application: &Application, input: Projection) -> Result<Projected> {
     // 保留UTF-8字节保守预算；提供者计数更大时采用实际值，不能放松硬预算
-    let projected = input.builder.materialize(
+    let instructions = input.system.inventory();
+    let projected = input.builder.materialize_frozen(
         &input.session,
-        &input.system,
+        &input.system.assemble(),
         &input.live,
         &input.tools,
         &DemoModel,
@@ -407,7 +408,7 @@ async fn project_native(application: &Application, input: Projection) -> Result<
         materialization: Some(projected.materialization),
         messages,
         tokens,
-        instructions: None,
+        instructions: Some(instructions),
     })
 }
 pub(crate) async fn project(application: &Application, input: Projection) -> Result<Projected> {

@@ -94,10 +94,17 @@ async fn completed(client: &Client, task: Id) -> Snapshot {
 #[tokio::test(flavor = "current_thread")]
 async fn reload_changes_next_http_request_and_not_in_flight_request_record() {
     tokio::task::LocalSet::new()
-        .run_until(actual_requests())
+        .run_until(actual_requests(false))
         .await;
 }
-async fn actual_requests() {
+#[tokio::test(flavor = "current_thread")]
+async fn file_role_override_and_restored_journal_receive_one_shared_runtime() {
+    tokio::task::LocalSet::new()
+        .run_until(actual_requests(true))
+        .await;
+}
+
+async fn actual_requests(file_role: bool) {
     // 准备：隔离目录、可信工作树、可阻塞首个请求的本地 SSE 服务和同一 Application。
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -135,7 +142,7 @@ async fn actual_requests() {
         captured.send(read_request(&mut first).await).await.unwrap();
         wait.await.unwrap();
         respond(&mut first).await;
-        for _ in 0..4 {
+        for _ in 0..5 {
             let (mut stream, _) = listener.accept().await.unwrap();
             captured
                 .send(read_request(&mut stream).await)
@@ -168,8 +175,19 @@ async fn actual_requests() {
     sources::context::install(&app).await.unwrap();
     let mut config = Config::demo();
     config.roles.truncate(1);
+    config.roles[0].name = "custom-interactive".into();
     config.roles[0].system_prompt = "ROLE_SECTION".into();
     config.roles[0].tools.clear();
+    if file_role {
+        let role_file = temp.path().join("custom-role.md");
+        write(&role_file, "ROLE_SECTION");
+        config.roles[0].system_prompt.clear();
+        config.roles[0].system_prompt_file = Some(role_file);
+        let config_file = temp.path().join("config.json");
+        write(&config_file, &serde_json::to_string(&config).unwrap());
+        config = Config::load(&config_file).unwrap();
+    }
+    let restored_config = config.clone();
     let role = config.roles[0].name.clone();
     let model = HttpModel::new(&HttpModelSettings {
         name: "loopback".into(),
@@ -180,16 +198,12 @@ async fn actual_requests() {
     })
     .unwrap();
     let models: Models = BTreeMap::from([("loopback".into(), Rc::new(model) as Rc<dyn Model>)]);
+    let restored_models = models.clone();
     let tools = Tools::in_application(app.clone());
-    let client = start_in_application(
-        app.clone(),
-        config,
-        models,
-        tools,
-        Journal::memory(),
-        Snapshot::default(),
-    )
-    .unwrap();
+    let journal_path = temp.path().join("state/journal.jsonl");
+    let (journal, initial) = Journal::open(&journal_path).unwrap();
+    let client =
+        start_in_application(app.clone(), config, models, tools, journal, initial).unwrap();
     let agent = client
         .command(Command::CreateAgent {
             name: "synthetic".into(),
@@ -199,6 +213,14 @@ async fn actual_requests() {
         })
         .await
         .unwrap();
+    let preview = client
+        .inspect_context(ContextInspectionRequest {
+            agent,
+            draft: Some("TASK_DATA_ONLY".into()),
+        })
+        .await
+        .unwrap();
+    let preview_system = &preview.request.as_ref().unwrap().messages[0].content;
     let first_task = assign(&client, agent, "TASK_DATA_ONLY").await;
     // 触发并断言：首请求停在服务端，核对 system/role/task 的实际线上位置。
     let first = tokio::time::timeout(Duration::from_secs(15), requests.recv())
@@ -206,11 +228,12 @@ async fn actual_requests() {
         .unwrap()
         .unwrap();
     let old_system = first["messages"][0]["content"].as_str().unwrap().to_owned();
+    assert_eq!(&old_system, preview_system);
     assert!(old_system.contains("GLOBAL_SKILL_METADATA"));
     assert!(old_system.contains("PROJECT_SKILL_METADATA"));
     assert!(!old_system.contains("SKILL_PRIVATE_BODY"));
     let fragments = [
-        "Host:",
+        "# 公共运行规范",
         "GLOBAL_OLD",
         "PROJECT_RULE",
         "ROLE_SECTION",
@@ -218,6 +241,9 @@ async fn actual_requests() {
     ];
     let positions = fragments.map(|f| old_system.find(f).unwrap());
     assert!(positions.windows(2).all(|p| p[0] < p[1]));
+    assert_eq!(old_system.matches("# 公共运行规范").count(), 1);
+    assert!(!old_system.contains("[history.read 能力指导]"));
+    assert!(!old_system.contains("[ctx_expand 能力指导]"));
     assert!(!old_system.contains("TASK_DATA_ONLY"));
     assert!(!old_system.contains("GLOBAL_APPEND_SHADOWED"));
     assert!(
@@ -258,6 +284,27 @@ async fn actual_requests() {
         .unwrap();
     assert_eq!(old_run.requests[0].system_prompt, old_system);
     let provenance = old_run.requests[0].instructions.as_ref().unwrap();
+    assert_eq!(
+        provenance
+            .sources
+            .iter()
+            .filter(|source| { source.path == "embedded:agent/prompts/runtime.md" })
+            .count(),
+        1
+    );
+    assert!(provenance.sources.iter().any(|source| {
+        source.scope == "role"
+            && if file_role {
+                source.path.ends_with("custom-role.md")
+            } else {
+                source.path == "role:custom-interactive"
+            }
+    }));
+    let effective_role = &old_snapshot.roles["custom-interactive"];
+    assert_eq!(effective_role.tools, restored_config.roles[0].tools);
+    assert_eq!(effective_role.write, restored_config.roles[0].write);
+    assert_eq!(effective_role.execute, restored_config.roles[0].execute);
+    assert_eq!(effective_role.manage, restored_config.roles[0].manage);
     assert_eq!(provenance.generation, 1);
     assert!(!old_system.contains(&provenance.digest));
     assert!(
@@ -273,6 +320,7 @@ async fn actual_requests() {
         .unwrap()
         .to_owned();
     assert!(new_system.contains("GLOBAL_NEW"));
+    assert_eq!(new_system.matches("# 公共运行规范").count(), 1);
     assert!(!new_system.contains("GLOBAL_OLD"));
     assert!(!new_system.contains("instruction snapshot generation="));
     let second_snapshot = completed(&client, second_task).await;
@@ -365,6 +413,30 @@ async fn actual_requests() {
     // 回收：先关闭短 Scope，再等待应用组件和本地服务全部退出。
     scope.close().await.unwrap();
     app.shutdown().await.unwrap();
+    let (journal, restored) = Journal::open(&journal_path).unwrap();
+    assert_eq!(
+        restored.runs[&old_run.id].requests[0].system_prompt,
+        old_system
+    );
+    let restored_client = start(
+        restored_config,
+        restored_models,
+        Tools::default(),
+        journal,
+        restored,
+    )
+    .unwrap();
+    let restored_task = assign(&restored_client, agent, "RESTORED_DATA").await;
+    let restored_request = requests.recv().await.unwrap();
+    let restored_system = restored_request["messages"][0]["content"].as_str().unwrap();
+    assert_eq!(restored_system.matches("# 公共运行规范").count(), 1);
+    assert!(restored_system.contains("ROLE_SECTION"));
+    let restored_snapshot = completed(&restored_client, restored_task).await;
+    assert_eq!(
+        restored_snapshot.runs[&old_run.id].requests[0].system_prompt,
+        old_system
+    );
+    restored_client.shutdown().await.unwrap();
     server.await.unwrap();
 }
 

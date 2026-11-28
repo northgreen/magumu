@@ -122,7 +122,7 @@ pub async fn check_product_contracts() {
         composition_compat::InterfaceId {
             namespace: "test".into(),
             name: "context_baseline".into(),
-            major: 2,
+            major: 3,
         },
     );
     let baseline_id = baseline.interface.clone();
@@ -183,7 +183,7 @@ pub async fn check_product_contracts() {
         .await
         .unwrap();
     let context = caller.context();
-    let source = context.require_object("agent.context/v3").await.unwrap();
+    let source = context.require_object("agent.context/v4").await.unwrap();
     let context_client =
         magumu_agent::components::context::ContextServiceClient::new(source, context.clone())
             .unwrap();
@@ -196,6 +196,40 @@ pub async fn check_product_contracts() {
         .await
         .unwrap();
     assert!(found.is_empty());
+    let projected = context_client
+        .project(magumu_agent::components::context::Projection {
+            workspace: workspace.path().to_path_buf().into(),
+            session: before.sessions[&before.agents[&agent].session].clone(),
+            builder: magumu_agent::ContextBuilder {
+                limit: 32000,
+                output_reserve: 1000,
+                margin: 512,
+            },
+            system: magumu_agent::PromptInstructions::for_role(&before.roles["reviewer"]),
+            live: "LUA_RUNTIME_DATA".into(),
+            tools: vec![],
+            model: "demo".into(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        projected.messages[0]
+            .content
+            .matches("# 公共运行规范")
+            .count(),
+        1,
+    );
+    assert!(projected.messages[0].content.contains("# 只读审查者"));
+    assert!(!projected.messages[0].content.contains("LUA_RUNTIME_DATA"));
+    assert!(
+        projected
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("LUA_RUNTIME_DATA")
+    );
     let policy = context.require_object("agent.policy/v2").await.unwrap();
     let request = magumu_agent::components::policy::Request {
         run: 0,
@@ -239,7 +273,12 @@ pub async fn check_product_contracts() {
     )
     .unwrap();
     assert_eq!(theme.palette["audit"], "#123456");
-    for name in ["context.search", "policy.authorize", "theme.snapshot"] {
+    for name in [
+        "context.search",
+        "context.project",
+        "policy.authorize",
+        "theme.snapshot",
+    ] {
         assert!(hits.borrow().get(name).copied().unwrap_or(0) >= 1, "{name}");
     }
     // 重新查询Coordinator仍持有原会话；未执行任何模型或工具，所有调用均为本地

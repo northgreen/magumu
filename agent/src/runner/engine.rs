@@ -122,7 +122,7 @@ pub(crate) struct Prepared {
     pub(super) builder: ContextBuilder,
     pub(super) compress: bool,
     pub(super) over_budget: bool,
-    pub(super) system: String,
+    pub(super) system: PromptInstructions,
     pub(super) live: String,
     pub(super) model_name: String,
 }
@@ -672,6 +672,7 @@ impl Engine {
             return Err(Error::Unknown(a.model.clone()));
         }
         let tools = self.context_tools(a, Some(task), catalog)?;
+        let system = PromptInstructions::for_role(&role);
         let live = self.context_runtime(a, Some(task), Some(run), &tools);
         let session = self.snapshot.sessions[&a.session].clone();
         let builder = self.builder(&a.model);
@@ -729,7 +730,7 @@ impl Engine {
             builder,
             compress: false,
             over_budget: false,
-            system: role.system_prompt,
+            system,
             live,
             model_name: a.model.clone(),
         })

@@ -328,7 +328,8 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
             let original_len = session.messages.len();
             let (model, requests, server) = http_capture(3).await;
             let builder = ContextBuilder {
-                limit: 30000,
+                // 公共规范计入总预算，保留本例原有的历史负载临界点。
+                limit: 30000 + RUNTIME_RULES.len(),
                 output_reserve: 2000,
                 margin: 512,
             };
@@ -410,6 +411,11 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
             assert_eq!((published.start, published.end), (4, 12));
             let captured = requests.borrow().clone();
             assert_eq!(captured.len(), 3);
+            for request in &captured[..2] {
+                let system = request["messages"][0]["content"].as_str().unwrap();
+                assert!(!system.contains("# 公共运行规范"));
+                assert!(!system.contains("只读审查，保留来源与原文"));
+            }
             assert!(captured.iter().all(|request| {
                 !request["messages"]
                     .to_string()

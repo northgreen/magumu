@@ -53,10 +53,7 @@ impl Worker {
                 Ok(value) => value,
                 Err(Error::ContextBudgetExceeded) => crate::components::context::Projected {
                     materialization: None,
-                    messages: vec![Message::text(
-                        "system",
-                        format!("{}\n{}", prepared.system, prepared.live),
-                    )],
+                    messages: vec![Message::text("system", prepared.system.assemble())],
                     tokens: prepared.builder.limit,
                     instructions: None,
                 },

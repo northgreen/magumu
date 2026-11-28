@@ -132,7 +132,8 @@ fn newly_recovered_text_survives_pressure_from_older_tool_outputs() {
     };
     let original = serde_json::to_string(&session).unwrap();
     let builder = ContextBuilder {
-        limit: 10000,
+        // 压力针对历史负载；新增固定公共层独立计入硬预算。
+        limit: 10000 + RUNTIME_RULES.len(),
         output_reserve: 1000,
         margin: 512,
     };

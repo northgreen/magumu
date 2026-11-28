@@ -1,5 +1,10 @@
 //! 指令来源的语言无关快照。文件发现属于 app；上下文只消费冻结值，不访问磁盘。
 use composition_compat::ComponentValue;
+use sha2::{Digest, Sha256};
+
+pub(crate) fn text_digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
 
 /// 宿主指令发现的工作区与活动目录范围，不由任务正文推导
 #[derive(Clone, Debug, ComponentValue)]
@@ -68,10 +73,16 @@ pub struct InstructionSnapshot {
 impl InstructionSnapshot {
     /// 统一使用上下文的分层指令组装器，来源和正文来自同一个冻结快照。
     pub fn prompt_for_role(&self, role: &str) -> crate::PromptInstructions {
-        let mut prompt = crate::PromptInstructions {
-            generation: self.generation,
-            ..Default::default()
-        };
+        let mut prompt = crate::PromptInstructions::interactive(role);
+        self.apply_to(&mut prompt);
+        prompt
+    }
+    /// 只替换来源服务拥有的层；公共规范、角色与Skills由各自所有者冻结。
+    pub fn apply_to(&self, prompt: &mut crate::PromptInstructions) {
+        prompt.generation = self.generation;
+        prompt.global.clear();
+        prompt.project.clear();
+        prompt.append.clear();
         for section in &self.sections {
             let entry = crate::InstructionSection {
                 source: section.source.path.clone(),
@@ -84,14 +95,8 @@ impl InstructionSnapshot {
                 _ => prompt.project.push(entry),
             }
         }
-        prompt.role.push(crate::InstructionSection {
-            source: "role".into(),
-            digest: String::new(),
-            text: format!("[role instructions]\n{role}"),
-        });
-        prompt
     }
-    /// 宿主协议由 ContextBuilder 单独加在最前；task/mail/history 保持 user/data。
+    /// 公共规范由分层组装器放在最前；task/mail/history保持user/data。
     /// 返回值归本次请求拥有，发布新代次不能修改已有 RequestRecord。
     pub fn system_for_role(&self, role: &str) -> String {
         self.prompt_for_role(role).assemble()
@@ -101,8 +106,35 @@ impl InstructionSnapshot {
         InstructionInventory {
             generation: self.generation,
             digest: self.digest.clone(),
-            sources: self.sources.clone(),
+            sources: crate::PromptInstructions::interactive("")
+                .host_inventory()
+                .into_iter()
+                .chain(self.sources.clone())
+                .collect(),
         }
+    }
+
+    /// 实际请求按正文层序报告来源，同时保留来源服务的信任与缺失观测。
+    pub fn inventory_for_prompt(&self, prompt: &crate::PromptInstructions) -> InstructionInventory {
+        let mut inventory = prompt.inventory();
+        inventory.digest = self.digest.clone();
+        for source in &mut inventory.sources {
+            if let Some(original) = self.sources.iter().find(|item| item.path == source.path) {
+                *source = original.clone();
+            }
+        }
+        let included: std::collections::BTreeSet<_> = inventory
+            .sources
+            .iter()
+            .map(|source| source.path.clone())
+            .collect();
+        inventory.sources.extend(
+            self.sources
+                .iter()
+                .filter(|source| !included.contains(&source.path))
+                .cloned(),
+        );
+        inventory
     }
 }
 /// 不含指令正文的来源查询/请求记录值
