@@ -21,6 +21,9 @@ mod migration_tests;
 mod native_assembly;
 #[cfg(test)]
 mod native_assembly_tests;
+mod provider_management;
+#[cfg(test)]
+mod provider_management_tests;
 mod service;
 #[cfg(test)]
 #[path = "../../../test-support/language.rs"]
@@ -59,6 +62,7 @@ pub struct Manager {
     credential_protector: RefCell<Option<CredentialProtector>>,
     client: RefCell<Option<Client>>,
     providers: RefCell<BTreeMap<String, ProviderConfig>>,
+    provider_inventory: RefCell<BTreeMap<String, inventory::Provider>>,
     settings: RefCell<BTreeMap<String, serde_json::Value>>,
     application: Application,
     tools: Tools,
@@ -93,6 +97,7 @@ impl Manager {
             credential_protector: RefCell::new(None),
             client: RefCell::new(None),
             providers: Default::default(),
+            provider_inventory: Default::default(),
             settings: Default::default(),
             application: application.clone(),
             tools,
@@ -133,6 +138,9 @@ impl Manager {
     /// 绑定稳定协调器及已配置 Provider，用于动态注册和候选兼容性预检
     pub fn set_client(&self, client: Client, providers: &[ProviderConfig]) {
         *self.client.borrow_mut() = Some(client);
+        for provider in providers {
+            self.record_provider(provider, "启动配置".into());
+        }
         self.providers.borrow_mut().extend(
             providers
                 .iter()
@@ -150,7 +158,9 @@ impl Manager {
         let provider: ProviderConfig = serde_json::from_str(&input)?;
         provider.validate()?;
         if self.providers.borrow().contains_key(&provider.name) {
-            return Err(Error::Configuration("Provider已存在".into()));
+            return Err(Error::Configuration(
+                "Provider已存在；请使用/provider reload 名称重新判定环境".into(),
+            ));
         }
         // 工厂激活前拒绝覆盖已有动态模型，避免已发布候选与目录刷新自碰撞。
         for model in &provider.models {
@@ -199,7 +209,8 @@ impl Manager {
         self.providers
             .borrow_mut()
             .insert(provider.name.clone(), provider.clone());
-        Ok(format!("Provider {} 已加载", provider.name))
+        self.record_provider(&provider, path.display().to_string());
+        Ok(self.provider_notice(&provider.name))
     }
     /// 按加载依赖排序并依次装配；循环依赖返回 Configuration
     /// 任一项失败立即停止，已提交的前序组件保留，不承诺整批回滚
@@ -592,6 +603,7 @@ impl Manager {
             })
             .collect::<Vec<_>>();
         Ok(inventory::Inventory {
+            providers: self.provider_inventory.borrow().values().cloned().collect(),
             modules,
             retained_code: retained,
         })

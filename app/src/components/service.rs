@@ -1,6 +1,6 @@
 //! 组件管理器的固定接口；业务失败保留类型化Result，不变成桥接异常
 //!
-//! 只转交注入的 Manager，不建立另一份目录；生成客户端固定 app.components/v2
+//! 只转交注入的 Manager，不建立另一份目录；生成客户端固定 app.components/v3
 //! 命令与其他可信调用都必须经宿主授予该服务，模型工具不自动获得它
 use super::*;
 #[cfg(test)]
@@ -13,7 +13,7 @@ pub(super) struct ManagerService {
     /// 应用内唯一受管模块目录与变更入口
     pub manager: Rc<Manager>,
 }
-#[component_interface(namespace = "app", name = "components", version = 2)]
+#[component_interface(namespace = "app", name = "components", version = 3)]
 impl ManagerService {
     /// 显式持久批准清单主体；业务错误保留在内层 Result
     pub async fn trust(&self, path: String) -> composition_compat::Result<Result<String>> {
@@ -31,6 +31,14 @@ impl ManagerService {
     /// 先登记凭据脱敏，再装配和发布 Provider，不调用模型生成
     pub async fn provider_load(&self, path: String) -> composition_compat::Result<Result<String>> {
         Ok(self.manager.load_provider(Path::new(&path)).await)
+    }
+    #[component_method(name = "provider-reload")]
+    /// 读取当前进程环境，恢复停用 Provider；失败保留已运行实例。
+    pub async fn provider_reload(
+        &self,
+        name: String,
+    ) -> composition_compat::Result<Result<String>> {
+        Ok(self.manager.reload_provider(&name).await)
     }
     /// 重载指定受管名称，有文件来源时重读文件
     pub async fn reload(&self, name: String) -> composition_compat::Result<Result<String>> {
@@ -57,7 +65,7 @@ mod tests {
     #[test]
     fn manager_contract_exposes_business_result() {
         let contract = contract();
-        assert_eq!(contract.interface.major, 2);
+        assert_eq!(contract.interface.major, 3);
         for (name, method) in &contract.methods {
             if name == "list" {
                 assert!(method.arguments.is_empty());
@@ -84,10 +92,10 @@ mod tests {
                 let tools = Tools::in_application(application.clone());
                 let _manager = Manager::install(application.clone(), tools).await.unwrap();
                 let scope = application
-                    .scope("manager.test", vec!["app.components/v2".into()])
+                    .scope("manager.test", vec!["app.components/v3".into()])
                     .await
                     .unwrap();
-                let object = scope.require("app.components/v2").await.unwrap();
+                let object = scope.require("app.components/v3").await.unwrap();
                 let client = ManagerServiceClient::new(object, scope.context()).unwrap();
 
                 let result = client.unload("missing".into()).await.unwrap();

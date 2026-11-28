@@ -346,6 +346,9 @@ async fn run() -> Result<()> {
         .await?;
         let mut snapshot = client.snapshot().await?;
         manager.set_client(client.clone(), &provider_definitions);
+        if let Some(source) = loaded.winners.get("/providers") {
+            manager.set_provider_source(source);
+        }
         manager
             .install_many(
                 manifests

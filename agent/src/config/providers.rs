@@ -22,7 +22,11 @@ pub struct ProviderConfig {
     /// Adapter 解释的连接地址，不得全为空白，由 ProviderConfig::validate 核对
     #[schemars(length(min = 1))]
     pub endpoint: String,
-    /// 凭据环境变量名，不保存明文密钥
+    /// 凭据环境变量名，不保存明文密钥。声明后，变量缺失、为空或仅空白时
+    /// 只停用此 Provider，保留配置供查看及显式重载；省略则允许无鉴权服务。
+    /// 静态配置校验和 Schema 导出无需环境凭据；重载仅读当前进程环境。
+    /// 重载只恢复停用实例；活跃客户端冻结原凭据，更新密钥须重启进程。
+    #[schemars(schema_with = "credential_environment_schema")]
     pub api_key_env: Option<String>,
     /// 分阶段超时
     #[serde(default)]
@@ -137,6 +141,13 @@ const MIN_CONTEXT_LENGTH: usize = INPUT_MARGIN + 2;
 fn identity_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     crate::model_catalog::provider_schema(generator)
 }
+fn credential_environment_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": ["string", "null"],
+        "minLength": 1,
+        "pattern": r"^[^\s=\u0000]+$"
+    })
+}
 fn retry_statuses(schema: &mut schemars::Schema) {
     schema.insert(
         "items".into(),
@@ -239,6 +250,11 @@ impl ProviderConfig {
             || (self.models.is_empty() && self.discovery.is_none())
             || !self.options.is_object()
             || self.endpoint.trim().is_empty()
+            || self.api_key_env.as_ref().is_some_and(|name| {
+                name.is_empty()
+                    || name.contains(['=', '\0'])
+                    || name.chars().any(char::is_whitespace)
+            })
             || self.retry.max_attempts == 0
             || self.retry.max_attempts > MAX_ATTEMPTS
             || self.retry.initial_delay_ms == 0

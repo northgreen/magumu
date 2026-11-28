@@ -252,10 +252,10 @@ async fn explicit_native_backend_target_can_prepare_and_activate_a_lua_model() {
 
             // 经真实管理契约读取列表；退役发现入口后，脚本工厂仍固定旧代码
             let scope = application
-                .scope("inventory.test", vec!["app.components/v2".into()])
+                .scope("inventory.test", vec!["app.components/v3".into()])
                 .await
                 .unwrap();
-            let object = scope.require("app.components/v2").await.unwrap();
+            let object = scope.require("app.components/v3").await.unwrap();
             let inventory_client =
                 service::ManagerServiceClient::new(object, scope.context()).unwrap();
             let before = inventory_client.list().await.unwrap().unwrap();

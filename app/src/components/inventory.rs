@@ -5,13 +5,41 @@
 use composition_compat::ComponentValue;
 
 #[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
-#[component_value(name = "app.component_inventory", version = 1)]
+#[component_value(name = "app.component_inventory", version = 2)]
 /// 管理器记录与存活代码租约的只读快照
 pub struct Inventory {
+    /// 配置目录保留停用项；模型补全仍使用实际发布目录。
+    pub providers: Vec<Provider>,
     /// 当前仍在管理器记录中的模块
     pub modules: Vec<Module>,
     /// 已替换/退役但仍有原生实例持有的代码
     pub retained_code: Vec<RetainedCode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[component_value(name = "app.provider_inventory", version = 1)]
+/// Provider 配置及装配结果；只含变量名和来源，永远没有密钥值。
+pub struct Provider {
+    /// 配置名称。
+    pub name: String,
+    /// 来源文件；启动项使用明确的启动配置标识。
+    pub source: String,
+    /// 配置中的模型别名，包括尚未发布的模型。
+    pub models: Vec<String>,
+    /// 最近一次明确装配结果。
+    pub state: ProviderState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[component_value(name = "app.provider_state", version = 1)]
+/// 与模型网络请求错误分离的 Provider 配置就绪状态。
+pub enum ProviderState {
+    /// 模型已完成装配，网络错误仍沿原请求返回。
+    Available,
+    /// 变量缺失、非 Unicode 或为空白；值永远不会进入此状态。
+    MissingCredential(String),
+    /// 候选激活失败；只保留固定错误类别。
+    ActivationFailed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
@@ -94,6 +122,7 @@ mod tests {
         ];
         for state in states {
             let inventory = Inventory {
+                providers: vec![],
                 modules: vec![Module {
                     name: "module".into(),
                     interface: "test.module/v1".into(),

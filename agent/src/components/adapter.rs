@@ -303,6 +303,18 @@ fn openai_parameters_schema() -> serde_json::Value {
 /// 不发请求；无能力或未知参数为 Configuration/参数校验错误
 pub fn validate(descriptor: &Descriptor, provider: &ProviderConfig) -> Result<()> {
     descriptor.validate()?;
+    if matches!(provider.adapter.as_str(), OPENAI | RESPONSES) {
+        let url = reqwest::Url::parse(&provider.endpoint)
+            .map_err(|_| Error::Configuration("invalid model URL".into()))?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(Error::Configuration("invalid model URL".into()));
+        }
+    }
     if provider.api_key_env.is_some() && descriptor.capabilities.authentication.is_empty() {
         return Err(Error::Configuration("Adapter未声明凭据接入能力".into()));
     }

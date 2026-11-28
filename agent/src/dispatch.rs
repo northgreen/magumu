@@ -61,7 +61,10 @@ impl Engine {
                         "Provider已存在；不允许隐式覆盖运行中的配置".into(),
                     ));
                 }
-                for model in &provider.models {
+                for model in provider.models.iter().filter(|_| {
+                    crate::components::providers::readiness(&provider)
+                        == crate::components::providers::Readiness::Ready
+                }) {
                     let alias = provider.model_id(model);
                     // 受管服务先发布，目录刷新可先于此管理命令观察到该别名。
                     // 已发布客户端不是重复Provider；连接配置由上方Provider身份核对。

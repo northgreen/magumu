@@ -150,20 +150,19 @@ impl Logging {
         Ok(())
     }
     /// 返回动态 provider-load 使用的登记回调，必须在装配 Provider 前调用
-    /// 缺失环境变量或脱敏写锁不可用返回 Configuration，不创建传输
+    /// 缺失凭据交由 Provider 停用判定；脱敏写锁失败仍阻止传输创建。
     pub fn credential_protector(&self) -> crate::components::CredentialProtector {
         let secrets = self.secrets.clone();
         std::rc::Rc::new(move |provider| {
-            if let Some(name) = &provider.api_key_env {
-                let key = std::env::var(name)
-                    .map_err(|_| Error::Configuration("缺失Provider密钥环境变量".into()))?;
-                if !key.is_empty() {
-                    let mut secrets = secrets
-                        .write()
-                        .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
-                    if !secrets.contains(&key) {
-                        secrets.push(key);
-                    }
+            if let Some(name) = &provider.api_key_env
+                && let Ok(key) = std::env::var(name)
+                && !key.trim().is_empty()
+            {
+                let mut secrets = secrets
+                    .write()
+                    .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
+                if !secrets.contains(&key) {
+                    secrets.push(key);
                 }
             }
             Ok(())

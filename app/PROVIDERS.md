@@ -40,6 +40,38 @@ Adapter装配和HTTP错误保持原错误
 
 Provider名称与模型本地名称只能包含ASCII字母、数字、点、下划线和横线，组合后的provider/model完整身份最长128字节。Provider名称全局唯一，模型name在Provider内唯一；不把进程内句柄写入业务Journal。运行时载入的Provider下次启动仍需放入配置，缺失模型会明确报错，不做旧别名映射
 
+## 停用、可用模型与凭据恢复
+
+`api_key_env`只保存变量名，名称须非空且没有空白、`=`或NUL。
+声明的变量在当前进程中缺失、非Unicode、为空或仅空白时，
+只停用对应Provider，保留其配置与模型定义；停用项不会创建模型客户端。
+省略或设为null允许无鉴权服务，认证方式仍由Adapter正式能力声明约束。
+未知Adapter、非法Schema、参数、重复身份及元数据继承错误仍明确报错，
+缺少凭据不会跳过这些静态校验。
+
+`/provider list`与`/components`显示配置目录、来源及状态：
+`Available`表示模型已装配，`MissingCredential`携带缺失变量名，
+`ActivationFailed`携带恢复候选的错误分类；可用状态并非远端鉴权成功证明。
+模型选择和补全只使用实时发布目录，停用模型仍可在管理清单查看。
+选择顺序为指定模型、`default_model`、配置声明顺序中的首个可用模型；
+回退保留原配置字段，记录实际选择及来源，并使用实际模型的预算与能力。
+HTTP错误、401/403和配额失败沿原重试语义返回，在途请求保持原Provider。
+
+全部停用时仍可进入UI并管理配置；新任务返回明确的`NoAvailableModel`，
+任务标记失败且没有Run或HTTP请求。恢复模型后可重新派发失败任务。
+`config check`、Schema和文档导出为离线静态校验，无需真实凭据，
+校验成功只表示配置有效。
+
+`/provider reload 名称`仅为停用实例重新读取**当前进程环境**并尝试装配。
+候选先通过Adapter与Schema校验，恢复失败保留现有有效实例及其身份；
+诊断仅展示变量名、配置来源和错误分类。此命令既不读取shell配置文件，
+也不会获得父shell在进程启动后设置的新变量；这类更新需要重启magumu。
+
+已经运行的Client冻结创建时的凭据；对活跃Provider执行reload会提示重启，
+没有实施密钥热轮换，也不会宣称新密钥已生效。在途请求继续原实例。
+运行时`/provider load Provider.json`保留缺凭据配置供查看与后续恢复，
+新增配置只在当前进程有效，持久使用须写回配置文件。
+
 ## 三层职责
 
 - Adapter是core组件提供的API type，实现请求编码、流解析和供应商错误转换。内置组件提供openai-chat-completions；其他组件可发布新type

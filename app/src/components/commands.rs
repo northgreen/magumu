@@ -57,6 +57,18 @@ const COMMANDS: &[CommandDefinition] = &[
         usage: "Provider.json",
         description: "加载Provider及其模型",
     },
+    CommandDefinition {
+        name: "/provider",
+        method: "provider-reload",
+        usage: "Provider名",
+        description: "重新检查当前进程凭据并恢复停用Provider",
+    },
+    CommandDefinition {
+        name: "/provider",
+        method: "list",
+        usage: "",
+        description: "查看Provider配置、停用原因和组件",
+    },
 ];
 
 #[derive(composition_host::Component)]
@@ -90,6 +102,24 @@ impl ManagementCompleter {
         request: command_registry::CompleteInput,
     ) -> composition_compat::Result<Result<Vec<command_registry::CompleteValue>>> {
         Ok(self.manager.list().await?.map(|inventory| {
+            if request.parameter == "Provider名" {
+                return inventory
+                    .providers
+                    .into_iter()
+                    .filter(|provider| provider.name.starts_with(&request.prefix))
+                    .take(100)
+                    .map(|provider| command_registry::CompleteValue {
+                        revision: match provider.state {
+                            inventory::ProviderState::Available => 1,
+                            inventory::ProviderState::MissingCredential(_) => 2,
+                            inventory::ProviderState::ActivationFailed(_) => 3,
+                        },
+                        value: provider.name.clone(),
+                        label: provider.name,
+                        description: format!("Provider · {:?}", provider.state),
+                    })
+                    .collect();
+            }
             inventory
                 .modules
                 .into_iter()
@@ -124,6 +154,7 @@ impl ManagementCommand {
             "revoke" => manager.revoke(argument).await?,
             "load" => manager.load(argument).await?,
             "provider-load" => manager.provider_load(argument).await?,
+            "provider-reload" => manager.provider_reload(argument).await?,
             "reload" => manager.reload(argument).await?,
             "unload" => manager.unload(argument).await?,
             "list" => match manager.list().await? {
@@ -145,6 +176,15 @@ impl ManagementCommand {
 /// 仅终端展示层将管理 DTO 投影成人类可读文本
 fn format_inventory(inventory: inventory::Inventory) -> String {
     let mut lines = vec!["受管组件".to_owned()];
+    for provider in inventory.providers {
+        lines.push(format!(
+            "Provider {} | {:?} | 来源={} | 模型={}",
+            provider.name,
+            provider.state,
+            provider.source,
+            provider.models.join(", "),
+        ));
+    }
     for module in inventory.modules {
         let epoch = module
             .epoch
@@ -289,10 +329,10 @@ fn command_syntax(name: &str) -> magumu_tui::command_syntax::CommandSyntax {
     CommandSyntax { routes }
 }
 fn subcommand(command: &CommandDefinition) -> &'static str {
-    if command.method == "provider-load" {
-        "load"
-    } else {
-        command.method
+    match command.method {
+        "provider-load" => "load",
+        "provider-reload" => "reload",
+        method => method,
     }
 }
 
@@ -336,6 +376,7 @@ mod tests {
     #[test]
     fn inventory_text_keeps_state_epoch_and_retained_instances() {
         let inventory = inventory::Inventory {
+            providers: vec![],
             modules: vec![inventory::Module {
                 name: "module".into(),
                 interface: "test.module/v1".into(),

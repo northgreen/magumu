@@ -68,6 +68,11 @@ pub(super) async fn preflight(
                 && (provider.adapter_version == 0 || provider.adapter_version == *version)
         }) {
             magumu_agent::components::adapter::validate(&descriptor, provider)?;
+            if magumu_agent::components::providers::readiness(provider)
+                != magumu_agent::components::providers::Readiness::Ready
+            {
+                continue;
+            }
             for model in &provider.models {
                 let request = magumu_agent::components::adapter::OpenRequest {
                     provider: provider.clone(),

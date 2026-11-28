@@ -7,6 +7,8 @@ use tokio::{
     net::TcpListener,
 };
 use tokio_util::sync::CancellationToken;
+#[path = "providers/availability.rs"]
+mod availability;
 #[path = "providers/backoff_rules.rs"]
 mod backoff_rules;
 #[path = "providers/rules.rs"]

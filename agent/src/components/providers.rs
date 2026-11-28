@@ -2,7 +2,10 @@
 //!
 //! Provider持有跨模型共享配额，Model只决定身份和预算，Adapter负责协议。
 //! 首个已发布事件是不可重放边界；失败只能在此前按策略重试，退避不占并发许可
+#[path = "providers/availability.rs"]
+mod availability;
 use crate::*;
+pub use availability::{Readiness, readiness};
 use composition_compat::{ExportObject, GuestContext, Object, ObjectRef, component_interface};
 use std::{cell::Cell, rc::Rc};
 use tokio_util::sync::CancellationToken;
@@ -202,14 +205,19 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
     let mut installed = vec![];
     let result = async {
         let mut models = Models::new();
+        let mut names = std::collections::BTreeSet::new();
+        let mut resolved = Vec::new();
+        // 全批先校验纯配置，停用项也必须通过接口和 Schema 校验。
         for provider in providers {
-            let mut resolved = provider.clone();
-            if resolved.adapter_version == 0 {
-                resolved.adapter_version = resolve_adapter(application, &resolved.adapter).await?;
+            if !names.insert(provider.name.clone()) {
+                return Err(Error::Configuration("Provider名称重复".into()));
             }
-            let provider = &resolved;
-            provider.validate()?;
-            validate_provider(application, provider).await?;
+            resolved.push(prepare(application, provider).await?);
+        }
+        for provider in &resolved {
+            if readiness(provider) != Readiness::Ready {
+                continue;
+            }
             register_budget(application, provider).await?;
             let policy = Policy {
                 retry: rules::CompiledPolicy::new(&provider.retry)?,
@@ -298,6 +306,22 @@ async fn export_provider_model(
     }
     Ok(vec![object])
 }
+/// 解析实际 Adapter 并完成纯配置校验；缺少凭据仍须经过此边界。
+/// 此阶段只调用 describe，绝不打开模型或创建网络客户端。
+pub async fn prepare(
+    application: &Application,
+    provider: &ProviderConfig,
+) -> Result<ProviderConfig> {
+    let mut resolved = provider.clone();
+    if resolved.adapter_version == 0 {
+        resolved.adapter_version = resolve_adapter(application, &resolved.adapter).await?;
+    }
+    resolved.validate()?;
+    validate_provider(application, &resolved).await?;
+    rules::CompiledPolicy::new(&resolved.retry)?;
+    Ok(resolved)
+}
+
 /// 只选实际发布的服务；同名多major明确拒绝，目录声明本身不算存活实现。
 async fn resolve_adapter(application: &Application, name: &str) -> Result<u32> {
     let expected = super::adapter::contract(name, 1).interface;
