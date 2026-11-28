@@ -103,7 +103,14 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
                 ready: Rc::new(Notify::new()),
             };
             let mut config = Config::demo();
-            config.agent.roles[0].tools.push("test.isolated".into());
+            config.agent.capabilities.push(capability::Definition {
+                name: "user.isolated".into(),
+                description: "字段授权隔离能力".into(),
+                members: vec![capability::Member::Tool("test.isolated".into())],
+            });
+            config.agent.roles[0]
+                .capabilities
+                .push("user.isolated".into());
             let client = start(
                 config,
                 BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),

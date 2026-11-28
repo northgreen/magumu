@@ -110,6 +110,9 @@ impl PolicyService {
         input: Request,
         reason: crate::resources::ResourceError,
     ) -> composition_compat::Result<Result<AuthorizationReply>> {
+        crate::capability::service::snapshot(&self.client.application())
+            .await
+            .map_err(foreign)?;
         let (reply, answer) = oneshot::channel();
         self.client
             .tx
@@ -293,7 +296,9 @@ async fn request_authorization(
     context: GuestContext,
     request: Request,
 ) -> composition_compat::Result<Result<AuthorizationReply>> {
-    crate::capability::service::snapshot(&client.application()).await.map_err(foreign)?;
+    crate::capability::service::snapshot(&client.application())
+        .await
+        .map_err(foreign)?;
     if !current_tool(&client, &request.spec).await? {
         let error = Error::ToolUnavailable(request.spec.name);
         return Ok(Err(error));

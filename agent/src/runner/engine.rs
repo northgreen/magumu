@@ -56,6 +56,8 @@ pub(crate) enum WorkerEvent {
         reply: oneshot::Sender<Result<Prepared>>,
     },
     ContextBuilt {
+        tools: Vec<ToolSpec>,
+        selection: crate::capability::Selection,
         materialization_epoch: u64,
         materialization: Option<Box<ContextMaterialization>>,
         run: Id,
@@ -325,6 +327,8 @@ impl Engine {
                 self.confirm(reply, result);
             }
             WorkerEvent::ContextBuilt {
+                tools,
+                selection,
                 materialization_epoch,
                 materialization,
                 run,
@@ -337,12 +341,30 @@ impl Engine {
             } => {
                 let result = (|| {
                     let r = self.snapshot.runs.get(&run).ok_or(Error::Interrupted)?;
+                    if r.tools != tools || self.controls[&run].selection != selection {
+                        return Err(Error::Conflict {
+                            expected: 0,
+                            actual: 1,
+                        });
+                    }
                     let task = &self.snapshot.tasks[&r.task];
                     if task.lease != r.lease || task.assigned != Some(r.agent) {
                         return Err(Error::Cancelled);
                     }
                     self.check_agent(r.agent, r.task)?;
                     let agent = &self.snapshot.agents[&r.agent];
+                    let mut live = self
+                        .capabilities
+                        .resolve(&self.snapshot.roles[&agent.role])?;
+                    let visible = self.context_tools(agent, Some(task), r.tools.clone())?;
+                    live.tools
+                        .retain(|tool| visible.iter().any(|spec| spec.name == tool.name));
+                    if live != selection {
+                        return Err(Error::Conflict {
+                            expected: 0,
+                            actual: 1,
+                        });
+                    }
                     let session = &self.snapshot.sessions[&agent.session];
                     if session.context_revision != revision || agent.revision != binding_revision {
                         return Err(Error::Conflict {
@@ -360,6 +382,12 @@ impl Engine {
                         return Err(Error::Cancelled);
                     }
                     let session = agent.session;
+                    self.snapshot
+                        .sessions
+                        .get_mut(&session)
+                        .unwrap()
+                        .recovery
+                        .tool_selection = selection;
                     let budget = self.builder(&agent.model).budget()?;
                     let protection = self.projection_protection(&agent.model)?;
                     if materialization
@@ -672,12 +700,21 @@ impl Engine {
         if !self.models.contains_key(&a.model) {
             return Err(Error::Unknown(a.model.clone()));
         }
-        let tools = self.context_tools(a, Some(task), catalog)?;
+        let mut tools = self.context_tools(a, Some(task), catalog)?;
         let mut selection = self.capabilities.resolve(&role)?;
-        selection.tools.retain(|selected| tools.iter().any(|spec| spec.name == selected.name));
+        tools.retain(|spec| {
+            self.controls[&run]
+                .generations
+                .get(&spec.name)
+                .is_none_or(|generation| *generation == spec.generation)
+        });
+        selection
+            .tools
+            .retain(|selected| tools.iter().any(|spec| spec.name == selected.name));
         let system = PromptInstructions::for_role(&role);
         let live = self.context_runtime(a, Some(task), Some(run), &tools);
-        let session = self.snapshot.sessions[&a.session].clone();
+        let mut session = self.snapshot.sessions[&a.session].clone();
+        session.recovery.tool_selection = selection.clone();
         let builder = self.builder(&a.model);
         let output_limit = self.context_output_limit(&a.model);
         let summary_models = self
@@ -712,6 +749,13 @@ impl Engine {
         r.steps += 1;
         r.state = RunState::Generating;
         self.controls.get_mut(&run).unwrap().selection = selection.clone();
+        for spec in &tools {
+            self.controls
+                .get_mut(&run)
+                .unwrap()
+                .generations
+                .insert(spec.name.clone(), spec.generation);
+        }
         Ok(Prepared {
             selection,
             summary_models,

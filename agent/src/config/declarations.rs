@@ -29,6 +29,9 @@ pub struct AgentSettings {
     /// 配置来自可信宿主，初始组已获批准；动态组件只可提交待批准候选。
     #[serde(default)]
     pub capabilities: Vec<crate::capability::Definition>,
+    /// 显式等待启动发现的外部组名；声明只预留身份，工具仍需可信批准。
+    #[serde(default)]
+    pub external_capabilities: Vec<String>,
     /// 首次创建及显式按默认创建时使用的角色名称；须引用 roles 中的名称。
     /// 省略或 null 选择 roles 首项；恢复历史和显式角色保持原选择。
     /// 模型由 default_model 独立选择，权限始终受所选角色约束。
@@ -108,7 +111,11 @@ impl AgentSettings {
             return Err(Error::Configuration("invalid version/limits".into()));
         }
         self.validate_roles()?;
-        crate::capability::validate_config(&self.capabilities, &self.roles)?;
+        crate::capability::validate_config(
+            &self.capabilities,
+            &self.external_capabilities,
+            &self.roles,
+        )?;
         self.default_role()?;
         crate::permission::CompiledRules::compile(&self.permissions)?;
         for route in [&self.summary, &self.historian] {
@@ -188,6 +195,7 @@ impl AgentSettings {
             historian: Default::default(),
             roles: demo_roles(),
             capabilities: vec![],
+            external_capabilities: vec![],
             default_role: None,
             providers: vec![],
             catalogs: vec![],

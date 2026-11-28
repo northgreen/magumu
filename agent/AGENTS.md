@@ -8,7 +8,8 @@
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
   模型/Adapter接口为v5，观察者为v4，Error为v4；ModelRequest为v3，Context为v4，Compression与
-  HistorianWork为v2；工具执行、模型事件/命令保持v3。其余契约见PROTOCOL.md。
+  HistorianWork为v2；工具执行/模型事件为v3，Command为v5，Snapshot为v3，
+  Role为v2，RequestRecord为v4。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
   传递，包含授权来源、模型超时与知识错误；不要求业务 JSON 实现证明，
@@ -40,6 +41,14 @@
   预算与协议错误保留类型；完整原文及原错误进入既有Journal路径
 - `runner/engine.rs`：执行事实、请求快照、上下文准备、摘要提交和终态转换
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
+- `capability/`：独立agent.capabilities/v1组件、显式成员及唯一有界展开器。
+  角色tools与capabilities保留原声明；external_capabilities只预留发现身份。
+  扩展register只产生候选，ApproveCapability/RevokeCapability由可信Actor
+  发布并等待Journal；capability_grants保存精确内容，恢复只认同定义。
+  Prepare按请求冻结来源链和工具代次，Run已见同名工具代次固定；
+  ContextBuilt复核来源修订，后续请求仅在新可信批准后接收扩展。
+  Role::allows显式要求Selection，不能把仅tools视作完整组选择。
+  目录无Coordinator依赖，启动前可装配并经Tools::with_capabilities复用。
 - `permission/`与`components/policy.rs`：统一字段策略、脱敏审计与实际core权限组件，所有Read/Write/Execute/Manage及特殊管理分支均检查。agent→工作区状态→用户配置→工具默认，同范围拒绝优先；YOLO仅替代Ask。状态复用Snapshot.approval及Journal；控制门面permission_control只授予可信用户，命令声明/解析归组件，TUI只适配。细节见PERMISSIONS.md
 - `approval.rs`：保留YOLO和Legacy整份参数JSON正则的持久语义；新字段规则的拒绝先于旧自动批准。策略修订后唤醒有效批准等待，锁后与Lua准备后实时复核；Question保持人工回答
 - `command_syntax/`：命令所有者与UI共用的UTF-8词法、解析、用法和补全语法，保留现有ui.command.*协议身份；TUI重导出并保留界面集成测试

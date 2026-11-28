@@ -83,8 +83,12 @@ pub(crate) fn refresh(ui: &mut Ui) {
         .catalog
         .iter()
         .filter(|tool| {
-            tool_role.is_some_and(|role| role.allows(&tool.name, &tool.permission))
-                && tool.name.starts_with(&prefix)
+            tool_role.is_some_and(|role| {
+                ui.snapshot
+                    .tool_selections
+                    .get(&role.name)
+                    .is_some_and(|selection| role.allows(selection, &tool.name, &tool.permission))
+            }) && tool.name.starts_with(&prefix)
         })
         .take(100)
     {

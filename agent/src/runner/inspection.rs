@@ -34,22 +34,25 @@ impl Engine {
             .ok_or_else(|| Error::Unknown("role".into()))?;
         let mut all = catalog;
         all.extend(special_specs());
-        Ok(all
-            .into_iter()
+        let selection = self.capabilities.resolve(role)?;
+        Ok(selection
+            .tools
+            .iter()
+            .filter_map(|selected| all.iter().find(|spec| spec.name == selected.name))
             .filter(|spec| {
-                self.role_allows(role, &spec.name, &spec.permission)
+                role.allows(&selection, &spec.name, &spec.permission)
                     && task.is_none_or(|task| {
                         self.task_allows(task.id, &spec.name, &spec.permission)
                             && task
                                 .authority
                                 .as_ref()
                                 .is_none_or(|allowed| allowed.contains(&spec.name))
-                            && task
-                                .ceiling
-                                .as_ref()
-                                .is_none_or(|ceiling| self.role_allows(ceiling, &spec.name, &spec.permission))
+                            && task.ceiling.as_ref().is_none_or(|ceiling| {
+                                self.role_allows(ceiling, &spec.name, &spec.permission)
+                            })
                     })
             })
+            .cloned()
             .collect())
     }
     /// 实时数据在尾部，预览不为尚未创建的Task/Run伪造数值身份。

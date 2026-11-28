@@ -1,0 +1,159 @@
+//! 异步上下文等待期间撤组：旧候选拒绝，模型只能收到重建后的选择。
+use composition_compat::{Effect, ExportObject, Object};
+use magumu_agent::*;
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+};
+use tokio::sync::Notify;
+
+struct Recorder(Rc<RefCell<Vec<Vec<String>>>>);
+impl Model for Recorder {
+    fn generate(
+        &self,
+        request: ModelRequest,
+        events: tokio::sync::mpsc::Sender<ModelEvent>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> LocalFuture<Result<()>> {
+        self.0
+            .borrow_mut()
+            .push(request.tools.iter().map(|tool| tool.name.clone()).collect());
+        ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
+            ModelEvent::Text("完成".into()),
+            ModelEvent::Finished,
+        ])])))
+        .generate(request, events, cancel)
+    }
+}
+#[tokio::test]
+async fn revocation_during_projection_rejects_candidate_before_model_generation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                let app = Application::new();
+                app.start().await.unwrap();
+                let started = Rc::new(Notify::new());
+                let release = Rc::new(Notify::new());
+                let calls = Rc::new(Cell::new(0));
+                let (host, start, finish, count) =
+                    (app.clone(), started.clone(), release.clone(), calls.clone());
+                app.provide(components::context::contract(), move |owner, executor| {
+                    let (host, start, finish, count) =
+                        (host.clone(), start.clone(), finish.clone(), count.clone());
+                    Box::pin(async move {
+                        let default = Rc::new(components::context::ContextService::new(host))
+                            .export(&executor, owner.clone())?;
+                        Object::export(
+                            &executor,
+                            owner,
+                            components::context::contract(),
+                            move |context, method, arguments| {
+                                let (default, start, finish, count) = (
+                                    default.clone(),
+                                    start.clone(),
+                                    finish.clone(),
+                                    count.clone(),
+                                );
+                                Box::pin(async move {
+                                    if method == "project" {
+                                        let previous = count.get();
+                                        count.set(previous + 1);
+                                        if previous == 0 {
+                                            start.notify_one();
+                                            finish.notified().await;
+                                        }
+                                    }
+                                    Ok(Effect::read(
+                                        default.invoke(&context, &method, arguments).await?,
+                                    ))
+                                })
+                            },
+                        )
+                    })
+                })
+                .await
+                .unwrap();
+                let captured = Rc::new(RefCell::new(Vec::new()));
+                let mut config = Config::demo();
+                config.roles[0].tools.clear();
+                config.roles[0].capabilities = vec!["builtin.read".into()];
+                let mut revoked = config.roles[0].clone();
+                revoked.capabilities.clear();
+                let tools = Tools::in_application(app.clone());
+                let _registrations = tools.builtins().unwrap();
+                let client = start_in_application(
+                    app.clone(),
+                    config,
+                    BTreeMap::from([(
+                        "test".into(),
+                        Rc::new(Recorder(captured.clone())) as Rc<dyn Model>,
+                    )]),
+                    tools,
+                    Journal::memory(),
+                    Snapshot::default(),
+                )
+                .unwrap();
+                let root = tempfile::tempdir().unwrap();
+                let agent = client
+                    .command(Command::CreateAgent {
+                        name: "异步投影".into(),
+                        role: "implementer".into(),
+                        model: "test".into(),
+                        workspace: root.path().into(),
+                    })
+                    .await
+                    .unwrap();
+                let task = client
+                    .command(Command::CreateTask {
+                        title: "撤组".into(),
+                        acceptance: "拒绝旧投影".into(),
+                        parent: None,
+                        dependencies: vec![],
+                    })
+                    .await
+                    .unwrap();
+                client
+                    .command(Command::Assign {
+                        task,
+                        agent,
+                        revision: 0,
+                    })
+                    .await
+                    .unwrap();
+                started.notified().await;
+                client.command(Command::UpdateRole(revoked)).await.unwrap();
+                release.notify_one();
+                let mut events = client.subscribe();
+                let snapshot = loop {
+                    let snapshot = client.snapshot().await.unwrap();
+                    if matches!(
+                        snapshot.tasks[&task].state,
+                        TaskState::AwaitingReview | TaskState::Failed
+                    ) {
+                        break snapshot;
+                    }
+                    events.recv().await.unwrap();
+                };
+                assert_eq!(
+                    snapshot.tasks[&task].state,
+                    TaskState::AwaitingReview,
+                    "{:?}",
+                    snapshot.tasks[&task].error
+                );
+                assert!(calls.get() >= 2);
+                assert_eq!(*captured.borrow(), vec![Vec::<String>::new()]);
+                assert!(
+                    snapshot.runs.values().next().unwrap().requests[0]
+                        .selection
+                        .tools
+                        .is_empty()
+                );
+                client.shutdown().await.unwrap();
+                app.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

@@ -52,8 +52,11 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
 DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺失字段和错误身份直接拒绝。
 稳定身份由protocol/字段清单声明，不能使用Rust模块路径充当身份。
 
-- `agent.command/v4`包含ReplacePermissions及原有用户管理命令
-- `agent.snapshot/v2`携带默认模型来源和requested/resolved/reason选择记录
+- `agent.command/v5`包含精确候选批准ApproveCapability、撤销RevokeCapability，
+  以及ReplacePermissions和其他可信用户管理命令
+- `agent.snapshot/v3`携带动态能力批准和展示用tool_selections，
+  保留默认模型来源和requested/resolved/reason选择记录
+- `agent.role/v2`保留tools并增加capabilities；角色声明保持原始组名
 - `agent.error/v4`包含PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
   SourceChanged携带expected/actual。旧v3名义身份明确拒绝
@@ -67,7 +70,7 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
   携带thinking；`knowledge.task_model/v1`与`knowledge.task_models/v1`描述路由
 - 模型事件v3包含UsageDetails及Replay，事件与取消协议保持原版本
 - `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v2支持附件
-- `agent.request_record/v3`保存usage、context_usage与冻结指令来源
+- `agent.request_record/v4`保存usage、context_usage、冻结指令来源及工具选择来源链
 - ModelConfig携带已解析身份、预算和input_modalities；未知模态只允许文字
 - `agent.model_usage/v2`的input包含缓存，output包含reasoning；各细项为可空绝对快照
 
@@ -95,9 +98,11 @@ ModelReplay至多512KiB/128项，绑定Adapter/Provider/endpoint/远端模型域
 summary独立于最终正文，Debug隐藏内容；跨域或Chat消费Responses状态明确失败。
 退出投影时同时隐藏图片和opaque项，禁止opaque项重新引入已回收正文。
 
-`agent.recovery_state/v2`携带物化候选和单调代次；context_projected/v2返回
+`agent.recovery_state/v3`携带物化候选、单调代次与工具选择来源；context_projected/v2返回
 可空materialization。候选提交复核revision、lease、取消与持久化约束。
 来源坐标、规则/工具/可见性签名和MaterializationReason为结构化字段。
+`agent.context_materialization/v2`以selection_digest识别同工具集合的来源修订变化，
+该变化归类ToolsChanged。能力目录协议与MCP接入见CAPABILITIES.md。
 
 错误保留Conflict.expected/actual、ModelTimeout.phase/timeout_ms、
 ModelHttp.status/code/message/retry_after_ms、CommandFailed的输出和truncated、

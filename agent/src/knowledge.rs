@@ -306,7 +306,9 @@ impl KnowledgeRuntime {
             let Some(role) = snapshot.roles.get(&agent.role) else {
                 continue;
             };
-            let tools = directory.resolve(role).map(|selection| selection.names())
+            let tools = directory
+                .resolve(role)
+                .map(|selection| selection.names())
                 .unwrap_or_default();
             if !["ctx_memory", "ctx_note", "ctx_search", "ctx_expand"]
                 .iter()

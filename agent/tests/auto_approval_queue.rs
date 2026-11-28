@@ -86,11 +86,32 @@ async fn hold_workspace(app: &Application, root: std::path::PathBuf) -> composit
 async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_file_write() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for mode in ["yolo", "rule", "role", "permission", "permission_deny"] {
+            for mode in [
+                "yolo",
+                "rule",
+                "role",
+                "permission",
+                "permission_deny",
+                "capability",
+                "owner",
+            ] {
                 let dir = tempfile::tempdir().unwrap();
                 std::fs::write(dir.path().join("a"), "before").unwrap();
                 let app = Application::new();
-                let tools = Tools::in_application(app.clone());
+                let mut config = Config::demo();
+                if mode == "capability" || mode == "owner" {
+                    config.roles[0].tools.retain(|tool| tool != "fs.patch");
+                    config.roles[0].capabilities = vec![if mode == "owner" {
+                        "mcp.lock".into()
+                    } else {
+                        "builtin.write".into()
+                    }];
+                }
+                config.external_capabilities = vec!["mcp.lock".into()];
+                let directory =
+                    capability::Directory::with_external(&[], &config.external_capabilities)
+                        .unwrap();
+                let tools = Tools::in_application(app.clone()).with_capabilities(directory.clone());
                 let _registrations = tools.builtins().unwrap();
                 let script = ScriptedModel(RefCell::new(VecDeque::from([
                     Ok(vec![
@@ -107,13 +128,44 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                 ])));
                 let client = start_in_application(
                     app.clone(),
-                    Config::demo(),
+                    config,
                     BTreeMap::from([("test".into(), Rc::new(script) as Rc<dyn Model>)]),
                     tools,
                     Journal::memory(),
                     Snapshot::default(),
                 )
                 .unwrap();
+                client.snapshot().await.unwrap();
+                let owner = if mode == "owner" {
+                    let scope = app
+                        .scope("mcp.owner", vec![capability::service::INTERFACE.into()])
+                        .await
+                        .unwrap();
+                    let api = capability::service::CapabilityServiceClient::new(
+                        scope.require(capability::service::INTERFACE).await.unwrap(),
+                        scope.context(),
+                    )
+                    .unwrap();
+                    let revision = api
+                        .register(capability::Definition {
+                            name: "mcp.lock".into(),
+                            description: "锁中退役".into(),
+                            members: vec![capability::Member::Tool("fs.patch".into())],
+                        })
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    client
+                        .command(Command::ApproveCapability {
+                            name: "mcp.lock".into(),
+                            revision,
+                        })
+                        .await
+                        .unwrap();
+                    Some(scope)
+                } else {
+                    None
+                };
                 let agent = client
                     .command(Command::CreateAgent {
                         name: "queued".into(),
@@ -195,10 +247,14 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                         scope: ApprovalScope::Agent(agent),
                         id: rule,
                     },
-                    "role" => {
+                    "role" | "capability" => {
                         let mut role =
                             client.snapshot().await.unwrap().roles["implementer"].clone();
-                        role.write = false;
+                        if mode == "capability" {
+                            role.capabilities.clear();
+                        } else {
+                            role.write = false;
+                        }
                         Command::UpdateRole(role)
                     }
                     _ => Command::SetYolo {
@@ -206,7 +262,11 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                         enabled: false,
                     },
                 };
-                client.command(command).await.unwrap();
+                if let Some(owner) = owner {
+                    owner.close().await.unwrap();
+                } else {
+                    client.command(command).await.unwrap();
+                }
                 scope.close().await.unwrap();
                 let snapshot = wait(&client, |s| {
                     s.tasks[&task].state == TaskState::AwaitingReview

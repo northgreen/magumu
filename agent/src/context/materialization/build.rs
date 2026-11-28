@@ -75,6 +75,7 @@ impl ContextBuilder {
             project: input.session.recovery.project.id.clone(),
             system_digest: fingerprint(&input.system)?,
             tools_digest: fingerprint(&input.tools)?,
+            selection_digest: fingerprint(&input.session.recovery.tool_selection)?,
             budget: self.budget()?,
             source_count: input.session.messages.len(),
             source_digest: sources_digest(input.session, input.session.messages.len())?,

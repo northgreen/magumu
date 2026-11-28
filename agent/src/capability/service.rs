@@ -6,7 +6,9 @@ use composition_compat::{Contract, ExportObject, GuestContext, TypedEffect, comp
 /// 独立目录协议；没有组件图或可信 approve 方法。
 pub const INTERFACE: &str = "agent.capabilities/v1";
 /// 供 MCP 等提供者声明依赖和跨语言绑定。
-pub fn contract() -> Contract { CapabilityService::contract() }
+pub fn contract() -> Contract {
+    CapabilityService::contract()
+}
 
 /// 已登记候选的可审查描述。
 #[derive(Clone, Debug, ComponentValue)]
@@ -20,7 +22,7 @@ pub struct Candidate {
     pub approved: bool,
 }
 #[derive(composition_host::Component)]
-struct CapabilityService {
+pub struct CapabilityService {
     #[input]
     directory: Directory,
     #[input]
@@ -35,15 +37,22 @@ impl CapabilityService {
         for entry in state.entries.values_mut() {
             if let Some(owner) = entry.owner {
                 entry.live = status.get(owner.fiber).is_some_and(|fiber| {
-                    fiber.epoch == owner.epoch && !fiber.retired
+                    fiber.epoch == owner.epoch
+                        && !fiber.retired
                         && fiber.state == composition_core::FiberState::Active
                 });
             }
         }
-        Ok(state.entries.values().filter(|entry| entry.live).map(|entry| Candidate {
-            definition: entry.definition.clone(), revision: entry.revision,
-            approved: entry.approved,
-        }).collect())
+        Ok(state
+            .entries
+            .values()
+            .filter(|entry| entry.live)
+            .map(|entry| Candidate {
+                definition: entry.definition.clone(),
+                revision: entry.revision,
+                approved: entry.approved,
+            })
+            .collect())
     }
     /// 注册或替换自身候选。旧批准失效，新增工具永远需要可信宿主重新发布。
     /// 回执归真实 caller；其退役同时撤销此候选，旧 undo 保留新版本。
@@ -58,16 +67,23 @@ impl CapabilityService {
             return Ok(TypedEffect::read(result.map(|(_, revision)| revision)));
         };
         let directory = self.directory.clone();
-        Ok(TypedEffect::new(Ok(revision), Box::new(move |_| {
-            Box::pin(async move {
-                let mut state = directory.0.borrow_mut();
-                if state.entries.get(&name).is_some_and(|entry| entry.revision == revision) {
-                    state.entries.get_mut(&name).unwrap().live = false;
-                    state.entries.get_mut(&name).unwrap().approved = false;
-                }
-                Ok(())
-            })
-        })))
+        Ok(TypedEffect::new(
+            Ok(revision),
+            Box::new(move |_| {
+                Box::pin(async move {
+                    let mut state = directory.0.borrow_mut();
+                    if state
+                        .entries
+                        .get(&name)
+                        .is_some_and(|entry| entry.revision == revision)
+                    {
+                        state.entries.get_mut(&name).unwrap().live = false;
+                        state.entries.get_mut(&name).unwrap().approved = false;
+                    }
+                    Ok(())
+                })
+            }),
+        ))
     }
 }
 impl CapabilityService {
@@ -82,20 +98,38 @@ impl CapabilityService {
         }
         let mut state = self.directory.0.borrow_mut();
         if let Some(previous) = state.entries.get(&definition.name)
-            && previous.live && previous.owner != Some(owner)
+            && previous.live
+            && previous.owner != Some(owner)
         {
             return Err(Error::Configuration("能力名称已有其他提供者".into()));
         }
         if state.entries.len() >= 256 && !state.entries.contains_key(&definition.name) {
             return Err(Error::Configuration("能力目录超过256项".into()));
         }
-        state.next = state.next.checked_add(1)
+        state.next = state
+            .next
+            .checked_add(1)
             .ok_or_else(|| Error::Configuration("能力修订耗尽".into()))?;
-        let revision = state.next;
+        let restored = state
+            .restored
+            .remove(&definition.name)
+            .filter(|grant| grant.definition == definition);
+        let revision = restored.as_ref().map_or(state.next, |grant| grant.revision);
+        let approved = restored.is_some();
         let name = definition.name.clone();
-        state.entries.insert(name.clone(), Entry {
-            definition, revision, approved: false, live: true, owner: Some(owner),
-        });
+        let instance = state.next;
+        state.entries.insert(
+            name.clone(),
+            Entry {
+                instance,
+                definition,
+                revision,
+                approved,
+                live: true,
+                owner: Some(owner),
+                pending: false,
+            },
+        );
         Ok((name, revision))
     }
 }
@@ -111,21 +145,28 @@ pub async fn install(application: &Application, directory: Directory) -> Result<
             Err(Error::Configuration("能力目录已绑定其他Runtime".into()))
         };
     }
-    application.install::<CapabilityService>(CapabilityServiceInputs {
-        directory: directory.clone(), runtime: application.runtime(),
-    }).await.map_err(bridge)?;
+    application
+        .install::<CapabilityService>(CapabilityServiceInputs {
+            directory: directory.clone(),
+            runtime: application.runtime(),
+        })
+        .await
+        .map_err(bridge)?;
     directory.0.borrow_mut().runtime = Some(application.runtime());
     Ok(())
 }
 /// 经真实 core 作用域刷新 owner 生命周期，授权和准备前均调用。
 pub async fn snapshot(application: &Application) -> Result<Vec<Candidate>> {
-    let scope = application.scope("capability.snapshot", vec![INTERFACE.into()])
-        .await.map_err(bridge)?;
+    let scope = application
+        .scope("capability.snapshot", vec![INTERFACE.into()])
+        .await
+        .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = CapabilityServiceClient::new(object, scope.context()).map_err(bridge)?;
         client.snapshot().await.map_err(bridge)
-    }.await;
+    }
+    .await;
     let cleanup = scope.close().await.map_err(bridge);
     result.and_then(|value| cleanup.map(|_| value))
 }

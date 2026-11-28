@@ -68,8 +68,11 @@ impl Worker {
             .as_ref()
             .is_none_or(|view| view.reason != crate::MaterializationReason::PrefixReplay);
         prepared.instructions = projected.instructions;
+        crate::capability::service::snapshot(&self.client.application()).await?;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::ContextBuilt {
+            tools: prepared.request.tools.clone(),
+            selection: prepared.selection.clone(),
             materialization_epoch: prepared.session.recovery.materialization_epoch,
             run: self.run,
             revision: prepared.session.context_revision,

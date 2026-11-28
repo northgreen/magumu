@@ -52,5 +52,5 @@ fn model_metadata_snapshot_keeps_numbers_unknowns_and_field_sources_typed() {
     assert!(types.contains_key("agent.catalog_metadata/v1"));
     assert!(types.contains_key("agent.catalog_price/v1"));
     assert!(types.contains_key("agent.model_selection/v1"));
-    assert!(types.contains_key("agent.snapshot/v2"));
+    assert!(types.contains_key("agent.snapshot/v3"));
 }

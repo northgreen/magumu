@@ -91,7 +91,7 @@ pub struct FrozenProjectionEntry {
 }
 /// 已物化的会话前缀，不包含实时运行数据，也不代替原始历史。
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "agent.context_materialization", version = 1)]
+#[component_value(name = "agent.context_materialization", version = 2)]
 pub struct ContextMaterialization {
     /// 本地物化算法格式；升级后只重建派生投影，不删除原文。
     pub format_version: u32,
@@ -107,6 +107,9 @@ pub struct ContextMaterialization {
     pub system_digest: u64,
     /// 当前工具描述签名，包含权限过滤后的完整集合。
     pub tools_digest: u64,
+    /// 工具选择来源修订摘要，同集合改来源仍须重建前缀。
+    #[serde(default)]
+    pub selection_digest: u64,
     /// 物化时的输入硬预算。
     pub budget: usize,
     /// 物化时已观测的原文数量。
@@ -378,7 +381,9 @@ impl ContextBuilder {
             Some(ProjectChanged)
         } else if cached.system_digest != fingerprint(&system)? {
             Some(SystemChanged)
-        } else if cached.tools_digest != fingerprint(&tools)? {
+        } else if cached.tools_digest != fingerprint(&tools)?
+            || cached.selection_digest != fingerprint(&session.recovery.tool_selection)?
+        {
             Some(ToolsChanged)
         } else if cached.budget != self.budget()? {
             Some(BudgetChanged)

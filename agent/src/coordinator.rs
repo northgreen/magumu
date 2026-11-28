@@ -82,6 +82,7 @@ impl Client {
         crate::components::coordinator::command(self, command).await
     }
     pub(crate) async fn raw_command(&self, command: Command) -> Result<Id> {
+        crate::capability::service::snapshot(&self.application).await?;
         let available = crate::components::model_directory::snapshot(&self.application)
             .await?
             .into_iter()
@@ -153,6 +154,7 @@ impl Client {
         receiver.await.map_err(|_| Error::Interrupted)?
     }
     pub(crate) async fn raw_snapshot(&self) -> Result<Snapshot> {
+        crate::capability::service::snapshot(&self.application).await?;
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::Snapshot(tx))
@@ -163,6 +165,7 @@ impl Client {
     /// 维护与索引只摄取已落盘的不可变消息；不改变普通UI快照的低延迟合同。
     pub async fn durable_snapshot(&self) -> Result<Snapshot> {
         self.wait_ready().await?;
+        crate::capability::service::snapshot(&self.application).await?;
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::DurableSnapshot(tx))
@@ -228,6 +231,8 @@ impl Client {
     }
 }
 pub(crate) struct Control {
+    /// Run已见工具身份，只允许同一generation继续出现，首次出现的新工具另行冻结。
+    pub generations: BTreeMap<String, u64>,
     pub selection: crate::capability::Selection,
     pub cancel: CancellationToken,
     pub pause: bool,
@@ -376,11 +381,15 @@ fn start_host_with_knowledge(
     tools.attach(application.clone())?;
     let capabilities = match &tools.capabilities {
         Some(directory) => directory.clone(),
-        None => crate::capability::Directory::new(&config.capabilities)?,
+        None => crate::capability::Directory::with_external(
+            &config.capabilities,
+            &config.external_capabilities,
+        )?,
     };
     for role in &config.roles {
         capabilities.resolve(role)?;
     }
+    capabilities.restore(&snapshot.capability_grants);
     if let Some(knowledge) = &knowledge {
         *knowledge.capabilities.borrow_mut() = capabilities.clone();
     }
@@ -497,9 +506,9 @@ fn start_host_with_knowledge(
             engine.stopping = true;
         }
         if !engine.stopping {
-            if let Err(error) = crate::capability::service::install(
-                &application, engine.capabilities.clone(),
-            ).await {
+            if let Err(error) =
+                crate::capability::service::install(&application, engine.capabilities.clone()).await
+            {
                 engine.storage_error = Some(error);
                 engine.stopping = true;
             }
@@ -682,8 +691,11 @@ fn start_host_with_knowledge(
                         reply,
                         origin,
                     } = *prepared;
-                    let authority = origin.map_or(Ok(()), |(run, spec, call)| {
-                        engine.recheck_permission(run, &spec, &call)
+                    let refreshed = crate::capability::service::snapshot(&application).await;
+                    let authority = refreshed.and_then(|_| {
+                        origin.map_or(Ok(()), |(run, spec, call)| {
+                            engine.recheck_permission(run, &spec, &call)
+                        })
                     });
                     let result = if engine.stopping {
                         Err(Error::Interrupted)
@@ -726,6 +738,17 @@ fn start_host_with_knowledge(
                     engine.update_model_availability(available);
                 }
                 Input::Snapshot(reply) => {
+                    engine.snapshot.tool_selections = engine
+                        .snapshot
+                        .roles
+                        .iter()
+                        .map(|(name, role)| {
+                            (
+                                name.clone(),
+                                engine.capabilities.resolve(role).unwrap_or_default(),
+                            )
+                        })
+                        .collect();
                     if let Ok(components) = engine.lua.status().await {
                         engine.snapshot.components = components;
                     }
@@ -841,13 +864,9 @@ impl Drop for ActorLifetime {
 impl Engine {
     /// 所有模型可见性、实际执行和委派均消费目录的同一展开结果。
     pub(crate) fn role_allows(&self, role: &Role, name: &str, permission: &Permission) -> bool {
-        self.capabilities.resolve(role).is_ok_and(|selection| selection.contains(name))
-            && match permission {
-                Permission::Read => true,
-                Permission::Write => role.write,
-                Permission::Execute => role.execute,
-                Permission::Manage => role.manage,
-            }
+        self.capabilities
+            .resolve(role)
+            .is_ok_and(|selection| role.allows(&selection, name, permission))
     }
     pub(crate) fn task_allows(&self, task: Id, name: &str, permission: &Permission) -> bool {
         let mut current = Some(task);

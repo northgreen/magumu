@@ -416,6 +416,12 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 当前角色有效工具来源，仅为展示；执行权始终实时重查目录与任务。
+    #[serde(default, skip_serializing)]
+    pub tool_selections: BTreeMap<String, crate::capability::Selection>,
+    /// 精确动态能力批准；owner 身份从实时目录重新发现，不持久化进程绑定。
+    #[serde(default)]
+    pub capability_grants: Vec<crate::capability::Grant>,
     /// 按真实Run保存的资源申请及最近观测；恢复保留事实并释放中断预留。
     #[serde(default)]
     pub resources: BTreeMap<Id, crate::resources::Status>,
@@ -553,6 +559,18 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 可信宿主批准精确候选，成功确认等待 Journal 检查点。
+    ApproveCapability {
+        /// 候选精确名称。
+        name: String,
+        /// 用户审查的候选修订。
+        revision: u64,
+    },
+    /// 立即撤销动态组发布并持久化，后续锁后复核拒绝旧来源。
+    RevokeCapability {
+        /// 精确动态组名。
+        name: String,
+    },
     /// 原子替换指定范围的完整字段权限规则。
     ReplacePermissions {
         /// 可信用户选择的作用范围。
@@ -760,6 +778,8 @@ pub enum Command {
 impl Command {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            Self::ApproveCapability { .. } => "ApproveCapability",
+            Self::RevokeCapability { .. } => "RevokeCapability",
             Self::ReplacePermissions { .. } => "ReplacePermissions",
             Self::SetYolo { .. } => "SetYolo",
             Self::AddApprovalRule { .. } => "AddApprovalRule",

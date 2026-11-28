@@ -32,6 +32,24 @@ impl Engine {
     }
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
         match command {
+            Command::ApproveCapability { name, revision } => {
+                let grant = self.capabilities.grant(&name, revision)?;
+                self.capabilities.approve(&name, revision)?;
+                self.snapshot
+                    .capability_grants
+                    .retain(|old| old.definition.name != name);
+                self.snapshot.capability_grants.push(grant);
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
+            Command::RevokeCapability { name } => {
+                self.capabilities.revoke(&name)?;
+                self.snapshot
+                    .capability_grants
+                    .retain(|old| old.definition.name != name);
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
             Command::SetDefaultModel(model) => {
                 crate::model_catalog::split_reference(&model)?;
                 self.snapshot.default_model = Some(model);
@@ -219,7 +237,9 @@ impl Engine {
                 let authority = parent_role.map(|(p, a)| {
                     let role = &self.snapshot.roles[&self.snapshot.agents[&a].role];
                     let inherited = self.snapshot.tasks[&p].authority.as_ref();
-                    self.capabilities.resolve(role).map(|selection| selection.names())
+                    self.capabilities
+                        .resolve(role)
+                        .map(|selection| selection.names())
                         .unwrap_or_default()
                         .iter()
                         .filter(|name| inherited.is_none_or(|v| v.contains(name)))
@@ -228,8 +248,11 @@ impl Engine {
                 });
                 let ceiling = parent_role.map(|(p, a)| {
                     let mut role = self.snapshot.roles[&self.snapshot.agents[&a].role].clone();
-                    role.tools = self.capabilities.resolve(&role)
-                        .map(|selection| selection.names()).unwrap_or_default();
+                    role.tools = self
+                        .capabilities
+                        .resolve(&role)
+                        .map(|selection| selection.names())
+                        .unwrap_or_default();
                     role.capabilities.clear();
                     if let Some(parent) = &self.snapshot.tasks[&p].ceiling {
                         role.write &= parent.write;

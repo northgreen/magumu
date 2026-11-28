@@ -204,6 +204,35 @@ fn model_rules_budget_idle_and_explicit_rebuild_do_not_reuse_old_epoch() {
 }
 
 #[test]
+fn source_revision_changes_tools_prefix_even_when_tool_specs_are_identical() {
+    let (builder, mut session) = fixture();
+    let next = prepare(&builder, &session, "Run 1");
+    commit(&mut session, next);
+    let stable = prepare(&builder, &session, "Run 2");
+    assert_eq!(
+        stable.materialization.reason,
+        MaterializationReason::PrefixReplay
+    );
+    session
+        .recovery
+        .tool_selection
+        .tools
+        .push(crate::capability::ResolvedTool {
+            name: "fs.read".into(),
+            sources: vec![vec![crate::capability::Source {
+                instance: 17,
+                name: "mcp.server".into(),
+                revision: 17,
+            }]],
+        });
+    let changed = prepare(&builder, &session, "Run 3");
+    assert_eq!(
+        changed.materialization.reason,
+        MaterializationReason::ToolsChanged
+    );
+}
+
+#[test]
 fn renderer_upgrade_and_corrupted_cached_system_rebuild_from_trusted_rules() {
     let (builder, mut session) = fixture();
     let next = prepare(&builder, &session, "Run 1");

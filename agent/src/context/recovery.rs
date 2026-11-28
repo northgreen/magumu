@@ -188,8 +188,11 @@ pub struct ProjectionStats {
 
 /// 可持久化的派生视图账本；原始正文仍由 Session/Journal 持有
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "agent.recovery_state", version = 2)]
+#[component_value(name = "agent.recovery_state", version = 3)]
 pub struct RecoveryState {
+    /// 最近提交请求的工具来源修订，用于解释缓存前缀失效。
+    #[serde(default)]
+    pub tool_selection: crate::capability::Selection,
     /// 最近一次提交的物化代次，显式清空投影也不复用旧代次。
     #[serde(default)]
     pub materialization_epoch: u64,

@@ -61,9 +61,13 @@ async fn preparation_revocation() {
             ModelEvent::Finished,
         ]),
     ])));
-    let config = Config::demo();
+    let mut config = Config::demo();
+    config.roles[0]
+        .tools
+        .retain(|tool| tool != "component.load" && tool != "component.retire");
+    config.roles[0].capabilities = vec!["builtin.components".into()];
     let mut revoked = config.roles[0].clone();
-    revoked.tools.retain(|tool| tool != "component.load");
+    revoked.capabilities.clear();
     let client = start_in_application(
         app.clone(),
         config,
@@ -143,7 +147,7 @@ async fn preparation_revocation() {
                 assert!(snapshot.tools.iter().any(|tool| matches!(
                     &tool.error,
                     Some(Error::PermissionRejected(permission::PermissionDenied {
-                        kind: permission::DenialKind::HardBoundary,
+                        kind: permission::DenialKind::Stale,
                         ..
                     }))
                 )));

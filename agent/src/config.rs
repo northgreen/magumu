@@ -66,9 +66,14 @@ fn yes() -> bool {
     true
 }
 impl Role {
-    /// 同时核对精确白名单与 permission 能力位，不检查任务继承上限
-    pub fn allows(&self, name: &str, permission: &Permission) -> bool {
-        self.tools.iter().any(|v| v == name)
+    /// 使用目录统一展开的选择与权限位；执行时仍须复核任务和冻结代次。
+    pub fn allows(
+        &self,
+        selection: &crate::capability::Selection,
+        name: &str,
+        permission: &Permission,
+    ) -> bool {
+        selection.contains(name)
             && match permission {
                 Permission::Read => true,
                 Permission::Write => self.write,
@@ -88,10 +93,14 @@ impl Role {
         }
         let mut unique = BTreeSet::new();
         if self.capabilities.iter().any(|name| {
-            name.is_empty() || name.trim() != name
-                || name.chars().any(char::is_control) || !unique.insert(name)
+            name.is_empty()
+                || name.trim() != name
+                || name.chars().any(char::is_control)
+                || !unique.insert(name)
         }) {
-            return Err(Error::Configuration("empty or duplicate role capability".into()));
+            return Err(Error::Configuration(
+                "empty or duplicate role capability".into(),
+            ));
         }
         unique.clear();
         if self.tools.iter().any(|t| t.is_empty() || !unique.insert(t)) {

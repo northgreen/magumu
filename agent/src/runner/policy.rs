@@ -18,8 +18,10 @@ impl Engine {
         let live = self.capabilities.resolve(role)?;
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
         if !live.retains(&control.selection, &spec.name)
-            || !r.tools.iter().any(|frozen| frozen.name == spec.name
-                && frozen.generation == spec.generation)
+            || !r
+                .tools
+                .iter()
+                .any(|frozen| frozen.name == spec.name && frozen.generation == spec.generation)
         {
             return Err(crate::permission::PermissionDenied::error(
                 crate::permission::DenialKind::Stale,
@@ -157,9 +159,17 @@ impl Engine {
                     .get(&target)
                     .ok_or_else(|| Error::Unknown("agent".into()))?;
                 let target_role = &self.snapshot.roles[&target_agent.role];
-                if self.capabilities.resolve(target_role)?.names()
+                if self
+                    .capabilities
+                    .resolve(target_role)?
+                    .names()
                     .iter()
-                    .any(|tool| !self.capabilities.resolve(role).is_ok_and(|s| s.contains(tool)))
+                    .any(|tool| {
+                        !self
+                            .capabilities
+                            .resolve(role)
+                            .is_ok_and(|s| s.contains(tool))
+                    })
                     || (target_role.write && !role.write)
                     || (target_role.execute && !role.execute)
                     || (target_role.manage && !role.manage)
@@ -232,8 +242,17 @@ impl Engine {
                     .roles
                     .get(name)
                     .ok_or_else(|| Error::Unknown("role".into()))?;
-                if self.capabilities.resolve(target)?.names().iter()
-                    .any(|tool| !self.capabilities.resolve(role).is_ok_and(|s| s.contains(tool)))
+                if self
+                    .capabilities
+                    .resolve(target)?
+                    .names()
+                    .iter()
+                    .any(|tool| {
+                        !self
+                            .capabilities
+                            .resolve(role)
+                            .is_ok_and(|s| s.contains(tool))
+                    })
                     || (target.write && !role.write)
                     || (target.execute && !role.execute)
                     || (target.manage && !role.manage)

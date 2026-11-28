@@ -92,11 +92,13 @@ portable_wire!(
     ModelTimeoutPhase => timeout_phase,
     Error => error,
 );
-wire_enum!(command, Command, "agent.command", version = 4,
+wire_enum!(command, Command, "agent.command", version = 5,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],
 records [
+    ApproveCapability { name: String, revision: u64 },
+    RevokeCapability { name: String },
     SetYolo { scope: ApprovalScope, enabled: bool },
     ReplacePermissions { scope: ApprovalScope, rules: Vec<crate::permission::Rule> },
     AddApprovalRule { scope: ApprovalScope, tool: String, pattern: String },

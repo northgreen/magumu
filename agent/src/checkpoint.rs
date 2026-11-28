@@ -198,6 +198,7 @@ impl Engine {
         }
         match command {
             Command::SetYolo { enabled: false, .. }
+            | Command::RevokeCapability { .. }
             | Command::ReplacePermissions { .. }
             | Command::RemoveApprovalRule { .. }
             | Command::ClearApprovalRules { .. } => true,
@@ -212,7 +213,10 @@ impl Engine {
                     && (!role.execute || old.execute)
                     && (!role.manage || old.manage)
                     && role.tools.iter().all(|tool| old.tools.contains(tool))
-                    && role.capabilities.iter().all(|name| old.capabilities.contains(name))
+                    && role
+                        .capabilities
+                        .iter()
+                        .all(|name| old.capabilities.contains(name))
             }),
             _ => false,
         }

@@ -100,14 +100,22 @@ impl Walk<'_> {
                 "能力循环或深度超过16：{name}"
             )));
         }
-        let entry = self.entries.get(name)
+        let entry = self
+            .entries
+            .get(name)
             .ok_or_else(|| Error::Unknown(format!("未知能力：{name}")))?;
+        if entry.pending {
+            return Ok(());
+        }
         if !entry.approved || !entry.live {
             return if self.strict {
                 Err(Error::Unknown(format!("未发布能力：{name}")))
-            } else { Ok(()) };
+            } else {
+                Ok(())
+            };
         }
         path.push(Source {
+            instance: entry.instance,
             name: name.into(),
             revision: entry.revision,
         });

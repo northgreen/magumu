@@ -106,7 +106,10 @@ impl PortableValue for ToolExecution {
         check::<tool_execution::Dto>();
     }
 }
-wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 2, {
+identity_field!(crate::capability::Grant);
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 3, {
+    capability_grants: Vec<crate::capability::Grant>,
+    tool_selections: BTreeMap<String, crate::capability::Selection>,
     resources: BTreeMap<Id, crate::resources::Status>,
     default_model: Option<String>, default_model_source: String,
     model_selections: BTreeMap<Id, ModelSelection>,

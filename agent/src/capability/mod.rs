@@ -2,6 +2,8 @@
 mod builtin;
 mod resolver;
 pub mod service;
+#[cfg(test)]
+mod tests;
 
 use crate::{Error, Result, Role};
 use composition_compat::ComponentValue;
@@ -11,7 +13,12 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 /// 能力成员的真实类型；展示文案从未参与名称解析。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ComponentValue)]
-#[serde(tag = "kind", content = "name", rename_all = "snake_case")]
+#[serde(
+    tag = "kind",
+    content = "name",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 #[schemars(transform = member_schema)]
 #[component_value(name = "agent.capability_member", version = 1)]
 pub enum Member {
@@ -27,10 +34,13 @@ fn member_schema(schema: &mut schemars::Schema) {
         return;
     };
     for branch in branches {
-        let description = branch.get("description").cloned()
+        let description = branch
+            .get("description")
+            .cloned()
             .unwrap_or_else(|| "精确成员身份".into());
         for name in ["kind", "name"] {
-            if let Some(field) = branch.get_mut("properties")
+            if let Some(field) = branch
+                .get_mut("properties")
                 .and_then(|properties| properties.get_mut(name))
                 .and_then(|field| field.as_object_mut())
             {
@@ -61,6 +71,9 @@ pub struct Source {
     pub name: String,
     /// 宿主分配的候选修订，重注册永远取得新值。
     pub revision: u64,
+    /// 本进程注册实例；恢复相同批准也无法将旧Run转交新owner。
+    #[serde(default)]
+    pub instance: u64,
 }
 
 /// 去重工具与所有显式来源链；空链表示角色 tools 直接授予。
@@ -91,16 +104,27 @@ impl Selection {
     }
     /// 冻结授权和实时授权须至少共享一条完整来源链。
     pub fn retains(&self, frozen: &Self, name: &str) -> bool {
-        self.tools.iter().find(|tool| tool.name == name).is_some_and(|live| {
-            frozen.tools.iter().find(|tool| tool.name == name).is_some_and(|old| {
-                old.sources.iter().any(|source| live.sources.contains(source))
+        self.tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .is_some_and(|live| {
+                frozen
+                    .tools
+                    .iter()
+                    .find(|tool| tool.name == name)
+                    .is_some_and(|old| {
+                        old.sources
+                            .iter()
+                            .any(|source| live.sources.contains(source))
+                    })
             })
-        })
     }
 }
 
 #[derive(Clone)]
 struct Entry {
+    instance: u64,
+    pending: bool,
     definition: Definition,
     revision: u64,
     approved: bool,
@@ -109,6 +133,7 @@ struct Entry {
 }
 #[derive(Default)]
 struct State {
+    restored: BTreeMap<String, Grant>,
     runtime: Option<composition_core::Runtime>,
     entries: BTreeMap<String, Entry>,
     next: u64,
@@ -119,8 +144,42 @@ pub struct Directory(Rc<RefCell<State>>);
 impl Directory {
     /// 从可信配置建立初始目录；外部注册后仍须可信批准。
     pub fn new(definitions: &[Definition]) -> Result<Self> {
+        Self::with_external(definitions, &[])
+    }
+    /// 显式声明等待启动发现的外部组，尚未发布时选择为空；拼错的其他名字仍拒绝。
+    /// 声明只预留身份，无法批准随后发现的任何工具。
+    pub fn with_external(definitions: &[Definition], external: &[String]) -> Result<Self> {
         let directory = Self::default();
-        for definition in builtin::definitions().into_iter().chain(definitions.iter().cloned()) {
+        for name in external {
+            let definition = Definition {
+                name: name.clone(),
+                description: "等待外部提供者发现".into(),
+                members: vec![],
+            };
+            resolver::validate_definition(&definition)?;
+            if name.starts_with("builtin.")
+                || name.starts_with("user.")
+                || directory.0.borrow().entries.contains_key(name)
+            {
+                return Err(Error::Configuration("非法或重复外部能力声明".into()));
+            }
+            directory.0.borrow_mut().entries.insert(
+                name.clone(),
+                Entry {
+                    instance: 0,
+                    definition,
+                    revision: 0,
+                    approved: false,
+                    live: false,
+                    owner: None,
+                    pending: true,
+                },
+            );
+        }
+        for definition in builtin::definitions()
+            .into_iter()
+            .chain(definitions.iter().cloned())
+        {
             let mut state = directory.0.borrow_mut();
             if state.entries.contains_key(&definition.name) {
                 return Err(Error::Configuration("能力名称冲突".into()));
@@ -128,9 +187,18 @@ impl Directory {
             resolver::validate_definition(&definition)?;
             state.next += 1;
             let revision = state.next;
-            state.entries.insert(definition.name.clone(), Entry {
-                definition, revision, approved: true, live: true, owner: None,
-            });
+            state.entries.insert(
+                definition.name.clone(),
+                Entry {
+                    instance: revision,
+                    definition,
+                    revision,
+                    approved: true,
+                    live: true,
+                    owner: None,
+                    pending: false,
+                },
+            );
         }
         directory.validate()?;
         Ok(directory)
@@ -138,7 +206,11 @@ impl Directory {
     /// 检查整个已批准图，未知引用、环与深度超限均返回显式错误。
     pub fn validate(&self) -> Result<()> {
         let state = self.0.borrow();
-        for entry in state.entries.values().filter(|entry| entry.approved && entry.live) {
+        for entry in state
+            .entries
+            .values()
+            .filter(|entry| entry.approved && entry.live)
+        {
             resolver::resolve(&state.entries, &[], &[entry.definition.name.clone()])?;
         }
         Ok(())
@@ -149,14 +221,22 @@ impl Directory {
     }
     /// 可信发布精确候选版本；批准前完整校验，失败保留原状态。
     /// 此 Rust 句柄只由宿主保存，普通扩展协议没有 approve 方法。
-    pub fn approve(&self, name: &str, revision: u64) -> Result<()> {
+    pub(crate) fn approve(&self, name: &str, revision: u64) -> Result<()> {
         let mut candidate = self.0.borrow().entries.clone();
-        let entry = candidate.get_mut(name).ok_or_else(|| Error::Unknown(name.into()))?;
+        let entry = candidate
+            .get_mut(name)
+            .ok_or_else(|| Error::Unknown(name.into()))?;
         if entry.revision != revision || !entry.live {
-            return Err(Error::Conflict { expected: revision, actual: entry.revision });
+            return Err(Error::Conflict {
+                expected: revision,
+                actual: entry.revision,
+            });
         }
         entry.approved = true;
-        for entry in candidate.values().filter(|entry| entry.approved && entry.live) {
+        for entry in candidate
+            .values()
+            .filter(|entry| entry.approved && entry.live)
+        {
             resolver::resolve(&candidate, &[], &[entry.definition.name.clone()])?;
         }
         self.0.borrow_mut().entries = candidate;
@@ -164,16 +244,83 @@ impl Directory {
     }
 }
 
+/// 检查点保存的精确批准内容；重连只恢复相同定义，新增成员必须另行批准。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[component_value(name = "agent.capability_grant", version = 1)]
+pub struct Grant {
+    /// 获批内容，说明变化也要求重新审查。
+    pub definition: Definition,
+    /// 宿主发布修订。
+    pub revision: u64,
+}
+impl Directory {
+    pub(crate) fn grant(&self, name: &str, revision: u64) -> Result<Grant> {
+        let state = self.0.borrow();
+        let entry = state
+            .entries
+            .get(name)
+            .ok_or_else(|| Error::Unknown(name.into()))?;
+        if entry.revision != revision || !entry.live || entry.owner.is_none() {
+            return Err(Error::InvalidTransition(
+                "能力候选已失效或为静态配置".into(),
+            ));
+        }
+        Ok(Grant {
+            definition: entry.definition.clone(),
+            revision,
+        })
+    }
+    pub(crate) fn restore(&self, grants: &[Grant]) {
+        let mut state = self.0.borrow_mut();
+        for grant in grants {
+            if let Some(entry) = state.entries.get_mut(&grant.definition.name)
+                && entry.owner.is_some()
+                && entry.definition == grant.definition
+            {
+                entry.revision = grant.revision;
+                entry.approved = true;
+            }
+            state.next = state.next.max(grant.revision);
+            state
+                .restored
+                .insert(grant.definition.name.clone(), grant.clone());
+        }
+    }
+    pub(crate) fn revoke(&self, name: &str) -> Result<()> {
+        let mut state = self.0.borrow_mut();
+        let entry = state
+            .entries
+            .get_mut(name)
+            .ok_or_else(|| Error::Unknown(name.into()))?;
+        if entry.owner.is_none() {
+            return Err(Error::InvalidTransition(
+                "静态能力应通过配置或角色撤销".into(),
+            ));
+        }
+        entry.approved = false;
+        state.restored.remove(name);
+        Ok(())
+    }
+}
+
 /// 配置阶段与运行时使用相同解析器，拒绝拼写错误和非法图。
-pub fn validate_config(definitions: &[Definition], roles: &[Role]) -> Result<()> {
-    let directory = Directory::new(definitions)?;
+pub fn validate_config(
+    definitions: &[Definition],
+    external: &[String],
+    roles: &[Role],
+) -> Result<()> {
+    let directory = Directory::with_external(definitions, external)?;
     for definition in definitions {
         if definition.name.starts_with("builtin.") {
             return Err(Error::Configuration("builtin能力命名空间保留".into()));
         }
     }
     for role in roles {
-        resolver::resolve(&directory.0.borrow().entries, &role.tools, &role.capabilities)?;
+        resolver::resolve(
+            &directory.0.borrow().entries,
+            &role.tools,
+            &role.capabilities,
+        )?;
     }
     Ok(())
 }
