@@ -59,6 +59,11 @@ NativeSlot携带Markdown准备时的content_generation和Preparation ticket；�
 名额移交spawn_blocking后随真实工作退出归还；请求超时取消令牌，逐行及大单行每16KiB
 合作退出。排队请求可取消，既有成功画面直到有效候选提交才替换。
 
+同一Buffer的新Native请求取消旧运行/等待票据，真实计算名额仍随工作退出释放。
+有界历史缓存对普通源只持Weak，避免旧流式版本自我保活；需要替换控制符时
+逐行复制受检前缀并分块检查取消。Prepare先提交当前正文，再准备易失chrome，
+保证持续权威快照恢复期间Tasks和Conversation仍能获得有效提交窗口。
+
 工具预览及展示器准备先于Markdown批次捕获；展示器提交会推进content_generation，该代次必须成为随后正文投影的起点。同一Prepare可展示新卡片，不能因本批依赖更新而拒绝全部正文
 
 内置Conversation通过document/history.rs按源行范围使用原生槽：通常每批512KiB/1024行，单个较长行独占批次且不超过8MiB。范围借用已类型化原生行计算精确编码成本，不复制行、不反复执行整文档校验；元数据、结构、深度与单行容量仍校验，字符清理由原块统一执行。宿主保留原始块边界、Arc及连续坐标，不把内部范围变成Document.pages；总历史不再作为单个Document受载荷总量限制。外部Document与其他内置内容的总量预算不变。原生槽携带Result，容量等数据错误不应作为core端点执行错误抛出；故障后同一提供者可恢复

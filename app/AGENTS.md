@@ -26,7 +26,7 @@ PTY组件测试在宿主进程退出后回收app_late_*包的库、depfile、dep
 
 HTTP模型在response_headers/response_body阶段以model_transport_error记录固定原因链、reqwest分类、已收字节/块/帧、残留缓冲与耗时；model_stream_protocol_error区分坏帧和缺少DONE；model_stream_stopped.completed仅在SSE终态验证通过后为真。协议元数据仅固定分类/数值，不记录任意header。model_transport_logging.rs使用本地截断响应/正常EOF/坏SSE/完整流验证事件及脱敏，不引入自动重试
 
-只启用 magumu_agent、magumu、magumu_tui 日志目标，不通过 RUST_LOG 放开 HTTP 依赖。禁止对 Command、Message、ToolCall、配置对象或错误正文整体 Debug/Serialize 记日志；只记录已审核的事件名、身份、数量、状态、错误类型、HTTP状态及耗时。模型密钥在配置加载后登记给最终文件写入器统一脱敏；错误输出的业务正文仍与诊断文件分开。panic 仅记录位置，不记录可能含用户数据的负载
+只启用 magumu_agent、magumu、magumu_tui、magumu_perf 日志目标，不通过 RUST_LOG 放开 HTTP 依赖。禁止对 Command、Message、ToolCall、配置对象或错误正文整体 Debug/Serialize 记日志；只记录已审核的事件名、身份、数量、状态、错误类型、HTTP状态及耗时。模型密钥在配置加载后登记给最终文件写入器统一脱敏；错误输出的业务正文仍与诊断文件分开。panic 仅记录位置，不记录可能含用户数据的负载
 
 Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释放；正常及 panic 展开都刷新后台队列。诊断队列饱和允许丢弃，写入失败/丢弃退出时报告计数；不得声称诊断日志具有 Journal 的业务恢复或掉电持久化保证。测试 cargo test -p magumu --bin magumu --test logging，覆盖轮转、并发、脱敏、参数和退出刷盘；PTY检查终端无诊断污染及panic日志落盘
 

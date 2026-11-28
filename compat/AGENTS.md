@@ -22,6 +22,9 @@ GuestContext::invoke在进入core.effect前同时检查caller目录与Endpoint�
 值校验成功路径只借用地址段，错误时再生成完整InvalidValue.path；字段集合、名义身份和深度预算保持严格。生成接口通过ExportObject::contract_fingerprint复用固定身份的成功指纹，不缓存对象/owner/权限；new_at的不同运行时身份仍计算完整契约指纹，不能复用默认身份结果
 ContractDescriptor构造时完整校验并冻结类型图及规范指纹，
 调用只省略不可变描述的重复验证，实际值仍逐字段检查。
+Record先完整核对有序键集合，再同位配对Shape/Value，避免重复字段二分查找。
+MAGUMU_PERF显式启用按方法有界聚合耗时/遍历计数；外部实际值仍完整递归检查，
+校验失败的Effect.undo、owner、caller及代码租约边界保持原样。
 ServiceObject沿用本地Object的同一冻结Descriptor，传输能力在恢复边界
 构造受检Descriptor；中立客户端比较完整冻结指纹，克隆共享类型图。
 中立调用同样复用Descriptor检查实际值，权限与owner租约仍逐调用实时校验
