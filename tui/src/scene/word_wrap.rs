@@ -103,6 +103,43 @@ pub(super) fn rows(runs: &[Run], width: u16) -> Vec<TextRow> {
     if width == 0 {
         return vec![];
     }
+    fitting_rows(runs, width).unwrap_or_else(|| wrapped_rows(runs, width))
+}
+
+/// 单一样式、字节长度已在列宽内的完整源行无需逐字素入队再重组。
+/// 多Run同一行、控制符及可能折行的输入仍交给原词边界算法。
+fn fitting_rows(runs: &[Run], width: u16) -> Option<Vec<TextRow>> {
+    let mut rows = Vec::new();
+    let mut row = TextRow::default();
+    let mut occupied = false;
+    for run in runs {
+        for segment in run.text.split_inclusive('\n') {
+            let text = segment.strip_suffix('\n').unwrap_or(segment);
+            if text.len() > usize::from(width)
+                || text.chars().any(char::is_control)
+                || (!text.is_empty() && occupied)
+            {
+                return None;
+            }
+            if !text.is_empty() {
+                row.push(text, run.highlight.as_deref(), &run.groups);
+                occupied = true;
+            }
+            if segment.ends_with('\n') {
+                rows.push(row);
+                row = TextRow {
+                    source_line: rows.len(),
+                    ..Default::default()
+                };
+                occupied = false;
+            }
+        }
+    }
+    rows.push(row);
+    Some(rows)
+}
+
+fn wrapped_rows(runs: &[Run], width: u16) -> Vec<TextRow> {
     let text = runs.iter().map(|run| run.text.as_str()).collect::<String>();
     let mut index = 0;
     let mut end = runs.first().map_or(0, |run| run.text.len());
@@ -130,4 +167,43 @@ pub(super) fn rows(runs: &[Run], width: u16) -> Vec<TextRow> {
         row
     }));
     rows
+}
+
+#[cfg(test)]
+mod fitting_tests {
+    use super::*;
+    use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+        #[test]
+        fn fitting_path_matches_grapheme_reference(
+            texts in prop::collection::vec("[a-z 中文é\u{301}\u{a0}]{0,30}", 0..30),
+            width in 1u16..160,
+        ) {
+            let runs = texts.iter().enumerate().flat_map(|(index, text)| {
+                let newline = Run { text: if index == 0 { "" } else { "\n" }.into(),
+                    highlight: None, groups: vec![] };
+                [newline, Run { text: text.clone(), highlight: Some("ui.text".into()),
+                    groups: vec!["text.bold".into()] }]
+            }).collect::<Vec<_>>();
+            prop_assert_eq!(rows(&runs, width), wrapped_rows(&runs, width));
+        }
+    }
+    #[test]
+    fn cross_run_grapheme_and_control_characters_keep_reference_path() {
+        let runs = vec![
+            Run {
+                text: "a".into(),
+                highlight: None,
+                groups: vec![],
+            },
+            Run {
+                text: "\u{301}\t\r\n界".into(),
+                highlight: Some("ui.text".into()),
+                groups: vec![],
+            },
+        ];
+        assert!(fitting_rows(&runs, 100).is_none());
+        assert_eq!(rows(&runs, 100), wrapped_rows(&runs, 100));
+    }
 }
