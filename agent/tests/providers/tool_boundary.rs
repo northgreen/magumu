@@ -94,6 +94,7 @@ async fn retrying_the_followup_http_never_reexecutes_the_tool_or_run() {
                         output: json!({"type": "object"}),
                         generation: 0,
                         permission: Permission::Read,
+                        default_policy: None,
                         parallel: true,
                     },
                     Counter(count.clone()),
