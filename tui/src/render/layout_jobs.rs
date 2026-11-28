@@ -115,6 +115,7 @@ fn plan(ui: &Ui, area: Rect) -> Vec<Job> {
 }
 /// 首次长历史排版、宽度改变和流式新增行均在计算池更新索引，输入可在等待期间继续处理
 pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> magumu_agent::Result<()> {
+    restore_cached_readers(&mut state.borrow_mut(), area);
     let before = geometry(&state.borrow(), area);
     let jobs = plan(&state.borrow(), area);
     if !jobs.is_empty() {
@@ -147,7 +148,13 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> magumu_agent
                 stale = true;
                 continue;
             }
-            restore_readers(&mut ui, &job);
+            restore_readers(
+                &mut ui,
+                job.key,
+                &job.wrapped,
+                &job.block_layout,
+                !job.blocks.is_empty(),
+            );
             ui.document_failures.remove(&job.key);
             ui.wrap_cache.borrow_mut().insert(job.key, job.wrapped);
             ui.block_layouts
@@ -170,11 +177,18 @@ pub(crate) async fn prepare(state: &Rc<RefCell<Ui>>, area: Rect) -> magumu_agent
 }
 /// 直接Ui调用的同步入口；正式DesktopSession通过上面的计算池入口准备同一批数据
 pub(super) fn prepare_sync(ui: &mut Ui, area: Rect) {
+    restore_cached_readers(ui, area);
     for job in plan(ui, area) {
         let (key, revision, result) = run_job(job);
         match result {
             Ok(job) => {
-                restore_readers(ui, &job);
+                restore_readers(
+                    ui,
+                    job.key,
+                    &job.wrapped,
+                    &job.block_layout,
+                    !job.blocks.is_empty(),
+                );
                 ui.document_failures.remove(&job.key);
                 ui.wrap_cache.borrow_mut().insert(job.key, job.wrapped);
                 ui.block_layouts
@@ -191,21 +205,64 @@ pub(super) fn prepare_sync(ui: &mut Ui, area: Rect) {
 fn run_job(job: Job) -> (Key, u64, magumu_agent::Result<Job>) {
     (job.key, job.revision, job.run())
 }
-/// 用提交时的最新滚动位置定位旧块，再映射到新布局；用户在计算期间继续滚动也不会被旧位置覆盖
-fn restore_readers(ui: &mut Ui, job: &Job) {
+/// 已有索引同样需要切换坐标空间；缓存命中仅省排版，不能省阅读锚点恢复。
+fn restore_cached_readers(ui: &mut Ui, area: Rect) {
+    let mut keys = BTreeSet::new();
+    for placement in ui.desktop.arrange(area) {
+        let Some(window) = ui.desktop.window(placement.window) else {
+            continue;
+        };
+        let key = (
+            window.buffer,
+            window.content_rect(placement.area).width.max(1),
+            window.viewport.selection,
+        );
+        if ui
+            .scroll_bounds
+            .get(&window.id)
+            .is_some_and(|old| old.0 == key.0 && old.2 == key.2 && old.1 != key.1)
+        {
+            keys.insert(key);
+        }
+    }
+    for key in keys {
+        let Some(buffer) = ui.desktop.buffer(key.0) else {
+            continue;
+        };
+        let has_blocks = !buffer.content.blocks.is_empty();
+        let wrapped = ui.wrap_cache.borrow().get(&key).cloned();
+        let Some(wrapped) = wrapped.filter(|w| w.current(buffer.revision)) else {
+            continue;
+        };
+        let layout = ui.block_layouts.borrow().get(&(key.0, key.1)).cloned();
+        let Some(layout) = layout else {
+            continue;
+        };
+        restore_readers(ui, key, &wrapped, &layout, has_blocks);
+    }
+}
+
+/// 以最新位置定位旧块再映射；计算期间的新滚动不会被旧任务覆盖。
+fn restore_readers(
+    ui: &mut Ui,
+    key: Key,
+    wrapped: &wrapped::WrappedLines,
+    block_layout: &blocks::BlockLayout,
+    has_blocks: bool,
+) {
     let windows = ui
         .desktop
         .arrange(ui.last_area)
         .into_iter()
         .filter_map(|place| {
             let window = ui.desktop.window(place.window)?;
-            (window.buffer == job.key.0
-                && window.viewport.selection == job.key.2
+            (window.buffer == key.0
+                && window.viewport.selection == key.2
                 && (!window.viewport.follow
                     || ui
                         .scroll_motions
                         .contains_key(&(window.id, window.buffer, None)))
-                && window.content_rect(place.area).width.max(1) == job.key.1)
+                && window.content_rect(place.area).width.max(1) == key.1)
                 .then_some((window.id, window.viewport.scroll))
         })
         .collect::<Vec<_>>();
@@ -214,7 +271,7 @@ fn restore_readers(ui: &mut Ui, job: &Job) {
             .scroll_bounds
             .get(&id)
             .copied()
-            .filter(|(buffer, _, page, _)| *buffer == job.key.0 && *page == job.key.2)
+            .filter(|(buffer, _, page, _)| *buffer == key.0 && *page == key.2)
         else {
             continue;
         };
@@ -226,16 +283,15 @@ fn restore_readers(ui: &mut Ui, job: &Job) {
             let logical = old.logical_line(scroll as usize);
             let row = (scroll as usize).saturating_sub(old.screen_line(logical));
             let layouts = ui.block_layouts.borrow();
-            let target = if job.blocks.is_empty() {
+            let target = if !has_blocks {
                 logical
             } else {
                 layouts
                     .get(&(buffer, width))
                     .and_then(|layout| layout.anchor(logical))
-                    .map_or(logical, |anchor| job.block_layout.resolve(&anchor))
+                    .map_or(logical, |anchor| block_layout.resolve(&anchor))
             };
-            job.wrapped.screen_line(target)
-                + row.min(job.wrapped.row_height(target).saturating_sub(1))
+            wrapped.screen_line(target) + row.min(wrapped.row_height(target).saturating_sub(1))
         };
         let restored = restore(scroll);
         if let Some(moving) = ui.scroll_motions.get(&(id, buffer, None)) {

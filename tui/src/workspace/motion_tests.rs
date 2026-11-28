@@ -32,3 +32,34 @@ fn input_during_resize_keeps_last_successful_coordinate_space() {
     assert_eq!(ui.viewport().scroll, 60);
     assert!(!ui.scroll_active());
 }
+
+#[test]
+fn returning_to_cached_width_preserves_scroll_target_source() {
+    let (mut ui, window) = document();
+    let buffer = ui.desktop.window(window).unwrap().buffer;
+    let content = &mut ui.desktop.buffer_mut(buffer).unwrap().content;
+    content.lines = (0..300)
+        .map(|i| crate::scene::text::Line::raw(format!("LINE_{i:03} {}", "a".repeat(92))))
+        .collect();
+    ui.desktop.buffer_mut(buffer).unwrap().revision += 1;
+    crate::prepare(&mut ui, Rect::new(0, 0, 120, 35));
+    ui.scroll_focused(i32::MIN);
+    ui.scroll_page(40);
+    let target = ui.scroll_motions[&(window, buffer, None)].motion.target;
+
+    // 窄布局建立新索引，回到宽布局时直接命中已有缓存。
+    crate::prepare(&mut ui, Rect::new(0, 0, 80, 35));
+    assert!(ui.scroll_motions[&(window, buffer, None)].motion.target > target);
+    crate::prepare(&mut ui, Rect::new(0, 0, 120, 35));
+    assert_eq!(
+        ui.scroll_motions[&(window, buffer, None)].motion.target,
+        target
+    );
+
+    let now = std::time::Instant::now();
+    for frame in 1..100 {
+        ui.advance_scroll(now + std::time::Duration::from_millis(frame * 33));
+    }
+    assert_eq!(u32::from(ui.viewport().scroll), target);
+    assert!(!ui.scroll_active());
+}
