@@ -100,7 +100,11 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
             let original = tools
                 .register(spec(), Sample("ORIGINAL_GENERATION"))
                 .unwrap();
-            let old = tools.snapshot()[0].clone();
+            let old = tools
+                .snapshot()
+                .into_iter()
+                .find(|tool| tool.name == "sample.read")
+                .expect("原工具必须以精确名称登记");
             let mut config = Config::demo();
             config
                 .roles
@@ -154,7 +158,12 @@ async fn new_generation_presenter_never_receives_old_results_even_after_snapshot
             let _replacement = tools
                 .register(spec(), Sample("NEW_GENERATION_RAW"))
                 .unwrap();
-            let new = tools.snapshot()[0].clone();
+            let new = tools
+                .snapshot()
+                .into_iter()
+                .find(|tool| tool.name == old.name)
+                .expect("新代次必须仍属于同一精确工具");
+            assert_eq!(old.name, new.name);
             assert_ne!(old.generation, new.generation);
             execute(&client, agent, 2).await;
             refresh(&desktop, &client).await;
