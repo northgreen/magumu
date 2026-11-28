@@ -29,19 +29,21 @@ impl WrappedLines {
         }
         row.sources
             .iter()
-            .map(|cell| {
+            .filter_map(|cell| {
                 let local = offsets
                     .partition_point(|b| *b <= cell.bytes.start)
                     .saturating_sub(1)
                     .min(range.len().saturating_sub(1));
-                (
-                    SourcePoint {
-                        line: range.start + local,
-                        byte: cell.bytes.start.saturating_sub(offsets[local]),
-                    },
-                    cell.column,
-                    cell.width,
-                )
+                let line = range.start + local;
+                let byte = cell.bytes.start.saturating_sub(offsets[local]);
+                let point = match &self.lines[line].source_map {
+                    Some(map) => {
+                        let (line, byte) = map.point(byte)?;
+                        SourcePoint { line, byte }
+                    }
+                    None => SourcePoint { line, byte },
+                };
+                Some((point, cell.column, cell.width))
             })
             .collect()
     }
@@ -55,10 +57,18 @@ impl WrappedLines {
             .map(|cell| cell.0)
             .or_else(|| {
                 self.source_line(self.logical_line(row))
+                    .filter(|line| line.source_map.is_none())
                     .map(|_| SourcePoint {
                         line: self.logical_line(row),
                         byte: 0,
                     })
             })
+    }
+    /// 源锚点映射回当前宽度的逻辑行，不扫描离屏历史。
+    pub(crate) fn source_screen_line(&self, source: usize) -> usize {
+        self.source_rows
+            .get(&source)
+            .copied()
+            .map_or_else(|| self.screen_line(source), |line| self.screen_line(line))
     }
 }

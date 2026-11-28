@@ -15,7 +15,11 @@ pub(crate) async fn copy(
         let ui = state.borrow();
         let window = ui.desktop.focused().ok_or_else(missing)?;
         let selection = ui.desktop.window(window).unwrap().output_selection.clone();
-        let text = selected_text(&ui, window)?;
+        let text = if source {
+            source_text(&ui, window)?
+        } else {
+            selected_text(&ui, window)?
+        };
         (window, selection, text)
     };
     let scope = app

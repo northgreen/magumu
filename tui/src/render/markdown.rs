@@ -3,6 +3,7 @@ mod cache;
 #[cfg(test)]
 mod diagram_tests;
 mod highlight;
+mod selection;
 use super::safe;
 use crate::components::document::{NativeBlock, NativeTable};
 use crate::scene::text::{Line, Span, Style};
@@ -28,6 +29,10 @@ use ratatui::style::Modifier;
 
 #[derive(Default)]
 struct Formatter {
+    raw: std::sync::Arc<str>,
+    event_range: std::ops::Range<usize>,
+    line_range: Option<std::ops::Range<usize>>,
+    code_range: std::ops::Range<usize>,
     lines: Vec<Line<'static>>,
     blocks: Vec<NativeBlock>,
     spans: Vec<Span<'static>>,
@@ -68,11 +73,16 @@ fn render_diagrams(
     crate::scene::statistics::markdown();
     let mut formatter = Formatter {
         diagrams,
+        raw: std::sync::Arc::from(source),
         ..Default::default()
     };
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        formatter.event_range = range.clone();
+        if matches!(&event, Event::Start(Tag::CodeBlock(_))) {
+            formatter.code_range = range.clone();
+        }
         if let Event::Start(Tag::Table(columns)) = &event
             && columns.len() > 32
         {
@@ -126,6 +136,7 @@ impl Formatter {
             })
     }
     fn push(&mut self, text: &str) {
+        self.touch_source();
         let style = self.style();
         self.spans.push(Span::styled(safe(text), style));
     }
@@ -146,7 +157,14 @@ impl Formatter {
             spans.push(Span::raw("  ".repeat(self.lists.len())));
         }
         spans.append(&mut self.spans);
-        self.lines.push(Line::from(spans));
+        let mut line = Line::from(spans);
+        if let Some(range) = self.line_range.take() {
+            line.raw_source = Some(crate::scene::text::RawSource {
+                text: self.raw.clone(),
+                range,
+            });
+        }
+        self.lines.push(line);
     }
     fn gap(&mut self) {
         self.flush();
@@ -172,7 +190,7 @@ impl Formatter {
                     ));
                     return;
                 }
-                self.lines.push(Line::styled(
+                let mut title = Line::styled(
                     format!(
                         "┌ {}",
                         if language.is_empty() {
@@ -182,13 +200,19 @@ impl Formatter {
                         }
                     ),
                     Style::group("ui.muted"),
-                ));
-                self.lines.extend(if self.live {
+                );
+                title.copy_range = Some(0..0);
+                self.lines.push(title);
+                let mut code = if self.live {
                     highlight::stream(&source, &language)
                 } else {
                     highlight::code(&source, &language)
-                });
-                self.lines.push(Line::styled("└", Style::group("ui.muted")));
+                };
+                self.bind_code_source(&mut code);
+                self.lines.extend(code);
+                let mut end = Line::styled("└", Style::group("ui.muted"));
+                end.copy_range = Some(0..0);
+                self.lines.push(end);
                 self.gap();
             }
             return;
@@ -198,6 +222,7 @@ impl Formatter {
             Event::End(tag) => self.end(tag),
             Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => self.push(&text),
             Event::Code(text) => {
+                self.touch_source();
                 self.spans.push(Span::styled(
                     safe(&text),
                     self.style().patch(Style::group("markdown.code")),

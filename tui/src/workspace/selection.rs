@@ -8,6 +8,8 @@ use std::hash::{Hash, Hasher};
 use unicode_segmentation::UnicodeSegmentation;
 mod clipboard;
 mod paint;
+mod source;
+use source::source_text;
 #[cfg(test)]
 mod tests;
 pub(crate) use clipboard::copy;
@@ -28,6 +30,9 @@ pub(crate) fn with_layout<T>(
     let area = view.content_rect(area);
     let layouts = ui.wrap_cache.borrow();
     let layout = layouts.get(&(view.buffer, area.width.max(1), view.viewport.selection))?;
+    if !layout.current(ui.desktop.buffer(view.buffer)?.revision) {
+        return None;
+    }
     Some(action(layout, area))
 }
 fn owner(ui: &Ui, window: WindowId) -> Option<u64> {
@@ -41,6 +46,18 @@ fn digest(value: &impl Hash) -> u64 {
     hasher.finish()
 }
 fn text(ui: &Ui, window: WindowId, line: usize) -> Option<String> {
+    let view = ui.desktop.window(window)?;
+    if !ui.desktop.buffer(view.buffer)?.content.blocks.is_empty() {
+        return with_layout(ui, window, |_, area| {
+            let blocks = ui.block_layouts.borrow();
+            let source = blocks
+                .get(&(view.buffer, area.width.max(1)))?
+                .source(line)?;
+            let text = source.to_string();
+            let range = source.copy_range.clone().unwrap_or(0..text.len());
+            text.get(range).map(str::to_owned)
+        })?;
+    }
     with_layout(ui, window, |layout, _| {
         layout.source_line(line).map(ToString::to_string)
     })?
@@ -121,8 +138,9 @@ pub(crate) fn execute(ui: &mut Ui, action: &str) -> Result<()> {
     }
     if matches!(action, "output.visual" | "output.lines") {
         let scroll = ui.desktop.window(window).unwrap().viewport.scroll;
-        let point = with_layout(ui, window, |layout, _| {
-            layout.source_hit(scroll as usize, 0)
+        let point = with_layout(ui, window, |layout, area| {
+            (scroll as usize..scroll as usize + area.height as usize)
+                .find_map(|row| layout.source_hit(row, 0))
         })
         .flatten()
         .ok_or_else(missing)?;
@@ -183,7 +201,10 @@ pub(crate) fn execute(ui: &mut Ui, action: &str) -> Result<()> {
         _ => return Err(Error::Unknown(action.into())),
     }
     extend(ui, window, point)?;
-    let row = with_layout(ui, window, |layout, _| layout.screen_line(point.line)).unwrap_or(0);
+    let row = with_layout(ui, window, |layout, _| {
+        layout.source_screen_line(point.line)
+    })
+    .unwrap_or(0);
     let height = with_layout(ui, window, |_, area| area.height as usize).unwrap_or(1);
     let viewport = ui.desktop.viewport_mut(window).unwrap();
     if row < viewport.scroll as usize {

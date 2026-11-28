@@ -5,6 +5,7 @@ use ratatui::layout::Alignment;
 use std::{borrow::Cow, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+mod selection;
 mod table;
 
 /// 每个可见Buffer/宽度独立缓存。稳定块前缀不重复排版，追加流式尾块只更新后缀
@@ -14,6 +15,8 @@ pub(crate) struct BlockLayout {
     blocks: Vec<NativeBlock>,
     ends: Vec<usize>,
     lines: Arc<Vec<Arc<Line<'static>>>>,
+    sources: Vec<Arc<Line<'static>>>,
+    source_ends: Vec<usize>,
 }
 pub(crate) struct ReadingAnchor {
     index: usize,
@@ -80,9 +83,20 @@ impl BlockLayout {
         lines.truncate(common.checked_sub(1).map_or(0, |last| self.ends[last]));
         self.blocks.truncate(common);
         self.ends.truncate(common);
+        self.sources.truncate(
+            common
+                .checked_sub(1)
+                .map_or(0, |last| self.source_ends[last]),
+        );
+        self.source_ends.truncate(common);
         for block in &blocks[common..] {
-            lines.extend(layout_block(block, width.max(1)).into_iter().map(Arc::new));
+            lines.extend(
+                selection::layout(block, width.max(1), &mut self.sources)
+                    .into_iter()
+                    .map(Arc::new),
+            );
             self.ends.push(lines.len());
+            self.source_ends.push(self.sources.len());
             self.blocks.push(block.clone());
         }
         self.revision = Some(revision);

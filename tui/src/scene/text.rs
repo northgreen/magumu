@@ -2,6 +2,8 @@
 use super::highlight::ResolvedTheme;
 use ratatui::{layout::Alignment, style::Modifier};
 use std::{borrow::Cow, fmt, sync::Arc};
+mod selection;
+pub use selection::{RawSource, SourceMap};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 /// 有序语义组引用，颜色仅在resolve时从主题取得
@@ -103,6 +105,12 @@ pub struct Line<'a> {
     pub alignment: Option<Alignment>,
     /// 宽度不足时的处理，默认按词折行
     pub overflow: super::Overflow,
+    /// 原文可复制范围；None为整行，空范围表示纯装饰。
+    pub copy_range: Option<std::ops::Range<usize>>,
+    /// 块布局的源投影；None为未经块适配的原行。
+    pub source_map: Option<SourceMap>,
+    /// 显式源码复制时使用的共享原Markdown范围。
+    pub raw_source: Option<RawSource>,
 }
 impl Default for Line<'_> {
     fn default() -> Self {
@@ -111,6 +119,9 @@ impl Default for Line<'_> {
             style: Style::default(),
             alignment: None,
             overflow: super::Overflow::WordWrap,
+            copy_range: None,
+            source_map: None,
+            raw_source: None,
         }
     }
 }

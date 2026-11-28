@@ -2,7 +2,7 @@
 //!
 //! 这里的纯状态机不授予组件权限；宿主Surface服务须先核对调用者的原激活代次。
 //! 更新成功才发布新revision，布局器可用dirty集合失效必要祖先而保留其他子树。
-mod flow;
+pub(crate) mod flow;
 pub mod highlight;
 pub mod layout;
 pub mod paint;

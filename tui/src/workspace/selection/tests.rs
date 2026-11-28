@@ -21,12 +21,62 @@ fn refresh(ui: &mut Ui, window: WindowId, width: u16) {
     let buffer = ui.desktop.window(window).unwrap().buffer;
     let source = ui.desktop.buffer(buffer).unwrap();
     let mut layout = WrappedLines::default();
-    layout
-        .update(source.revision, width, &source.content.lines)
-        .unwrap();
+    if source.content.blocks.is_empty() {
+        layout
+            .update(source.revision, width, &source.content.lines)
+            .unwrap();
+    } else {
+        let mut blocks = crate::render::blocks::BlockLayout::default();
+        let lines = blocks.update(source.revision, width, &source.content.blocks);
+        layout
+            .update_shared(source.revision, width, &lines)
+            .unwrap();
+        ui.block_layouts
+            .borrow_mut()
+            .insert((buffer, width), blocks);
+    }
     ui.wrap_cache
         .borrow_mut()
         .insert((buffer, width, 0), layout);
+}
+#[test]
+fn card_padding_wrap_tabs_and_markdown_raw_keep_original_sources() {
+    use crate::components::document::NativeBlock;
+    use crate::scene::text::{RawSource, Style};
+    let (mut ui, window) = fixture(14, &[]);
+    let buffer = ui.desktop.window(window).unwrap().buffer;
+    let raw: std::sync::Arc<str> = "**中文👩‍💻粗体**\n  let value = 1;".into();
+    let mut first = Line::raw("中文👩‍💻粗体");
+    first.raw_source = Some(RawSource {
+        text: raw.clone(),
+        range: 0.."**中文👩‍💻粗体**".len(),
+    });
+    let second = Line::raw("  缩进\t代码保持");
+    ui.desktop
+        .update_buffer(buffer, |content| {
+            content.blocks = vec![NativeBlock {
+                lines: vec![first, second].into(),
+                card: Some((Style::group("user.surface"), 2)),
+                ..Default::default()
+            }];
+        })
+        .unwrap();
+    refresh(&mut ui, window, 14);
+    execute(&mut ui, "output.lines").unwrap();
+    assert_eq!(selected_text(&ui, window).unwrap(), "中文👩‍💻粗体\n");
+    assert_eq!(source_text(&ui, window).unwrap(), "**中文👩‍💻粗体**\n");
+    execute(&mut ui, "output.down").unwrap();
+    assert_eq!(
+        selected_text(&ui, window).unwrap(),
+        "中文👩‍💻粗体\n  缩进\t代码保持\n"
+    );
+    ui.last_area.width = 10;
+    refresh(&mut ui, window, 8);
+    assert!(valid(&ui, window));
+    assert_eq!(
+        selected_text(&ui, window).unwrap(),
+        "中文👩‍💻粗体\n  缩进\t代码保持\n"
+    );
 }
 #[test]
 fn graphemes_newlines_resize_and_streaming_keep_source_bytes() {

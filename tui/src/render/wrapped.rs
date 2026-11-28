@@ -17,6 +17,7 @@ pub(crate) struct WrappedLines {
     ids: Vec<u64>,
     chunks: Vec<std::ops::Range<usize>>,
     next_id: u64,
+    source_rows: Arc<BTreeMap<usize, usize>>,
     engine: Arc<scene::layout::Engine>,
     layout: Option<Arc<scene::layout::Layout>>,
 }
@@ -175,6 +176,15 @@ impl WrappedLines {
         counts: Vec<usize>,
         candidate: &NodeBatch,
     ) {
+        let source_rows = Arc::make_mut(&mut self.source_rows);
+        source_rows.retain(|_, logical| *logical < candidate.common_lines);
+        for (logical, line) in lines.iter().enumerate().skip(candidate.common_lines) {
+            if let Some(map) = &line.source_map {
+                if !map.ranges.is_empty() {
+                    source_rows.entry(map.line).or_insert(logical);
+                }
+            }
+        }
         let cached = std::sync::Arc::make_mut(&mut self.lines);
         let offsets = std::sync::Arc::make_mut(&mut self.offsets);
         let charges = std::sync::Arc::make_mut(&mut self.charges);
