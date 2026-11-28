@@ -102,6 +102,8 @@ where
     let mut preparing = tokio::task::JoinSet::new();
     let mut refresh = false;
     let mut refresh_ticket = 0u64;
+    let mut unknown_ticket = 0u64;
+    let mut observed_sequence = ui.sequence();
     let mut syncing = tokio::task::JoinSet::new();
     let mut deltas = Vec::new();
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
@@ -119,12 +121,15 @@ where
                 has_prepared = true;
             }
             Some(result) = syncing.join_next(), if !syncing.is_empty() => {
-                let (ticket, result) = result.map_err(|error| {
+                let (ticket, unknown, result) = result.map_err(|error| {
                     Error::Protocol(format!("快照同步任务失败：{error}"))
                 })?;
                 result?;
                 // 同步期间若又收到变化，继续获取下一份快照，不能静默丢掉这些事件
-                refresh = refresh_ticket != ticket;
+                refresh = display_needs_refresh(
+                    (ticket, unknown), (refresh_ticket, unknown_ticket),
+                    ui.sequence(), observed_sequence,
+                );
                 dirty = true;
                 needs_prepare = true;
             },
@@ -180,6 +185,7 @@ where
             event = events.recv() => {
                 match event {
                     Ok(event) if event.sequence > ui.sequence() => {
+                        observed_sequence = observed_sequence.max(event.sequence);
                         let previous = deltas.last()
                             .map_or(ui.sequence(), |event: &magumu_agent::Event| event.sequence);
                         if !refresh
@@ -201,6 +207,7 @@ where
                         }
                     },
                     Err(_) => {
+                        unknown_ticket = unknown_ticket.wrapping_add(1);
                         refresh = true;
                         refresh_ticket = refresh_ticket.wrapping_add(1);
                         deltas.clear();
@@ -216,6 +223,7 @@ where
                 ui.dispatch(components::InputAction::Notice(notice)).await?;
                 refresh = true;
                 refresh_ticket = refresh_ticket.wrapping_add(1);
+                unknown_ticket = unknown_ticket.wrapping_add(1);
                 dirty = true;
             }
             _ = heartbeat.tick(), if ui.running() => {
@@ -244,8 +252,8 @@ where
                 }
                 if refresh {
                     if syncing.is_empty() && preparing.is_empty() {
-                        let (bridge, ui, ticket) = (
-                            bridge.clone(), ui.clone(), refresh_ticket,
+                        let (bridge, ui, ticket, unknown) = (
+                            bridge.clone(), ui.clone(), refresh_ticket, unknown_ticket,
                         );
                         syncing.spawn_local(async move {
                             let result = async {
@@ -255,7 +263,7 @@ where
                                 )).await?;
                                 Ok::<_, Error>(())
                             }.await;
-                            (ticket, result)
+                            (ticket, unknown, result)
                         });
                     }
                 } else if !deltas.is_empty() && preparing.is_empty() {
@@ -320,6 +328,17 @@ where
     tracing::info!(event = "tui_stopped", "终端执行收尾完成");
     Ok(())
 }
+fn display_needs_refresh(
+    captured: (u64, u64),
+    current: (u64, u64),
+    sequence: u64,
+    observed: u64,
+) -> bool {
+    // 新的已知事件可以已被权威快照覆盖；只有真实序号欠账才继续同步。
+    // 丢事件和命令确认没有可靠序号，因此始终保留独立的不确定票据。
+    current.1 != captured.1 || (current.0 != captured.0 && sequence < observed)
+}
+
 /// 两个输入入口共用同一提交路径；后台任务由主循环在退出时统一回收
 fn queue_command(
     pending: &mut Vec<tokio::task::JoinHandle<()>>,
@@ -358,6 +377,13 @@ async fn submit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authoritative_snapshot_covers_known_events_but_keeps_unknown_gaps() {
+        assert!(!display_needs_refresh((1, 0), (50, 0), 150, 150));
+        assert!(display_needs_refresh((1, 0), (50, 0), 149, 150));
+        assert!(display_needs_refresh((1, 0), (1, 1), 150, 150));
+        assert!(!display_needs_refresh((50, 1), (50, 1), 150, 150));
+    }
     #[test]
     fn switching_tabs_keeps_bounded_layouts_and_last_successful_frames() {
         let mut ui = Ui::new(magumu_agent::Snapshot::default());
