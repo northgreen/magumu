@@ -1,0 +1,134 @@
+//! 平台程序只接收固定argv与UTF-8管道；失败和取消均回收直接子进程。
+use super::{ClipboardError as Error, MAX_TEXT_BYTES};
+use std::process::Stdio;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn command(read: bool) -> Result<tokio::process::Command> {
+    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        (if read { "pbpaste" } else { "pbcopy" }, &[])
+    } else if cfg!(windows) {
+        let script = if read {
+            "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); Get-Clipboard -Raw | ForEach-Object { [Console]::Write($_) }"
+        } else {
+            "[Console]::InputEncoding=[Text.UTF8Encoding]::new(); Set-Clipboard -Value ([Console]::In.ReadToEnd())"
+        };
+        return Ok(powershell(script));
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if read {
+            (
+                "wl-paste",
+                &["--no-newline", "--type", "text/plain;charset=utf-8"],
+            )
+        } else {
+            ("wl-copy", &["--type", "text/plain;charset=utf-8"])
+        }
+    } else if std::env::var_os("DISPLAY").is_some() {
+        if read {
+            (
+                "xclip",
+                &["-selection", "clipboard", "-out", "-target", "UTF8_STRING"],
+            )
+        } else {
+            (
+                "xclip",
+                &["-selection", "clipboard", "-in", "-target", "UTF8_STRING"],
+            )
+        }
+    } else {
+        return Err(Error::Unavailable);
+    };
+    let mut command = tokio::process::Command::new(program);
+    command.args(args);
+    Ok(command)
+}
+fn powershell(script: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+    command
+}
+pub(super) async fn write(text: String) -> Result<()> {
+    run(command(false)?, Some(text)).await.map(|_| ())
+}
+pub(super) async fn read() -> Result<String> {
+    String::from_utf8(run(command(true)?, None).await?).map_err(|_| Error::InvalidUtf8)
+}
+async fn run(mut command: tokio::process::Command, text: Option<String>) -> Result<Vec<u8>> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Error::Unavailable
+        } else {
+            io_error(error)
+        }
+    })?;
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let operation = async {
+        if let Some(text) = text {
+            stdin.write_all(text.as_bytes()).await.map_err(io_error)?;
+        }
+        drop(stdin);
+        let mut bytes = vec![];
+        stdout
+            .take(MAX_TEXT_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(io_error)?;
+        if bytes.len() > MAX_TEXT_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let status = child.wait().await.map_err(io_error)?;
+        if !status.success() {
+            return Err(Error::BackendFailed(status.to_string()));
+        }
+        Ok(bytes)
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), operation)
+        .await
+        .unwrap_or(Err(Error::Timeout));
+    if result.is_err() {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+    }
+    result
+}
+fn io_error(error: std::io::Error) -> Error {
+    Error::BackendFailed(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn observes_exact_clipboard_bytes_and_bounded_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("clipboard");
+        let text = "  中文\t👩‍💻e\u{301}\n第二行\n";
+        let mut writer = tokio::process::Command::new("tee");
+        writer.arg(&file);
+        assert_eq!(
+            run(writer, Some(text.into())).await.unwrap(),
+            text.as_bytes()
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes());
+        let mut reader = tokio::process::Command::new("dd");
+        reader.arg(format!("if={}", file.display()));
+        assert_eq!(run(reader, None).await.unwrap(), text.as_bytes());
+        let mut failure = tokio::process::Command::new("sh");
+        failure.args(["-c", "exit 19"]);
+        assert!(matches!(
+            run(failure, None).await,
+            Err(Error::BackendFailed(_))
+        ));
+        let mut stall = tokio::process::Command::new("sleep");
+        stall.arg("5");
+        assert_eq!(run(stall, None).await, Err(Error::Timeout));
+    }
+}

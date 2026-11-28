@@ -24,6 +24,7 @@ pub mod appearance;
 mod authority;
 mod bridge;
 mod builtin_commands;
+pub mod clipboard;
 pub mod command_registry;
 pub mod completion;
 mod control;

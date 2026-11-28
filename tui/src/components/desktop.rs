@@ -173,6 +173,7 @@ impl DesktopSession {
         .await
         .map_err(bridge)?;
         super::workspace::install(&application, &root.context()).await?;
+        super::clipboard::install(&application, &root.context()).await?;
         super::editor::install(&application, &root.context(), state.clone()).await?;
         let native_editor = application
             .provider(super::editor::INTERFACE)
