@@ -71,6 +71,10 @@ pub enum ResourceError {
 #[derive(Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue)]
 #[component_value(name = "agent.resource_status", version = 1)]
 pub struct Status {
+    /// 所有获准监测根的物理去重总量，含外置共享target和启动基线。
+    pub global_disk: DiskObservation,
+    /// 全局获准监测根的完整基线；根集合变化时重新建立。
+    pub global_baseline_bytes: Option<u64>,
     /// 当前任务累计CPU秒目标，与核心当量和并发目标分别报告。
     pub cpu_seconds: u64,
     /// 当前任务核心当量目标，本期为合作式提示。
@@ -119,12 +123,14 @@ pub(super) struct Claim {
 }
 #[derive(Default)]
 pub(super) struct RootSample {
+    pub updated_at_ms: u64,
     pub cursor: Option<super::scan::Cursor>,
     pub baseline: Option<u64>,
     pub disk: DiskObservation,
-    pub process: ProcessObservation,
 }
 pub(super) struct Ledger {
+    pub global: RootSample,
+    pub roots: Vec<PathBuf>,
     pub config: ResourceSettings,
     pub claims: BTreeMap<crate::Id, Claim>,
     pub samples: BTreeMap<PathBuf, RootSample>,
@@ -132,6 +138,8 @@ pub(super) struct Ledger {
 impl Ledger {
     pub fn new(config: ResourceSettings) -> Self {
         Self {
+            global: Default::default(),
+            roots: vec![],
             config,
             claims: BTreeMap::new(),
             samples: BTreeMap::new(),
@@ -139,6 +147,20 @@ impl Ledger {
     }
     pub fn total(&self) -> u64 {
         self.claims.values().map(|c| c.reserved).sum()
+    }
+    /// 一次登记实际工作区与可信共享根，根集合变化只失效全局派生基线。
+    pub fn refresh_roots(&mut self) {
+        let roots = self
+            .samples
+            .keys()
+            .cloned()
+            .chain(self.config.shared_roots.iter().cloned())
+            .collect();
+        let roots = super::sensor::nonoverlapping(roots);
+        if roots != self.roots {
+            self.roots = roots;
+            self.global = Default::default();
+        }
     }
     pub fn request(&mut self, run: crate::Id, bytes: u64) -> Result<Status, ResourceError> {
         if bytes == 0 {
@@ -187,6 +209,31 @@ impl Ledger {
         {
             return Err(ResourceError::DiskLow);
         }
+        if self
+            .global
+            .disk
+            .filesystem_available_bytes
+            .iter()
+            .flatten()
+            .any(|n| *n < self.config.filesystem_floor_bytes.get())
+        {
+            return Err(ResourceError::DiskLow);
+        }
+        if sample.disk.filesystem_available_bytes.is_empty()
+            || sample
+                .disk
+                .filesystem_available_bytes
+                .iter()
+                .any(Option::is_none)
+            || self
+                .global
+                .disk
+                .filesystem_available_bytes
+                .iter()
+                .any(Option::is_none)
+        {
+            return Err(ResourceError::ObservationUnknown);
+        }
         if sample
             .disk
             .allocated_bytes
@@ -212,6 +259,8 @@ impl Ledger {
             .get(&claim.root)
             .ok_or(ResourceError::ObservationUnknown)?;
         Ok(Status {
+            global_disk: self.global.disk.clone(),
+            global_baseline_bytes: self.global.baseline,
             cpu_seconds: self.config.task_cpu_seconds.get(),
             cpu_cores: self.config.task_cpu_cores.get(),
             concurrency: self.config.task_concurrency.get(),
@@ -228,8 +277,9 @@ impl Ledger {
                 .map(|(total, base)| total.saturating_sub(base)),
             disk: sample.disk.clone(),
             process: claim.process.clone(),
-            stale: super::now_ms().saturating_sub(sample.disk.sampled_at_ms)
-                > self.config.scan_interval_ms.get(),
+            stale: sample.disk.partial
+                || super::now_ms().saturating_sub(sample.disk.sampled_at_ms)
+                    > self.config.scan_interval_ms.get(),
             revision: claim.revision,
             alerted: claim.alerted,
             released: claim.released,
@@ -251,11 +301,22 @@ impl Ledger {
                 .allocated_bytes
                 .zip(sample.baseline)
                 .map(|(n, base)| n.saturating_sub(base));
+            let shared_added = self
+                .global
+                .disk
+                .allocated_bytes
+                .zip(self.global.baseline)
+                .map(|(n, base)| n.saturating_sub(base));
+            let added = match (added, shared_added) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (value, None) | (None, value) => value,
+            };
             let low = sample
                 .disk
                 .filesystem_available_bytes
                 .iter()
                 .flatten()
+                .chain(self.global.disk.filesystem_available_bytes.iter().flatten())
                 .any(|n| *n < self.config.filesystem_floor_bytes.get());
             let memory = claim
                 .process

@@ -6,8 +6,13 @@ use crate::{
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-pub(crate) async fn install(application: &Application, config: ResourceSettings) -> Result<()> {
+pub(crate) async fn install(application: &Application, mut config: ResourceSettings) -> Result<()> {
     config.validate()?;
+    let roots = config.shared_roots.clone();
+    config.shared_roots = tokio::task::spawn_blocking(move || sensor::canonical_roots(&roots))
+        .await
+        .map_err(|_| Error::Interrupted)?
+        .map_err(|_| Error::Configuration("resources.shared_roots含不可访问目录".into()))?;
     if application.interfaces().describe(INTERFACE).is_ok() {
         return Ok(());
     }

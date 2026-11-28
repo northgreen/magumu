@@ -7,7 +7,7 @@ use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 /// 每个共享根唯一的阻塞扫描状态；每批释放blocking线程。
 pub(super) struct Cursor {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     pending: Vec<PathBuf>,
     directories: Vec<std::fs::ReadDir>,
     identities: BTreeSet<(u64, u64)>,
@@ -16,9 +16,13 @@ pub(super) struct Cursor {
 }
 impl Cursor {
     pub fn new(root: PathBuf) -> Self {
+        Self::many(vec![root])
+    }
+    /// 输入已经过可信边缘规范化且去除重叠，inode集合覆盖全部根。
+    pub fn many(roots: Vec<PathBuf>) -> Self {
         Self {
-            pending: vec![root.clone()],
-            root,
+            pending: roots.clone(),
+            roots,
             directories: vec![],
             identities: BTreeSet::new(),
             total: DiskObservation {
@@ -60,8 +64,7 @@ impl Cursor {
         }
         self.total.entries = self.total.entries.saturating_add(entries);
         self.total.sampled_at_ms = super::now_ms();
-        self.total.filesystem_available_bytes =
-            sensor::filesystem_available(std::slice::from_ref(&self.root));
+        self.total.filesystem_available_bytes = sensor::filesystem_available(&self.roots);
         let unfinished = !self.pending.is_empty() || !self.directories.is_empty();
         self.total.partial = unfinished || self.failed;
         let output = self.total.clone();

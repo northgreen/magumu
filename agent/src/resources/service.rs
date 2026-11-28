@@ -98,6 +98,20 @@ impl ResourceBudget {
             {
                 root = parent;
             }
+            let descendants: Vec<_> = state
+                .samples
+                .keys()
+                .filter(|child| **child != root && child.starts_with(&root))
+                .cloned()
+                .collect();
+            for child in descendants {
+                state.samples.remove(&child);
+                for claim in state.claims.values_mut() {
+                    if claim.root == child {
+                        claim.root = root.clone();
+                    }
+                }
+            }
             state.samples.entry(root.clone()).or_default();
             state.claims.insert(
                 owner.run,
@@ -115,6 +129,7 @@ impl ResourceBudget {
                     delivered_revision: 1,
                 },
             );
+            state.refresh_roots();
         }
         let scope = ResourceScope {
             state: self.state.clone(),
@@ -199,69 +214,7 @@ impl ResourceScope {
     }
     /// 共享低频采样；单池串行且扫描在 blocking 线程，UI线程只交换事实。
     pub async fn sample(&self) -> composition_compat::Result<()> {
-        let _guard = self.sampling.lock().await;
-        let (roots, config, children) = {
-            let mut state = self.state.borrow_mut();
-            let interval = state.config.scan_interval_ms.get();
-            let roots: Vec<_> = state
-                .samples
-                .iter_mut()
-                .filter(|(_, sample)| {
-                    sample.disk.sampled_at_ms == 0
-                        || now_ms().saturating_sub(sample.disk.sampled_at_ms) >= interval
-                })
-                .map(|(root, sample)| {
-                    (
-                        root.clone(),
-                        sample
-                            .cursor
-                            .take()
-                            .unwrap_or_else(|| scan::Cursor::new(root.clone())),
-                    )
-                })
-                .collect();
-            let children: Vec<_> = state
-                .claims
-                .iter()
-                .map(|(run, claim)| (*run, claim.children.clone()))
-                .collect();
-            (roots, state.config.clone(), children)
-        };
-        if roots.is_empty() {
-            return Ok(());
-        }
-        let (samples, processes) = tokio::task::spawn_blocking(move || {
-            let samples = roots
-                .into_iter()
-                .map(|(root, cursor)| {
-                    let (cursor, disk) = cursor.step(&config);
-                    (root, cursor, disk, sensor::process())
-                })
-                .collect::<Vec<_>>();
-            let processes = children
-                .into_iter()
-                .map(|(run, roots)| (run, process::sample(&roots)))
-                .collect::<Vec<_>>();
-            (samples, processes)
-        })
-        .await
-        .map_err(|_| composition_compat::Error::InvalidOperation("资源采样任务失败".into()))?;
-        let mut state = self.state.borrow_mut();
-        for (root, cursor, disk, process) in samples {
-            let sample = state.samples.entry(root).or_default();
-            sample.cursor = cursor;
-            if sample.baseline.is_none() && !disk.partial {
-                sample.baseline = disk.allocated_bytes;
-            }
-            sample.disk = disk;
-            sample.process = process;
-        }
-        for (run, process) in processes {
-            if let Some(claim) = state.claims.get_mut(&run) {
-                claim.process = process;
-            }
-        }
-        Ok(())
+        sampling::sample(self.state.clone(), self.sampling.clone()).await
     }
     /// 当前绑定主体的告警边沿，内部消费其它主体不会泄露其事实。
     pub fn poll_alert(&self) -> composition_compat::Result<Option<(u64, bool)>> {

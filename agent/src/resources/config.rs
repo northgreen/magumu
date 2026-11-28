@@ -7,6 +7,10 @@ use std::num::NonZeroU64;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ResourceSettings {
+    /// 可信宿主额外监测的共享根，使用绝对路径，最多十六项。
+    /// 适用于外置共享target；模型工具没有修改此名单的能力。
+    #[schemars(length(max = 16))]
+    pub shared_roots: Vec<std::path::PathBuf>,
     /// 每任务默认新增磁盘申请，单位字节，正整数。
     #[schemars(extend("examples" = [1073741824]))]
     pub task_disk_bytes: NonZeroU64,
@@ -53,6 +57,7 @@ impl Default for ResourceSettings {
     fn default() -> Self {
         let n = |value| NonZeroU64::new(value).expect("固定正整数");
         Self {
+            shared_roots: vec![],
             task_disk_bytes: n(1 << 30),
             request_disk_max_bytes: n(4 << 30),
             global_disk_bytes: n(8 << 30),
@@ -73,6 +78,12 @@ impl Default for ResourceSettings {
 impl ResourceSettings {
     /// 配置期核对交叉字段与扫描开销界限。
     pub fn validate(&self) -> crate::Result<()> {
+        if self.shared_roots.len() > 16 || self.shared_roots.iter().any(|path| !path.is_absolute())
+        {
+            return Err(crate::Error::Configuration(
+                "resources.shared_roots须为至多十六项绝对路径".into(),
+            ));
+        }
         if self.task_disk_bytes > self.request_disk_max_bytes
             || self.request_disk_max_bytes > self.global_disk_bytes
             || self.scan_max_entries.get() > 1_000_000

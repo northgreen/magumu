@@ -5,9 +5,12 @@ mod config;
 mod ledger;
 mod process;
 mod runtime;
+mod sampling;
 mod scan;
 pub mod sensor;
 mod service;
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod tests;
 mod tools;

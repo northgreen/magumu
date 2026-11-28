@@ -39,6 +39,10 @@ pub fn canonical_roots(roots: &[PathBuf]) -> std::io::Result<Vec<PathBuf>> {
         .iter()
         .map(std::fs::canonicalize)
         .collect::<std::io::Result<Vec<_>>>()?;
+    Ok(nonoverlapping(roots))
+}
+/// 合并已规范根；共享根和工作区根由同一函数去除重叠。
+pub(super) fn nonoverlapping(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
     roots.sort();
     roots.dedup();
     let mut unique: Vec<PathBuf> = Vec::new();
@@ -47,7 +51,7 @@ pub fn canonical_roots(roots: &[PathBuf]) -> std::io::Result<Vec<PathBuf>> {
             unique.push(root);
         }
     }
-    Ok(unique)
+    unique
 }
 /// 扫描已授权规范根；全局一次去重硬链接，目录项永远逐个读取。
 pub fn scan(roots: &[PathBuf], config: &ResourceSettings) -> DiskObservation {
