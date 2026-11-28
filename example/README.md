@@ -108,4 +108,5 @@ cargo run -p example --bin lua
 
 示例断言精确的线程身份、选择性 Lua 监听器移除（Rust B 保持第 1 代）、Lua 提供者替换（B 进入第 2 代），以及关闭后监听器与端点归零。入口使用单线程 Tokio；自动回归还在多线程运行时中验证 LocalSet 线程约束
 
-LuaJIT 从内置源码构建，需要本机 C 编译工具链，不启动 Lua 可执行程序或独立工作进程。脚本 API 和转换规则见 [Lua 后端指南](../compat-lua/README.md)
+运行前请备好本机 C 编译工具链；构建方式、脚本 API 和转换规则见
+[Lua 后端指南](../compat-lua/README.md)

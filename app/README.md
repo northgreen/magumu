@@ -16,7 +16,20 @@ agent和TUI统一由core装配，支持配置与运行时加载Lua/原生模型�
 cargo build -p magumu -p magumu_diagram_worker --bins
 ```
 
-两者须位于同一目录。`sh app/package.sh /path/to/install`构建并复制两者及推荐配置，默认release；`MAGUMU_PROFILE=dev`选择开发构建。worker缺失会明确错误并显示图表原文
+两者须位于同一目录。分发时在仓库根目录运行对应平台的打包入口：
+
+```sh
+sh app/package.sh /path/to/install
+```
+
+```powershell
+pwsh -File app/package.ps1 -Destination 'C:\Apps\magumu'
+```
+
+两个入口都构建并安装应用、worker、推荐配置、Schema和配置参考文档。
+默认使用release；设置`MAGUMU_PROFILE=dev`选择开发构建，产物位于
+根`target/debug/`。worker缺失会明确错误并显示图表原文；更新时须同时
+替换应用与worker，协议和可信路径要求见[图表指南](../tui/MERMAID.md#构建与使用)
 
 ```sh
 cargo run -p magumu -- --memory

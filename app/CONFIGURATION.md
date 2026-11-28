@@ -54,7 +54,8 @@ cargo run -p magumu -- --trust-project --memory
 cargo run -p magumu -- --memory --no-log
 ```
 
-无模型时仍可打开配置引导；生成操作返回 `NoAvailableModel`，不会产生模拟回答。模型目录操作见[模型目录](MODELS.md)，字段说明由 `config docs` 从所属Schema导出
+无模型时仍可打开配置引导；生成操作返回 `NoAvailableModel`，不会产生模拟回答。
+模型目录操作见[模型目录](MODELS.md)，字段导出见[Schema与编辑器文档](#schema与编辑器文档)
 
 ## 摘要与维护模型
 

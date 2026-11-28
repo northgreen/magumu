@@ -28,7 +28,7 @@ pub struct EmbedReply {
     pub generation: u64,
     /// 组件协议使用 f64，持久索引转换后仍须校验
     pub vector: Vec<f64>,
-    /// 实际输入 token usage
+    /// 向量输入用量；内置 HTTP 实现取 usage.prompt_tokens
     pub input_tokens: u64,
 }
 /// 只携带已授权候选正文的重排请求，不允许远端扩大候选集合
@@ -58,6 +58,6 @@ pub struct RerankReply {
     pub generation: u64,
     /// 原 documents 内的位置顺序，不是可任意读取的知识 ID
     pub order: Vec<u32>,
-    /// 实际输入 token usage
+    /// 重排计费用量；内置 HTTP 实现取 usage.total_tokens，沿用 input_tokens 字段
     pub input_tokens: u64,
 }
