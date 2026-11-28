@@ -110,7 +110,7 @@ def main():
                 for width in (48, 80, 120, 160):
                     terminal.resize(width, 60)
                     terminal.until(
-                        lambda: "缓存 512/1000" in terminal.visible(),
+                        lambda: "缓存 51.2%" in terminal.visible(),
                         f"{width}列缓存用量保留",
                     )
                     status_row = terminal.visible().splitlines()[-2]
@@ -119,6 +119,8 @@ def main():
                     assert "已用" not in status_row
                     assert "tokens" not in status_row
                     assert "▁" not in status_row
+                    assert "分项占input" not in status_row
+                    assert "System:" not in status_row
                     assert "上下文 " not in terminal.visible().splitlines()[-1]
                 before = Model.calls
                 command("/inspect context ")

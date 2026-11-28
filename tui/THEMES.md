@@ -90,7 +90,9 @@ source计数口径、used/capacity与互斥parts；切换agent后过滤另一age
 和安全余量后的input_budget。已用区按输入分量着色，条内左侧标注使用率，
 右侧标注剩余token与百分比；窄窗口只保留余量百分比。超预算显示超出量，
 余量固定为零；硬窗口和输出预留在检视详情中展示。条外不再重复已用/剩余
-读数。分项图例仍以input总量为分母。窄窗口把供应商缓存事实放到模式行，
+读数，轨道两端各留一个空格。分项图例只在上下文检视详情中显示。
+缓存命中以供应商缓存读取量除以总输入，显示百分比；缺失指标显示未知。
+窄窗口把供应商缓存事实放到模式行，
 宽窗口置于色条前；底部模式行不显示重复的上下文读数
 
 内置主题包含 ui.text/surface/muted/accent/title、ui.border.focused/unfocused、ui.selected.focused/unfocused；diagnostic.error/warning/info/success；diff.add/delete/context/header；Markdown、syntax 捕获与工具状态组

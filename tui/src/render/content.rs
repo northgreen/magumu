@@ -55,13 +55,21 @@ fn cache_status(ui: &Ui) -> String {
     let Some(usage) = usage else {
         return "缓存 —".into();
     };
-    let read = usage
-        .cache_read
-        .map_or_else(|| "—".into(), |n| n.to_string());
+    let read = cache_percent(usage.cache_read, usage.input);
     let write = usage
         .cache_write
         .map_or_else(|| "—".into(), |n| n.to_string());
-    format!("缓存 {read}/{} · 写 {write}", usage.input)
+    format!("缓存 {read} · 写 {write}")
+}
+
+/// 缓存命中以供应商总输入为分母；缺失或零分母均不能解释为零命中。
+fn cache_percent(read: Option<u64>, input: u64) -> String {
+    match read {
+        Some(read) if input > 0 => {
+            format!("{:.1}%", read as f64 * 100.0 / input as f64)
+        }
+        _ => "—".into(),
+    }
 }
 
 pub(crate) struct Projection {

@@ -118,9 +118,9 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         .unwrap_or_else(|| cache_status(ui));
     let segments = if let Some(status) = meter {
         let origin = if status.source.starts_with("只读候选") {
-            " 候选估算 "
+            " 候选估算"
         } else {
-            " 请求估算 "
+            " 请求估算"
         };
         let narrow = ui.last_area.width < 80;
         let cache = cache_status(ui);
@@ -138,14 +138,9 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         let width = usize::from(ui.last_area.width)
             .saturating_sub(occupied + 2)
             .min(48);
+        fields.push(span(" ".into(), "ui.statusbar"));
         fields.extend(super::context_meter::spans(status, width));
-        fields.push(span(" 分项占input · ".into(), "ui.muted"));
-        fields.extend(status.parts.iter().map(|part| {
-            span(
-                format!("{}:{:.1}% ", part.name, status.part_percent(part.tokens)),
-                part.group(),
-            )
-        }));
+        fields.push(span(" ".into(), "ui.statusbar"));
         row(fields, "ui.statusbar")
     } else {
         row(
@@ -189,6 +184,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hit_percentage_distinguishes_missing_zero_and_real_usage() {
+        use super::super::cache_percent;
+        assert_eq!(cache_percent(Some(512), 1000), "51.2%");
+        assert_eq!(cache_percent(Some(46080), 50227), "91.7%");
+        assert_eq!(cache_percent(Some(0), 1000), "0.0%");
+        assert_eq!(cache_percent(None, 1000), "—");
+        assert_eq!(cache_percent(Some(0), 0), "—");
+    }
+
+    #[test]
     fn narrow_over_budget_status_matches_painted_cells() {
         use crate::context_status::{ContextPart, ContextStatus};
         use magumu_agent::{Agent, Snapshot};
@@ -225,6 +230,14 @@ mod tests {
         });
         for width in [48, 80, 120, 160] {
             crate::render::prepare(&mut ui, Rect::new(0, 0, width, 20));
+            let lines = status(&ui);
+            let fields = &lines[0].spans;
+            let meter_start = fields
+                .iter()
+                .position(|field| field.content == "1")
+                .expect("超预算轨道以106.7%开头");
+            assert_eq!(fields[meter_start - 1].content, " ");
+            assert_eq!(fields.last().unwrap().content, " ");
             let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
             terminal
                 .draw(|frame| crate::render::render(frame, &ui))
@@ -243,6 +256,8 @@ mod tests {
             assert!(!visible.contains("已用"), "{width}: {text}");
             assert!(!visible.contains("tokens"), "{width}: {text}");
             assert!(!visible.contains('▁'), "{width}: {text}");
+            assert!(!visible.contains("分项"), "{width}: {text}");
+            assert!(!visible.contains("System:"), "{width}: {text}");
             let error = crate::render::theme(&ui).style("diagnostic.error");
             assert!(
                 buffer
