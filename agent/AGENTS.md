@@ -7,7 +7,7 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型/Adapter接口为v4，ModelRequest为v3，Context为v3，Compression与
+  模型/Adapter接口为v5，观察者为v4，Error为v3；ModelRequest为v3，Context为v3，Compression与
   HistorianWork为v2；工具执行、模型事件/命令保持v3。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
@@ -52,6 +52,7 @@
 - `model_timeouts.rs`：模型timeouts严格配置，connect_ms/response_headers_ms/read_idle_ms分别默认30s/180s/180s，显式null禁用该项，禁止0与不可表示时限；不设置请求总超时，逐块空闲等待重置计时。超时使用ModelTimeout+明确阶段，不把它降成含糊的Model字符串
 - `components/model_budget.rs`：独立于实现语言的实际请求配额，普通生成、压缩和独立客户端共用每模型信号量，排队可取消
 - `components/provider_budget.rs`：生产聊天与语义能力共用Provider槽。每次permit的取消观察者归短作用域，先唤醒再close，不能让父调用无限wait阻止子Scope排空
+- `config/retry.rs`与`components/provider_rules.rs`声明和预编译有序重试规则；HTTP状态/code/message按AND、依次首条命中。`retry_failure.rs`只从受限完整JSON提取错误，HTTP Debug隐藏消息及code。额外attempt沿原观察者admit_retry做后台持久费用准入，任何模型事件后冻结重放；401/403及本地硬错误始终禁止
 - `config/retrieval.rs`与`knowledge/`：显式语义Provider协议、持久费用准入、真实HTTP取消、模型/Binding代次隔离；Git提交为限量派生档案而非事实。条件检查只消费结构化外部信号与明确授予的工具，禁止隐式shell/网络/对话判断；用户合同见app/KNOWLEDGE.md
 - `knowledge/visibility.rs`：Worker从实际模型投影的配对知识工具结果读取类型化Entry，ContextBuilt通过revision/绑定校验后由Coordinator冻结；搜索前再次按实时授权与完整Entry版本校验可见ID。授权入口显式传递Run ID查询冻结记录，Agent.current为Task ID，不能当Run键。来源类别、note作用域、可见ID在候选截断和远端embedding/rerank前生效。启用knowledge维护时，其费用窗口/token/微货币硬限额须与embedding/rerank一致；默认停用维护不限制检索配置
 - `tools.rs`：版本化注册、严格 JSON Schema 子集、工作区锁、文件和进程工具；不隐式使用 shell

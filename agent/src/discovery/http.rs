@@ -123,6 +123,7 @@ async fn send(client: &Client, url: Url, key: Option<&str>, request: &Request) -
     }
     if !response.status().is_success() {
         return Err(Error::ModelHttp {
+            code: None,
             status: response.status().as_u16(),
             message: "模型发现HTTP拒绝".into(),
             retry_after_ms: retry_after(&response),

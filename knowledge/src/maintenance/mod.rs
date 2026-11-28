@@ -184,6 +184,11 @@ pub struct JobReply {
 
 /// 可替换的维护生成能力，执行在 SQLite 事务之外
 pub trait MaintenanceModel {
+    /// 当前串行调用内的额外持久费用预留，调用完成后由 Runner 取走。
+    /// 默认实现没有内部重试；宿主 Provider 每次重试先准入再计入此回执。
+    fn take_retry_reservations(&self) -> (u64, u64) {
+        (0, 0)
+    }
     /// future被丢弃且cancel触发时，实现必须终止实际请求/子进程并回收资源
     fn generate(
         &self,

@@ -4,11 +4,11 @@
 
 安装统一通过derive(Component)/install：inject字段一次声明服务依赖，input字段接收宿主配置/共享资源。复杂Provider/Coordinator/Tool使用具名Assembly及初始化/导出函数；运行时模型/工具描述挂载前固定。不能重新手写依赖列表和require_object来重复字段声明。普通Observer/Answer等调用级对象不安装成core组件；短调用Scope仍归原Run，不因宏迁移长寿命化
 
-- model.rs：每模型别名对应一个自描述core服务；v4 generate接ModelRequest/v3，
-  thinking为可空knowledge.thinking/v1。观察者沿用v3，原生实现只留在提供者内。
+- model.rs：每模型别名对应一个自描述core服务；v5 generate接ModelRequest/v3，
+  thinking为可空knowledge.thinking/v1。观察者v4的admit_retry保留逐次费用准入，原生实现只留在提供者内。
   tokens接TokenInput并返回精确无符号计数，组件边界没有JSON文本封包
 - adapter.rs：开放API type的describe/open契约及Chat Completions/Responses组件。
-  内置Adapter和公共api.model_client均为v4，open只创建受管客户端；配置Schema
+  内置Adapter和公共api.model_client均为v5，open只创建受管客户端；配置Schema
   与运行时共用登记表，同Provider连接池和观察/取消桥保持共享
 
 内置安装及应用离线Catalog共用adapter::builtin_registry，包含Chat Completions和Responses。第三方API type保留开放引用，专属options/parameters仅由对应发布物声明

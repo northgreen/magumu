@@ -109,7 +109,7 @@ impl<'de> serde::Deserialize<'de> for ProviderConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RetryPolicy {
-    /// 总尝试数，含首次，范围 1..=10
+    /// 总尝试数，含首次，范围 1..=10；重试次数为 max_attempts - 1
     #[schemars(range(min = 1, max = MAX_ATTEMPTS))]
     pub max_attempts: u32,
     /// 首次退避毫秒数；不能超过 max_delay_ms，由 ProviderConfig::validate 核对
@@ -123,6 +123,9 @@ pub struct RetryPolicy {
     pub statuses: Vec<u16>,
     /// 是否允许首事件前的传输错误重试
     pub transport_errors: bool,
+    /// 有序首条命中规则；未命中沿用默认策略，最多 32 条
+    #[schemars(length(max = 32))]
+    pub rules: Vec<super::retry::RetryRule>,
 }
 const RETRY_STATUSES: &[u16] = &[408, 429, 500, 502, 503, 504];
 const MAX_CONCURRENT: usize = 1024;
@@ -174,6 +177,7 @@ impl Default for RetryPolicy {
             max_delay_ms: 10000,
             statuses: vec![429, 502, 503, 504],
             transport_errors: false,
+            rules: vec![],
         }
     }
 }
@@ -249,6 +253,16 @@ impl ProviderConfig {
             return Err(Error::Configuration(
                 "无效Provider身份、配额或重试策略".into(),
             ));
+        }
+        if self.retry.rules.len() > 32 {
+            return Err(Error::Configuration("重试规则最多32条".into()));
+        }
+        let mut ids = BTreeSet::new();
+        for rule in &self.retry.rules {
+            rule.validate(&self.retry)?;
+            if !ids.insert(&rule.id) {
+                return Err(Error::Configuration("重试规则id重复".into()));
+            }
         }
         let mut names = std::collections::BTreeMap::new();
         for (index, model) in self.models.iter().enumerate() {

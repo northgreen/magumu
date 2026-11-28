@@ -1,4 +1,6 @@
 //! 开启维护后的真实HTTP、共享宿主并发槽、usage及原子投影验收。
+#[path = "knowledge_background/provider_retry.rs"]
+mod provider_retry;
 #[path = "knowledge_background/routing.rs"]
 mod routing;
 #[path = "knowledge_background/scheduling.rs"]

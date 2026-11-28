@@ -535,6 +535,7 @@ mod tests {
                 tools: vec![],
                 text: "partial reply".into(),
                 error: Some(magumu_agent::Error::ModelHttp {
+                    code: None,
                     retry_after_ms: None,
                     status: 400,
                     message: "Unsupported model name".into(),

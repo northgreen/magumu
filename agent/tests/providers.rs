@@ -7,6 +7,12 @@ use tokio::{
     net::TcpListener,
 };
 use tokio_util::sync::CancellationToken;
+#[path = "providers/backoff_rules.rs"]
+mod backoff_rules;
+#[path = "providers/rules.rs"]
+mod rules;
+#[path = "providers/tool_boundary.rs"]
+mod tool_boundary;
 fn provider(endpoint: String) -> ProviderConfig {
     serde_json::from_value(serde_json::json!({
         "name": "primary",

@@ -132,7 +132,7 @@ DeepSeek 透明前缀缓存仍由服务端决定。
 
 max_concurrent默认4，约束同一Provider所有模型的实际生成尝试。max_per_model仍是单模型调度/宿主上限，不能替代Provider共享配额
 
-retry默认max_attempts=1，即不自动重试。次数包含首次，最多10次；默认候选状态为429/502/503/504，可显式配置408/429/500/502/503/504中的状态。400/401、配置/参数/协议错误不重试；transport_errors显式开启后才允许无已发布事件的ModelTransport失败重试，本地配置触发的ModelTimeout不属于此项
+retry默认max_attempts=1，即重试0次。次数包含首次，最多10次；默认候选状态为429/502/503/504，可显式配置408/429/500/502/503/504中的状态。可选rules按HTTP状态、结构化供应商code和message正则进行AND匹配，依次首条命中，未命中沿用默认策略；HTTP 401/403与本地配置/参数/权限/协议/取消/回收错误保持硬边界。规则允许显式选择400–599中的其他状态，配置与例子见[Provider重试规则](PROVIDER_RETRY.md)。transport_errors显式开启后才允许无已发布事件的ModelTransport失败重试，本地配置触发的ModelTimeout不属于此项
 
 第 n 次失败后的基准延迟为 `min(initial_delay_ms × 2^min(n-1,16), max_delay_ms)`，再加 `0..=基准/4` 毫秒时钟抖动，最终仍截到 `max_delay_ms`。合法 Retry-After 秒数或 HTTP 日期优先，直接截到最大延迟且不加抖动；0 和已过期日期表示立即重试，无效值回退指数策略
 
@@ -178,14 +178,14 @@ API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约�
 model_parameters_schema，让离线JSONLS也能查看专属字段。
 两者必须成对提供，并与实际describe结果完全一致；发布前预检拒绝不一致的候选。
 详见[配置注册与导出](CONFIGURATION.md)
-- open(OpenRequest) → `Result<api.model_client/v4对象, Error>`：请求含provider和model字段；只创建受管客户端，不执行生成
+- open(OpenRequest) → `Result<api.model_client/v5对象, Error>`：请求含provider和model字段；只创建受管客户端，不执行生成
 - 客户端generate(ModelRequest, observer) → `Result<(), Error>`，保留业务错误分支及完整字段
 - 客户端tokens(TokenInput) → u64：输入为Text、Messages或Tools；不能计算时使用保守估算，不伪称精确tokenizer
-- observer的push(ModelEvent) → `Result<(), Error>`发布事件，cancelled()等待取消；请求结束必须释放事件发送权，不依赖Lua GC
+- observer的push(ModelEvent) → `Result<(), Error>`发布事件，cancelled()等待取消；admit_retry()为额外尝试执行用途侧费用准入，保持非事件控制能力。请求结束必须释放事件发送权，不依赖Lua GC
 
-以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data。内置Adapter与Adapter目标协议major为3；Provider按发布服务解析，用户文件没有版本字段。原生模块使用MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
+以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data。内置Adapter与Adapter目标协议major为5；Provider按发布服务解析，用户文件没有版本字段。原生模块使用MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
 
-ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保留给已有模型实现，UsageDetails是带缓存分项的绝对快照。API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
+ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保留给已有模型实现，UsageDetails是带缓存分项的绝对快照。API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/code/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
 
 凭据仅向获授Provider配置的Adapter开放，不进入公开目录或日志。Adapter属于受信组件；进程内原生模块不是恶意代码沙箱，Lua仅拥有requires明确授予的服务目录，不借调用者私有目录扩大能力
 

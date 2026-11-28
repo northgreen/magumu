@@ -149,7 +149,7 @@ fn privileged_manifests_require_explicit_host_profile_after_parsing() {
 fn strict_component_fields_and_capabilities_are_validated_before_loading() {
     let parsed = parse(manifest()).unwrap();
     assert_eq!(parsed.path, std::path::Path::new("/config/module.lua"));
-    assert_eq!(parsed.interface(), "agent.model_64656d6f/v4");
+    assert_eq!(parsed.interface(), "agent.model_64656d6f/v5");
     let mut custom = manifest();
     custom["backend"] = json!("python");
     assert!(
@@ -167,7 +167,7 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
         json!({"requires":["ui.desktop/v1"]}),
         json!({"requires":["test.x/v01"]}),
         json!({"requires":["test.x/v1","test.x/v1"]}),
-        json!({"requires":["agent.model_64656d6f/v4"]}),
+        json!({"requires":["agent.model_64656d6f/v5"]}),
         json!({"entry":"generate"}),
         json!({"target":{"kind":"model","alias":"","oops":true}}),
     ] {

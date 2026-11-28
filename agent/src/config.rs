@@ -9,6 +9,8 @@ mod declaration_tests;
 pub mod declarations;
 mod document;
 mod providers;
+pub(crate) mod retry;
+pub use retry::RetryRule;
 pub mod retrieval;
 mod schema;
 #[cfg(test)]

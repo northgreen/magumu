@@ -271,7 +271,7 @@ def main(truncated=False):
                     )
                 )
                 until(lambda: "模型已连接".encode() in visible())
-                until(lambda: "缓存 60/100 · 写 10".encode() in visible())
+                until(lambda: "缓存 60.0% · 写 10".encode() in visible())
                 completed = next(
                     run
                     for run in snapshot()["runs"].values()

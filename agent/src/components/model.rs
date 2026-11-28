@@ -26,6 +26,7 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let observer = ModelObserver {
+            retry_admission: None,
             root_cancel: cancel.clone(),
             cancel,
             events: Rc::new(RefCell::new(Some(tx))),
@@ -112,7 +113,7 @@ pub fn interface(alias: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    format!("agent.model_{encoded}/v4")
+    format!("agent.model_{encoded}/v5")
 }
 /// 将模型 alias 绑定到统一 generate/tokens Shape，不暴露原生模型引用
 pub fn contract(alias: &str) -> Contract {
@@ -124,10 +125,10 @@ fn identity_for_key(key: &str) -> InterfaceId {
         name: key
             .strip_prefix("agent.")
             .unwrap()
-            .strip_suffix("/v4")
+            .strip_suffix("/v5")
             .unwrap()
             .into(),
-        major: 4,
+        major: 5,
     }
 }
 pub(crate) struct ModelService {
@@ -138,7 +139,7 @@ impl ModelService {
         Self { implementation }
     }
 }
-#[component_interface(namespace = "agent", name = "model_template", version = 4)]
+#[component_interface(namespace = "agent", name = "model_template", version = 5)]
 impl ModelService {
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
         let images = match &input {
@@ -160,12 +161,24 @@ impl ModelService {
 }
 /// 单次生成的事件/取消能力；收尾显式撤销 Sender，不依赖语言 GC
 pub struct ModelObserver {
+    retry_admission: Option<RetryAdmission>,
     root_cancel: CancellationToken,
     cancel: CancellationToken,
     events: Rc<RefCell<Option<mpsc::Sender<ModelEvent>>>>,
 }
-#[component_interface(namespace = "agent", name = "model_observer", version = 3)]
+#[component_interface(namespace = "agent", name = "model_observer", version = 4)]
 impl ModelObserver {
+    /// Provider 每次额外尝试前调用；用途所有者重新持久预留费用。
+    /// 这属于控制能力，既不发布模型事件，也不清除首事件锁存。
+    pub fn admit_retry(&self) -> composition_compat::Result<Result<()>> {
+        if self.root_cancel.is_cancelled() || self.cancel.is_cancelled() {
+            return Ok(Err(Error::Cancelled));
+        }
+        Ok(self
+            .retry_admission
+            .as_ref()
+            .map_or(Ok(()), |admit| admit()))
+    }
     /// 等待应用或当前请求取消，并传播到本地请求 token
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         tokio::select! {
@@ -344,13 +357,28 @@ async fn generate_observed(
 /// 同一契约可由Lua或原生动态模块提供，此客户端不依赖实现语言
 pub fn client(application: Application, alias: &str) -> Rc<dyn Model> {
     Rc::new(ServiceModel {
+        retry_admission: None,
         application,
         interface: interface(alias),
     })
 }
 struct ServiceModel {
+    retry_admission: Option<RetryAdmission>,
     application: Application,
     interface: String,
+}
+pub(crate) type RetryAdmission = Rc<dyn Fn() -> Result<()>>;
+/// 用途所有者保留费用权威；每个重试准入仍经该请求的 core 观察者能力。
+pub(crate) fn client_with_retry_admission(
+    application: Application,
+    alias: &str,
+    retry_admission: RetryAdmission,
+) -> Rc<dyn Model> {
+    Rc::new(ServiceModel {
+        application,
+        interface: interface(alias),
+        retry_admission: Some(retry_admission),
+    })
 }
 pub(crate) async fn count(
     application: &Application,
@@ -396,6 +424,7 @@ pub(crate) async fn with_provider_budget<T>(
     let sender = Rc::new(RefCell::new(None));
     let guard = CancelOnDrop(child.clone(), sender.clone());
     let observer = Rc::new(ModelObserver {
+        retry_admission: None,
         root_cancel: application.cancellation(),
         cancel: child,
         events: sender,
@@ -446,6 +475,7 @@ impl Model for ServiceModel {
     ) -> LocalFuture<Result<()>> {
         let application = self.application.clone();
         let interface = self.interface.clone();
+        let retry_admission = self.retry_admission.clone();
         Box::pin(async move {
             let root_cancel = application.cancellation();
             let dependencies = vec![interface.clone(), super::model_budget::INTERFACE.into()];
@@ -461,6 +491,7 @@ impl Model for ServiceModel {
             let owner = scope.context();
             let event_sender = sender.clone();
             let observer = Rc::new(ModelObserver {
+                retry_admission,
                 root_cancel,
                 cancel: request_cancel,
                 events: event_sender,

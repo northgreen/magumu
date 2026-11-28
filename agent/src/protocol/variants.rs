@@ -62,7 +62,8 @@ records [
     Conflict { expected: u64, actual: u64 },
     ModelIncomplete { reason: String }, ModelTransport { phase: ModelTimeoutPhase },
     ModelTimeout { phase: ModelTimeoutPhase, timeout_ms: u64 },
-    ModelHttp { status: u16, message: String, retry_after_ms: Option<u64> },
+    ModelHttp { status: u16, code: Option<Box<str>>, message: String,
+        retry_after_ms: Option<u64> },
     CommandFailed { code: Option<i32>, stdout: String, stderr: String, truncated: bool },
     Language { backend: String, message: String },
 ]);

@@ -10,6 +10,8 @@ use tracing::Instrument;
 #[cfg(test)]
 #[path = "provider_retry_tests.rs"]
 mod retry_tests;
+#[path = "provider_rules.rs"]
+mod rules;
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("Provider组件调用：{error}"))
 }
@@ -108,7 +110,7 @@ pub(crate) async fn acquire_budget_cancellable(
 }
 #[derive(Clone)]
 struct Policy {
-    retry: RetryPolicy,
+    retry: rules::CompiledPolicy,
 }
 struct ProviderModelService {
     application: Application,
@@ -118,7 +120,7 @@ struct ProviderModelService {
     provider: String,
     allows_tools: bool,
 }
-#[component_interface(namespace = "agent", name = "provider_model_template", version = 4)]
+#[component_interface(namespace = "agent", name = "provider_model_template", version = 5)]
 impl ProviderModelService {
     pub async fn tokens(
         &self,
@@ -147,8 +149,16 @@ struct AttemptObserver {
     published: Rc<Cell<bool>>,
     stop: CancellationToken,
 }
-#[component_interface(namespace = "agent", name = "model_observer", version = 3)]
+#[component_interface(namespace = "agent", name = "model_observer", version = 4)]
 impl AttemptObserver {
+    pub async fn admit_retry(
+        &self,
+        caller: GuestContext,
+    ) -> composition_compat::Result<Result<()>> {
+        super::model::ModelObserverClient::new(self.observer.clone(), caller)?
+            .admit_retry()
+            .await
+    }
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
         self.stop.cancelled().await;
         Ok(())
@@ -202,7 +212,7 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
             validate_provider(application, provider).await?;
             register_budget(application, provider).await?;
             let policy = Policy {
-                retry: provider.retry.clone(),
+                retry: rules::CompiledPolicy::new(&provider.retry)?,
             };
             for model in &provider.models {
                 let alias = provider.model_id(model);
@@ -382,7 +392,7 @@ async fn bind(
     })
     .export_owned(executor, owner.core_owner(), contract.interface)
 }
-/// 仅重试配置 statuses 命中的 ModelHttp 或启用的 ModelTransport。
+/// 首条命中规则决定次数及退避；未命中沿用 statuses/transport_errors。
 /// max_attempts 包含首次请求；超时、协议、业务及清理错误均不隐式重试。
 /// 任意 push 之后禁止重放，重试前已关闭 attempt Scope 并释放并发许可。
 /// 排队、执行和退避都观察父调用取消；执行中先停止观察等待再排空 Scope。
@@ -399,12 +409,26 @@ async fn generate(
         .map_err(bridge)?;
     let cancelled = observer_client.cancelled();
     tokio::pin!(cancelled);
-    for attempt in 1..=policy.retry.max_attempts {
+    let mut first_failure = None;
+    // 每条规则的次数同样包含首次；全局硬上限为配置允许的十次。
+    for attempt in 1..=10 {
         let budget = tokio::select! {
             biased;
             _ = &mut cancelled => return Err(Error::Cancelled),
             scope = acquire_budget(&service.application, &service.provider, observer.clone()) => scope?,
         };
+        if attempt > 1 {
+            let admission = tokio::select! {
+                biased;
+                _ = &mut cancelled => Err(Error::Cancelled),
+                result = observer_client.admit_retry() => result.map_err(bridge)
+                    .and_then(|value| value),
+            };
+            if let Err(error) = admission {
+                budget.close().await?;
+                return Err(error);
+            }
+        }
         tracing::debug!(
             event = "provider_attempt_started",
             attempt,
@@ -420,15 +444,33 @@ async fn generate(
         )
         .await;
         budget.close().await?;
-        if !retryable(&result, &policy.retry)
-            || published.get()
-            || attempt == policy.retry.max_attempts
-        {
+        let Err(error) = &result else {
+            return result;
+        };
+        let failure = RetryFailure::new(error, published.get());
+        let first = *first_failure.get_or_insert((failure.kind, failure.http_status));
+        tracing::debug!(
+            event = "provider_attempt_failed",
+            attempt,
+            first_error_kind = first.0,
+            first_http_status = first.1,
+            error_kind = failure.kind,
+            http_status = failure.http_status,
+            published = failure.published,
+            "Provider尝试失败"
+        );
+        let Some(decision) = policy.retry.select(error, published.get()) else {
+            return result;
+        };
+        if attempt >= decision.policy.max_attempts {
             return result;
         }
-        let delay = retry_delay(&result, &policy.retry, attempt);
+        let delay = retry_delay(&result, decision.policy, attempt);
         tracing::info!(
             event = "provider_retry_scheduled",
+            rule_id = decision.rule_id.unwrap_or("default"),
+            error_kind = error.kind(),
+            http_status = RetryFailure::new(error, published.get()).http_status,
             attempt,
             delay_ms = delay,
             "尚未发布事件，按Provider策略退避"

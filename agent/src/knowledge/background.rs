@@ -93,6 +93,9 @@ impl KnowledgeBackground {
                 "maintenance".into(),
                 format!("host:{}:{}", std::process::id(), crate::now_ms()),
                 Rc::new(super::model::HostModel {
+                    retry_reservations: Default::default(),
+                    store: runtime.store.clone(),
+                    maintenance: config.maintenance.clone(),
                     application: client.application(),
                     budget: config.model_budget,
                     budgets: config.model_budgets.clone(),

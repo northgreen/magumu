@@ -63,6 +63,16 @@ impl<T: ProtocolField> ProtocolField for Box<T> {
         Ok(Box::new(T::from_wire(*value)?))
     }
 }
+// 不可变供应商代码只保留文本长度；wire 仍是普通字符串。
+impl ProtocolField for Box<str> {
+    type Wire = String;
+    fn to_wire(self) -> Result<String> {
+        Ok(self.into_string())
+    }
+    fn from_wire(value: String) -> Result<Self> {
+        Ok(value.into_boxed_str())
+    }
+}
 // 有类型键不强转字符串；重复键在边界拒绝，避免静默覆盖快照身份。
 impl<K: ProtocolField + Ord, V: ProtocolField> ProtocolField for BTreeMap<K, V> {
     type Wire = Vec<(K::Wire, V::Wire)>;

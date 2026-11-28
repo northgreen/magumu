@@ -22,9 +22,25 @@ async fn provider_rejections_keep_status_and_bounded_actionable_details() {
                     r#"{"message":"Invalid API key"}"#.to_owned(),
                     "Invalid API key",
                 ),
-                (502, "upstream unavailable".into(), "upstream unavailable"),
+                (502, "upstream unavailable".into(), "服务端未提供错误详情"),
                 (429, String::new(), "服务端未提供错误详情"),
-                (500, "x".repeat(20000), "xxx"),
+                (500, "x".repeat(20000), "服务端未提供错误详情"),
+                (
+                    503,
+                    format!(
+                        r#"{{"error":{{"code":"busy","message":"{}"}}}}"#,
+                        "x".repeat(3000)
+                    ),
+                    "xxx",
+                ),
+                (
+                    503,
+                    format!(
+                        r#"{{"error":{{"code":"busy","message":"{}"}}}}"#,
+                        "SECRET_BODY_SENTINEL".repeat(1000)
+                    ),
+                    "服务端未提供错误详情",
+                ),
             ] {
                 // 准备：每个状态使用独立的本地监听器及响应体。
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -76,6 +92,11 @@ async fn provider_rejections_keep_status_and_bounded_actionable_details() {
                             && message.chars().count() <= 2048
                 ));
                 assert!(error.to_string().contains(&format!("HTTP {status}")));
+                assert!(
+                    !serde_json::to_string(&error)
+                        .unwrap()
+                        .contains("SECRET_BODY_SENTINEL")
+                );
                 server.await.unwrap();
             }
         })

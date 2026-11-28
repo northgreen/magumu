@@ -146,9 +146,14 @@ wire_struct!(model_config, ModelConfig, "agent.model_config", version = 2, {
     name: String, model: String, context_length: usize, max_output_tokens: Option<usize>,
     output_limit: Option<usize>, output_reserve: Option<usize>, parameters: serde_json::Value,
 });
-wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", {
+wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", version = 2, {
     max_attempts: u32, initial_delay_ms: u64, max_delay_ms: u64,
-    statuses: Vec<u16>, transport_errors: bool,
+    statuses: Vec<u16>, transport_errors: bool, rules: Vec<RetryRule>,
+});
+wire_struct!(retry_rule, RetryRule, "agent.retry_rule", {
+    id: String, http_status: Option<Vec<u16>>, code: Option<Vec<String>>,
+    message_regex: Option<String>, max_attempts: Option<u32>,
+    initial_delay_ms: Option<u64>, max_delay_ms: Option<u64>,
 });
 wire_struct!(model_timeouts, ModelTimeouts, "agent.model_timeouts", {
     connect_ms: Option<u64>, response_headers_ms: Option<u64>, read_idle_ms: Option<u64>,

@@ -22,6 +22,7 @@
 - `MaintenanceRunner::serve`与宿主background各驱动固定的付费/checker两条串行周期，分别复用run_paid_due/run_notes_due的周期戳和job租约；不得逐tick spawn或await整个run_due阻塞后续checker。两通道共用关闭取消，发布仍走同步SQLite事务
 - `maintenance/condition.rs`公开Condition/ConditionObservation与可替换condition服务。SQLite note条件是持久化边缘，组件调用禁止JSON字符串wire；下一检查按id/revision持久化，外部返回不能绕过发布CAS
 - `reserve_budget`是语义与维护共同的发起前持久准入入口；取消不退款。semantic_usage保存真实输入usage，不存凭据或正文
+- MaintenanceModel的take_retry_reservations回收当前串行请求中宿主Provider额外attempt的持久预留；Runner合并到候选/fallback累计及Publication回执。首attempt仍由Runner准入，额外attempt必须在HTTP前经原core观察者准入；预算失败保持原Knowledge(Budget)
 
 SQLite连接和能力为LocalSet内Rc资源；各进程使用独立连接。所有写事务BEGIN IMMEDIATE、CAS和向量失效同步；不要引入JSON业务分派，持久化payload/用户配置JSON例外。rusqlite启用bundled及fallible u64↔SQLite INTEGER转换，不靠as截断巨大输入
 

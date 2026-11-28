@@ -10,10 +10,10 @@
 
 | 接口 | 方法输入 | 输出 |
 |---|---|---|
-| `agent.model_<别名十六进制>/v4` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
-| 同上、`api.model_client/v4` | `tokens(TokenInput)` | `u64` |
-| `agent.model_observer/v3` | `push(ModelEvent)`、`cancelled()` | `Result<(), Error>`、`()` |
-| `api.adapter_<API type十六进制>/v4` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
+| `agent.model_<别名十六进制>/v5` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
+| 同上、`api.model_client/v5` | `tokens(TokenInput)` | `u64` |
+| `agent.model_observer/v4` | `push(ModelEvent)`、`admit_retry()`、`cancelled()` | `Result<(), Error>`、`Result<(), Error>`、`()` |
+| `api.adapter_<API type十六进制>/v5` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
 | `agent.tool_<工具名十六进制>_<代次>/v3` | `execute(Invocation, ToolObserver)` | `Result<ToolOutput, Error>` |
 | `agent.tool_observer/v2` | `authorize()`、`progress(String)`、`cancelled()` | `Result<(), Error>`、`()`、`()` |
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
@@ -31,10 +31,10 @@
 
 生成、目录注册、配额、锁和订阅在提供者侧保留`TypedEffect`。
 客户端返回解码业务值，资源回执归调用作用域；输出解码失败也必须保留逆操作。
-`api.model_client/v4`的generate与普通模型同形。
+`api.model_client/v5`的generate与普通模型同形。
 
 动态Adapter通过`contract(name, version)`声明主版本；内置工厂及Provider与
-ComponentTarget::Adapter的缺省版本为4。语言Backend和未改Shape的
+ComponentTarget::Adapter的缺省版本为5。语言Backend和未改Shape的
 `agent.cancellation/v1`保持独立版本。
 
 显式发现设置为`agent.discovery_settings/v1`，由Provider和OpenRequest携带。
@@ -54,9 +54,11 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 
 - `agent.command/v4`包含ReplacePermissions及原有用户管理命令
 - `agent.snapshot/v2`携带默认模型来源和requested/resolved/reason选择记录
-- `agent.error/v3`包含PermissionRejected的脱敏类型化权限分类
+- `agent.error/v3`包含PermissionRejected的脱敏类型化权限分类、
+  结构化ModelHttp.code及NoAvailableModel
 - `agent.tool_spec/v2`包含可空default_policy；authorization_request/v2引用完整工具声明
 - `agent.approval_policy/v2`与approval_settings/v2保留旧规则并增加字段规则、revision与audit；approval_source/v2保留字段策略来源
+- `agent.retry_policy/v2`携带有序rules，`agent.retry_rule/v1`保留独立条件及可选次数/退避
 - `agent.model_request/v3`携带可空cache_key及thinking；thinking使用
   `knowledge.thinking/v1`的Off/Minimal/Low/Medium/High无载荷枚举
 - `agent.context_compression/v2`与`agent.context_historian/v2`携带可空thinking
@@ -97,8 +99,14 @@ summary独立于最终正文，Debug隐藏内容；跨域或Chat消费Responses�
 来源坐标、规则/工具/可见性签名和MaterializationReason为结构化字段。
 
 错误保留Conflict.expected/actual、ModelTimeout.phase/timeout_ms、
-ModelHttp.status/message/retry_after_ms、CommandFailed的输出和truncated、
+ModelHttp.status/code/message/retry_after_ms、CommandFailed的输出和truncated、
 PartialEffects.message。模型End保留reason/raw_reason，异常或取消保持失败。
+
+Provider只在首事件前重试。HTTP状态和供应商code分别保留类型，规则AND匹配、
+依次首条命中；401/403、权限、配置、协议、取消和回收失败保留硬边界。
+每次额外尝试通过同一观察者的admit_retry复核用途费用；该控制方法没有模型事件，
+不会重置发布锁存。后台回执把额外持久预留计入Publication，预算拒绝早于HTTP。
+HTTP与RetryFailure的Debug隐藏消息及code；详细边界见[重试规则](../app/PROVIDER_RETRY.md)。
 
 开放JSON经Data::from_json/into_json转换，不经文本或serde DTO中转。
 工具参数/结果、Schema、Provider options、Model parameters均为无能力Data。

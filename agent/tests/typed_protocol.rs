@@ -57,7 +57,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
             parallel: true,
         }),
         components::tool::observer_contract(),
-        components::adapter::contract("openai-chat-completions", 4),
+        components::adapter::contract("openai-chat-completions", 5),
         components::adapter::client_contract(),
         components::catalog::contract(),
         components::context::contract(),
@@ -68,8 +68,10 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
     ];
     for (index, contract) in contracts.into_iter().enumerate() {
         let expected = if matches!(index, 0 | 4 | 5) {
+            5
+        } else if index == 1 {
             4
-        } else if matches!(index, 1 | 2 | 7) {
+        } else if matches!(index, 2 | 7) {
             3
         } else {
             2
@@ -82,8 +84,8 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         );
         contract.validate().unwrap();
     }
-    let adapter = components::adapter::contract("openai-chat-completions", 4);
-    assert_eq!(adapter.interface.major, 4);
+    let adapter = components::adapter::contract("openai-chat-completions", 5);
+    assert_eq!(adapter.interface.major, 5);
     adapter.validate().unwrap();
     let model = components::model::contract("protocol");
     assert_eq!(
@@ -332,7 +334,7 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             components::adapter::install_builtin(&application)
                 .await
                 .unwrap();
-            let name = components::adapter::interface(components::adapter::OPENAI, 4);
+            let name = components::adapter::interface(components::adapter::OPENAI, 5);
             let scope = application
                 .scope("test.adapter-error", vec![name.clone()])
                 .await
@@ -341,7 +343,7 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             let factory = components::adapter::AdapterFactoryClient::new_at(
                 object,
                 scope.context(),
-                components::adapter::contract(components::adapter::OPENAI, 4).interface,
+                components::adapter::contract(components::adapter::OPENAI, 5).interface,
             )
             .unwrap();
             let provider: ProviderConfig = serde_json::from_value(serde_json::json!({

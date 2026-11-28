@@ -33,7 +33,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         open=function(args)
           local config=args[1]
           assert(config.model.model~='broken','invalid model configuration')
-          local model=ctx:object(ctx:describe('api.model_client/v4'),{{
+          local model=ctx:object(ctx:describe('api.model_client/v5'),{{
         tokens=function(args)return ctx:integer('1',false)end,
         generate=function(args)
           local request=args[1]

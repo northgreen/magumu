@@ -539,29 +539,10 @@ impl HttpModel {
                 break;
             }
         }
-        let text = String::from_utf8_lossy(&body);
-        let parsed = serde_json::from_str::<Value>(&text).ok();
-        let detail = parsed
-            .as_ref()
-            .and_then(|v| {
-                v["error"]["message"]
-                    .as_str()
-                    .or_else(|| v["message"].as_str())
-                    .or_else(|| v["error"].as_str())
-            })
-            .unwrap_or(&text);
-        let detail = if let Some(key) = self.key.as_ref().filter(|key| !key.is_empty()) {
-            detail.replace(key, "[REDACTED]")
-        } else {
-            detail.to_owned()
-        };
-        let message = if detail.trim().is_empty() {
-            "服务端未提供错误详情".into()
-        } else {
-            detail.chars().take(2048).collect()
-        };
+        let (code, message) = crate::retry_failure::http_detail(&body, self.key.as_deref());
         Error::ModelHttp {
             status,
+            code: code.map(String::into_boxed_str),
             message,
             retry_after_ms,
         }
@@ -763,7 +744,10 @@ mod error_tests {
                     let (mut socket, _) = listener.accept().await.unwrap();
                     let mut buffer = [0; 8192];
                     let _ = socket.read(&mut buffer).await.unwrap();
-                    let body = r#"{"error":{"message":"Rejected Bearer test-only-credential"}}"#;
+                    let body = concat!(
+                        r#"{"error":{"code":"test-only-credential","message":"#,
+                        r#""Rejected Bearer test-only-credential"}}"#
+                    );
                     socket
                         .write_all(
                             format!(
@@ -805,6 +789,12 @@ mod error_tests {
                 let stored = serde_json::to_string(&error).unwrap();
                 assert!(!stored.contains("test-only-credential"));
                 assert!(stored.contains("[REDACTED]"));
+                assert!(!format!("{error:?}").contains("credential"));
+                assert!(
+                    !format!("{:?}", crate::RetryFailure::new(&error, false))
+                        .contains("credential")
+                );
+                assert!(matches!(error, Error::ModelHttp { code: None, .. }));
                 server.await.unwrap();
             })
             .await;

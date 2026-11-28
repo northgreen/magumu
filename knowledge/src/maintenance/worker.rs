@@ -431,7 +431,11 @@ impl MaintenanceRunner {
             let mut attempt = request.clone();
             attempt.model = model;
             attempt.thinking = route.thinking.clone();
-            match self.execute(attempt, lease, cancel.clone()).await {
+            let result = self.execute(attempt, lease, cancel.clone()).await;
+            let (retry_tokens, retry_money) = self.model.take_retry_reservations();
+            tokens = tokens.checked_add(retry_tokens).ok_or(Error::Budget)?;
+            money = money.checked_add(retry_money).ok_or(Error::Budget)?;
+            match result {
                 Ok(reply) => return Ok((reply, tokens, money)),
                 Err(error @ Error::Model(_)) => {
                     first_error.get_or_insert(error);

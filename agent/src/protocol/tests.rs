@@ -54,6 +54,7 @@ fn structured_errors_preserve_every_inspectable_field() {
             timeout_ms: 42,
         },
         Error::ModelHttp {
+            code: Some("busy".into()),
             status: 429,
             message: "bounded".into(),
             retry_after_ms: Some(83),
@@ -71,6 +72,39 @@ fn structured_errors_preserve_every_inspectable_field() {
         assert!(matches!(value, Value::Variant { .. }));
         assert_eq!(Error::from_value(value).unwrap(), error);
     }
+}
+
+#[test]
+fn retry_rules_keep_structured_codes_and_reject_previous_nominal_errors() {
+    let policy: RetryPolicy = serde_json::from_value(serde_json::json!({
+        "rules": [{
+            "id": "busy",
+            "http_status": [409],
+            "code": ["overloaded"],
+            "message_regex": "later",
+            "max_attempts": 2
+        }]
+    }))
+    .unwrap();
+    let value = policy.clone().into_value().unwrap();
+    assert_eq!(
+        serde_json::to_value(RetryPolicy::from_value(value).unwrap()).unwrap(),
+        serde_json::to_value(policy).unwrap()
+    );
+    let mut value = Error::ModelHttp {
+        status: 429,
+        code: Some("overloaded".into()),
+        message: "bounded".into(),
+        retry_after_ms: Some(5),
+    }
+    .into_value()
+    .unwrap();
+    let Value::Variant { type_name, .. } = &mut value else {
+        panic!("错误须使用名义Variant");
+    };
+    assert_eq!(type_name, "agent.error/v3");
+    *type_name = "agent.error/v2".into();
+    assert!(Error::from_value(value).is_err());
 }
 
 #[test]

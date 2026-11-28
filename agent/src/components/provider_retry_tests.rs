@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 
 fn busy(delay: Option<u64>) -> Result<()> {
     Err(Error::ModelHttp {
+        code: None,
         status: 429,
         message: "busy".into(),
         retry_after_ms: delay,

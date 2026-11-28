@@ -22,6 +22,7 @@ mod coordinator;
 /// 显式模型列表发现、候选与独立缓存；不发布运行模型
 pub mod discovery;
 mod dispatch;
+mod error_debug;
 mod inspection;
 pub mod instructions;
 mod journal;
@@ -33,6 +34,8 @@ mod model_diagnostics;
 pub mod model_selection;
 mod model_timeouts;
 mod prompt_cache;
+mod retry_failure;
+pub use retry_failure::RetryFailure;
 pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 mod runner;
@@ -66,7 +69,7 @@ pub(crate) fn now_ms() -> u64 {
         .min(u64::MAX as u128) as u64
 }
 /// 可持久化的明确业务错误；诊断日志仅记录 kind，不能输出可能含数据的详情
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "detail")]
 pub enum Error {
     /// 配置、声明或装配约束不合法
@@ -121,6 +124,9 @@ pub enum Error {
     ModelHttp {
         /// 原始 HTTP 状态码
         status: u16,
+        /// HTTP 边缘严格解析的有界 error.code；绝不从文字推断
+        #[serde(default)]
+        code: Option<Box<str>>,
         /// 有界错误详情，不写诊断日志
         message: String,
         /// 有界 Retry-After 提示，仅首事件前可用于退避

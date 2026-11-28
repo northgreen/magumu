@@ -6,11 +6,17 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct HostModel {
+    pub retry_reservations: Rc<std::cell::Cell<(u64, u64)>>,
+    pub store: knowledge::KnowledgeStore,
+    pub maintenance: knowledge::MaintenanceConfig,
     pub application: Application,
     pub budget: MaintenanceModelBudget,
     pub budgets: BTreeMap<String, MaintenanceModelBudget>,
 }
 impl MaintenanceModel for HostModel {
+    fn take_retry_reservations(&self) -> (u64, u64) {
+        self.retry_reservations.replace((0, 0))
+    }
     fn generate(
         &self,
         input: JobRequest,
@@ -88,7 +94,30 @@ impl HostModel {
         let output = available.min(configured).min(remaining);
         request.output_limit = Some(output);
         let output_bytes = output.saturating_mul(4);
-        let model = crate::components::model::client(self.application.clone(), &input.model);
+        let store = self.store.clone();
+        let maintenance = self.maintenance.clone();
+        let retry_reservations = self.retry_reservations.clone();
+        let model = crate::components::model::client_with_retry_admission(
+            self.application.clone(),
+            &input.model,
+            Rc::new(move || {
+                let (tokens, money) = store
+                    .reserve_budget(&maintenance, crate::now_ms())
+                    .map_err(Error::Knowledge)?;
+                let previous = retry_reservations.get();
+                retry_reservations.set((
+                    previous
+                        .0
+                        .checked_add(tokens)
+                        .ok_or(Error::Knowledge(knowledge::Error::Budget))?,
+                    previous
+                        .1
+                        .checked_add(money)
+                        .ok_or(Error::Knowledge(knowledge::Error::Budget))?,
+                ));
+                Ok(())
+            }),
+        );
         let (tx, mut rx) = mpsc::channel(32);
         let child = cancel.child_token();
         let _guard = CancelRequest(child.clone());
