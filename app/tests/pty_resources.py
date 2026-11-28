@@ -149,6 +149,12 @@ def main():
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         visible = []
 
+        def vt_text():
+            """直接读取VT单元格；空data是宽字续格，兼容分片绘制中的pyte。"""
+            return "\n".join("".join(screen.buffer[y][x].data
+                                     for x in range(screen.columns))
+                             for y in range(screen.lines))
+
         def setup():
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
@@ -185,7 +191,7 @@ def main():
             while time.monotonic() < deadline:
                 if select.select([master], [], [], 0.02)[0]:
                     stream.feed(decoder.decode(os.read(master, 65536)))
-                    visible.append("\n".join(screen.display))
+                    visible.append(vt_text())
                 if check():
                     return
                 assert process.poll() is None, visible[-1:]
@@ -201,8 +207,7 @@ def main():
                 )
             )
             os.write(master, b"\x1b3")
-            until(lambda: "INBOX" in "\n".join(screen.display)
-                  and tool in "\n".join(screen.display))
+            until(lambda: "INBOX" in vt_text() and tool in vt_text())
             os.write(master, b"y")
             until(lambda: any(i["kind"].get("Approval", {}).get("tool") == tool
                               and i["answer"] == "allow"
@@ -210,7 +215,7 @@ def main():
             os.write(master, b"\x1b1")
 
         try:
-            until(lambda: "MAGUMU" in "\n".join(screen.display))
+            until(lambda: "MAGUMU" in vt_text())
             os.write(master, b"resource runtime\r")
             approve("process.exec")
             latencies = []
@@ -220,7 +225,7 @@ def main():
                     typed += character
                     started = time.monotonic()
                     os.write(master, character.encode())
-                    until(lambda: typed in "\n".join(screen.display))
+                    until(lambda: typed in vt_text())
                     latencies.append((time.monotonic() - started) * 1000)
                 assert any(value["disk"]["partial"]
                            for value in snapshot()["resources"].values())
@@ -251,7 +256,7 @@ def main():
             assert termios.tcgetattr(slave) == original
             print("PTY PASS: running tool notification, approval, release, VT restore")
             if latencies:
-                print(f"bounded scan VT key latency P95={statistics.quantiles(latencies, n=20)[18]:.1f}ms "
+                print(f"bounded scan VT key latency P95={statistics.quantiles(latencies, n=20, method='inclusive')[18]:.1f}ms "
                       f"max={max(latencies):.1f}ms files=2000")
         finally:
             if process.poll() is None:

@@ -15,3 +15,7 @@
 - shared_roots只接受可信配置中的绝对根，global_disk统一规范全部工作区与共享根，用同一游标和inode集合跨根去重。重叠根合并后只有一个全局扫描缓存；分批刷新保留上一完整总量并标partial
 
 验证使用临时目录、小文件及本地回环HTTP，所有编译与PTY必须持有`/tmp/magumu-b1-build.lock`，唯一target为主工作区target
+
+模型工具的CPU秒、核心当量、并发与内存目标使用Allocation整数单位，省略沿用当前值；实际观测独立保存，所有目标受可信配置上限约束。TUI只按Snapshot.resources的告警revision更新通知行，不订阅裸监测状态
+
+针对资源边界运行库测试及resource_model、resource_admission、auto_approval_queue、component_shutdown；真实终端入口为app/tests/pty_resources.py，MAGUMU_RESOURCE_SCAN=1启用2000项小文件分批扫描与VT按键测量。app/tests/resource_jsonls.mjs使用真实CLI Schema验收中文悬浮、补全与拒绝路径；MAGUMU_JSONLS_ROOT可借用已有编辑器测试依赖，无需创建node_modules软链接
