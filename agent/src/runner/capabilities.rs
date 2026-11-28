@@ -4,7 +4,14 @@ use crate::coordinator::Engine;
 use crate::*;
 use serde_json::{Value, json};
 
-pub(super) const DESCRIPTION: &str = "解释当前agent的限域有效工具能力，返回角色白名单、任务上限、缺少工具组件、字段策略拒绝或待确认；绝非宿主组件图。省略tool只列本角色声明，指定tool只回答该工具。arguments可提供待调用参数用于字段策略预检；预检不会授权执行，真实调用仍复核代次与权限。例：{\"tool\":\"fs.read\",\"arguments\":{\"path\":\"src/lib.rs\"}}。";
+pub(super) const DESCRIPTION: &str = concat!(
+    "解释当前agent的限域有效工具能力，返回角色白名单、任务上限、",
+    "缺少工具组件、字段策略拒绝或待确认；绝非宿主组件图。",
+    "省略tool只列本角色声明，指定tool只回答该工具。",
+    "arguments可提供待调用参数用于字段策略预检；预检不会授权执行，",
+    "真实调用仍复核代次与权限。",
+    "例：{\"tool\":\"fs.read\",\"arguments\":{\"path\":\"src/lib.rs\"}}。",
+);
 pub(super) fn schema() -> Value {
     json!({
         "type": "object",

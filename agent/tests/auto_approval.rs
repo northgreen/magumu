@@ -397,10 +397,10 @@ async fn workspace_inheritance_agent_override_and_yolo_never_grants_role_or_path
         .await;
         assert!(state.tools.iter().any(|t| matches!(
             &t.error,
-            Some(Error::PermissionRejected(permission::PermissionDenied {
-                kind: permission::DenialKind::HardBoundary,
+            Some(Error::FileAccess {
+                reason: FileFailure::OutsideWorkspace,
                 ..
-            }))
+            })
         )));
         assert!(!waiting(&state));
         client.shutdown().await.unwrap();

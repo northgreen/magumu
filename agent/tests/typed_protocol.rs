@@ -69,9 +69,9 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
     for (index, contract) in contracts.into_iter().enumerate() {
         let expected = if matches!(index, 0 | 4 | 5) {
             5
-        } else if index == 1 {
+        } else if matches!(index, 1 | 7) {
             4
-        } else if matches!(index, 2 | 7) {
+        } else if index == 2 {
             3
         } else {
             2

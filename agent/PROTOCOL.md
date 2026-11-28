@@ -18,7 +18,7 @@
 | `agent.tool_observer/v2` | `authorize()`、`progress(String)`、`cancelled()` | `Result<(), Error>`、`()`、`()` |
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
 | `agent.model_budget/v2` | `acquire(String, ModelObserver)` | `Result<(), Error>` |
-| `agent.context/v3` | `project(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<Option<Summary>, Error>` |
+| `agent.context/v4` | `project(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<Option<Summary>, Error>` |
 | `agent.coordinator/v2` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
 | `agent.events/v2` | `next()`、`close()` | `Result<Event, Error>`、`()` |
 | `agent.policy/v2` | `authorize(Request)` | `Result<AuthorizationReply, Error>` |

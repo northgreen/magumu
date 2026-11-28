@@ -5,7 +5,14 @@ use std::{fs::Metadata, path::Path};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(super) const DESCRIPTION: &str = "分页读取UTF-8原文或PNG/JPEG/WebP图片。文本text保留缩进、CRLF；complete表示选定行范围读完，next原样作为cursor续读。总行数未知时为null。例：{\"path\":\"src/lib.rs\",\"start_line\":20,\"end_line\":40,\"limit\":10}；续页{\"path\":\"src/lib.rs\",\"cursor\":上一页next}。图片返回ImageRef视觉内容，拒绝文本分页参数。";
+pub(super) const DESCRIPTION: &str = concat!(
+    "分页读取UTF-8原文或PNG/JPEG/WebP图片。文本text保留缩进、CRLF；",
+    "complete表示选定行范围读完，next原样作为cursor续读。",
+    "总行数未知时为null。",
+    "例：{\"path\":\"src/lib.rs\",\"start_line\":20,\"end_line\":40,\"limit\":10}；",
+    "续页{\"path\":\"src/lib.rs\",\"cursor\":上一页next}。",
+    "图片返回ImageRef视觉内容，拒绝文本分页参数。",
+);
 const DEFAULT_LINES: u64 = 200;
 const MAX_LINES: u64 = 2000;
 const MAX_BYTES: usize = 65536;

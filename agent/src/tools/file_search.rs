@@ -5,7 +5,14 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use tokio::io::AsyncReadExt;
 
-pub(super) const DESCRIPTION: &str = "在工作区内按literal字面文本检索UTF-8常规文件；query绝非正则。每条返回path、line、read_start_line/read_end_line及上下文；complete/next表示是否完成，next原样传cursor。例：{\"path\":\"src\",\"query\":\"fn main\",\"limit\":20,\"context\":2}。跳过链接、FIFO、设备、非UTF-8及超过1MiB文件并明确列出skipped；目录盘点最多10000项，每页扫描最多32MiB。";
+pub(super) const DESCRIPTION: &str = concat!(
+    "在工作区内按literal字面文本检索UTF-8常规文件；query绝非正则。",
+    "每条返回path、line、read_start_line/read_end_line及上下文；",
+    "complete/next表示是否完成，next原样传cursor。",
+    "例：{\"path\":\"src\",\"query\":\"fn main\",\"limit\":20,\"context\":2}。",
+    "跳过链接、FIFO、设备、非UTF-8及超过1MiB文件并明确列出skipped；",
+    "目录盘点最多10000项，每页扫描最多32MiB。",
+);
 const FILE_BYTES: usize = 1_048_576;
 const PAGE_BYTES: usize = 32 * FILE_BYTES;
 #[derive(Clone, Deserialize, Serialize)]

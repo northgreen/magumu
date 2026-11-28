@@ -1,5 +1,5 @@
 //! 编译内嵌中文模板、严格默认角色引用及用户覆盖的独立回归。
-use magumu_agent::{Config, Error};
+use magumu_agent::{Config, Error, PromptInstructions, RUNTIME_RULES};
 use serde_json::json;
 
 #[test]
@@ -8,14 +8,17 @@ fn embedded_templates_are_stable_and_keep_role_permissions() {
     let second = Config::demo();
     for (role, other) in first.roles.iter().zip(&second.roles) {
         assert_eq!(role.system_prompt, other.system_prompt);
-        assert!(role.system_prompt.contains("工具输出"));
-        assert!(role.system_prompt.contains("资源"));
+        let prompt = PromptInstructions::for_role(role).assemble();
+        assert!(RUNTIME_RULES.contains("工具输出"));
+        assert!(RUNTIME_RULES.contains("资源"));
+        assert_eq!(prompt.matches(RUNTIME_RULES).count(), 1);
+        assert!(prompt.contains(&role.system_prompt));
         assert!(role.system_prompt_file.is_none());
         assert!(!role.system_prompt.contains("/tmp/"));
         assert!(!role.system_prompt.contains("/home/"));
         assert!(!role.system_prompt.contains("{{"));
     }
-    assert!(first.roles[0].system_prompt.contains("修改前先检查"));
+    assert!(first.roles[0].system_prompt.contains("修改前理解"));
     let reviewer = &first.roles[1];
     assert!(reviewer.system_prompt.contains("保持只读"));
     assert!(!reviewer.write);

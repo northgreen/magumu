@@ -26,6 +26,7 @@ pub struct ProviderConfig {
     /// 只停用此 Provider，保留配置供查看及显式重载；省略则允许无鉴权服务。
     /// 静态配置校验和 Schema 导出无需环境凭据；重载仅读当前进程环境。
     /// 重载只恢复停用实例；活跃客户端冻结原凭据，更新密钥须重启进程。
+    #[serde(default)]
     #[schemars(schema_with = "credential_environment_schema")]
     pub api_key_env: Option<String>,
     /// 分阶段超时

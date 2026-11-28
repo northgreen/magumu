@@ -16,6 +16,8 @@ import termios
 import threading
 import time
 
+from fixtures.semantic_pty_support import environment
+
 ROOT = Path(__file__).resolve().parents[2]
 OBSERVED = {"projected": False}
 
@@ -40,11 +42,13 @@ class Model(BaseHTTPRequestHandler):
         elif not request.get("tools"):
             delta = {"content": "已读取文档，待完成分析。"}
         else:
-            name = next(
-                t["function"]["name"]
-                for t in request["tools"]
-                if t["function"]["description"].startswith("读取UTF-8")
-            )
+            readers = [
+                tool["function"]["name"]
+                for tool in request["tools"]
+                if "start_line" in tool["function"]["parameters"].get("properties", {})
+            ]
+            assert len(readers) == 1, "按读取Schema选择工具，文案变化不能改变调用身份"
+            name = readers[0]
             delta = {
                 "tool_calls": [
                     {
@@ -132,7 +136,7 @@ def main():
                 stdout=slave,
                 stderr=slave,
                 preexec_fn=setup,
-                env={**os.environ, "TERM": "xterm-256color"},
+                env=environment(root),
             )
             output = bytearray()
 

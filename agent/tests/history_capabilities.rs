@@ -56,7 +56,17 @@ fn seed(root: &std::path::Path, deleted: bool) -> Snapshot {
 }
 
 async fn exercise(calls: Vec<ToolCall>, deleted: bool) -> Snapshot {
+    exercise_seed(calls, deleted, |_| {}).await
+}
+
+async fn exercise_seed(
+    calls: Vec<ToolCall>,
+    deleted: bool,
+    prepare: impl FnOnce(&mut Snapshot),
+) -> Snapshot {
     let root = tempfile::tempdir().unwrap();
+    let mut initial = seed(root.path(), deleted);
+    prepare(&mut initial);
     let mut config = Config::demo();
     config.context_limit = 100_000;
     config.agent.roles[1].tools = vec![
@@ -79,7 +89,7 @@ async fn exercise(calls: Vec<ToolCall>, deleted: bool) -> Snapshot {
         BTreeMap::from([("test".into(), model)]),
         Tools::default(),
         Journal::memory(),
-        seed(root.path(), deleted),
+        initial,
     )
     .unwrap();
     let task = client
@@ -291,4 +301,184 @@ async fn audit_parts() {
     assert_eq!(error["metadata"]["error_kind"], "InvalidArguments");
     let decoded: Error = serde_json::from_str(error["text"].as_str().unwrap()).unwrap();
     assert!(matches!(decoded, Error::InvalidArguments(_)));
+}
+
+/// 遗留审计有正文但没有 Run 消息；未知归属消息也不能证明该审计来源。
+fn orphan_audit(snapshot: &mut Snapshot, foreign: bool) {
+    let owner = if foreign { 9 } else { 1 };
+    if foreign {
+        let mut agent = snapshot.agents[&1].clone();
+        agent.id = owner;
+        agent.session = 10;
+        snapshot.agents.insert(owner, agent);
+        let mut session = snapshot.sessions[&2].clone();
+        session.id = 10;
+        session.recovery = RecoveryState::default();
+        synchronize(&mut session).unwrap();
+        snapshot.sessions.insert(10, session);
+    }
+    snapshot.runs.insert(
+        19,
+        Run {
+            id: 19,
+            agent: owner,
+            // CreateTask 的真实 ID；同 Task 关系不能替代消息来源证据。
+            task: 3,
+            lease: 0,
+            state: RunState::Completed,
+            prompt: String::new(),
+            tools: vec![],
+            text: String::new(),
+            error: None,
+            steps: 1,
+            input_tokens: 0,
+            output_tokens: 0,
+            requests: vec![],
+        },
+    );
+    snapshot.tools.push(ToolExecution {
+        tool_session: None,
+        tool_generation: 0,
+        approval: None,
+        id: "orphan".into(),
+        run: 19,
+        agent: owner,
+        name: "tools.list".into(),
+        arguments: json!({}),
+        state: "completed".into(),
+        output: Some(json!("secret")),
+        error: None,
+        progress: String::new(),
+        started_ms: 0,
+        finished_ms: Some(1),
+    });
+}
+
+#[tokio::test]
+async fn history_orphan_audit_denies_same_agent_and_cross_agent_task() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for foreign in [false, true] {
+                let snapshot = exercise_seed(
+                    vec![call(
+                        "read_orphan",
+                        "history.read",
+                        json!({"run": 19, "call": "orphan"}),
+                    )],
+                    false,
+                    |snapshot| orphan_audit(snapshot, foreign),
+                )
+                .await;
+                let execution = snapshot
+                    .tools
+                    .iter()
+                    .find(|entry| entry.id == "read_orphan")
+                    .unwrap();
+                assert!(matches!(execution.error, Some(Error::PermissionDenied(_))));
+                assert!(execution.output.is_none());
+            }
+        })
+        .await;
+}
+
+/// 完整工具弧公开之前，单条带 Run 的用户消息也不能释放审计正文。
+fn audit_sources(snapshot: &mut Snapshot, paired: bool, deleted: bool) {
+    orphan_audit(snapshot, false);
+    let session = snapshot.sessions.get_mut(&2).unwrap();
+    let mut user = Message::text("user", "request");
+    user.run = Some(19);
+    session.messages.push(user);
+    if paired {
+        let mut owner = Message::text("assistant", "");
+        owner.run = Some(19);
+        owner.calls.push(call("orphan", "tools.list", json!({})));
+        session.messages.push(owner);
+        let mut result = Message::text("tool", "secret");
+        result.run = Some(19);
+        result.call_id = Some("orphan".into());
+        session.messages.push(result);
+    }
+    synchronize(session).unwrap();
+    if deleted {
+        let source = session.recovery.sources.last().unwrap();
+        session
+            .recovery
+            .deleted_sources
+            .push(source.reference.message);
+    }
+}
+
+#[tokio::test]
+async fn history_audit_requires_published_sources_and_checks_tombstones() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for (paired, deleted) in [(false, false), (true, true)] {
+                let snapshot = exercise_seed(
+                    vec![call(
+                        "audit_read",
+                        "history.read",
+                        json!({"run": 19, "call": "orphan"}),
+                    )],
+                    false,
+                    |snapshot| audit_sources(snapshot, paired, deleted),
+                )
+                .await;
+                let execution = snapshot
+                    .tools
+                    .iter()
+                    .find(|entry| entry.id == "audit_read")
+                    .unwrap();
+                if deleted {
+                    assert!(matches!(
+                        execution.error,
+                        Some(Error::Knowledge(magumu_knowledge::Error::DeletedSource))
+                    ));
+                } else {
+                    assert!(matches!(execution.error, Some(Error::PermissionDenied(_))));
+                }
+                assert!(execution.output.is_none());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn history_published_audit_pages_and_tool_pair_are_recoverable() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let snapshot = exercise_seed(
+                vec![
+                    call(
+                        "page1",
+                        "history.read",
+                        json!({"run": 19, "call": "orphan", "limit": 3}),
+                    ),
+                    call(
+                        "page2",
+                        "history.read",
+                        json!({"run": 19, "call": "orphan", "offset": 3}),
+                    ),
+                    call(
+                        "pair",
+                        "history.read",
+                        json!({"run": 19, "message_start": 3}),
+                    ),
+                ],
+                false,
+                |snapshot| audit_sources(snapshot, true, false),
+            )
+            .await;
+            assert_eq!(output(&snapshot, "page1")["text"], "sec");
+            assert_eq!(output(&snapshot, "page2")["text"], "ret");
+            assert_eq!(
+                output(&snapshot, "page1")["version"],
+                output(&snapshot, "page2")["version"]
+            );
+            let pair = output(&snapshot, "pair");
+            assert_eq!(pair["metadata"]["message_start"], 2);
+            assert_eq!(pair["metadata"]["message_end"], 4);
+            assert_eq!(pair["text"], "secret");
+            assert_eq!(pair["metadata"]["messages"][0]["calls"][0]["id"], "orphan");
+        })
+        .await;
 }

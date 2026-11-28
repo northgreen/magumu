@@ -7,7 +7,7 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型/Adapter接口为v5，观察者为v4，Error为v4；ModelRequest为v3，Context为v3，Compression与
+  模型/Adapter接口为v5，观察者为v4，Error为v4；ModelRequest为v3，Context为v4，Compression与
   HistorianWork为v2；工具执行、模型事件/命令保持v3。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
@@ -17,7 +17,10 @@
 - `model_catalog/`定义纯数据目录、三态RawModelDeclaration与逐字段来源；AgentSettings的Serde和配置Reader先完成引用与覆盖解析，再构造有确定身份/预算的ModelConfig。模型ID按第一个斜杠拆分，name省略默认远端ID；跨目录同身份拒绝。配置说明仅从Schema导出
 - `model_selection/`是身份缺失的唯一选择器：requested→当前默认→实际core目录发布顺序首项。default_model与SetDefaultModel只作用于之后的选择，Snapshot包含来源及选择记录；HTTP错误和在途Run不会触发切换。无模型保留agent，调度失败返回NoAvailableModel且不创建Run
 - `config/declarations.rs::AgentSettings`是角色、Provider、调度、检索与Lua工具字段/默认/文档的唯一声明；`Config`仅flatten组合它和其他所有者段，Deref保留借用字段访问。移动字段须经`config.agent`。Schema从同一类型派生，程序内测试预算serde/schema均skip；Reader apply保留已注入预算
-- `agent/prompts/`保存编译内嵌的中文默认角色模板，无运行时源码路径依赖或变量求值。`default_role`精确引用现有角色，省略/null沿用roles首项；仅创建入口读取默认，恢复与显式角色保持原选择，模型仍由default_model独立选择
+- `agent/prompts/runtime.md`保存编译内嵌公共运行规范，所有交互角色共享同一正文。
+  implementer/reviewer模板只描述职责；角色覆盖保留公共层，后台生成使用专用提示词。
+  `default_role`精确引用现有角色，省略/null沿用roles首项；仅影响创建入口，
+  恢复与显式角色保持原选择，模型由default_model独立选择。
 - `coordinator::Engine`及内部启动只接收AgentSettings；start/start_in_application是校验后拆开Config的便利入口，start_with_knowledge显式接收AgentSettings。知识后台使用KnowledgeSettings投影，不持有全局Config
 - `config/document.rs`：分层前的统一JSON解析器，所有嵌套对象（包括开放options）拒绝重复键。Config::parse/load共用；显式文件加载只读至多2MiB常规UTF-8，自动发现和信任根由宿主负责
 - `instructions.rs`：InstructionSnapshot/Source/Section/Inventory/Scope结构化ComponentValue DTO；system_for_role固定全局/项目→role→append，宿主规则由ContextBuilder先加，task仍为user/data。来源文件读取不进agent库；外部上下文适配器通过公开compress_with_output_limit桥复用原生压缩

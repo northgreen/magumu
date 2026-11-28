@@ -5,7 +5,20 @@ use crate::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(super) const DESCRIPTION: &str = "恢复历史原文，元数据与正文分离。run是执行尝试ID；call是该run内工具审计ID，绝非稳定消息ID。传call时part默认output，可选arguments/error；无call时part默认content，message_start为0-based原文序号、message_limit最多20；也可message传稳定消息ID。offset/limit单位为Unicode标量，默认0/4096、最多8192。返回metadata、原文text、complete、next_offset、version；续页回传version可检测SourceChanged。例：{\"run\":19,\"call\":\"read_1\",\"part\":\"output\",\"limit\":1024}；无call例：{\"run\":19,\"message_start\":0,\"message_limit\":1}。原工具组配对身份保留于metadata；每页复核逐消息权限和墓碑，审计记录永远不会按call_id猜测原始SourceRef。";
+pub(super) const DESCRIPTION: &str = concat!(
+    "恢复历史原文，元数据与正文分离。run是执行尝试ID；",
+    "call是该run内工具审计ID，绝非稳定消息ID。",
+    "传call时part默认output，可选arguments/error；无call时part默认content，",
+    "message_start为0-based原文序号、message_limit最多20；",
+    "也可message传稳定消息ID。",
+    "offset/limit单位为Unicode标量，默认0/4096、最多8192。",
+    "返回metadata、原文text、complete、next_offset、version；",
+    "续页回传version可检测SourceChanged。",
+    "例：{\"run\":19,\"call\":\"read_1\",\"part\":\"output\",\"limit\":1024}；",
+    "无call例：{\"run\":19,\"message_start\":0,\"message_limit\":1}。",
+    "原工具组配对身份保留于metadata；每页复核逐消息权限和墓碑，",
+    "审计记录永远不会按call_id猜测原始SourceRef。",
+);
 
 pub(super) fn schema() -> Value {
     json!({
@@ -64,11 +77,33 @@ impl Engine {
             {
                 return Err(Error::InvalidArguments("call与消息选择器互斥".into()));
             }
-            // ToolExecution没有稳定source字段，保守复核整个Run的来源，绝不反查同名call。
+            // 审计缺少逐条 SourceRef，故整个 Run 的审计都须有已发布的配对
+            // 原文覆盖。仅有用户消息、旧 run=None 或尚在途的审计均拒绝；
+            // 待 Worker 发布完整工具组后重读，绝不按 call_id 猜来源。
+            let mut paired_sources = 0;
             for (ordinal, message) in session.messages.iter().enumerate() {
                 if message.run == Some(run) {
                     self.history_source(agent, task, session, ordinal)?;
+                    if session
+                        .recovery
+                        .sources
+                        .iter()
+                        .any(|entry| entry.ordinal == ordinal && entry.reference.call.is_some())
+                    {
+                        paired_sources += 1;
+                    }
                 }
+            }
+            let audits = self
+                .snapshot
+                .tools
+                .iter()
+                .filter(|entry| entry.run == run)
+                .count();
+            if paired_sources == 0 || paired_sources < audits {
+                return Err(Error::PermissionDenied(
+                    "history audit source unavailable".into(),
+                ));
             }
             let execution = self
                 .snapshot
@@ -192,71 +227,6 @@ fn raw_value(value: Option<&Value>) -> Result<String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn page(text: &str, args: Value) -> Value {
-        let result = paginate(
-            json!({"run": 19, "call": "read"}),
-            vec![],
-            "output",
-            text,
-            &args,
-        )
-        .unwrap();
-        let Authorization::Special(value) = result else {
-            panic!("history must produce structured data");
-        };
-        value
-    }
-
-    #[test]
-    fn raw_output_json_is_encoded_once_and_version_checked() {
-        let text = "中文😀\r\n\"quoted\"";
-        assert_eq!(raw_value(Some(&json!(text))).unwrap(), text);
-        let object = json!({"text": text, "complete": false});
-        let raw = raw_value(Some(&object)).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), object);
-        let first = page(&raw, json!({"limit": 4}));
-        let second = page(
-            &raw,
-            json!({
-                "offset": 4, "version": first["version"]
-            }),
-        );
-        assert_eq!(
-            format!(
-                "{}{}",
-                first["text"].as_str().unwrap(),
-                second["text"].as_str().unwrap()
-            ),
-            raw
-        );
-        assert!(matches!(
-            paginate(
-                json!({"run": 19, "call": "read"}),
-                vec![],
-                "output",
-                "changed",
-                &json!({"version": first["version"]})
-            ),
-            Err(Error::SourceChanged { .. })
-        ));
-    }
-
-    #[test]
-    fn error_body_preserves_type_and_fields() {
-        let error = Error::SourceChanged {
-            expected: "before".into(),
-            actual: "after".into(),
-        };
-        let raw = serde_json::to_string(&error).unwrap();
-        let result = page(&raw, json!({"limit": 8192}));
-        let restored: Error = serde_json::from_str(result["text"].as_str().unwrap()).unwrap();
-        assert_eq!(restored, error);
-    }
-}
 fn selection(session: &Session, args: &Value) -> Result<(usize, usize)> {
     let start = if let Some(id) = args["message"].as_u64() {
         if args.get("message_start").is_some() {
@@ -344,3 +314,7 @@ fn paginate(
         "next_offset": (next < total).then_some(next)}),
     ))
 }
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

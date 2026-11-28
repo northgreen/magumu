@@ -70,8 +70,17 @@ async fn reply(socket: &mut TcpStream, step: usize) {
     let end = json!({"choices": [{"delta": {}, "finish_reason":
         if has_call { "tool_calls" } else { "stop" }}]});
     let body = format!("data: {event}\n\ndata: {end}\n\ndata: [DONE]\n\n");
-    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes())
-        .await.unwrap();
+    let response = format!(
+        concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/event-stream\r\n",
+            "Content-Length: {}\r\n",
+            "Connection: close\r\n\r\n{}"
+        ),
+        body.len(),
+        body
+    );
+    socket.write_all(response.as_bytes()).await.unwrap();
 }
 #[tokio::test(flavor = "current_thread")]
 async fn loopback_model_observes_resource_data_without_system_mutation() {

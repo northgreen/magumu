@@ -238,6 +238,7 @@ fn validate_document(value: &Value, path: &Path, final_layer: bool) -> SourceRes
         })
         .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
 }
+
 fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
     if let Some(paths) = layer
         .pointer_mut("/skills/paths")
@@ -336,3 +337,7 @@ fn builtin_merge_policy() -> &'static composition_config::MergePolicy {
             .merge_policy()
     })
 }
+
+#[cfg(test)]
+#[path = "configuration_provider_tests.rs"]
+mod provider_schema_regressions;

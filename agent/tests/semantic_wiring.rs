@@ -185,11 +185,10 @@ async fn serve(listener: tokio::net::TcpListener, counter: Rc<Cell<u32>>) {
 fn configuration(base: &str) -> Config {
     let mut config = Config::demo();
     config.roles[0].confirm_write = false;
-    config.roles[0]
-        .tools
-        .extend(["ctx_memory".into(), "ctx_search".into()]);
-    config.roles[0].tools.sort();
-    config.roles[0].tools.dedup();
+    // 仅冻结本场景使用的知识工具，避免无关Schema触发预算重建边界。
+    config.roles[0].tools = ["ctx_memory", "ctx_search", "ctx_reduce"]
+        .map(String::from)
+        .into();
     config.providers = vec![ProviderConfig {
         name: "local".into(),
         adapter: components::adapter::OPENAI.into(),
