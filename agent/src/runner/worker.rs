@@ -611,6 +611,7 @@ impl Worker {
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        let resource_permit = crate::resources::admission::prepare(self, &spec, &call).await?;
         let (tx, mut rx) = mpsc::channel(16);
         let (client, run, call_id) = (self.client.clone(), self.run, call.id.clone());
         let progress = tokio::task::spawn_local(async move {
@@ -657,7 +658,8 @@ impl Worker {
                                     Permission::Write | Permission::Execute
                                 ) && !check_spec.name.starts_with("resource.")
                                 {
-                                    crate::resources::admit(&client.application(), run).await?;
+                                    crate::resources::admission::check(
+                                        &client.application(), run, resource_permit).await?;
                                 }
                                 Ok(())
                             }

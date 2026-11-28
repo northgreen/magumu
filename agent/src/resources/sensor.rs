@@ -39,7 +39,7 @@ pub struct ProcessObservation {
 }
 /// 规范化根并去除重叠；调用方必须先授予这些根。
 pub fn canonical_roots(roots: &[PathBuf]) -> std::io::Result<Vec<PathBuf>> {
-    let mut roots = roots
+    let roots = roots
         .iter()
         .map(std::fs::canonicalize)
         .collect::<std::io::Result<Vec<_>>>()?;

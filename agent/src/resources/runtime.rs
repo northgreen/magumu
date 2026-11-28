@@ -58,13 +58,6 @@ pub(crate) async fn child(application: &Application, run: crate::Id, pid: u32) -
     let closed = scope.close().await.map_err(bridge);
     result.and(closed)
 }
-/// 锁后准入读取已缓存事实，目录扫描由独立监控驱动。
-pub(crate) async fn admit(application: &Application, run: crate::Id) -> Result<()> {
-    let (scope, client) = bound(application, run).await?;
-    let result = client.admit().await.map_err(bridge)?.map_err(failure);
-    let closed = scope.close().await.map_err(bridge);
-    result.and(closed)
-}
 /// 执行与监控同属真实 Run；停止后等待采样完成，再释放预留。
 pub(crate) async fn run(worker: &Worker) -> Result<()> {
     let application = worker.client.application();

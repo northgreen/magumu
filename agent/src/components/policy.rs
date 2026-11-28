@@ -103,6 +103,17 @@ impl PermissionControl {
 }
 #[component_interface(namespace = "agent", name = "policy", version = 2)]
 impl PolicyService {
+    /// 资源风险确认始终进入真实Question，不接受YOLO或模型自行批准。
+    pub async fn resource_confirmation(&self, context: GuestContext,
+        input: Request, reason: crate::resources::ResourceError)
+        -> composition_compat::Result<Result<AuthorizationReply>> {
+        let (reply, answer) = oneshot::channel();
+        self.client.tx.send(Input::Worker(WorkerEvent::ResourceQuestion {
+            run: input.run, spec: input.spec, call: input.call, reason, reply,
+        })).await.map_err(foreign)?;
+        let decision = answer.await.map_err(foreign)?;
+        export_decision(&self.executor, context, decision)
+    }
     pub async fn authorize(
         &self,
         context: GuestContext,
@@ -408,5 +419,30 @@ pub(crate) async fn authorize(
                 crate::protocol::json(value).map_err(bridge)?,
             ))
         }
+    }
+}
+/// 复用原回答对象、取消观察和持久化确认，不创建第二套批准状态。
+pub(crate) async fn resource_confirmation(client: &Client, run: Id,
+    spec: ToolSpec, call: ToolCall, reason: crate::resources::ResourceError)
+    -> Result<PendingAnswer> {
+    let scope = client.application().scope("policy.resource", vec![INTERFACE.into()])
+        .await.map_err(bridge)?;
+    let object = scope.require(INTERFACE).await.map_err(bridge)?;
+    let policy = PolicyServiceClient::new(object, scope.context()).map_err(bridge)?;
+    let result = policy.resource_confirmation(Request {
+        run, spec, call, approved: false,
+    }, reason).await.map_err(bridge)?;
+    match result {
+        Ok(AuthorizationReply::Question { answer }) => Ok(PendingAnswer {
+            scope, object: answer.object,
+        }),
+        Ok(_) => {
+            scope.close().await.map_err(bridge)?;
+            Err(Error::Protocol("资源确认未返回Question".into()))
+        },
+        Err(error) => {
+            scope.close().await.map_err(bridge)?;
+            Err(error)
+        },
     }
 }

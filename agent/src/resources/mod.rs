@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod boundary_tests;
 mod child_wait;
+pub(crate) mod admission;
 mod config;
 pub(crate) use child_wait::wait_child;
 #[cfg(test)]
@@ -20,7 +21,7 @@ mod tests;
 mod tools;
 pub use config::ResourceSettings;
 pub use ledger::{Owner, ResourceError, Status};
-pub(crate) use runtime::{admit, boundary, child, install, run};
+pub(crate) use runtime::{boundary, child, install, run};
 pub use service::{
     ResourceBudget, ResourceBudgetClient, ResourceBudgetInputs, ResourceScope, ResourceScopeClient,
 };

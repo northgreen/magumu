@@ -240,6 +240,19 @@ impl ResourceScope {
     pub fn admit(&self) -> composition_compat::Result<Result<(), ResourceError>> {
         Ok(self.state.borrow().admit(self.run))
     }
+    /// 单独刷新statvfs事实；工具准入和人工清理复核无需重扫目录树。
+    pub async fn capacity(&self) -> composition_compat::Result<()> {
+        let roots = self.state.borrow().roots.clone();
+        let values = tokio::task::spawn_blocking(move ||
+            sensor::filesystem_available(&roots)).await
+            .map_err(|_| composition_compat::Error::Closed)?;
+        let mut ledger = self.state.borrow_mut();
+        ledger.global.disk.filesystem_available_bytes = values.clone();
+        for sample in ledger.samples.values_mut() {
+            sample.disk.filesystem_available_bytes = values.clone();
+        }
+        Ok(())
+    }
     /// 共享低频采样；单池串行且扫描在 blocking 线程，UI线程只交换事实。
     pub async fn sample(&self) -> composition_compat::Result<()> {
         sampling::sample(self.state.clone(), self.sampling.clone()).await

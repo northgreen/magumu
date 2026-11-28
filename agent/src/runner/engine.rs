@@ -9,6 +9,11 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    ResourceQuestion {
+        run: Id, spec: ToolSpec, call: ToolCall,
+        reason: crate::resources::ResourceError,
+        reply: oneshot::Sender<Result<Authorization>>,
+    },
     ResourceRecord {
         status: crate::resources::Status,
         reply: oneshot::Sender<Result<()>>,
@@ -151,6 +156,7 @@ impl Engine {
         if matches!(
             event,
             WorkerEvent::Authorize { .. }
+                | WorkerEvent::ResourceQuestion { .. }
                 | WorkerEvent::Knowledge { .. }
                 | WorkerEvent::Prepare { .. }
                 | WorkerEvent::Compartments { .. }
@@ -162,6 +168,23 @@ impl Engine {
             return;
         }
         match event {
+            WorkerEvent::ResourceQuestion { run, spec, call, reason, reply } => {
+                let result = self.check_tool_authority(run, &spec).and_then(|()| {
+                    if call.name != spec.name || !matches!(reason,
+                        crate::resources::ResourceError::DiskLow
+                            | crate::resources::ResourceError::ObservationUnknown)
+                    { return Err(Error::InvalidArguments("资源确认边界无效".into())); }
+                    let label = match reason {
+                        crate::resources::ResourceError::DiskLow => "文件系统可用空间低于保底",
+                        _ => "平台容量观测能力缺失，实际可用空间未知",
+                    };
+                    self.interaction(run, InteractionKind::Question {
+                        question: format!("资源准入：{label}。allow_once仅批准当前工具一次；recheck在清理后重新测量；deny拒绝。本次批准仍受角色、任务租约和工具代次约束"),
+                        options: vec!["allow_once".into(), "recheck".into(), "deny".into()],
+                    })
+                });
+                self.confirm(reply, result);
+            }
             WorkerEvent::ResourceRecord { status, reply } => {
                 let run = status.owner.run;
                 let valid = self.snapshot.runs.get(&run).is_some_and(|execution| {

@@ -436,7 +436,7 @@ impl Engine {
         self.waiting_approvals.insert(id, (spec, call));
         Ok(result)
     }
-    fn interaction(&mut self, run: Id, kind: InteractionKind) -> Result<Authorization> {
+    pub(crate) fn interaction(&mut self, run: Id, kind: InteractionKind) -> Result<Authorization> {
         let r = self.snapshot.runs[&run].clone();
         let id = self.id();
         let (tx, rx) = oneshot::channel();
