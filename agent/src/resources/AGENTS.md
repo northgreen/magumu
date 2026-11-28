@@ -9,6 +9,7 @@
 - 文件扫描在blocking池中执行，单应用串行扫描，同根共享缓存；使用symlink_metadata，跳过特殊文件，Unix硬链接按设备号/inode去重
 - Linux宿主RSS/CPU来自proc，内置process.exec使用真实spawn登记PID和出生时间，再采样可归属子树；空登记和平台缺少能力保持None，禁止分摊宿主用量伪造agent精确内存
 - 提醒进入既有通知队列，模型轮次开始前追加普通user数据；system前缀及在途模型请求保持冻结
+- monitor.rs的任务句柄归ResourceBudget真实代次持有，初始化登记core逆操作；停止/退役会取消并等待已接受扫描排空。观察端故障使代次保持Faulted并保留预留与物理责任，健康退役通过真实端点归零验收
 - 申请、扩容、释放和告警事实进入Snapshot.resources并等待Journal检查点；恢复保留实际观测并将中断Run预留释放、观测标记stale，绝不重放工具
 - 大树使用跨采样目录游标，单批最多打开256层目录；完整基线缺失时新增量为空，禁止将部分扫描当作零新增
 - shared_roots只接受可信配置中的绝对根，global_disk统一规范全部工作区与共享根，用同一游标和inode集合跨根去重。重叠根合并后只有一个全局扫描缓存；分批刷新保留上一完整总量并标partial

@@ -10,7 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
     ResourceQuestion {
-        run: Id, spec: ToolSpec, call: ToolCall,
+        run: Id,
+        spec: ToolSpec,
+        call: ToolCall,
         reason: crate::resources::ResourceError,
         reply: oneshot::Sender<Result<Authorization>>,
     },
@@ -168,7 +170,13 @@ impl Engine {
             return;
         }
         match event {
-            WorkerEvent::ResourceQuestion { run, spec, call, reason, reply } => {
+            WorkerEvent::ResourceQuestion {
+                run,
+                spec,
+                call,
+                reason,
+                reply,
+            } => {
                 let result = self.check_tool_authority(run, &spec).and_then(|()| {
                     if call.name != spec.name || !matches!(reason,
                         crate::resources::ResourceError::DiskLow

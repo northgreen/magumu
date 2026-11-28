@@ -18,6 +18,7 @@ pub(crate) async fn install(application: &Application, mut config: ResourceSetti
     }
     application
         .install::<ResourceBudget>(ResourceBudgetInputs {
+            lifecycle: Default::default(),
             state: Rc::new(RefCell::new(ledger::Ledger::new(config))),
             sampling: Arc::new(tokio::sync::Mutex::new(())),
             executor: application.executor(),
@@ -76,64 +77,35 @@ pub(crate) async fn run(worker: &Worker) -> Result<()> {
         lease: worker.resource_lease,
     };
     let bound = admin.open(owner).await.map_err(bridge)?.map_err(failure)?;
-    let monitor_client =
-        ResourceScopeClient::new(bound.object.clone(), scope.context()).map_err(bridge)?;
     let client = ResourceScopeClient::new(bound.object, scope.context()).map_err(bridge)?;
     checkpoint(
         &worker.client,
         client.status().await.map_err(bridge)?.map_err(failure)?,
     )
     .await?;
-    let stop = tokio_util::sync::CancellationToken::new();
-    let monitor = tokio::task::spawn_local(monitor(
+    let observer = super::monitor::observer(
         worker.client.clone(),
         worker.run,
-        monitor_client,
-        stop.clone(),
-    ));
+        &application.executor(),
+        scope.context(),
+    )
+    .map_err(bridge)?;
+    admin
+        .start_monitor(worker.run, observer)
+        .await
+        .map_err(bridge)?;
     let result = worker.loop_run().await;
-    stop.cancel();
-    let monitored = monitor.await.map_err(|_| Error::Interrupted)?;
+    let monitored = admin.stop_monitor(worker.run).await.map_err(bridge);
+    if let Err(error) = monitored {
+        scope.close().await.map_err(bridge)?;
+        return Err(error);
+    }
     let released = client.release().await.map_err(bridge)?.map_err(failure);
     if let Ok(status) = &released {
         checkpoint(&worker.client, status.clone()).await?;
     }
     let closed = scope.close().await.map_err(bridge);
-    result.and(monitored).and(released.map(|_| ())).and(closed)
-}
-async fn monitor(
-    client: crate::Client,
-    run: crate::Id,
-    resource: ResourceScopeClient,
-    stop: tokio_util::sync::CancellationToken,
-) -> Result<()> {
-    let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
-    loop {
-        tokio::select! {
-            biased;
-            _ = stop.cancelled() => return Ok(()),
-            _ = interval.tick() => {}
-        }
-        resource.sample().await.map_err(bridge)?;
-        if let Some((revision, active)) = resource.poll_alert().await.map_err(bridge)? {
-            client
-                .tx
-                .send(crate::coordinator::Input::Worker(
-                    WorkerEvent::ResourceNotice {
-                        run,
-                        revision,
-                        active,
-                    },
-                ))
-                .await
-                .map_err(|_| Error::Interrupted)?;
-            checkpoint(
-                &client,
-                resource.status().await.map_err(bridge)?.map_err(failure)?,
-            )
-            .await?;
-        }
-    }
+    result.and(released.map(|_| ())).and(closed)
 }
 /// 请求和扩容确认等待既有Journal检查点，模型仅在持久确认后取得成功结果。
 pub(super) async fn checkpoint(client: &crate::Client, status: Status) -> Result<()> {

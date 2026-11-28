@@ -9,7 +9,10 @@ use tokio::sync::Mutex;
 
 /// 应用级资源权威；只能由可信宿主装配，模型没有管理入口。
 #[derive(composition_host::Component)]
+#[component(initialize = super::monitor::initialize)]
 pub struct ResourceBudget {
+    #[input]
+    pub(super) lifecycle: Rc<monitor::Lifecycle>,
     #[input]
     pub(super) state: Rc<RefCell<Ledger>>,
     #[input]
@@ -19,6 +22,21 @@ pub struct ResourceBudget {
 }
 #[component_interface(namespace = "agent", name = "resource_budget", version = 1)]
 impl ResourceBudget {
+    /// 监控任务由提供者真实代次持有，调用方只持有停止能力。
+    pub fn start_monitor(
+        &self,
+        context: GuestContext,
+        run: crate::Id,
+        observer: ObjectRef<ResourceObserver>,
+    ) -> composition_compat::Result<()> {
+        let observer = monitor::ResourceObserverClient::new(observer.object, context)?;
+        self.lifecycle
+            .start(run, self.state.clone(), self.sampling.clone(), observer)
+    }
+    /// 停止并等待真实监控任务及已接受的blocking批次，保留故障责任。
+    pub async fn stop_monitor(&self, run: crate::Id) -> composition_compat::Result<()> {
+        self.lifecycle.stop(run).await
+    }
     /// 宿主使用冻结的真实身份开户；同一 Run 重复调用保留原预留。
     pub async fn open(
         &self,
@@ -243,8 +261,8 @@ impl ResourceScope {
     /// 单独刷新statvfs事实；工具准入和人工清理复核无需重扫目录树。
     pub async fn capacity(&self) -> composition_compat::Result<()> {
         let roots = self.state.borrow().roots.clone();
-        let values = tokio::task::spawn_blocking(move ||
-            sensor::filesystem_available(&roots)).await
+        let values = tokio::task::spawn_blocking(move || sensor::filesystem_available(&roots))
+            .await
             .map_err(|_| composition_compat::Error::Closed)?;
         let mut ledger = self.state.borrow_mut();
         ledger.global.disk.filesystem_available_bytes = values.clone();

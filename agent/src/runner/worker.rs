@@ -659,7 +659,11 @@ impl Worker {
                                 ) && !check_spec.name.starts_with("resource.")
                                 {
                                     crate::resources::admission::check(
-                                        &client.application(), run, resource_permit).await?;
+                                        &client.application(),
+                                        run,
+                                        resource_permit,
+                                    )
+                                    .await?;
                                 }
                                 Ok(())
                             }

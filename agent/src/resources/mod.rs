@@ -1,13 +1,17 @@
 //! 资源申请、共享事实及安全边界提醒；所有生产调用经 core 组件。
+pub(crate) mod admission;
 #[cfg(test)]
 mod boundary_tests;
 mod child_wait;
-pub(crate) mod admission;
 mod config;
+mod monitor;
 pub(crate) use child_wait::wait_child;
+pub use monitor::ResourceObserver;
 #[cfg(test)]
 mod child_tests;
 mod ledger;
+#[cfg(test)]
+mod lifecycle_tests;
 mod process;
 mod runtime;
 mod sampling;

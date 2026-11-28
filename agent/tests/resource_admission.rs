@@ -1,25 +1,36 @@
 //! 真实statvfs低于配置保底时的人工确认、YOLO边界与取消。
 use magumu_agent::*;
 use serde_json::json;
-use std::{collections::{BTreeMap, VecDeque}, num::NonZeroU64, rc::Rc,
-    cell::RefCell, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    num::NonZeroU64,
+    rc::Rc,
+    time::Duration,
+};
 
 async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if predicate(&snapshot) { return snapshot; }
+            if predicate(&snapshot) {
+                return snapshot;
+            }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-    }).await.unwrap()
+    })
+    .await
+    .unwrap()
 }
 #[tokio::test(flavor = "current_thread")]
 async fn low_capacity_asks_despite_yolo_and_single_call_approval_is_durable() {
-    tokio::task::LocalSet::new().run_until(async {
-        for answer in ["allow_once", "deny", "cancel"] {
-            scenario(answer).await;
-        }
-    }).await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for answer in ["allow_once", "deny", "cancel"] {
+                scenario(answer).await;
+            }
+        })
+        .await;
 }
 async fn scenario(answer: &str) {
     let root = tempfile::tempdir().unwrap();
@@ -29,47 +40,115 @@ async fn scenario(answer: &str) {
     let tools = Tools::in_application(application.clone());
     let _registered = tools.builtins().unwrap();
     let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
-        Ok(vec![ModelEvent::Call(ToolCall { id: "risk-write".into(),
-            name: "fs.patch".into(), arguments: json!({
-                "path": "proof", "expected": "", "replacement": "approved",
-            }) }), ModelEvent::Finished]),
+        Ok(vec![
+            ModelEvent::Call(ToolCall {
+                id: "risk-write".into(),
+                name: "fs.patch".into(),
+                arguments: json!({
+                    "path": "proof", "expected": "", "replacement": "approved",
+                }),
+            }),
+            ModelEvent::Finished,
+        ]),
         Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
     ]))));
     let mut config = Config::demo();
     config.agent.resources.filesystem_floor_bytes = NonZeroU64::new(u64::MAX).unwrap();
     config.agent.roles[0].confirm_write = false;
-    let client = start_in_application(application.clone(), config,
-        BTreeMap::from([("test".into(), model)]), tools, journal, recovered).unwrap();
-    let agent = client.command(Command::CreateAgent { name: "resource-risk".into(),
-        role: "implementer".into(), model: "test".into(),
-        workspace: root.path().into() }).await.unwrap();
-    client.command(Command::SetYolo { scope: ApprovalScope::Agent(agent),
-        enabled: true }).await.unwrap();
-    let task = client.command(Command::CreateTask { title: "resource-risk".into(),
-        acceptance: "explicit user decision".into(), parent: None,
-        dependencies: vec![] }).await.unwrap();
-    client.command(Command::Assign { task, agent, revision: 0 }).await.unwrap();
-    let pending = wait(&client, |snapshot| snapshot.interactions.values()
-        .any(|interaction| interaction.answer.is_none() && !interaction.expired)).await;
+    let client = start_in_application(
+        application.clone(),
+        config,
+        BTreeMap::from([("test".into(), model)]),
+        tools,
+        journal,
+        recovered,
+    )
+    .unwrap();
+    let agent = client
+        .command(Command::CreateAgent {
+            name: "resource-risk".into(),
+            role: "implementer".into(),
+            model: "test".into(),
+            workspace: root.path().into(),
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::SetYolo {
+            scope: ApprovalScope::Agent(agent),
+            enabled: true,
+        })
+        .await
+        .unwrap();
+    let task = client
+        .command(Command::CreateTask {
+            title: "resource-risk".into(),
+            acceptance: "explicit user decision".into(),
+            parent: None,
+            dependencies: vec![],
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::Assign {
+            task,
+            agent,
+            revision: 0,
+        })
+        .await
+        .unwrap();
+    let pending = wait(&client, |snapshot| {
+        snapshot
+            .interactions
+            .values()
+            .any(|interaction| interaction.answer.is_none() && !interaction.expired)
+    })
+    .await;
     assert!(!root.path().join("proof").exists());
     let interaction = pending.interactions.values().next().unwrap();
     match &interaction.kind {
         InteractionKind::Question { question, options } => {
             assert!(question.contains("低于保底"));
             assert!(options.iter().any(|option| option == "allow_once"));
-        },
+        }
         _ => panic!("低空间必须显示独立风险Question"),
     }
-    assert!(pending.resources.values().next().unwrap().global_disk
-        .filesystem_available_bytes.iter().all(Option::is_some));
+    assert!(
+        pending
+            .resources
+            .values()
+            .next()
+            .unwrap()
+            .global_disk
+            .filesystem_available_bytes
+            .iter()
+            .all(Option::is_some)
+    );
     if answer == "cancel" {
-        client.command(Command::Cancel { task, revision: pending.tasks[&task].revision, cascade: false })
-            .await.unwrap();
-        wait(&client, |snapshot| snapshot.tasks[&task].state == TaskState::Cancelled).await;
+        client
+            .command(Command::Cancel {
+                task,
+                revision: pending.tasks[&task].revision,
+                cascade: false,
+            })
+            .await
+            .unwrap();
+        wait(&client, |snapshot| {
+            snapshot.tasks[&task].state == TaskState::Cancelled
+        })
+        .await;
     } else {
-        client.command(Command::Answer { interaction: interaction.id,
-            answer: answer.into() }).await.unwrap();
-        wait(&client, |snapshot| snapshot.tasks[&task].state == TaskState::AwaitingReview).await;
+        client
+            .command(Command::Answer {
+                interaction: interaction.id,
+                answer: answer.into(),
+            })
+            .await
+            .unwrap();
+        wait(&client, |snapshot| {
+            snapshot.tasks[&task].state == TaskState::AwaitingReview
+        })
+        .await;
     }
     assert_eq!(root.path().join("proof").exists(), answer == "allow_once");
     client.shutdown().await.unwrap();
@@ -78,6 +157,15 @@ async fn scenario(answer: &str) {
     let (_journal, recovered) = Journal::open(&state.path().join("journal")).unwrap();
     assert!(recovered.resources.values().all(|status| status.released));
     if answer != "cancel" {
-        assert_eq!(recovered.interactions.values().next().unwrap().answer.as_deref(), Some(answer));
+        assert_eq!(
+            recovered
+                .interactions
+                .values()
+                .next()
+                .unwrap()
+                .answer
+                .as_deref(),
+            Some(answer)
+        );
     }
 }
