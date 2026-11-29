@@ -59,6 +59,10 @@ impl Catalog {
             Some("images"),
         )?;
         catalog.mount(
+            Definition::typed::<magumu_mcp::Settings>("mcp").map_err(configuration_error)?,
+            Some("mcp"),
+        )?;
+        catalog.mount(
             Definition::typed::<crate::sources::skills::Settings>("skills")
                 .map_err(configuration_error)?,
             Some("skills"),

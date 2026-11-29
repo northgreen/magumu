@@ -347,6 +347,7 @@ async fn run() -> Result<()> {
             (Journal::memory(), Snapshot::default())
         };
         let _registrations = tools.builtins()?;
+        magumu::mcp::install(&application, tools.clone(), configuration.mcp().await?).await?;
         let default_role = config.default_role()?.name.clone();
         let default_workspace = workspace.clone();
         let manifests = config.components.clone();
@@ -512,6 +513,7 @@ async fn run() -> Result<()> {
                     )
                     .await?;
                     sources::commands::install(&setup_application, &parent).await?;
+                    magumu::mcp::commands::install(&setup_application, &parent).await?;
                     sources::skills::commands::install(&setup_application, &parent, skill_client)
                         .await?;
                     magumu::model_discovery::commands::install(

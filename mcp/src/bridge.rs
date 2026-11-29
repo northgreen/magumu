@@ -9,9 +9,10 @@ use rmcp::model::{CallToolRequestParams, CallToolResult, PaginatedRequestParams}
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
+    sync::Arc,
 };
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
@@ -23,6 +24,7 @@ struct Connected {
     session: Slot,
     registrations: BTreeMap<String, Registration>,
     candidates: BTreeMap<String, ToolSpec>,
+    revision: Rc<Cell<u64>>,
 }
 
 /// 由受管MCP组件持有；工具代次完全复用Tools的注册回执。
@@ -30,14 +32,20 @@ pub struct Bridge {
     tools: Tools,
     store: AttachmentStore,
     servers: RefCell<BTreeMap<String, Connected>>,
+    notify: Arc<tokio::sync::Notify>,
 }
 impl Bridge {
+    /// 发布批准后的受管工具服务；不执行远端工具。
+    pub async fn ready(&self) -> Result<()> {
+        self.tools.ready().await
+    }
     /// 只接收组合根的目录和附件，不创建Application或Coordinator。
     pub fn new(tools: Tools, store: AttachmentStore) -> Self {
         Self {
             tools,
             store,
             servers: RefCell::new(BTreeMap::new()),
+            notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -51,7 +59,10 @@ impl Bridge {
         if server.is_empty() || server.len() > 128 || self.servers.borrow().contains_key(&server) {
             return Err(Error::Configuration("MCP服务器身份重复或无效".into()));
         }
-        let session = Session::connect(settings, cancel).await.map_err(protocol)?;
+        let session = Session::connect_notifying(settings, cancel, self.notify.clone())
+            .await
+            .map_err(protocol)?;
+        let initial_revision = session.catalog_revision();
         let candidates = match discover(&server, &session, cancel).await {
             Ok(candidates) => candidates,
             Err(error) => {
@@ -59,13 +70,19 @@ impl Bridge {
                 return Err(error);
             }
         };
+        if session.catalog_revision() != initial_revision {
+            session.close().await.map_err(protocol)?;
+            return Err(Error::InvalidTransition("MCP初始目录已变化".into()));
+        }
         let specs = candidates.values().cloned().collect();
+        let revision = Rc::new(Cell::new(session.catalog_revision()));
         self.servers.borrow_mut().insert(
             server,
             Connected {
                 session: Rc::new(RwLock::new(Some(session))),
                 registrations: BTreeMap::new(),
                 candidates,
+                revision,
             },
         );
         Ok(specs)
@@ -77,6 +94,14 @@ impl Bridge {
         let connected = servers
             .get_mut(server)
             .ok_or_else(|| Error::Unknown("MCP服务器".into()))?;
+        let guard = connected
+            .session
+            .try_read()
+            .map_err(|_| Error::InvalidTransition("MCP服务器正在退役".into()))?;
+        let session = guard.as_ref().ok_or(Error::Interrupted)?;
+        if session.catalog_revision() != connected.revision.get() {
+            return Err(Error::InvalidTransition("MCP候选目录已失效".into()));
+        }
         for (remote, spec) in &connected.candidates {
             if connected.registrations.contains_key(remote) {
                 continue;
@@ -88,6 +113,7 @@ impl Bridge {
                     remote: remote.clone(),
                     server: server.into(),
                     store: self.store.clone(),
+                    revision: connected.revision.clone(),
                 },
             )?;
             connected.registrations.insert(remote.clone(), registration);
@@ -110,7 +136,11 @@ impl Bridge {
         let slot = self.slot(server)?;
         let guard = slot.read().await;
         let session = guard.as_ref().ok_or(Error::Interrupted)?;
+        let revision = session.catalog_revision();
         let candidates = discover(server, session, cancel).await?;
+        if session.catalog_revision() != revision {
+            return Err(Error::InvalidTransition("MCP目录在刷新时变化".into()));
+        }
         let mut servers = self.servers.borrow_mut();
         let connected = servers.get_mut(server).ok_or(Error::Interrupted)?;
         connected
@@ -118,7 +148,31 @@ impl Bridge {
             .retain(|remote, _| candidates.get(remote) == connected.candidates.get(remote));
         let specs = candidates.values().cloned().collect();
         connected.candidates = candidates;
+        connected.revision.set(revision);
         Ok(specs)
+    }
+
+    /// 受管维护任务只响应服务器失效通知；新增候选继续等待显式批准。
+    pub(crate) async fn maintain(&self, cancel: CancellationToken) {
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                _ = self.notify.notified() => {}
+            }
+            let servers: Vec<_> = self.servers.borrow().keys().cloned().collect();
+            for server in servers {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                // 刷新失败保持旧批准失效，不用旧目录掩盖协议错误。
+                if self.refresh(&server, &cancel).await.is_err() {
+                    tracing::warn!(
+                        event = "mcp_catalog_refresh_failed",
+                        "MCP目录刷新失败，旧批准保持失效"
+                    );
+                }
+            }
+        }
     }
 
     /// 先撤回目录，后排空已接受请求并关闭真实进程；失败保持明确错误。
@@ -233,6 +287,7 @@ struct RemoteTool {
     remote: String,
     server: String,
     store: AttachmentStore,
+    revision: Rc<Cell<u64>>,
 }
 impl Tool for RemoteTool {
     fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
@@ -248,9 +303,13 @@ impl Tool for RemoteTool {
         let remote = self.remote.clone();
         let server = self.server.clone();
         let store = self.store.clone();
+        let revision = self.revision.clone();
         Box::pin(async move {
             let guard = slot.read().await;
             let session = guard.as_ref().ok_or(Error::Interrupted)?;
+            if session.catalog_revision() != revision.get() {
+                return Err(Error::ToolUnavailable("MCP目录已失效".into()));
+            }
             let arguments = args
                 .as_object()
                 .cloned()

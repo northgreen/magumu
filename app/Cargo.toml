@@ -9,6 +9,7 @@ tempfile.workspace = true
 magumu_knowledge = { path = "../knowledge" }
 magumu_agent.workspace = true
 magumu_acp = { path = "../acp" }
+magumu_mcp = { path = "../mcp" }
 magumu_tui.workspace = true
 composition_core.workspace = true
 composition_compat.workspace = true
@@ -28,6 +29,7 @@ tracing-appender.workspace = true
 
 [dev-dependencies]
 agent-client-protocol = "=5.6.1"
+reqwest.workspace = true
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile.workspace = true

@@ -78,7 +78,7 @@
   消息metadata只含block_count，避免正文块绕过分页重复传输。
   `tools.list`只发布当前主体工具目录，`tools.capabilities`解释当前主体的授权边界；
   两者均不发布宿主组件图。分页使用说明见`../app/TOOLS.md`。
-- `schema.rs`：明确支持的 JSON Schema 2020-12 子集；未知关键字属于注册错误
+- `schema.rs`：无方言的内置严格子集及显式Draft 2020-12标准校验。标准路径支持本地$defs/$ref、oneOf和条件组合，递归检查未知关键字与外部引用并拒绝；声明128KiB/64层/4096节点，编译缓存最多16项
 - `context.rs`：保守预算、不可变原始消息、完整工具组压缩、来源摘要值与版本、基于原始记录的分片摘要
 - `context/materialization*`：默认project以M0/M1与原文坐标重放稳定前缀，
   实时运行数据只在尾部。摘要追加软刷新M1，旧摘要修改/删除/规则/工具/

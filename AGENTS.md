@@ -26,6 +26,7 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 - `compat-lua/`：嵌入式 LuaJIT 后端，使用内置源码构建的 mlua，不启用 send；包名 `composition_lua`
 - `language-lua/`：可独立编译的Lua语言支持cdylib，包名composition_language_lua；app和agent正常依赖不链接解释器，须通过backend目标显式装配
 - `agent/`：角色、模型与工具循环、上下文、日志和多 agent 协调器；包名 `magumu_agent`。权限与恢复约束见 `agent/AGENTS.md`
+- `mcp/`：官方SDK协议边缘、受管服务器会话、工具目录与显式资源/prompt选择；包名`magumu_mcp`，所有工具复用agent Tools，不创建独立Application
 - `knowledge/`：独立SQLite项目事实、note、primer、实时授权检索和默认关闭的维护任务；包名`magumu_knowledge`，不修改业务Snapshot；约束见knowledge/AGENTS.md
 - `tui/`：Ratatui/Crossterm 全屏调度客户端及独立 Buffer/Window/Tab 框架；包名 `magumu_tui`。框架契约见 tui/src/framework/AGENTS.md，业务适配见 tui/src/workspace/AGENTS.md
 - `diagram-worker/`：不依赖agent/TUI的纯Rust Mermaid协议、布局与平台隔离；包名`magumu_diagram_worker`，二进制`magumu-diagram-worker`，与app邻接安装

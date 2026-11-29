@@ -51,6 +51,7 @@ async fn approved_tools_use_original_core_and_revoke_exact_generation() {
             app.install::<magumu_mcp::component::McpService>(
                 magumu_mcp::component::McpServiceInputs {
                     bridge: bridge.clone(),
+                    settings: Default::default(),
                 },
             )
             .await
@@ -104,6 +105,25 @@ async fn approved_tools_use_original_core_and_revoke_exact_generation() {
             assert_eq!(prompt[0].role, "user");
             assert_eq!(prompt[0].text, "仅供用户检查：受管工具");
 
+            bridge.refresh("local", &cancel).await.unwrap();
+            assert_eq!(tools.snapshot()[0].generation, spec.generation);
+            tools
+                .execute(
+                    spec,
+                    context(root.path()),
+                    serde_json::json!({"flag": "remove"}),
+                )
+                .await
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                while tools.available(spec) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(bridge.approve("local").unwrap().is_empty());
+
             bridge.close("local").await.unwrap();
             assert!(!tools.available(spec));
             assert!(matches!(
@@ -133,6 +153,7 @@ async fn root_shutdown_closes_owned_session_without_a_second_runtime() {
             app.install::<magumu_mcp::component::McpService>(
                 magumu_mcp::component::McpServiceInputs {
                     bridge: bridge.clone(),
+                    settings: Default::default(),
                 },
             )
             .await

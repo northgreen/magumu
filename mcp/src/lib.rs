@@ -17,8 +17,17 @@ use rmcp::{
     service::RunningService,
     transport::TokioChildProcess,
 };
-pub use settings::{Lifecycle, StdioSettings};
-use std::{future::Future, process::Stdio, time::Duration};
+pub use settings::{Lifecycle, ServerSettings, Settings, StdioSettings};
+use std::{
+    future::Future,
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 /// 连接边缘的错误分类；SDK错误文本和服务器消息不会自动进入日志。
@@ -49,14 +58,27 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 #[derive(Clone, Default)]
-struct Handler;
-impl ClientHandler for Handler {}
+struct Handler {
+    changes: Arc<AtomicU64>,
+    notify: Arc<Notify>,
+}
+impl ClientHandler for Handler {
+    async fn on_tool_list_changed(&self, _: rmcp::service::NotificationContext<RoleClient>) {
+        let _ = self
+            .changes
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |revision| {
+                revision.checked_add(1)
+            });
+        self.notify.notify_one();
+    }
+}
 
 /// 已建立的MCP连接。需要宿主保存在受管owner中，并显式close排空。
 ///
 /// SDK默认拒绝未声明的sampling等反向请求；此对象没有本地文件或模型权限。
 pub struct Session {
     service: RunningService<RoleClient, Handler>,
+    changes: Arc<AtomicU64>,
 }
 
 impl Session {
@@ -67,6 +89,15 @@ impl Session {
     pub async fn connect(
         settings: &StdioSettings,
         cancel: &CancellationToken,
+    ) -> Result<Self, Error> {
+        Self::connect_notifying(settings, cancel, Arc::new(Notify::new())).await
+    }
+
+    /// 目录通知仅唤醒宿主候选刷新；从未自动批准新增工具。
+    pub(crate) async fn connect_notifying(
+        settings: &StdioSettings,
+        cancel: &CancellationToken,
+        notify: Arc<Notify>,
     ) -> Result<Self, Error> {
         let command = command(settings)?;
         if cancel.is_cancelled() {
@@ -79,18 +110,28 @@ impl Session {
                 preferred_versions: vec![ProtocolVersion::V_2026_07_28],
             },
         };
-        let pending = Handler.serve_with_lifecycle(transport, mode);
+        let changes = Arc::new(AtomicU64::new(0));
+        let handler = Handler {
+            changes: changes.clone(),
+            notify,
+        };
+        let pending = handler.serve_with_lifecycle(transport, mode);
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),
             result = tokio::time::timeout(
                 Duration::from_millis(settings.startup_ms), pending,
             ) => match result {
-                Ok(Ok(service)) => Ok(Self { service }),
+                Ok(Ok(service)) => Ok(Self { service, changes }),
                 Ok(Err(_)) => Err(Error::Protocol),
                 Err(_) => Err(Error::StartupTimeout),
             },
         }
+    }
+
+    /// 已收到的目录失效序号；调用边缘同步拒绝尚未复核的旧批准。
+    pub fn catalog_revision(&self) -> u64 {
+        self.changes.load(Ordering::SeqCst)
     }
 
     /// 查询一页工具定义，不把服务器instructions写入系统提示词。

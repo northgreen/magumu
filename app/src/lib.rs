@@ -4,6 +4,8 @@
 pub mod configuration;
 pub mod default_agent;
 pub mod knowledge;
+/// MCP服务器的可信启动和用户管理命令。
+pub mod mcp;
 pub mod model_catalog;
 /// 显式模型发现与离线候选命令
 pub mod model_discovery;

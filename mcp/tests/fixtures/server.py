@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 marker = Path(sys.argv[1])
+hidden = False
 
 
 def send(identifier, result):
@@ -43,11 +44,18 @@ for line in sys.stdin:
             identifier,
             {
                 "resultType": "complete",
-                "tools": [
+                "tools": [] if hidden else [
                     {
                         "name": "echo",
                         "description": "回传文字",
-                        "inputSchema": {"type": "object", "properties": {}},
+                        "inputSchema": {
+                            "type": "object",
+                            "$defs": {"flag": {"oneOf": [
+                                {"type": "string", "minLength": 1},
+                                {"type": "null"}]}},
+                            "properties": {"flag": {"$ref": "#/$defs/flag"}},
+                            "additionalProperties": False,
+                        },
                     }
                 ]
             },
@@ -69,6 +77,11 @@ for line in sys.stdin:
         if request["params"]["name"] == "hang":
             marker.write_text("started")
         else:
+            marker.with_suffix(".calls").write_text(request["params"]["name"])
+            if request["params"].get("arguments", {}).get("flag") == "remove":
+                hidden = True
+                print(json.dumps({"jsonrpc": "2.0",
+                    "method": "notifications/tools/list_changed"}), flush=True)
             send(identifier, {"content": [{"type": "text", "text": "精确结果😀"}]})
     elif method == "notifications/cancelled":
         marker.write_text("cancelled")

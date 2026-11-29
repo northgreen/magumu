@@ -3,6 +3,25 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
+/// MCP所有者声明；空集合且服务器默认停用。
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// 静态服务器身份到连接声明的映射；仅可信配置来源可自动启动。
+    pub servers: BTreeMap<String, ServerSettings>,
+}
+
+/// 服务器连接与启动策略，凭据仅按环境变量名称引用。
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSettings {
+    /// 明确开启时才在应用启动连接；缺省停用，仍可由用户命令选择。
+    #[serde(default)]
+    pub enabled: bool,
+    /// stdio连接参数，argv原样传递，绝无shell展开。
+    pub stdio: StdioSettings,
+}
+
 /// MCP生命周期：旧版握手与逐请求发现协议明确区分。
 #[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
