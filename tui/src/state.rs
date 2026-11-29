@@ -42,6 +42,7 @@ impl Pane {
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
     pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
+    pub(crate) vcs_status: crate::components::vcs_status::Cache,
     pub(crate) vim_views:
         BTreeMap<(crate::framework::WindowId, crate::framework::BufferId), crate::vim::State>,
     pub(crate) scene_views: BTreeMap<
@@ -514,6 +515,7 @@ impl Ui {
             quitting: false,
             auto_assign: false,
             context_status: None,
+            vcs_status: crate::components::vcs_status::Cache::default(),
         }
     }
     pub(crate) fn set_commands(&mut self, commands: Vec<crate::commands::SlashCommand>) {

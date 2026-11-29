@@ -469,6 +469,9 @@ fn privileged(name: &str) -> bool {
             "knowledge.semantic",
             // 审计包含跨agent的请求正文与凭据过滤状态，仅可信宿主可管理。
             "network.audit",
+            // 目录可选择真实仓库，读写能力必须分别由可信宿主授予。
+            "vcs.directory",
+            "vcs.writable_directory",
             "configuration.control",
             "ui.desktop_control",
             "ui.desktop_engine",

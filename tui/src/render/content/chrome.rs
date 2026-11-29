@@ -172,7 +172,12 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                     },
                     "ui.statusbar",
                 ),
-                span(String::new(), "ui.statusbar"),
+                span(
+                    agent
+                        .map(|agent| format!(" {} ", ui.vcs_status.label(&agent.workspace)))
+                        .unwrap_or_else(|| " VCS — ".into()),
+                    "ui.mode",
+                ),
             ],
             "ui.statusbar",
         ),

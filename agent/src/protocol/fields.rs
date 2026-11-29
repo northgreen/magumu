@@ -98,7 +98,7 @@ impl<K: ProtocolField + Ord, V: ProtocolField> ProtocolField for BTreeMap<K, V> 
 }
 /// 路径始终携带原平台表示；Unix 原始字节与 Windows UTF-16 均无损。
 /// 外平台路径明确拒绝，不按本机分隔符重新解释，也不 lossy 替换字符。
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.path", version = 1)]
 pub enum PathValue {
     /// Unix 路径的原始字节表示

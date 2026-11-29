@@ -93,7 +93,7 @@ impl Client {
             .await
             .map_err(|_| Error::Interrupted)?;
         if let Command::CreateWorkspace { root, destination } = command {
-            create_worktree(&workspace_root(&root)?, &destination).await?;
+            crate::components::workspace::create(&self.application, root, destination).await?;
             return Ok(0);
         }
         let (tx, rx) = oneshot::channel();

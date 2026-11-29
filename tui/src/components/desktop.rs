@@ -163,6 +163,13 @@ impl DesktopSession {
             .await
             .map_err(bridge)?;
         state.borrow_mut().appearance = Some(appearance);
+        super::vcs_status::install(
+            &application,
+            &root.context(),
+            state.clone(),
+            changes.clone(),
+        )
+        .await?;
         super::desktop_service::install(
             &application,
             &root.context(),

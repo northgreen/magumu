@@ -170,7 +170,7 @@ async fn watch_providers(
         changes.send_modify(|_| {});
     }
 }
-async fn register_cleanup(
+pub(super) async fn register_cleanup(
     owner: &GuestContext,
     executor: &LocalExecutor,
     task: tokio::task::JoinHandle<()>,

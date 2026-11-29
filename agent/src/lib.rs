@@ -49,7 +49,9 @@ mod scheduler;
 pub mod schema;
 mod tools;
 mod types;
+pub mod vcs;
 mod workspace;
+pub use vcs::create_worktree;
 
 pub use composition_host::Application;
 pub use config::*;

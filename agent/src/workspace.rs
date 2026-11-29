@@ -89,34 +89,3 @@ pub fn resolve(root: &Path, relative: &str, create: bool) -> Result<PathBuf> {
     }
     Ok(resolved)
 }
-/// 在 destination 创建隔离 VCS 工作区，优先检测 JJ，否则调用 Git
-///
-/// 不重置现有文件；已存在目标为 Configuration，子进程失败为 Io
-/// 不隐式授予模型执行权限，可信宿主须在调用边缘授权
-pub async fn create_worktree(root: &Path, destination: &Path) -> Result<()> {
-    if destination.exists() {
-        return Err(Error::Configuration("worktree destination exists".into()));
-    }
-    let is_jj = tokio::process::Command::new("jj")
-        .arg("root")
-        .current_dir(root)
-        .output()
-        .await
-        .is_ok_and(|o| o.status.success());
-    let mut command = tokio::process::Command::new(if is_jj { "jj" } else { "git" });
-    command.current_dir(root);
-    if is_jj {
-        command.args(["workspace", "add"]).arg(destination);
-    } else {
-        command
-            .args(["worktree", "add", "--detach"])
-            .arg(destination);
-    }
-    let output = command.output().await?;
-    if !output.status.success() {
-        return Err(Error::Io(
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ));
-    }
-    Ok(())
-}

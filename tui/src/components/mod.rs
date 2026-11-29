@@ -40,6 +40,7 @@ pub mod surface;
 mod terminal;
 pub mod theme_provider;
 pub mod tool_presenters;
+pub(crate) mod vcs_status;
 mod window;
 mod workspace;
 pub use bridge::AgentBridge;

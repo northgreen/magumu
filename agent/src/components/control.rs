@@ -3,7 +3,11 @@ use crate::*;
 use composition_compat::{ExportObject, GuestContext, LocalExecutor, Object, component_interface};
 use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
-pub(crate) struct Cancellation(pub CancellationToken);
+/// 本地取消观察的所有权 guard；释放时唤醒所有受管等待。
+pub struct Cancellation(
+    /// 仅此调用的子 token，释放前可显式唤醒。
+    pub CancellationToken,
+);
 impl Drop for Cancellation {
     fn drop(&mut self) {
         self.0.cancel();
@@ -21,7 +25,8 @@ impl CancellationService {
         Ok(())
     }
 }
-pub(crate) fn export(
+/// 导出调用级取消观察者；原生 token 留在宿主，跨语言仅传递 Object。
+pub fn export(
     executor: &LocalExecutor,
     owner: GuestContext,
     parent: &CancellationToken,
