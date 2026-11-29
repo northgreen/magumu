@@ -98,20 +98,31 @@ pub(super) fn open(
 async fn close(state: Rc<State>) -> Result<()> {
     state.stop.cancel();
     let _closing = state.closing.lock().await;
+    if let Some(result) = observed_completion(&state) {
+        return result;
+    }
     let agents = state.agents.borrow().iter().copied().collect::<Vec<_>>();
     if agents.is_empty() {
         return Ok(());
     }
     for agent in &agents {
-        state
+        if let Err(error) = state
             .coordinator
             .cancel_current(*agent)
             .await
-            .map_err(foreign)??;
+            .map_err(foreign)?
+        {
+            return observed_completion(&state).unwrap_or(Err(error));
+        }
     }
     let mut after = None;
     loop {
-        let snapshot = state.coordinator.snapshot(after).await.map_err(foreign)??;
+        let snapshot = match state.coordinator.snapshot(after).await.map_err(foreign)? {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                return observed_completion(&state).unwrap_or(Err(error));
+            }
+        };
         if agents.iter().all(|id| {
             snapshot
                 .agents
@@ -123,6 +134,13 @@ async fn close(state: Rc<State>) -> Result<()> {
         }
         after = Some(snapshot.sequence);
     }
+}
+fn observed_completion(state: &State) -> Option<Result<()>> {
+    let result = state.coordinator.shutdown_result()?;
+    if result.is_ok() {
+        state.agents.borrow_mut().clear();
+    }
+    Some(result)
 }
 fn foreign(error: composition_compat::Error) -> crate::Error {
     crate::Error::Protocol(error.to_string())

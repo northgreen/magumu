@@ -72,6 +72,12 @@ pub struct Registration {
     name: String,
     generation: u64,
 }
+impl Registration {
+    /// 本回执独占的精确注册代次；同名替换后也保持原值。
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}
 impl Drop for Registration {
     fn drop(&mut self) {
         if let Some(registry) = self.registry.upgrade() {

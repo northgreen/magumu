@@ -3,14 +3,14 @@
 这些组件只在可信组合根显式安装，保留原 Application、Actor、Tools、附件、权限与 Journal 权威；模块输入不得携带宿主私有句柄
 
 - `tools`：类型化 ToolCallback、Invocation、ToolOutput 与 ToolControl。真实执行走原 Schema/代次/锁/实时授权链；ToolControl 进度受原通道背压，完成会唤醒取消观察，迟到进度返回 Closed
-- `tool_session`：组件 initialize 中取得 ToolRegistry.open 的回执，后续动态注册跨短命管理 scope 存活；显式 revoke 只撤销精确代次，session.close/父组件清理撤销全部注册。登记先进入 session 再 await，防止并发关闭漏掉已接收注册。ToolRegistry.register 便利入口仍归直接 caller scope
+- `tool_session`：组件 initialize 中取得 ToolRegistry.open 的回执，后续动态注册跨短命管理 scope 存活；显式 revoke 只撤销精确代次，session.close/父组件清理撤销全部注册。登记先进入 session 再 await，防止并发关闭漏掉已接收注册。Ticket 按 Registration.generation 匹配，禁止并发同名替换偷换回执身份。ToolRegistry.register 便利入口仍归直接 caller scope
 - `attachments`：只提供宿主指定 AttachmentStore 的图片 import，无任意路径、读取目录或 GC 权限；字节/像素/格式和总配额复用原实现，磁盘写入移到宿主 blocking 任务
 - `audit`：转交原 network.audit，begin 回执保留真实 caller，未 finish 时仍为 Interrupted；已知 Start/Progress/Correlation/Failure 保持类型。Meter 默认实例只是模块本地计数器，progress 返回计数快照，无宿主句柄
 - `capabilities`：只登记和查看候选组，批准、角色变更及持久化确认留在可信 Actor；直接 register 回执属于真实 caller scope
 - `coordinator`：仅授予可信 ACP provider 的原 Client 代理，拒绝跨 Application 安装。普通模型/工具不得获得此能力
-- `coordinator_session`：组件初始化时取得连接能力；close 先唤醒快照等待，再取消并排空本连接创建的 Agent。接受命令与关闭串行，防止 late CreateAgent 泄漏。协议 broker 退出必须先 close，再等待任务；父回执兜底只负责原宿主回收
+- `coordinator_session`：组件初始化时取得连接能力；close 先唤醒快照等待，再取消并排空本连接创建的 Agent。接受命令与关闭串行，防止 late CreateAgent 泄漏。协议 broker 退出必须先 close，再等待任务；父回执兜底只负责原宿主回收。Actor 已结束时只接受 Client.shutdown_result 的原始最终回执，保留关闭错误，不能把 Interrupted 当作干净完成
 - `execution`：完整外部 Agent Provider 的 typed 对象适配到原 execution/v2 目录；观察对象使用 execution_observer/v2，文字/报告/权限回调只作用于真实 Run
-- `cancellation`：模块发布 StopSignal，工具/执行观察者的 subscribe_cancel 立即返回；真实取消通过独立受管回调唤醒模块局部令牌，清理回执唤醒并 join 观察任务。禁止让长时 cancelled HostCall 占住同请求通道后再等待进度/审计
+- `cancellation`：模块发布 StopSignal，工具/执行观察者的 subscribe_cancel 立即返回；真实取消通过独立受管回调唤醒模块局部令牌，清理回执唤醒并 join 观察任务。完成信号优先于取消，防止正常完成后向退役 caller 发起迟到回调；已经接收的工作仍由原 core 排空。禁止让长时 cancelled HostCall 占住同请求通道后再等待进度/审计
 
 portable client 每次入口必须绑定当前 CallContext；ABI Host 通道属于本次请求，禁止后台任务借用已经返回的旧请求调用宿主。长期运行传输先发取消、排空工作、close 连接域，再结束拥有者。禁止在模块创建第二 Application/core Runtime
 

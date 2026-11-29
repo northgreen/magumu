@@ -47,6 +47,29 @@ discover接Request/CancellationService并返回`Result<Candidates, Error>`。
 准备失败保留业务Error。AuthorizationReply::Pending等待准备，Wait等待人工授权，
 Question等待用户正文。注册复核取消、lease、代次，并在Journal确认后交付PreparedLua。
 
+## 可移植模块能力
+
+可信组合根可显式安装 `module_capabilities`，让内置与外置组件声明相同依赖：
+
+- `agent.module_tools/v1`提供真实工具登记、执行回调及精确代次撤销。
+  initialize取得的`module_tool_session/v1`让注册跨短命管理调用存活，
+  父组件清理撤销全部注册；直接register则归调用者作用域
+- `module_attachments/v1`只向宿主指定附件域导入图片，
+  复用原格式、像素、字节和总配额校验，没有任意目录或GC权限
+- `module_audit/v1`沿原审计权威记录关联、计数和终态；
+  `module_candidates/v1`只登记候选，批准权与Journal确认留在原协调器
+- `module_coordinator/v1`只授予可信ACP provider；连接级session关闭
+  唤醒长轮询，取消并排空自身创建的Agent，不创建第二个Actor或Runtime
+- `module_execution/v1`发布完整Agent提供者，使用execution/observer v2
+  转交真实Run的文字、远端报告和实时权限回调，不伪造模型请求
+
+工具控制与执行观察者的`subscribe_cancel`接收已知`module_stop_signal/v1`
+对象并立即返回，取消经独立受管调用唤醒模块局部令牌。
+完成和清理信号优先于取消，已接受回调仍完整排空。
+已知对象、ToolOutput与ImageRef保留原Shape，业务JSON只在声明的Data字段出现。
+需要Tokio I/O的原生模块使用`export_async_module!`与宿主isolated加载器；
+库内专属线程退出并join、TLS析构完成之后才能物理卸载。
+
 ## 固定DTO与开放字段
 
 DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺失字段和错误身份直接拒绝。

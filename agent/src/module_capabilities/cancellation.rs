@@ -37,6 +37,7 @@ pub(crate) fn subscribe(
     let cleanup = done.clone();
     let task = tokio::task::spawn_local(async move {
         let cancelled = tokio::select! {
+            biased;
             _ = done.cancelled() => false,
             cancelled = cancellation => cancelled,
         };

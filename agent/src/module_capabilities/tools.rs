@@ -70,8 +70,9 @@ impl ToolControl {
             signal,
             Box::pin(async move {
                 tokio::select! {
-                    _ = cancel.cancelled() => true,
+                    biased;
                     _ = finished.cancelled() => false,
+                    _ = cancel.cancelled() => true,
                 }
             }),
         ))
@@ -194,12 +195,17 @@ impl ToolRegistry {
         name: &str,
         registration: Rc<RefCell<Option<Registration>>>,
     ) -> Result<Ticket> {
+        let generation = registration
+            .borrow()
+            .as_ref()
+            .ok_or_else(|| crate::Error::ToolUnavailable(name.into()))?
+            .generation();
         self.tools.ready().await?;
         let spec = self
             .tools
             .snapshot()
             .into_iter()
-            .find(|spec| spec.name == name)
+            .find(|spec| spec.name == name && spec.generation == generation)
             .ok_or_else(|| crate::Error::ToolUnavailable(name.into()))?;
         let lease = context
             .publish(Rc::new(ToolRegistration {
@@ -287,4 +293,67 @@ pub async fn install(
 }
 fn foreign(error: impl std::fmt::Display) -> crate::Error {
     crate::Error::Protocol(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Noop;
+    impl Tool for Noop {
+        fn execute(
+            &self,
+            _: ToolContext,
+            _: serde_json::Value,
+        ) -> LocalFuture<Result<serde_json::Value>> {
+            Box::pin(async { Ok(serde_json::Value::Null) })
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn replaced_registration_cannot_receive_the_new_generations_ticket() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let app = crate::Application::new();
+                app.start().await.unwrap();
+                let tools = Tools::in_application(app.clone());
+                let spec = ToolSpec {
+                    name: "module.generation".into(),
+                    description: "精确代次".into(),
+                    input: serde_json::json!({"type": "object"}),
+                    output: serde_json::json!({"type": "null"}),
+                    generation: 0,
+                    permission: crate::Permission::Read,
+                    parallel: true,
+                    default_policy: None,
+                };
+                let old = tools.register(spec.clone(), Noop).unwrap();
+                let old = Rc::new(RefCell::new(Some(old)));
+                let scope = app.scope_root("stale-ticket", vec![]).await.unwrap();
+                let registry = ToolRegistry::new(tools.clone());
+                let ticket =
+                    registry.ticket(scope.context().into(), "module.generation", old.clone());
+                tokio::pin!(ticket);
+                assert!(
+                    futures_util::poll!(&mut ticket).is_pending(),
+                    "代次已捕获，真实服务发布正在等 core 回复"
+                );
+                old.borrow_mut().take();
+                let current = tools.register(spec, Noop).unwrap();
+                let result = ticket.await;
+                assert!(matches!(result, Err(crate::Error::ToolUnavailable(_))));
+                let live = tools
+                    .snapshot()
+                    .into_iter()
+                    .find(|spec| spec.name == "module.generation")
+                    .unwrap();
+                assert_eq!(live.generation, current.generation());
+                old.borrow_mut().take();
+                assert!(tools.available(&live));
+                drop(current);
+                tools.ready().await.unwrap();
+                scope.close().await.unwrap();
+                app.shutdown().await.unwrap();
+            })
+            .await;
+    }
 }

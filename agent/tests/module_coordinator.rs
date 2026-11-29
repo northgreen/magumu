@@ -63,10 +63,26 @@ async fn connection_uses_real_coordinator_and_closes_pending_waits() {
                     .unwrap(),
                 Err(magumu_agent::Error::Cancelled)
             ));
+            let final_session = factory.open().await.unwrap();
+            let final_session =
+                CoordinatorSessionClient::new(final_session.object, owner.context()).unwrap();
+            final_session
+                .command(Command::CreateAgent {
+                    name: "父关闭连接".into(),
+                    role: "reviewer".into(),
+                    model: "".into(),
+                    workspace: directory.path().into(),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(client.shutdown_result().is_none());
+            client.shutdown().await.unwrap();
+            assert!(matches!(client.shutdown_result(), Some(Ok(()))));
+            drop(final_session);
             drop(session);
             drop(factory);
             owner.close().await.unwrap();
-            client.shutdown().await.unwrap();
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
         })

@@ -2,9 +2,9 @@
 mod entry;
 mod reactor;
 mod targets;
+pub use entry::step;
 #[doc(hidden)]
 pub use reactor::IoModule;
-pub use entry::step;
 #[cfg(test)]
 #[path = "sdk_tests.rs"]
 mod tests;

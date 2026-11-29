@@ -24,12 +24,14 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
         .await
         .map_err(foreign)?;
     let cancel = worker.cancel.child_token();
+    let finished = tokio_util::sync::CancellationToken::new();
     let observer = Rc::new(execution_observer::Observer {
         bridge,
         backend: agent.backend.clone().unwrap(),
         client: worker.client.clone(),
         run: worker.run,
         cancel: cancel.clone(),
+        finished: finished.clone(),
     })
     .export(&application.executor(), scope.context())
     .map_err(foreign)?;
@@ -63,6 +65,8 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
             .map_err(foreign)?
     }
     .await;
+    // 正常完成优先于取消，避免向即将退役的调用域发起迟到回调。
+    finished.cancel();
     cancel.cancel();
     let cleanup = scope.close().await.map_err(foreign);
     let result = result.and(cleanup);

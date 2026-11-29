@@ -51,11 +51,17 @@ pub struct Client {
     capabilities: crate::capability::Directory,
     owns_host: bool,
     ready: watch::Receiver<Option<Result<()>>>,
+    completion: watch::Receiver<Option<Result<()>>>,
     application: Application,
     pub(crate) tx: mpsc::Sender<Input>,
     events: broadcast::Sender<Event>,
 }
 impl Client {
+    /// 原 Actor 的最终排空回执；None 表示尚未完成，失败保留原错误。
+    /// 只观察真实 Run、Journal writer 与语言资源收尾，不提交关闭请求。
+    pub fn shutdown_result(&self) -> Option<Result<()>> {
+        self.completion.borrow().clone()
+    }
     /// 可信宿主的候选发布权威；此句柄从未导出给模型或扩展组件。
     pub fn capabilities(&self) -> crate::capability::Directory {
         self.capabilities.clone()
@@ -437,6 +443,7 @@ fn start_host_with_knowledge(
         capabilities: capabilities.clone(),
         owns_host,
         ready: readiness,
+        completion: completion.clone(),
         application: application.clone(),
         tx,
         events: events.clone(),

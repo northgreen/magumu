@@ -36,7 +36,8 @@ const struct api* {symbol}(void) {{ return &table; }}
         ),
     )
     .unwrap();
-    let output = Command::new("cc")
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let output = Command::new(compiler)
         .args(["-shared", "-fPIC", "-o"])
         .arg(&library)
         .arg(source)

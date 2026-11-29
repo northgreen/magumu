@@ -89,6 +89,9 @@ impl Coordinator {
     }
 }
 impl Coordinator {
+    pub(super) fn shutdown_result(&self) -> Option<Result<()>> {
+        self.client.shutdown_result()
+    }
     pub(super) fn new(client: Client) -> Self {
         Self { client }
     }

@@ -12,6 +12,7 @@ pub struct Observer {
     pub(crate) backend: String,
     pub(crate) bridge: Option<ToolSpec>,
     pub(crate) cancel: CancellationToken,
+    pub(crate) finished: CancellationToken,
 }
 
 #[component_interface(
@@ -28,12 +29,16 @@ impl Observer {
         signal: ServiceRef<StopSignal>,
     ) -> composition_compat::Result<CallEffect<()>> {
         let cancel = self.cancel.clone();
+        let finished = self.finished.clone();
         Ok(crate::module_capabilities::cancellation::subscribe(
             context,
             signal,
             Box::pin(async move {
-                cancel.cancelled().await;
-                true
+                tokio::select! {
+                    biased;
+                    _ = finished.cancelled() => false,
+                    _ = cancel.cancelled() => true,
+                }
             }),
         ))
     }
@@ -78,6 +83,7 @@ impl Observer {
 
     /// 连接结束后撤销待决回调，随后执行作用域仍需完整排空。
     pub fn finish(&self) -> composition_compat::Result<()> {
+        self.finished.cancel();
         self.cancel.cancel();
         Ok(())
     }
