@@ -1,6 +1,9 @@
 //! 模块端执行器：每次 step 只轮询一次 future，不阻塞宿主；回调通过消息挂起
 mod entry;
+mod reactor;
 mod targets;
+#[doc(hidden)]
+pub use reactor::IoModule;
 pub use entry::step;
 #[cfg(test)]
 #[path = "sdk_tests.rs"]

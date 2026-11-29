@@ -10,6 +10,13 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
   防止Serde缓冲枚举内容后恢复位置数组；共享契约Serde定义变化时同步这里的
   原生读取形状和全变体测试。合法arguments/List/Tuple仍为array
 - sdk.rs：模块端单线程future轮询、独立请求恢复、Host能力调用和一次性逆操作回执
+- sdk/reactor.rs：export_async_module为需要Tokio I/O的模块提供库内专属线程、
+  current-thread reactor和LocalSet。拥有型ABI字节队列连接隔离宿主worker，
+  Module/Host/Rc/future不迁移；destroy关闭队列并join模块线程及TLS，
+  之后宿主才能物理卸载。不创建第二Application或组合Runtime。
+  独立库的Tokio TLS不能借用宿主LocalSet；普通export_module仍保留。
+  tests/async_io.rs固定宿主后晚编译真实DLL，八轮覆盖进程、回环TCP、
+  计时器、回调、业务错误回执、撤权、取消排空及Linux映射卸载
 - sdk/targets.rs：本地目标租约、导出批次与安全点回收。
   编码全体递归值和全部参数期间只保留本地租约，不逐元素提交Export；
   排队调用取消或部分编码失败直接丢弃批次。批次经Host通道转交Module，

@@ -16,6 +16,7 @@ libloading = "0.8"
 tempfile.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "process"] }
 composition_config.workspace = true
 composition_dual_components = { path = "../dual-components" }
 composition_host = { path = "../host" }
