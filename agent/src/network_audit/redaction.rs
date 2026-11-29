@@ -79,8 +79,7 @@ fn redact(
                 let protected = if sensitive(key) {
                     Value::String("[REDACTED]".into())
                 } else if key == "arguments" && value.is_string() {
-                    let parsed: Value = serde_json::from_str(value.as_str().unwrap())
-                        .map_err(|_| Failure::InvalidMetadata)?;
+                    let parsed = super::content::parse(value.as_str().unwrap().as_bytes())?;
                     redact(&parsed, secrets, depth + 1, nodes)?
                 } else {
                     redact(value, secrets, depth + 1, nodes)?
@@ -118,37 +117,37 @@ pub(super) fn recognized(purpose: Purpose, value: &Value) -> bool {
     }
 }
 fn sensitive(key: &str) -> bool {
-    let key = key.to_ascii_lowercase().replace('-', "_");
+    let key: String = key.chars().filter(|ch| !matches!(ch, '_' | '-'))
+        .flat_map(char::to_lowercase).collect();
     matches!(
         key.as_str(),
         "authorization"
-            | "proxy_authorization"
+            | "proxyauthorization"
             | "cookie"
-            | "set_cookie"
+            | "setcookie"
             | "code"
-            | "access_token"
-            | "refresh_token"
-            | "id_token"
-            | "client_secret"
+            | "accesstoken"
+            | "refreshtoken"
+            | "idtoken"
+            | "clientsecret"
             | "password"
-            | "api_key"
             | "apikey"
             | "token"
             | "secret"
             | "signature"
             | "key"
             | "auth"
-            | "image_url"
+            | "imageurl"
             | "image"
-            | "encrypted_content"
+            | "encryptedcontent"
             | "reasoning"
-            | "reasoning_content"
+            | "reasoningcontent"
             | "opaque"
     ) || [
         "token",
         "secret",
         "password",
-        "api_key",
+        "apikey",
         "authorization",
         "cookie",
     ]

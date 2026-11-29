@@ -259,7 +259,15 @@ fn log_controls_and_invalid_paths_are_explicit() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(!dir.path().join("magumu").exists());
+    // --no-log关闭诊断文件；独立网络审计仍须持久化，不能随日志开关消失。
+    let state = dir.path().join("magumu");
+    assert!(!state.join("logs").exists());
+    let audit = state.join("network-audit");
+    assert!(audit.join("1.json").is_file());
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(audit.join("1.json")).unwrap()).unwrap();
+    assert_eq!(record["outcome"], "Completed");
+    assert!(!audit.join("diagnostic.jsonl").exists());
     let quiet = dir.path().join("quiet");
     let output = model
         .command()

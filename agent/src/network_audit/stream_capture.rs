@@ -18,7 +18,7 @@ pub(super) fn assemble(
         if bytes > 65536 {
             return Err(Failure::Capacity);
         }
-        let value: Value = serde_json::from_slice(frame).map_err(|_| Failure::InvalidMetadata)?;
+        let value = super::content::parse(frame)?;
         super::redaction::discover(&value, &mut secrets);
         values.push(value);
     }
@@ -72,8 +72,7 @@ fn chat(values: Vec<Value>) -> Result<Value, Failure> {
         if id.is_empty() || name.is_empty() {
             return Err(Failure::InvalidMetadata);
         }
-        let arguments: Value =
-            serde_json::from_str(&arguments).map_err(|_| Failure::InvalidMetadata)?;
+        let arguments = super::content::parse(arguments.as_bytes())?;
         tools.push(json!({"id": id, "type": "function",
             "function": {"name": name, "arguments": arguments}}));
     }
@@ -118,7 +117,7 @@ fn responses(values: Vec<Value>) -> Result<Value, Failure> {
         return Ok(json!({"response": response}));
     }
     for (index, args) in arguments {
-        let parsed: Value = serde_json::from_str(&args).map_err(|_| Failure::InvalidMetadata)?;
+        let parsed = super::content::parse(args.as_bytes())?;
         items
             .entry(index)
             .or_insert_with(|| json!({"type": "function_call"}))["arguments"] = parsed;

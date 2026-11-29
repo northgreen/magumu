@@ -41,6 +41,14 @@ fn oauth_nested_json_and_url_credentials_are_redacted_but_normal_body_remains() 
         assert!(body.contains(ordinary));
     }
     assert!(content::project_body(b"{\"unrecognized\":\"secret\"}", Purpose::OAuth, &[]).is_err());
+    assert!(
+        content::project_body(
+            br#"{"access_token":"one","access_token":"two"}"#,
+            Purpose::OAuth,
+            &[]
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

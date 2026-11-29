@@ -354,4 +354,6 @@ mod hardening_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
+mod safety_alias_tests;
+#[cfg(test)]
 mod tests;

@@ -113,7 +113,7 @@ pub(super) fn project(bytes: &[u8]) -> std::result::Result<String, Failure> {
         return Err(Failure::Capacity);
     }
     // 先完整协议解析；任何解析失败都禁止回退为原始文本。
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| Failure::InvalidMetadata)?;
+    let value = parse(bytes)?;
     let mut nodes = 0;
     let protected = redact(&value, 0, &mut nodes)?;
     let output = serde_json::to_string(&protected).map_err(|_| Failure::InvalidMetadata)?;
@@ -130,7 +130,7 @@ pub(super) fn project_body(
     if bytes.len() > 65536 {
         return Err(Failure::Capacity);
     }
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| Failure::InvalidMetadata)?;
+    let value = parse(bytes)?;
     if !super::redaction::recognized(purpose, &value) {
         return Err(Failure::InvalidMetadata);
     }
@@ -173,6 +173,10 @@ fn redact(value: &Value, depth: u32, nodes: &mut u32) -> std::result::Result<Val
         }
         other => other.clone(),
     })
+}
+pub(super) fn parse(bytes: &[u8]) -> std::result::Result<Value, Failure> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Failure::InvalidMetadata)?;
+    crate::Config::parse_document(text).map_err(|_| Failure::InvalidMetadata)
 }
 fn sensitive(key: &str) -> bool {
     matches!(

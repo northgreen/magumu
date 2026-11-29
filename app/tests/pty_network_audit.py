@@ -125,7 +125,8 @@ def main():
                 assert "AUDIT_USER_VISIBLE" in json.dumps(Model.received)
                 before = Model.calls
                 command("/inspect network ", "网络审计 请求列表")
-                assert "attempt=1" in terminal.visible()
+                terminal.until(lambda: "attempt=1" in terminal.visible(),
+                               "请求列表真实attempt行已渲染")
                 close_inspection()
                 command("/inspect network list 1 ", "网络审计 请求列表")
                 close_inspection()
