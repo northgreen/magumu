@@ -82,6 +82,7 @@ fn draft_cas_preserves_new_revision_and_accepts_empty_without_switching_focus() 
     ui.apply_external_draft(request.target, "".into()).unwrap();
     assert_eq!(ui.pane().editor.text, "");
     assert_eq!(ui.pane().editor.cursor, 0);
+    assert_eq!(ui.message, "编辑器内容已应用");
 }
 #[test]
 fn configuration_is_direct_argv_and_rejects_nul() {

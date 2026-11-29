@@ -197,3 +197,29 @@ fn every_builtin_command_has_a_complete_english_description() {
         "扩展原文"
     );
 }
+
+#[test]
+fn english_palette_search_and_submission_share_the_same_target_projection() {
+    let mut ui = crate::Ui::new(magumu_agent::Snapshot::default());
+    ui.translation.language = Locale::English;
+    crate::actions::execute(&mut ui, "ui.detail.palette", &serde_json::Value::Null).unwrap();
+    for character in "Toggle bottom-right".chars() {
+        crate::key_action(
+            &mut ui,
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(character),
+                crossterm::event::KeyModifiers::NONE,
+            ),
+        )
+        .unwrap();
+    }
+    assert_eq!(ui.focused_kind(), Some(crate::BufferKind::Palette));
+    let window = ui.desktop.focused().unwrap();
+    let buffer = ui.desktop.window(window).unwrap().buffer;
+    let projection = crate::render::project_buffer(&ui, buffer);
+    assert_eq!(projection.items.len(), 1);
+    assert!(projection.items[0].text.starts_with("/which-key"));
+    crate::key_action(&mut ui, crate::keymap::parse_key("Enter").unwrap()).unwrap();
+    assert_eq!(ui.pane().editor.text, "/which-key ");
+    assert!(ui.snapshot.runs.is_empty());
+}

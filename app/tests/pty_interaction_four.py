@@ -352,7 +352,7 @@ else: path.write_text("edited 中文")
             until(
                 lambda: (
                     "edited 中文" not in visible()
-                    and "MAGUMU" in visible()
+                    and "编辑器内容已应用" in visible()
                     and not (termios.tcgetattr(slave)[3] & termios.ICANON)
                 ),
                 "empty file clears draft",

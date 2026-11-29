@@ -957,13 +957,16 @@ impl Ui {
                     .into(),
             },
             "/help" => {
-                self.message = format!(
-                    "命令（F9查看说明与用法）：{}",
-                    self.commands
-                        .iter()
-                        .map(|command| command.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" · ")
+                self.message = self.translation.fields(
+                    "help-command-list",
+                    [(
+                        "commands",
+                        self.commands
+                            .iter()
+                            .map(|command| command.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    )],
                 );
                 return Ok(None);
             }

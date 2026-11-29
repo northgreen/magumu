@@ -342,6 +342,7 @@ impl crate::Ui {
                 if let Some(previous) = previous.filter(|p| *p != window) {
                     self.focus_window(previous)?;
                 }
+                self.message = self.translation.label("editor-applied");
                 Ok(None)
             }
             Target::Role { original, .. } => Ok(Some(magumu_agent::Command::UpdateRolePrompt {

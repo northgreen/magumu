@@ -564,9 +564,14 @@ fn palette(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Result<()> {
         .commands
         .iter()
         .filter(|spec| {
-            format!("{} {}", spec.name, spec.description)
-                .to_lowercase()
-                .contains(&query)
+            format!(
+                "{} {}",
+                spec.name,
+                ui.translation
+                    .command_description(&spec.name, &spec.description),
+            )
+            .to_lowercase()
+            .contains(&query)
         })
         .map(|spec| spec.name.clone())
         .collect::<Vec<_>>();

@@ -172,12 +172,15 @@ pub fn defaults() -> Config {
             "palette".into(),
             Mode {
                 input: Some(super::InputBehavior::Palette),
-                extends: vec!["browse".into()],
+                // 搜索字符属于筛选文本，不能继承i/v/j等正文浏览快捷键。
+                extends: vec![],
                 bindings: bindings(&[
                     ("Enter", "palette.submit"),
                     ("Backspace", "palette.backspace"),
                     ("Up", "palette.up"),
                     ("Down", "palette.down"),
+                    ("PageUp", "ui.scroll.page_up"),
+                    ("PageDown", "ui.scroll.page_down"),
                 ]),
             },
         ),

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import termios
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 from pty_localization import Counter, Terminal
@@ -48,6 +49,14 @@ class Integrated(Terminal):
         for _ in range(8):
             self.pump()
 
+    def absent(self, text):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            self.pump()
+            if text not in self.visible():
+                return
+        raise AssertionError(f"still visible {text!r}\n{self.visible()}")
+
 
 def run():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Counter)
@@ -83,6 +92,19 @@ def run():
                     terminal.until(completion)
                     terminal.until(description)
                     terminal.dismiss()
+                    terminal.send("\x03")
+                    terminal.send("\x1b[20~")
+                    terminal.until("Command palette" if locale == "en-US"
+                                   else "命令面板")
+                    palette = "Command palette" if locale == "en-US" else "命令面板"
+                    # 同一Buffer按契约保留搜索；开始本轮查询前明确清空旧语言查询。
+                    terminal.send("\x7f" * 64)
+                    terminal.until(f"{palette} ·  ·")
+                    terminal.send(description)
+                    terminal.until(f"{palette} · {description}")
+                    terminal.send("\r")
+                    terminal.absent(palette)
+                    terminal.until("/which-key ")
                     terminal.send("\x03")
                     terminal.send("\x17")
                     terminal.until(hint)
