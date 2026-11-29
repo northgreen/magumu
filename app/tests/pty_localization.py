@@ -61,6 +61,7 @@ class Terminal:
             encoding="utf-8",
         )
         document = {
+            "roles": [{"name": "reviewer", "system_prompt": "原始角色规则", "tools": []}],
             "providers": [
                 {
                     "name": "local",
@@ -114,7 +115,10 @@ class Terminal:
         )
 
     def visible(self):
-        return "\n".join(self.screen.display)
+        return "\n".join(
+            "".join(self.screen.buffer[y][x].data for x in range(self.screen.columns))
+            for y in range(self.screen.lines)
+        )
 
     def pump(self):
         if select.select([self.master], [], [], 0.05)[0]:
