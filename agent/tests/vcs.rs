@@ -51,6 +51,228 @@ fn token() -> CancellationToken {
     CancellationToken::new()
 }
 
+/// A pathname replacement never inherits the original removal grant.
+#[tokio::test]
+async fn git_moved_workspace_replacement_is_not_managed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    git(&root, &["commit", "--allow-empty", "-m", "base"]);
+    let backend = ProcessBackend::default();
+    let repo = open(&backend, &root).await;
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    let workspace = repo.create(a.clone(), token()).await.unwrap();
+    git(
+        &root,
+        &["worktree", "move", a.to_str().unwrap(), b.to_str().unwrap()],
+    );
+    git(&root, &["worktree", "add", "--detach", a.to_str().unwrap()]);
+    assert_eq!(
+        repo.retire(workspace, token()).await,
+        Err(Failure::NotManaged)
+    );
+    assert!(a.join(".git").is_file());
+    assert!(b.join(".git").is_file());
+}
+
+/// A shared-store name alone never proves directory ownership.
+#[tokio::test]
+async fn jj_moved_workspace_replacement_is_not_managed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    jj(&root, &["git", "init", "--no-colocate"]);
+    let backend = ProcessBackend::default();
+    let repo = open(&backend, &root).await;
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    let workspace = repo.create(a.clone(), token()).await.unwrap();
+    std::fs::rename(&a, &b).unwrap();
+    jj(
+        &root,
+        &[
+            "workspace",
+            "add",
+            "--name",
+            "replacement",
+            a.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        repo.retire(workspace, token()).await,
+        Err(Failure::NotManaged)
+    );
+    assert!(a.join(".jj").is_dir());
+    assert!(b.join(".jj").is_dir());
+}
+
+/// Even an unchanged working-copy directory must match the registered name.
+#[tokio::test]
+async fn jj_name_rebound_to_other_directory_is_not_managed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    jj(&root, &["git", "init", "--no-colocate"]);
+    let backend = ProcessBackend::default();
+    let repo = open(&backend, &root).await;
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    let workspace = repo.create(a.clone(), token()).await.unwrap();
+    jj(&a, &["workspace", "rename", "renamed"]);
+    jj(
+        &root,
+        &[
+            "workspace",
+            "add",
+            "--name",
+            &workspace.name,
+            b.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        repo.retire(workspace, token()).await,
+        Err(Failure::NotManaged)
+    );
+    assert!(a.join(".jj").is_dir());
+    assert!(b.join(".jj").is_dir());
+}
+
+/// A reserved but unfinished directory grants no rights over a replacement.
+#[tokio::test]
+async fn empty_directory_replacement_preserves_reserved_and_ready_paths() {
+    for reserved in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        git(&root, &["init"]);
+        git(&root, &["commit", "--allow-empty", "-m", "base"]);
+        let backend = ProcessBackend::default();
+        let repo = open(&backend, &root).await;
+        let a = temp.path().join("a");
+        let b = temp.path().join("b");
+        let workspace = repo.create(a.clone(), token()).await.unwrap();
+        if reserved {
+            let ledger = root.join(".git/magumu-vcs-workspaces.json");
+            let mut data: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&ledger).unwrap()).unwrap();
+            let directory = data[0]["state"]["Ready"]["directory"].clone();
+            data[0]["state"] = serde_json::json!({"Reserved": directory});
+            std::fs::write(ledger, serde_json::to_vec(&data).unwrap()).unwrap();
+        }
+        git(
+            &root,
+            &["worktree", "move", a.to_str().unwrap(), b.to_str().unwrap()],
+        );
+        std::fs::create_dir(&a).unwrap();
+        assert_eq!(
+            repo.retire(workspace.clone(), token()).await,
+            Err(Failure::NotManaged)
+        );
+        assert!(a.is_dir());
+        assert!(std::fs::read_dir(&a).unwrap().next().is_none());
+        assert!(b.join(".git").is_file());
+        assert_eq!(repo.list().await.unwrap(), vec![workspace]);
+    }
+}
+
+#[tokio::test]
+async fn legacy_or_malformed_ledger_is_rejected() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    let backend = ProcessBackend::default();
+    let repo = open(&backend, &root).await;
+    let ledger = root.join(".git/magumu-vcs-workspaces.json");
+    for bytes in [
+        br#"[{"name":"old","path":"/tmp/old"}]"#.as_slice(),
+        br#"[{"name":"old","path":{"Unix":{"bytes":[0]}}}]"#.as_slice(),
+    ] {
+        std::fs::write(&ledger, bytes).unwrap();
+        assert_eq!(repo.list().await, Err(Failure::InvalidOutput));
+    }
+}
+
+#[tokio::test]
+async fn git_admin_replacement_inside_same_directory_is_not_managed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    git(&root, &["commit", "--allow-empty", "-m", "base"]);
+    let backend = ProcessBackend::default();
+    let repo = open(&backend, &root).await;
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    let workspace = repo.create(a.clone(), token()).await.unwrap();
+    git(&root, &["worktree", "add", "--detach", b.to_str().unwrap()]);
+    std::fs::copy(b.join(".git"), a.join(".git")).unwrap();
+    assert_eq!(
+        repo.retire(workspace, token()).await,
+        Err(Failure::NotManaged)
+    );
+    assert!(a.join(".git").is_file());
+    assert!(b.join(".git").is_file());
+}
+
+/// An interrupted intent has no proven directory or admin identity.
+#[tokio::test]
+async fn unproven_intent_requires_cleanup_without_removing_empty_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init"]);
+    git(&root, &["commit", "--allow-empty", "-m", "base"]);
+    let backend = ProcessBackend::default();
+    let repo = open(&backend, &root).await;
+    let destination = temp.path().join("target");
+    let workspace = repo.create(destination.clone(), token()).await.unwrap();
+    let ledger = root.join(".git/magumu-vcs-workspaces.json");
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&ledger).unwrap()).unwrap();
+    data[0]["state"] = serde_json::json!("Intent");
+    std::fs::write(ledger, serde_json::to_vec(&data).unwrap()).unwrap();
+    std::fs::remove_file(destination.join(".git")).unwrap();
+    assert_eq!(
+        repo.retire(workspace.clone(), token()).await,
+        Err(Failure::CleanupRequired(workspace.path.clone()))
+    );
+    assert!(destination.is_dir());
+    assert_eq!(repo.list().await.unwrap(), vec![workspace]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unix_non_utf8_paths_survive_restart_and_retirement() {
+    use std::os::unix::ffi::OsStringExt;
+    for kind in [Kind::Git, Kind::Jujutsu] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        if kind == Kind::Git {
+            git(&root, &["init"]);
+            git(&root, &["commit", "--allow-empty", "-m", "base"]);
+        } else {
+            jj(&root, &["git", "init", "--no-colocate"]);
+        }
+        let backend = ProcessBackend::default();
+        let repo = open(&backend, &root).await;
+        let destination = temp
+            .path()
+            .join(std::ffi::OsString::from_vec(b"workspace-\xff".to_vec()));
+        let workspace = repo.create(destination.clone(), token()).await.unwrap();
+        drop(repo);
+        drop(backend);
+        let fresh = ProcessBackend::default();
+        let reopened = open(&fresh, &root).await;
+        assert_eq!(reopened.list().await.unwrap(), vec![workspace.clone()]);
+        reopened.retire(workspace, token()).await.unwrap();
+        assert!(!destination.exists());
+    }
+}
+
 #[tokio::test]
 async fn git_empty_detached_dirty_and_restart_retirement_preserve_user_files() {
     let temp = tempfile::tempdir().unwrap();

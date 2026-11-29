@@ -1,6 +1,8 @@
 //! argv 提供者；状态与写操作共享仓库锁，输出和等待均有界。
 mod command;
+mod identity;
 mod mutations;
+mod path_json;
 mod registry;
 mod status;
 use super::*;
