@@ -106,7 +106,8 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
                 record.start.correlation.project, record.start.route,
                 record.started_ms, record.finished_ms, record.progress.phase,
                 record.progress.sent_bytes, record.progress.send_invoked,
-                record.progress.chunks,
+                record.progress.chunks.map(|chunks| chunks.to_string())
+                    .unwrap_or_else(|| "Unknown".into()),
             )));
         }
         lines
