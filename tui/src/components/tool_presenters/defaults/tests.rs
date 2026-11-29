@@ -27,7 +27,7 @@ fn text(blocks: &[NativeBlock]) -> String {
         .join("\n")
 }
 #[test]
-fn file_read_numbers_and_highlights_the_returned_text_without_reading_disk() {
+fn file_read_fallback_numbers_returned_text_without_reading_disk() {
     let mut source = source("fs.read");
     source.arguments = serde_json::json!({"path":"does-not-exist.rs","start_line":51});
     source.output = Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"}));
@@ -38,16 +38,48 @@ fn file_read_numbers_and_highlights_the_returned_text_without_reading_disk() {
             && value.contains("51 │ fn main()")
             && value.contains("行 51–51")
     );
-    assert!(
-        blocks
-            .iter()
-            .flat_map(NativeBlock::source_lines)
-            .flat_map(|line| &line.spans)
-            .filter_map(|span| span.style.test_style().fg)
-            .collect::<std::collections::HashSet<_>>()
-            .len()
-            > 2
-    );
+    assert!(value.contains("let n = 42"));
+}
+
+#[tokio::test]
+async fn external_highlight_projection_retains_file_numbers_and_syntax_styles() {
+    let mut source = source("fs.read");
+    source.arguments = serde_json::json!({"path":"does-not-exist.rs","start_line":51});
+    source.output = Some(serde_json::json!({"content":"fn main() { let n = 42; }\n"}));
+    let highlighter = magumu_syntax_engine::Highlighter::default();
+    let document = magumu_tool_presenter::project_highlighted(
+        magumu_tool_presenter::Request {
+            version: 2,
+            mode: Mode::Compact,
+            content_version: "returned-source".into(),
+            execution: source,
+        },
+        move |code, language| highlighter.code(code, language),
+    )
+    .await
+    .unwrap();
+    let DocumentBlock::Text { lines } = document.blocks.into_iter().next().unwrap() else {
+        panic!("file projection requires text");
+    };
+    let blocks = vec![NativeBlock {
+        lines: lines
+            .into_iter()
+            .map(|line| line.native().unwrap())
+            .collect::<Vec<_>>()
+            .into(),
+        ..Default::default()
+    }];
+    let value = text(&blocks);
+    assert!(value.contains("does-not-exist.rs") && value.contains("51 │ fn main()"));
+    assert!(value.contains("行 51–51"));
+    // 完整颜色断言随实现迁到外置语法路径，宿主纯文本后备保持独立验收。
+    let colors = blocks
+        .iter()
+        .flat_map(NativeBlock::source_lines)
+        .flat_map(|line| &line.spans)
+        .filter_map(|span| span.style.test_style().fg)
+        .collect::<std::collections::HashSet<_>>();
+    assert!(colors.len() > 2);
 }
 #[test]
 fn patch_is_an_exact_read_only_diff_and_shows_missing_final_newline() {

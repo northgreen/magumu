@@ -1,4 +1,8 @@
 # English interface resources. User and model content is never translated.
+command-thinking = Inspect or set this agent's thinking level
+command-clear = Start a fresh idle session; preserve archived history, draft and attachments
+command-interject = Queue a message for delivery after the current tool group completes
+command-subagents = Inspect child work domains, results and resource draining
 no-tab = No tab
 no-agent = No agent
 configure-model = Configure a model to begin

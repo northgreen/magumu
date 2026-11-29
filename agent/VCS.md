@@ -6,7 +6,7 @@ VCS 服务通过同一 Application 的 core 能力接口提供仓库探测、状
 
 ## 使用与授权
 
-可信宿主安装 `vcs::install(&application)`，然后通过
+正式应用从已校验的官方模块目录装配 VCS 提供者，然后通过
 `vcs::Client::new(application.clone())` 调用 `status`、`list`、
 `create`、`retire`。创建和回收复用 Workspace 服务的写锁与生命周期
 
@@ -29,7 +29,7 @@ Git 提交会先暂存全部变化；调用失败后须检查实际仓库状态�
 ```rust
 fn module() -> composition_native::sdk::Module {
     composition_native::sdk::Module::from_component::<
-        magumu_agent::vcs::process::ProcessProvider,
+        magumu_vcs_provider::ProcessProvider,
     >()
 }
 composition_native::export_module!(module);
@@ -38,9 +38,10 @@ composition_native::export_module!(module);
 宿主通过 `NativeLibrary::open_versioned` 加载模块，再通过
 `prepare_component_module` / `install_prepared` 安装其两个目录契约。
 `ProcessProviderInputs {}` 没有输入依赖，后端进程和锁留在提供者侧。
-已有外置提供者安装后，默认安装入口保留其实现并核对完整契约指纹。
+已有外置提供者安装后，`vcs::install` 保留其实现并核对完整契约指纹。
+缺少模块时只安装返回 `OfficialVcsModuleMissing` 的门面，宿主没有静态后备进程实现。
 Lua 也通过相同公开契约调用仓库对象，无专用语言绑定。
-可运行参考见 `tests/vcs_native.rs`、`tests/vcs_lua.rs`
+可运行参考见 `vcs-provider/tests/vcs_native.rs`、`agent/tests/vcs_lua.rs`
 
 ## 实例身份与回收
 

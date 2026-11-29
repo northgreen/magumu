@@ -1,4 +1,8 @@
 # 内置界面基线。ID用于逻辑关联，中文正文只用于显示。
+command-thinking = 查看或设置当前 agent 的思考等级
+command-clear = 空闲时切换新会话，归档原文并保留草稿与附件
+command-interject = 按序插话，当前工具组收尾后交付一次
+command-subagents = 查看父 Run 内部子域、结果与资源排空状态
 no-tab = 无Tab
 no-agent = 无agent
 configure-model = 配置模型后开始

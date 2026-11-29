@@ -232,7 +232,8 @@ pub async fn install_backend(
     Ok(())
 }
 
-/// 安装默认 argv 提供者；同一应用复用既有外部服务。
+/// 保留已装配的外部提供者；缺少模块时安装明确返回缺失错误的门面。
+/// 宿主只持有契约，不在此静态构造 Git/JJ 进程后端。
 pub async fn install(application: &Application) -> crate::Result<()> {
     install_backend(application, Rc::new(UnavailableBackend)).await
 }

@@ -845,8 +845,11 @@ pub enum Command {
     UpdateRole(Role),
     /// Compare the complete original role before changing only its prompt.
     UpdateRolePrompt {
+        /// 明确选择的角色名称，不随当前焦点改变。
         role: String,
+        /// 编辑启动时冻结的角色，用于拒绝并发修改后的迟到保存。
         expected: Role,
+        /// 编辑器返回的角色正文，不替换公共运行规范或历史记录。
         prompt: String,
     },
     /// 仅修改当前应用实例后续选择与回退的默认模型。

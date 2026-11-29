@@ -1,4 +1,4 @@
-//! User prompt presets: metadata discovery shares Skills' bounded trusted walker.
+//! 用户提示词预设：元数据发现复用 Skills 的有界可信目录遍历。
 pub mod commands;
 mod messages;
 pub mod service;
@@ -15,26 +15,39 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, ComponentValue)]
 #[component_value(name = "app.prompt_parameter", version = 1)]
 #[serde(deny_unknown_fields)]
+/// 按声明顺序绑定的用户参数；内容作为数据展开，不执行命令。
 pub struct Parameter {
+    /// 模板占位符名称，同一预设内唯一。
     pub name: String,
     #[serde(default)]
+    /// 显示在参数候选和帮助中的用途说明。
     pub description: String,
     #[serde(default)]
+    /// 缺少位置参数时使用的字面值；None 表示必填。
     pub default: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
 #[component_value(name = "app.prompt_metadata", version = 1)]
+/// 可公开查询的预设元数据，不在目录快照中携带模板正文。
 pub struct Metadata {
+    /// Slash 调用使用的稳定名称。
     pub name: String,
+    /// 命令候选中的用户说明。
     pub description: String,
+    /// 已解析的可信模板文件位置。
     pub location: String,
+    /// 按调用位置排序的参数声明。
     pub parameters: Vec<Parameter>,
 }
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "app.prompt_snapshot", version = 1)]
+/// 一次冻结的可见预设目录；调用必须携带相同 generation。
 pub struct Snapshot {
+    /// 重载或撤销项目来源后改变，用于拒绝迟到调用。
     pub generation: u64,
+    /// 按名称排序且已完成冲突选择的可见元数据。
     pub prompts: Vec<Metadata>,
+    /// 同名来源与获选文件的诊断，正文仍按原顺序选择。
     pub conflicts: Vec<String>,
 }
 #[derive(Deserialize)]
@@ -46,6 +59,7 @@ struct Header {
     parameters: Vec<Parameter>,
 }
 #[derive(Clone)]
+/// 全局及单个可信项目的目录权威；其他工作区仅取得全局预设。
 pub struct Catalog {
     global: PathBuf,
     project: ProjectScope,
@@ -57,6 +71,7 @@ struct Published {
     global: Snapshot,
 }
 impl Catalog {
+    /// 扫描 global/prompts 及可信项目目录；无效元数据或越界来源返回错误。
     pub fn open(global: PathBuf, project: ProjectScope) -> SourceResult<Self> {
         let empty = || Snapshot {
             generation: 0,
@@ -75,9 +90,11 @@ impl Catalog {
         catalog.reload()?;
         Ok(catalog)
     }
+    /// 复制当前目录元数据，不读取模板正文或执行任何预设。
     pub fn snapshot(&self) -> Snapshot {
         self.current.borrow().snapshot.clone()
     }
+    /// 按工作区选择项目或全局视图，项目来源不会泄露给其他仓库。
     pub fn snapshot_for(&self, workspace: &Path) -> SourceResult<Snapshot> {
         let project = ProjectScope::discover(workspace, workspace, false)?;
         let current = self.current.borrow();
@@ -87,6 +104,7 @@ impl Catalog {
             current.global.clone()
         })
     }
+    /// 两份候选均扫描成功后原子发布；失败保持旧目录和代次。
     pub fn reload(&self) -> SourceResult<Snapshot> {
         let current = self.current.borrow();
         let generation = current
@@ -105,6 +123,7 @@ impl Catalog {
         };
         Ok(snapshot)
     }
+    /// 撤销项目预设并推进代次，使旧项目候选无法继续展开。
     pub fn revoke_project(&self) {
         let mut current = self.current.borrow_mut();
         current.trusted = false;
@@ -158,6 +177,8 @@ impl Catalog {
             conflicts,
         })
     }
+    /// 校验工作区、目录代次和当前元数据后，按参数生成普通用户正文。
+    /// 文件变化、撤权、未知名称或参数错误均拒绝；模板中的 shell 文本保持字面量。
     pub fn expand_for(
         &self,
         workspace: &Path,

@@ -388,6 +388,7 @@ async fn activate(
     handler.aliases(&snapshot).await?;
     Ok(instance)
 }
+/// 注册预设目录及展开命令；只接入当前应用，不发送模型请求。
 pub async fn install(
     app: &magumu_agent::Application,
     owner: &GuestContext,
