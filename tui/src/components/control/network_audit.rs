@@ -86,7 +86,11 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
                 record.start.correlation.attempt,
                 record.outcome,
                 record.progress.status,
-                record.progress.received_bytes,
+                record
+                    .progress
+                    .received_bytes
+                    .map(|bytes| bytes.to_string())
+                    .unwrap_or_else(|| "Unknown".into()),
                 record.gap
             )));
             lines.push(Line::from(format!(

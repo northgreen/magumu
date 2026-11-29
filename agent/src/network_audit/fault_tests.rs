@@ -112,7 +112,7 @@ async fn real_http_timeout_and_cancel_preserve_terminal_phase_and_close_socket()
             assert_eq!(record.progress.phase, "response_body");
             assert!(record.progress.send_invoked);
             assert!(record.progress.sent_bytes.unwrap() > 0);
-            assert!(record.progress.received_bytes > 0);
+        assert!(record.progress.received_bytes.is_some_and(|bytes| bytes > 0));
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
         }

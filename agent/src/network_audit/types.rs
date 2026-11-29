@@ -128,7 +128,7 @@ pub enum Outcome {
 
 /// 应用层响应计数与固定阶段标签。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "network.audit_progress", version = 1)]
+#[component_value(name = "network.audit_progress", version = 2)]
 pub struct Progress {
     /// 已调用真实HTTP发送入口；尚未连接成功也可为true。
     #[serde(default)]
@@ -138,10 +138,10 @@ pub struct Progress {
     pub sent_bytes: Option<u64>,
     /// HTTP状态码。
     pub status: Option<u16>,
-    /// 已消费响应字节数，不含HTTP framing。
-    pub received_bytes: u64,
-    /// 已消费HTTP块数量。
-    pub chunks: u64,
+    /// 已消费响应字节数；SDK隐藏原字节时为None，禁止伪造零值。
+    pub received_bytes: Option<u64>,
+    /// 已消费HTTP块数量；SDK只提供解析事件时为None。
+    pub chunks: Option<u64>,
     /// 固定阶段标签：response_headers或response_body。
     pub phase: String,
 }

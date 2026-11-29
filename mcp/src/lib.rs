@@ -11,6 +11,7 @@ pub mod http;
 pub mod material;
 pub mod oauth;
 mod settings;
+mod stdio;
 
 use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, RoleClient,
@@ -20,7 +21,6 @@ use rmcp::{
         ProtocolVersion, ReadResourceRequestParams, ReadResourceResult,
     },
     service::RunningService,
-    transport::TokioChildProcess,
 };
 pub use settings::{Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings};
 use std::{
@@ -114,7 +114,7 @@ impl Session {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let transport = TokioChildProcess::new(command).map_err(|_| Error::Spawn)?;
+        let transport = stdio::Stdio::spawn(command).map_err(|_| Error::Spawn)?;
         let mode = match settings.lifecycle {
             Lifecycle::Initialize => ClientLifecycleMode::Initialize,
             Lifecycle::Discover => ClientLifecycleMode::Discover {

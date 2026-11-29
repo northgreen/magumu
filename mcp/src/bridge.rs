@@ -652,6 +652,12 @@ fn convert(result: CallToolResult, store: &AttachmentStore, server: &str) -> Res
         .map_err(|_| Error::InvalidOutput("MCP工具结果编码失败".into()))?;
     let mut content = Vec::new();
     for item in value["content"].as_array_mut().into_iter().flatten() {
+        if !matches!(
+            item["type"].as_str(),
+            Some("text" | "image" | "resource_link" | "resource")
+        ) {
+            return Err(Error::InvalidOutput("MCP工具载荷类型尚未支持".into()));
+        }
         if item["type"] != "image" {
             continue;
         }

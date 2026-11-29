@@ -132,13 +132,20 @@ impl Meter {
     pub fn headers(&self, status: u16) {
         let mut progress = self.0.borrow_mut();
         progress.status = Some(status);
+        progress.received_bytes = Some(0);
+        progress.chunks = Some(0);
         progress.phase = "response_body".into();
     }
     /// 已经从原HTTP流消费的字节，计数不改变流内容。
     pub fn chunk(&self, bytes: usize) {
         let mut progress = self.0.borrow_mut();
-        progress.chunks = progress.chunks.saturating_add(1);
-        progress.received_bytes = progress.received_bytes.saturating_add(bytes as u64);
+        progress.chunks = Some(progress.chunks.unwrap_or(0).saturating_add(1));
+        progress.received_bytes = Some(
+            progress
+                .received_bytes
+                .unwrap_or(0)
+                .saturating_add(bytes as u64),
+        );
     }
 }
 /// 公开受管客户端；复用现有Application，禁止另建隐藏Runtime。

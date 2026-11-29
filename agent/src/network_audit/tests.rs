@@ -65,7 +65,7 @@ async fn actual_chat_http_matches_one_complete_audit_record() {
         let record = &records.records[0];
         assert_eq!(record.outcome, Some(Outcome::Completed));
         assert_eq!(record.progress.status, Some(200));
-        assert_eq!(record.progress.received_bytes, bytes);
+            assert_eq!(record.progress.received_bytes, Some(bytes));
         let disk = std::fs::read(root.path().join("audit/1.json")).unwrap();
         assert!(!String::from_utf8(disk).unwrap().contains("SENTINEL"));
         #[cfg(unix)]

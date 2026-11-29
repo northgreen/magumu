@@ -243,3 +243,98 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
         })
         .await;
 }
+
+async fn audited_sse_case(interrupt: bool) {
+    use magumu_agent::network_audit::{self, Outcome};
+    let fixture = Fixture::start(Lifecycle::Initialize).await;
+    let app = magumu_agent::Application::new();
+    app.start().await.unwrap();
+    network_audit::install(&app, network_audit::Settings::default(), None)
+        .await
+        .unwrap();
+    let (port, worker) = magumu_mcp::audit::Port::install(app.clone());
+    let inner = magumu_mcp::http::client(&fixture.settings).await.unwrap();
+    let cancel = CancellationToken::new();
+    let session = Session::connect_http_with_client(
+        &fixture.settings,
+        magumu_mcp::audit_client::Audited { inner, port },
+        &cancel,
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+    )
+    .await
+    .unwrap();
+    let operation = async {
+        if interrupt {
+            assert!(
+                session
+                    .call(CallToolRequestParams::new("interrupt"), &cancel)
+                    .await
+                    .is_err()
+            );
+        } else {
+            let trigger = async {
+                wait(fixture.root.path().join("started")).await;
+                cancel.cancel();
+            };
+            let (result, ()) = tokio::join!(
+                session.call(CallToolRequestParams::new("hang"), &cancel),
+                trigger
+            );
+            assert!(matches!(result, Err(Error::Cancelled)));
+            wait(fixture.root.path().join("cancelled")).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), operation)
+        .await
+        .unwrap();
+    session.close().await.unwrap();
+    worker.close().await.unwrap();
+    let records = network_audit::Client::new(app.clone())
+        .page(0, 100)
+        .await
+        .unwrap()
+        .records;
+    let expected = if interrupt {
+        Outcome::Transport
+    } else {
+        Outcome::Cancelled
+    };
+    assert!(
+        records
+            .iter()
+            .any(|record| record.outcome == Some(expected))
+    );
+    assert!(records.iter().all(|record| record.finished_ms.is_some()));
+    for record in &records {
+        assert_eq!(record.start.sent_bytes, None);
+        assert_eq!(record.progress.sent_bytes, None);
+        assert_eq!(record.progress.received_bytes, None);
+        assert_eq!(record.progress.chunks, None);
+        let json = serde_json::to_value(record).unwrap();
+        assert!(json["progress"]["received_bytes"].is_null());
+        assert!(json["progress"]["chunks"].is_null());
+    }
+    assert_eq!(
+        fixture
+            .records()
+            .iter()
+            .filter(|record| record["method"] == "tools/call")
+            .count(),
+        1
+    );
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
+    fixture.stop().await;
+}
+#[tokio::test]
+async fn interrupted_sse_has_transport_terminal_and_unknown_raw_counts() {
+    tokio::task::LocalSet::new()
+        .run_until(audited_sse_case(true))
+        .await;
+}
+#[tokio::test]
+async fn cancelled_sse_has_cancelled_terminal_and_unknown_raw_counts() {
+    tokio::task::LocalSet::new()
+        .run_until(audited_sse_case(false))
+        .await;
+}

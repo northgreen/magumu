@@ -96,6 +96,17 @@ class Handler(BaseHTTPRequestHandler):
             }
         elif method == "tools/call":
             name = message["params"]["name"]
+            if name == "interrupt":
+                body = b'data: {"jsonrpc":"2.0"'
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body) + 128))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+                self.close_connection = True
+                return
             if name == "expire":
                 self.reply(404)
                 return

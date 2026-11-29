@@ -63,7 +63,7 @@ impl<C: StreamableHttpClient> Audited<C> {
             .await;
         match result {
             Ok(StreamableHttpPostResponse::Sse(stream, session)) => Ok(
-                StreamableHttpPostResponse::Sse(audited_stream(stream, receipt), session),
+                StreamableHttpPostResponse::Sse(audited_stream(stream, receipt, true), session),
             ),
             Ok(StreamableHttpPostResponse::Json(message, session)) => {
                 let bytes =
@@ -92,10 +92,10 @@ impl<C: StreamableHttpClient> Audited<C> {
         }
     }
 }
-fn audited_stream(stream: Events, receipt: Receipt) -> Events {
+fn audited_stream(stream: Events, receipt: Receipt, response: bool) -> Events {
     Box::pin(futures_util::stream::unfold(
-        (stream, Some(receipt)),
-        |(mut stream, mut receipt)| async move {
+        (stream, Some(receipt), response),
+        |(mut stream, mut receipt, response)| async move {
             match stream.next().await {
                 Some(Ok(event)) => {
                     if let Some(data) = &event.data
@@ -107,20 +107,36 @@ fn audited_stream(stream: Events, receipt: Receipt) -> Events {
                     {
                         return Some((
                             Err(sse_stream::Error::Body(Box::new(crate::Error::Protocol))),
-                            (stream, None),
+                            (stream, None, response),
                         ));
                     }
-                    Some((Ok(event), (stream, receipt)))
+                    let terminal = response
+                        && event.data.as_ref().is_some_and(|data| {
+                            serde_json::from_str::<serde_json::Value>(data).is_ok_and(|value| {
+                                value.get("id").is_some()
+                                    && (value.get("result").is_some()
+                                        || value.get("error").is_some())
+                            })
+                        });
+                    if terminal && let Some(receipt) = receipt.take() {
+                        let _ = receipt.finish(Outcome::Completed).await;
+                    }
+                    Some((Ok(event), (stream, receipt, response)))
                 }
                 Some(Err(error)) => {
                     if let Some(receipt) = receipt.take() {
                         let _ = receipt.finish(Outcome::Transport).await;
                     }
-                    Some((Err(error), (stream, None)))
+                    Some((Err(error), (stream, None, response)))
                 }
                 None => {
                     if let Some(receipt) = receipt.take() {
-                        let _ = receipt.finish(Outcome::Completed).await;
+                        let outcome = if response {
+                            Outcome::Transport
+                        } else {
+                            Outcome::Completed
+                        };
+                        let _ = receipt.finish(outcome).await;
                     }
                     None
                 }
@@ -245,7 +261,7 @@ impl<C: StreamableHttpClient + Sync> StreamableHttpClient for Audited<C> {
             .get_stream_with_max_sse_event_size(uri, session, last, token, headers, size)
             .await
         {
-            Ok(stream) => Ok(audited_stream(stream, receipt)),
+            Ok(stream) => Ok(audited_stream(stream, receipt, false)),
             Err(error) => {
                 let _ = receipt.finish(classify(&error)).await;
                 Err(error)

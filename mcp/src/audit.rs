@@ -146,7 +146,7 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
         return;
     }
     let mut progress = Progress {
-        sent_bytes: Some(begin.bytes),
+        sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
         send_invoked: true,
         phase: "response_headers".into(),
         ..Default::default()
@@ -160,11 +160,18 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
         match event {
             Some(Event::Headers(status)) => {
                 progress.status = Some(status);
+                progress.received_bytes = Some(0);
+                progress.chunks = Some(0);
                 progress.phase = "response_body".into();
             }
             Some(Event::Chunk(bytes)) => {
-                progress.received_bytes = progress.received_bytes.saturating_add(bytes as u64);
-                progress.chunks = progress.chunks.saturating_add(1);
+                progress.received_bytes = Some(
+                    progress
+                        .received_bytes
+                        .unwrap_or(0)
+                        .saturating_add(bytes as u64),
+                );
+                progress.chunks = Some(progress.chunks.unwrap_or(0).saturating_add(1));
             }
             Some(Event::Json(direction, bytes)) => {
                 let _ = client.capture(id, direction, bytes).await;
@@ -215,7 +222,7 @@ async fn initialize(
                 purpose: begin.purpose,
                 route: begin.route.clone(),
                 correlation: Correlation::default(),
-                sent_bytes: Some(begin.bytes),
+                sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
             })
             .await
             .map_err(|_| crate::Error::Protocol)?
