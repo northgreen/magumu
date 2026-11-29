@@ -2136,18 +2136,40 @@ dependencies = [
 name = "magumu_acp"
 version = "0.1.0"
 dependencies = [
+ "composition_compat",
+ "composition_host",
+ "composition_native",
+ "libc",
+ "magumu_acp_protocol",
+ "magumu_agent",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "magumu_acp_module"
+version = "0.1.0"
+dependencies = [
  "agent-client-protocol",
  "base64 0.22.1",
  "composition_compat",
- "composition_host",
+ "composition_native",
  "futures-util",
- "libc",
+ "magumu_acp_protocol",
  "magumu_agent",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "magumu_acp_protocol"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "magumu_agent",
 ]
 
 [[package]]

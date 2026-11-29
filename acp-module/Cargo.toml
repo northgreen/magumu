@@ -1,0 +1,22 @@
+[package]
+name = "magumu_acp_module"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+magumu_acp_protocol = { path = "../acp-protocol" }
+magumu_agent.workspace = true
+composition_compat.workspace = true
+composition_native = { path = "../compat-native" }
+agent-client-protocol = { version = "=5.6.1", features = ["stdio"] }
+tokio = { workspace = true, features = ["io-util"] }
+tokio-util = { workspace = true, features = ["compat"] }
+base64 = "0.22"
+serde_json.workspace = true
+futures-util = { workspace = true, features = ["io"] }
+
+[dev-dependencies]
+tempfile.workspace = true

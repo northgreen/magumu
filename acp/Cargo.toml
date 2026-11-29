@@ -5,15 +5,12 @@ edition.workspace = true
 
 [dependencies]
 magumu_agent.workspace = true
+magumu_acp_protocol = { path = "../acp-protocol" }
 composition_host.workspace = true
 composition_compat.workspace = true
-agent-client-protocol = { version = "=5.6.1", features = ["stdio"] }
-tokio = { workspace = true, features = ["io-util", "io-std", "process"] }
-tokio-util = { workspace = true, features = ["compat"] }
-base64 = "0.22"
-serde.workspace = true
-serde_json.workspace = true
-futures-util = { workspace = true, features = ["io"] }
+composition_native = { path = "../compat-native" }
+tokio = { workspace = true, features = ["io-util", "net", "process"] }
+tokio-util.workspace = true
 libc.workspace = true
 
 [dev-dependencies]

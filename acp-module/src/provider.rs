@@ -2,7 +2,7 @@
 use crate::bridge::Bridge;
 use acp::v1::{ConnectionTo, schema::*};
 use agent_client_protocol as acp;
-use magumu_agent::{Client, Command, Id};
+use magumu_agent::{Command, Id};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -22,35 +22,15 @@ pub(crate) struct State {
     model: String,
 }
 
-/// 在当前 LocalSet 中运行 stdio provider。
-///
-/// `workspace` 是可信宿主给出的唯一根；客户端 cwd 只能选其后代。
-/// 返回前取消并排空本连接拥有的执行，调用方随后关闭 Application。
-/// stdout 独占协议；不协商持久会话恢复和客户端文件/终端回调。
-pub async fn serve_stdio(
-    client: Client,
-    workspace: PathBuf,
-    role: String,
-    model: String,
-) -> acp::Result<()> {
-    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
-    let transport = acp::ByteStreams::new(
-        tokio::io::stdout().compat_write(),
-        crate::transport::LimitedRead::new(tokio::io::stdin().compat()),
-    );
-    serve(client, workspace, role, model, transport).await
-}
-
 /// 传输可注入供独立协议对端合同测试使用。
-pub async fn serve<T: acp::ConnectTo<acp::Agent>>(
-    client: Client,
+pub(crate) async fn serve<T: acp::ConnectTo<acp::Agent>>(
+    bridge: Bridge,
     workspace: PathBuf,
     role: String,
     model: String,
     transport: T,
 ) -> acp::Result<()> {
     let root = std::fs::canonicalize(workspace).map_err(|_| acp::Error::invalid_params())?;
-    let (bridge, pump) = Bridge::new(client.clone());
     let state = Arc::new(State {
         bridge,
         sessions: Mutex::new(HashMap::new()),
@@ -59,19 +39,7 @@ pub async fn serve<T: acp::ConnectTo<acp::Agent>>(
         role,
         model,
     });
-    let connection = run_connection(state.clone(), transport);
-    let local = async {
-        let cancellation = client.application().cancellation();
-        let result = tokio::select! {
-            result = connection => result,
-            _ = cancellation.cancelled() => Ok(()),
-        };
-        drain(&client, &state).await;
-        drop(state);
-        result
-    };
-    let (result, ()) = tokio::join!(local, pump);
-    result
+    run_connection(state, transport).await
 }
 
 async fn run_connection<T: acp::ConnectTo<acp::Agent>>(
@@ -185,40 +153,6 @@ async fn cancel_session(state: &State, request: CancelNotification) -> acp::Resu
     drop(sessions);
     state.bridge.cancel_current(agent).await?;
     Ok(())
-}
-
-async fn drain(client: &Client, state: &State) {
-    let sessions = state.sessions.lock().await;
-    let agents = sessions
-        .values()
-        .map(|session| {
-            session.cancel.cancel();
-            session.agent
-        })
-        .collect::<Vec<_>>();
-    drop(sessions);
-    for agent in &agents {
-        let _ = client
-            .command(Command::CancelCurrent { agent: *agent })
-            .await;
-    }
-    let mut events = client.subscribe();
-    loop {
-        let Ok(snapshot) = client.snapshot().await else {
-            break;
-        };
-        if agents.iter().all(|id| {
-            snapshot
-                .agents
-                .get(id)
-                .is_none_or(|agent| agent.current.is_none())
-        }) {
-            break;
-        }
-        if events.recv().await.is_err() {
-            break;
-        }
-    }
 }
 
 pub(crate) type Peer = ConnectionTo<acp::Client>;

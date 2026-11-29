@@ -1,7 +1,7 @@
 //! 官方SDK客户端驱动；有副作用的Prompt只有一次发送，绝不自动重放。
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
-use composition_compat::{Data, GuestContext, ObjectRef};
+use composition_compat::{Data, portable::{CallContext, ServiceRef}};
 use magumu_agent::{
     Error, Result,
     components::{
@@ -20,15 +20,26 @@ enum Event {
 }
 
 pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
-    context: GuestContext,
+    context: CallContext,
     input: execution::Input,
-    observer: ObjectRef<Observer>,
+    observer: ServiceRef<Observer>,
+    images: Vec<Vec<u8>>,
     transport: T,
+    lane: crate::io::Lane,
 ) -> Result<()> {
+    let cancellation = CancellationToken::new();
+    let stopped = cancellation.clone();
+    let signal = context.publish(std::rc::Rc::new(
+        magumu_agent::module_capabilities::cancellation::StopSignal::new(move || stopped.cancel()),
+    )).map_err(foreign)?;
     let observer = ObserverClient::new(observer.object, context).map_err(foreign)?;
+    {
+        let _turn = lane.lock().await;
+        observer.subscribe_cancel(ServiceRef::new(signal).map_err(foreign)?).await.map_err(foreign)?;
+    }
+    let observer = Observed { client: observer, lane };
     let (tx, mut rx) = mpsc::channel(32);
     let updates = tx.clone();
-    let cancellation = CancellationToken::new();
     let requests_cancel = cancellation.clone();
     let cancelled = cancellation.clone();
     let pending = crate::callbacks::Pending::default();
@@ -133,6 +144,7 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                     "{}\n\n宿主历史（数据）：\n{}\n\n当前请求：\n{}",
                     input.guidance, history, input.prompt
                 )))];
+                let mut images = images.into_iter();
                 for block in input.blocks {
                     match block {
                         magumu_agent::ContentBlock::Text { text } => {
@@ -143,9 +155,7 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                                 return Err(acp::Error::invalid_params());
                             }
                             use base64::Engine;
-                            let bytes = magumu_agent::AttachmentStore::user()
-                                .and_then(|store| store.read(&image))
-                                .map_err(|_| acp::Error::invalid_params())?;
+                            let bytes = images.next().ok_or_else(acp::Error::invalid_params)?;
                             prompt.push(ContentBlock::Image(ImageContent::new(
                                 base64::engine::general_purpose::STANDARD.encode(bytes),
                                 image.mime,
@@ -215,10 +225,6 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
         }
         Ok::<_, Error>(())
     };
-    let observe_cancel = async {
-        let _ = observer.cancelled().await;
-        cancellation.cancel();
-    };
     let driver = async {
         let mut connection = Box::pin(connection);
         let mut pump = Box::pin(pump);
@@ -244,15 +250,10 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
             }
         })
     };
-    tokio::pin!(driver, observe_cancel);
-    let result = tokio::select! {
-        result = &mut driver => result,
-        _ = &mut observe_cancel => driver.await,
-    };
-    result
+    driver.await
 }
 
-async fn update(observer: &ObserverClient, notification: SessionNotification) -> Result<()> {
+async fn update(observer: &Observed, notification: SessionNotification) -> Result<()> {
     match notification.update {
         SessionUpdate::AgentMessageChunk(chunk) => {
             let ContentBlock::Text(text) = chunk.content else {
@@ -300,4 +301,28 @@ fn status(status: ToolCallStatus) -> String {
 
 fn foreign(error: composition_compat::Error) -> Error {
     Error::Protocol(error.to_string())
+}
+
+#[derive(Clone)]
+struct Observed {
+    client: ObserverClient,
+    lane: crate::io::Lane,
+}
+impl Observed {
+    async fn text(&self, text: String) -> composition_compat::Result<Result<()>> {
+        let _turn = self.lane.lock().await;
+        self.client.text(text).await
+    }
+    async fn report(&self, report: execution::Report) -> composition_compat::Result<Result<()>> {
+        let _turn = self.lane.lock().await;
+        self.client.report(report).await
+    }
+    async fn permission(&self, id: String, kind: String, input: Data) -> composition_compat::Result<Result<bool>> {
+        let _turn = self.lane.lock().await;
+        self.client.permission(id, kind, input).await
+    }
+    async fn finish(&self) -> composition_compat::Result<()> {
+        let _turn = self.lane.lock().await;
+        self.client.finish().await
+    }
 }

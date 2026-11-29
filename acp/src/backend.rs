@@ -1,143 +1,40 @@
-//! 受信外部stdio进程作为完整Agent执行提供者，绝不注册Model。
-use agent_client_protocol as acp;
-use composition_compat::{GuestContext, ObjectRef};
-use magumu_agent::{
-    Application, Error, LocalFuture, Result,
-    components::{execution, execution_observer::Observer},
-};
-use std::{collections::BTreeMap, process::Stdio, rc::Rc};
-use tokio::io::AsyncReadExt;
-use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
-
-struct Backend {
-    config: magumu_agent::external::ExternalAgent,
-    application: Application,
-}
-
+//! 只为真实外部 Run 装配动态协议与受管进程，没有 Model 适配。
+use composition_compat::{GuestContext, ObjectRef, portable::ServiceRef};
+use magumu_agent::{Application, Error, LocalFuture, Result, components::{execution, execution_observer::Observer}};
+use magumu_acp_protocol::ByteTransport;
+use std::{collections::BTreeMap, rc::Rc};
+struct Backend { config: magumu_agent::external::ExternalAgent, application: Application }
 impl execution::AgentProvider for Backend {
-    fn execute(
-        &self,
-        context: GuestContext,
-        input: execution::Input,
-        observer: ObjectRef<Observer>,
-    ) -> LocalFuture<Result<()>> {
+    fn execute(&self, context: GuestContext, input: execution::Input, observer: ObjectRef<Observer>) -> LocalFuture<Result<()>> {
         let config = self.config.clone();
-        let application = self.application.clone();
-        Box::pin(async move { execute(application, config, context, input, observer).await })
-    }
-}
-
-/// 仅装配受信声明，不在配置解析/装配阶段启动子进程。
-pub async fn install(
-    application: &Application,
-    configurations: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
-) -> Result<()> {
-    if configurations.is_empty() {
-        return Ok(());
-    }
-    let providers = configurations
-        .iter()
-        .map(|(name, config)| {
-            (
-                name.clone(),
-                Rc::new(Backend {
-                    config: config.clone(),
-                    application: application.clone(),
-                }) as Rc<dyn execution::AgentProvider>,
-            )
+        let app = self.application.clone();
+        Box::pin(async move {
+            let loaded = crate::loader::Loaded::open(&app).await?;
+            let result = execute(&app, &config, &loaded, context, input, observer).await;
+            result.and(loaded.close().await)
         })
-        .collect();
-    execution::install(application, providers).await
-}
-
-async fn execute(
-    application: Application,
-    config: magumu_agent::external::ExternalAgent,
-    context: GuestContext,
-    input: execution::Input,
-    observer: ObjectRef<Observer>,
-) -> Result<()> {
-    let mut command = tokio::process::Command::new(&config.program);
-    command
-        .args(&config.args)
-        .env_clear()
-        .current_dir(
-            std::path::PathBuf::try_from(input.workspace.clone())
-                .map_err(|error| Error::Protocol(error.to_string()))?,
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    // No host credentials or HOME are inherited implicitly.
-    for (target, source) in &config.env {
-        let value = std::env::var_os(source)
-            .ok_or_else(|| Error::Configuration("外部Agent显式环境引用缺失".into()))?;
-        command.env(target, value);
     }
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command.spawn()?;
-    let pid = child
-        .id()
-        .ok_or_else(|| Error::Protocol("子进程无PID".into()))?;
-    let lease = match magumu_agent::resources::external_child(&application, input.run, pid).await {
-        Ok(lease) => lease,
-        Err(error) => {
-            let _ = child.start_kill();
-            child.wait().await?;
-            return Err(error);
-        }
-    };
-    let stdin = child.stdin.take().unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    // Drain private stderr without retaining arbitrary secrets or unbounded text.
-    let drain = tokio::task::spawn_local(async move {
-        let mut buffer = [0_u8; 4096];
-        loop {
-            match stderr.read(&mut buffer).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
-    });
-    let transport = acp::ByteStreams::new(
-        stdin.compat_write(),
-        crate::transport::LimitedRead::strict(stdout.compat()),
-    );
-    let result = crate::remote::run(context, input, observer, transport).await;
-    let cleaned = terminate(lease, &mut child, pid).await;
-    let _ = drain.await;
-    result.and(cleaned)
 }
-
-async fn terminate(
-    lease: magumu_agent::resources::ExternalChild,
-    child: &mut tokio::process::Child,
-    pid: u32,
-) -> Result<()> {
-    #[cfg(unix)]
-    {
-        // argv-created process group is this connection's ownership boundary.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-    }
-    #[cfg(windows)]
-    {
-        let status = tokio::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await?;
-        if !status.success() {
-            child.start_kill()?;
-        }
-    }
-    let _ = child.start_kill();
-    lease.reap(child).await?;
-    Ok(())
+async fn execute(app: &Application, config: &magumu_agent::external::ExternalAgent, loaded: &crate::loader::Loaded, context: GuestContext, input: execution::Input, observer: ObjectRef<Observer>) -> Result<()> {
+    let store = magumu_agent::AttachmentStore::user()?;
+    let images = input.blocks.iter().filter_map(|block| match block {
+        magumu_agent::ContentBlock::Image {image} => Some(store.read(image)),
+        _ => None,
+    }).collect::<Result<Vec<_>>>()?;
+    let endpoint = crate::endpoint::Endpoint::spawn(app, config, &input).await?;
+    let result = async {
+        let transport = loaded.transport(endpoint.clone())?;
+        let observer = ServiceRef::new(observer.object.into()).map_err(foreign)?;
+        loaded.client.in_context(context).execute(transport, input, observer, images).await.map_err(foreign)?
+    }.await;
+    let closed = endpoint.close().await;
+    result.and(closed)
 }
+/// 只声明受信配置；外部进程与 SDK 在真实 Run 到达时才装配。
+pub async fn install(app: &Application, configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>) -> Result<()> {
+    magumu_agent::module_capabilities::attachments::install(app, magumu_agent::AttachmentStore::user()?).await.map_err(foreign)?;
+    if configs.is_empty() { return Ok(()); }
+    let providers = configs.iter().map(|(name, config)| (name.clone(), Rc::new(Backend {config: config.clone(), application: app.clone()}) as Rc<dyn execution::AgentProvider>)).collect();
+    execution::install(app, providers).await
+}
+fn foreign(error: impl std::fmt::Display) -> Error { Error::Protocol(error.to_string()) }

@@ -1,0 +1,123 @@
+//! 可取消的宿主 stdio；没有 Tokio 的永久 blocking stdin 线程。
+#[cfg(unix)]
+mod unix {
+    use std::{
+        io,
+        os::fd::{AsRawFd, FromRawFd, OwnedFd},
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+    pub struct Fd {
+        fd: tokio::io::unix::AsyncFd<OwnedFd>,
+        flags: i32,
+    }
+    impl Fd {
+        pub fn new(source: i32) -> io::Result<Self> {
+            // SAFETY: dup 创建独立所有权，flags 在 Drop 恢复。
+            let raw = unsafe { libc::dup(source) };
+            if raw < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+            let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+            if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            match tokio::io::unix::AsyncFd::new(fd) {
+                Ok(fd) => Ok(Self { fd, flags }),
+                Err(error) => {
+                    unsafe {
+                        libc::fcntl(source, libc::F_SETFL, flags);
+                    }
+                    Err(error)
+                }
+            }
+        }
+    }
+    impl Drop for Fd {
+        fn drop(&mut self) {
+            unsafe {
+                libc::fcntl(self.fd.as_raw_fd(), libc::F_SETFL, self.flags);
+            }
+        }
+    }
+    impl AsyncRead for Fd {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            output: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            loop {
+                let mut ready = std::task::ready!(self.fd.poll_read_ready(cx))?;
+                let bytes = output.initialize_unfilled();
+                match ready.try_io(|fd| {
+                    let count = unsafe {
+                        libc::read(fd.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len())
+                    };
+                    if count < 0 {
+                        Err(io::Error::last_os_error())
+                    } else {
+                        Ok(count as usize)
+                    }
+                }) {
+                    Ok(result) => {
+                        output.advance(result?);
+                        return Poll::Ready(Ok(()));
+                    }
+                    Err(_) => continue,
+                }
+            }
+        }
+    }
+    impl AsyncWrite for Fd {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            loop {
+                let mut ready = std::task::ready!(self.fd.poll_write_ready(cx))?;
+                match ready.try_io(|fd| {
+                    let count =
+                        unsafe { libc::write(fd.as_raw_fd(), bytes.as_ptr().cast(), bytes.len()) };
+                    if count < 0 {
+                        Err(io::Error::last_os_error())
+                    } else {
+                        Ok(count as usize)
+                    }
+                }) {
+                    Ok(result) => return Poll::Ready(result),
+                    Err(_) => continue,
+                }
+            }
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+}
+/// 领取一次可唤醒端点；平台缺失明确返回错误。
+pub fn open(
+    app: &magumu_agent::Application,
+) -> magumu_agent::Result<std::rc::Rc<crate::endpoint::Endpoint>> {
+    #[cfg(unix)]
+    {
+        Ok(crate::endpoint::Endpoint::streams(
+            app,
+            Box::pin(unix::Fd::new(0)?),
+            Box::pin(unix::Fd::new(1)?),
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = app;
+        Err(magumu_agent::Error::Configuration(
+            "此平台尚无可取消ACP stdio传输".into(),
+        ))
+    }
+}

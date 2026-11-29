@@ -1,0 +1,8 @@
+[package]
+name = "magumu_acp_protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+composition_compat.workspace = true
+magumu_agent.workspace = true

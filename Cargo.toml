@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "acp",
+    "acp-protocol",
+    "acp-module",
     "core",
     "config",
     "compat",

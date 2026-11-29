@@ -23,11 +23,7 @@ pub(crate) async fn prompt(
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(&image.data)
                     .map_err(|_| Error::invalid_params())?;
-                let store =
-                    magumu_agent::AttachmentStore::user().map_err(crate::bridge::business)?;
-                let reference = store
-                    .import(&bytes, "ACP用户图片".into())
-                    .map_err(crate::bridge::business)?;
+                let reference = state.bridge.image(bytes).await?;
                 if reference.mime != image.mime_type {
                     return Err(Error::invalid_params());
                 }
