@@ -43,7 +43,16 @@ impl Store {
             #[cfg(all(test, target_os = "linux"))]
             fail_full: false,
         };
-        if store.load().is_err() {
+        // 已有档案立即恢复；从未发生请求的宿主不创建目录或持有文件锁。
+        // 其他元数据错误仍交给load报告，避免把权限错误当成“尚无档案”。
+        let existing = store
+            .root
+            .as_ref()
+            .is_some_and(|root| match fs::symlink_metadata(root) {
+                Ok(_) => true,
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            });
+        if existing && store.load().is_err() {
             store.unavailable = true;
             store.gaps += 1;
         }
@@ -94,6 +103,11 @@ impl Store {
     pub fn begin(&mut self, start: Start) -> Result<u64, Failure> {
         if self.unavailable {
             return Err(Failure::Storage);
+        }
+        // 首次准入先取得锁并恢复可能由其他进程创建的档案，再落盘begin。
+        // required模式仍在真实网络发送前得到可持久化的回执。
+        if self.root.is_some() && self._lock.is_none() {
+            self.load()?;
         }
         self.prune(true)?;
         if self.records.len() >= self.settings.max_records as usize {

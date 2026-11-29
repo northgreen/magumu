@@ -8,6 +8,26 @@ fn start() -> Start {
         sent_bytes: None,
     }
 }
+
+#[test]
+fn unused_store_is_lazy_and_first_request_persists_before_admission() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("state/audit");
+    let mut store = store::Store::open(Settings::default(), Some(root.clone()));
+    assert!(!root.exists(), "尚无请求时不创建持久状态");
+    assert!(store.page(0, 10).unwrap().records.is_empty());
+    assert!(!root.exists());
+
+    let id = store.begin(start()).unwrap();
+    assert!(root.join(format!("{id}.json")).is_file());
+    assert!(root.join("audit.lock").is_file());
+    drop(store);
+
+    let mut reopened = store::Store::open(Settings::default(), Some(root));
+    let page = reopened.page(0, 10).unwrap();
+    assert_eq!(page.records[0].id, id);
+    assert_eq!(page.records[0].outcome, Some(Outcome::Interrupted));
+}
 #[test]
 fn reopen_marks_interruption_and_tightens_existing_record_permissions() {
     let root = tempfile::tempdir().unwrap();
