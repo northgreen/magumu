@@ -129,6 +129,8 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    /// 实际请求的连接域；只过滤副本，原文及同域续写状态保持完整。
+    pub(super) replay_domain: Option<String>,
     pub(super) failover: Vec<String>,
     pub(super) request_index: usize,
     pub(super) selection: crate::capability::Selection,
@@ -808,6 +810,18 @@ impl Engine {
             Vec::new()
         };
         let model_name = model_name.to_owned();
+        let replay_domain = self.config.providers.iter().find_map(|provider| {
+            let model = provider
+                .models
+                .iter()
+                .find(|model| provider.model_id(model) == model_name)?;
+            Some(crate::model::replay_domain(
+                &provider.adapter,
+                &provider.name,
+                &provider.endpoint,
+                &model.model,
+            ))
+        });
         let summary_models = self
             .config
             .summary
@@ -848,6 +862,7 @@ impl Engine {
                 .insert(spec.name.clone(), spec.generation);
         }
         Ok(Prepared {
+            replay_domain,
             failover,
             request_index,
             selection,

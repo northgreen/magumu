@@ -105,9 +105,10 @@ impl Worker {
         .await?;
         rx.await.map_err(|_| Error::Interrupted)??;
         prepared.request.messages = messages;
-        if model.is_some() {
+        if let Some(domain) = &prepared.replay_domain {
             crate::model_selection::failover::discard_foreign_replay(
                 &mut prepared.request.messages,
+                domain,
             );
         }
         // 默认物化器按契约将实时状态追加在末尾；外部投影器不猜正文。

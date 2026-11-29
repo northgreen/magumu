@@ -6,9 +6,15 @@ use std::collections::BTreeSet;
 pub const MAX_TRANSFERS: usize = 8;
 
 /// 目标使用完整可移植正文及工具协议骨架，供应商 opaque 状态留在原 Journal。
-pub(crate) fn discard_foreign_replay(messages: &mut [crate::Message]) {
+pub(crate) fn discard_foreign_replay(messages: &mut [crate::Message], domain: &str) {
     for message in messages {
-        message.replay = None;
+        if message
+            .replay
+            .as_ref()
+            .is_some_and(|state| state.domain != domain)
+        {
+            message.replay = None;
+        }
     }
 }
 
@@ -158,12 +164,15 @@ mod tests {
             summary: vec![],
         });
         let mut projected = vec![message.clone()];
-        discard_foreign_replay(&mut projected);
+        discard_foreign_replay(&mut projected, "target-domain");
         assert!(projected[0].replay.is_none());
         assert!(message.replay.is_some());
         assert_eq!(projected[0].content, message.content);
         assert_eq!(projected[0].calls[0].id, "call-1");
         assert_eq!(projected[0].calls[0].name, "test.count");
+        let mut own_domain = vec![message.clone()];
+        discard_foreign_replay(&mut own_domain, "original-domain");
+        assert_eq!(own_domain[0].replay, message.replay);
     }
 
     #[test]

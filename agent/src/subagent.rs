@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 /// 严格的内部任务限制，零值在启动边界拒绝。
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(rename = "SubagentSettings")]
 pub struct Settings {
     /// 每个根 Run 累计接受的内部任务上限，包含已结束任务。
     #[schemars(range(min = 1, max = 1024))]

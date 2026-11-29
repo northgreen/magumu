@@ -7,9 +7,11 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型/Adapter接口为v5，观察者为v4，Error为v4；ModelRequest为v3，Context为v4，Compression与
-  HistorianWork为v2；工具执行/模型事件为v3，Command为v5，Snapshot为v3，
-  Role/Agent为v2，RequestRecord为v4，Coordinator/Engine为v3。其余契约见PROTOCOL.md。
+  模型/Adapter接口为v5，模型观察者为v4，Error为v5；ModelRequest为v3，
+  Context为v4，Compression与HistorianWork为v2；工具执行/模型事件为v3，
+  Command为v6，Snapshot为v4，Role/Agent为v2，RequestRecord为v5，
+  Coordinator/Engine为v4。事件观察接口agent.events/v2只传序号和事件种类，
+  保持原形。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - 公开协议的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
   递归传递，包含命令、快照、附件、授权来源、模型超时与知识错误；
@@ -21,7 +23,7 @@
   生命周期与调度约束见该目录AGENTS.md
 - `config.rs`/`config/providers.rs`：严格无版本JSON，拒绝根version与Provider.adapter_version；Provider按实际已发布名称解析major，歧义报错。providers分离连接策略与模型身份/预算。提示词路径相对配置文件解析，显式工具白名单和权限标志。context_limit/output_reserve仅是程序内测试默认值；Provider预算来自Model定义
 - `model_catalog/`定义纯数据目录、三态RawModelDeclaration与逐字段来源；AgentSettings的Serde和配置Reader先完成引用与覆盖解析，再构造有确定身份/预算的ModelConfig。模型ID按第一个斜杠拆分，name省略默认远端ID；跨目录同身份拒绝。配置说明仅从Schema导出
-- `model_selection/`是身份缺失的唯一选择器：requested→当前默认→实际core目录发布顺序首项。default_model与SetDefaultModel只作用于之后的选择，Snapshot包含来源及选择记录；HTTP错误和在途Run不会触发切换。无模型保留agent，调度失败返回NoAvailableModel且不创建Run
+- `model_selection/`是身份缺失的唯一选择器：requested→当前默认→实际core目录发布顺序首项。default_model与SetDefaultModel只作用于之后的选择，Snapshot包含来源及选择记录；failover独立按显式Provider目标与全部attempt超时条件运行，不改变永久选择。无模型保留agent，调度失败返回NoAvailableModel且不创建Run
 - `config/declarations.rs::AgentSettings`是角色、Provider、调度、检索与Lua工具字段/默认/文档的唯一声明；`Config`仅flatten组合它和其他所有者段，Deref保留借用字段访问。移动字段须经`config.agent`。Schema从同一类型派生，程序内测试预算serde/schema均skip；Reader apply保留已注入预算
 - `agent/prompts/runtime.md`保存编译内嵌公共运行规范，所有交互角色共享同一正文。
   implementer/reviewer模板只描述职责；角色覆盖保留公共层，后台生成使用专用提示词。
@@ -38,6 +40,9 @@
   远端工具状态标记remote_reported。Config.external_agents声明受信argv与环境引用
 - `dispatch.rs`：用户命令、任务分配与修订、暂停取消交接、邮箱和交互响应
 - `runner/worker.rs`：协调器之外的模型工具循环、有界模型事件、最多四个安全只读工具并行；取消时仍补齐工具调用结果配对
+- 普通模型投影按实际请求连接域过滤异域replay，切模型、超时转移和工具后
+  恢复原模型均保留同域状态与可移植工具配对；Journal原文始终保留。
+  Prepare统一使用Snapshot::subject解析全局与内部子主体。
 - 模型观察者入口与Worker向Actor交付前，仅合并相邻Text：最多32事件、64KiB、
   8ms。工具、usage、replay及终态均刷新边界；单个原始大帧保留既有预算。
   取消独立通知生产者，已接收事件继续经原受管观察者排空，保存完整部分正文。

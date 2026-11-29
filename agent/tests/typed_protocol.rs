@@ -170,6 +170,10 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
 #[test]
 fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
     for command in [
+        Command::SetThinking {
+            agent: Some(7),
+            thinking: Some(thinking::Thinking::High),
+        },
         Command::Interject {
             agent: 7,
             text: "ordered".into(),
@@ -196,6 +200,48 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
         let actual = Command::from_value(wire).unwrap();
         assert_eq!(serde_json::to_value(actual).unwrap(), expected);
     }
+}
+
+#[test]
+fn combined_control_contract_keeps_every_models_and_runtime_field() {
+    let contract = components::coordinator::contract();
+    assert_eq!(contract.interface.key(), "agent.coordinator/v4");
+    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v4"] else {
+        panic!("snapshot record");
+    };
+    for field in [
+        "thinking",
+        "agent_thinking",
+        "run_sessions",
+        "subagents",
+        "supervisors",
+        "interjections",
+    ] {
+        assert!(snapshot.contains_key(field), "{field}");
+    }
+    let Shape::Variant(command) = &contract.types["agent.command/v6"] else {
+        panic!("command variant");
+    };
+    for variant in [
+        "SetThinking",
+        "ClearSession",
+        "Interject",
+        "StopCurrent",
+        "SetSupervisor",
+        "ChangeModel",
+    ] {
+        assert!(command.contains_key(variant), "{variant}");
+    }
+    // 观察流只传 sequence/kind，其 DTO 保持原形及原版本。
+    let events = components::coordinator::EventStream::contract();
+    assert_eq!(events.interface.key(), "agent.events/v2");
+    assert_eq!(
+        events.types["agent.event/v1"],
+        Shape::Record(BTreeMap::from([
+            ("sequence".into(), u64::shape(&mut BTreeMap::new())),
+            ("kind".into(), Shape::Ref("agent.event_kind/v1".into())),
+        ]),)
+    );
 }
 
 #[test]

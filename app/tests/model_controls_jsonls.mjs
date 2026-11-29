@@ -18,6 +18,7 @@ try {
   const config = join(directory, 'config.json');
   const value = {
     thinking: 'low',
+    subagents: { max_tasks: 8, max_concurrent: 2, max_depth: 2 },
     roles: [{ name: 'fixture', system_prompt: 'fixture', tools: [] }],
     providers: ['primary', 'backup'].map(name => ({
       name, adapter: 'openai-chat-completions',
@@ -44,6 +45,11 @@ try {
     return service.doValidation(doc, service.parseJSONDocument(doc));
   }
   assert.deepEqual(await diagnostics(value), []);
+  for (const field of ['max_tasks', 'max_concurrent', 'max_depth']) {
+    const invalid = structuredClone(value);
+    invalid.subagents[field] = 0;
+    assert.ok((await diagnostics(invalid)).length > 0, field);
+  }
   for (const bad of ['none', 'ultra', 1]) {
     const invalid = structuredClone(value);
     invalid.thinking = bad;
@@ -58,7 +64,7 @@ try {
   duplicate.providers[0].retry.failover = ['backup', 'backup'];
   assert.ok((await diagnostics(duplicate)).length > 0);
   const doc = document(value);
-  for (const field of ['thinking', 'thinking_levels', 'failover']) {
+  for (const field of ['thinking', 'thinking_levels', 'failover', 'subagents']) {
     const hover = await service.doHover(doc,
       doc.positionAt(doc.getText().indexOf(`"${field}"`) + 2),
       service.parseJSONDocument(doc));
@@ -74,7 +80,7 @@ try {
     assert.ok(completion.items.some(item => item.label.includes(level)), level);
   }
   execFileSync(binary, ['config', 'check', '--config', config]);
-  console.log('JSONLS thinking/failover 格式、等级、悬浮、补全及实际配置校验通过');
+  console.log('JSONLS thinking/failover/subagents 格式、等级、悬浮、补全及实际配置校验通过');
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

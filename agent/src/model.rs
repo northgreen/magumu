@@ -20,6 +20,7 @@ mod replay;
 mod responses;
 mod transport;
 pub use replay::ModelReplay;
+pub(crate) use replay::replay_domain;
 pub use responses::ResponsesModel;
 
 /// LocalSet 上运行的有所有权 future；可包含 Rc，不要求 Send

@@ -19,7 +19,7 @@
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
 | `agent.model_budget/v2` | `acquire(String, ModelObserver)` | `Result<(), Error>` |
 | `agent.context/v4` | `project(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<Option<Summary>, Error>` |
-| `agent.coordinator/v3` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
+| `agent.coordinator/v4` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
 | `agent.events/v2` | `next()`、`close()` | `Result<Event, Error>`、`()` |
 | `agent.policy/v2` | `authorize(Request)` | `Result<AuthorizationReply, Error>` |
 | `agent.permission_control/v1` | `commands()`、`execute(String, Option<Id>)` | `Vec<Descriptor>`、`Result<String, Error>` |
@@ -75,21 +75,21 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
 DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺失字段和错误身份直接拒绝。
 稳定身份由protocol/字段清单声明，不能使用Rust模块路径充当身份。
 
-- `agent.command/v5`包含精确候选批准ApproveCapability、撤销RevokeCapability，
+- `agent.command/v6`包含精确候选批准ApproveCapability、撤销RevokeCapability，
   以及ReplacePermissions和其他可信用户管理命令
-- `agent.snapshot/v3`携带动态能力批准和展示用tool_selections，
+- `agent.snapshot/v4`携带动态能力批准和展示用tool_selections，
   保留默认模型来源和requested/resolved/reason选择记录
 - `agent.role/v2`保留tools并增加capabilities；角色声明保持原始组名
-- `agent.command/v5`新增CreateExternalAgent，完整外部执行主体与模型独立
+- `agent.command/v6`包含CreateExternalAgent，完整外部执行主体与模型独立
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
-- `agent.error/v4`包含PermissionRejected的脱敏类型化权限分类、
+- `agent.error/v5`包含PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
   SourceChanged携带expected/actual。旧v3名义身份明确拒绝
 - `agent.tool_spec/v2`包含可空default_policy；authorization_request/v2引用完整工具声明
 - `agent.approval_policy/v2`与approval_settings/v2保留旧规则并增加字段规则、revision与audit；approval_source/v2保留字段策略来源
-- `agent.retry_policy/v2`携带有序rules，`agent.retry_rule/v1`保留独立条件及可选次数/退避
+- `agent.retry_policy/v3`携带有序rules及failover，`agent.retry_rule/v1`保留独立条件及可选次数/退避
 - `agent.model_request/v3`携带可空cache_key及thinking；thinking使用
   `knowledge.thinking/v1`的Off/Minimal/Low/Medium/High无载荷枚举
 - `agent.context_compression/v2`与`agent.context_historian/v2`携带可空thinking
@@ -97,9 +97,19 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
   携带thinking；`knowledge.task_model/v1`与`knowledge.task_models/v1`描述路由
 - 模型事件v3包含UsageDetails及Replay，事件与取消协议保持原版本
 - `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v2支持附件
-- `agent.request_record/v4`保存usage、context_usage、冻结指令来源及工具选择来源链
-- ModelConfig携带已解析身份、预算和input_modalities；未知模态只允许文字
+- `agent.request_record/v5`保存usage、context_usage、冻结指令来源、工具选择来源链，
+  以及thinking、parent_request和完整failure链
+- `agent.model_config/v3`携带已解析身份、预算、input_modalities、tools和
+  thinking_levels；未知模态只允许文字
 - `agent.model_usage/v2`的input包含缓存，output包含reasoning；各细项为可空绝对快照
+
+Command v6 同时包含 SetThinking、Interject、StopCurrent、ClearSession 和
+SetSupervisor。Snapshot v4 同时保存 thinking、agent_thinking、run_sessions、
+subagents、supervisors 和 interjections，禁止按单功能裁剪固定字段。
+Coordinator/Engine v4 使用同一完整 DTO 闭包；Rust、Lua 与原生模块同步重编译。
+`agent.events/v2`只传Event的sequence/kind，保持原字段和版本。
+ProviderExhausted保存全部attempt分类、状态与阶段时限，ThinkingUnsupported
+保留目标模型和等级；两者属于Error v5的类型化业务错误。
 
 旧DTO须同步重编译，Journal缺失新增可选字段按空值恢复。
 Message.recorded_at_ms为宿主接受原始消息时的UTC毫秒；构造器与投影保持未知。
@@ -122,7 +132,9 @@ ContextUsagePart/v2增加Image，先保留与输入预算相同的图片瓦片�
 ImageRef保存摘要、尺寸、MIME、来源和大小；二进制经受管附件根解析，
 HTTP边缘才生成data URL。ToolOutput将结构化value与content块分离。
 ModelReplay至多512KiB/128项，绑定Adapter/Provider/endpoint/远端模型域。
-summary独立于最终正文，Debug隐藏内容；跨域或Chat消费Responses状态明确失败。
+summary独立于最终正文，Debug隐藏内容；Worker按实际请求目标域过滤投影副本，
+同域opaque保留，异域保留可移植正文和工具配对。Journal中的原始信封保持完整。
+直接绕过Worker传递异域信封时，Adapter仍以明确Protocol错误拒绝。
 退出投影时同时隐藏图片和opaque项，禁止opaque项重新引入已回收正文。
 
 `agent.recovery_state/v3`携带物化候选、单调代次与工具选择来源；context_projected/v2返回
@@ -190,7 +202,7 @@ Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_cli
 禁止将旧结果或未知partial视作完整。history.read的offset以Unicode标量计，
 metadata独立于原文text；JSON对象正文只编码一次，禁止再包整条审计记录字符串。
 fixture见`tests/fixtures/tool_page.json`，公开Lua工具往返和原生ComponentValue
-往返共同核对该结构。FFI动态模块必须同步重编译Error v4，C ABI自身版本保持。
+往返共同核对该结构。FFI动态模块必须同步重编译Error v5，C ABI自身版本保持。
 
 ## 生命周期与验证
 
