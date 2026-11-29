@@ -1,0 +1,208 @@
+//! 宽列/窄字段共享源身份，复制读取逻辑row而非排版单元格。
+use super::*;
+use crate::scene::text::RawSource;
+use crate::workspace::selection as output;
+use crate::{AppBuffer, Ui, framework::*, render::wrapped::WrappedLines};
+use ratatui::layout::Rect;
+
+fn table() -> NativeTable {
+    let mut heading = vec![Line::raw("名称"), Line::raw("值")];
+    let mut row = vec![
+        Line::from(vec![Span::raw("👩"), Span::raw("‍💻中文")]),
+        Line::raw("  a\te\u{301}\n二行"),
+    ];
+    let raw: Arc<str> = "| 名称 | 值 |\n| --- | --- |\n| **👩‍💻中文** | `  a\té` 二行 |".into();
+    let first_end = raw.find('\n').unwrap();
+    let row_start = raw.rfind('\n').unwrap() + 1;
+    for cell in &mut heading {
+        cell.raw_source = Some(RawSource {
+            text: raw.clone(),
+            range: 0..first_end,
+        });
+    }
+    for cell in &mut row {
+        cell.raw_source = Some(RawSource {
+            text: raw.clone(),
+            range: row_start..raw.len(),
+        });
+    }
+    NativeTable {
+        headings: heading,
+        rows: vec![row],
+    }
+}
+fn projection(table: NativeTable, width: u16) -> (BlockLayout, WrappedLines) {
+    let mut blocks = BlockLayout::default();
+    let lines = blocks.update(
+        1,
+        width,
+        &[NativeBlock {
+            table: Some(Arc::new(table)),
+            ..Default::default()
+        }],
+    );
+    let mut wrapped = WrappedLines::default();
+    wrapped.update_shared(1, width, &lines).unwrap();
+    (blocks, wrapped)
+}
+#[test]
+fn row_reading_and_markdown_raw_are_identical_across_widths() {
+    for width in [1, 2, 5, 12, 15, 24, 80] {
+        let (blocks, wrapped) = projection(table(), width);
+        assert_eq!(blocks.sources.len(), 2, "width={width}");
+        assert_eq!(blocks.source(0).unwrap().to_string(), "名称\t值");
+        let row = blocks.source(1).unwrap();
+        assert_eq!(row.to_string(), "👩‍💻中文\t  a\te\u{301}\n二行");
+        let raw = row.raw_source.as_ref().unwrap();
+        assert_eq!(
+            &raw.text[raw.range.clone()],
+            "| **👩‍💻中文** | `  a\té` 二行 |"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for screen in 0..wrapped.count() {
+            for (point, _, _) in wrapped.source_cells(screen) {
+                let source = blocks.source(point.line).unwrap().to_string();
+                assert!(source.is_char_boundary(point.byte), "{point:?}");
+                if point.line == 1 {
+                    seen.insert(point.byte);
+                }
+            }
+        }
+        for (byte, glyph) in row.to_string().grapheme_indices(true) {
+            if !glyph.chars().all(char::is_whitespace) {
+                assert!(seen.contains(&byte), "width={width},glyph={glyph}");
+            }
+        }
+    }
+}
+#[test]
+fn decoration_has_no_mapping_and_right_alignment_keeps_original_bytes() {
+    let mut input = table();
+    input.rows[0][1].alignment = Some(Alignment::Right);
+    let (blocks, wrapped) = projection(input, 80);
+    let reading = blocks.source(1).unwrap().to_string();
+    let mut points = vec![];
+    for screen in 0..wrapped.count() {
+        for (point, _, _) in wrapped.source_cells(screen) {
+            if point.line == 1 {
+                assert_ne!(&reading[point.byte..].graphemes(true).next().unwrap(), &"│");
+                points.push(point.byte);
+            }
+        }
+    }
+    assert!(points.contains(&0));
+    assert!(points.contains(&"👩‍💻中文\t  a\t".len()));
+    let lines = blocks.lines.as_ref();
+    let separator = lines
+        .iter()
+        .find(|line| line.to_string().contains('┼'))
+        .unwrap();
+    assert!(separator.source_map.as_ref().unwrap().ranges.is_empty());
+}
+fn fixture(width: u16) -> (Ui, WindowId, BufferId) {
+    let mut ui = Ui::empty(magumu_agent::Snapshot::default());
+    ui.last_area = Rect::new(0, 0, width + 2, 20);
+    let tab = ui.desktop.create_tab("table");
+    let mut content = AppBuffer::extension();
+    content.blocks = vec![NativeBlock {
+        table: Some(Arc::new(table())),
+        ..Default::default()
+    }];
+    let buffer = ui.desktop.create_buffer("table", content);
+    let window = ui.desktop.add_tiled(tab, buffer, true).unwrap();
+    refresh(&mut ui, window, width);
+    (ui, window, buffer)
+}
+fn refresh(ui: &mut Ui, window: WindowId, width: u16) {
+    let view = ui.desktop.window(window).unwrap();
+    let buffer = ui.desktop.buffer(view.buffer).unwrap();
+    let mut blocks = BlockLayout::default();
+    let lines = blocks.update(buffer.revision, width, &buffer.content.blocks);
+    let mut wrapped = WrappedLines::default();
+    wrapped
+        .update_shared(buffer.revision, width, &lines)
+        .unwrap();
+    ui.wrap_cache
+        .borrow_mut()
+        .insert((buffer.id, width, 0), wrapped);
+    ui.block_layouts
+        .borrow_mut()
+        .insert((buffer.id, width), blocks);
+    output::reconcile(ui);
+}
+#[test]
+fn visual_line_copy_resize_middle_edit_and_owner_retirement() {
+    let (mut ui, window, buffer) = fixture(80);
+    output::execute(&mut ui, "output.lines").unwrap();
+    output::execute(&mut ui, "output.down").unwrap();
+    let expected = "名称\t值\n👩‍💻中文\t  a\te\u{301}\n二行\n";
+    assert_eq!(output::selected_text(&ui, window).unwrap(), expected);
+    ui.last_area.width = 7;
+    refresh(&mut ui, window, 5);
+    assert!(output::valid(&ui, window));
+    assert_eq!(output::selected_text(&ui, window).unwrap(), expected);
+    ui.desktop
+        .update_buffer(buffer, |content| {
+            let source = Arc::make_mut(content.blocks[0].table.as_mut().unwrap());
+            source.rows[0][0] = Line::raw("中段改写");
+        })
+        .unwrap();
+    refresh(&mut ui, window, 5);
+    assert!(!output::valid(&ui, window));
+    output::execute(&mut ui, "output.lines").unwrap();
+    ui.desktop.buffer_mut(buffer).unwrap().content.offline = true;
+    output::reconcile(&mut ui);
+    assert!(!output::valid(&ui, window));
+    assert!(output::selected_text(&ui, window).is_err());
+}
+#[test]
+fn empty_cells_and_empty_tables_have_stable_source_rows() {
+    for width in [1, 10, 80] {
+        let input = NativeTable {
+            headings: vec![Line::raw("A"), Line::raw("B")],
+            rows: vec![vec![Line::raw(""), Line::raw("e\u{301}")]],
+        };
+        let (blocks, wrapped) = projection(input, width);
+        assert_eq!(blocks.source(1).unwrap().to_string(), "\te\u{301}");
+        assert!(
+            (0..wrapped.count())
+                .flat_map(|row| wrapped.source_cells(row))
+                .any(|(point, _, _)| point == SourcePoint { line: 1, byte: 1 })
+        );
+        let (blocks, _) = projection(
+            NativeTable {
+                headings: vec![Line::raw("A"), Line::raw("B")],
+                rows: vec![],
+            },
+            width,
+        );
+        assert_eq!(blocks.sources.len(), 1);
+    }
+}
+#[test]
+fn mapped_card_tabs_placeholders_and_nested_padding_keep_whole_graphemes() {
+    let source = "👩‍💻\te\u{301}中文";
+    for width in [1, 2, 3, 5, 80] {
+        let mut sources = vec![];
+        let output = selection::layout(
+            &NativeBlock {
+                card: Some((Style::default(), 1)),
+                children: vec![NativeBlock {
+                    card: Some((Style::default(), 1)),
+                    lines: vec![Line::raw(source)].into(),
+                    ..Default::default()
+                }]
+                .into(),
+                ..Default::default()
+            },
+            width,
+            &mut sources,
+        );
+        let mut wrapped = WrappedLines::default();
+        wrapped.update(1, width, &output).unwrap();
+        for (point, _, _) in (0..wrapped.count()).flat_map(|row| wrapped.source_cells(row)) {
+            assert_eq!(point.line, 0);
+            assert!(source.grapheme_indices(true).any(|(i, _)| i == point.byte));
+        }
+    }
+}

@@ -39,12 +39,7 @@ pub(super) fn layout(
     sources: &mut Vec<Arc<Line<'static>>>,
 ) -> Vec<Line<'static>> {
     if let Some(table) = &block.table {
-        // 表格单元具有独立来源；当前语义表格仍由原布局计算列宽。
-        let output = table::layout(table, width as usize);
-        for line in table.headings.iter().chain(table.rows.iter().flatten()) {
-            let _ = original(line, sources);
-        }
-        return output;
+        return table::mapped(table, width as usize, sources);
     }
     let own = block
         .lines
@@ -83,7 +78,7 @@ fn decoration(width: u16, style: &Style) -> Line<'static> {
     line.copy_range = Some(0..0);
     line
 }
-fn card_rows(
+pub(super) fn card_rows(
     line: &Line<'static>,
     width: usize,
     full: usize,
@@ -115,6 +110,7 @@ fn card_rows(
             overflow: scene::Overflow::Wrap,
         },
     };
+    let mut origin = line.source_map.as_ref().map(SourceMap::cursor);
     scene::flow::rows(&node, width.max(1) as u16)
         .expect("已校验卡片行")
         .into_iter()
@@ -143,20 +139,22 @@ fn card_rows(
                 .map(|f| f.text.as_str())
                 .collect::<String>();
             let mut display = left;
-            for (offset, glyph) in text.grapheme_indices(true) {
-                let column = text[..offset].width() as u16;
-                let cell = row
-                    .sources
-                    .iter()
-                    .find(|c| c.column <= column && column < c.column.saturating_add(c.width));
-                if let Some((cell, origin)) = cell.zip(line.source_map.as_ref()) {
-                    if let Some((_, byte)) = origin.point(cell.bytes.start) {
-                        let length = cell.bytes.len();
-                        map.ranges
-                            .push((display..display + glyph.len(), byte..byte + length));
+            let mut column = 0u16;
+            let mut cells = row.sources.iter().peekable();
+            for glyph in text.graphemes(true) {
+                while cells
+                    .peek()
+                    .is_some_and(|cell| cell.column.saturating_add(cell.width) <= column)
+                {
+                    cells.next();
+                }
+                if let Some((cell, origin)) = cells.peek().zip(origin.as_mut()) {
+                    if let Some(source) = origin.map_range(&cell.bytes) {
+                        map.ranges.push((display..display + glyph.len(), source));
                     }
                 }
                 display += glyph.len();
+                column = column.saturating_add(glyph.width() as u16);
             }
             result.source_map = Some(map);
             result
