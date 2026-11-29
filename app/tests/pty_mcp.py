@@ -12,6 +12,7 @@ def main():
         root = Path(folder)
         fixture = Path(__file__).resolve().parents[2] / "mcp/tests/fixtures/server.py"
         settings = {
+            "providers": [],
             "roles": [{"name": "reader", "system_prompt": "本地测试", "tools": []}],
             "mcp": {
                 "servers": {
