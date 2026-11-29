@@ -262,11 +262,12 @@ fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
         }
     }
     for (array, field) in [
-        ("roles", "system_prompt_file"),
-        ("components", "path"),
-        ("catalogs", "path"),
+        ("/roles", "system_prompt_file"),
+        ("/components", "path"),
+        ("/catalogs", "path"),
+        ("/localization/resources", "path"),
     ] {
-        let Some(entries) = layer.get_mut(array).and_then(Value::as_array_mut) else {
+        let Some(entries) = layer.pointer_mut(array).and_then(Value::as_array_mut) else {
             continue;
         };
         for entry in entries {

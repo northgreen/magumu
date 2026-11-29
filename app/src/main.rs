@@ -280,6 +280,8 @@ async fn run() -> Result<()> {
         )?;
         sources::skills::service::install(&application, skills).await?;
         sources::context::install(&application).await?;
+        let localization = configuration.localization().await?;
+        let localized_resources = sources::localization::load(&loaded, &localization)?;
         let config = configuration.bootstrap(loaded.config).await?;
         config.validate()?;
         if external_agent.is_some() && requested_model.is_some() {
@@ -536,6 +538,7 @@ async fn run() -> Result<()> {
                     magumu::knowledge::commands::install(&setup_application, &parent, knowledge)
                         .await?;
                     ui.configure_images(images)?;
+                    ui.configure_localization(localization.language, localized_resources)?;
                     presentation::configure(&ui, theme).await
                 })
                 .await

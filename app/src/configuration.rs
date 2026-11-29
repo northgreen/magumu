@@ -92,6 +92,16 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
         && !standalone
     {
         let snapshot = load(path)?;
+        if options.action == "check" {
+            let settings: magumu_i18n::Settings = serde_json::from_value(
+                snapshot
+                    .document
+                    .get("localization")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({})),
+            )?;
+            sources::localization::load(&snapshot, &settings)?;
+        }
         discovery::catalog(&snapshot.document)?
     } else {
         Catalog::builtin()?

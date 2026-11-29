@@ -35,6 +35,7 @@ mod input_data;
 pub mod instruction_inspector;
 mod providers;
 mod registrations;
+pub(crate) use registrations::{OwnedRegistration, Registrations};
 mod scene_actions;
 pub mod surface;
 mod terminal;

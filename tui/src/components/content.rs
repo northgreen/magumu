@@ -574,6 +574,7 @@ pub(super) async fn prepare(
     height: u16,
 ) -> Result<()> {
     let area = ratatui::layout::Rect::new(0, 0, width, height);
+    state.borrow_mut().sync_localization()?;
     let appearance = state.borrow().appearance.clone();
     if let Some(appearance) = appearance
         && let Err(error) = appearance.refresh_source(application, root).await

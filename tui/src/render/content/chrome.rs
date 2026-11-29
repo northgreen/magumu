@@ -44,11 +44,30 @@ fn header(ui: &Ui) -> Vec<Line<'static>> {
             vec![
                 span(" MAGUMU ".into(), "ui.mode"),
                 span(
-                    format!(" {} ", tab.map_or("无Tab", |t| t.name.as_str())),
+                    format!(
+                        " {} ",
+                        tab.map(|t| t.name.clone())
+                            .unwrap_or_else(|| ui.translation.label("no-tab"))
+                    ),
                     "ui.topbar",
                 ),
                 span(
-                    format!(" {running} running · {requests} requests "),
+                    format!(
+                        " {} ",
+                        ui.translation.text(
+                            "header-counts",
+                            std::collections::BTreeMap::from([
+                                (
+                                    "running".into(),
+                                    magumu_i18n::Argument::Number(running as f64)
+                                ),
+                                (
+                                    "requests".into(),
+                                    magumu_i18n::Argument::Number(requests as f64)
+                                ),
+                            ])
+                        )
+                    ),
                     "ui.topbar",
                 ),
             ],
@@ -70,17 +89,28 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
     let agent = ui.agent();
     let approval = agent
         .map(|a| {
-            format!(
-                "YOLO {} · 自动规则 {}",
-                if ui.snapshot.approval.yolo(a.id) {
-                    "ON"
-                } else {
-                    "OFF"
-                },
-                ui.snapshot.approval.rule_count(a.id)
+            ui.translation.text(
+                "approval-status",
+                std::collections::BTreeMap::from([
+                    (
+                        "enabled".into(),
+                        magumu_i18n::Argument::Text(
+                            if ui.snapshot.approval.yolo(a.id) {
+                                "ON"
+                            } else {
+                                "OFF"
+                            }
+                            .into(),
+                        ),
+                    ),
+                    (
+                        "count".into(),
+                        magumu_i18n::Argument::Number(ui.snapshot.approval.rule_count(a.id) as f64),
+                    ),
+                ]),
             )
         })
-        .unwrap_or_else(|| "无agent".into());
+        .unwrap_or_else(|| ui.translation.label("no-agent"));
     let middle = agent
         .map(|a| {
             format!(
@@ -96,7 +126,7 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                     .to_string_lossy()
             )
         })
-        .unwrap_or_else(|| "配置模型后开始".into());
+        .unwrap_or_else(|| ui.translation.label("configure-model"));
     let latest = ui
         .focused_agent()
         .and_then(|agent| crate::ContextStatus::latest(&ui.snapshot, agent));
@@ -122,9 +152,9 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         .unwrap_or_else(|| cache_status(ui));
     let segments = if let Some(status) = meter {
         let origin = if status.source.starts_with("只读候选") {
-            " 候选估算"
+            format!(" {}", ui.translation.label("context-candidate"))
         } else {
-            " 请求估算"
+            format!(" {}", ui.translation.label("context-request"))
         };
         let narrow = ui.last_area.width < 80;
         let cache = cache_status(ui);
@@ -132,7 +162,7 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         if !narrow {
             fields.push(span(format!("{cache} · "), "ui.muted"));
         }
-        fields.push(span(origin.into(), "ui.muted"));
+        fields.push(span(origin, "ui.muted"));
         // 总预算包含余量，而不是把已用部分放大成一根始终满格的组成条。
         // 窄屏的供应商缓存移至下一行，当前行优先保留完整轨道。
         let occupied = fields
@@ -164,7 +194,9 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
                     format!(
                         " [{}] {} ",
                         crate::vim::status(ui),
-                        agent.map_or("无agent", |a| a.name.as_str())
+                        agent
+                            .map(|a| a.name.clone())
+                            .unwrap_or_else(|| ui.translation.label("no-agent"))
                     ),
                     "ui.mode",
                 ),

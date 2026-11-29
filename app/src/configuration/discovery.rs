@@ -243,6 +243,7 @@ pub fn startup_document(document: &Value) -> Value {
         object.remove("skills");
         object.remove("clipboard");
         object.remove("images");
+        object.remove("localization");
         object.remove("mcp");
     }
     if let Some(components) = document.get_mut("components").and_then(Value::as_array_mut) {

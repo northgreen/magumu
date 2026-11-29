@@ -20,6 +20,7 @@ members = [
     "tool-presenter",
     "tool-presenter-module",
     "mcp",
+    "i18n",
 ]
 resolver = "3"
 
@@ -41,6 +42,7 @@ composition_lua = { path = "compat-lua" }
 mlua = { version = "0.11", features = ["luajit", "vendored", "async"] }
 magumu_agent = { path = "agent" }
 magumu_tui = { path = "tui" }
+magumu_i18n = { path = "i18n" }
 magumu_diagram_worker = { path = "diagram-worker" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

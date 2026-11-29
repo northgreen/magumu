@@ -21,9 +21,14 @@ pub struct InstalledConfiguration {
     skills: ConfigRef<crate::sources::skills::Settings>,
     clipboard: ConfigRef<magumu_tui::configuration::ClipboardSettings>,
     images: ConfigRef<magumu_tui::configuration::ImageSettings>,
+    localization: ConfigRef<magumu_i18n::Settings>,
     mcp: ConfigRef<magumu_mcp::Settings>,
 }
 impl InstalledConfiguration {
+    /// 读取本地化所有者的语言与显式资源文件，不读取角色或模型配置。
+    pub async fn localization(&self) -> Result<magumu_i18n::Settings> {
+        Ok(self.localization.read().await.map_err(bridge)?.value)
+    }
     /// 读取TUI剪贴板所有者的显式写入策略。
     pub async fn clipboard(&self) -> Result<magumu_tui::configuration::ClipboardSettings> {
         Ok(self.clipboard.read().await.map_err(bridge)?.value)
@@ -92,6 +97,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         "skills",
         "clipboard",
         "images",
+        "localization",
         "mcp",
         "network_audit",
     ] {
@@ -113,6 +119,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 None if id == "images" => {
                     serde_json::to_value(magumu_tui::configuration::ImageSettings::default())?
                 }
+                None if id == "localization" => {
+                    serde_json::to_value(magumu_i18n::Settings::default())?
+                }
                 None if id == "mcp" => serde_json::to_value(magumu_mcp::Settings::default())?,
                 None if id == "network_audit" => {
                     serde_json::to_value(magumu_agent::network_audit::Settings::default())?
@@ -132,6 +141,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let skills = resolve(&control, &scope, "skills").await?;
     let clipboard = resolve(&control, &scope, "clipboard").await?;
     let images = resolve(&control, &scope, "images").await?;
+    let localization = resolve(&control, &scope, "localization").await?;
     let mcp = resolve(&control, &scope, "mcp").await?;
     let network_audit = resolve(&control, &scope, "network_audit").await?;
     Ok(InstalledConfiguration {
@@ -142,6 +152,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         skills,
         clipboard,
         images,
+        localization,
         mcp,
         network_audit,
     })

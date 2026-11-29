@@ -100,6 +100,24 @@ struct DesktopServices {
     ),
 }
 impl DesktopSession {
+    /// 应用显式语言和已获准读取的资源，不变更模型规则或业务历史。
+    pub fn configure_localization(
+        &self,
+        language: magumu_i18n::Locale,
+        resources: Vec<crate::localization::Registration>,
+    ) -> Result<()> {
+        let localization = self
+            .state
+            .borrow()
+            .localization
+            .clone()
+            .ok_or_else(|| Error::Protocol("本地化服务未安装".into()))?;
+        localization
+            .configure(language, resources)
+            .map_err(|error| Error::Configuration(error.to_string()))?;
+        self.state.borrow_mut().sync_localization()
+    }
+
     /// 可信宿主注入独立附件根；不会将Store读能力授予普通组件。
     pub fn configure_attachment_store(&self, store: magumu_agent::AttachmentStore) {
         self.state.borrow_mut().image_store = Some(store);
@@ -149,6 +167,11 @@ impl DesktopSession {
             .await
             .map_err(bridge)?;
         let state = Rc::new(RefCell::new(Ui::empty(snapshot)));
+        let localization =
+            crate::localization::install(&application, &root.context(), changes.clone())
+                .await
+                .map_err(bridge)?;
+        state.borrow_mut().localization = Some(localization);
         let appearance = super::appearance::install(&application, &root.context(), changes.clone())
             .await
             .map_err(bridge)?;
@@ -181,6 +204,7 @@ impl DesktopSession {
         super::content::install(&application, &root.context(), state.clone()).await?;
         super::command_registry::install(&application, &root.context(), changes.clone()).await?;
         super::builtin_commands::install(&application, &root.context()).await?;
+        crate::localization::commands::install(&application, &root.context()).await?;
         crate::diagram::install_commands(
             &application,
             &root.context(),

@@ -7,6 +7,8 @@ mod configuration;
 pub mod context;
 pub(crate) mod files;
 mod instructions;
+/// 显式本地化资源的来源与可信文件读取。
+pub mod localization;
 /// 显式旧产品数据迁移，默认只预览。
 pub mod migration;
 mod paths;

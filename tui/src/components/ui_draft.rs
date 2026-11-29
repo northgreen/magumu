@@ -107,6 +107,8 @@ impl Draft {
         let mut staged = Ui::empty(magumu_agent::Snapshot::default());
         staged.desktop = ui.desktop.clone();
         staged.appearance = ui.appearance.clone();
+        staged.translation = ui.translation.clone();
+        staged.locale_revision = ui.locale_revision;
         staged.action_directory = ui.action_directory.clone();
         staged.keymap_directory = Rc::new(RefCell::new(ui.keymap_directory.borrow().clone()));
         staged.keymaps = ui.keymaps.clone();

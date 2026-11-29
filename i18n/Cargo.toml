@@ -1,0 +1,13 @@
+[package]
+name = "magumu_i18n"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fluent-bundle = "0.16.0"
+unic-langid = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+composition_compat.workspace = true
+composition_config.workspace = true

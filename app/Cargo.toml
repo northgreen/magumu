@@ -8,6 +8,7 @@ composition_config.workspace = true
 tempfile.workspace = true
 magumu_knowledge = { path = "../knowledge" }
 magumu_agent.workspace = true
+magumu_i18n.workspace = true
 magumu_acp = { path = "../acp" }
 magumu_mcp = { path = "../mcp" }
 magumu_tui.workspace = true

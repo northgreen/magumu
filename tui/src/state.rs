@@ -44,6 +44,9 @@ pub struct Ui {
     pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) vcs_status: crate::components::vcs_status::Cache,
     pub(crate) stop_press: Option<(Id, std::time::Instant)>,
+    pub(crate) localization: Option<crate::localization::Localization>,
+    pub(crate) locale_revision: u64,
+    pub(crate) translation: crate::localization::View,
     pub(crate) vim_views:
         BTreeMap<(crate::framework::WindowId, crate::framework::BufferId), crate::vim::State>,
     pub(crate) scene_views: BTreeMap<
@@ -134,6 +137,23 @@ pub struct Ui {
     pub context_status: Option<crate::ContextStatus>,
 }
 impl Ui {
+    pub(crate) fn sync_localization(&mut self) -> Result<()> {
+        let Some(localization) = &self.localization else {
+            return Ok(());
+        };
+        let (revision, view) = localization
+            .view()
+            .map_err(|error| Error::Protocol(error.to_string()))?;
+        if self.locale_revision != revision {
+            self.translation = view;
+            self.locale_revision = revision;
+            self.content_generation = self.content_generation.wrapping_add(1);
+            self.projection_cache.clear();
+            self.tool_cards.borrow_mut().clear();
+        }
+        Ok(())
+    }
+
     pub(crate) fn reconcile_input(&mut self) {
         let Some(window) = self
             .desktop
@@ -460,6 +480,9 @@ impl Ui {
         Self {
             viewport_changes: tokio::sync::watch::channel(0).0,
             stop_press: None,
+            localization: None,
+            locale_revision: 1,
+            translation: Default::default(),
             pending_actions: Default::default(),
             scroll_motions: Default::default(),
             vim_views: Default::default(),

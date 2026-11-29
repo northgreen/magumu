@@ -433,6 +433,8 @@ fn validate_service(interface: &str, ui: bool) -> Result<()> {
                 "highlights",
                 "theme",
                 "theme_control",
+                "localization",
+                "localization_control",
             ]
             .iter()
             .any(|name| interface.starts_with(&format!("ui.{name}/v"))))
@@ -478,6 +480,7 @@ fn privileged(name: &str) -> bool {
             "ui.desktop_control_engine",
             "ui.command_control",
             "ui.theme_control",
+            "ui.localization_control",
             "ui.terminal",
             "ui.input",
             "ui.agent_bridge",

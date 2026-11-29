@@ -1,0 +1,44 @@
+//! 本地化权威与绘制快照；语言变化只更新派生界面，不进入模型上下文。
+pub(crate) mod commands;
+#[cfg(test)]
+mod publication_tests;
+mod resources;
+mod service;
+mod state;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use service::install;
+pub use service::{CONTROL, INTERFACE, Registration, Resource, Status};
+pub use service::{LocaleControl, LocaleControlClient, LocaleService, LocaleServiceClient};
+pub use state::Localization;
+
+/// 同一快照上的只读译文查询，不读取资源文件或等待组件。
+#[derive(Clone)]
+pub struct View {
+    pub(crate) catalog: magumu_i18n::Catalog,
+    pub(crate) language: magumu_i18n::Locale,
+}
+
+impl View {
+    /// 使用稳定ID和显式参数解析内置界面消息。
+    pub fn text(&self, id: &str, arguments: magumu_i18n::Arguments) -> String {
+        let message = magumu_i18n::Message {
+            namespace: "ui".into(),
+            id: id.into(),
+            arguments,
+        };
+        self.catalog
+            .format(self.language, &message)
+            .map(|value| value.text)
+            .unwrap_or_else(|error| {
+                tracing::warn!(message_id = id, error = %error, "界面消息解析失败");
+                format!("[{id}]")
+            })
+    }
+
+    /// 查询没有参数的内置消息；结果只用于显示。
+    pub fn label(&self, id: &str) -> String {
+        self.text(id, Default::default())
+    }
+}

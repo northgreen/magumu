@@ -15,6 +15,7 @@ mod editor;
 mod images;
 pub mod keymap;
 mod keys;
+pub mod localization;
 mod vim;
 pub use keys::key_action;
 pub mod framework;

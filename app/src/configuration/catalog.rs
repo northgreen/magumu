@@ -54,6 +54,11 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
+            Definition::typed::<magumu_i18n::Settings>("localization")
+                .map_err(configuration_error)?,
+            Some("localization"),
+        )?;
+        catalog.mount(
             Definition::new("images", magumu_tui::configuration::images_schema())
                 .map_err(configuration_error)?,
             Some("images"),
