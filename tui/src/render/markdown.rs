@@ -307,7 +307,8 @@ impl Formatter {
             Tag::TableHead => self
                 .styles
                 .push(Style::default().add_modifier(Modifier::BOLD)),
-            Tag::TableRow | Tag::TableCell => {}
+            Tag::TableCell => self.touch_source(),
+            Tag::TableRow => {}
             _ => {}
         }
     }
@@ -364,6 +365,13 @@ impl Formatter {
             }
             TagEnd::TableCell => {
                 let style = self.style();
+                let raw_source =
+                    self.line_range
+                        .take()
+                        .map(|range| crate::scene::text::RawSource {
+                            text: self.raw.clone(),
+                            range,
+                        });
                 if let Some(table) = &mut self.table {
                     let alignment = match table.alignments.get(table.cells.len()) {
                         Some(pulldown_cmark::Alignment::Center) => {
@@ -372,11 +380,11 @@ impl Formatter {
                         Some(pulldown_cmark::Alignment::Right) => ratatui::layout::Alignment::Right,
                         _ => ratatui::layout::Alignment::Left,
                     };
-                    table.cells.push(
-                        Line::from(std::mem::take(&mut self.spans))
-                            .style(style)
-                            .alignment(alignment),
-                    );
+                    let mut cell = Line::from(std::mem::take(&mut self.spans))
+                        .style(style)
+                        .alignment(alignment);
+                    cell.raw_source = raw_source;
+                    table.cells.push(cell);
                 }
             }
             TagEnd::Table => {

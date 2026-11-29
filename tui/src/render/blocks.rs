@@ -136,6 +136,7 @@ fn clip_grid(line: &Line<'_>, width: u16) -> Line<'static> {
 }
 
 /// 对卡片逐字素折行，padding在此之前扣除；计数和绘制均使用这些实际行
+#[cfg(test)]
 fn wrap_card_line(line: &Line<'_>, width: usize) -> Vec<Vec<Span<'static>>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();

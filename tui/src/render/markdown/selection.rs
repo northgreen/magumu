@@ -60,4 +60,27 @@ mod tests {
             .unwrap();
         assert_eq!(title.copy_range, Some(0..0));
     }
+
+    #[test]
+    fn table_cells_keep_original_rows_including_markup_and_empty_cells() {
+        let source = "| 名称 | 描述 |\n| --- | --- |\n| **甲** | 中文😀 |\n| | 尾行 |";
+        let blocks = render_mode(source, false);
+        let table = blocks
+            .iter()
+            .find_map(|block| block.table.as_ref())
+            .unwrap();
+        for (cells, expected) in [
+            (&table.headings, "| 名称 | 描述 |"),
+            (&table.rows[0], "| **甲** | 中文😀 |"),
+            (&table.rows[1], "| | 尾行 |"),
+        ] {
+            for cell in cells {
+                let raw = cell
+                    .raw_source
+                    .as_ref()
+                    .expect("每个单元格均绑定原始表格行");
+                assert_eq!(&raw.text[raw.range.clone()], expected);
+            }
+        }
+    }
 }

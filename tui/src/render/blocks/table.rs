@@ -8,9 +8,6 @@ use ratatui::style::Modifier;
 #[cfg(test)]
 mod selection_tests;
 
-pub(super) fn layout(table: &NativeTable, width: usize) -> Vec<Line<'static>> {
-    mapped(table, width, &mut Vec::new())
-}
 /// 原始源列表每个逻辑row恰占一项，索引与宽度和字段回退无关。
 pub(super) fn mapped(
     table: &NativeTable,
