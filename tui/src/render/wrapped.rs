@@ -206,8 +206,17 @@ impl WrappedLines {
             offsets.push(offsets.last().unwrap().saturating_add(count));
             cached.push(line.clone());
             // 覆盖源行、Tree文本及排版片段副本；同主题无需另一份几何。
-            let cost = 1024
-                + line
+            let cost =
+                1024 + line.source_map.as_ref().map_or(0, |source| {
+                    // 逐字素来源范围比原字符大；按实际容量收费，不能只计文本字节。
+                    source
+                        .ranges
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<(
+                            std::ops::Range<usize>,
+                            std::ops::Range<usize>,
+                        )>())
+                }) + line
                     .spans
                     .iter()
                     .map(|span| {
@@ -442,6 +451,25 @@ fn chunk_end(lines: &[Arc<Line<'static>>], start: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_source_range_capacity_is_part_of_cache_charge() {
+        let text = "x".repeat(4096);
+        let mut ranges = Vec::with_capacity(8192);
+        ranges.extend((0..text.len()).map(|index| (index..index + 1, index..index + 1)));
+        let reserved = ranges.capacity()
+            * std::mem::size_of::<(std::ops::Range<usize>, std::ops::Range<usize>)>();
+        let mut plain = WrappedLines::default();
+        plain.update(1, 80, &[Line::raw(text.clone())]).unwrap();
+        let mut mapped = Line::raw(text);
+        mapped.source_map = Some(crate::scene::text::SourceMap { line: 0, ranges });
+        let mut selected = WrappedLines::default();
+        let mapped = Arc::new(vec![Arc::new(mapped)]);
+        selected.update_shared(1, 80, &mapped).unwrap();
+        assert_eq!(selected.cache_charge() - plain.cache_charge(), reserved);
+        selected.update(2, 80, &[]).unwrap();
+        assert_eq!(selected.cache_charge(), 0, "移除来源后释放全部计费");
+    }
     use crate::scene::text::{Span, Style};
     #[test]
     fn embedded_newlines_keep_the_original_document_line_anchor() {
