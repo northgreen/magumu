@@ -404,9 +404,10 @@ impl ComponentConfig {
     }
 }
 fn validate_service(interface: &str, ui: bool) -> Result<()> {
-    if ["agent.", "api.", "app.", "application.", "composition."]
-        .iter()
-        .any(|prefix| interface.starts_with(prefix))
+    if privileged(interface)
+        || ["agent.", "api.", "app.", "application.", "composition."]
+            .iter()
+            .any(|prefix| interface.starts_with(prefix))
     {
         return Err(Error::Configuration(
             "系统接口只能通过对应业务目标替换".into(),
@@ -466,6 +467,8 @@ fn privileged(name: &str) -> bool {
             "agent.model_budget",
             "agent.provider_budget",
             "knowledge.semantic",
+            // 审计包含跨agent的请求正文与凭据过滤状态，仅可信宿主可管理。
+            "network.audit",
             "configuration.control",
             "ui.desktop_control",
             "ui.desktop_engine",

@@ -117,6 +117,25 @@ fn context_inspection_is_a_private_capability_not_an_ordinary_extension_grant() 
     });
     assert!(parse(input).is_err());
 }
+
+#[test]
+fn network_audit_requires_explicit_privileged_profile() {
+    for publication in [false, true] {
+        let mut input = manifest();
+        if publication {
+            input["target"] = json!({
+                "kind": "service",
+                "interface": magumu_agent::network_audit::INTERFACE
+            });
+        } else {
+            input["requires"] = json!([magumu_agent::network_audit::INTERFACE]);
+        }
+        let config =
+            ComponentConfig::parse(&input.to_string(), std::path::Path::new("/config")).unwrap();
+        assert!(config.validate().is_err(), "普通扩展不能读取或伪造全局审计");
+        assert!(config.validate_for_profile(true).is_ok());
+    }
+}
 fn manifest() -> Value {
     json!({
         "name": "model",
