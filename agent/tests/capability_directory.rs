@@ -87,6 +87,21 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
                     .len(),
                 1
             );
+            let frozen = directory.resolve(&config.roles[0]).unwrap();
+            let api = capability::service::CapabilityServiceClient::new(
+                owner.require(capability::service::INTERFACE).await.unwrap(),
+                owner.context(),
+            )
+            .unwrap();
+            for reference in ["mcp.local", "missing.group"] {
+                let invalid = Definition {
+                    name: "mcp.local".into(),
+                    description: "非法候选".into(),
+                    members: vec![Member::Capability(reference.into())],
+                };
+                assert!(api.register(invalid).await.unwrap().is_err());
+                assert_eq!(directory.resolve(&config.roles[0]).unwrap(), frozen);
+            }
             owner.close().await.unwrap();
             capability::service::snapshot(&app).await.unwrap();
             assert!(
@@ -120,6 +135,12 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
             client.snapshot().await.unwrap();
             let (owner, restored) = register(&app, definition(&["fs.read"])).await;
             assert_eq!(restored, revision);
+            assert!(
+                !directory
+                    .resolve(&config.roles[0])
+                    .unwrap()
+                    .retains(&frozen, "fs.read")
+            );
             assert!(
                 directory
                     .resolve(&config.roles[0])
@@ -189,6 +210,15 @@ async fn staged_extensions_need_trusted_checkpoint_and_owner_retirement_revokes(
             owner.close().await.unwrap();
             client.shutdown().await.unwrap();
             app.shutdown().await.unwrap();
+            drop(client);
+            drop(app);
+            let (_, revoked) = Journal::open(&path).unwrap();
+            assert!(revoked.capability_grants.is_empty());
+            assert_eq!(
+                revoked.roles["implementer"].capabilities,
+                config.roles[0].capabilities
+            );
+            assert!(revoked.roles["implementer"].tools.is_empty());
         })
         .await;
 }

@@ -112,6 +112,59 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
 }
 
 #[test]
+fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugins() {
+    let mut role = Config::demo().roles[0].clone().into_value().unwrap();
+    let Value::Record { type_name, fields } = &mut role else {
+        panic!("role record")
+    };
+    assert_eq!(type_name, "agent.role/v2");
+    assert!(fields.contains_key("capabilities"));
+    *type_name = "agent.role/v1".into();
+    assert!(Role::from_value(role).is_err());
+
+    let command = Command::ApproveCapability {
+        name: "mcp.local".into(),
+        revision: 17,
+    };
+    let mut command = command.into_value().unwrap();
+    let Value::Variant { type_name, .. } = &mut command else {
+        panic!("command variant")
+    };
+    assert_eq!(type_name, "agent.command/v5");
+    *type_name = "agent.command/v4".into();
+    assert!(Command::from_value(command).is_err());
+
+    let mut snapshot = Snapshot::default().into_value().unwrap();
+    let Value::Record { type_name, fields } = &mut snapshot else {
+        panic!("snapshot record")
+    };
+    assert_eq!(type_name, "agent.snapshot/v3");
+    assert!(fields.contains_key("capability_grants"));
+    assert!(fields.contains_key("tool_selections"));
+    *type_name = "agent.snapshot/v2".into();
+    assert!(Snapshot::from_value(snapshot).is_err());
+
+    let directory = capability::service::contract();
+    directory.validate().unwrap();
+    assert_eq!(directory.interface.key(), "agent.capabilities/v1");
+    assert_eq!(
+        directory
+            .methods
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["register", "snapshot"]
+    );
+    let context = components::context::contract();
+    assert!(context.types.contains_key("agent.recovery_state/v3"));
+    assert!(
+        context
+            .types
+            .contains_key("agent.context_materialization/v2")
+    );
+}
+
+#[test]
 fn fixed_dtos_reject_old_json_unknown_fields_and_wrong_identity() {
     let request = ModelRequest {
         thinking: None,

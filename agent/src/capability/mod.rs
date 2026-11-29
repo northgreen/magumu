@@ -53,6 +53,11 @@ fn member_schema(schema: &mut schemars::Schema) {
 /// 配置与外部组件共用的能力定义。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ComponentValue)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("examples" = [{
+    "name": "user.review",
+    "description": "只读复核",
+    "members": [{"kind": "capability", "name": "builtin.read"}]
+}]))]
 #[component_value(name = "agent.capability_definition", version = 1)]
 pub struct Definition {
     /// 稳定名称；builtin.* 与 user.* 由可信宿主保留。
@@ -211,7 +216,11 @@ impl Directory {
             .values()
             .filter(|entry| entry.approved && entry.live)
         {
-            resolver::resolve(&state.entries, &[], &[entry.definition.name.clone()])?;
+            resolver::resolve(
+                &state.entries,
+                &[],
+                std::slice::from_ref(&entry.definition.name),
+            )?;
         }
         Ok(())
     }
@@ -237,7 +246,11 @@ impl Directory {
             .values()
             .filter(|entry| entry.approved && entry.live)
         {
-            resolver::resolve(&candidate, &[], &[entry.definition.name.clone()])?;
+            resolver::resolve(
+                &candidate,
+                &[],
+                std::slice::from_ref(&entry.definition.name),
+            )?;
         }
         self.0.borrow_mut().entries = candidate;
         Ok(())

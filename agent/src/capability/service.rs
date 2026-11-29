@@ -67,6 +67,7 @@ impl CapabilityService {
             return Ok(TypedEffect::read(result.map(|(_, revision)| revision)));
         };
         let directory = self.directory.clone();
+        let instance = directory.0.borrow().entries[&name].instance;
         Ok(TypedEffect::new(
             Ok(revision),
             Box::new(move |_| {
@@ -75,7 +76,7 @@ impl CapabilityService {
                     if state
                         .entries
                         .get(&name)
-                        .is_some_and(|entry| entry.revision == revision)
+                        .is_some_and(|entry| entry.instance == instance)
                     {
                         state.entries.get_mut(&name).unwrap().live = false;
                         state.entries.get_mut(&name).unwrap().approved = false;
@@ -105,6 +106,26 @@ impl CapabilityService {
         }
         if state.entries.len() >= 256 && !state.entries.contains_key(&definition.name) {
             return Err(Error::Configuration("能力目录超过256项".into()));
+        }
+        // 候选也必须是合法图；此临时视图只检查结构，绝不发布批准。
+        let mut preview = state.entries.clone();
+        preview.insert(
+            definition.name.clone(),
+            Entry {
+                definition: definition.clone(),
+                instance: 0,
+                revision: 0,
+                approved: true,
+                live: true,
+                owner: Some(owner),
+                pending: false,
+            },
+        );
+        for entry in preview.values_mut().filter(|entry| entry.live) {
+            entry.approved = true;
+        }
+        for entry in preview.values().filter(|entry| entry.live) {
+            resolver::resolve(&preview, &[], std::slice::from_ref(&entry.definition.name))?;
         }
         state.next = state
             .next

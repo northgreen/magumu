@@ -505,13 +505,12 @@ fn start_host_with_knowledge(
             engine.storage_error = Some(Error::Protocol(error.to_string()));
             engine.stopping = true;
         }
-        if !engine.stopping {
-            if let Err(error) =
+        if !engine.stopping
+            && let Err(error) =
                 crate::capability::service::install(&application, engine.capabilities.clone()).await
-            {
-                engine.storage_error = Some(error);
-                engine.stopping = true;
-            }
+        {
+            engine.storage_error = Some(error);
+            engine.stopping = true;
         }
         if !engine.stopping {
             match crate::components::journal::install(&application, journal).await {

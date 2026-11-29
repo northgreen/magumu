@@ -30,130 +30,198 @@ impl Model for Recorder {
 async fn revocation_during_projection_rejects_candidate_before_model_generation() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                let app = Application::new();
-                app.start().await.unwrap();
-                let started = Rc::new(Notify::new());
-                let release = Rc::new(Notify::new());
-                let calls = Rc::new(Cell::new(0));
-                let (host, start, finish, count) =
-                    (app.clone(), started.clone(), release.clone(), calls.clone());
-                app.provide(components::context::contract(), move |owner, executor| {
+            for dynamic in [false, true] {
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    let app = Application::new();
+                    app.start().await.unwrap();
+                    let started = Rc::new(Notify::new());
+                    let release = Rc::new(Notify::new());
+                    let calls = Rc::new(Cell::new(0));
                     let (host, start, finish, count) =
-                        (host.clone(), start.clone(), finish.clone(), count.clone());
-                    Box::pin(async move {
-                        let default = Rc::new(components::context::ContextService::new(host))
-                            .export(&executor, owner.clone())?;
-                        Object::export(
-                            &executor,
-                            owner,
-                            components::context::contract(),
-                            move |context, method, arguments| {
-                                let (default, start, finish, count) = (
-                                    default.clone(),
-                                    start.clone(),
-                                    finish.clone(),
-                                    count.clone(),
-                                );
-                                Box::pin(async move {
-                                    if method == "project" {
-                                        let previous = count.get();
-                                        count.set(previous + 1);
-                                        if previous == 0 {
-                                            start.notify_one();
-                                            finish.notified().await;
+                        (app.clone(), started.clone(), release.clone(), calls.clone());
+                    app.provide(components::context::contract(), move |owner, executor| {
+                        let (host, start, finish, count) =
+                            (host.clone(), start.clone(), finish.clone(), count.clone());
+                        Box::pin(async move {
+                            let default = Rc::new(components::context::ContextService::new(host))
+                                .export(&executor, owner.clone())?;
+                            Object::export(
+                                &executor,
+                                owner,
+                                components::context::contract(),
+                                move |context, method, arguments| {
+                                    let (default, start, finish, count) = (
+                                        default.clone(),
+                                        start.clone(),
+                                        finish.clone(),
+                                        count.clone(),
+                                    );
+                                    Box::pin(async move {
+                                        if method == "project" {
+                                            let previous = count.get();
+                                            count.set(previous + 1);
+                                            if previous == 0 {
+                                                start.notify_one();
+                                                finish.notified().await;
+                                            }
                                         }
-                                    }
-                                    Ok(Effect::read(
-                                        default.invoke(&context, &method, arguments).await?,
-                                    ))
-                                })
-                            },
-                        )
+                                        Ok(Effect::read(
+                                            default.invoke(&context, &method, arguments).await?,
+                                        ))
+                                    })
+                                },
+                            )
+                        })
                     })
+                    .await
+                    .unwrap();
+                    let captured = Rc::new(RefCell::new(Vec::new()));
+                    let mut config = Config::demo();
+                    config.roles[0].tools.clear();
+                    config.roles[0].capabilities = vec!["builtin.read".into()];
+                    if dynamic {
+                        config.external_capabilities = vec!["mcp.projection".into()];
+                        config.roles[0].capabilities = config.external_capabilities.clone();
+                    }
+                    let mut revoked = config.roles[0].clone();
+                    revoked.capabilities.clear();
+                    let tools = Tools::in_application(app.clone());
+                    let _registrations = tools.builtins().unwrap();
+                    let client = start_in_application(
+                        app.clone(),
+                        config,
+                        BTreeMap::from([(
+                            "test".into(),
+                            Rc::new(Recorder(captured.clone())) as Rc<dyn Model>,
+                        )]),
+                        tools,
+                        Journal::memory(),
+                        Snapshot::default(),
+                    )
+                    .unwrap();
+                    client.snapshot().await.unwrap();
+                    let owner = if dynamic {
+                        let owner = app
+                            .scope(
+                                "mcp.projection",
+                                vec![capability::service::INTERFACE.into()],
+                            )
+                            .await
+                            .unwrap();
+                        let revision = register_projection(&owner, &["fs.read"]).await;
+                        client
+                            .command(Command::ApproveCapability {
+                                name: "mcp.projection".into(),
+                                revision,
+                            })
+                            .await
+                            .unwrap();
+                        Some(owner)
+                    } else {
+                        None
+                    };
+                    let root = tempfile::tempdir().unwrap();
+                    let agent = client
+                        .command(Command::CreateAgent {
+                            name: "异步投影".into(),
+                            role: "implementer".into(),
+                            model: "test".into(),
+                            workspace: root.path().into(),
+                        })
+                        .await
+                        .unwrap();
+                    let task = client
+                        .command(Command::CreateTask {
+                            title: "撤组".into(),
+                            acceptance: "拒绝旧投影".into(),
+                            parent: None,
+                            dependencies: vec![],
+                        })
+                        .await
+                        .unwrap();
+                    client
+                        .command(Command::Assign {
+                            task,
+                            agent,
+                            revision: 0,
+                        })
+                        .await
+                        .unwrap();
+                    started.notified().await;
+                    let revision = if let Some(owner) = &owner {
+                        let revision = register_projection(owner, &["fs.read", "fs.list"]).await;
+                        client
+                            .command(Command::ApproveCapability {
+                                name: "mcp.projection".into(),
+                                revision,
+                            })
+                            .await
+                            .unwrap();
+                        Some(revision)
+                    } else {
+                        client.command(Command::UpdateRole(revoked)).await.unwrap();
+                        None
+                    };
+                    release.notify_one();
+                    let mut events = client.subscribe();
+                    let snapshot = loop {
+                        let snapshot = client.snapshot().await.unwrap();
+                        if matches!(
+                            snapshot.tasks[&task].state,
+                            TaskState::AwaitingReview | TaskState::Failed
+                        ) {
+                            break snapshot;
+                        }
+                        events.recv().await.unwrap();
+                    };
+                    assert_eq!(
+                        snapshot.tasks[&task].state,
+                        TaskState::AwaitingReview,
+                        "{:?}",
+                        snapshot.tasks[&task].error
+                    );
+                    assert!(calls.get() >= 2);
+                    let selected = &snapshot.runs.values().next().unwrap().requests[0].selection;
+                    if let Some(revision) = revision {
+                        assert_eq!(*captured.borrow(), vec![vec!["fs.read", "fs.list"]]);
+                        assert!(
+                            selected
+                                .tools
+                                .iter()
+                                .all(|tool| tool.sources[0][0].revision == revision)
+                        );
+                    } else {
+                        assert_eq!(*captured.borrow(), vec![Vec::<String>::new()]);
+                        assert!(selected.tools.is_empty());
+                    }
+                    if let Some(owner) = owner {
+                        owner.close().await.unwrap();
+                    }
+                    client.shutdown().await.unwrap();
+                    app.shutdown().await.unwrap();
                 })
                 .await
                 .unwrap();
-                let captured = Rc::new(RefCell::new(Vec::new()));
-                let mut config = Config::demo();
-                config.roles[0].tools.clear();
-                config.roles[0].capabilities = vec!["builtin.read".into()];
-                let mut revoked = config.roles[0].clone();
-                revoked.capabilities.clear();
-                let tools = Tools::in_application(app.clone());
-                let _registrations = tools.builtins().unwrap();
-                let client = start_in_application(
-                    app.clone(),
-                    config,
-                    BTreeMap::from([(
-                        "test".into(),
-                        Rc::new(Recorder(captured.clone())) as Rc<dyn Model>,
-                    )]),
-                    tools,
-                    Journal::memory(),
-                    Snapshot::default(),
-                )
-                .unwrap();
-                let root = tempfile::tempdir().unwrap();
-                let agent = client
-                    .command(Command::CreateAgent {
-                        name: "异步投影".into(),
-                        role: "implementer".into(),
-                        model: "test".into(),
-                        workspace: root.path().into(),
-                    })
-                    .await
-                    .unwrap();
-                let task = client
-                    .command(Command::CreateTask {
-                        title: "撤组".into(),
-                        acceptance: "拒绝旧投影".into(),
-                        parent: None,
-                        dependencies: vec![],
-                    })
-                    .await
-                    .unwrap();
-                client
-                    .command(Command::Assign {
-                        task,
-                        agent,
-                        revision: 0,
-                    })
-                    .await
-                    .unwrap();
-                started.notified().await;
-                client.command(Command::UpdateRole(revoked)).await.unwrap();
-                release.notify_one();
-                let mut events = client.subscribe();
-                let snapshot = loop {
-                    let snapshot = client.snapshot().await.unwrap();
-                    if matches!(
-                        snapshot.tasks[&task].state,
-                        TaskState::AwaitingReview | TaskState::Failed
-                    ) {
-                        break snapshot;
-                    }
-                    events.recv().await.unwrap();
-                };
-                assert_eq!(
-                    snapshot.tasks[&task].state,
-                    TaskState::AwaitingReview,
-                    "{:?}",
-                    snapshot.tasks[&task].error
-                );
-                assert!(calls.get() >= 2);
-                assert_eq!(*captured.borrow(), vec![Vec::<String>::new()]);
-                assert!(
-                    snapshot.runs.values().next().unwrap().requests[0]
-                        .selection
-                        .tools
-                        .is_empty()
-                );
-                client.shutdown().await.unwrap();
-                app.shutdown().await.unwrap();
-            })
-            .await
-            .unwrap();
+            }
         })
         .await;
+}
+
+async fn register_projection(owner: &composition_host::Scope, tools: &[&str]) -> u64 {
+    let api = capability::service::CapabilityServiceClient::new(
+        owner.require(capability::service::INTERFACE).await.unwrap(),
+        owner.context(),
+    )
+    .unwrap();
+    api.register(capability::Definition {
+        name: "mcp.projection".into(),
+        description: "投影期间改修订".into(),
+        members: tools
+            .iter()
+            .map(|name| capability::Member::Tool((*name).into()))
+            .collect(),
+    })
+    .await
+    .unwrap()
+    .unwrap()
 }

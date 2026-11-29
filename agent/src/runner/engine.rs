@@ -56,6 +56,7 @@ pub(crate) enum WorkerEvent {
         reply: oneshot::Sender<Result<Prepared>>,
     },
     ContextBuilt {
+        catalog: Vec<ToolSpec>,
         tools: Vec<ToolSpec>,
         selection: crate::capability::Selection,
         materialization_epoch: u64,
@@ -327,6 +328,7 @@ impl Engine {
                 self.confirm(reply, result);
             }
             WorkerEvent::ContextBuilt {
+                catalog,
                 tools,
                 selection,
                 materialization_epoch,
@@ -356,10 +358,16 @@ impl Engine {
                     let mut live = self
                         .capabilities
                         .resolve(&self.snapshot.roles[&agent.role])?;
-                    let visible = self.context_tools(agent, Some(task), r.tools.clone())?;
+                    let mut visible = self.context_tools(agent, Some(task), catalog)?;
+                    visible.retain(|spec| {
+                        self.controls[&run]
+                            .generations
+                            .get(&spec.name)
+                            .is_none_or(|generation| *generation == spec.generation)
+                    });
                     live.tools
                         .retain(|tool| visible.iter().any(|spec| spec.name == tool.name));
-                    if live != selection {
+                    if live != selection || visible != tools {
                         return Err(Error::Conflict {
                             expected: 0,
                             actual: 1,

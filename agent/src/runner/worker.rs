@@ -71,6 +71,7 @@ impl Worker {
         crate::capability::service::snapshot(&self.client.application()).await?;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::ContextBuilt {
+            catalog: crate::components::catalog::snapshot(&self.client.application()).await?,
             tools: prepared.request.tools.clone(),
             selection: prepared.selection.clone(),
             materialization_epoch: prepared.session.recovery.materialization_epoch,
