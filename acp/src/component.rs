@@ -1,8 +1,8 @@
 //! 可信 CLI 的薄接线；stdio 与协调器能力都由原 core 作用域持有。
 use composition_compat::component_interface;
 use composition_host::Application;
-use magumu_agent::{Client, module_capabilities::coordinator::CoordinatorClient};
 use magumu_acp_protocol::ByteTransport;
+use magumu_agent::{Client, module_capabilities::coordinator::CoordinatorClient};
 use std::cell::Cell;
 
 /// 可信 stdio 独占入口。
@@ -20,36 +20,94 @@ pub struct Provider {
 #[component_interface(namespace = "agent", name = "acp_provider", version = 1)]
 impl Provider {
     /// 在真实调用域内加载模块，并等待本连接的原执行排空。
-    pub async fn stdio(&self, context: composition_compat::GuestContext, workspace: magumu_agent::protocol::PathValue, role: String, model: String) -> composition_compat::Result<magumu_agent::Result<()>> {
-        if self.taken.replace(true) { return Ok(Err(magumu_agent::Error::Protocol("ACP stdio入口已领取".into()))); }
+    pub async fn stdio(
+        &self,
+        context: composition_compat::GuestContext,
+        workspace: magumu_agent::protocol::PathValue,
+        role: String,
+        model: String,
+    ) -> composition_compat::Result<magumu_agent::Result<()>> {
+        if self.taken.replace(true) {
+            return Ok(Err(magumu_agent::Error::Protocol(
+                "ACP stdio入口已领取".into(),
+            )));
+        }
         let app = self.client.application();
-        let loaded = crate::loader::Loaded::open(&app).await.map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))?;
+        let loaded = crate::loader::Loaded::open(&app)
+            .await
+            .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))?;
         let result = async {
             let endpoint = crate::stdio::open(&app)?;
             let result = async {
-                let session = self.coordinator.in_context(context.clone()).open().await.map_err(foreign)?;
-                loaded.client.in_context(context).serve(loaded.transport(endpoint.clone())?, session, workspace, role, model).await.map_err(foreign)?
-            }.await;
+                let scope = app
+                    .scope_in(&context, "acp-stdio-protocol", vec![])
+                    .await
+                    .map_err(foreign)?;
+                let session = self
+                    .coordinator
+                    .in_context(scope.context())
+                    .open()
+                    .await
+                    .map_err(foreign)?;
+                let result = loaded
+                    .client
+                    .in_context(scope.context())
+                    .serve(
+                        loaded.transport(endpoint.clone())?,
+                        session,
+                        workspace,
+                        role,
+                        model,
+                    )
+                    .await
+                    .map_err(foreign)
+                    .and_then(|result| result);
+                result.and(scope.close().await.map_err(foreign))
+            }
+            .await;
             result.and(endpoint.close().await)
-        }.await;
+        }
+        .await;
         Ok(result.and(loaded.close().await))
     }
 }
 /// 原 Actor 是唯一业务协调器。
 pub async fn install(app: &Application, client: Client) -> composition_compat::Result<()> {
     magumu_agent::module_capabilities::coordinator::install(app, client.clone()).await?;
-    app.install::<Provider>(ProviderInputs {client, taken: Cell::new(false)}).await?;
+    app.install::<Provider>(ProviderInputs {
+        client,
+        taken: Cell::new(false),
+    })
+    .await?;
     Ok(())
 }
 /// CLI 只访问可信入口，连接结束后显式关闭所属 Scope。
-pub async fn run(client: Client, workspace: std::path::PathBuf, role: String, model: String) -> magumu_agent::Result<()> {
+pub async fn run(
+    client: Client,
+    workspace: std::path::PathBuf,
+    role: String,
+    model: String,
+) -> magumu_agent::Result<()> {
     let app = client.application();
     install(&app, client).await.map_err(foreign)?;
-    let scope = app.scope("acp-stdio", vec![INTERFACE.into()]).await.map_err(foreign)?;
+    let scope = app
+        .scope("acp-stdio", vec![INTERFACE.into()])
+        .await
+        .map_err(foreign)?;
     let result = async {
-        let provider = ProviderClient::new(scope.require(INTERFACE).await.map_err(foreign)?, scope.context()).map_err(foreign)?;
-        provider.stdio(workspace.into(), role, model).await.map_err(foreign)?
-    }.await;
+        let provider = ProviderClient::new(
+            scope.require(INTERFACE).await.map_err(foreign)?,
+            scope.context(),
+        )
+        .map_err(foreign)?;
+        provider
+            .stdio(workspace.into(), role, model)
+            .await
+            .map_err(foreign)?
+    }
+    .await;
     result.and(scope.close().await.map_err(foreign))
 }
-fn foreign(error: impl std::fmt::Display) -> magumu_agent::Error { magumu_agent::Error::Protocol(error.to_string()) }
+fn foreign(error: impl std::fmt::Display) -> magumu_agent::Error {
+    magumu_agent::Error::Protocol(error.to_string())
+}

@@ -4,4 +4,6 @@ pub mod backend;
 pub mod component;
 pub mod endpoint;
 pub mod loader;
+mod serve;
 mod stdio;
+pub use serve::serve;

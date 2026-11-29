@@ -106,7 +106,12 @@ async fn external_clear_task(client: &Client, agent: Id, title: &str) -> Snapsho
         loop {
             let snapshot = client.snapshot().await.unwrap();
             if snapshot.agents[&agent].current.is_none() {
-                assert_eq!(snapshot.tasks[&task].state, TaskState::AwaitingReview);
+                assert_eq!(
+                    snapshot.tasks[&task].state,
+                    TaskState::AwaitingReview,
+                    "runs={:?}",
+                    snapshot.runs
+                );
                 break snapshot;
             }
             events.recv().await.unwrap();
@@ -176,6 +181,40 @@ async fn external_stdout_and_foreign_session_attacks_fail_closed() {
 }
 
 async fn scenario(mode: &str, cancel: bool) {
+    scenario_process(mode, cancel, false).await;
+}
+
+#[tokio::test]
+async fn official_sdk_subprocess_full_runs_and_physical_unload_eight_rounds() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for _ in 0..8 {
+                for (mode, cancel) in [
+                    ("normal", false),
+                    ("normal", true),
+                    ("deny", true),
+                    ("shutdown", true),
+                    ("eof", false),
+                ] {
+                    tokio::time::timeout(
+                        Duration::from_secs(30),
+                        scenario_process(mode, cancel, true),
+                    )
+                    .await
+                    .unwrap();
+                    #[cfg(target_os = "linux")]
+                    assert!(
+                        !std::fs::read_to_string("/proc/self/maps")
+                            .unwrap()
+                            .contains("composition-module-")
+                    );
+                }
+            }
+        })
+        .await;
+}
+
+async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     let root = tempfile::tempdir().unwrap();
     let application = Application::new();
     application.start().await.unwrap();
@@ -198,22 +237,42 @@ async fn scenario(mode: &str, cancel: bool) {
         role.capabilities.push("user.acp-test".into());
         role.execute = true;
     }
+    let (program, args) = if official {
+        let executable = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("examples/sdk_peer");
+        (
+            executable,
+            vec![root.path().to_str().unwrap().into(), mode.into()],
+        )
+    } else {
+        (
+            "/usr/bin/python3".into(),
+            vec![
+                format!("{}/tests/fake_agent.py", env!("CARGO_MANIFEST_DIR")),
+                root.path().to_str().unwrap().into(),
+                mode.into(),
+            ],
+        )
+    };
     let definition = external::ExternalAgent {
-        program: "/usr/bin/python3".into(),
-        args: vec![
-            format!("{}/tests/fake_agent.py", env!("CARGO_MANIFEST_DIR")),
-            root.path().to_str().unwrap().into(),
-            mode.into(),
-        ],
+        program,
+        args,
         env: BTreeMap::new(),
     };
+    let journal_path = root.path().join("journal.jsonl");
+    let (journal, restored) = Journal::open(&journal_path).unwrap();
     let client = start_in_application(
         application.clone(),
         config,
         BTreeMap::new(),
         tools,
-        Journal::memory(),
-        Snapshot::default(),
+        journal,
+        restored,
     )
     .unwrap();
     client.snapshot().await.unwrap();
@@ -229,12 +288,26 @@ async fn scenario(mode: &str, cancel: bool) {
         })
         .await
         .unwrap();
+    let blocks = if official {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let image = AttachmentStore::user()
+            .unwrap()
+            .import(&png.into_inner(), "官方SDK验收".into())
+            .unwrap();
+        vec![ContentBlock::Image { image }]
+    } else {
+        vec![]
+    };
     let task = client
-        .command(Command::CreateTask {
+        .command(Command::CreateTaskWithContent {
             title: "external real task".into(),
             acceptance: "remote reported".into(),
             parent: None,
             dependencies: vec![],
+            blocks,
         })
         .await
         .unwrap();
@@ -284,6 +357,7 @@ async fn scenario(mode: &str, cancel: bool) {
             if mode == "shutdown" {
                 application.shutdown().await.unwrap();
                 assert_eq!(application.executor().live_endpoints(), 0);
+                assert_original_recovered(&journal_path);
                 return;
             }
             client
@@ -318,7 +392,11 @@ async fn scenario(mode: &str, cancel: bool) {
         );
     } else {
         assert_eq!(snapshot.tasks[&task].state, TaskState::AwaitingReview);
-        assert!(run.text.contains("remote-finished"));
+        assert!(run.text.contains(if official {
+            "official-finished"
+        } else {
+            "remote-finished"
+        }));
         assert!(
             snapshot
                 .tools
@@ -337,6 +415,23 @@ async fn scenario(mode: &str, cancel: bool) {
         }
     }
     assert!(snapshot.agents[&agent].current.is_none());
+    assert!(
+        snapshot
+            .resources
+            .values()
+            .all(|resource| resource.released)
+    );
+    if official {
+        let received: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.path().join("received")).unwrap()).unwrap();
+        assert!(
+            received["prompt"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|block| block["type"] == "image" && block["mimeType"] == "image/png")
+        );
+    }
     #[cfg(unix)]
     {
         let pid: i32 = std::fs::read_to_string(root.path().join("remote-pid"))
@@ -356,4 +451,15 @@ async fn scenario(mode: &str, cancel: bool) {
         panic!("shutdown failed");
     }
     assert_eq!(application.executor().live_endpoints(), 0);
+    assert_original_recovered(&journal_path);
+}
+
+fn assert_original_recovered(path: &std::path::Path) {
+    let (_journal, recovered) = Journal::open(path).unwrap();
+    assert!(recovered.sessions.values().any(|session| {
+        session
+            .messages
+            .iter()
+            .any(|message| message.content == "external real task")
+    }));
 }

@@ -31,12 +31,15 @@ pub(crate) async fn pump(
         };
         let packet = {
             let _turn = lane.lock().await;
-            transport.exchange(outgoing[..count].to_vec()).await.map_err(foreign)??
+            transport
+                .exchange(composition_compat::Bytes(outgoing[..count].to_vec()))
+                .await
+                .map_err(foreign)??
         };
-        if !packet.bytes.is_empty() {
+        if !packet.bytes.0.is_empty() {
             tokio::select! {
                 _ = stop.cancelled() => break,
-                result = pipe.write_all(&packet.bytes) => result?,
+                result = pipe.write_all(&packet.bytes.0) => result?,
             }
         }
         if packet.eof {

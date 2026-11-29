@@ -32,7 +32,8 @@ tracing-appender.workspace = true
 
 [dev-dependencies]
 magumu_mcp = { path = "../mcp" }
-agent-client-protocol = "=5.6.1"
+agent-client-protocol = { version = "=5.6.1", features = ["stdio"] }
+tokio-util = { workspace = true, features = ["compat"] }
 reqwest.workspace = true
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }

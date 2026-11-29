@@ -1,11 +1,16 @@
 //! Send SDK 回调与原协调器的有界桥；所有 ABI 请求共用短时通道。
 use agent_client_protocol::{Error, Result};
 use composition_compat::portable::CallContext;
-use magumu_agent::{Command, Id, Snapshot, ImageRef, module_capabilities::{coordinator::CoordinatorSessionClient, attachments::AttachmentsClient}};
+use magumu_agent::{
+    Command, Id, ImageRef, Snapshot,
+    module_capabilities::{attachments::AttachmentsClient, coordinator::CoordinatorSessionClient},
+};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Clone)]
-pub(crate) struct Bridge { tx: mpsc::Sender<Action> }
+pub(crate) struct Bridge {
+    tx: mpsc::Sender<Action>,
+}
 enum Action {
     Cancel(Id, oneshot::Sender<Result<()>>),
     Command(Command, oneshot::Sender<Result<Id>>),
@@ -14,7 +19,12 @@ enum Action {
     Image(Vec<u8>, oneshot::Sender<Result<ImageRef>>),
 }
 impl Bridge {
-    pub(crate) fn new(context: CallContext, session: CoordinatorSessionClient, attachments: AttachmentsClient, lane: crate::io::Lane) -> (Self, impl Future<Output = ()>) {
+    pub(crate) fn new(
+        context: CallContext,
+        session: CoordinatorSessionClient,
+        attachments: AttachmentsClient,
+        lane: crate::io::Lane,
+    ) -> (Self, impl Future<Output = ()>) {
         let (tx, mut rx) = mpsc::channel(32);
         let pump = async move {
             let session = session.in_context(context.clone());
@@ -22,11 +32,23 @@ impl Bridge {
             while let Some(action) = rx.recv().await {
                 let _turn = lane.lock().await;
                 match action {
-                    Action::Cancel(id, reply) => { let _ = reply.send(flatten(session.cancel_current(id).await)); }
-                    Action::Command(command, reply) => { let _ = reply.send(flatten(session.command(command).await)); }
-                    Action::Snapshot(reply) => { let _ = reply.send(flatten(session.snapshot(None).await)); }
-                    Action::Durable(reply) => { let _ = reply.send(flatten(session.durable().await)); }
-                    Action::Image(bytes, reply) => { let _ = reply.send(flatten(attachments.import(bytes, "ACP用户图片".into()).await)); }
+                    Action::Cancel(id, reply) => {
+                        let _ = reply.send(flatten(session.cancel_current(id).await));
+                    }
+                    Action::Command(command, reply) => {
+                        let _ = reply.send(flatten(session.command(command).await));
+                    }
+                    Action::Snapshot(reply) => {
+                        let _ = reply.send(flatten(session.snapshot(None).await));
+                    }
+                    Action::Durable(reply) => {
+                        let _ = reply.send(flatten(session.durable().await));
+                    }
+                    Action::Image(bytes, reply) => {
+                        let _ = reply.send(flatten(
+                            attachments.import(bytes, "ACP用户图片".into()).await,
+                        ));
+                    }
                 }
             }
         };
@@ -39,7 +61,10 @@ impl Bridge {
     }
     pub(crate) async fn command(&self, command: Command) -> Result<Id> {
         let (tx, rx) = oneshot::channel();
-        self.tx.send(Action::Command(command, tx)).await.map_err(closed)?;
+        self.tx
+            .send(Action::Command(command, tx))
+            .await
+            .map_err(closed)?;
         rx.await.map_err(closed)?
     }
     pub(crate) async fn snapshot(&self, after: Option<u64>) -> Result<Snapshot> {
@@ -47,7 +72,9 @@ impl Bridge {
             let (tx, rx) = oneshot::channel();
             self.tx.send(Action::Snapshot(tx)).await.map_err(closed)?;
             let snapshot = rx.await.map_err(closed)??;
-            if after.is_none_or(|sequence| snapshot.sequence > sequence) { return Ok(snapshot); }
+            if after.is_none_or(|sequence| snapshot.sequence > sequence) {
+                return Ok(snapshot);
+            }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     }
@@ -58,7 +85,10 @@ impl Bridge {
     }
     pub(crate) async fn image(&self, bytes: Vec<u8>) -> Result<ImageRef> {
         let (tx, rx) = oneshot::channel();
-        self.tx.send(Action::Image(bytes, tx)).await.map_err(closed)?;
+        self.tx
+            .send(Action::Image(bytes, tx))
+            .await
+            .map_err(closed)?;
         rx.await.map_err(closed)?
     }
 }
@@ -68,4 +98,6 @@ fn flatten<T>(result: composition_compat::Result<magumu_agent::Result<T>>) -> Re
 pub(crate) fn business(error: magumu_agent::Error) -> Error {
     Error::internal_error().data(serde_json::json!({"kind": error.kind()}))
 }
-fn closed(_: impl std::fmt::Display) -> Error { Error::internal_error().data("Coordinator connection closed") }
+fn closed(_: impl std::fmt::Display) -> Error {
+    Error::internal_error().data("Coordinator connection closed")
+}

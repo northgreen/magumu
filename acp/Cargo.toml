@@ -7,6 +7,7 @@ edition.workspace = true
 magumu_agent.workspace = true
 magumu_acp_protocol = { path = "../acp-protocol" }
 composition_host.workspace = true
+composition_core.workspace = true
 composition_compat.workspace = true
 composition_native = { path = "../compat-native" }
 tokio = { workspace = true, features = ["io-util", "net", "process"] }
@@ -15,3 +16,8 @@ libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+serde_json.workspace = true
+agent-client-protocol = { version = "=5.6.1", features = ["stdio"] }
+tokio-util = { workspace = true, features = ["compat"] }
+tokio = { workspace = true, features = ["io-std"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

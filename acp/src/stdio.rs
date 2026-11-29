@@ -25,13 +25,14 @@ mod unix {
             {
                 return Err(io::Error::last_os_error());
             }
-            match tokio::io::unix::AsyncFd::new(fd) {
+            // SAFETY: 独占重复句柄，已设置 O_NONBLOCK；Drop 恢复原标志。
+            match unsafe { tokio::io::unix::AsyncFd::register(fd) } {
                 Ok(fd) => Ok(Self { fd, flags }),
                 Err(error) => {
                     unsafe {
                         libc::fcntl(source, libc::F_SETFL, flags);
                     }
-                    Err(error)
+                    Err(error.into())
                 }
             }
         }
@@ -119,5 +120,52 @@ pub fn open(
         Err(magumu_agent::Error::Configuration(
             "此平台尚无可取消ACP stdio传输".into(),
         ))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::unix::Fd;
+    use magumu_acp_protocol::ByteTransport;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    #[tokio::test]
+    async fn silent_stdio_wakes_on_parent_close_and_restores_flags() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let mut descriptors = [0; 2];
+                // SAFETY: 两个新建管道句柄分别交给 OwnedFd。
+                assert_eq!(unsafe { libc::pipe(descriptors.as_mut_ptr()) }, 0);
+                let read = unsafe { OwnedFd::from_raw_fd(descriptors[0]) };
+                let write = unsafe { OwnedFd::from_raw_fd(descriptors[1]) };
+                let flags = unsafe { libc::fcntl(read.as_raw_fd(), libc::F_GETFL) };
+                let app = magumu_agent::Application::new();
+                app.start().await.unwrap();
+                let endpoint = crate::endpoint::Endpoint::streams(
+                    &app,
+                    Box::pin(Fd::new(read.as_raw_fd()).unwrap()),
+                    Box::pin(tokio::io::sink()),
+                );
+                let exchanged = endpoint.exchange(vec![]);
+                let close = async {
+                    tokio::task::yield_now().await;
+                    app.shutdown().await.unwrap();
+                };
+                let (packet, ()) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    tokio::join!(exchanged, close)
+                })
+                .await
+                .unwrap();
+                assert!(packet.unwrap().eof);
+                endpoint.close().await.unwrap();
+                drop(endpoint);
+                assert_eq!(
+                    unsafe { libc::fcntl(read.as_raw_fd(), libc::F_GETFL) },
+                    flags
+                );
+                assert_eq!(app.executor().live_endpoints(), 0);
+                drop(write);
+            })
+            .await;
     }
 }

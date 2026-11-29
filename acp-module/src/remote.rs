@@ -1,7 +1,10 @@
 //! 官方SDK客户端驱动；有副作用的Prompt只有一次发送，绝不自动重放。
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
-use composition_compat::{Data, portable::{CallContext, ServiceRef}};
+use composition_compat::{
+    Data,
+    portable::{CallContext, ServiceRef},
+};
 use magumu_agent::{
     Error, Result,
     components::{
@@ -23,21 +26,31 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
     context: CallContext,
     input: execution::Input,
     observer: ServiceRef<Observer>,
-    images: Vec<Vec<u8>>,
+    images: Vec<composition_compat::Bytes>,
     transport: T,
     lane: crate::io::Lane,
 ) -> Result<()> {
     let cancellation = CancellationToken::new();
     let stopped = cancellation.clone();
-    let signal = context.publish(std::rc::Rc::new(
-        magumu_agent::module_capabilities::cancellation::StopSignal::new(move || stopped.cancel()),
-    )).map_err(foreign)?;
+    let signal = context
+        .publish(std::rc::Rc::new(
+            magumu_agent::module_capabilities::cancellation::StopSignal::new(move || {
+                stopped.cancel()
+            }),
+        ))
+        .map_err(foreign)?;
     let observer = ObserverClient::new(observer.object, context).map_err(foreign)?;
     {
         let _turn = lane.lock().await;
-        observer.subscribe_cancel(ServiceRef::new(signal).map_err(foreign)?).await.map_err(foreign)?;
+        observer
+            .subscribe_cancel(ServiceRef::new(signal).map_err(foreign)?)
+            .await
+            .map_err(foreign)?;
     }
-    let observer = Observed { client: observer, lane };
+    let observer = Observed {
+        client: observer,
+        lane,
+    };
     let (tx, mut rx) = mpsc::channel(32);
     let updates = tx.clone();
     let requests_cancel = cancellation.clone();
@@ -155,7 +168,7 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                                 return Err(acp::Error::invalid_params());
                             }
                             use base64::Engine;
-                            let bytes = images.next().ok_or_else(acp::Error::invalid_params)?;
+                            let bytes = images.next().ok_or_else(acp::Error::invalid_params)?.0;
                             prompt.push(ContentBlock::Image(ImageContent::new(
                                 base64::engine::general_purpose::STANDARD.encode(bytes),
                                 image.mime,
@@ -189,8 +202,13 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                 Ok(())
             });
     let pump = async {
-        let mut pending = Vec::new();
-        while let Some(event) = rx.recv().await {
+        let mut pending = Vec::<magumu_agent::LocalFuture<()>>::new();
+        while let Some(event) = std::future::poll_fn(|cx| {
+            poll_permissions(&mut pending, cx);
+            rx.poll_recv(cx)
+        })
+        .await
+        {
             match event {
                 Event::InvalidSession => {
                     return Err(Error::Protocol("ACP更新引用了其他会话".into()));
@@ -198,7 +216,7 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                 Event::Update(notification) => update(&observer, notification).await?,
                 Event::Permission(request, answer) => {
                     let observer = observer.clone();
-                    pending.push(tokio::task::spawn_local(async move {
+                    pending.push(Box::pin(async move {
                         let fields = request.tool_call.fields;
                         let kind = fields
                             .kind
@@ -220,9 +238,15 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
                 }
             }
         }
-        for task in pending {
-            let _ = task.await;
-        }
+        std::future::poll_fn(|cx| {
+            poll_permissions(&mut pending, cx);
+            if pending.is_empty() {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+        .await;
         Ok::<_, Error>(())
     };
     let driver = async {
@@ -231,8 +255,8 @@ pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
         let result = tokio::select! {
             result = &mut connection => {
                 drop(connection);
-                let _ = observer.finish().await;
-                pump.await?;
+                let (_, events) = tokio::join!(observer.finish(), pump);
+                events?;
                 result
             }
             events = &mut pump => {
@@ -308,6 +332,20 @@ struct Observed {
     client: ObserverClient,
     lane: crate::io::Lane,
 }
+// ABI Resume 本身推动轮询，不把宿主 future 放入依赖 Tokio waker 的任务表。
+fn poll_permissions(
+    pending: &mut Vec<magumu_agent::LocalFuture<()>>,
+    cx: &mut std::task::Context<'_>,
+) {
+    let mut index = 0;
+    while index < pending.len() {
+        if pending[index].as_mut().poll(cx).is_ready() {
+            drop(pending.swap_remove(index));
+        } else {
+            index += 1;
+        }
+    }
+}
 impl Observed {
     async fn text(&self, text: String) -> composition_compat::Result<Result<()>> {
         let _turn = self.lane.lock().await;
@@ -317,7 +355,12 @@ impl Observed {
         let _turn = self.lane.lock().await;
         self.client.report(report).await
     }
-    async fn permission(&self, id: String, kind: String, input: Data) -> composition_compat::Result<Result<bool>> {
+    async fn permission(
+        &self,
+        id: String,
+        kind: String,
+        input: Data,
+    ) -> composition_compat::Result<Result<bool>> {
         let _turn = self.lane.lock().await;
         self.client.permission(id, kind, input).await
     }

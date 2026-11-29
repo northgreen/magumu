@@ -11,12 +11,95 @@ use std::{
 };
 
 #[tokio::test]
+async fn overlapping_modules_keep_connection_local_publications() {
+    use magumu_acp_protocol::ByteTransport;
+    use magumu_agent::module_capabilities::coordinator::{self, CoordinatorClient};
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let app = magumu_agent::Application::new();
+            app.start().await.unwrap();
+            let client = magumu_agent::start_in_application(
+                app.clone(),
+                magumu_agent::Config::demo(),
+                BTreeMap::new(),
+                magumu_agent::Tools::in_application(app.clone()),
+                magumu_agent::Journal::memory(),
+                magumu_agent::Snapshot::default(),
+            )
+            .unwrap();
+            client.snapshot().await.unwrap();
+            magumu_acp::backend::install(&app, &BTreeMap::new())
+                .await
+                .unwrap();
+            coordinator::install(&app, client.clone()).await.unwrap();
+            let scope = app
+                .scope_root(
+                    "coordinator-owner",
+                    vec!["agent.module_coordinator/v1".into()],
+                )
+                .await
+                .unwrap();
+            let coordinator = CoordinatorClient::new(
+                scope.require("agent.module_coordinator/v1").await.unwrap(),
+                scope.context(),
+            )
+            .unwrap();
+            let session = coordinator.open().await.unwrap();
+            let (a, b) = tokio::join!(
+                magumu_acp::loader::Loaded::open(&app),
+                magumu_acp::loader::Loaded::open(&app)
+            );
+            let (a, b) = (a.unwrap(), b.unwrap());
+            a.close().await.unwrap();
+            let (host, peer) = tokio::io::duplex(65536);
+            let (read, write) = tokio::io::split(host);
+            let endpoint =
+                magumu_acp::endpoint::Endpoint::streams(&app, Box::pin(read), Box::pin(write));
+            let (read, write) = tokio::io::split(peer);
+            let counterpart = acp::Client.v1().connect_with(
+                acp::ByteStreams::new(write.compat_write(), read.compat()),
+                async |cx| {
+                    cx.send_request(InitializeRequest::new(acp::schema::ProtocolVersion::V1))
+                        .block_task()
+                        .await?;
+                    Ok(())
+                },
+            );
+            let served = b.client.serve(
+                b.transport(endpoint.clone()).unwrap(),
+                session,
+                root.path().into(),
+                "implementer".into(),
+                "test".into(),
+            );
+            let (served, connected) = tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(served, counterpart)
+            })
+            .await
+            .unwrap();
+            served.unwrap().unwrap();
+            connected.unwrap();
+            endpoint.close().await.unwrap();
+            b.close().await.unwrap();
+            scope.close().await.unwrap();
+            client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn sdk_prompt_streams_real_run_and_isolates_workspace_and_session() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            tokio::time::timeout(Duration::from_secs(30), scenario())
-                .await
-                .unwrap();
+            for _ in 0..8 {
+                tokio::time::timeout(Duration::from_secs(30), scenario())
+                    .await
+                    .unwrap();
+            }
         })
         .await;
 }
@@ -54,7 +137,11 @@ async fn scenario() {
         snapshot,
     )
     .unwrap();
-    let (agent_transport, client_transport) = acp::Channel::duplex();
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+    let (agent_pipe, client_pipe) = tokio::io::duplex(65536);
+    let agent_transport = tokio::io::split(agent_pipe);
+    let (read, write) = tokio::io::split(client_pipe);
+    let client_transport = acp::ByteStreams::new(write.compat_write(), read.compat());
     let updates = Arc::new(Mutex::new(Vec::new()));
     let capture = updates.clone();
     let path = root.path().to_path_buf();
@@ -116,7 +203,21 @@ async fn scenario() {
         agent_transport,
     );
     let (served, connected) = tokio::join!(provider, counterpart);
-    served.unwrap();
+    let image = served.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while image.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!image.exists());
+    #[cfg(target_os = "linux")]
+    assert!(
+        !std::fs::read_to_string("/proc/self/maps")
+            .unwrap()
+            .contains(image.to_str().unwrap())
+    );
     connected.unwrap();
     let snapshot = client.durable_snapshot().await.unwrap();
     assert_eq!(snapshot.runs.len(), 1);

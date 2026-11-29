@@ -3,6 +3,16 @@
 截至2026年，magumu使用官方Rust SDK `agent-client-protocol=5.6.1`及固定
 schema1.22.0，采用稳定v1。未启用预览v2，未提供HTTP传输
 
+官方SDK由独立`magumu_acp_module`动态库提供，须随程序放在同一目录。
+Linux为`libmagumu_acp_module.so`，macOS为`libmagumu_acp_module.dylib`，
+Windows为`magumu_acp_module.dll`。可信环境变量`MAGUMU_ACP_MODULE`可显式指定
+替代文件。缺失模块只在实际启动ACP连接时明确报错，普通配置及Schema发现无需加载它
+
+宿主只保留拥有型字节传输、真实子进程责任及原Coordinator执行桥，生产依赖图
+没有ACP SDK。动态库在自己的专属Tokio线程运行协议；任务、权限、附件和Journal
+仍来自唯一宿主。Unix stdio为可唤醒的非阻塞管道，静默输入也能随父根关闭回收；
+其他平台stdio当前明确返回Configuration错误
+
 ## magumu作为Agent
 
 ```sh
@@ -80,6 +90,14 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 人工授权取消竞态、根退役、进程回收、坏JSON-RPC、超大帧、stdout污染及会话攻击。
 `app/tests/acp_stdio.rs`通过真实magumu子进程与独立官方SDK互通，使用回环模型
 验证图片、工具、permission、文字及Journal重开；全部零付费
+
+`acp/examples/sdk_peer.rs`是独立官方SDK Agent进程。
+`official_sdk_subprocess_full_runs_and_physical_unload_eight_rounds`每轮验证
+图片、文字/远端工具、权限拒绝、取消、父根关闭及意外EOF，重复8轮。
+`acp/tests/provider.rs`重复8轮官方SDK客户端、真实工具及Journal原文恢复，
+逐轮观察实例归零、冻结映像删除和Linux映射移除。
+构建及测试使用唯一根target、JOBS=1和共享构建锁；固定宿主后可晚编译DLL，
+真实协议与PTY运行在锁外，用户HOME和凭据均与验收隔离
 
 `python3 app/tests/pty_acp.py`验收真实Linux终端任务、远端报告卡片、回复可见、
 最小环境、子进程回收和终端恢复。Windows/macOS尚无实机验收

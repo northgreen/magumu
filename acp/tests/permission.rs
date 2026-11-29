@@ -53,7 +53,11 @@ async fn scenario(cancel: bool) {
         Snapshot::default(),
     )
     .unwrap();
-    let (agent_transport, client_transport) = acp::Channel::duplex();
+    use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+    let (agent_pipe, client_pipe) = tokio::io::duplex(65536);
+    let agent_transport = tokio::io::split(agent_pipe);
+    let (read, write) = tokio::io::split(client_pipe);
+    let client_transport = acp::ByteStreams::new(write.compat_write(), read.compat());
     let permissions = Arc::new(AtomicUsize::new(0));
     let count = permissions.clone();
     let path = root.path().to_path_buf();

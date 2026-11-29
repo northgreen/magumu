@@ -11,9 +11,11 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 #[tokio::test]
 async fn official_sdk_stdio_permission_text_and_journal() {
-    tokio::time::timeout(Duration::from_secs(30), scenario())
-        .await
-        .unwrap();
+    for _ in 0..8 {
+        tokio::time::timeout(Duration::from_secs(30), scenario())
+            .await
+            .unwrap();
+    }
 }
 
 async fn scenario() {
@@ -90,7 +92,10 @@ async fn scenario() {
     )
     .unwrap();
     let journal = root.path().join("journal.jsonl");
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_magumu"))
+    let executable = std::env::var_os("MAGUMU_TEST_BIN")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_magumu").into());
+    let mut child = tokio::process::Command::new(executable)
         .args(["--acp-stdio", "--no-log", "--config"])
         .arg(&config)
         .arg("--workspace")
