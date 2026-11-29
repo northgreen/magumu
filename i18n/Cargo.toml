@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
 unic-langid = "0.9"
 serde.workspace = true
 serde_json.workspace = true

@@ -50,6 +50,13 @@ fn fluent_controls_word_order_and_plural_without_string_concatenation() {
     builder
         .register(
             "sample",
+            Locale::Chinese,
+            "pending = { $name } 有 { $count } 项请求\n".into(),
+        )
+        .unwrap();
+    builder
+        .register(
+            "sample",
             Locale::English,
             concat!(
                 "pending = { $count ->\n",
@@ -82,6 +89,50 @@ fn fluent_controls_word_order_and_plural_without_string_concatenation() {
         catalog.format(Locale::English, &request),
         Err(Error::Format(_))
     ));
+}
+
+#[test]
+fn every_message_requires_a_chinese_value_after_overrides() {
+    let mut builder = resources();
+    builder
+        .register("sample", Locale::English, "new-id = New\n".into())
+        .unwrap();
+    assert!(matches!(
+        builder.build(2),
+        Err(Error::MissingBaseline(id)) if id == "sample/new-id"
+    ));
+    builder
+        .register(
+            "sample",
+            Locale::Chinese,
+            "new-id =\n    .title = 仅属性\n".into(),
+        )
+        .unwrap();
+    assert!(matches!(builder.build(2), Err(Error::MissingBaseline(_))));
+    builder
+        .override_resource("sample", Locale::Chinese, "new-id = 新消息\n".into())
+        .unwrap();
+    assert!(builder.build(2).is_ok());
+}
+
+#[test]
+fn attributes_only_translation_falls_back_to_the_chinese_value() {
+    let mut builder = resources();
+    builder
+        .override_resource(
+            "sample",
+            Locale::English,
+            "ready =\n    .title = Title only\n".into(),
+        )
+        .unwrap();
+    let formatted = builder
+        .build(2)
+        .unwrap()
+        .format(Locale::English, &message("ready"))
+        .unwrap();
+    assert_eq!(formatted.text, "已就绪");
+    assert_eq!(formatted.language, Locale::Chinese);
+    assert!(formatted.fallback);
 }
 
 #[test]

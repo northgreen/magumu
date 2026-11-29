@@ -99,15 +99,30 @@ impl CatalogBuilder {
             }
             bundles.insert(key.clone(), bundle);
         }
-        for (namespace, _) in bundles.keys() {
-            if !bundles.contains_key(&(namespace.clone(), "zh-CN".into())) {
-                return Err(Error::MissingBaseline(namespace.clone()));
-            }
-        }
+        self.validate_baselines(&bundles)?;
         Ok(Catalog {
             bundles: Arc::new(bundles),
             revision,
         })
+    }
+
+    fn validate_baselines(&self, bundles: &BTreeMap<Key, Bundle>) -> Result<(), Error> {
+        for ((namespace, _), layers) in &self.layers {
+            let baseline = bundles
+                .get(&(namespace.clone(), Locale::Chinese.as_str().into()))
+                .ok_or_else(|| Error::MissingBaseline(namespace.clone()))?;
+            // 按最终覆盖后的value检查；属性和术语不能充当可显示的中文基线。
+            for entry in layers.iter().flat_map(|layer| layer.resource.entries()) {
+                let fluent_syntax::ast::Entry::Message(message) = entry else {
+                    continue;
+                };
+                let id = message.id.name;
+                if baseline.get_message(id).and_then(|m| m.value()).is_none() {
+                    return Err(Error::MissingBaseline(format!("{namespace}/{id}")));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -156,7 +171,10 @@ impl Catalog {
         for language in [locale, Locale::Chinese] {
             let key = (message.namespace.clone(), language.as_str().into());
             if let Some(bundle) = self.bundles.get(&key)
-                && bundle.get_message(&message.id).is_some()
+                && bundle
+                    .get_message(&message.id)
+                    .and_then(|message| message.value())
+                    .is_some()
             {
                 return Ok((bundle, language));
             }
