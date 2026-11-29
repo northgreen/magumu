@@ -12,7 +12,17 @@ use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 /// 能力成员的真实类型；展示文案从未参与名称解析。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(
     tag = "kind",
     content = "name",
@@ -51,7 +61,17 @@ fn member_schema(schema: &mut schemars::Schema) {
 }
 
 /// 配置与外部组件共用的能力定义。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("examples" = [{
     "name": "user.review",
@@ -69,7 +89,16 @@ pub struct Definition {
 }
 
 /// 来源中的一个已批准能力版本。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.capability_source", version = 1)]
 pub struct Source {
     /// 精确能力名。
@@ -82,7 +111,16 @@ pub struct Source {
 }
 
 /// 去重工具与所有显式来源链；空链表示角色 tools 直接授予。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.resolved_tool", version = 1)]
 pub struct ResolvedTool {
     /// 精确工具名。
@@ -92,7 +130,17 @@ pub struct ResolvedTool {
 }
 
 /// 一次统一展开的不可变结果，可保存到请求审计记录。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.tool_selection", version = 1)]
 pub struct Selection {
     /// 稳定首次出现顺序的工具清单。
@@ -258,7 +306,16 @@ impl Directory {
 }
 
 /// 检查点保存的精确批准内容；重连只恢复相同定义，新增成员必须另行批准。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.capability_grant", version = 1)]
 pub struct Grant {
     /// 获批内容，说明变化也要求重新审查。

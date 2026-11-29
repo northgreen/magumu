@@ -12,7 +12,17 @@ pub use protection::ProjectionProtection;
 use serde::{Deserialize, Serialize};
 
 /// 显式项目域，不以路径字符串自动扩大历史读取授权。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.project_identity", version = 1)]
 pub struct ProjectIdentity {
     /// 宿主冻结的持久域身份，不是授权令牌
@@ -54,7 +64,16 @@ impl ProjectIdentity {
 }
 
 /// ordinal 仅供显示；message 是持久化分配的身份，part/call 精确定位重复正文。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.source_ref", version = 1)]
 pub struct SourceRef {
     /// 项目来源域
@@ -72,7 +91,16 @@ pub struct SourceRef {
 }
 
 /// 供应商call_id不是身份；owner+slot在一个稳定Message内唯一。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.source_call", version = 1)]
 pub struct SourceCall {
     /// 声明该调用的稳定消息身份
@@ -84,7 +112,16 @@ pub struct SourceCall {
 }
 
 /// 来源分页的精确分部，不能以单个调用回收整批协议弧
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.source_part", version = 1)]
 pub enum SourcePart {
     /// 完整 Message 编码
@@ -99,7 +136,16 @@ pub enum SourcePart {
 }
 
 /// 持久来源身份到不可变原始数组位置的映射
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.source_entry", version = 1)]
 pub struct SourceEntry {
     /// 用于精确恢复的来源锚点
@@ -109,7 +155,16 @@ pub struct SourceEntry {
 }
 
 /// 原文恢复及投影提交的明确错误，不把预算省略误报为授权拒绝
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.recovery_error", version = 1)]
 pub enum RecoveryError {
     /// 来源已有删除墓碑，不可展开或用于生成
@@ -133,7 +188,16 @@ pub enum RecoveryError {
 pub type RecoveryResult<T> = std::result::Result<T, RecoveryError>;
 
 /// 回收操作账本状态；Pending 不代表输入 token 已减少
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.projection_status", version = 1)]
 pub enum ProjectionStatus {
     /// 等待持久化与保护边界允许应用
@@ -151,7 +215,9 @@ pub enum ProjectionStatus {
 }
 
 /// 一项来源退出模型视图的请求；不会物理删除原文
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.projection_operation", version = 1)]
 pub struct ProjectionOperation {
     /// 会话内单调分配的操作 ID
@@ -165,7 +231,9 @@ pub struct ProjectionOperation {
 }
 
 /// 投影观测；内容量估算和真实模型输入计数分开记录
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Default, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.projection_stats", version = 1)]
 pub struct ProjectionStats {
     /// 以下内容量使用UTF-8字节保守计数，不是供应商账单usage。
@@ -187,7 +255,9 @@ pub struct ProjectionStats {
 }
 
 /// 可持久化的派生视图账本；原始正文仍由 Session/Journal 持有
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Default, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.recovery_state", version = 3)]
 pub struct RecoveryState {
     /// 最近提交请求的工具来源修订，用于解释缓存前缀失效。
@@ -228,7 +298,16 @@ pub struct RecoveryState {
 }
 
 /// 一个来源分部的 Unicode 标量分页，不按 UTF-8 字节截断
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.source_page", version = 1)]
 pub struct SourcePage {
     /// 本页的稳定来源锚点
@@ -246,7 +325,9 @@ pub struct SourcePage {
 }
 
 /// 跨消息且共用一份字符预算的恢复结果
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.source_range_page", version = 1)]
 pub struct SourceRangePage {
     /// 本次已读取的各消息页
@@ -258,7 +339,9 @@ pub struct SourceRangePage {
 }
 
 /// 本地已退出投影历史的字面命中；全文仍须按稳定来源展开
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.history_hit", version = 1)]
 pub struct HistoryHit {
     /// 精确展开锚点

@@ -41,6 +41,7 @@ impl Default for CaptureSettings {
     serde::Deserialize,
     schemars::JsonSchema,
     composition_compat::ComponentValue,
+    composition_compat::PortableValue,
     PartialEq,
     Eq,
 )]
@@ -74,7 +75,13 @@ impl CaptureSettings {
 }
 /// 请求或响应结构投影。
 #[derive(
-    Clone, Copy, Debug, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Copy,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "network.audit_direction", version = 1)]
 pub enum Direction {

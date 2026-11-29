@@ -14,6 +14,7 @@ mod config;
 pub mod permission;
 pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings, ApprovalSource};
 pub mod attachments;
+pub mod module_capabilities;
 pub mod clipboard;
 mod context;
 mod context_query;

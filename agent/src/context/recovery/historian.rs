@@ -2,7 +2,9 @@
 use super::*;
 
 /// 摘要只携带原文来源，不能成为权限或系统指令。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.compartment", version = 1)]
 pub struct Compartment {
     /// 从 1 开始的摘要层，最多四层

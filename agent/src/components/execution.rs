@@ -4,10 +4,10 @@ use composition_compat::{ComponentValue, Data, GuestContext, ObjectRef, componen
 use std::{collections::BTreeMap, rc::Rc};
 
 /// 应用装配的完整执行提供者目录，受管调用仍属于真实 Run。
-pub const INTERFACE: &str = "agent.execution/v1";
+pub const INTERFACE: &str = "agent.execution/v2";
 
 /// 一次真实执行的冻结输入，guidance仅是显式宿主用户层说明。
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.external_input", version = 1)]
 pub struct Input {
     /// 外部提供者键。
@@ -33,7 +33,7 @@ pub struct Input {
 }
 
 /// 远端报告事实；从不作为本地工具执行证明。
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.remote_report", version = 1)]
 pub struct Report {
     /// 外部调用ID，与Run组合定位。
@@ -68,7 +68,7 @@ pub struct Execution {
     providers: BTreeMap<String, Rc<dyn AgentProvider>>,
 }
 
-#[component_interface(namespace = "agent", name = "execution", version = 1)]
+#[component_interface(namespace = "agent", name = "execution", version = 2)]
 impl Execution {
     /// 调用目标完整Agent；所有权来自调用者真实Run作用域。
     pub async fn execute(

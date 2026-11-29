@@ -1,5 +1,7 @@
 //! Run所有的远端更新与权限回调；权威始终来自实时Policy。
+use crate::module_capabilities::cancellation::StopSignal;
 use crate::*;
+use composition_compat::portable::{CallContext, CallEffect, ServiceRef};
 use composition_compat::{Data, component_interface};
 use tokio_util::sync::CancellationToken;
 
@@ -12,8 +14,29 @@ pub struct Observer {
     pub(crate) cancel: CancellationToken,
 }
 
-#[component_interface(namespace = "agent", name = "execution_observer", version = 1)]
+#[component_interface(
+    namespace = "agent",
+    name = "execution_observer",
+    version = 2,
+    portable
+)]
 impl Observer {
+    /// 以独立受管回调推送取消，避免占住原执行请求的宿主恢复槽。
+    pub fn subscribe_cancel(
+        &self,
+        context: CallContext,
+        signal: ServiceRef<StopSignal>,
+    ) -> composition_compat::Result<CallEffect<()>> {
+        let cancel = self.cancel.clone();
+        Ok(crate::module_capabilities::cancellation::subscribe(
+            context,
+            signal,
+            Box::pin(async move {
+                cancel.cancelled().await;
+                true
+            }),
+        ))
+    }
     /// 转交远端文字增量，不伪造模型请求或供应商usage。
     pub async fn text(&self, text: String) -> composition_compat::Result<Result<()>> {
         Ok(self

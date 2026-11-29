@@ -4,7 +4,15 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 /// 同一批规范根的磁盘事实；未知容量保留 None。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.resource_disk", version = 1)]
 pub struct DiskObservation {
     /// 常规文件逻辑长度，包括稀疏文件空洞。
@@ -21,7 +29,15 @@ pub struct DiskObservation {
     pub sampled_at_ms: u64,
 }
 /// 宿主事实与归属工具进程树事实分开；空值代表能力缺失。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, composition_compat::ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.resource_process", version = 1)]
 pub struct ProcessObservation {
     /// 已回收工具的累计CPU毫秒，来自回收前的内核终态事实。

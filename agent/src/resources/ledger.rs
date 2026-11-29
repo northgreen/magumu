@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, path::PathBuf};
     Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
 )]
 #[component_value(name = "agent.resource_owner", version = 1)]
+#[derive(composition_compat::PortableValue)]
 pub struct Owner {
     /// 稳定项目身份，由宿主指定。
     pub project: String,
@@ -70,6 +71,7 @@ pub enum ResourceError {
 /// scope 状态，包含批准量和实际共享事实，永远分开预留与物理空闲。
 #[derive(Clone, Debug, Serialize, Deserialize, composition_compat::ComponentValue)]
 #[component_value(name = "agent.resource_status", version = 1)]
+#[derive(composition_compat::PortableValue)]
 pub struct Status {
     /// 所有获准监测根的物理去重总量，含外置共享target和启动基线。
     pub global_disk: DiskObservation,

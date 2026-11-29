@@ -1,0 +1,91 @@
+//! 连接级代理仍使用原 Actor，关闭唤醒长轮询并保留明确业务错误。
+use composition_compat::ExportObject;
+use magumu_agent::{
+    Application, Client, Command, Config, Journal, Model, ScriptedModel, Snapshot, Tools,
+    module_capabilities::coordinator::{
+        self, Coordinator, CoordinatorClient, CoordinatorSessionClient,
+    },
+    start_in_application,
+};
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
+
+#[tokio::test(flavor = "current_thread")]
+async fn connection_uses_real_coordinator_and_closes_pending_waits() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let app = Application::new();
+            app.start().await.unwrap();
+            let client = start(&app);
+            client.snapshot().await.unwrap();
+            coordinator::install(&app, client.clone()).await.unwrap();
+            let name = Coordinator::interface_id().key();
+            let owner = app
+                .scope_root("acp-connection", vec![name.clone()])
+                .await
+                .unwrap();
+            let factory =
+                CoordinatorClient::new(owner.require(&name).await.unwrap(), owner.context())
+                    .unwrap();
+            let session = factory.open().await.unwrap();
+            let session = CoordinatorSessionClient::new(session.object, owner.context()).unwrap();
+            let agent = session
+                .command(Command::CreateAgent {
+                    name: "ACP".into(),
+                    role: "reviewer".into(),
+                    model: "".into(),
+                    workspace: directory.path().into(),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                client.snapshot().await.unwrap().agents.contains_key(&agent),
+                "能力调用必须落到原 Actor 的真实身份表"
+            );
+            let snapshot = session.durable().await.unwrap().unwrap();
+            assert!(snapshot.agents.contains_key(&agent));
+
+            let waiting = session.clone();
+            let pending =
+                tokio::task::spawn_local(async move { waiting.snapshot(Some(u64::MAX)).await });
+            session.close().await.unwrap().unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(2), pending)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(matches!(result, Err(magumu_agent::Error::Cancelled)));
+            assert!(matches!(
+                session
+                    .command(Command::CancelCurrent { agent })
+                    .await
+                    .unwrap(),
+                Err(magumu_agent::Error::Cancelled)
+            ));
+            drop(session);
+            drop(factory);
+            owner.close().await.unwrap();
+            client.shutdown().await.unwrap();
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+fn start(app: &Application) -> Client {
+    let models = BTreeMap::from([(
+        "fixture/model".into(),
+        Rc::new(ScriptedModel(Default::default())) as Rc<dyn Model>,
+    )]);
+    let mut config = Config::demo();
+    config.agent.default_model = Some("fixture/model".into());
+    start_in_application(
+        app.clone(),
+        config,
+        models,
+        Tools::in_application(app.clone()),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap()
+}

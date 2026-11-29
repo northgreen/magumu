@@ -41,6 +41,11 @@ struct Frames {
     failed: bool,
 }
 impl Meter {
+    /// 返回应用层计数快照，供可移植边缘提交给同一宿主审计权威。
+    /// 不包含请求正文、URL、头值或网络客户端句柄。
+    pub fn progress(&self) -> Progress {
+        self.0.borrow().clone()
+    }
     /// 紧邻真实发送调用登记应用层字节数；不改变原始RequestBuilder。
     pub fn sending(&self, request: &reqwest::RequestBuilder) {
         let bytes = request

@@ -13,7 +13,17 @@ mod tests;
 const FORMAT_VERSION: u32 = 1;
 
 /// 可观察的物化决策；固定枚举也保证扩展不能通过诊断原因写入任意正文。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.materialization_reason", version = 1)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterializationReason {
@@ -81,7 +91,9 @@ pub const HISTORY_SINCE_EMPTY: &str =
     "<session-history-since>(no new content since last materialization)</session-history-since>";
 
 /// 稳定原文坐标；仅真正发生预算缩减的消息保留额外投影，避免复制全部历史。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.frozen_projection_entry", version = 1)]
 pub struct FrozenProjectionEntry {
     /// 原文ordinal，只由宿主建立，模型不能用其授予读取权限。
@@ -90,7 +102,9 @@ pub struct FrozenProjectionEntry {
     pub projected: Option<Message>,
 }
 /// 已物化的会话前缀，不包含实时运行数据，也不代替原始历史。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.context_materialization", version = 2)]
 pub struct ContextMaterialization {
     /// 本地物化算法格式；升级后只重建派生投影，不删除原文。

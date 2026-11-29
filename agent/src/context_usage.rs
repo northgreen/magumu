@@ -7,7 +7,17 @@ use composition_compat::ComponentValue;
 use serde::{Deserialize, Serialize};
 
 /// 互斥的上下文组成；不以正文中的标签猜测来源或提升可信级别。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.context_usage_part", version = 2)]
 pub enum ContextUsagePart {
     /// 冻结的系统规则。
@@ -28,7 +38,16 @@ pub enum ContextUsagePart {
     Image,
 }
 /// 一个部分的估算token，和其他部分互斥。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.context_usage_segment", version = 1)]
 pub struct ContextUsageSegment {
     /// 该部分的语义来源。
@@ -37,7 +56,16 @@ pub struct ContextUsageSegment {
     pub tokens: usize,
 }
 /// 冻结请求的预算视图；供应商usage仍通过独立ModelUsage保存。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.context_usage", version = 1)]
 pub struct ContextUsage {
     /// 本次预算采用的完整输入计数，包含工具；是宿主保守值与模型计数

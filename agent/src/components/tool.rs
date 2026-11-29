@@ -20,7 +20,7 @@ pub(crate) struct BoundTool {
     pub serial: bool,
 }
 /// 授权后跨组件传递的一次调用，不由参数 JSON 反推运行身份
-#[derive(composition_compat::ComponentValue)]
+#[derive(composition_compat::ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.tool_invocation", version = 1)]
 pub struct Invocation {
     /// 执行 Agent ID

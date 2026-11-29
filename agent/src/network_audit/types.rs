@@ -1,5 +1,5 @@
 //! 审计协议只接受有界元数据，HTTP载荷及凭据没有入口。
-use composition_compat::ComponentValue;
+use composition_compat::{ComponentValue, PortableValue};
 use serde::{Deserialize, Serialize};
 
 /// 宿主选择的写入失败策略。
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
     Serialize,
     schemars::JsonSchema,
     ComponentValue,
+    PortableValue,
     PartialEq,
     Eq,
 )]
@@ -26,7 +27,9 @@ pub enum Mode {
 }
 
 /// 仅允许固定分类；原始错误、URL和正文禁止进入此类型。
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, ComponentValue, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Serialize, Deserialize, ComponentValue, PortableValue, PartialEq, Eq,
+)]
 #[component_value(name = "network.audit_failure", version = 1)]
 pub enum Failure {
     /// 存储访问、刷新或持久化失败。
@@ -40,7 +43,9 @@ pub enum Failure {
 }
 
 /// 一次实际传输的用途，后续MCP/OAuth复用相同记录入口。
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, ComponentValue, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Serialize, Deserialize, ComponentValue, PortableValue, PartialEq, Eq,
+)]
 #[component_value(name = "network.audit_purpose", version = 1)]
 #[derive(schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -63,7 +68,7 @@ pub enum Purpose {
 }
 
 /// 明确的逻辑关联；缺少来源时保留None，禁止从正文推导身份。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, PortableValue)]
 #[component_value(name = "network.audit_correlation", version = 1)]
 pub struct Correlation {
     /// 项目稳定身份。
@@ -93,7 +98,7 @@ impl Correlation {
 }
 
 /// 开始元数据；route只收录固定协议标签，不收URL或头。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue)]
 #[component_value(name = "network.audit_start", version = 1)]
 pub struct Start {
     /// 用途。
@@ -107,7 +112,9 @@ pub struct Start {
 }
 
 /// 明确传输终态。
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, ComponentValue, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Serialize, Deserialize, ComponentValue, PortableValue, PartialEq, Eq,
+)]
 #[component_value(name = "network.audit_outcome", version = 1)]
 pub enum Outcome {
     /// 协议终态已验证。
@@ -127,7 +134,7 @@ pub enum Outcome {
 }
 
 /// 应用层响应计数与固定阶段标签。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, PortableValue)]
 #[component_value(name = "network.audit_progress", version = 2)]
 pub struct Progress {
     /// 已调用真实HTTP发送入口；尚未连接成功也可为true。
@@ -147,7 +154,7 @@ pub struct Progress {
 }
 
 /// 有界、可分页检视的完整元数据记录。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue)]
 #[component_value(name = "network.audit_record", version = 1)]
 pub struct Record {
     /// 此审计实例中的单调身份。
@@ -178,7 +185,7 @@ pub struct Record {
     pub content_gap: bool,
 }
 /// 每次失败的重放边界及退避，不保存可包含秘密的规则文本。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue)]
 #[component_value(name = "network.audit_retry", version = 1)]
 pub struct RetryDecision {
     /// 是否准备下一次尝试；后续费用准入仍可能拒绝。
@@ -190,7 +197,7 @@ pub struct RetryDecision {
 }
 
 /// 最多100条记录与全局缺口计数。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, PortableValue)]
 #[component_value(name = "network.audit_page", version = 1)]
 pub struct Page {
     /// 按身份升序。

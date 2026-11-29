@@ -3,7 +3,9 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 保守UTF-8窗口与每工具最近调用数共同保护投影回收；不扩大输入硬预算。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Default, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.projection_protection", version = 1)]
 pub struct ProjectionProtection {
     /// 最近保守 UTF-8 内容量窗口

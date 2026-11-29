@@ -11,9 +11,14 @@
   HistorianWork为v2；工具执行/模型事件为v3，Command为v5，Snapshot为v3，
   Role/Agent为v2，RequestRecord为v4，Coordinator/Engine为v3。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
-- ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
-  传递，包含授权来源、模型超时与知识错误；不要求业务 JSON 实现证明，
+- 公开协议的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
+  递归传递，包含命令、快照、附件、授权来源、模型超时与知识错误；
+  不要求业务 JSON 实现证明，
   不改变已有 wire 身份、字段及指纹
+- `module_capabilities/`：可选MCP/ACP模块的工具注册/回调/跨请求session、
+  图片导入、审计、候选能力、可信协调器与完整外部Run能力。
+  只授予公开portable契约，宿主保留唯一Application/Actor/权限/Journal；
+  生命周期与调度约束见该目录AGENTS.md
 - `config.rs`/`config/providers.rs`：严格无版本JSON，拒绝根version与Provider.adapter_version；Provider按实际已发布名称解析major，歧义报错。providers分离连接策略与模型身份/预算。提示词路径相对配置文件解析，显式工具白名单和权限标志。context_limit/output_reserve仅是程序内测试默认值；Provider预算来自Model定义
 - `model_catalog/`定义纯数据目录、三态RawModelDeclaration与逐字段来源；AgentSettings的Serde和配置Reader先完成引用与覆盖解析，再构造有确定身份/预算的ModelConfig。模型ID按第一个斜杠拆分，name省略默认远端ID；跨目录同身份拒绝。配置说明仅从Schema导出
 - `model_selection/`是身份缺失的唯一选择器：requested→当前默认→实际core目录发布顺序首项。default_model与SetDefaultModel只作用于之后的选择，Snapshot包含来源及选择记录；HTTP错误和在途Run不会触发切换。无模型保留agent，调度失败返回NoAvailableModel且不创建Run

@@ -51,7 +51,14 @@ pub struct PromptCacheConfig {
 }
 /// 一次请求的绝对用量快照；input 包含已缓存 token，不改变既有预算语义。
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.model_usage", version = 2)]
 #[serde(deny_unknown_fields)]

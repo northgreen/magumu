@@ -11,7 +11,15 @@ mod service;
 pub use service::refresh;
 
 /// 显式发现地址和全遍历限额；所有页合计受字节、条目与页数限制。
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.discovery_settings", version = 1)]
 pub struct DiscoverySettings {
@@ -65,7 +73,16 @@ impl DiscoverySettings {
 }
 
 /// 待配置候选；ID 原样保留，无上下文/输出/价格的虚构默认值。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.discovered_model", version = 1)]
 pub struct Candidate {
@@ -74,7 +91,9 @@ pub struct Candidate {
 }
 
 /// 一次完整遍历的结果；永远不直接发布模型服务。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.discovery_candidates", version = 1)]
 pub struct Candidates {

@@ -11,7 +11,7 @@ pub fn contract() -> Contract {
 }
 
 /// 已登记候选的可审查描述。
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.capability_candidate", version = 1)]
 pub struct Candidate {
     /// 原始显式成员定义。

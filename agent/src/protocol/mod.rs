@@ -37,7 +37,7 @@ macro_rules! wire_struct {
      {$($field:ident: $ty:ty),* $(,)?}) => {
         mod $module {
             use super::*;
-            #[derive(ComponentValue)]
+            #[derive(ComponentValue, PortableValue)]
             $(#[$proof])*
             #[component_value(name = $name, version = $version)]
             pub(super) struct Dto {
@@ -61,6 +61,12 @@ macro_rules! wire_struct {
             }
         }
         identity_field!($domain);
+        impl PortableValue for $domain {
+            fn __check_portable_fields() {
+                fn check<T: PortableValue>() {}
+                check::<$module::Dto>();
+            }
+        }
     };
 }
 /// 分组声明三种枚举分支，生成严格的名义分支和完整字段，不解析文本标签。
@@ -81,7 +87,7 @@ macro_rules! wire_enum {
      records [$($record:ident {$($field:ident: $field_ty:ty),* $(,)?}),* $(,)?]) => {
         mod $module {
             use super::*;
-            #[derive(ComponentValue)]
+            #[derive(ComponentValue, PortableValue)]
             $(#[$proof])*
             #[component_value(name = $name, version = $version)]
             pub(super) enum Dto {
@@ -121,6 +127,12 @@ macro_rules! wire_enum {
             }
         }
         identity_field!($domain);
+        impl PortableValue for $domain {
+            fn __check_portable_fields() {
+                fn check<T: PortableValue>() {}
+                check::<$module::Dto>();
+            }
+        }
     };
 }
 macro_rules! identity_field {

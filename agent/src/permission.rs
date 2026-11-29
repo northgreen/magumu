@@ -13,7 +13,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// 同一范围命中的拒绝优先；条件未命中继续外层范围。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(rename_all = "snake_case")]
 #[component_value(name = "agent.permission_effect", version = 1)]
 pub enum Effect {
@@ -27,7 +36,16 @@ pub enum Effect {
     ConditionalDeny,
 }
 /// 比较值保留 JSON 标量类型，null 用 Null 明确表示。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.permission_scalar", version = 1)]
@@ -47,7 +65,16 @@ pub enum Scalar {
     String(String),
 }
 /// 字段比较；regex仅对字符串生效，缺失和类型错误均返回未命中。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(tag = "op", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.permission_test", version = 1)]
@@ -65,7 +92,16 @@ pub enum FieldTest {
     Regex(String),
 }
 /// 一个字段条件；path逐段寻址，只访问对象键和十进制数组下标。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.permission_field", version = 1)]
 pub struct Field {
@@ -79,7 +115,16 @@ pub struct Field {
     pub test: FieldTest,
 }
 /// 条件组，all与any二选一；每组最多64项，禁止空组。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(tag = "kind", content = "fields", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.permission_condition", version = 1)]
@@ -91,7 +136,16 @@ pub enum Condition {
     Any(Vec<Field>),
 }
 /// 可信用户或工具默认规则，精确tool匹配，不含通配隐式扩大。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[serde(deny_unknown_fields)]
 #[component_value(name = "agent.permission_rule", version = 1)]
 pub struct Rule {
@@ -203,7 +257,9 @@ impl PermissionDenied {
     }
 }
 /// 每次权限检查的脱敏记录，包括默认允许和特殊管理工具。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]
+#[derive(
+    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.permission_audit", version = 1)]
 pub struct Audit {
     /// 请求所属agent。

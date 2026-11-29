@@ -7,7 +7,7 @@ pub(crate) fn text_digest(text: &str) -> String {
 }
 
 /// 宿主指令发现的工作区与活动目录范围，不由任务正文推导
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.instruction_scope", version = 1)]
 pub struct InstructionScope {
     /// 可信工作区根
@@ -32,7 +32,16 @@ impl crate::ContextBuilder {
 }
 
 /// 同一冻结快照中的指令来源观测，不是可读取任意文件的能力
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.instruction_source", version = 1)]
 pub struct InstructionSource {
     /// 展示路径，不作为可逆文件句柄或授权身份使用。
@@ -49,7 +58,7 @@ pub struct InstructionSource {
     pub bytes: u64,
 }
 /// 与来源观测同时冻结的指令正文片段
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.instruction_section", version = 1)]
 pub struct InstructionSection {
     /// 本片段对应的来源元数据
@@ -58,7 +67,7 @@ pub struct InstructionSection {
     pub text: String,
 }
 /// 宿主发布的不可变指令代次，正文与清单必须共同冻结
-#[derive(Clone, Debug, PartialEq, Eq, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, ComponentValue, composition_compat::PortableValue)]
 #[component_value(name = "agent.instruction_snapshot", version = 1)]
 pub struct InstructionSnapshot {
     /// 热重载发布代次
@@ -138,7 +147,16 @@ impl InstructionSnapshot {
     }
 }
 /// 不含指令正文的来源查询/请求记录值
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ComponentValue)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "agent.instruction_inventory", version = 1)]
 pub struct InstructionInventory {
     /// 冻结发布代次

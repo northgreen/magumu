@@ -59,7 +59,7 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.role/v2`保留tools并增加capabilities；角色声明保持原始组名
 - `agent.command/v5`新增CreateExternalAgent，完整外部执行主体与模型独立
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
-- `agent.execution/v1`与`agent.execution_observer/v1`连接完整Agent提供者，
+- `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
 - `agent.error/v4`包含PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，

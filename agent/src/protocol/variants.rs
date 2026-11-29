@@ -26,11 +26,9 @@ wire_enum!(event_kind, EventKind, "agent.event_kind",
 units [Changed, Closed], tuples [], records [
     TextDelta { run: Id, text: String }, ToolProgress { call: String, text: String },
 ]);
-wire_enum!(#[derive(PortableValue)]
-approval_scope, ApprovalScope, "agent.approval_scope",
+wire_enum!(approval_scope, ApprovalScope, "agent.approval_scope",
     units [Workspace], tuples [Agent(agent: Id)], records []);
-wire_enum!(#[derive(PortableValue)]
-approval_source, ApprovalSource, "agent.approval_source", version = 2,
+wire_enum!(approval_source, ApprovalSource, "agent.approval_source", version = 2,
 units [], tuples [], records [
     Yolo { scope: ApprovalScope }, Rule { scope: ApprovalScope, id: Id },
     Policy { source: String, rule: Option<String>, revision: u64 },
@@ -45,13 +43,11 @@ wire_enum!(model_event, ModelEvent, "agent.model_event", version = 3,
 units [Finished], tuples [Replay(replay: ModelReplay), Text(text: String), Call(call: ToolCall),
         End(finish: ModelFinish), UsageDetails(usage: ModelUsage)],
     records [Usage { input: u64, output: u64 }]);
-wire_enum!(#[derive(PortableValue)]
-timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
+wire_enum!(timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
     units [Connect, ResponseHeaders, ResponseBody], tuples [], records []);
 wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
-wire_enum!(#[derive(PortableValue)]
-error, Error, "agent.error", version = 4,
+wire_enum!(error, Error, "agent.error", version = 4,
 units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel,
     NetworkAuditBeforeSend, NetworkAuditAfterSend],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
@@ -71,28 +67,9 @@ records [
     CommandFailed { code: Option<i32>, stdout: String, stderr: String, truncated: bool },
     Language { backend: String, message: String },
 ]);
-wire_enum!(#[derive(PortableValue)]
-file_failure, FileFailure, "agent.file_failure",
+wire_enum!(file_failure, FileFailure, "agent.file_failure",
 units [InvalidPath, OutsideWorkspace, Missing, Permission, NotRegular],
 tuples [], records []);
-// 仅为展示快照依赖的协议闭包建立证明，检查目标仍是关联 Wire DTO。
-macro_rules! portable_wire {
-    ($($domain:ty => $module:ident),* $(,)?) => {$(
-        impl PortableValue for $domain {
-            fn __check_portable_fields() {
-                fn check<T: PortableValue>() {}
-                check::<$module::Dto>();
-            }
-        }
-    )*};
-}
-portable_wire!(
-    FileFailure => file_failure,
-    ApprovalScope => approval_scope,
-    ApprovalSource => approval_source,
-    ModelTimeoutPhase => timeout_phase,
-    Error => error,
-);
 wire_enum!(command, Command, "agent.command", version = 5,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
