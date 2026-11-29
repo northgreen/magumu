@@ -85,6 +85,8 @@ pub(super) fn card_rows(
     padding: usize,
     style: &Style,
 ) -> Vec<Line<'static>> {
+    let expanded = expand_tabs(line, width);
+    let line = expanded.as_ref().unwrap_or(line);
     let runs = line
         .spans
         .iter()
@@ -160,4 +162,58 @@ pub(super) fn card_rows(
             result
         })
         .collect()
+}
+/// tab按卡片真实列展开后再交给scene；窄于tab stop时仍输出空格。
+fn expand_tabs(line: &Line<'static>, width: usize) -> Option<Line<'static>> {
+    if !line.spans.iter().any(|span| span.content.contains('\t')) {
+        return None;
+    }
+    let text = line.to_string();
+    let mut output = line.clone();
+    output.spans.clear();
+    let mut map = SourceMap {
+        line: line.source_map.as_ref().map_or(0, |map| map.line),
+        ranges: vec![],
+    };
+    let mut origin = line.source_map.as_ref().map(SourceMap::cursor);
+    let mut span_index = 0;
+    let mut span_end = line.spans.first().map_or(0, |span| span.content.len());
+    let mut column = 0;
+    let mut display = 0;
+    for (byte, glyph) in text.grapheme_indices(true) {
+        while byte >= span_end && span_index + 1 < line.spans.len() {
+            span_index += 1;
+            span_end += line.spans[span_index].content.len();
+        }
+        let source = origin
+            .as_mut()
+            .and_then(|cursor| cursor.map_range(&(byte..byte + glyph.len())));
+        let expanded = if glyph == "\t" {
+            Cow::Owned(" ".repeat(4 - column % 4))
+        } else {
+            Cow::Borrowed(glyph)
+        };
+        for piece in expanded.graphemes(true) {
+            if piece == "\n" {
+                column = 0;
+            } else {
+                if column > 0 && column + piece.width() > width {
+                    column = 0;
+                }
+                column += if piece.width() > width {
+                    1
+                } else {
+                    piece.width()
+                };
+            }
+            if let Some(source) = &source {
+                map.ranges
+                    .push((display..display + piece.len(), source.clone()));
+            }
+            push_card_span(&mut output.spans, piece, &line.spans[span_index].style);
+            display += piece.len();
+        }
+    }
+    output.source_map = Some(map);
+    Some(output)
 }

@@ -1,4 +1,5 @@
 //! 表格宽列与窄字段共用稳定逻辑row，列间tab属于阅读源，装饰只属于几何。
+//! 窄字段的重复标题是装饰，值仍引用原row中的列范围；resize不重编号源row。
 use super::*;
 use crate::components::document::NativeTable;
 use crate::scene::text::{RawSource, SourceMap};
