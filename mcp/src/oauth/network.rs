@@ -8,6 +8,7 @@ use rmcp::transport::auth::{
 #[derive(Clone)]
 pub struct Network {
     pub allow_private: bool,
+    pub audit: Option<crate::audit::Port>,
 }
 impl OAuthHttpClient for Network {
     fn execute(&self, request: OAuthHttpRequest) -> OAuthHttpClientFuture<'_> {
@@ -23,6 +24,26 @@ impl OAuthHttpClient for Network {
                 .await
                 .map_err(|error| Box::new(error) as OAuthHttpClientError)?;
             let (parts, body) = request.request.into_parts();
+            let receipt = if let Some(port) = &self.audit {
+                let receipt = port
+                    .begin(
+                        magumu_agent::network_audit::Purpose::OAuth,
+                        parts.uri.scheme_str().unwrap_or("").into(),
+                        body.len() as u64,
+                    )
+                    .await
+                    .map_err(|error| Box::new(error) as OAuthHttpClientError)?;
+                receipt
+                    .json(
+                        magumu_agent::network_audit::Direction::Request,
+                        body.clone(),
+                    )
+                    .await
+                    .map_err(|_| failure())?;
+                Some(receipt)
+            } else {
+                None
+            };
             let pending = client
                 .request(parts.method, settings.endpoint)
                 .headers(parts.headers)
@@ -34,6 +55,13 @@ impl OAuthHttpClient for Network {
                 )
                 .send();
             let mut response = pending.await.map_err(|_| failure())?;
+            let successful = response.status().is_success();
+            if let Some(receipt) = &receipt {
+                receipt
+                    .headers(response.status().as_u16())
+                    .await
+                    .map_err(|_| failure())?;
+            }
             // 不把授权码或凭据重发到重定向目标；SDK会显式处理发现重定向。
             if response.status().is_redirection() {
                 return Err(failure());
@@ -46,6 +74,32 @@ impl OAuthHttpClient for Network {
                     return Err(failure());
                 }
                 bytes.extend_from_slice(&chunk);
+                if let Some(receipt) = &receipt {
+                    receipt.chunk(chunk.len()).await.map_err(|_| failure())?;
+                }
+            }
+            if let Some(receipt) = receipt {
+                // token字段只交原审计安全投影，凭据在其他响应采集前登记。
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    for name in ["access_token", "refresh_token", "id_token"] {
+                        if let Some(token) = value[name].as_str() {
+                            receipt.secret(token.into()).await.map_err(|_| failure())?;
+                        }
+                    }
+                }
+                receipt
+                    .json(
+                        magumu_agent::network_audit::Direction::Response,
+                        bytes.clone(),
+                    )
+                    .await
+                    .map_err(|_| failure())?;
+                let outcome = if successful {
+                    magumu_agent::network_audit::Outcome::Completed
+                } else {
+                    magumu_agent::network_audit::Outcome::HttpRejected
+                };
+                receipt.finish(outcome).await.map_err(|_| failure())?;
             }
             result.body(bytes).map_err(|_| failure())
         })

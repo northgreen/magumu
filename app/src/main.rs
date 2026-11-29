@@ -293,7 +293,12 @@ async fn run() -> Result<()> {
         // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models = BTreeMap::new();
-        let tools = Tools::in_application(application.clone());
+        let capabilities = magumu_agent::capability::Directory::with_external(
+            &config.capabilities,
+            &config.external_capabilities,
+        )?;
+        magumu_agent::capability::service::install(&application, capabilities.clone()).await?;
+        let tools = Tools::in_application(application.clone()).with_capabilities(capabilities);
         let manager = components::Manager::install(application.clone(), tools.clone()).await?;
         manager.set_configuration(&loaded.document)?;
         manager.set_trust_file(directories.state.join("component-trust.json"))?;
@@ -513,7 +518,12 @@ async fn run() -> Result<()> {
                     )
                     .await?;
                     sources::commands::install(&setup_application, &parent).await?;
-                    magumu::mcp::commands::install(&setup_application, &parent).await?;
+                    magumu::mcp::commands::install(
+                        &setup_application,
+                        &parent,
+                        skill_client.clone(),
+                    )
+                    .await?;
                     sources::skills::commands::install(&setup_application, &parent, skill_client)
                         .await?;
                     magumu::model_discovery::commands::install(

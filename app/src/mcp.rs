@@ -13,6 +13,8 @@ use tokio_util::sync::CancellationToken;
 /// 安装独立MCP服务；显式enabled的可信静态服务器才自动启动。
 pub async fn install(app: &Application, tools: Tools, settings: Settings) -> Result<()> {
     let bridge = Rc::new(Bridge::new(tools, AttachmentStore::user()?));
+    magumu_agent::network_audit::ensure(app).await?;
+    bridge.install_audit(app.clone());
     bridge.set_oauth_root(oauth_root()?);
     app.install::<McpService>(McpServiceInputs {
         bridge: bridge.clone(),

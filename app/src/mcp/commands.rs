@@ -13,6 +13,8 @@ use std::{collections::BTreeMap, rc::Rc};
 #[derive(composition_host::Component)]
 #[component(initialize = activate)]
 struct Commands {
+    #[input]
+    client: magumu_agent::Client,
     #[inject]
     mcp: McpServiceClient,
     #[inject]
@@ -26,6 +28,7 @@ impl Commands {
     }
 }
 struct Handler {
+    client: magumu_agent::Client,
     mcp: McpServiceClient,
 }
 #[component_interface(namespace = "ui", name = "command_handler", version = 2)]
@@ -39,6 +42,31 @@ impl Handler {
         let args: Vec<_> = tokens.iter().map(|token| token.value.as_str()).collect();
         let invalid = || magumu_agent::Error::InvalidArguments(syntax().usage());
         let output = match args.as_slice() {
+            ["/mcp", "group", server] => self.mcp.group((*server).into()).await?.map(|revision| {
+                format!(
+                    "候选能力 {} revision={revision}；\
+                    显式group-approve后才发布",
+                    magumu_mcp::bridge::group_name(server)
+                )
+            }),
+            ["/mcp", "group-approve", server, revision] => match revision.parse::<u64>() {
+                Ok(revision) => self
+                    .client
+                    .command(magumu_agent::Command::ApproveCapability {
+                        name: magumu_mcp::bridge::group_name(server),
+                        revision,
+                    })
+                    .await
+                    .map(|_| "能力批准已通过Journal确认".into()),
+                Err(_) => Err(invalid()),
+            },
+            ["/mcp", "group-revoke", server] => self
+                .client
+                .command(magumu_agent::Command::RevokeCapability {
+                    name: magumu_mcp::bridge::group_name(server),
+                })
+                .await
+                .map(|_| "能力撤销已通过Journal确认".into()),
             ["/mcp", "login", server] => self.mcp.login((*server).into()).await?.map(|url| {
                 format!("在浏览器手动打开以下授权地址，再执行/mcp authorize {server}。\n{url}")
             }),
@@ -226,6 +254,8 @@ fn syntax() -> CommandSyntax {
         "login",
         "authorize",
         "logout",
+        "group",
+        "group-revoke",
     ] {
         routes.push(Route {
             arguments: vec![literal(action), server()],
@@ -252,6 +282,20 @@ fn syntax() -> CommandSyntax {
             ..Default::default()
         });
     }
+    routes.push(Route {
+        arguments: vec![
+            literal("group-approve"),
+            server(),
+            ArgumentSpec::required(
+                "修订",
+                ArgumentKind::Integer {
+                    min: 1,
+                    max: u64::MAX,
+                },
+            ),
+        ],
+        ..Default::default()
+    });
     for action in ["read", "prompt"] {
         routes.push(Route {
             arguments: vec![
@@ -270,6 +314,7 @@ async fn activate(
     executor: LocalExecutor,
 ) -> composition_compat::Result<Commands> {
     let callback = Rc::new(Handler {
+        client: instance.client.clone(),
         mcp: instance.mcp.clone(),
     })
     .export(&executor, owner.clone())?;
@@ -299,8 +344,9 @@ async fn activate(
 pub async fn install(
     app: &magumu_agent::Application,
     owner: &GuestContext,
+    client: magumu_agent::Client,
 ) -> magumu_agent::Result<()> {
-    app.install_in::<Commands>(owner, CommandsInputs {})
+    app.install_in::<Commands>(owner, CommandsInputs { client })
         .await
         .map_err(|_| magumu_agent::Error::Protocol("MCP命令安装失败".into()))?;
     Ok(())

@@ -169,6 +169,61 @@ pub struct Authorized {
     token_gate: tokio::sync::Mutex<()>,
 }
 impl Authorized {
+    /// 用户显式open时恢复同服务器域的持久凭据；issuer变化由SDK撤销。
+    pub async fn restore(
+        settings: &HttpSettings,
+        root: PathBuf,
+        domain: &str,
+        network: Arc<dyn OAuthHttpClient>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Arc<Self>>, Error> {
+        let store = FileStore::new(root, domain).map_err(|_| Error::CredentialStorage)?;
+        if store
+            .load()
+            .await
+            .map_err(|_| Error::CredentialStorage)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let pending = async {
+            let mut manager = AuthorizationManager::new_with_oauth_http_client(
+                settings.endpoint.as_str(),
+                network,
+            )
+            .await
+            .map_err(|_| Error::Authentication)?;
+            manager.set_credential_store(store.clone());
+            let resolution = manager
+                .resolve_metadata()
+                .await
+                .map_err(|_| Error::Authentication)?;
+            if !resolution.source.is_discovered() {
+                return Err(Error::Authentication);
+            }
+            secure(&resolution.metadata.authorization_endpoint)?;
+            secure(&resolution.metadata.token_endpoint)?;
+            manager.set_metadata(resolution.metadata);
+            if !manager
+                .initialize_from_store()
+                .await
+                .map_err(|_| Error::Authentication)?
+            {
+                return Ok(None);
+            }
+            Ok(Some(Arc::new(Self {
+                manager: Arc::new(manager),
+                store,
+                cancelled: CancellationToken::new(),
+                token_gate: tokio::sync::Mutex::new(()),
+            })))
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(Error::Cancelled),
+            result = pending => result,
+        }
+    }
     /// 取得实际有效token，刷新由CredentialStore跨实例锁串行化。
     pub async fn token(&self) -> Result<String, Error> {
         if self.cancelled.is_cancelled() {

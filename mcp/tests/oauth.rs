@@ -61,6 +61,7 @@ impl Fixture {
             &CancellationToken::new(),
             Arc::new(oauth::network::Network {
                 allow_private: true,
+                audit: None,
             }),
         )
         .await

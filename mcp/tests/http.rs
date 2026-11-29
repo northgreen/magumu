@@ -189,3 +189,57 @@ async fn credentials_and_endpoint_policy_fail_before_http() {
     }
     fixture.stop().await;
 }
+
+#[tokio::test]
+async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::start(Lifecycle::Initialize).await;
+            let app = magumu_agent::Application::new();
+            app.start().await.unwrap();
+            magumu_agent::network_audit::install(
+                &app,
+                magumu_agent::network_audit::Settings::default(),
+                None,
+            )
+            .await
+            .unwrap();
+            let (port, worker) = magumu_mcp::audit::Port::install(app.clone());
+            let inner = magumu_mcp::http::client(&fixture.settings).await.unwrap();
+            let session = Session::connect_http_with_client(
+                &fixture.settings,
+                magumu_mcp::audit_client::Audited { inner, port },
+                &CancellationToken::new(),
+                std::sync::Arc::new(tokio::sync::Notify::new()),
+            )
+            .await
+            .unwrap();
+            session.tools(&CancellationToken::new()).await.unwrap();
+            session
+                .call(
+                    CallToolRequestParams::new("echo"),
+                    &CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            session.close().await.unwrap();
+            worker.close().await.unwrap();
+            let audit = magumu_agent::network_audit::Client::new(app.clone())
+                .page(0, 100)
+                .await
+                .unwrap();
+            assert_eq!(audit.records.len(), fixture.records().len());
+            assert!(
+                audit
+                    .records
+                    .iter()
+                    .all(|record| record.finished_ms.is_some())
+            );
+            assert!(audit.records.iter().all(|record|
+            record.start.purpose == magumu_agent::network_audit::Purpose::Mcp));
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+            fixture.stop().await;
+        })
+        .await;
+}

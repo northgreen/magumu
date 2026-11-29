@@ -33,11 +33,35 @@ pub struct ServerSettings {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[schemars(transform = connection_schema)]
 pub enum Connection {
     /// 直接程序与argv，无shell求值。
     Stdio(StdioSettings),
     /// 官方SDK Streamable HTTP传输。
     StreamableHttp(HttpSettings),
+}
+fn connection_schema(schema: &mut schemars::Schema) {
+    let Some(branches) = schema
+        .get_mut("oneOf")
+        .and_then(|value| value.as_array_mut())
+    else {
+        return;
+    };
+    for branch in branches {
+        let description = branch
+            .get("description")
+            .cloned()
+            .unwrap_or_else(|| "明确的MCP传输参数".into());
+        for name in ["transport", "settings"] {
+            if let Some(field) = branch
+                .get_mut("properties")
+                .and_then(|properties| properties.get_mut(name))
+                .and_then(|field| field.as_object_mut())
+            {
+                field.insert("description".into(), description.clone());
+            }
+        }
+    }
 }
 impl Connection {
     /// 启动前查询缺失凭据，只返回环境变量名，不读取或记录变量值。

@@ -29,14 +29,22 @@ struct Connected {
 }
 
 /// 由受管MCP组件持有；工具代次完全复用Tools的注册回执。
+struct PendingOAuth {
+    cancel: CancellationToken,
+    task: tokio::task::JoinHandle<std::result::Result<Arc<crate::oauth::Authorized>, crate::Error>>,
+}
 pub struct Bridge {
     tools: Tools,
     store: AttachmentStore,
     servers: RefCell<BTreeMap<String, Connected>>,
     notify: Arc<tokio::sync::Notify>,
     oauth_root: RefCell<Option<PathBuf>>,
-    pending_oauth: RefCell<BTreeMap<String, crate::oauth::Pending>>,
+    pending_oauth: RefCell<BTreeMap<String, PendingOAuth>>,
     authorization: RefCell<BTreeMap<String, Arc<crate::oauth::Authorized>>>,
+    audit: RefCell<Option<crate::audit::Port>>,
+    audit_worker: RefCell<Option<crate::audit::Worker>>,
+    application: RefCell<Option<magumu_agent::Application>>,
+    groups: RefCell<BTreeMap<String, composition_host::Scope>>,
 }
 impl Bridge {
     /// 准备独立传输候选；复用相同发现、批准和受管工具执行链。
@@ -50,10 +58,22 @@ impl Bridge {
             Connection::Stdio(settings) => self.connect(server, settings, cancel).await,
             Connection::StreamableHttp(settings) => {
                 self.check_identity(&server)?;
-                let session =
+                let port = self.audit.borrow().clone();
+                let session = if let Some(port) = port {
+                    let inner = crate::http::client(settings).await.map_err(protocol)?;
+                    Session::connect_http_with_client(
+                        settings,
+                        crate::audit_client::Audited { inner, port },
+                        cancel,
+                        self.notify.clone(),
+                    )
+                    .await
+                    .map_err(protocol)?
+                } else {
                     Session::connect_http_notifying(settings, cancel, self.notify.clone())
                         .await
-                        .map_err(protocol)?;
+                        .map_err(protocol)?
+                };
                 self.accept(server, session, cancel).await
             }
         }
@@ -79,7 +99,65 @@ impl Bridge {
             oauth_root: RefCell::new(None),
             pending_oauth: RefCell::new(BTreeMap::new()),
             authorization: RefCell::new(BTreeMap::new()),
+            audit: RefCell::new(None),
+            audit_worker: RefCell::new(None),
+            application: RefCell::new(None),
+            groups: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// 原Application持有审计权威，MCP清理回执负责排空Send broker。
+    pub fn install_audit(&self, app: magumu_agent::Application) {
+        *self.application.borrow_mut() = Some(app.clone());
+        let (port, worker) = crate::audit::Port::install(app);
+        *self.audit.borrow_mut() = Some(port);
+        *self.audit_worker.borrow_mut() = Some(worker);
+    }
+
+    /// 只登记候选能力组，批准权仍归Coordinator与Journal。
+    pub async fn publish_group(&self, server: &str) -> Result<u64> {
+        use magumu_agent::capability::{Definition, Member, service};
+        let app = self
+            .application
+            .borrow()
+            .clone()
+            .ok_or_else(|| Error::Configuration("MCP宿主尚未装配".into()))?;
+        let members = self
+            .servers
+            .borrow()
+            .get(server)
+            .ok_or_else(|| Error::Unknown("MCP服务器".into()))?
+            .candidates
+            .values()
+            .map(|spec| Member::Tool(spec.name.clone()))
+            .collect();
+        let existing = self.groups.borrow().get(server).cloned();
+        let scope = match existing {
+            Some(scope) => scope,
+            None => app
+                .scope(
+                    format!("mcp.group:{server}"),
+                    vec![service::INTERFACE.into()],
+                )
+                .await
+                .map_err(|_| Error::Protocol("MCP能力owner创建失败".into()))?,
+        };
+        let object = scope
+            .require(service::INTERFACE)
+            .await
+            .map_err(|_| Error::Protocol("MCP能力目录缺失".into()))?;
+        let client = service::CapabilityServiceClient::new(object, scope.context())
+            .map_err(|_| Error::Protocol("MCP能力目录绑定失败".into()))?;
+        let revision = client
+            .register(Definition {
+                name: group_name(server),
+                description: format!("MCP服务器：{server}"),
+                members,
+            })
+            .await
+            .map_err(|_| Error::Protocol("MCP能力候选登记失败".into()))??;
+        self.groups.borrow_mut().insert(server.into(), scope);
+        Ok(revision)
     }
 
     /// 组合根指定专用私有token目录，不能由远端声明提供路径。
@@ -101,6 +179,7 @@ impl Bridge {
             .clone()
             .ok_or_else(|| Error::Configuration("MCP OAuth私有存储根尚未装配".into()))?;
         let domain = format!("{server}\n{}", settings.endpoint);
+        let audit = self.audit.borrow().clone();
         let pending = crate::oauth::Pending::begin(
             settings,
             oauth,
@@ -109,23 +188,52 @@ impl Bridge {
             cancel,
             Arc::new(crate::oauth::network::Network {
                 allow_private: settings.allow_private,
+                audit,
             }),
         )
         .await
         .map_err(protocol)?;
         let url = pending.authorization_url().to_owned();
-        self.pending_oauth.borrow_mut().insert(server, pending);
+        let shutdown = cancel.child_token();
+        let token = shutdown.clone();
+        let task = tokio::task::spawn_local(async move { pending.finish(&token).await });
+        let previous = self.pending_oauth.borrow_mut().insert(
+            server,
+            PendingOAuth {
+                cancel: shutdown,
+                task,
+            },
+        );
+        if let Some(previous) = previous {
+            previous.cancel.cancel();
+            let _ = previous.task.await;
+        }
         Ok(url)
     }
 
     /// 等待用户本地回调，成功后只保存授权能力，不自动扩大工具白名单。
     pub async fn authorize(&self, server: &str, cancel: &CancellationToken) -> Result<()> {
+        if self
+            .pending_oauth
+            .borrow()
+            .get(server)
+            .is_some_and(|pending| !pending.task.is_finished())
+        {
+            return Err(Error::InvalidTransition("OAuth回调尚未完成".into()));
+        }
         let pending = self
             .pending_oauth
             .borrow_mut()
             .remove(server)
             .ok_or_else(|| Error::Unknown("MCP待决授权".into()))?;
-        let authorized = pending.finish(cancel).await.map_err(protocol)?;
+        if cancel.is_cancelled() {
+            pending.cancel.cancel();
+        }
+        let authorized = pending
+            .task
+            .await
+            .map_err(|_| Error::Interrupted)?
+            .map_err(protocol)?;
         self.authorization
             .borrow_mut()
             .insert(server.into(), authorized);
@@ -134,7 +242,11 @@ impl Bridge {
 
     /// 先关闭服务器并撤回工具，再销毁待决state、listener及持久token。
     pub async fn logout(&self, server: &str) -> Result<()> {
-        self.pending_oauth.borrow_mut().remove(server);
+        let pending = self.pending_oauth.borrow_mut().remove(server);
+        if let Some(pending) = pending {
+            pending.cancel.cancel();
+            let _ = pending.task.await;
+        }
         if self.servers.borrow().contains_key(server) {
             self.close(server).await?;
         }
@@ -156,21 +268,54 @@ impl Bridge {
         if settings.bearer_env.is_some() {
             return Err(Error::Configuration("OAuth与环境Bearer互斥".into()));
         }
-        let authorization = self
-            .authorization
-            .borrow()
-            .get(&server)
-            .cloned()
+        let mut authorization = self.authorization.borrow().get(&server).cloned();
+        if authorization.is_none() {
+            let audit = self.audit.borrow().clone();
+            let root = self
+                .oauth_root
+                .borrow()
+                .clone()
+                .ok_or_else(|| Error::Configuration("MCP OAuth存储根缺失".into()))?;
+            authorization = crate::oauth::Authorized::restore(
+                settings,
+                root,
+                &format!("{server}\n{}", settings.endpoint),
+                Arc::new(crate::oauth::network::Network {
+                    allow_private: settings.allow_private,
+                    audit,
+                }),
+                cancel,
+            )
+            .await
+            .map_err(protocol)?;
+        }
+        let authorization = authorization
             .ok_or_else(|| Error::PermissionDenied("请先显式完成MCP OAuth授权".into()))?;
+        self.authorization
+            .borrow_mut()
+            .insert(server.clone(), authorization.clone());
         let inner = crate::http::client(settings).await.map_err(protocol)?;
         let transport = crate::oauth::transport::Transport {
             inner,
             authorization,
         };
-        let session =
+        let port = self.audit.borrow().clone();
+        let session = if let Some(port) = port {
+            let transport = crate::oauth::transport::Transport {
+                inner: crate::audit_client::Audited {
+                    inner: transport.inner,
+                    port,
+                },
+                authorization: transport.authorization,
+            };
             Session::connect_http_with_client(settings, transport, cancel, self.notify.clone())
                 .await
-                .map_err(protocol)?;
+                .map_err(protocol)?
+        } else {
+            Session::connect_http_with_client(settings, transport, cancel, self.notify.clone())
+                .await
+                .map_err(protocol)?
+        };
         self.accept(server, session, cancel).await
     }
 
@@ -277,14 +422,22 @@ impl Bridge {
         if session.catalog_revision() != revision {
             return Err(Error::InvalidTransition("MCP目录在刷新时变化".into()));
         }
-        let mut servers = self.servers.borrow_mut();
-        let connected = servers.get_mut(server).ok_or(Error::Interrupted)?;
-        connected
-            .registrations
-            .retain(|remote, _| candidates.get(remote) == connected.candidates.get(remote));
-        let specs = candidates.values().cloned().collect();
-        connected.candidates = candidates;
-        connected.revision.set(revision);
+        let (specs, changed) = {
+            let mut servers = self.servers.borrow_mut();
+            let connected = servers.get_mut(server).ok_or(Error::Interrupted)?;
+            let changed = connected.candidates != candidates;
+            connected
+                .registrations
+                .retain(|remote, _| candidates.get(remote) == connected.candidates.get(remote));
+            let specs = candidates.values().cloned().collect();
+            connected.candidates = candidates;
+            connected.revision.set(revision);
+            (specs, changed)
+        };
+        let published = self.groups.borrow().contains_key(server);
+        if changed && published {
+            self.publish_group(server).await?;
+        }
         Ok(specs)
     }
 
@@ -313,6 +466,13 @@ impl Bridge {
 
     /// 先撤回目录，后排空已接受请求并关闭真实进程；失败保持明确错误。
     pub async fn close(&self, server: &str) -> Result<()> {
+        let group = self.groups.borrow_mut().remove(server);
+        if let Some(group) = group {
+            group
+                .close()
+                .await
+                .map_err(|_| Error::Protocol("MCP能力owner回收失败".into()))?;
+        }
         let connected = self
             .servers
             .borrow_mut()
@@ -327,13 +487,23 @@ impl Bridge {
 
     /// 应用退役时逐项关闭；没有自动重放或后台重连。
     pub async fn close_all(&self) -> Result<()> {
-        self.pending_oauth.borrow_mut().clear();
+        let pending = std::mem::take(&mut *self.pending_oauth.borrow_mut());
+        for (_, pending) in pending {
+            pending.cancel.cancel();
+            let _ = pending.task.await;
+        }
         let servers: Vec<_> = self.servers.borrow().keys().cloned().collect();
         let mut failure = None;
         for server in servers {
             if let Err(error) = self.close(&server).await {
                 failure = Some(error);
             }
+        }
+        let worker = self.audit_worker.borrow_mut().take();
+        if let Some(worker) = worker
+            && let Err(error) = worker.close().await
+        {
+            failure = Some(protocol(error));
         }
         failure.map_or(Ok(()), Err)
     }
@@ -417,6 +587,19 @@ pub fn tool_name(server: &str, remote: &str) -> String {
     let server = format!("{:x}", Sha256::digest(server.as_bytes()));
     let remote = format!("{:x}", Sha256::digest(remote.as_bytes()));
     format!("mcp.{}.{}", &server[..8], &remote[..16])
+}
+
+/// 能力身份只标识服务器目录，绝无自动角色赋权。
+pub fn group_name(server: &str) -> String {
+    if server.len() <= 100
+        && !server.is_empty()
+        && server
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+    {
+        return format!("mcp.{server}");
+    }
+    format!("mcp.{:x}", Sha256::digest(server.as_bytes()))
 }
 
 struct RemoteTool {

@@ -19,6 +19,10 @@ pub struct McpService {
 
 #[component_interface(namespace = "app", name = "mcp", version = 1)]
 impl McpService {
+    /// 将当前服务器目录登记成候选组；真实批准须走可信Coordinator命令。
+    pub async fn group(&self, server: String) -> composition_compat::Result<Result<u64>> {
+        Ok(self.bridge.publish_group(&server).await)
+    }
     /// 显式批准当前候选；不会修改角色或任务的工具上限。
     pub async fn approve(
         &self,

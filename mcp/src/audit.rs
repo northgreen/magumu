@@ -1,17 +1,29 @@
 //! Send传输到宿主LocalSet的有界审计端口；确认begin后才准许网络发送。
-use magumu_agent::{Application, network_audit::{self as audit, Correlation,
-    Direction, NetworkAuditClient, Outcome, Progress, Purpose, Start}};
-use std::sync::Arc;
+use magumu_agent::{
+    Application,
+    network_audit::{
+        self as audit, Correlation, Direction, NetworkAuditClient, Outcome, Progress, Purpose,
+        Start,
+    },
+};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 /// SDK线程可克隆的有限通道；内部没有Rc或unsafe Send。
 #[derive(Clone)]
-pub struct Port { sender: mpsc::Sender<Begin> }
-struct Begin { purpose: Purpose, route: String, bytes: u64,
-    answer: oneshot::Sender<Result<Receipt, crate::Error>> }
+pub struct Port {
+    sender: mpsc::Sender<Begin>,
+}
+struct Begin {
+    purpose: Purpose,
+    route: String,
+    bytes: u64,
+    answer: oneshot::Sender<Result<Receipt, crate::Error>>,
+}
 /// 一个真实HTTP请求的审计回执，终态必须显式确认。
-pub struct Receipt { sender: mpsc::Sender<Event> }
+pub struct Receipt {
+    sender: mpsc::Sender<Event>,
+}
 enum Event {
     Headers(u16),
     Chunk(usize),
@@ -20,7 +32,10 @@ enum Event {
     Finish(Outcome, oneshot::Sender<Result<(), crate::Error>>),
 }
 /// 宿主组件清理持有的任务回执，停止后排空已接受审计请求。
-pub struct Worker { cancel: CancellationToken, task: tokio::task::JoinHandle<()> }
+pub struct Worker {
+    cancel: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+}
 impl Worker {
     /// 所有HTTP会话关闭后调用；取消唤醒尚未提交终态的回执。
     pub async fn close(self) -> Result<(), crate::Error> {
@@ -57,11 +72,21 @@ impl Port {
         (Self { sender }, Worker { cancel, task })
     }
     /// 严格等待可靠审计begin确认；失败时调用方必须停止发送。
-    pub async fn begin(&self, purpose: Purpose, route: String, bytes: u64)
-        -> Result<Receipt, crate::Error>
-    {
+    pub async fn begin(
+        &self,
+        purpose: Purpose,
+        route: String,
+        bytes: u64,
+    ) -> Result<Receipt, crate::Error> {
         let (answer, result) = oneshot::channel();
-        self.sender.send(Begin { purpose, route, bytes, answer }).await
+        self.sender
+            .send(Begin {
+                purpose,
+                route,
+                bytes,
+                answer,
+            })
+            .await
             .map_err(|_| crate::Error::Protocol)?;
         result.await.map_err(|_| crate::Error::Protocol)?
     }
@@ -76,9 +101,7 @@ impl Receipt {
         self.send(Event::Chunk(bytes)).await
     }
     /// 完整协议JSON送原审计组件脱敏，不在MCP中创建第二套存储。
-    pub async fn json(&self, direction: Direction, bytes: Vec<u8>)
-        -> Result<(), crate::Error>
-    {
+    pub async fn json(&self, direction: Direction, bytes: Vec<u8>) -> Result<(), crate::Error> {
         self.send(Event::Json(direction, bytes)).await
     }
     /// token在后续正文采集之前登记；原值只传原凭据登记表。
@@ -94,7 +117,10 @@ impl Receipt {
         result.await.map_err(|_| crate::Error::Protocol)?
     }
     async fn send(&self, event: Event) -> Result<(), crate::Error> {
-        self.sender.send(event).await.map_err(|_| crate::Error::Protocol)
+        self.sender
+            .send(event)
+            .await
+            .map_err(|_| crate::Error::Protocol)
     }
 }
 async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
@@ -108,9 +134,12 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
         let _ = scope.close().await;
         return;
     }
-    let mut progress = Progress { sent_bytes: Some(begin.bytes),
-        send_invoked: true, phase: "response_headers".into(),
-        ..Default::default() };
+    let mut progress = Progress {
+        sent_bytes: Some(begin.bytes),
+        send_invoked: true,
+        phase: "response_headers".into(),
+        ..Default::default()
+    };
     loop {
         let event = tokio::select! {
             biased;
@@ -123,8 +152,7 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
                 progress.phase = "response_body".into();
             }
             Some(Event::Chunk(bytes)) => {
-                progress.received_bytes = progress.received_bytes
-                    .saturating_add(bytes as u64);
+                progress.received_bytes = progress.received_bytes.saturating_add(bytes as u64);
                 progress.chunks = progress.chunks.saturating_add(1);
             }
             Some(Event::Json(direction, bytes)) => {
@@ -133,18 +161,19 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
             Some(Event::Secret(secret, answer)) => {
                 let result = client.register_secret(secret).await;
                 let result = match result {
-                    Ok(Ok(())) => Ok(()), _ => Err(crate::Error::Protocol),
+                    Ok(Ok(())) => Ok(()),
+                    _ => Err(crate::Error::Protocol),
                 };
                 let _ = answer.send(result);
             }
             Some(Event::Finish(outcome, answer)) => {
                 let result = client.finish(id, outcome, progress).await;
                 let result = match result {
-                    Ok(Ok(())) => Ok(()), _ => Err(crate::Error::Protocol),
+                    Ok(Ok(())) => Ok(()),
+                    _ => Err(crate::Error::Protocol),
                 };
                 let cleanup = scope.close().await;
-                let _ = answer.send(result.and(cleanup
-                    .map_err(|_| crate::Error::Protocol)));
+                let _ = answer.send(result.and(cleanup.map_err(|_| crate::Error::Protocol)));
                 return;
             }
             None => {
@@ -155,25 +184,39 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
         }
     }
 }
-async fn initialize(app: &Application, begin: &Begin)
-    -> Result<(composition_host::Scope, NetworkAuditClient, u64), crate::Error>
-{
-    let scope = app.scope("mcp.http.audit", vec![audit::INTERFACE.into()])
-        .await.map_err(|_| crate::Error::Protocol)?;
+async fn initialize(
+    app: &Application,
+    begin: &Begin,
+) -> Result<(composition_host::Scope, NetworkAuditClient, u64), crate::Error> {
+    let scope = app
+        .scope("mcp.http.audit", vec![audit::INTERFACE.into()])
+        .await
+        .map_err(|_| crate::Error::Protocol)?;
     let result = async {
-        let object = scope.require(audit::INTERFACE).await
+        let object = scope
+            .require(audit::INTERFACE)
+            .await
             .map_err(|_| crate::Error::Protocol)?;
-        let client = NetworkAuditClient::new(object, scope.context())
-            .map_err(|_| crate::Error::Protocol)?;
-        let id = client.begin(Start { purpose: begin.purpose,
-            route: begin.route.clone(), correlation: Correlation::default(),
-            sent_bytes: Some(begin.bytes) }).await
+        let client =
+            NetworkAuditClient::new(object, scope.context()).map_err(|_| crate::Error::Protocol)?;
+        let id = client
+            .begin(Start {
+                purpose: begin.purpose,
+                route: begin.route.clone(),
+                correlation: Correlation::default(),
+                sent_bytes: Some(begin.bytes),
+            })
+            .await
             .map_err(|_| crate::Error::Protocol)?
             .map_err(|_| crate::Error::Protocol)?;
         Ok((client, id))
-    }.await;
+    }
+    .await;
     match result {
         Ok((client, id)) => Ok((scope, client, id)),
-        Err(error) => { let _ = scope.close().await; Err(error) }
+        Err(error) => {
+            let _ = scope.close().await;
+            Err(error)
+        }
     }
 }
