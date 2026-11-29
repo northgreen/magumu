@@ -89,7 +89,7 @@ commands![
     ("/compress", "压缩当前 agent 的上下文"),
     (
         "/inspect",
-        "检视上下文和指令来源；instructions reload重新读取并发布后续请求指令"
+        "检视上下文、指令与network网络审计；network支持list/body/export"
     ),
     ("/rebuild", "停用摘要并从原始历史重建"),
     (

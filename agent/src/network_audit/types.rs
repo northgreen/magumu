@@ -42,6 +42,8 @@ pub enum Failure {
 /// 一次实际传输的用途，后续MCP/OAuth复用相同记录入口。
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, ComponentValue, PartialEq, Eq)]
 #[component_value(name = "network.audit_purpose", version = 1)]
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Purpose {
     /// Chat Completions请求。
     Chat,
@@ -158,6 +160,15 @@ pub struct Record {
     /// Provider失败后的重试判定，独立于HTTP终态。
     #[serde(default)]
     pub retry: Option<RetryDecision>,
+    /// 安全内容投影的块数。
+    #[serde(default)]
+    pub body_parts: u32,
+    /// 已保留投影字节数。
+    #[serde(default)]
+    pub body_bytes: u64,
+    /// 内容拒绝/超限/坏帧或保存失败。
+    #[serde(default)]
+    pub content_gap: bool,
 }
 /// 每次失败的重放边界及退避，不保存可包含秘密的规则文本。
 #[derive(Clone, Debug, Serialize, Deserialize, ComponentValue)]

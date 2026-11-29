@@ -203,6 +203,9 @@ async fn read_page(
         *total += chunk.len();
         body.extend_from_slice(&chunk);
     }
+    meter
+        .json(crate::network_audit::Direction::Response, &body)
+        .await;
     serde_json::from_slice(&body).map_err(|_| protocol("发现响应JSON无效"))
 }
 #[derive(Deserialize)]

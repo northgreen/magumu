@@ -12,6 +12,7 @@ use std::{cell::RefCell, rc::Rc};
 use tokio::sync::watch;
 mod context_tools;
 mod inspection;
+mod network_audit;
 pub(super) const INTERFACE: &str = "ui.desktop_control/v2";
 #[cfg(test)]
 mod contract_tests {
@@ -233,6 +234,9 @@ impl Control {
             return Ok(Err(error));
         }
         if request.text.split_whitespace().next() == Some("/inspect") {
+            if request.text.split_whitespace().nth(1) == Some("network") {
+                return Ok(network_audit::execute(self, request).await);
+            }
             return Ok(inspection::execute(self, request).await);
         }
         if request.text.split_whitespace().next() == Some("/ctx") {

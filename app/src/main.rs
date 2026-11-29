@@ -301,10 +301,11 @@ async fn run() -> Result<()> {
             manager.approve_full_product(path).await?;
         }
         manager.protect_credentials_with(diagnostics.credential_protector());
-        magumu_agent::network_audit::install(
+        magumu_agent::network_audit::install_with_secrets(
             &application,
             config.network_audit.clone(),
             Some(directories.state.join("network-audit")),
+            diagnostics.secret_registry(),
         )
         .await?;
         magumu_agent::components::adapter::install_builtin(&application).await?;

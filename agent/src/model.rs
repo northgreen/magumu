@@ -504,6 +504,7 @@ impl HttpModel {
                     return Ok(());
                 }
                 if !data.is_empty() {
+                    meter.frame(data.as_bytes()).await;
                     parser.frame(&data, &events).await.inspect_err(|error| {
                         diagnostics.protocol("frame_payload", error.kind());
                     })?;
@@ -569,6 +570,9 @@ impl HttpModel {
                 break;
             }
         }
+        meter
+            .json(crate::network_audit::Direction::Response, &body)
+            .await;
         let (code, message) = crate::retry_failure::http_detail(&body, self.key.as_deref());
         Error::ModelHttp {
             status,

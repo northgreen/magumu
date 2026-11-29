@@ -7,6 +7,9 @@ impl HttpModel {
         diagnostics: &mut crate::model_diagnostics::StreamLog,
         meter: &crate::network_audit::Meter,
     ) -> Result<reqwest::Response> {
+        meter
+            .value(crate::network_audit::Direction::Request, body)
+            .await;
         let mut http = self.client.post(&self.endpoint).json(body);
         if let Some(key) = &self.key {
             http = http.bearer_auth(key);

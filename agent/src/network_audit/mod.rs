@@ -2,15 +2,21 @@
 //!
 //! 每次begin持有core清理回执；显式finish缺席时收尾为Interrupted。
 //! 元数据入口排除URL、头和正文，第三方自发IO未受此组件强制拦截。
+mod content;
+mod redaction;
 mod store;
+mod stream_capture;
 mod types;
 use crate::{Application, Error, Result};
 use composition_compat::{TypedEffect, component_interface};
+pub use content::{BodyPage, BodyPart, CaptureMode, CaptureSettings, Direction};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 pub use types::*;
+/// 与宿主日志共用的凭据登记表，日志开关不影响登记。
+pub type SecretRegistry = Arc<std::sync::RwLock<Vec<String>>>;
 
 /// 固定公开组件身份，可供MCP/OAuth消费者声明依赖。
 pub const INTERFACE: &str = "network.audit/v1";
@@ -22,6 +28,9 @@ pub const INTERFACE: &str = "network.audit/v1";
     "mode": "best_effort", "max_records": 1024, "retention_ms": 86400000
 }]))]
 pub struct Settings {
+    /// 显式、限用途的JSON结构投影采集；默认关闭。
+    #[serde(default)]
+    pub capture: CaptureSettings,
     /// best_effort继续请求并显示缺口；required在发送前拒绝缺失开始记录。
     pub mode: Mode,
     /// 保留元数据记录数量，1..4096；每条至多4096字节。
@@ -34,6 +43,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            capture: CaptureSettings::default(),
             mode: Mode::BestEffort,
             max_records: 1024,
             retention_ms: 86_400_000,
@@ -43,6 +53,7 @@ impl Default for Settings {
 impl Settings {
     /// 与Schema相同的范围校验；零值和过大容量拒绝。
     pub fn validate(&self) -> Result<()> {
+        self.capture.validate()?;
         if !(1..=4096).contains(&self.max_records)
             || !(1..=604_800_000).contains(&self.retention_ms)
         {
@@ -67,6 +78,72 @@ pub struct NetworkAudit {
 }
 #[component_interface(namespace = "network", name = "audit", version = 1)]
 impl NetworkAudit {
+    /// 取得显式内容方式；结构模式始终隐藏全部字符串。
+    pub async fn capture_mode(&self) -> composition_compat::Result<CaptureMode> {
+        Ok(work(self.store.clone(), |store| Ok(store.capture_mode()))
+            .await
+            .unwrap_or_default())
+    }
+    /// 登记后续传输使用的凭据，永远不返回原值或输出Debug。
+    pub async fn register_secret(
+        &self,
+        secret: String,
+    ) -> composition_compat::Result<std::result::Result<(), Failure>> {
+        Ok(work(self.store.clone(), |store| store.register_secret(secret)).await)
+    }
+    /// 完整SSE协议重组后才脱敏保存；原始帧永远不写磁盘。
+    pub async fn capture_stream(
+        &self,
+        id: u64,
+        frames: Vec<Vec<u8>>,
+    ) -> composition_compat::Result<std::result::Result<(), Failure>> {
+        Ok(work(self.store.clone(), move |store| {
+            store.capture_stream(id, frames)
+        })
+        .await)
+    }
+    /// 取得指定保留记录；过期或已淘汰明确Stale。
+    pub async fn record(
+        &self,
+        id: u64,
+    ) -> composition_compat::Result<std::result::Result<Record, Failure>> {
+        Ok(work(self.store.clone(), move |store| store.record(id)).await)
+    }
+    /// 是否显式授权此用途的结构投影，调用者可据此跳过序列化开销。
+    pub async fn captures(&self, purpose: Purpose) -> composition_compat::Result<bool> {
+        Ok(
+            work(self.store.clone(), move |store| Ok(store.captures(purpose)))
+                .await
+                .unwrap_or(false),
+        )
+    }
+    /// 仅接受有界完整JSON，在权威侧脱敏；半帧失败只标gap。
+    pub async fn capture(
+        &self,
+        id: u64,
+        direction: Direction,
+        bytes: Vec<u8>,
+    ) -> composition_compat::Result<std::result::Result<(), Failure>> {
+        Ok(work(self.store.clone(), move |store| {
+            store.capture(id, direction, &bytes)
+        })
+        .await)
+    }
+    /// 标记无法安全投影的内容，不接受任何原始正文。
+    pub async fn content_gap(
+        &self,
+        id: u64,
+    ) -> composition_compat::Result<std::result::Result<(), Failure>> {
+        Ok(work(self.store.clone(), move |store| store.content_gap(id)).await)
+    }
+    /// 按块读取安全投影，最多一个16KiB块。
+    pub async fn body(
+        &self,
+        id: u64,
+        index: u32,
+    ) -> composition_compat::Result<std::result::Result<BodyPage, Failure>> {
+        Ok(work(self.store.clone(), move |store| store.body(id, index)).await)
+    }
     /// 持久化开始记录，返回作用域清理回执。required失败时ID缺席。
     pub async fn begin(
         &self,
@@ -194,11 +271,28 @@ pub async fn install(
     settings: Settings,
     root: Option<PathBuf>,
 ) -> Result<()> {
+    install_with_secrets(
+        application,
+        settings,
+        root,
+        Arc::new(std::sync::RwLock::new(vec![])),
+    )
+    .await
+}
+/// 复用宿主凭据登记，动态Provider/OAuth登记立即用于后续落盘脱敏。
+pub async fn install_with_secrets(
+    application: &Application,
+    settings: Settings,
+    root: Option<PathBuf>,
+    secrets: SecretRegistry,
+) -> Result<()> {
     settings.validate()?;
     let mode = settings.mode;
-    let store = tokio::task::spawn_blocking(move || store::Store::open(settings, root))
-        .await
-        .map_err(|_| Error::Io("network audit startup failed".into()))?;
+    let store = tokio::task::spawn_blocking(move || {
+        store::Store::open(settings, root).with_secrets(secrets)
+    })
+    .await
+    .map_err(|_| Error::Io("network audit startup failed".into()))?;
     application
         .install::<NetworkAudit>(NetworkAuditInputs {
             store: Arc::new(Mutex::new(store)),
@@ -228,6 +322,10 @@ fn bridge(_: composition_compat::Error) -> Error {
 
 mod client;
 pub use client::{Client, Meter, correlate, correlation, observe};
+#[cfg(test)]
+mod body_tests;
+#[cfg(test)]
+mod content_tests;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]

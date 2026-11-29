@@ -61,7 +61,7 @@ impl ResponsesModel {
             if buffer.len() > 1_048_576 {
                 return Err(Error::Protocol("Responses SSE帧超过1MiB".into()));
             }
-            if drain_frames(&mut buffer, &mut parser, &events).await? {
+            if drain_frames(&mut buffer, &mut parser, &events, &meter).await? {
                 log.completed = true;
                 return Ok(());
             }
@@ -73,6 +73,7 @@ async fn drain_frames(
     buffer: &mut Vec<u8>,
     parser: &mut Parser,
     events: &mpsc::Sender<ModelEvent>,
+    meter: &crate::network_audit::Meter,
 ) -> Result<bool> {
     while let Some((index, size)) = boundary(buffer) {
         let frame = buffer.drain(..index + size).collect();
@@ -86,6 +87,7 @@ async fn drain_frames(
         if data.is_empty() || data == "[DONE]" {
             continue;
         }
+        meter.frame(data.as_bytes()).await;
         if parser.frame(&data, events).await? {
             return Ok(true);
         }

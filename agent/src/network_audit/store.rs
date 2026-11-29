@@ -1,5 +1,7 @@
 //! 单写者有界元数据存储；写盘确认先于required请求发送。
 use super::{Failure, Outcome, Page, Progress, Record, Settings, Start};
+#[path = "store_content.rs"]
+mod content_store;
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -12,18 +14,26 @@ pub(super) struct Store {
     root: Option<PathBuf>,
     _lock: Option<File>,
     records: BTreeMap<u64, Record>,
+    bodies: BTreeMap<(u64, u32), super::BodyPart>,
+    secrets: super::SecretRegistry,
     next: u64,
     pub gaps: u64,
     evicted: u64,
     unavailable: bool,
 }
 impl Store {
+    pub fn with_secrets(mut self, secrets: super::SecretRegistry) -> Self {
+        self.secrets = secrets;
+        self
+    }
     pub fn open(settings: Settings, root: Option<PathBuf>) -> Self {
         let mut store = Self {
             settings,
             root,
             _lock: None,
             records: BTreeMap::new(),
+            bodies: BTreeMap::new(),
+            secrets: std::sync::Arc::new(std::sync::RwLock::new(vec![])),
             next: 1,
             gaps: 0,
             evicted: 0,
@@ -93,6 +103,9 @@ impl Store {
             progress: Progress::default(),
             gap: false,
             retry: None,
+            body_parts: 0,
+            body_bytes: 0,
+            content_gap: false,
         };
         self.persist(&record)?;
         self.records.insert(id, record);
@@ -106,7 +119,18 @@ impl Store {
         record.finished_ms = Some(crate::now_ms());
         record.outcome = Some(outcome);
         record.progress = progress;
-        record.gap = outcome == Outcome::Interrupted;
+        record.gap |= outcome == Outcome::Interrupted;
+        if outcome != Outcome::Completed
+            && self.settings.capture.enabled
+            && self
+                .settings
+                .capture
+                .purposes
+                .contains(&record.start.purpose)
+        {
+            record.content_gap = true;
+            record.gap = true;
+        }
         let record = record.clone();
         if self.persist(&record).is_err() {
             self.gaps = self.gaps.saturating_add(1);
@@ -156,6 +180,10 @@ impl Store {
             self.gaps = self.gaps.saturating_add(1);
         })
     }
+    pub fn record(&mut self, id: u64) -> Result<Record, Failure> {
+        self.prune(false)?;
+        self.records.get(&id).cloned().ok_or(Failure::Stale)
+    }
     fn prune(&mut self, admission: bool) -> Result<(), Failure> {
         let now = crate::now_ms();
         let expired: Vec<_> = self
@@ -187,8 +215,13 @@ impl Store {
     fn remove(&mut self, id: u64) -> Result<(), Failure> {
         if let Some(root) = &self.root {
             fs::remove_file(root.join(format!("{id}.json"))).map_err(|_| Failure::Storage)?;
+            let body = root.join("bodies").join(id.to_string());
+            if body.exists() {
+                fs::remove_dir_all(body).map_err(|_| Failure::Storage)?;
+            }
         }
         self.records.remove(&id);
+        self.bodies.retain(|(owner, _), _| *owner != id);
         self.evicted = self.evicted.saturating_add(1);
         Ok(())
     }

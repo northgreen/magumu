@@ -1,6 +1,8 @@
 //! 受管调用边缘：begin确认后才运行HTTP future，终态随后提交。
 use super::*;
 use std::{cell::RefCell, future::Future, rc::Rc};
+#[path = "client_inspection.rs"]
+mod inspection;
 
 tokio::task_local! { static CORRELATION: Correlation; }
 /// 当前调用明确继承的来源；缺少来源保持空值。
@@ -14,8 +16,89 @@ pub async fn correlate<T>(source: Correlation, future: impl Future<Output = T>) 
 
 /// 单次传输的计数器；只累计计数，内存与响应长度无关。
 #[derive(Clone, Default)]
-pub struct Meter(Rc<RefCell<Progress>>);
+pub struct Meter(
+    Rc<RefCell<Progress>>,
+    Option<(NetworkAuditClient, u64, CaptureMode)>,
+    Rc<RefCell<Frames>>,
+);
+#[derive(Default)]
+struct Frames {
+    items: Vec<Vec<u8>>,
+    bytes: usize,
+    failed: bool,
+}
 impl Meter {
+    /// SSE完整JSON帧；body模式用64KiB协议缓冲重组分片正文/工具参数。
+    pub async fn frame(&self, bytes: &[u8]) {
+        let Some((client, id, mode)) = &self.1 else {
+            return;
+        };
+        if *mode == CaptureMode::Structure {
+            self.json(Direction::Response, bytes).await;
+            return;
+        }
+        let failed = {
+            let mut frames = self.2.borrow_mut();
+            if frames.failed {
+                return;
+            }
+            if frames.bytes.saturating_add(bytes.len()) > 65536
+                || serde_json::from_slice::<serde_json::Value>(bytes).is_err()
+            {
+                frames.failed = true;
+                frames.items.clear();
+                true
+            } else {
+                frames.bytes += bytes.len();
+                frames.items.push(bytes.to_vec());
+                false
+            }
+        };
+        if failed {
+            let _ = client.content_gap(*id).await;
+        }
+    }
+    async fn flush_frames(&self, completed: bool) {
+        let Some((client, id, _)) = &self.1 else {
+            return;
+        };
+        let frames = std::mem::take(&mut *self.2.borrow_mut());
+        if frames.items.is_empty() && !frames.failed {
+            return;
+        }
+        if completed && !frames.failed {
+            let _ = client.capture_stream(*id, frames.items).await;
+        } else {
+            let _ = client.content_gap(*id).await;
+        }
+    }
+    /// 是否启用了此用途的安全结构采集。
+    pub fn capturing(&self) -> bool {
+        self.1.is_some()
+    }
+    /// 完整JSON帧；坏帧只设置缺口，原始字节没有落盘入口。
+    pub async fn json(&self, direction: Direction, bytes: &[u8]) {
+        let Some((client, id, _)) = &self.1 else {
+            return;
+        };
+        if bytes.len() > 65536 {
+            let _ = client.content_gap(*id).await;
+            return;
+        }
+        let _ = client.capture(*id, direction, bytes.to_vec()).await;
+    }
+    /// 有界序列化请求对象，超额时只保存缺口。
+    pub async fn value(&self, direction: Direction, value: &serde_json::Value) {
+        let Some((client, id, _)) = &self.1 else {
+            return;
+        };
+        let mut buffer = CaptureBuffer(Vec::new());
+        if serde_json::to_writer(&mut buffer, value).is_err() {
+            let _ = client.content_gap(*id).await;
+            return;
+        }
+        let _ = client.capture(*id, direction, buffer.0).await;
+    }
     /// 响应头到达，禁止传入任何头值。
     pub fn headers(&self, status: u16) {
         let mut progress = self.0.borrow_mut();
@@ -117,9 +200,16 @@ impl Client {
                 Err(_) if mode == Mode::BestEffort => None,
                 Err(_) => return Err(Error::NetworkAuditBeforeSend),
             };
-            let meter = Meter::default();
+            let mut meter = Meter::default();
+            if let Some(id) = id {
+                if client.captures(purpose).await.map_err(bridge)? {
+                    let capture_mode = client.capture_mode().await.map_err(bridge)?;
+                    meter.1 = Some((client.clone(), id, capture_mode));
+                }
+            }
             meter.0.borrow_mut().phase = "response_headers".into();
             let result = operation(meter.clone()).await;
+            meter.flush_frames(result.is_ok()).await;
             if let Some(id) = id {
                 let progress = meter.0.borrow().clone();
                 let finished = client
@@ -135,6 +225,19 @@ impl Client {
         .await;
         let cleanup = scope.close().await.map_err(bridge);
         result.and_then(|value| cleanup.map(|_| value))
+    }
+}
+struct CaptureBuffer(Vec<u8>);
+impl std::io::Write for CaptureBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.0.len().saturating_add(bytes.len()) > 65536 {
+            return Err(std::io::Error::other("audit capture limit"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 /// 可选原生适配器注入点；正式宿主始终注入Client，独立编解码测试可省略。

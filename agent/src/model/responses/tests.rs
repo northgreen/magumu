@@ -103,7 +103,14 @@ async fn split_utf8_crlf_and_terminal_text_are_not_duplicated() {
     let mut ended = false;
     for byte in wire.bytes() {
         buffer.push(byte);
-        ended |= drain_frames(&mut buffer, &mut parser, &tx).await.unwrap();
+        ended |= drain_frames(
+            &mut buffer,
+            &mut parser,
+            &tx,
+            &crate::network_audit::Meter::default(),
+        )
+        .await
+        .unwrap();
     }
     assert!(ended);
     drop(tx);

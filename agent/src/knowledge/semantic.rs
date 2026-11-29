@@ -185,6 +185,14 @@ async fn bounded_response<T: serde::de::DeserializeOwned>(
     request: reqwest::RequestBuilder,
     meter: &crate::network_audit::Meter,
 ) -> Result<T> {
+    if meter.capturing()
+        && let Some(request) = request.try_clone().and_then(|r| r.build().ok())
+        && let Some(bytes) = request.body().and_then(|body| body.as_bytes())
+    {
+        meter
+            .json(crate::network_audit::Direction::Request, bytes)
+            .await;
+    }
     let mut response = request
         .send()
         .await
@@ -208,6 +216,9 @@ async fn bounded_response<T: serde::de::DeserializeOwned>(
         }
         bytes.extend_from_slice(&chunk);
     }
+    meter
+        .json(crate::network_audit::Direction::Response, &bytes)
+        .await;
     serde_json::from_slice(&bytes).map_err(|_| Error::Protocol("语义HTTP响应格式".into()))
 }
 

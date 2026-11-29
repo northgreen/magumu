@@ -53,6 +53,57 @@ pub(super) fn builtin(name: &str) -> S {
                     },
                     route(vec![literal("instructions")]),
                     route(vec![literal("instructions"), literal("reload")]),
+                    route(vec![literal("network")]),
+                    route(vec![
+                        literal("network"),
+                        literal("list"),
+                        A::required(
+                            "after",
+                            K::Integer {
+                                min: 0,
+                                max: u64::MAX,
+                            },
+                        )
+                        .optional(),
+                    ]),
+                    route(vec![
+                        literal("network"),
+                        literal("body"),
+                        A::required(
+                            "request",
+                            K::Integer {
+                                min: 1,
+                                max: u64::MAX,
+                            },
+                        ),
+                        A::required(
+                            "part",
+                            K::Integer {
+                                min: 0,
+                                max: u32::MAX as u64,
+                            },
+                        )
+                        .optional(),
+                    ]),
+                    route(vec![
+                        literal("network"),
+                        literal("export"),
+                        A::required(
+                            "request",
+                            K::Integer {
+                                min: 1,
+                                max: u64::MAX,
+                            },
+                        ),
+                        A::required(
+                            "destination",
+                            K::Path {
+                                base: PathBase::Cwd,
+                                directories: false,
+                                extensions: vec![],
+                            },
+                        ),
+                    ]),
                 ],
             };
         }

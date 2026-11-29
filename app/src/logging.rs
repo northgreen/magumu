@@ -130,6 +130,10 @@ impl Logging {
             .unwrap_or(0)
     }
     /// 将配置引用的已存在非空环境密钥登记到最终写入器脱敏表
+    pub fn secret_registry(&self) -> magumu_agent::network_audit::SecretRegistry {
+        self.secrets.clone()
+    }
+    /// 将配置引用的已存在非空环境密钥登记到最终写入器脱敏表
     /// 不记录环境变量值；写锁中毒返回 Configuration，缺失变量留给 Provider 校验
     pub fn protect_model_credentials(&self, config: &magumu_agent::Config) -> Result<()> {
         let mut secrets = self
