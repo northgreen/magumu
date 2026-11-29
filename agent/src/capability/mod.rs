@@ -74,7 +74,7 @@ pub struct Definition {
 pub struct Source {
     /// 精确能力名。
     pub name: String,
-    /// 宿主分配的候选修订，重注册永远取得新值。
+    /// 宿主批准修订；精确恢复可复用，注册身份由instance独立区分。
     pub revision: u64,
     /// 本进程注册实例；恢复相同批准也无法将旧Run转交新owner。
     #[serde(default)]

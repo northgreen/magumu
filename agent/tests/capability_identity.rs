@@ -155,16 +155,17 @@ async fn inflight_run_never_transfers_to_new_same_named_tool() {
                     snapshot.tasks[&task].error
                 );
                 assert_eq!(effects.get(), 0);
-                let observed = observed.borrow();
-                assert_eq!(observed.len(), 2);
-                assert_eq!(observed[0].len(), 1);
-                assert!(observed[1].is_empty());
-                assert_ne!(observed[0][0].generation, tools.snapshot()[0].generation);
+                {
+                    let observed = observed.borrow();
+                    assert_eq!(observed.len(), 2);
+                    assert_eq!(observed[0].len(), 1);
+                    assert!(observed[1].is_empty());
+                    assert_ne!(observed[0][0].generation, tools.snapshot()[0].generation);
+                }
                 assert!(matches!(
                     &snapshot.tools[0].error,
                     Some(Error::ToolUnavailable(_))
                 ));
-                drop(observed);
                 drop(registration.borrow_mut().take());
                 client.shutdown().await.unwrap();
             })

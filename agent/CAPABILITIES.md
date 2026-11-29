@@ -74,8 +74,9 @@ client.command(Command::ApproveCapability {
 
 该命令成功确认等待Journal检查点。RevokeCapability{name}撤销动态组并持久化。
 Snapshot.capability_grants保存精确Definition和revision；重连只恢复相同定义，
-新增或修改任何成员均需重新批准。owner退役即时失效；退役回执仅撤销自身修订。
-组名相同的后继owner没有继承旧运行请求的工具generation。
+新增或修改任何成员均需重新批准。owner退役即时失效；退役回执仅撤销自身注册instance。
+即使恢复同一批准revision，新注册也有独立instance，旧请求无法转交后继owner；
+Run已见同名工具的generation也始终固定。
 ACP外部Agent是执行主体，不参与普通本地工具组展开。
 
 ## 执行与缓存
