@@ -22,11 +22,32 @@ async fn dynamic_declaration_uses_same_owner_and_never_grants_role_tools() {
                 .unwrap();
             let app = Application::new();
             app.start().await.unwrap();
-            let tools = Tools::in_application(app.clone());
+            use magumu_agent::{
+                Command, Config, Journal, Snapshot,
+                capability::{self, Definition, Member},
+            };
+            let mut config = Config::demo();
+            config.external_capabilities = vec!["mcp.dynamic".into()];
+            config.capabilities = vec![Definition {
+                name: "user.dynamic".into(),
+                description: "用户选择的MCP组".into(),
+                members: vec![Member::Capability("mcp.dynamic".into())],
+            }];
+            let directory = capability::Directory::with_external(
+                &config.capabilities,
+                &config.external_capabilities,
+            )
+            .unwrap();
+            capability::service::install(&app, directory.clone())
+                .await
+                .unwrap();
+            magumu_agent::network_audit::ensure(&app).await.unwrap();
+            let tools = Tools::in_application(app.clone()).with_capabilities(directory);
             let bridge = Rc::new(Bridge::new(
                 tools.clone(),
                 AttachmentStore::new(root.path().join("attachments")),
             ));
+            bridge.install_audit(app.clone());
             app.install::<McpService>(McpServiceInputs {
                 bridge,
                 settings: Rc::new(RefCell::new(Default::default())),
@@ -49,6 +70,44 @@ async fn dynamic_declaration_uses_same_owner_and_never_grants_role_tools() {
             assert!(tools.snapshot().is_empty());
             let approved = client.approve("dynamic".into()).await.unwrap().unwrap();
             assert_eq!(approved.len(), 1);
+            let revision = client.group("dynamic".into()).await.unwrap().unwrap();
+            let candidates = capability::service::snapshot(&app).await.unwrap();
+            assert!(
+                candidates
+                    .iter()
+                    .any(|candidate| candidate.definition.name == "mcp.dynamic"
+                        && !candidate.approved)
+            );
+            let coordinator = magumu_agent::start_in_application(
+                app.clone(),
+                config,
+                Default::default(),
+                tools.clone(),
+                Journal::memory(),
+                Snapshot::default(),
+            )
+            .unwrap();
+            coordinator
+                .command(Command::ApproveCapability {
+                    name: "mcp.dynamic".into(),
+                    revision,
+                })
+                .await
+                .unwrap();
+            assert!(
+                capability::service::snapshot(&app)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|candidate| candidate.definition.name == "mcp.dynamic"
+                        && candidate.approved)
+            );
+            coordinator
+                .command(Command::RevokeCapability {
+                    name: "mcp.dynamic".into(),
+                })
+                .await
+                .unwrap();
             assert!(
                 magumu_agent::Config::demo()
                     .roles
@@ -77,6 +136,7 @@ async fn dynamic_declaration_uses_same_owner_and_never_grants_role_tools() {
             client.close("dynamic".into()).await.unwrap().unwrap();
             assert!(!tools.available(&approved[0]));
             scope.close().await.unwrap();
+            coordinator.shutdown().await.unwrap();
             app.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);
         })

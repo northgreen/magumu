@@ -3,6 +3,21 @@ use magumu::configuration::{self, Catalog};
 use magumu_agent::Application;
 use serde_json::json;
 
+#[test]
+fn effective_source_catalog_accepts_declared_stdio_server() {
+    let mut document = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    document["roles"] = json!([{"name": "reader", "system_prompt": "fixture",
+        "tools": []}]);
+    document["mcp"] = json!({"servers": {"local": {"connection": {
+        "transport": "stdio", "settings": {"command": "python3",
+            "args": ["-B", "/tmp/fixture.py"], "directory": "/tmp"}
+    }}}});
+    let catalog = magumu::configuration::discovery::catalog(&document).unwrap();
+    catalog.compile().unwrap().validate(&document).unwrap();
+    magumu_agent::Config::parse(&magumu::configuration::discovery::startup_document(
+        &document).to_string()).unwrap();
+}
+
 #[tokio::test]
 async fn schema_and_reader_agree_on_disabled_strict_server_settings() {
     tokio::task::LocalSet::new()
