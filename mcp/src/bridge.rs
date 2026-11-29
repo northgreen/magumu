@@ -1,5 +1,5 @@
 //! 宿主工具适配：目录回执、会话和附件共享原Application权威。
-use crate::{Session, StdioSettings};
+use crate::{Connection, Session, StdioSettings};
 use base64::Engine;
 use magumu_agent::{
     AttachmentStore, ContentBlock, Error, LocalFuture, Permission, Registration, Result, Tool,
@@ -35,6 +35,32 @@ pub struct Bridge {
     notify: Arc<tokio::sync::Notify>,
 }
 impl Bridge {
+    /// 准备独立传输候选；复用相同发现、批准和受管工具执行链。
+    pub async fn prepare(
+        &self,
+        server: String,
+        connection: &Connection,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolSpec>> {
+        match connection {
+            Connection::Stdio(settings) => self.connect(server, settings, cancel).await,
+            Connection::StreamableHttp(settings) => {
+                self.check_identity(&server)?;
+                let session =
+                    Session::connect_http_notifying(settings, cancel, self.notify.clone())
+                        .await
+                        .map_err(protocol)?;
+                self.accept(server, session, cancel).await
+            }
+        }
+    }
+
+    fn check_identity(&self, server: &str) -> Result<()> {
+        if server.is_empty() || server.len() > 128 || self.servers.borrow().contains_key(server) {
+            return Err(Error::Configuration("MCP服务器身份重复或无效".into()));
+        }
+        Ok(())
+    }
     /// 发布批准后的受管工具服务；不执行远端工具。
     pub async fn ready(&self) -> Result<()> {
         self.tools.ready().await
@@ -56,12 +82,19 @@ impl Bridge {
         settings: &StdioSettings,
         cancel: &CancellationToken,
     ) -> Result<Vec<ToolSpec>> {
-        if server.is_empty() || server.len() > 128 || self.servers.borrow().contains_key(&server) {
-            return Err(Error::Configuration("MCP服务器身份重复或无效".into()));
-        }
+        self.check_identity(&server)?;
         let session = Session::connect_notifying(settings, cancel, self.notify.clone())
             .await
             .map_err(protocol)?;
+        self.accept(server, session, cancel).await
+    }
+
+    async fn accept(
+        &self,
+        server: String,
+        session: Session,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolSpec>> {
         let initial_revision = session.catalog_revision();
         let candidates = match discover(&server, &session, cancel).await {
             Ok(candidates) => candidates,
@@ -73,6 +106,10 @@ impl Bridge {
         if session.catalog_revision() != initial_revision {
             session.close().await.map_err(protocol)?;
             return Err(Error::InvalidTransition("MCP初始目录已变化".into()));
+        }
+        if let Err(error) = self.check_identity(&server) {
+            session.close().await.map_err(protocol)?;
+            return Err(error);
         }
         let specs = candidates.values().cloned().collect();
         let revision = Rc::new(Cell::new(session.catalog_revision()));

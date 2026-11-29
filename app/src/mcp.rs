@@ -22,12 +22,7 @@ pub async fn install(app: &Application, tools: Tools, settings: Settings) -> Res
         if !server.enabled {
             continue;
         }
-        if server
-            .stdio
-            .environment
-            .values()
-            .any(|key| std::env::var_os(key).is_none())
-        {
+        if !server.connection.missing_environment().is_empty() {
             tracing::warn!(
                 event = "mcp_credentials_missing",
                 "MCP服务器保持停用；请设置声明的环境变量后手动连接"
@@ -35,7 +30,7 @@ pub async fn install(app: &Application, tools: Tools, settings: Settings) -> Res
             continue;
         }
         bridge
-            .connect(name.clone(), &server.stdio, &CancellationToken::new())
+            .prepare(name.clone(), &server.connection, &CancellationToken::new())
             .await?;
         bridge.approve(&name)?;
     }

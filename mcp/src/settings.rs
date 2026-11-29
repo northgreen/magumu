@@ -18,8 +18,68 @@ pub struct ServerSettings {
     /// 明确开启时才在应用启动连接；缺省停用，仍可由用户命令选择。
     #[serde(default)]
     pub enabled: bool,
-    /// stdio连接参数，argv原样传递，绝无shell展开。
-    pub stdio: StdioSettings,
+    /// 传输配置独立于协议生命周期；选择stdio或Streamable HTTP。
+    pub connection: Connection,
+}
+
+/// 互斥的传输选择；协议生命周期仍在各连接设置中明确声明。
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(
+    tag = "transport",
+    content = "settings",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Connection {
+    /// 直接程序与argv，无shell求值。
+    Stdio(StdioSettings),
+    /// 官方SDK Streamable HTTP传输。
+    StreamableHttp(HttpSettings),
+}
+impl Connection {
+    /// 启动前查询缺失凭据，只返回环境变量名，不读取或记录变量值。
+    pub fn missing_environment(&self) -> Vec<String> {
+        let keys: Vec<_> = match self {
+            Self::Stdio(settings) => settings.environment.values().collect(),
+            Self::StreamableHttp(settings) => settings.bearer_env.iter().collect(),
+        };
+        keys.into_iter()
+            .filter(|key| std::env::var_os(key).is_none())
+            .cloned()
+            .collect()
+    }
+}
+
+/// HTTP连接声明；URL禁止内嵌凭据，Bearer只能使用环境引用。
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HttpSettings {
+    /// 完整服务器URL；拒绝userinfo、query及fragment。
+    pub endpoint: String,
+    /// 显式授权本地及内网地址，默认只允许公有地址。
+    #[serde(default)]
+    pub allow_private: bool,
+    /// Bearer凭据环境变量名；缺省为匿名请求。
+    #[serde(default)]
+    pub bearer_env: Option<String>,
+    /// initialize或2026-07-28逐请求discover，无隐式降级。
+    #[serde(default)]
+    pub lifecycle: Lifecycle,
+    /// 初始协商毫秒期限，默认10000，范围1..300000。
+    #[serde(default = "startup_ms")]
+    #[schemars(range(min = 1, max = 300000))]
+    pub startup_ms: u64,
+}
+impl std::fmt::Debug for HttpSettings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HttpSettings")
+            .field("allow_private", &self.allow_private)
+            .field("has_credentials", &self.bearer_env.is_some())
+            .field("lifecycle", &self.lifecycle)
+            .field("startup_ms", &self.startup_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 /// MCP生命周期：旧版握手与逐请求发现协议明确区分。

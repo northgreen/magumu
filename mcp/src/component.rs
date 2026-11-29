@@ -46,7 +46,7 @@ impl McpService {
         };
         Ok(self
             .bridge
-            .connect(server, &settings.stdio, &CancellationToken::new())
+            .prepare(server, &settings.connection, &CancellationToken::new())
             .await)
     }
 

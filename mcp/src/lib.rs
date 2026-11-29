@@ -4,6 +4,7 @@
 //! 均经过宿主工具执行器。服务器说明和返回内容始终作为不可信外部数据。
 pub mod bridge;
 pub mod component;
+pub mod http;
 pub mod material;
 mod settings;
 
@@ -17,7 +18,7 @@ use rmcp::{
     service::RunningService,
     transport::TokioChildProcess,
 };
-pub use settings::{Lifecycle, ServerSettings, Settings, StdioSettings};
+pub use settings::{Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings};
 use std::{
     future::Future,
     process::Stdio,

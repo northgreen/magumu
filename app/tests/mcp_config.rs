@@ -11,21 +11,23 @@ async fn schema_and_reader_agree_on_disabled_strict_server_settings() {
             app.start().await.unwrap();
             let catalog = Catalog::builtin().unwrap();
             let definition = catalog.definition("mcp").unwrap().compile().unwrap();
-            let value = json!({"servers": {"sample": {"stdio": {
+            let value = json!({"servers": {"sample": {"connection": {
+                "transport": "stdio", "settings": {
                 "command": "must-not-start", "directory": "/tmp",
                 "args": ["literal;touch /tmp/must-not-exist"],
                 "environment": {"TOKEN": "MAGUMU_TEST_MISSING_MCP_TOKEN"}
-            }}}});
+            }}}}});
             definition.validate(&value).unwrap();
             let mut source = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
             source["mcp"] = value.clone();
             let reader = configuration::install(&app, &source).await.unwrap();
             let settings = reader.mcp().await.unwrap();
             assert!(!settings.servers["sample"].enabled);
-            assert_eq!(
-                settings.servers["sample"].stdio.args[0],
-                "literal;touch /tmp/must-not-exist"
-            );
+            let magumu_mcp::Connection::Stdio(stdio) = &settings.servers["sample"].connection
+            else {
+                panic!()
+            };
+            assert_eq!(stdio.args[0], "literal;touch /tmp/must-not-exist");
             let mut invalid = value;
             invalid["servers"]["sample"]["unknown"] = json!(true);
             assert!(definition.validate(&invalid).is_err());
