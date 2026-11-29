@@ -96,3 +96,32 @@ async fn hidden_cache_reuses_protocol_and_eviction_deletes_only_owned_id() {
     assert_eq!(output, b"\x1b_Ga=d,d=I,i=1337,q=2;\x1b\\");
     assert!(graphics.live_ids.is_empty());
 }
+
+/// 满队列保留上一批，当前线程的发送只有关闭接收端才能结束。
+#[tokio::test]
+async fn finish_releases_a_worker_sending_into_a_full_queue() {
+    let mut graphics = Graphics::new(ImageSettings::default());
+    graphics.sender.try_send(Vec::new()).unwrap();
+    assert_eq!(graphics.sender.capacity(), 0);
+    let sender = graphics.sender.clone();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (exited, done) = tokio::sync::oneshot::channel();
+    graphics.worker = Some(tokio::task::spawn_blocking(move || {
+        started.send(()).unwrap();
+        let rejected = sender.blocking_send(Vec::new()).is_err();
+        exited.send(rejected).unwrap();
+    }));
+    ready.await.unwrap();
+
+    let deadline = std::time::Duration::from_secs(2);
+    let result = tokio::time::timeout(deadline, graphics.finish()).await;
+    // 红例也释放真实线程，避免测试运行时退出反过来卡死。
+    if result.is_err() {
+        graphics.completed.close();
+    }
+    assert!(tokio::time::timeout(deadline, done).await.unwrap().unwrap());
+    assert!(result.is_ok(), "finish waited on a full completion queue");
+    assert!(graphics.worker.is_none());
+    assert!(graphics.completed.is_empty());
+    graphics.finish().await;
+}

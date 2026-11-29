@@ -262,6 +262,9 @@ impl Graphics {
         self.live_ids.retain(|live| *live != id);
     }
     pub(crate) async fn finish(&mut self) {
+        // 先关闭接收端，唤醒可能阻塞在满队列上的编码线程。
+        // close仍允许排空已接收批次；未送达结果从未绘制，不签发终端责任。
+        self.completed.close();
         if let Some(worker) = self.worker.take() {
             let _ = worker.await;
         }

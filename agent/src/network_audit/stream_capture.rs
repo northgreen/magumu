@@ -19,7 +19,7 @@ pub(super) fn assemble(
             return Err(Failure::Capacity);
         }
         let value = super::content::parse(frame)?;
-        super::redaction::discover(&value, &mut secrets);
+        super::redaction::discover(&value, &mut secrets)?;
         values.push(value);
     }
     let value = match purpose {

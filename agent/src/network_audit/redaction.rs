@@ -5,32 +5,81 @@ use std::sync::OnceLock;
 
 pub(super) fn body(value: &Value, secrets: &[String]) -> Result<Value, Failure> {
     let mut secrets = secrets.to_vec();
-    discover(value, &mut secrets);
+    discover(value, &mut secrets)?;
     let mut nodes = 0;
     redact(value, &secrets, 0, &mut nodes)
 }
-pub(super) fn discover(value: &Value, secrets: &mut Vec<String>) {
+pub(super) fn discover(value: &Value, secrets: &mut Vec<String>) -> Result<(), Failure> {
+    let mut nodes = 0;
+    let mut decoded_bytes = 0;
+    discover_at(value, secrets, 0, &mut nodes, &mut decoded_bytes)
+}
+
+// 发现和脱敏分两遍：字段顺序不能决定后面的明文回显是否泄漏。
+// 嵌套JSON与外层共用预算，超过限额时拒绝整次采集，不保留半份正文。
+fn discover_at(
+    value: &Value,
+    secrets: &mut Vec<String>,
+    depth: u32,
+    nodes: &mut u32,
+    bytes: &mut usize,
+) -> Result<(), Failure> {
+    *nodes += 1;
+    if depth > 32 || *nodes > 4096 {
+        return Err(Failure::Capacity);
+    }
     match value {
         Value::Object(fields) => {
             for (key, value) in fields {
-                if sensitive(key)
-                    && let Some(value) = value.as_str()
-                    && !value.is_empty()
-                    && value.len() <= 4096
-                    && secrets.len() < 1024
-                {
-                    secrets.push(value.to_owned());
+                if sensitive(key) {
+                    remember_secret(value, secrets)?;
                 }
-                discover(value, secrets);
+                discover_at(value, secrets, depth + 1, nodes, bytes)?;
             }
         }
         Value::Array(values) => {
             for value in values {
-                discover(value, secrets);
+                discover_at(value, secrets, depth + 1, nodes, bytes)?;
             }
+        }
+        Value::String(text) => {
+            discover_text(text, secrets, depth, nodes, bytes)?;
         }
         _ => {}
     }
+    Ok(())
+}
+
+fn remember_secret(value: &Value, secrets: &mut Vec<String>) -> Result<(), Failure> {
+    let Some(value) = value.as_str().filter(|text| !text.is_empty()) else {
+        return Ok(());
+    };
+    if value.len() > 4096 || secrets.len() >= 1024 {
+        return Err(Failure::Capacity);
+    }
+    if !secrets.iter().any(|secret| secret == value) {
+        secrets.push(value.to_owned());
+    }
+    Ok(())
+}
+
+fn discover_text(
+    text: &str,
+    secrets: &mut Vec<String>,
+    depth: u32,
+    nodes: &mut u32,
+    bytes: &mut usize,
+) -> Result<(), Failure> {
+    *bytes = bytes.saturating_add(text.len());
+    if *bytes > 262144 {
+        return Err(Failure::Capacity);
+    }
+    if matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
+        && let Ok(nested) = super::content::parse(text.as_bytes())
+    {
+        discover_at(&nested, secrets, depth + 1, nodes, bytes)?;
+    }
+    Ok(())
 }
 fn redact(
     value: &Value,

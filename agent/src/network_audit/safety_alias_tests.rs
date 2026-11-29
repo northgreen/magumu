@@ -1,6 +1,66 @@
 //! 凭据别名、任意JSON类型与跨转义/跨SSE帧的落盘安全负例。
 use super::*;
 use serde_json::{Value, json};
+
+#[test]
+fn nested_json_credentials_and_their_plaintext_echo_never_reach_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        capture: CaptureSettings {
+            enabled: true,
+            mode: CaptureMode::Body,
+            purposes: vec![Purpose::Chat],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut store = store::Store::open(settings, Some(root.path().into()));
+    let id = store
+        .begin(Start {
+            purpose: Purpose::Chat,
+            route: "https".into(),
+            correlation: Correlation::default(),
+            sent_bytes: None,
+        })
+        .unwrap();
+    let value = json!({"messages": [
+        {"role": "assistant", "tool_calls": [{"function": {
+            "arguments": "{\"password\":\"NESTED_SECRET_SENTINEL\"}"
+        }}]},
+        {"role": "tool", "content": "echo NESTED_SECRET_SENTINEL normal"}
+    ]});
+    store
+        .capture(id, Direction::Request, &serde_json::to_vec(&value).unwrap())
+        .unwrap();
+    let part = store.body(id, 0).unwrap().part.unwrap();
+    assert!(part.json.contains("echo"));
+    assert!(part.json.contains("normal"));
+    assert!(part.json.contains("[REDACTED]"));
+    assert!(!part.json.contains("NESTED_SECRET_SENTINEL"));
+    let disk = std::fs::read_to_string(root.path().join("bodies/1/0")).unwrap();
+    assert!(!disk.contains("NESTED_SECRET_SENTINEL"));
+}
+
+#[test]
+fn credential_discovery_budget_refuses_partial_secret_collection() {
+    let mut secrets = Vec::new();
+    let nodes = Value::Array(vec![Value::Null; 4097]);
+    assert!(matches!(
+        redaction::discover(&nodes, &mut secrets),
+        Err(Failure::Capacity)
+    ));
+
+    let bytes = json!({"content": "x".repeat(262145)});
+    assert!(matches!(
+        redaction::discover(&bytes, &mut Vec::new()),
+        Err(Failure::Capacity)
+    ));
+    let secret = json!({"password": "x".repeat(4097)});
+    assert!(matches!(
+        redaction::body(&secret, &[]),
+        Err(Failure::Capacity)
+    ));
+}
 #[test]
 fn credential_aliases_are_normalized_and_every_value_type_is_redacted() {
     let aliases = [
