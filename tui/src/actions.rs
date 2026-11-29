@@ -420,7 +420,10 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 return Ok(Outcome::Submit(pane.editor.take()));
             }
         }
-        "candidate.dismiss" => ui.pane().completion.dismiss(),
+        "candidate.dismiss" => {
+            let pane = ui.pane();
+            pane.completion.dismiss(&pane.editor);
+        }
         "edit.insert" => {
             if ui.focused_editable() {
                 ui.pane().editor.insert(

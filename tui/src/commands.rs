@@ -371,7 +371,10 @@ impl Completion {
             .as_ref()
             .is_some_and(|path| path.matches(&editor.text, editor.cursor))
     }
-    pub fn dismiss(&mut self) {
+    pub fn dismiss(&mut self, editor: &Editor) {
+        // 收键可能早于Prepare；绑定真实草稿，避免下一次候选刷新重新打开菜单。
+        self.query.clone_from(&editor.text);
+        self.query_cursor = editor.cursor;
         self.dismissed = true;
     }
     pub fn navigate(&mut self, delta: isize, len: usize) {
@@ -463,6 +466,37 @@ mod tests {
     }
 
     #[test]
+    fn dismissal_before_prepare_stays_bound_to_the_current_draft() {
+        let mut editor = Editor::default();
+        let mut completion = Completion {
+            catalogue: builtins(),
+            ..Default::default()
+        };
+        editor.insert("/");
+        assert!(!completion.candidates(&editor).is_empty());
+
+        // 模拟一帧先绘制新草稿、Prepare尚未同步实际候选状态。
+        editor.insert("mo");
+        let mut painted = completion.clone();
+        assert!(!painted.candidates(&editor).is_empty());
+        completion.dismiss(&editor);
+        assert!(!completion.allows_query(&editor));
+        assert!(completion.candidates(&editor).is_empty());
+
+        // 已排队的目录结果发布也不能重新打开同一份草稿。
+        completion.projection = Some(CandidateProjection {
+            text: editor.text.clone(),
+            cursor: editor.cursor,
+            commands: builtins(),
+        });
+        assert!(completion.candidates(&editor).is_empty());
+        editor.insert("d");
+        assert!(completion.allows_query(&editor));
+        completion.projection = None;
+        assert_eq!(completion.candidates(&editor)[0].name, "/model");
+    }
+
+    #[test]
     fn filtering_and_dismissal_follow_the_current_query() {
         let mut editor = Editor::default();
         let mut completion = Completion {
@@ -473,7 +507,7 @@ mod tests {
         assert_eq!(completion.candidates(&editor).len(), builtins().len());
         editor.insert("mo");
         assert_eq!(completion.candidates(&editor)[0].name, "/model");
-        completion.dismiss();
+        completion.dismiss(&editor);
         assert!(completion.candidates(&editor).is_empty());
         editor.insert("d");
         assert_eq!(completion.candidates(&editor)[0].name, "/model");
