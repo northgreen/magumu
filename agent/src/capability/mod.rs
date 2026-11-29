@@ -286,17 +286,28 @@ impl Directory {
     pub(crate) fn restore(&self, grants: &[Grant]) {
         let mut state = self.0.borrow_mut();
         for grant in grants {
+            state.next = state.next.max(grant.revision);
             if let Some(entry) = state.entries.get_mut(&grant.definition.name)
                 && entry.owner.is_some()
                 && entry.definition == grant.definition
+                && entry.live
             {
                 entry.revision = grant.revision;
                 entry.approved = true;
+                // 已恢复到当前注册实例，凭证不能再授予后来同名的新owner。
+                state.restored.remove(&grant.definition.name);
+                continue;
             }
-            state.next = state.next.max(grant.revision);
-            state
-                .restored
-                .insert(grant.definition.name.clone(), grant.clone());
+            // 仅尚未注册的定义可以等待首次认领；已退役或不匹配的实例不继承。
+            let undiscovered = state
+                .entries
+                .get(&grant.definition.name)
+                .is_none_or(|entry| entry.instance == 0 && entry.owner.is_none() && !entry.live);
+            if undiscovered {
+                state
+                    .restored
+                    .insert(grant.definition.name.clone(), grant.clone());
+            }
         }
     }
     pub(crate) fn revoke(&self, name: &str) -> Result<()> {
