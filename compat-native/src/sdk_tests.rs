@@ -3,6 +3,47 @@ use super::*;
 use composition_compat::InterfaceId;
 use std::ffi::c_void;
 
+#[tokio::test(flavor = "current_thread")]
+async fn resume_wakes_localset_worker_awaiting_host_reply() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut sdk = Module::new(module().contract.clone(), |host, _, _| {
+                Box::pin(async move {
+                    let task = tokio::task::spawn_local(async move {
+                        host.call(0, "audit.begin", vec![]).await
+                    });
+                    let value = task.await.map_err(|error| error.to_string())??;
+                    Ok(NativeEffect::read(value))
+                })
+            });
+            assert!(matches!(sdk.step(start(1, "worker")), Response::Pending {}));
+            tokio::task::yield_now().await;
+            assert!(matches!(
+                sdk.step(Request::Poll { request: 1 }),
+                Response::HostCall { .. }
+            ));
+            let mut response = sdk.step(Request::Resume {
+                request: 1,
+                result: Ok(Wire::Unsigned(42)),
+            });
+            for _ in 0..10 {
+                if matches!(response, Response::Complete { .. }) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+                response = sdk.step(Request::Poll { request: 1 });
+            }
+            assert!(matches!(
+                response,
+                Response::Complete {
+                    result: Ok(Wire::Unsigned(42)),
+                    ..
+                }
+            ));
+        })
+        .await;
+}
+
 /// 输出转换失败仍保留业务清理责任的真实 portable 服务
 struct InvalidExport(Rc<std::cell::Cell<usize>>);
 #[composition_compat::component_interface(

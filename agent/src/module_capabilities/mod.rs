@@ -4,6 +4,7 @@
 //! ServiceRef。模块不能借此发现宿主全局目录或建立第二个组合内核。
 pub mod attachments;
 pub mod audit;
+mod audit_session;
 pub mod cancellation;
 mod candidate_session;
 pub mod capabilities;

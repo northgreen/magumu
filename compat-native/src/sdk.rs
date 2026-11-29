@@ -49,6 +49,7 @@ type Handler = Rc<dyn Fn(Host, String, Vec<Wire>) -> NativeFuture<NativeEffect>>
 struct Channel {
     pending: Option<(u64, String, Vec<Wire>)>,
     reply: Option<std::result::Result<Wire, String>>,
+    waiter: Option<Waker>,
     busy: bool,
     exports: Exports,
 }
@@ -176,14 +177,19 @@ impl Host {
             channel.pending = Some((target, method, arguments));
             channel.exports.append(&mut exports);
         }
-        std::future::poll_fn(|_| {
+        std::future::poll_fn(|context| {
             let mut channel = self.0.borrow_mut();
             match channel.reply.take() {
                 Some(value) => {
                     channel.busy = false;
+                    channel.waiter = None;
                     Poll::Ready(value)
                 }
-                None => Poll::Pending,
+                None => {
+                    // pump 可由模块 LocalSet 子任务等待，Resume 必须唤醒真实任务。
+                    channel.waiter = Some(context.waker().clone());
+                    Poll::Pending
+                }
             }
         })
         .await
@@ -319,7 +325,11 @@ impl Module {
                     return failure("请求没有等待宿主回复");
                 }
                 channel.reply = Some(result);
+                let waiter = channel.waiter.take();
                 drop(channel);
+                if let Some(waiter) = waiter {
+                    waiter.wake();
+                }
                 self.poll(request)
             }
             Request::Undo { request, receipt } => {

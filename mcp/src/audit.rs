@@ -1,4 +1,5 @@
 //! Send传输到宿主LocalSet的有界审计端口；确认begin后才准许网络发送。
+use magumu_agent::module_capabilities::audit::AuditSessionClient;
 use magumu_agent::{
     Application,
     network_audit::{
@@ -6,15 +7,14 @@ use magumu_agent::{
         Start,
     },
 };
+use std::rc::Rc;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-use std::rc::Rc;
-use magumu_agent::module_capabilities::audit::AuditClient;
 
 #[derive(Clone)]
 enum Owner {
     Host(Application),
-    Module(AuditClient, Rc<tokio::sync::Mutex<()>>),
+    Module(AuditSessionClient, Rc<tokio::sync::Mutex<()>>),
 }
 struct Client {
     owner: Owner,
@@ -23,14 +23,24 @@ struct Client {
 impl Client {
     async fn capture(&self, id: u64, direction: Direction, bytes: Vec<u8>) {
         match &self.owner {
-            Owner::Host(_) => { let _ = self.native.as_ref().unwrap().capture(id, direction, bytes).await; }
+            Owner::Host(_) => {
+                let _ = self
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .capture(id, direction, bytes)
+                    .await;
+            }
             Owner::Module(client, lock) => {
                 let _guard = lock.lock().await;
                 let _ = client.capture(id, direction, bytes).await;
             }
         }
     }
-    async fn register_secret(&self, secret: String) -> composition_compat::Result<Result<(), audit::Failure>> {
+    async fn register_secret(
+        &self,
+        secret: String,
+    ) -> composition_compat::Result<Result<(), audit::Failure>> {
         match &self.owner {
             Owner::Host(_) => self.native.as_ref().unwrap().register_secret(secret).await,
             Owner::Module(client, lock) => {
@@ -39,9 +49,20 @@ impl Client {
             }
         }
     }
-    async fn finish(&self, id: u64, outcome: Outcome, progress: Progress) -> composition_compat::Result<Result<(), audit::Failure>> {
+    async fn finish(
+        &self,
+        id: u64,
+        outcome: Outcome,
+        progress: Progress,
+    ) -> composition_compat::Result<Result<(), audit::Failure>> {
         match &self.owner {
-            Owner::Host(_) => self.native.as_ref().unwrap().finish(id, outcome, progress).await,
+            Owner::Host(_) => {
+                self.native
+                    .as_ref()
+                    .unwrap()
+                    .finish(id, outcome, progress)
+                    .await
+            }
             Owner::Module(client, lock) => {
                 let _guard = lock.lock().await;
                 client.finish(id, outcome, progress).await
@@ -54,11 +75,28 @@ impl Client {
 #[derive(Clone)]
 pub struct Port {
     sender: mpsc::Sender<Begin>,
+    correlation: std::sync::Arc<CorrelationState>,
+}
+#[derive(Default)]
+struct CorrelationState {
+    gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+    current: std::sync::Mutex<Option<(String, Correlation)>>,
+}
+/// 单个会话的工具调用关联租约；只标记对应 tools/call，后台 GET 保持无 caller。
+pub struct CorrelationLease {
+    state: std::sync::Arc<CorrelationState>,
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+impl Drop for CorrelationLease {
+    fn drop(&mut self) {
+        self.state.current.lock().unwrap().take();
+    }
 }
 struct Begin {
     purpose: Purpose,
     route: String,
     bytes: u64,
+    correlation: Correlation,
     answer: oneshot::Sender<Result<Receipt, crate::Error>>,
 }
 /// 一个真实HTTP请求的审计回执，终态必须显式确认。
@@ -90,7 +128,7 @@ impl Port {
         Self::install_owner(Owner::Host(app))
     }
     /// 外置组件的专属在途审计 pump；客户端只使用 pump 本次上下文。
-    pub fn install_remote(client: AuditClient) -> (Self, Worker) {
+    pub fn install_remote(client: AuditSessionClient) -> (Self, Worker) {
         Self::install_owner(Owner::Module(client, Rc::new(tokio::sync::Mutex::new(()))))
     }
     fn install_owner(owner: Owner) -> (Self, Worker) {
@@ -128,7 +166,47 @@ impl Port {
             }
             while requests.join_next().await.is_some() {}
         });
-        (Self { sender }, Worker { cancel, task })
+        (
+            Self {
+                sender,
+                correlation: Default::default(),
+            },
+            Worker { cancel, task },
+        )
+    }
+    /// 各服务器隔离关联槽，连接之间绝无同名工具身份串用。
+    pub fn session(&self) -> Self {
+        Self {
+            sender: self.sender.clone(),
+            correlation: Default::default(),
+        }
+    }
+    /// 冻结真实宿主 Invocation；同会话工具串行，管理和 SSE 请求继续运行。
+    pub async fn correlate(&self, remote: String, correlation: Correlation) -> CorrelationLease {
+        let guard = self.correlation.gate.clone().lock_owned().await;
+        *self.correlation.current.lock().unwrap() = Some((remote, correlation));
+        CorrelationLease {
+            state: self.correlation.clone(),
+            _guard: guard,
+        }
+    }
+    /// 仅从真实 outgoing tools/call 匹配宿主冻结关联，其他协议 IO 保持无关联。
+    pub async fn message(&self, route: String, body: &[u8]) -> Result<Receipt, crate::Error> {
+        let message = serde_json::from_slice::<serde_json::Value>(body).ok();
+        let correlation = {
+            let current = self.correlation.current.lock().unwrap();
+            match (current.as_ref(), message.as_ref()) {
+                (Some((remote, correlation)), Some(message))
+                    if message["method"] == "tools/call"
+                        && message["params"]["name"].as_str() == Some(remote.as_str()) =>
+                {
+                    correlation.clone()
+                }
+                _ => Correlation::default(),
+            }
+        };
+        self.begin_correlated(Purpose::Mcp, route, body.len() as u64, correlation)
+            .await
     }
     /// 严格等待可靠审计begin确认；失败时调用方必须停止发送。
     pub async fn begin(
@@ -137,12 +215,23 @@ impl Port {
         route: String,
         bytes: u64,
     ) -> Result<Receipt, crate::Error> {
+        self.begin_correlated(purpose, route, bytes, Correlation::default())
+            .await
+    }
+    async fn begin_correlated(
+        &self,
+        purpose: Purpose,
+        route: String,
+        bytes: u64,
+        correlation: Correlation,
+    ) -> Result<Receipt, crate::Error> {
         let (answer, result) = oneshot::channel();
         self.sender
             .send(Begin {
                 purpose,
                 route,
                 bytes,
+                correlation,
                 answer,
             })
             .await
@@ -190,7 +279,9 @@ async fn run(app: Owner, begin: Begin, cancel: CancellationToken) {
     };
     let (sender, mut events) = mpsc::channel(8);
     if begin.answer.send(Ok(Receipt { sender })).is_err() {
-        if let Some(scope) = scope { let _ = scope.close().await; }
+        if let Some(scope) = scope {
+            let _ = scope.close().await;
+        }
         return;
     }
     let mut progress = Progress {
@@ -238,13 +329,18 @@ async fn run(app: Owner, begin: Begin, cancel: CancellationToken) {
                     Ok(Ok(())) => Ok(()),
                     _ => Err(crate::Error::Protocol),
                 };
-                let cleanup = match scope { Some(scope) => scope.close().await, None => Ok(()) };
+                let cleanup = match scope {
+                    Some(scope) => scope.close().await,
+                    None => Ok(()),
+                };
                 let _ = answer.send(result.and(cleanup.map_err(|_| crate::Error::Protocol)));
                 return;
             }
             None => {
                 let _ = client.finish(id, Outcome::Cancelled, progress).await;
-                if let Some(scope) = scope { let _ = scope.close().await; }
+                if let Some(scope) = scope {
+                    let _ = scope.close().await;
+                }
                 return;
             }
         }
@@ -256,16 +352,28 @@ async fn initialize(
 ) -> Result<(Option<composition_host::Scope>, Client, u64), crate::Error> {
     if let Owner::Module(client, lock) = owner {
         let _guard = lock.lock().await;
-        let id = client.begin(Start {
-            purpose: begin.purpose,
-            route: begin.route.clone(),
-            correlation: Correlation::default(),
-            sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
-        }).await.map_err(|_| crate::Error::Protocol)?
+        let id = client
+            .begin(Start {
+                purpose: begin.purpose,
+                route: begin.route.clone(),
+                correlation: begin.correlation.clone(),
+                sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
+            })
+            .await
+            .map_err(|_| crate::Error::Protocol)?
             .map_err(|_| crate::Error::Protocol)?;
-        return Ok((None, Client { owner: owner.clone(), native: None }, id));
+        return Ok((
+            None,
+            Client {
+                owner: owner.clone(),
+                native: None,
+            },
+            id,
+        ));
     }
-    let Owner::Host(app) = owner else { unreachable!() };
+    let Owner::Host(app) = owner else {
+        unreachable!()
+    };
     let scope = app
         .scope("mcp.http.audit", vec![audit::INTERFACE.into()])
         .await
@@ -281,7 +389,7 @@ async fn initialize(
             .begin(Start {
                 purpose: begin.purpose,
                 route: begin.route.clone(),
-                correlation: Correlation::default(),
+                correlation: begin.correlation.clone(),
                 sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
             })
             .await
@@ -291,7 +399,14 @@ async fn initialize(
     }
     .await;
     match result {
-        Ok((client, id)) => Ok((Some(scope), Client { owner: owner.clone(), native: Some(client) }, id)),
+        Ok((client, id)) => Ok((
+            Some(scope),
+            Client {
+                owner: owner.clone(),
+                native: Some(client),
+            },
+            id,
+        )),
         Err(error) => {
             let _ = scope.close().await;
             Err(error)

@@ -283,6 +283,7 @@ async fn run() -> Result<()> {
         "应用启动"
     );
     let application = Application::new();
+    let mut mcp_runtime = None;
     // 从这里起即使装配或前台运行失败，也必须走下面的 Application 关闭路径
     let result = async {
         application
@@ -402,7 +403,9 @@ async fn run() -> Result<()> {
             (Journal::memory(), Snapshot::default())
         };
         let _registrations = tools.builtins()?;
-        magumu::mcp::install(&application, tools.clone(), configuration.mcp().await?).await?;
+        mcp_runtime = Some(
+            magumu::mcp::install(&application, tools.clone(), configuration.mcp().await?).await?,
+        );
         let default_role = config.default_role()?.name.clone();
         let default_workspace = workspace.clone();
         let manifests = config.components.clone();
@@ -625,11 +628,15 @@ async fn run() -> Result<()> {
         outcome.and(background.shutdown().await)
     }
     .await;
+    let mcp_cleanup = match mcp_runtime {
+        Some(runtime) => runtime.close().await,
+        None => Ok(()),
+    };
     let cleanup = application
         .shutdown()
         .await
         .map_err(|e| Error::Protocol(e.to_string()));
-    let result = result.and(cleanup);
+    let result = result.and(mcp_cleanup).and(cleanup);
     match &result {
         Ok(()) => tracing::info!(event = "app_stopped", "应用正常退出"),
         Err(error) => tracing::error!(

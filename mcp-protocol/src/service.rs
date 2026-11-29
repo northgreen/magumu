@@ -1,8 +1,18 @@
 //! MCP 管理合同；仅拥有型 DTO 和可移植调用，无网络实现。
-use composition_compat::{component_interface, LocalFuture};
 use composition_compat::portable::CallContext;
+use composition_compat::{LocalFuture, component_interface};
 use magumu_agent::{Result, ToolSpec};
 use std::{collections::BTreeMap, rc::Rc};
+
+/// 官方模块固定输入，DTO 名称和 Shape 由协议拥有。
+#[derive(composition_compat::ComponentValue, composition_compat::PortableValue)]
+#[component_value(name = "app.mcp.inputs", version = 1)]
+pub struct Inputs {
+    /// 已由可信 Reader 校验的严格配置数据。
+    pub settings: composition_compat::Data,
+    /// 唯一宿主指定的私有 OAuth 存储根。
+    pub oauth_root: String,
+}
 
 /// 可信用户管理请求；数据不会自动获得模型工具权限。
 #[derive(Clone, composition_compat::ComponentValue, composition_compat::PortableValue)]
@@ -78,13 +88,17 @@ pub struct Management {
 }
 impl Management {
     /// 将受管业务处理器绑定到固定合同。
-    pub fn new(handler: Handler) -> Self { Self { handler } }
+    pub fn new(handler: Handler) -> Self {
+        Self { handler }
+    }
 }
 #[component_interface(namespace = "app", name = "mcp", version = 2, portable)]
 impl Management {
     /// 仅受可信管理调用者驱动。
     pub async fn request(
-        &self, context: CallContext, request: Request,
+        &self,
+        context: CallContext,
+        request: Request,
     ) -> composition_compat::Result<Result<Response>> {
         Ok((self.handler)(context, request).await)
     }
@@ -132,8 +146,13 @@ macro_rules! done_method {
         impl ManagementClient {
             #[doc = "执行管理操作并等待真实完成回执。"]
             pub async fn $name(&self, server: String) -> composition_compat::Result<Result<()>> {
-                Ok(self.request(Request::$request(server)).await?.and_then(|value|
-                    match value { Response::Done => Ok(()), _ => Err(mismatch()) }))
+                Ok(self
+                    .request(Request::$request(server))
+                    .await?
+                    .and_then(|value| match value {
+                        Response::Done => Ok(()),
+                        _ => Err(mismatch()),
+                    }))
             }
         }
     };

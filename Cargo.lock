@@ -2279,11 +2279,17 @@ name = "magumu_mcp_protocol"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "composition_host",
+ "composition_native",
  "magumu_agent",
+ "reqwest 0.12.28",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

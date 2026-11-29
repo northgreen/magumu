@@ -1,0 +1,252 @@
+//! 本地模型通过唯一 Actor、Journal 和权限链调用晚加载 MCP 工具。
+use magumu_agent::{permission::*, *};
+use magumu_mcp_protocol::service::ManagementClient;
+use serde_json::{Value, json};
+use std::{path::Path, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+pub fn groups() -> Vec<capability::Definition> {
+    vec![capability::Definition {
+        name: "user.remote".into(),
+        description: "用户选择的外部工具组".into(),
+        members: vec![capability::Member::Capability("mcp.model".into())],
+    }]
+}
+async fn request(socket: &mut TcpStream) -> Value {
+    let mut bytes = Vec::new();
+    loop {
+        let mut chunk = [0; 4096];
+        let count = socket.read(&mut chunk).await.unwrap();
+        assert_ne!(count, 0);
+        bytes.extend_from_slice(&chunk[..count]);
+        assert!(bytes.len() < 1024 * 1024);
+        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") else {
+            continue;
+        };
+        let headers = std::str::from_utf8(&bytes[..end]).unwrap();
+        let length: usize = headers
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse().unwrap())
+            })
+            .unwrap();
+        if bytes.len() >= end + 4 + length {
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+        }
+    }
+}
+async fn respond(socket: &mut TcpStream, event: Value) {
+    let body = format!("data: {event}\n\ndata: [DONE]\n\n");
+    socket
+        .write_all(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\
+        Content-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+}
+async fn model(listener: TcpListener, deny: bool) {
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let body = request(&mut socket).await;
+    let tool = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| {
+            tool["function"]["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("t_6d63702e"))
+        })
+        .expect("模型目录应包含可信命令批准的MCP工具");
+    assert!(tool["function"]["parameters"]["$defs"].is_object());
+    let name = tool["function"]["name"].as_str().unwrap();
+    let arguments = if deny {
+        "{\"flag\":\"blocked\"}"
+    } else {
+        "{\"flag\":\"remove\"}"
+    };
+    respond(
+        &mut socket,
+        json!({"choices":[{
+            "delta":{"tool_calls":[{"index":0,"id":"real-mcp","function":{
+                "name":name,"arguments":arguments}}]},"finish_reason":"tool_calls"
+        }]}),
+    )
+    .await;
+    drop(socket);
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let body = request(&mut socket).await;
+    let tool = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .unwrap();
+    let text = tool["content"].as_str().unwrap();
+    assert_eq!(text.contains("精确结果😀"), !deny);
+    respond(
+        &mut socket,
+        json!({"choices":[{
+            "delta":{"content":"本地模型续写完成"},"finish_reason":"stop"
+        }]}),
+    )
+    .await;
+}
+pub async fn exercise(
+    app: &Application,
+    tools: &Tools,
+    mcp: &ManagementClient,
+    root: &Path,
+    deny: bool,
+) {
+    mcp.open("model".into()).await.unwrap().unwrap();
+    let specs = mcp.approve("model".into()).await.unwrap().unwrap();
+    mcp.group("model".into()).await.unwrap().unwrap();
+    let candidate = capability::service::snapshot(app)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.definition.name == "mcp.model")
+        .unwrap();
+    assert!(!candidate.approved);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::task::spawn_local(model(listener, deny));
+    components::adapter::install_builtin(app).await.unwrap();
+    let provider: ProviderConfig = serde_json::from_value(json!({
+        "name":"local", "adapter":"openai-chat-completions",
+        "endpoint":format!("http://{address}/v1"), "models":[{
+            "name":"test","model":"fixture","context_length":16000,
+            "max_output_tokens":1024}]
+    }))
+    .unwrap();
+    let models = components::providers::install(app, std::slice::from_ref(&provider))
+        .await
+        .unwrap();
+    let mut config = Config::demo();
+    config.providers = vec![provider];
+    config.capabilities = groups();
+    config.external_capabilities = vec!["mcp.model".into()];
+    config.roles[0].tools.clear();
+    config.roles[0].capabilities = vec!["user.remote".into()];
+    let client = start_in_application(
+        app.clone(),
+        config,
+        models,
+        tools.clone(),
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    client.snapshot().await.unwrap();
+    client
+        .command(Command::ApproveCapability {
+            name: "mcp.model".into(),
+            revision: candidate.revision,
+        })
+        .await
+        .unwrap();
+    let agent = client
+        .command(Command::CreateAgent {
+            name: "MCP用户".into(),
+            role: "implementer".into(),
+            model: "local/test".into(),
+            workspace: root.into(),
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::SetYolo {
+            scope: ApprovalScope::Workspace,
+            enabled: true,
+        })
+        .await
+        .unwrap();
+    if deny {
+        client
+            .command(Command::ReplacePermissions {
+                scope: ApprovalScope::Agent(agent),
+                rules: vec![Rule {
+                    id: "deny-field".into(),
+                    tool: specs[0].name.clone(),
+                    effect: Effect::ConditionalDeny,
+                    condition: Some(Condition::All(vec![Field {
+                        path: vec!["arguments".into(), "flag".into()],
+                        normalize_path: false,
+                        test: FieldTest::Eq(Scalar::String("blocked".into())),
+                    }])),
+                }],
+            })
+            .await
+            .unwrap();
+    }
+    let task = client
+        .command(Command::CreateTask {
+            title: "调用真实MCP".into(),
+            acceptance: "续写并核对权限".into(),
+            parent: None,
+            dependencies: vec![],
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::Assign {
+            task,
+            agent,
+            revision: 0,
+        })
+        .await
+        .unwrap();
+    let state = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut events = client.subscribe();
+        loop {
+            let state = client.snapshot().await.unwrap();
+            if state.tasks[&task].state == TaskState::AwaitingReview {
+                break state;
+            }
+            assert_ne!(
+                state.tasks[&task].state,
+                TaskState::Failed,
+                "MCP闭环失败: {:?}",
+                state.tasks[&task].error
+            );
+            events.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(root.join("model.calls").exists(), !deny);
+    if deny {
+        assert!(state.approval.audit.iter().any(|entry| entry.agent == agent
+            && entry.source == "agent"
+            && entry.decision == "deny"));
+        assert!(tools.available(&specs[0]));
+    } else {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while tools.available(&specs[0]) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            capability::service::snapshot(app)
+                .await
+                .unwrap()
+                .iter()
+                .any(|entry| entry.definition.name == "mcp.model" && !entry.approved)
+        );
+    }
+    server.await.unwrap();
+    client.shutdown().await.unwrap();
+    mcp.close("model".into()).await.unwrap().unwrap();
+}

@@ -2,7 +2,7 @@
 use crate::audit::{Port, Receipt};
 use futures_util::{StreamExt, stream::BoxStream};
 use http::{HeaderName, HeaderValue};
-use magumu_agent::network_audit::{Direction, Outcome, Purpose};
+use magumu_agent::network_audit::{Direction, Outcome};
 use rmcp::{
     model::ClientJsonRpcMessage,
     transport::streamable_http_client::{
@@ -34,7 +34,7 @@ impl<C: StreamableHttpClient> Audited<C> {
             .map_err(|_| StreamableHttpError::Io(std::io::Error::other("MCP URL无效")))?;
         let receipt = self
             .port
-            .begin(Purpose::Mcp, route.scheme().into(), body.len() as u64)
+            .message(route.scheme().into(), body)
             .await
             .map_err(audit_error)?;
         if let Some(token) = token {

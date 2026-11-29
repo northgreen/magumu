@@ -1,17 +1,28 @@
 //! 可移植审计门面；元数据、脱敏、持久化与回执复用 network.audit。
+pub use super::audit_session::{AuditSession, AuditSessionClient};
 use crate::network_audit::{
     CaptureMode, Direction, Failure, NetworkAuditClient, Outcome, Progress, Purpose, Start,
 };
 use composition_compat::component_interface;
+use composition_compat::portable::{CallContext, CallEffect, ServiceRef};
 
 /// 原 network.audit 的有限公开代理；依赖声明与宿主权限链保持显式。
 #[derive(composition_host::Component)]
 pub struct Audit {
     #[inject]
     audit: NetworkAuditClient,
+    #[input]
+    application: crate::Application,
 }
 #[component_interface(namespace = "agent", name = "module_audit", version = 1, portable)]
 impl Audit {
+    /// 组件初始化时建立持久审计容器；原 core 拥有全部回执。
+    pub async fn open(
+        &self,
+        context: CallContext,
+    ) -> composition_compat::Result<CallEffect<ServiceRef<AuditSession>>> {
+        super::audit_session::open(context, self.application.clone()).await
+    }
     /// 开始记录；底层 core 回执属于真实 caller，缺席 finish 会标 Interrupted。
     pub async fn begin(&self, start: Start) -> composition_compat::Result<Result<u64, Failure>> {
         self.caller()?.begin(start).await
@@ -73,6 +84,10 @@ impl Audit {
 
 /// 在已装配 network.audit 的原 Application 中安装代理。
 pub async fn install(application: &crate::Application) -> composition_compat::Result<()> {
-    application.install::<Audit>(AuditInputs {}).await?;
+    application
+        .install::<Audit>(AuditInputs {
+            application: application.clone(),
+        })
+        .await?;
     Ok(())
 }

@@ -26,6 +26,7 @@ pub(crate) struct Connected {
     registrations: BTreeMap<String, Registration>,
     pub(crate) candidates: BTreeMap<String, ToolSpec>,
     pub(crate) revision: Rc<Cell<u64>>,
+    pub(crate) audit: Option<crate::audit::Port>,
 }
 
 /// 由受管MCP组件持有；工具代次完全复用Tools的注册回执。
@@ -82,8 +83,12 @@ impl Bridge {
             Connection::Stdio(settings) => self.connect(server, settings, cancel).await,
             Connection::StreamableHttp(settings) => {
                 self.check_identity(&server)?;
-                let port = self.audit.borrow().clone();
-                let session = if let Some(port) = port {
+                let port = self
+                    .audit
+                    .borrow()
+                    .as_ref()
+                    .map(crate::audit::Port::session);
+                let session = if let Some(port) = port.clone() {
                     let inner = crate::http::client(settings).await.map_err(protocol)?;
                     Session::connect_http_with_client(
                         settings,
@@ -98,7 +103,7 @@ impl Bridge {
                         .await
                         .map_err(protocol)?
                 };
-                self.accept(server, session, cancel).await
+                self.accept_audited(server, session, cancel, port).await
             }
         }
     }
@@ -330,8 +335,12 @@ impl Bridge {
             inner,
             authorization,
         };
-        let port = self.audit.borrow().clone();
-        let session = if let Some(port) = port {
+        let port = self
+            .audit
+            .borrow()
+            .as_ref()
+            .map(crate::audit::Port::session);
+        let session = if let Some(port) = port.clone() {
             let transport = crate::oauth::transport::Transport {
                 inner: crate::audit_client::Audited {
                     inner: transport.inner,
@@ -347,7 +356,7 @@ impl Bridge {
                 .await
                 .map_err(protocol)?
         };
-        self.accept(server, session, cancel).await
+        self.accept_audited(server, session, cancel, port).await
     }
 
     /// 调用方必须已批准服务器启动声明；仅发布候选，不扩张角色白名单。
@@ -369,6 +378,15 @@ impl Bridge {
         server: String,
         session: Session,
         cancel: &CancellationToken,
+    ) -> Result<Vec<ToolSpec>> {
+        self.accept_audited(server, session, cancel, None).await
+    }
+    async fn accept_audited(
+        &self,
+        server: String,
+        session: Session,
+        cancel: &CancellationToken,
+        audit: Option<crate::audit::Port>,
     ) -> Result<Vec<ToolSpec>> {
         let initial_revision = session.catalog_revision();
         let candidates = match discover(&server, &session, cancel).await {
@@ -395,6 +413,7 @@ impl Bridge {
                 registrations: BTreeMap::new(),
                 candidates,
                 revision,
+                audit,
             },
         );
         Ok(specs)
@@ -402,9 +421,10 @@ impl Bridge {
 
     /// 显式批准当前候选；remote hints永远不能成为自动授权规则。
     pub fn approve(&self, server: &str) -> Result<Vec<ToolSpec>> {
-        let tools = self.tools.as_ref().ok_or_else(|| {
-            Error::InvalidTransition("外置MCP须使用受管异步批准".into())
-        })?;
+        let tools = self
+            .tools
+            .as_ref()
+            .ok_or_else(|| Error::InvalidTransition("外置MCP须使用受管异步批准".into()))?;
         let mut servers = self.servers.borrow_mut();
         let connected = servers
             .get_mut(server)
@@ -429,6 +449,7 @@ impl Bridge {
                     server: server.into(),
                     store: self.store.clone().ok_or(Error::Interrupted)?,
                     revision: connected.revision.clone(),
+                    audit: connected.audit.clone(),
                 },
             )?;
             connected.registrations.insert(remote.clone(), registration);
@@ -467,10 +488,19 @@ impl Bridge {
             connected.revision.set(revision);
             (specs, changed)
         };
-        let published = self.groups.borrow().contains_key(server);
+        let published = self.groups.borrow().contains_key(server)
+            || self
+                .remote
+                .as_ref()
+                .is_some_and(|host| host.published(server));
         if let Some(remote) = &self.remote {
-            let candidates = self.servers.borrow().get(server)
-                .ok_or(Error::Interrupted)?.candidates.clone();
+            let candidates = self
+                .servers
+                .borrow()
+                .get(server)
+                .ok_or(Error::Interrupted)?
+                .candidates
+                .clone();
             remote.refresh(server, &candidates).await?;
         }
         if changed && published {
@@ -649,6 +679,7 @@ struct RemoteTool {
     server: String,
     store: AttachmentStore,
     revision: Rc<Cell<u64>>,
+    audit: Option<crate::audit::Port>,
 }
 impl Tool for RemoteTool {
     fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
@@ -665,6 +696,7 @@ impl Tool for RemoteTool {
         let server = self.server.clone();
         let store = self.store.clone();
         let revision = self.revision.clone();
+        let audit = self.audit.clone();
         Box::pin(async move {
             let guard = slot.read().await;
             let session = guard.as_ref().ok_or(Error::Interrupted)?;
@@ -676,6 +708,21 @@ impl Tool for RemoteTool {
                 .cloned()
                 .ok_or_else(|| Error::InvalidArguments("MCP参数须为对象".into()))?;
             let params = CallToolRequestParams::new(remote).with_arguments(arguments);
+            let _audit = match audit {
+                Some(port) => Some(
+                    port.correlate(
+                        params.name.to_string(),
+                        magumu_agent::network_audit::Correlation {
+                            agent: Some(context.agent),
+                            task: Some(context.task),
+                            run: Some(context.run),
+                            ..Default::default()
+                        },
+                    )
+                    .await,
+                ),
+                None => None,
+            };
             let result = session
                 .call(params, &context.cancel)
                 .await
@@ -685,7 +732,11 @@ impl Tool for RemoteTool {
     }
 }
 
-pub(crate) fn convert(result: CallToolResult, store: &AttachmentStore, server: &str) -> Result<ToolOutput> {
+pub(crate) fn convert(
+    result: CallToolResult,
+    store: &AttachmentStore,
+    server: &str,
+) -> Result<ToolOutput> {
     if result.is_error == Some(true) {
         return Err(Error::InvalidOutput("MCP远端工具报告isError".into()));
     }

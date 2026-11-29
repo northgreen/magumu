@@ -27,8 +27,8 @@ members = [
     "vcs-module",
     "mcp-protocol",
     "mcp",
-    "i18n",
     "mcp-module",
+    "i18n",
 ]
 resolver = "3"
 
