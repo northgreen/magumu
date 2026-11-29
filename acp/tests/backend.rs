@@ -48,6 +48,19 @@ async fn root_retirement_drains_external_pending_permission() {
 }
 
 #[tokio::test]
+async fn selected_bridge_pending_answers_preserve_live_authority() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for mode in ["deny", "allow", "revoke"] {
+                tokio::time::timeout(Duration::from_secs(20), scenario(mode, true))
+                    .await
+                    .unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn external_stdout_and_foreign_session_attacks_fail_closed() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -67,13 +80,20 @@ async fn scenario(mode: &str, cancel: bool) {
     let tools = Tools::in_application(application.clone());
     let mut config = Config::demo();
     if cancel {
+        config.agent.capabilities.push(capability::Definition {
+            name: "user.acp-test".into(),
+            description: "显式ACP权限桥测试".into(),
+            members: vec![capability::Member::Tool("acp.bridge".into())],
+        });
+    }
+    if cancel {
         let role = config
             .agent
             .roles
             .iter_mut()
             .find(|role| role.name == "implementer")
             .unwrap();
-        role.tools.push("acp.bridge".into());
+        role.capabilities.push("user.acp-test".into());
         role.execute = true;
     }
     let definition = external::ExternalAgent {
@@ -130,6 +150,35 @@ async fn scenario(mode: &str, cancel: bool) {
         let snapshot = client.snapshot().await.unwrap();
         let execution = &snapshot.tasks[&task];
         if cancel && !cancelled && execution.state == TaskState::AwaitingInput {
+            let run = snapshot.runs.values().next().unwrap();
+            assert!(run.requests.is_empty());
+            assert_eq!(run.tools.len(), 1);
+            assert_eq!(run.tools[0].name, "acp.bridge");
+            assert_eq!(run.tools[0].generation, 0);
+            let interaction = snapshot
+                .interactions
+                .values()
+                .find(|interaction| interaction.run == run.id && !interaction.expired)
+                .unwrap();
+            if matches!(mode, "deny" | "allow" | "revoke") {
+                if mode == "revoke" {
+                    let mut role = snapshot.roles["implementer"].clone();
+                    role.capabilities.retain(|name| name != "user.acp-test");
+                    client.command(Command::UpdateRole(role)).await.unwrap();
+                }
+                let answer = if mode == "deny" { "deny" } else { "allow" };
+                let result = client
+                    .command(Command::Answer {
+                        interaction: interaction.id,
+                        answer: answer.into(),
+                    })
+                    .await;
+                if mode != "revoke" {
+                    result.unwrap();
+                }
+                cancelled = true;
+                continue;
+            }
             if mode == "shutdown" {
                 application.shutdown().await.unwrap();
                 assert_eq!(application.executor().live_endpoints(), 0);
@@ -155,9 +204,9 @@ async fn scenario(mode: &str, cancel: bool) {
         run.requests.is_empty(),
         "ACP must not fabricate Model.generate"
     );
-    if mode != "normal" {
+    if !matches!(mode, "normal" | "allow" | "deny" | "revoke") {
         assert_eq!(snapshot.tasks[&task].state, TaskState::Failed);
-    } else if cancel {
+    } else if cancel && mode == "normal" {
         assert_eq!(
             snapshot.tasks[&task].state,
             TaskState::Cancelled,
@@ -177,7 +226,13 @@ async fn scenario(mode: &str, cancel: bool) {
         let outcome: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.path().join("permission-outcome")).unwrap())
                 .unwrap();
-        assert_eq!(outcome["optionId"], "deny");
+        let expected = if mode == "allow" { "allow" } else { "deny" };
+        assert_eq!(outcome["optionId"], expected);
+        if cancel {
+            assert!(!snapshot.interactions.is_empty());
+        } else {
+            assert!(run.tools.is_empty(), "未选择的bridge不能自动授予");
+        }
     }
     assert!(snapshot.agents[&agent].current.is_none());
     #[cfg(unix)]

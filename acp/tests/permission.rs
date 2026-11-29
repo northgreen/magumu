@@ -18,7 +18,8 @@ use std::{
 async fn deny_and_cancel_pending_permission_drain_run() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for cancel in [false, true] {
+            // 独立连接重复触发通知和Prompt并发取消，保持原终态/回收断言。
+            for cancel in [false, true, true, true, true] {
                 tokio::time::timeout(Duration::from_secs(20), scenario(cancel))
                     .await
                     .unwrap();

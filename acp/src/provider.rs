@@ -183,10 +183,7 @@ async fn cancel_session(state: &State, request: CancelNotification) -> acp::Resu
     session.cancel.cancel();
     let agent = session.agent;
     drop(sessions);
-    state
-        .bridge
-        .command(Command::CancelCurrent { agent })
-        .await?;
+    state.bridge.cancel_current(agent).await?;
     Ok(())
 }
 

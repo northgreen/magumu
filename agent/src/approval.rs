@@ -167,7 +167,7 @@ impl ApprovalMatcher {
             return Some(ApprovalSource::Yolo { scope });
         }
         // 稳定紧凑JSON保留参数边界，绝不把program/args拼成shell字符串
-        let input = serde_json::to_string(args).ok()?;
+        let input = serde_json::to_string(&crate::json_order::sorted(args)).ok()?;
         for (scope, settings) in [
             (ApprovalScope::Agent(agent), policy.agents.get(&agent)),
             (ApprovalScope::Workspace, Some(&policy.workspace)),

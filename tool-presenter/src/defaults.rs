@@ -108,7 +108,7 @@ pub(super) fn project(
             if let Some(args) = source.arguments.get("args") {
                 lines.push(Line::raw(format!(
                     "参数数组 {}",
-                    crate::safe(&args.to_string())
+                    crate::safe(&magumu_agent::json_order::sorted(args).to_string())
                 )));
             }
             if let Some(output) = output {
@@ -141,7 +141,7 @@ pub(super) fn project(
         }
         _ => {
             if let Some(output) = output {
-                let json = serde_json::to_string_pretty(output)
+                let json = serde_json::to_string_pretty(&magumu_agent::json_order::sorted(output))
                     .unwrap_or_else(|_| "结果无法格式化".into());
                 lines.extend(
                     json.lines()

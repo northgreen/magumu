@@ -42,6 +42,7 @@ mod retry_failure;
 pub use retry_failure::RetryFailure;
 pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
+pub mod json_order;
 mod runner;
 mod scheduler;
 mod schema;

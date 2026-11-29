@@ -9,6 +9,11 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    /// 完整Agent无模型生成时，仍由Actor冻结回调能力及来源修订。
+    ExternalPrepare {
+        run: Id,
+        reply: oneshot::Sender<Result<Option<ToolSpec>>>,
+    },
     RemoteReport {
         run: Id,
         report: crate::components::execution::Report,
@@ -170,6 +175,7 @@ impl Engine {
                 | WorkerEvent::ResourceQuestion { .. }
                 | WorkerEvent::Knowledge { .. }
                 | WorkerEvent::Prepare { .. }
+                | WorkerEvent::ExternalPrepare { .. }
                 | WorkerEvent::Compartments { .. }
                 | WorkerEvent::Summary { result: Ok(_), .. }
         ) && !self.commits.is_empty()
@@ -332,6 +338,10 @@ impl Engine {
             } => {
                 self.snapshot.catalog = catalog.clone();
                 let result = self.prepare(run, catalog);
+                self.confirm(reply, result);
+            }
+            WorkerEvent::ExternalPrepare { run, reply } => {
+                let result = self.prepare_external(run);
                 self.confirm(reply, result);
             }
             WorkerEvent::ContextBuilt {

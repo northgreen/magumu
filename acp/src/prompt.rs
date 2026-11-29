@@ -62,10 +62,7 @@ pub(crate) async fn prompt(
     )
     .await;
     if result.is_err() {
-        state
-            .bridge
-            .command(Command::CancelCurrent { agent })
-            .await?;
+        state.bridge.cancel_current(agent).await?;
         let mut after = None;
         loop {
             let snapshot = state.bridge.snapshot(after).await?;
@@ -163,10 +160,7 @@ async fn execute(
             };
         }
         if cancel.is_cancelled() {
-            state
-                .bridge
-                .command(Command::CancelCurrent { agent })
-                .await?;
+            state.bridge.cancel_current(agent).await?;
         }
     }
 }

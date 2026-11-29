@@ -10,12 +10,22 @@ pub(crate) struct Bridge {
 }
 
 enum Action {
+    Cancel(Id, oneshot::Sender<Result<()>>),
     Command(Command, oneshot::Sender<Result<Id>>),
     Snapshot(Option<u64>, oneshot::Sender<Result<Snapshot>>),
     Durable(oneshot::Sender<Result<Snapshot>>),
 }
 
 impl Bridge {
+    /// 取消通知与Prompt排空可并发；仅已确认idle的原Agent视为幂等完成。
+    pub(crate) async fn cancel_current(&self, agent: Id) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(Action::Cancel(agent, tx))
+            .await
+            .map_err(closed)?;
+        rx.await.map_err(closed)?
+    }
     pub(crate) fn new(client: Client) -> (Self, impl Future<Output = ()>) {
         let (tx, mut rx) = mpsc::channel(32);
         let pump = async move {
@@ -64,6 +74,26 @@ impl Bridge {
 
 async fn dispatch(client: Client, action: Action, stop: CancellationToken) {
     match action {
+        Action::Cancel(agent, reply) => {
+            let result = match client.command(Command::CancelCurrent { agent }).await {
+                Ok(_) => Ok(()),
+                Err(magumu_agent::Error::InvalidTransition(_)) => match client.snapshot().await {
+                    Ok(snapshot)
+                        if snapshot
+                            .agents
+                            .get(&agent)
+                            .is_some_and(|agent| agent.current.is_none()) =>
+                    {
+                        Ok(())
+                    }
+                    Ok(_) => Err(agent_client_protocol::Error::internal_error()
+                        .data("ACP cancellation state conflict")),
+                    Err(error) => Err(business(error)),
+                },
+                Err(error) => Err(business(error)),
+            };
+            let _ = reply.send(result);
+        }
         Action::Durable(reply) => {
             let _ = reply.send(client.durable_snapshot().await.map_err(business));
         }

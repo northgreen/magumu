@@ -127,7 +127,9 @@ set替换该范围完整字段规则集合，clear清空该范围字段规则；
 须重新编译；JSON持久记录缺少该字段时恢复为None
 
 `approval.workspace.rules`和`approval.agents[id].rules`继续表示Legacy整份参数
-紧凑JSON正则，绝不自动猜测字段或改变其授权含义。原规则ID、YOLO值、局部
+紧凑JSON正则，对象键递归排序，数组顺序与字符串原值保持。
+排序规则独立于依赖的preserve_order特性，权限匹配不随其他协议SDK改变。
+原规则ID、YOLO值、局部
 覆盖与审计记录保持。旧检查点新增permissions/audit默认为空、revision默认为0
 
 显式转换Legacy规则时，先用`/permission set`声明精确字段条件，验证匹配和拒绝

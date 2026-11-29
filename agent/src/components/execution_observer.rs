@@ -8,6 +8,7 @@ pub struct Observer {
     pub(crate) client: Client,
     pub(crate) run: Id,
     pub(crate) backend: String,
+    pub(crate) bridge: Option<ToolSpec>,
     pub(crate) cancel: CancellationToken,
 }
 
@@ -69,24 +70,8 @@ impl Observer {
     }
 
     async fn authorize(&self, id: String, kind: String, input: Data) -> Result<bool> {
-        let spec = ToolSpec {
-            name: "acp.bridge".into(),
-            description: "显式批准受信外部Agent报告的操作；非OS沙箱".into(),
-            input: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "provider": {"type": "string"},
-                    "kind": {"type": "string"},
-                    "raw_input": {"type": "object", "additionalProperties": true},
-                },
-                "required": ["provider", "kind", "raw_input"],
-                "additionalProperties": false,
-            }),
-            output: serde_json::json!({"type": "boolean"}),
-            generation: 0,
-            permission: Permission::Execute,
-            parallel: false,
-            default_policy: None,
+        let Some(spec) = self.bridge.clone() else {
+            return Ok(false);
         };
         let call = ToolCall {
             id: format!("acp-permission:{id}"),
@@ -114,5 +99,28 @@ impl Observer {
             super::policy::authorize(&self.client, self.run, spec, call, true).await?,
             super::policy::Decision::Allowed
         ))
+    }
+}
+
+/// 单一内部桥定义；执行准入冻结和实际回调必须使用同一ToolSpec。
+pub(crate) fn bridge_spec() -> ToolSpec {
+    ToolSpec {
+        name: "acp.bridge".into(),
+        description: "显式批准受信外部Agent报告的操作；非OS沙箱".into(),
+        input: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string"},
+                "kind": {"type": "string"},
+                "raw_input": {"type": "object", "additionalProperties": true},
+            },
+            "required": ["provider", "kind", "raw_input"],
+            "additionalProperties": false,
+        }),
+        output: serde_json::json!({"type": "boolean"}),
+        generation: 0,
+        permission: Permission::Execute,
+        parallel: false,
+        default_policy: None,
     }
 }

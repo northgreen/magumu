@@ -72,7 +72,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
             5
         } else if matches!(index, 1 | 7) {
             4
-        } else if index == 2 {
+        } else if matches!(index, 2 | 8) {
             3
         } else {
             2
