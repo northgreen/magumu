@@ -55,6 +55,8 @@ macro_rules! commands {
 }
 commands![
     ("/keymap", "查看当前有效Keymap定义"),
+    ("/which-key", "切换右下角键位提示"),
+    ("/editor", "使用外部编辑器修改草稿或角色提示词"),
     ("/theme", "主题选择、重载与来源"),
     ("/describe-key", "解释按键，不执行动作"),
     ("/vsplit", "左右分割当前窗口，共享 Buffer"),

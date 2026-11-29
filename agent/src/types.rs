@@ -843,6 +843,12 @@ pub enum Command {
     },
     /// 更新实时角色，后续执行和等待授权不得使用旧权限
     UpdateRole(Role),
+    /// Compare the complete original role before changing only its prompt.
+    UpdateRolePrompt {
+        role: String,
+        expected: Role,
+        prompt: String,
+    },
     /// 仅修改当前应用实例后续选择与回退的默认模型。
     SetDefaultModel(String),
     /// 更新普通默认值或单 agent 推理等级；None 清除当前覆盖。
@@ -900,6 +906,7 @@ impl Command {
             Self::Answer { .. } => "Answer",
             Self::Send { .. } => "Send",
             Self::UpdateRole(_) => "UpdateRole",
+            Self::UpdateRolePrompt { .. } => "UpdateRolePrompt",
             Self::ChangeModel { .. } => "ChangeModel",
             Self::SetDefaultModel(_) => "SetDefaultModel",
             Self::SetThinking { .. } => "SetThinking",

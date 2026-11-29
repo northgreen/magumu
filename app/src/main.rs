@@ -264,6 +264,7 @@ async fn run() -> Result<()> {
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
         let configuration = configuration::install(&application, &loaded.document).await?;
         bindings = bindings.with_clipboard(configuration.clipboard().await?);
+        bindings = bindings.with_external_editor(configuration.external_editor().await?)?;
         let project_settings = selection.explicit.is_none()
             && selection.environment.is_none()
             && loaded.winners.get("/skills/paths").is_some_and(|path| {
@@ -279,6 +280,8 @@ async fn run() -> Result<()> {
             project_settings,
         )?;
         sources::skills::service::install(&application, skills).await?;
+        let prompts = sources::prompts::Catalog::open(directories.config.clone(), project.clone())?;
+        sources::prompts::service::install(&application, prompts).await?;
         sources::context::install(&application).await?;
         let localization = configuration.localization().await?;
         let localized_resources = sources::localization::load(&loaded, &localization)?;
@@ -521,6 +524,12 @@ async fn run() -> Result<()> {
                     .await?;
                     sources::commands::install(&setup_application, &parent).await?;
                     magumu::mcp::commands::install(
+                        &setup_application,
+                        &parent,
+                        skill_client.clone(),
+                    )
+                    .await?;
+                    sources::prompts::commands::install(
                         &setup_application,
                         &parent,
                         skill_client.clone(),

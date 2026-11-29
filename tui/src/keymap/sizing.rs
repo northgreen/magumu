@@ -99,6 +99,17 @@ pub(super) fn config(value: &Config) -> usize {
             optional_number(value.stop_escalation_ms),
         ),
         (
+            "which_key",
+            value.which_key.map_or(4, |settings| {
+                object(&[
+                    ("enabled", if settings.enabled { 4 } else { 5 }),
+                    ("delay_ms", settings.delay_ms.to_string().len()),
+                    ("width", settings.width.to_string().len()),
+                    ("height", settings.height.to_string().len()),
+                ])
+            }),
+        ),
+        (
             "scroll",
             value.scroll.map_or(4, |settings| {
                 object(&[

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
 pub struct InstalledConfiguration {
+    external_editor: ConfigRef<magumu_tui::external_editor::Settings>,
     _scope: Scope,
     agent: ConfigRef<magumu_agent::declarations::AgentSettings>,
     theme: ConfigRef<magumu_agent::theme::ThemeConfig>,
@@ -28,6 +29,11 @@ impl InstalledConfiguration {
     /// 读取本地化所有者的语言与显式资源文件，不读取角色或模型配置。
     pub async fn localization(&self) -> Result<magumu_i18n::Settings> {
         Ok(self.localization.read().await.map_err(bridge)?.value)
+    }
+    pub async fn external_editor(&self) -> Result<magumu_tui::external_editor::Settings> {
+        let settings = self.external_editor.read().await.map_err(bridge)?.value;
+        settings.validate()?;
+        Ok(settings)
     }
     /// 读取TUI剪贴板所有者的显式写入策略。
     pub async fn clipboard(&self) -> Result<magumu_tui::configuration::ClipboardSettings> {
@@ -91,6 +97,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let control = controller(&scope).await?;
     let catalog = Catalog::builtin()?;
     for id in [
+        "external_editor",
         "agent",
         "theme",
         "knowledge",
@@ -109,6 +116,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 Some(value) => value.clone(),
                 None if id == "theme" => {
                     serde_json::to_value(magumu_agent::theme::ThemeConfig::default())?
+                }
+                None if id == "external_editor" => {
+                    serde_json::to_value(magumu_tui::external_editor::Settings::default())?
                 }
                 None if id == "skills" => {
                     serde_json::to_value(crate::sources::skills::Settings::default())?
@@ -137,6 +147,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     }
     let agent = resolve(&control, &scope, "agent").await?;
     let theme = resolve(&control, &scope, "theme").await?;
+    let external_editor = resolve(&control, &scope, "external_editor").await?;
     let knowledge = resolve(&control, &scope, "knowledge").await?;
     let skills = resolve(&control, &scope, "skills").await?;
     let clipboard = resolve(&control, &scope, "clipboard").await?;
@@ -145,6 +156,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let mcp = resolve(&control, &scope, "mcp").await?;
     let network_audit = resolve(&control, &scope, "network_audit").await?;
     Ok(InstalledConfiguration {
+        external_editor,
         _scope: scope,
         agent,
         theme,

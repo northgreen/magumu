@@ -27,6 +27,36 @@ fn success(output: &Output) {
     );
 }
 #[test]
+fn interaction_settings_use_the_real_file_schema() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    for value in [
+        json!({"which_key":{}}),
+        json!({"which_key":{"enabled":false,"delay_ms":0,"width":16,"height":5}}),
+    ] {
+        let text = value.to_string();
+        magumu::configuration::parse_keymap(&text).unwrap();
+        std::fs::write(root.join("keys.json"), text).unwrap();
+        success(&run(
+            root,
+            &[
+                "config",
+                "check",
+                "--component",
+                "keymap",
+                "--config",
+                "keys.json",
+            ],
+        ));
+    }
+    for value in [
+        json!({"which_key":{"width":15}}),
+        json!({"which_key":{"delay_ms":60001}}),
+    ] {
+        assert!(magumu::configuration::parse_keymap(&value.to_string()).is_err());
+    }
+}
+#[test]
 fn default_role_schema_and_check_use_existing_roles_before_startup() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();

@@ -12,6 +12,7 @@ pub mod localization;
 /// 显式旧产品数据迁移，默认只预览。
 pub mod migration;
 mod paths;
+pub mod prompts;
 pub mod service;
 pub mod skills;
 

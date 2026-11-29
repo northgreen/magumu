@@ -47,6 +47,10 @@ pub struct Ui {
     pub(crate) localization: Option<crate::localization::Localization>,
     pub(crate) locale_revision: u64,
     pub(crate) translation: crate::localization::View,
+    pub(crate) editor_settings: crate::external_editor::Settings,
+    pub(crate) editor_request: Option<crate::external_editor::Request>,
+    pub(crate) which_key: crate::which_key::Hint,
+    pub(crate) keymap_browser: crate::keymap_browser::Browser,
     pub(crate) vim_views:
         BTreeMap<(crate::framework::WindowId, crate::framework::BufferId), crate::vim::State>,
     pub(crate) scene_views: BTreeMap<
@@ -159,9 +163,18 @@ impl Ui {
             .desktop
             .focused()
             .and_then(|id| self.desktop.window(id))
+            .cloned()
         else {
             self.input_state.cancel();
             return;
+        };
+        let transient = if window.output_selection.mode != crate::framework::OutputMode::Browse {
+            Some("output_visual".into())
+        } else if self.focused_kind() == Some(crate::BufferKind::Editor) {
+            let pane = self.pane();
+            (!pane.completion.candidates(&pane.editor).is_empty()).then(|| "candidates".into())
+        } else {
+            None
         };
         let ctx = crate::keymap::Context {
             editable: self.focused_editable(),
@@ -182,7 +195,7 @@ impl Ui {
                 })
                 .unwrap_or_default(),
             mode: self.active_mode(),
-            transient: None,
+            transient,
             modal: self.desktop.modal().is_some(),
         };
         self.keymaps.reconcile(&mut self.input_state, ctx);
@@ -300,7 +313,7 @@ impl Ui {
             .collect();
         self.help_lines(key, title, lines)
     }
-    fn help_lines(
+    pub(crate) fn help_lines(
         &mut self,
         key: u8,
         title: &str,
@@ -387,8 +400,10 @@ impl Ui {
             return Err(Error::Configuration("keymap.version必须为1".into()));
         }
         let mut merged = crate::keymap::defaults();
+        let sources = [merged.clone(), config.clone()];
         merged.overlay(config);
-        let compiled = crate::keymap::Keymaps::compile(merged.clone())?;
+        let mut compiled = crate::keymap::Keymaps::compile(merged.clone())?;
+        compiled.record_sources(&sources);
         let native = crate::actions::descriptors();
         for binding in merged
             .global
@@ -484,6 +499,10 @@ impl Ui {
             locale_revision: 1,
             translation: Default::default(),
             pending_actions: Default::default(),
+            which_key: Default::default(),
+            editor_settings: Default::default(),
+            editor_request: None,
+            keymap_browser: Default::default(),
             scroll_motions: Default::default(),
             vim_views: Default::default(),
             appearance: None,
@@ -733,12 +752,31 @@ impl Ui {
         if matches!(name, "/yolo" | "/approve") {
             return crate::approval_commands::command(self, &text);
         }
+        if name == "/editor" {
+            let target = words.next();
+            let role = if target == Some("role") {
+                words.next()
+            } else {
+                None
+            };
+            self.request_external_editor(role)?;
+            return Ok(None);
+        }
         if name == "/keymap" {
-            self.keymap_help(format!(
-                "当前模式：{}\n用户/组件合并后的有效定义：\n{}",
-                self.active_mode(),
-                serde_json::to_string_pretty(&self.keymaps.config)?
-            ))?;
+            if words.next() == Some("export") {
+                self.keymap_help(serde_json::to_string_pretty(&self.keymaps.config)?)?;
+            } else {
+                self.open_keymap_browser()?;
+            }
+            return Ok(None);
+        }
+        if name == "/which-key" {
+            self.which_key.enabled_override = Some(match words.next() {
+                Some("on") => true,
+                Some("off") => false,
+                _ => !self.which_key_enabled(),
+            });
+            self.sync_which_key();
             return Ok(None);
         }
         if name == "/describe-key" {

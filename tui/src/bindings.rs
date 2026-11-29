@@ -5,10 +5,19 @@ use magumu_agent::{Error, Result};
 #[derive(Clone, Default)]
 /// 已在边界验证的用户键位输入；实际路由使用编译后的动作规则。
 pub struct Bindings {
+    pub(crate) external_editor: crate::external_editor::Settings,
     pub(crate) clipboard: crate::configuration::ClipboardSettings,
     config: Option<crate::keymap::Config>,
 }
 impl Bindings {
+    pub fn with_external_editor(
+        mut self,
+        settings: crate::external_editor::Settings,
+    ) -> Result<Self> {
+        settings.validate()?;
+        self.external_editor = settings;
+        Ok(self)
+    }
     /// 可信启动装配注入剪贴板设置；普通Keymap文件无法启用OSC52。
     pub fn with_clipboard(mut self, settings: crate::configuration::ClipboardSettings) -> Self {
         self.clipboard = settings;
@@ -25,6 +34,7 @@ impl Bindings {
         let bindings = Self {
             config: Some(config),
             clipboard: Default::default(),
+            external_editor: Default::default(),
         };
         bindings.compiled()?;
         Ok(bindings)
@@ -32,10 +42,12 @@ impl Bindings {
 
     pub(crate) fn compiled(&self) -> Result<crate::keymap::Keymaps> {
         let mut config = crate::keymap::defaults();
+        let mut sources = vec![config.clone()];
         if let Some(user) = &self.config {
             let mut user = user.clone();
             user.normalize_contribution()?;
             user.tag("user");
+            sources.push(user.clone());
             config.overlay(user);
         }
         for action in ["ui.quit", "ui.cancel"] {
@@ -49,7 +61,9 @@ impl Bindings {
                 )));
             }
         }
-        crate::keymap::Keymaps::compile(config)
+        let mut compiled = crate::keymap::Keymaps::compile(config)?;
+        compiled.record_sources(&sources);
+        Ok(compiled)
     }
 }
 

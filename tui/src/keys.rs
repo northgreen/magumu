@@ -152,7 +152,9 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
                         serde_json::json!({"text":character.to_string()}),
                     )),
                     crate::keymap::InputBehavior::Palette => Some((
-                        if mode == "buffers" {
+                        if mode == "keymap" {
+                            "keymap.insert"
+                        } else if mode == "buffers" {
                             "buffers.insert"
                         } else {
                             "palette.insert"

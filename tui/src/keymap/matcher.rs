@@ -6,6 +6,8 @@ use super::{Binding, Config, Target, key_name};
 use crossterm::event::KeyEvent;
 use magumu_agent::{Error, Result};
 use std::{collections::BTreeMap, time::Instant};
+mod inspection;
+pub use inspection::{BindingEntry, BindingStatus, Continuation};
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// 本次按键的焦点与模式快照，只用于匹配，不构成业务授权凭据
 pub struct Context {
@@ -74,6 +76,7 @@ pub struct Keymaps {
     modes: BTreeMap<String, Node>,
     buffers: BTreeMap<String, Node>,
     hydras: BTreeMap<String, Node>,
+    sources: Vec<(String, Binding)>,
 }
 #[derive(Clone, Default)]
 /// Desktop持有的可变输入状态；generation用于拒绝旧异步动作对新Hydra的清理
@@ -159,26 +162,7 @@ impl Keymaps {
             return vec!["尚无焦点输入上下文".into()];
         };
         let stroke = key_name(key);
-        let mut layers = vec![];
-        if let Some(hydra) = &state.hydra {
-            layers.push(format!("hydra:{hydra}"));
-        }
-        if let Some(transient) = &ctx.transient {
-            self.inherited(transient, &mut layers);
-        }
-        layers.push(format!("buffer:{}", ctx.key));
-        if let Some(rule) = self
-            .config
-            .buffers
-            .iter()
-            .find(|rule| rule.buffer == ctx.key)
-        {
-            for mode in &rule.minor_modes {
-                self.inherited(mode, &mut layers);
-            }
-        }
-        self.inherited(&self.mode(state, ctx), &mut layers);
-        layers.push("global".into());
+        let layers = self.layers(state, ctx);
         let safety = self.config.global.iter().find(|binding| {
             binding.keys == [stroke.clone()]
                 && binding
@@ -279,6 +263,7 @@ impl Keymaps {
             modes,
             buffers,
             hydras,
+            sources: vec![],
         })
     }
     /// 依次选择视图覆盖、Buffer默认和宿主默认主模式
@@ -327,10 +312,13 @@ impl Keymaps {
             let changed = old.window != ctx.window
                 || old.buffer != ctx.buffer
                 || old.tab != ctx.tab
-                || old.modal != ctx.modal;
+                || old.modal != ctx.modal
+                || old.mode != ctx.mode
+                || old.transient != ctx.transient;
             if changed {
                 state.generation = state.generation.wrapping_add(1);
                 state.pending.clear();
+                state.pending_since = None;
                 state.layer = None;
                 if let Some(hydra) = state
                     .hydra
@@ -358,6 +346,14 @@ impl Keymaps {
             state.reset();
             return Resolution::Consumed;
         }
+        if !state.pending.is_empty() && stroke == "Backspace" {
+            state.pending.pop();
+            if state.pending.is_empty() {
+                state.pending_since = None;
+                state.layer = None;
+            }
+            return Resolution::Consumed;
+        }
         if !state.pending.is_empty() {
             state.pending.push(stroke);
             let node = state
@@ -366,33 +362,18 @@ impl Keymaps {
                 .and_then(|layer| self.node(layer))
                 .and_then(|node| node.at(&state.pending));
             return match node {
-                Some(node) => self.result(state, &ctx, node),
+                Some(node) if node.enabled(&ctx) => self.result(state, &ctx, node),
+                Some(_) => {
+                    state.reset();
+                    Resolution::Cancelled("绑定上下文条件已变化".into())
+                }
                 None => {
                     state.reset();
                     Resolution::Cancelled("未知后续键，序列已取消".into())
                 }
             };
         }
-        let mut layers = vec![];
-        if let Some(hydra) = &state.hydra {
-            layers.push(format!("hydra:{hydra}"));
-        }
-        if let Some(transient) = &ctx.transient {
-            self.inherited(transient, &mut layers);
-        }
-        layers.push(format!("buffer:{}", ctx.key));
-        if let Some(rule) = self
-            .config
-            .buffers
-            .iter()
-            .find(|rule| rule.buffer == ctx.key)
-        {
-            for mode in &rule.minor_modes {
-                self.inherited(mode, &mut layers);
-            }
-        }
-        self.inherited(&self.mode(state, &ctx), &mut layers);
-        layers.push("global".into());
+        let layers = self.layers(state, &ctx);
         for layer in layers {
             if let Some(node) = self
                 .node(&layer)

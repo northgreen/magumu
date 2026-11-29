@@ -1,6 +1,6 @@
 //! 受信技能目录：只冻结元数据，正文仅在显式展开时读取。
 pub mod commands;
-mod document;
+pub(super) mod document;
 pub mod service;
 
 use super::{ProjectScope, SourceError, SourceErrorKind, SourceResult};

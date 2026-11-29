@@ -23,9 +23,12 @@ impl Default for Directory {
 impl Directory {
     pub fn compile(&mut self, commands: &[crate::SlashCommand]) -> Result<Keymaps> {
         let mut config = super::defaults();
+        let mut sources = vec![config.clone()];
         for (_, contribution) in self.local.values() {
+            sources.push(contribution.clone());
             config.overlay(contribution.clone());
         }
+        sources.push(self.user.clone());
         config.overlay(self.user.clone());
         for command in commands {
             if let Some(shortcut) = &command.shortcut {
@@ -40,9 +43,35 @@ impl Directory {
                 }
             }
         }
-        let compiled = Keymaps::compile(config)?;
+        let mut compiled = Keymaps::compile(config)?;
+        compiled.record_sources(&sources);
         self.compiled = compiled.clone();
         self.generation = self.generation.wrapping_add(1);
         Ok(compiled)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replaced_default_remains_in_the_effective_directory_as_shadowed() {
+        let mut directory = Directory {
+            user: serde_json::from_value(serde_json::json!({
+                "global":[{"keys":["Ctrl+d"],"action":"ui.quit","hint":"用户退出"}]
+            }))
+            .unwrap(),
+            ..Default::default()
+        };
+        directory.user.tag("user");
+        directory.user.normalize_contribution().unwrap();
+        let compiled = directory.compile(&[]).unwrap();
+        let rows = compiled.binding_entries(&super::super::InputState::default());
+        assert!(
+            rows.iter()
+                .any(|r| r.binding.hint == "用户退出" && r.binding.origin == "user")
+        );
+        assert!(rows.iter().any(|r| r.binding.keys == ["Ctrl+d"]
+            && r.binding.origin == "builtin"
+            && matches!(r.status, super::super::BindingStatus::Shadowed(_))));
     }
 }

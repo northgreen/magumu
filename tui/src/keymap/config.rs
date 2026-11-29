@@ -24,6 +24,9 @@ pub struct Config {
     /// 窗口滚动偏好；省略采用默认平滑滚动，低运动优先。
     #[serde(default)]
     pub scroll: Option<crate::configuration::ScrollSettings>,
+    /// 延迟显示下一键的小面板；省略使用开启、400ms、48列12行。
+    #[serde(default)]
+    pub which_key: Option<super::WhichKeySettings>,
     /// 全局最低优先级绑定；退出/取消安全入口由宿主先行处理
     #[serde(default)]
     pub global: Vec<Binding>,
@@ -44,6 +47,7 @@ impl Default for Config {
             prefix_timeout_ms: None,
             stop_escalation_ms: None,
             scroll: None,
+            which_key: None,
             global: vec![],
             modes: BTreeMap::new(),
             buffers: vec![],
@@ -336,6 +340,9 @@ impl Config {
     ///
     /// 非法定义返回Configuration；完整绑定/前缀冲突还须由Keymaps::compile检查
     pub fn validate(&mut self) -> Result<()> {
+        if let Some(settings) = self.which_key {
+            settings.validate()?;
+        }
         if self.global.iter().any(|binding| {
             binding
                 .action
@@ -466,6 +473,9 @@ impl Config {
     pub fn overlay(&mut self, other: Config) {
         if other.stop_escalation_ms.is_some() {
             self.stop_escalation_ms = other.stop_escalation_ms;
+        }
+        if other.which_key.is_some() {
+            self.which_key = other.which_key;
         }
         if other.scroll.is_some() {
             self.scroll = other.scroll;

@@ -56,7 +56,7 @@ pub fn defaults() -> Config {
         ("i", "ui.focus_editor"),
         ("/", "ui.command.start"),
     ]);
-    let edit = bindings(&[
+    let mut edit = bindings(&[
         ("Enter", "edit.submit"),
         ("Alt+Enter", "edit.newline"),
         ("Alt+v", "edit.paste_image"),
@@ -75,7 +75,24 @@ pub fn defaults() -> Config {
         ("PageUp", "ui.scroll.page_up"),
         ("PageDown", "ui.scroll.page_down"),
     ]);
+    edit.push(Binding::action(&["Ctrl+x", "Ctrl+e"], "edit.external"));
     let modes = BTreeMap::from([
+        (
+            "keymap".into(),
+            Mode {
+                input: Some(super::InputBehavior::Palette),
+                extends: vec![],
+                bindings: bindings(&[
+                    ("Enter", "keymap.details"),
+                    ("Esc", "keymap.back"),
+                    ("Backspace", "keymap.backspace"),
+                    ("Up", "ui.select.up"),
+                    ("Down", "ui.select.down"),
+                    ("PageUp", "ui.scroll.page_up"),
+                    ("PageDown", "ui.scroll.page_down"),
+                ]),
+            },
+        ),
         (
             "output_visual".into(),
             Mode {
@@ -217,9 +234,15 @@ pub fn defaults() -> Config {
         prefix_timeout_ms: None,
         scroll: None,
         stop_escalation_ms: None,
+        which_key: None,
         global,
         modes,
-        buffers: vec![],
+        buffers: vec![super::BufferRule {
+            buffer: "builtin.keymap".into(),
+            mode: Some("keymap".into()),
+            minor_modes: vec![],
+            bindings: vec![],
+        }],
         hydras: BTreeMap::from([(
             "windows".into(),
             Hydra {

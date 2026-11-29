@@ -27,6 +27,142 @@ struct TerminalState {
 fn contract() -> Contract {
     TerminalService::contract()
 }
+const EDITOR_INTERFACE: &str = "ui.external_editor_terminal/v1";
+struct ExternalEditorService {
+    terminal: TerminalSlot,
+    mouse_capture: Rc<std::cell::Cell<bool>>,
+}
+struct ResumeTerminal {
+    terminal: TerminalSlot,
+    mouse: bool,
+    active: bool,
+}
+impl ResumeTerminal {
+    fn resume(&mut self) -> std::io::Result<()> {
+        if !self.active {
+            return Ok(());
+        }
+        if self.terminal.borrow().is_none() {
+            self.active = false;
+            return Ok(());
+        }
+        enable_raw_mode()?;
+        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+        if self.mouse {
+            execute!(stdout(), EnableMouseCapture)?;
+        }
+        if let Some(terminal) = self.terminal.borrow_mut().as_mut() {
+            // Fullscreen resize invalidates both frame buffers without a DSR cursor
+            // query competing with Crossterm's event reader after suspension.
+            let size = terminal.terminal.size()?;
+            terminal
+                .terminal
+                .resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))?;
+        }
+        self.active = false;
+        Ok(())
+    }
+}
+impl Drop for ResumeTerminal {
+    fn drop(&mut self) {
+        let _ = self.resume();
+    }
+}
+#[component_interface(namespace = "ui", name = "external_editor_terminal", version = 1)]
+impl ExternalEditorService {
+    pub async fn edit(
+        &self,
+        argv: Vec<String>,
+        text: String,
+    ) -> composition_compat::Result<std::result::Result<String, crate::external_editor::Failure>>
+    {
+        use crate::external_editor::{Failure, Temporary};
+        use crossterm::{
+            event::DisableBracketedPaste,
+            terminal::{LeaveAlternateScreen, disable_raw_mode},
+        };
+        if self.terminal.borrow().is_none() {
+            return Err(composition_compat::Error::Closed);
+        }
+        let Some(program) = argv.first().filter(|p| !p.trim().is_empty()) else {
+            return Ok(Err(Failure::InvalidFile));
+        };
+        let draft = match Temporary::create(&text) {
+            Ok(draft) => draft,
+            Err(error) => return Ok(Err(error)),
+        };
+        #[cfg(unix)]
+        let mut interrupt =
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) {
+                Ok(signal) => signal,
+                Err(error) => return Ok(Err(Failure::Io(error.to_string()))),
+            };
+        let mut resume = ResumeTerminal {
+            terminal: self.terminal.clone(),
+            mouse: self.mouse_capture.get(),
+            active: true,
+        };
+        let suspend = (|| -> std::io::Result<()> {
+            if let Some(terminal) = self.terminal.borrow_mut().as_mut() {
+                terminal.graphics.prune(&[], &mut stdout());
+            }
+            disable_raw_mode()?;
+            execute!(
+                stdout(),
+                DisableBracketedPaste,
+                DisableMouseCapture,
+                LeaveAlternateScreen,
+                crossterm::cursor::Show
+            )
+        })();
+        let result = if let Err(error) = suspend {
+            Err(Failure::Io(error.to_string()))
+        } else {
+            match tokio::process::Command::new(program)
+                .args(&argv[1..])
+                .arg(&draft.path)
+                .stdin(std::process::Stdio::inherit())
+                .stdout(std::process::Stdio::inherit())
+                .stderr(std::process::Stdio::inherit())
+                .kill_on_drop(true)
+                .spawn()
+            {
+                Ok(mut child) => {
+                    let cancelled = async {
+                        #[cfg(unix)]
+                        {
+                            interrupt.recv().await;
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let _ = tokio::signal::ctrl_c().await;
+                        }
+                    };
+                    tokio::select! {
+                        status = child.wait() => match status {
+                            Ok(status) if status.success() => draft.read(),
+                            Ok(status) => match status.code() {
+                                Some(code) => Err(Failure::Exit(code)),
+                                None => Err(Failure::Cancelled),
+                            },
+                            Err(error) => Err(Failure::Io(error.to_string())),
+                        },
+                        _ = cancelled => {
+                            let _ = child.kill().await;
+                            let _ = child.wait().await;
+                            Err(Failure::Cancelled)
+                        }
+                    }
+                }
+                Err(error) => Err(Failure::Io(error.to_string())),
+            }
+        };
+        if let Err(error) = resume.resume() {
+            return Ok(Err(Failure::Restore(error.to_string())));
+        }
+        Ok(result)
+    }
+}
 fn bridge(error: composition_compat::Error) -> Error {
     Error::Protocol(format!("终端组件调用失败：{error}"))
 }
@@ -34,7 +170,7 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
     composition_compat::Error::Script(error.to_string())
 }
 pub(super) struct TerminalService {
-    mouse_capture: std::cell::Cell<bool>,
+    mouse_capture: Rc<std::cell::Cell<bool>>,
     terminal: TerminalSlot,
     state: Rc<RefCell<crate::Ui>>,
 }
@@ -106,7 +242,7 @@ async fn activate(
     executor: LocalExecutor,
     state: Rc<RefCell<crate::Ui>>,
     graphics: Rc<RefCell<Option<crate::images::terminal::Graphics>>>,
-) -> composition_compat::Result<Object> {
+) -> composition_compat::Result<Vec<Object>> {
     enable_raw_mode().map_err(foreign)?;
     let guard = crate::Guard;
     execute!(
@@ -128,15 +264,22 @@ async fn activate(
         _guard: guard,
     })));
     register_cleanup(&owner, &executor, terminal.clone()).await?;
-    Rc::new(TerminalService {
+    let mouse_capture = Rc::new(std::cell::Cell::new(true));
+    let editor = Rc::new(ExternalEditorService {
+        terminal: terminal.clone(),
+        mouse_capture: mouse_capture.clone(),
+    })
+    .export(&executor, owner.clone())?;
+    let terminal = Rc::new(TerminalService {
         terminal,
         state,
-        mouse_capture: std::cell::Cell::new(true),
+        mouse_capture,
     })
-    .export(&executor, owner)
+    .export(&executor, owner)?;
+    Ok(vec![terminal, editor])
 }
 #[derive(composition_host::Component)]
-#[component(contracts=vec![contract()],exports_async=activate_terminal)]
+#[component(contracts=vec![contract(), ExternalEditorService::contract()],exports_async=activate_terminal)]
 struct TerminalAssembly {
     #[inject]
     _desktop: super::desktop_service::DesktopApiClient,
@@ -150,15 +293,13 @@ async fn activate_terminal(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    Ok(vec![
-        activate(
-            owner,
-            executor,
-            instance.state.clone(),
-            instance.graphics.clone(),
-        )
-        .await?,
-    ])
+    activate(
+        owner,
+        executor,
+        instance.state.clone(),
+        instance.graphics.clone(),
+    )
+    .await
 }
 async fn register_cleanup(
     owner: &GuestContext,
@@ -190,7 +331,8 @@ pub struct TerminalClient {
     changed: tokio::sync::watch::Receiver<u64>,
     scope: composition_host::Scope,
     client: TerminalServiceClient,
-    service: composition_host::Service,
+    editor: ExternalEditorServiceClient,
+    service: composition_host::InstalledComponent,
 }
 impl TerminalClient {
     /// 在UI根下安装真实终端，启用raw/备用屏幕/鼠标/括号粘贴并注册恢复回执
@@ -206,18 +348,27 @@ impl TerminalClient {
         let service = application
             .install_in::<TerminalAssembly>(&root, TerminalAssemblyInputs { state, graphics })
             .await
-            .and_then(composition_host::InstalledComponent::into_service)
             .map_err(bridge)?;
         let scope = application
-            .scope_in(&root, "terminal.client", vec![INTERFACE.into()])
+            .scope_in(
+                &root,
+                "terminal.client",
+                vec![INTERFACE.into(), EDITOR_INTERFACE.into()],
+            )
             .await
             .map_err(bridge)?;
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = TerminalServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let editor = ExternalEditorServiceClient::new(
+            scope.require(EDITOR_INTERFACE).await.map_err(bridge)?,
+            scope.context(),
+        )
+        .map_err(bridge)?;
         Ok(Self {
             changed,
             scope,
             client,
+            editor,
             service,
         })
     }
@@ -232,6 +383,13 @@ impl TerminalClient {
     /// 绘制只读已准备UI，不调用内容提供者；终端IO失败转Protocol
     pub async fn draw(&self) -> Result<()> {
         self.client.draw().await.map_err(bridge)
+    }
+    pub(crate) async fn edit(
+        &self,
+        argv: Vec<String>,
+        text: String,
+    ) -> Result<std::result::Result<String, crate::external_editor::Failure>> {
+        self.editor.edit(argv, text).await.map_err(bridge)
     }
     /// 先关客户端Scope再退役终端服务，Drop恢复终端模式和光标
     pub async fn close(self) -> Result<()> {

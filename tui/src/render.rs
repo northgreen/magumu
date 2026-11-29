@@ -159,6 +159,8 @@ pub(crate) fn begin_prepare(ui: &mut Ui, area: Rect) {
     ui.last_area = area;
     ui.save_cursor();
     ui.sync_candidates();
+    ui.sync_which_key();
+    ui.refresh_keymap_browser();
 }
 pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
     crate::workspace::selection::reconcile(ui);

@@ -59,6 +59,11 @@ impl Catalog {
             Some("localization"),
         )?;
         catalog.mount(
+            Definition::typed::<magumu_tui::external_editor::Settings>("external_editor")
+                .map_err(configuration_error)?,
+            Some("external_editor"),
+        )?;
+        catalog.mount(
             Definition::new("images", magumu_tui::configuration::images_schema())
                 .map_err(configuration_error)?,
             Some("images"),

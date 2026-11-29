@@ -13,6 +13,11 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
     [
         "ui.quit",
         "ui.mouse.toggle",
+        "ui.which_key.toggle",
+        "keymap.insert",
+        "keymap.backspace",
+        "keymap.details",
+        "keymap.back",
         "output.visual",
         "output.lines",
         "output.left",
@@ -71,6 +76,8 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "edit.paste",
         "edit.submit",
         "edit.paste_image",
+        "edit.external",
+        "role.external",
         "edit.remove_image",
         "edit.newline",
         "edit.backspace",
@@ -184,13 +191,20 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
                     .is_some_and(|key| crate::keymap::parse_key(key).is_ok())
         }),
         "ui.tool.details" => tool_reference(args).is_ok(),
-        "edit.insert" | "palette.insert" | "buffers.insert" => {
+        "edit.insert" | "palette.insert" | "buffers.insert" | "keymap.insert" => {
             args.as_object().is_some_and(|args| {
                 args.len() == 1 && args.get("text").is_some_and(|text| text.is_string())
             })
         }
         "ui.scroll" => args.as_object().is_some_and(|args| {
             args.len() == 1 && args.get("lines").and_then(|lines| lines.as_i64()).is_some()
+        }),
+        "role.external" => args.as_object().is_some_and(|args| {
+            args.len() == 1
+                && args
+                    .get("role")
+                    .and_then(|r| r.as_str())
+                    .is_some_and(|r| !r.is_empty())
         }),
         "ui.window.split" => {
             args.is_null()
@@ -232,6 +246,10 @@ fn tool_reference(args: &serde_json::Value) -> Result<crate::components::documen
     })
 }
 fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
+    if id.starts_with("keymap.") {
+        ui.keymap_browser_action(id, args)?;
+        return Ok(Outcome::Done(None));
+    }
     if id.starts_with("output.") {
         crate::workspace::selection::execute(ui, id)?;
         return Ok(Outcome::Done(None));
@@ -240,6 +258,10 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
     match id {
         "edit.vim" => return crate::vim::key(ui, args),
         "ui.quit" => ui.quitting = true,
+        "ui.which_key.toggle" => {
+            ui.which_key.enabled_override = Some(!ui.which_key_enabled());
+            ui.sync_which_key();
+        }
         "ui.cancel" => {
             if ui.focused_editable() {
                 ui.pane().cancel_attachment_read();
@@ -473,6 +495,14 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         "edit.paste_image" => {
             return Err(Error::InvalidTransition("图片粘贴需要异步输入服务".into()));
+        }
+        "edit.external" => ui.request_external_editor(None)?,
+        "role.external" => {
+            let role = args
+                .get("role")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| Error::InvalidArguments("role.external.role".into()))?;
+            ui.request_external_editor(Some(role))?;
         }
         "edit.newline" => {
             if ui.focused_editable() {

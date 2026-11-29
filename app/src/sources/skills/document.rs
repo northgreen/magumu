@@ -32,6 +32,10 @@ fn io_failure(path: &Path, error: std::io::Error) -> SourceError {
 }
 /// 发现阶段只读取 frontmatter；正文仍留在文件中。
 pub(super) fn metadata(path: &Path, root: &Path) -> SourceResult<(Skill, PathBuf)> {
+    let (header, canonical) = frontmatter(path, root)?;
+    Ok((parse(&header, &canonical)?.0, canonical))
+}
+pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
     let canonical = super::super::files::trusted_path(path, root)?;
     let info = fs::metadata(&canonical).map_err(|error| io_failure(path, error))?;
     if !info.is_file() {
@@ -75,7 +79,7 @@ pub(super) fn metadata(path: &Path, root: &Path) -> SourceResult<(Skill, PathBuf
             break;
         }
     }
-    Ok((parse(&header, &canonical)?.0, canonical))
+    Ok((header, canonical))
 }
 /// 解析严格 YAML；path 如显式填写，须等于宿主发现的规范路径。
 pub(super) fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Skill, &'a str)> {
@@ -133,6 +137,13 @@ fn validate(header: Header, path: &Path) -> SourceResult<Skill> {
 }
 /// 根内递归有界、排序稳定；目录软链留在根内且只遍历一次。
 pub(super) fn discover(root: &Path, budget: &mut usize) -> SourceResult<Vec<PathBuf>> {
+    discover_documents(root, budget, false)
+}
+pub(crate) fn discover_documents(
+    root: &Path,
+    budget: &mut usize,
+    prompts: bool,
+) -> SourceResult<Vec<PathBuf>> {
     if !root.try_exists().map_err(|error| io_failure(root, error))? {
         return Ok(vec![]);
     }
@@ -159,7 +170,11 @@ pub(super) fn discover(root: &Path, budget: &mut usize) -> SourceResult<Vec<Path
             let real = super::super::files::trusted_path(&path, &canonical)?;
             if real.is_dir() {
                 pending.push(path);
-            } else if path.file_name().is_some_and(|name| name == "SKILL.md") {
+            } else if if prompts {
+                path.extension().is_some_and(|e| e == "md")
+            } else {
+                path.file_name().is_some_and(|name| name == "SKILL.md")
+            } {
                 found.push(path);
             }
         }

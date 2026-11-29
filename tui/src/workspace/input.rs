@@ -216,6 +216,11 @@ impl Ui {
         if let Some(id) = self.desktop.hit_test(self.last_area, x, y) {
             // 连续输入以当前画面为基准；撤掉翻页的待到达目标，不跳到旧目标。
             self.scroll_motions.retain(|key, _| key.0 != id);
+            if self.which_key.window == Some(id) {
+                self.which_key.scroll = self.which_key.scroll.saturating_add_signed(delta as isize);
+                self.sync_which_key();
+                return;
+            }
             if self
                 .desktop
                 .window(id)
@@ -233,6 +238,7 @@ impl Ui {
                 | BufferKind::Palette
                 | BufferKind::Buffers => Some(buffer.items.len()),
                 BufferKind::Inbox => Some(buffer.pages.len()),
+                BufferKind::Extension if !buffer.items.is_empty() => Some(buffer.items.len()),
                 _ => None,
             };
             if let Some(count) = count {

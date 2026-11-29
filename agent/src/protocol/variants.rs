@@ -78,6 +78,7 @@ units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     SetDefaultModel(model: String)],
 records [
     SetThinking { agent: Option<Id>, thinking: Option<magumu_knowledge::Thinking> },
+    UpdateRolePrompt { role: String, expected: Role, prompt: String },
     ApproveCapability { name: String, revision: u64 },
     RevokeCapability { name: String },
     SetYolo { scope: ApprovalScope, enabled: bool },

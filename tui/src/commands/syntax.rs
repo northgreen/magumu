@@ -169,6 +169,17 @@ pub(super) fn builtin(name: &str) -> S {
         "/buffer" => vec![entity("BufferID", E::Buffer)],
         "/window" => vec![entity("WindowID", E::Window)],
         "/describe-key" => vec![raw("KEY")],
+        "/keymap" => vec![literal("export").optional()],
+        "/editor" => {
+            return S {
+                routes: vec![
+                    Route::default(),
+                    route(vec![literal("draft")]),
+                    route(vec![literal("role"), entity("角色", E::Role)]),
+                ],
+            };
+        }
+        "/which-key" => vec![values("状态", &["on", "off", "toggle"]).optional()],
         _ => vec![],
     };
     S::sequence(arguments)

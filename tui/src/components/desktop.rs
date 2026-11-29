@@ -118,6 +118,16 @@ impl DesktopSession {
         self.state.borrow_mut().sync_localization()
     }
 
+    pub(crate) fn take_editor_request(&self) -> Option<crate::external_editor::Request> {
+        self.state.borrow_mut().editor_request.take()
+    }
+    pub(crate) fn apply_external_editor(
+        &self,
+        target: crate::external_editor::Target,
+        text: String,
+    ) -> Result<Option<Command>> {
+        self.state.borrow_mut().apply_external_draft(target, text)
+    }
     /// 可信宿主注入独立附件根；不会将Store读能力授予普通组件。
     pub fn configure_attachment_store(&self, store: magumu_agent::AttachmentStore) {
         self.state.borrow_mut().image_store = Some(store);
@@ -172,6 +182,7 @@ impl DesktopSession {
                 .await
                 .map_err(bridge)?;
         state.borrow_mut().localization = Some(localization);
+        state.borrow_mut().editor_settings = bindings.external_editor.clone();
         let appearance = super::appearance::install(&application, &root.context(), changes.clone())
             .await
             .map_err(bridge)?;
@@ -385,12 +396,18 @@ impl DesktopSession {
     }
     pub(crate) fn expire_input(&self) -> bool {
         let mut state = self.state.borrow_mut();
+        let hint_changed = state.which_key_enabled()
+            && state.which_key.window.is_none()
+            && state.keymaps.hint_due(
+                &state.input_state,
+                state.keymaps.config.which_key.unwrap_or_default().delay_ms,
+            );
         let Ui {
             keymaps,
             input_state,
             ..
         } = &mut *state;
-        keymaps.expire(input_state)
+        keymaps.expire(input_state) || hint_changed
     }
     /// 当前已应用业务快照/增量的sequence
     pub fn sequence(&self) -> u64 {
@@ -401,7 +418,7 @@ impl DesktopSession {
     }
     pub(crate) fn input_timer_active(&self) -> bool {
         let state = self.state.borrow();
-        !state.input_state.pending.is_empty() || state.input_state.hydra.is_some()
+        state.keymaps.expiry_timer_active(&state.input_state) || state.which_key_timer_active()
     }
     pub(crate) fn scroll_active(&self) -> bool {
         !self.state.borrow().scroll_motions.is_empty()
@@ -462,7 +479,11 @@ pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
             }
             let action = match ui.keymaps.input(&ui.active_mode()) {
                 crate::keymap::InputBehavior::Text => Some("edit.insert"),
-                crate::keymap::InputBehavior::Palette => Some("palette.insert"),
+                crate::keymap::InputBehavior::Palette => Some(match ui.active_mode().as_str() {
+                    "keymap" => "keymap.insert",
+                    "buffers" => "buffers.insert",
+                    _ => "palette.insert",
+                }),
                 crate::keymap::InputBehavior::Ignore => None,
             };
             if let Some(action) = action {

@@ -539,6 +539,33 @@ impl Engine {
                 self.publish(EventKind::Changed);
                 Ok(agent)
             }
+            Command::UpdateRolePrompt {
+                role,
+                expected,
+                prompt,
+            } => {
+                let current = self
+                    .snapshot
+                    .roles
+                    .get(&role)
+                    .ok_or_else(|| Error::Unknown(format!("role:{role}")))?;
+                if expected.name != role
+                    || serde_json::to_value(current)? != serde_json::to_value(&expected)?
+                {
+                    return Err(Error::InvalidTransition(
+                        "角色提示词修订冲突，原值保留".into(),
+                    ));
+                }
+                if prompt.len() > 2 * 1024 * 1024 {
+                    return Err(Error::InvalidArguments("角色提示词超过2MiB".into()));
+                }
+                let mut updated = current.clone();
+                updated.system_prompt = prompt;
+                updated.system_prompt_file = None;
+                self.snapshot.roles.insert(role, updated);
+                self.publish(EventKind::Changed);
+                Ok(0)
+            }
             Command::UpdateRole(role) => {
                 role.validate()?;
                 self.capabilities.resolve(&role)?;

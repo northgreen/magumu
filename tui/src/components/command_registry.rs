@@ -544,7 +544,8 @@ fn validate(spec: &SlashCommand) -> Result<()> {
         || !spec.name[1..].chars().all(|character| {
             character.is_ascii_alphanumeric()
                 || "_-".contains(character)
-                || (spec.name.starts_with("/skill:") && character == ':')
+                || ((spec.name.starts_with("/skill:") || spec.name.starts_with("/prompt:"))
+                    && character == ':')
         })
         || spec.usage.len() > 8192
         || spec.description.is_empty()

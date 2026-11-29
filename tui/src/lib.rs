@@ -12,11 +12,15 @@ pub use context_status::{ContextPart, ContextStatus};
 /// TUI 自有主题和键位声明，不初始化界面。
 pub mod configuration;
 mod editor;
+pub mod external_editor;
 mod images;
+mod interaction_messages;
 pub mod keymap;
+mod keymap_browser;
 mod keys;
 pub mod localization;
 mod vim;
+mod which_key;
 pub use keys::key_action;
 pub mod framework;
 pub mod scene;
@@ -340,6 +344,29 @@ where
                     }
                 }
             },
+        }
+        if let Some(request) = ui.take_editor_request() {
+            // The child owns terminal input until exit; stop Crossterm polling entirely.
+            drop(input);
+            let edited = terminal.edit(request.argv, request.text).await;
+            input = EventStream::new();
+            let result = match edited {
+                Ok(Ok(text)) => ui.apply_external_editor(request.target, text),
+                Ok(Err(error)) => Err(Error::InvalidTransition(error.to_string())),
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(Some(command)) => {
+                    queue_command(&mut pending, &bridge, &completed, command, None)
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    ui.dispatch(components::InputAction::Notice(error.to_string()))
+                        .await?;
+                }
+            }
+            dirty = true;
+            needs_prepare = true;
         }
     }
     preparing.abort_all();

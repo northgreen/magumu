@@ -14,13 +14,14 @@ composition_compat.workspace = true
 serde.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 tokio-util.workspace = true
 futures-util.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+tempfile.workspace = true
 pulldown-cmark.workspace = true
 magumu_diagram_worker = { workspace = true, features = ["component"] }
 libc.workspace = true
@@ -39,6 +40,5 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 proptest.workspace = true
-tempfile.workspace = true
 composition_lua.workspace = true
 composition_native = { path = "../compat-native" }

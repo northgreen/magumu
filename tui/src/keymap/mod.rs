@@ -4,12 +4,16 @@ mod defaults;
 mod matcher;
 pub(crate) mod registry;
 mod sizing;
+mod which_key;
 mod wire;
 pub use config::{Binding, BufferRule, Config, Hydra, InputBehavior, Mode, Target, When};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use defaults::defaults;
 use magumu_agent::{Error, Result};
-pub use matcher::{Context, InputState, Keymaps, Resolution};
+pub use matcher::{
+    BindingEntry, BindingStatus, Context, Continuation, InputState, Keymaps, Resolution,
+};
+pub use which_key::WhichKeySettings;
 /// 解析规范按键名称，支持Ctrl/Alt/Shift、编辑键及F1–F24
 ///
 /// 空键、重复修饰键和未知名称返回Configuration；BackTab规范为Shift+Tab
