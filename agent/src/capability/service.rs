@@ -21,6 +21,8 @@ pub struct Candidate {
     /// 可信宿主是否批准该版本。
     pub approved: bool,
 }
+/// 受管能力目录；外置提供者登记候选，可信Coordinator确认后才参与角色选择。
+/// 目录复用宿主Runtime的存活代次，不持有执行器或扩大登记方权限。
 #[derive(composition_host::Component)]
 pub struct CapabilityService {
     #[input]

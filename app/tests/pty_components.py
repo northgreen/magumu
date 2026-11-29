@@ -19,6 +19,7 @@ import pyte
 from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
@@ -218,25 +219,23 @@ def main():
                     + "\n"
                 )
             (package / "lib.rs").write_text(source)
-            build = subprocess.Popen(
-                [
-                    "cargo",
-                    "build",
-                    "--offline",
-                    "--manifest-path",
-                    str(package / "Cargo.toml"),
-                    "--target-dir",
-                    str(ROOT / "target"),
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            while build.poll() is None:
-                pump()
-            stdout, stderr = build.communicate()
-            assert build.returncode == 0, (stdout, stderr)
+            # Cargo日志直接写临时文件；等待期间持续驱动终端，避免管道背压。
+            with tempfile.TemporaryFile() as log:
+                build = subprocess.Popen(
+                    [
+                        "cargo", "build", "--offline", "--manifest-path",
+                        str(package / "Cargo.toml"),
+                        "--target-dir", str(TARGET),
+                    ],
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+                while build.poll() is None:
+                    pump()
+                log.seek(0)
+                assert build.returncode == 0, log.read().decode(errors="replace")
             assert digest() == before, "module compilation changed fixed app"
-            return ROOT / "target/debug" / ("libapp_late_" + kind + suffix)
+            return TARGET / "debug" / ("libapp_late_" + kind + suffix)
 
         tool_registration = {}
         tool_interface = ""
@@ -540,7 +539,7 @@ def main():
                 text=True,
             )
             assert runtime_build.returncode == 0, runtime_build.stderr
-            runtime = ROOT / "target/debug/libcomposition_language_lua.so"
+            runtime = TARGET / "debug/libcomposition_language_lua.so"
             runtime_manifest = directory / "runtime.json"
             runtime_manifest.write_text(
                 json.dumps(
@@ -770,7 +769,7 @@ def main():
             os.close(master)
             os.close(slave)
             # 固定宿主和所有模块进程退出后，只回收本测试的包产物，保留共享依赖。
-            target = ROOT / "target/debug"
+            target = TARGET / "debug"
             for kind in ("model", "panel", "scene", "adapter", "tool_display"):
                 package = "app_late_" + kind
                 for artifact in target.glob("lib" + package + ".*"):

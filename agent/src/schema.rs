@@ -160,6 +160,8 @@ pub fn check_schema(schema: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// 按声明方言检查工具参数；标准方言复用有界编译缓存，其余使用内置严格子集。
+/// 违反约束时返回带字段路径的InvalidArguments，不把被拒绝的私有值写进错误。
 pub fn validate(schema: &Value, value: &Value) -> Result<()> {
     if standard::selected(schema) {
         return standard::validate(schema, value);

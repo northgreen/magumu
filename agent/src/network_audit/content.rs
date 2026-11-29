@@ -78,7 +78,9 @@ impl CaptureSettings {
 )]
 #[component_value(name = "network.audit_direction", version = 1)]
 pub enum Direction {
+    /// 发送到对端的请求；凭据过滤先于任何内容持久化。
     Request,
+    /// 从对端接收的响应；按实际可观察的传输边界记录。
     Response,
 }
 /// 一个已脱敏JSON片段；具体正文语义由mode声明。

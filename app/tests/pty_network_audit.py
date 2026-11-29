@@ -79,11 +79,10 @@ def main():
             )
 
             def command(text, marker):
-                terminal.send("\x1b[200~" + text + "\x1b[201~")
-                terminal.until(lambda: text in terminal.visible(), "命令草稿")
-                terminal.send("\x1b")
-                terminal.until(lambda: "斜杠命令" not in terminal.visible(), "候选关闭")
-                terminal.send("\r")
+                # 参数菜单默认没有主动选择，正常提交无需Esc。
+                # 菜单本已关闭时，旧的否定谓词无法确认Esc已被终端消费，
+                # 紧接的Enter可能组合成Alt+Enter，改变测试发送的按键语义。
+                terminal.submit(text)
                 terminal.until(lambda: marker in terminal.visible(), text)
 
             def close_inspection():
