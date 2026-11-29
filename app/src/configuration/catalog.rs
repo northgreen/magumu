@@ -83,6 +83,11 @@ impl Catalog {
                 .map_err(configuration_error)?,
             Some("knowledge"),
         )?;
+        catalog.mount(
+            Definition::typed::<magumu_agent::network_audit::Settings>("network_audit")
+                .map_err(configuration_error)?,
+            Some("network_audit"),
+        )?;
         catalog.root["properties"]["$schema"] = json!({
             "type": "string",
             "minLength": 1,

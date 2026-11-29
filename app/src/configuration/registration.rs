@@ -17,6 +17,7 @@ pub struct InstalledConfiguration {
     agent: ConfigRef<magumu_agent::declarations::AgentSettings>,
     theme: ConfigRef<magumu_agent::theme::ThemeConfig>,
     knowledge: ConfigRef<magumu_knowledge::MaintenanceConfig>,
+    network_audit: ConfigRef<magumu_agent::network_audit::Settings>,
     skills: ConfigRef<crate::sources::skills::Settings>,
     clipboard: ConfigRef<magumu_tui::configuration::ClipboardSettings>,
     images: ConfigRef<magumu_tui::configuration::ImageSettings>,
@@ -52,6 +53,7 @@ impl InstalledConfiguration {
         config.agent.model_metadata = loaded_metadata;
         config.theme = self.theme.read().await.map_err(bridge)?.value;
         config.knowledge = self.knowledge.read().await.map_err(bridge)?.value;
+        config.network_audit = self.network_audit.read().await.map_err(bridge)?.value;
         // 提示词正文由来源加载器按可信根加载，不能被未展开的文件引用覆盖。
         for role in &mut config.roles {
             if role.system_prompt_file.is_some() {
@@ -85,6 +87,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         "skills",
         "clipboard",
         "images",
+        "network_audit",
     ] {
         let definition = catalog.definition(id).expect("builtin declaration").clone();
         let value = if id == "agent" {
@@ -104,6 +107,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 None if id == "images" => {
                     serde_json::to_value(magumu_tui::configuration::ImageSettings::default())?
                 }
+                None if id == "network_audit" => {
+                    serde_json::to_value(magumu_agent::network_audit::Settings::default())?
+                }
                 None => serde_json::to_value(magumu_knowledge::MaintenanceConfig::default())?,
             }
         };
@@ -119,6 +125,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let skills = resolve(&control, &scope, "skills").await?;
     let clipboard = resolve(&control, &scope, "clipboard").await?;
     let images = resolve(&control, &scope, "images").await?;
+    let network_audit = resolve(&control, &scope, "network_audit").await?;
     Ok(InstalledConfiguration {
         _scope: scope,
         agent,
@@ -127,6 +134,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         skills,
         clipboard,
         images,
+        network_audit,
     })
 }
 

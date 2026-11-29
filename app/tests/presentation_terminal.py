@@ -22,7 +22,7 @@ BINARY = Path(os.environ.get("MAGUMU_BIN", TARGET / "debug/magumu"))
 class Terminal:
     """隔离配置的真实宿主会话；调用方在finally调用dispose释放进程组与fd。"""
 
-    def __init__(self, root, config):
+    def __init__(self, root, config, *, extra_args=(), extra_env=None):
         """生成临时配置和白名单环境，启动宿主并保留原始终端属性。"""
         self.root = root
         self.journal = root / "journal.jsonl"
@@ -46,6 +46,7 @@ class Terminal:
             "TERM": "xterm-256color",
             "COLORTERM": "truecolor",
         }
+        environment.update(extra_env or {})
 
         def child():
             os.setsid()
@@ -61,10 +62,10 @@ class Terminal:
                 "--workspace",
                 str(root),
                 "--trust-project",
-                "--log-dir",
-                str(root / "log"),
-                "--log-level",
-                "debug",
+                *(() if "--no-log" in extra_args else (
+                    "--log-dir", str(root / "log"), "--log-level", "debug",
+                )),
+                *extra_args,
             ],
             stdin=self.slave,
             stdout=self.slave,

@@ -1,15 +1,15 @@
-//! 保守结构投影：仅保存白名单键、数字与布尔值，所有字符串始终遮盖。
+//! 显式限用途内容采集：structure隐藏字符串，body保留结构脱敏后的普通正文。
 //! 半帧、坏JSON、未知键、图片与opaque推理没有原文落盘路径。
 use super::*;
 use serde_json::Value;
 
-/// 内容采集显式配置；只收结构投影，不保存字符串正文。
+/// 内容采集显式配置；默认关闭，body须显式选择且限定用途。
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CaptureSettings {
     /// structure仅字段形状；body保留脱敏后的普通正文及完整工具参数。
     pub mode: CaptureMode,
-    /// 显式开启保守JSON结构采集，默认关闭。
+    /// 显式开启结构投影或脱敏正文采集，默认关闭。
     pub enabled: bool,
     /// 明确用途范围；开启时至少一项，最多七项且禁止重复。
     pub purposes: Vec<Purpose>,
@@ -81,7 +81,7 @@ pub enum Direction {
     Request,
     Response,
 }
-/// 一个安全JSON投影块；字符串正文与凭据已经全部遮盖。
+/// 一个已脱敏JSON片段；具体正文语义由mode声明。
 #[derive(
     Clone, Debug, serde::Serialize, serde::Deserialize, composition_compat::ComponentValue,
 )]
@@ -94,7 +94,7 @@ pub struct BodyPart {
     pub index: u32,
     /// 请求或响应。
     pub direction: Direction,
-    /// 至多16KiB的安全JSON投影。
+    /// 至多16KiB的已脱敏JSON片段，分页连接可还原安全投影。
     pub json: String,
 }
 /// 单块内容页，不拼接整段响应。
