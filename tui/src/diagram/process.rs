@@ -41,7 +41,13 @@ impl Drop for Slot {
 struct Worker(Child, Option<platform::Isolation>);
 impl Worker {
     fn launch(mut command: Command) -> Result<Self, Failure> {
-        let child = command.spawn().map_err(|_| Failure::Backend)?;
+        let child = command.spawn().map_err(|error| {
+            #[cfg(test)]
+            eprintln!("diagram fixture launch failed: {error}");
+            #[cfg(not(test))]
+            let _ = error;
+            Failure::Backend
+        })?;
         let mut worker = Self(child, None);
         worker.1 = Some(platform::Isolation::attach(&worker.0).map_err(|_| Failure::Backend)?);
         Ok(worker)
