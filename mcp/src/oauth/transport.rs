@@ -21,7 +21,9 @@ type Result<T, E> = std::result::Result<T, StreamableHttpError<E>>;
 /// 可靠审计客户端可作为inner传入；保持所有响应体/SSE限额不变。
 #[derive(Clone)]
 pub struct Transport<C> {
+    /// 单次发送的官方HTTP客户端，可包原宿主审计；401直接交回调用方。
     pub inner: C,
+    /// 每次请求发送前取得有效token的授权能力；登出即撤销后续token取得。
     pub authorization: Arc<Authorized>,
 }
 impl<C> Transport<C> {

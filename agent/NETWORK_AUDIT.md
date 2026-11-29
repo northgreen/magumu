@@ -3,6 +3,19 @@
 `magumu_agent::network_audit`提供独立于tracing的`network.audit/v1`
 所有调用复用宿主`composition_host::Application`和core作用域
 
+## 计数的已知性与组件契约
+
+`network.audit_progress/v2`将`received_bytes`和`chunks`定义为可选整数。
+可观察到原HTTP响应时填写真实计数，已到达响应头且正文为空时为`Some(0)`；
+SDK只交付解析后协议消息时为`None`。持久JSON分别编码为数字或`null`，
+检视显示`Unknown`，未知原发送字节和状态也保持`None`。
+
+原持久JSON的数字仍能直接反序列化为`Some`，保留当时记录的精确值；
+旧记录中曾被写成零的SDK未知量无法可靠反推，读取时没有猜测性重写。
+嵌套组件类型由v1升至v2，引用该类型的契约指纹随之变化，组件客户端与宿主
+须一起编译；`network.audit/v1`服务方法名保持原样，旧指纹由绑定边缘拒绝。
+`agent/tests/audit_unknown.rs`实际核对null往返和历史数字记录往返
+
 ## 配置
 
 应用配置根`network_audit`由审计所有者声明，正式Catalog、Reader、Schema、

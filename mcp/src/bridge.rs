@@ -33,6 +33,7 @@ struct PendingOAuth {
     cancel: CancellationToken,
     task: tokio::task::JoinHandle<std::result::Result<Arc<crate::oauth::Authorized>, crate::Error>>,
 }
+/// 组合根注入的MCP管理边缘；复用原工具目录、附件和应用作用域权威。
 pub struct Bridge {
     tools: Tools,
     store: AttachmentStore,

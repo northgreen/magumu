@@ -244,7 +244,7 @@ async fn actual_sdk_http_methods_each_have_a_reliable_audit_record() {
         .await;
 }
 
-async fn audited_sse_case(interrupt: bool) {
+async fn audited_sse_case(mode: &str) {
     use magumu_agent::network_audit::{self, Outcome};
     let fixture = Fixture::start(Lifecycle::Initialize).await;
     let app = magumu_agent::Application::new();
@@ -264,7 +264,16 @@ async fn audited_sse_case(interrupt: bool) {
     .await
     .unwrap();
     let operation = async {
-        if interrupt {
+        if mode == "ok" {
+            let result = session
+                .call(CallToolRequestParams::new("sse-ok"), &cancel)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(result).unwrap()["content"][0]["text"],
+                "SSE_COMPLETE"
+            );
+        } else if mode == "interrupt" {
             assert!(
                 session
                     .call(CallToolRequestParams::new("interrupt"), &cancel)
@@ -294,7 +303,9 @@ async fn audited_sse_case(interrupt: bool) {
         .await
         .unwrap()
         .records;
-    let expected = if interrupt {
+    let expected = if mode == "ok" {
+        Outcome::Completed
+    } else if mode == "interrupt" {
         Outcome::Transport
     } else {
         Outcome::Cancelled
@@ -305,6 +316,12 @@ async fn audited_sse_case(interrupt: bool) {
             .any(|record| record.outcome == Some(expected))
     );
     assert!(records.iter().all(|record| record.finished_ms.is_some()));
+    if mode == "ok" {
+        assert!(records.iter().all(|record| !matches!(
+            record.outcome,
+            Some(Outcome::Transport | Outcome::Cancelled)
+        )));
+    }
     for record in &records {
         assert_eq!(record.start.sent_bytes, None);
         assert_eq!(record.progress.sent_bytes, None);
@@ -329,12 +346,19 @@ async fn audited_sse_case(interrupt: bool) {
 #[tokio::test]
 async fn interrupted_sse_has_transport_terminal_and_unknown_raw_counts() {
     tokio::task::LocalSet::new()
-        .run_until(audited_sse_case(true))
+        .run_until(audited_sse_case("interrupt"))
         .await;
 }
 #[tokio::test]
 async fn cancelled_sse_has_cancelled_terminal_and_unknown_raw_counts() {
     tokio::task::LocalSet::new()
-        .run_until(audited_sse_case(false))
+        .run_until(audited_sse_case("cancel"))
+        .await;
+}
+
+#[tokio::test]
+async fn complete_sse_response_is_completed_instead_of_drop_cancellation() {
+    tokio::task::LocalSet::new()
+        .run_until(audited_sse_case("ok"))
         .await;
 }

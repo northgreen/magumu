@@ -18,7 +18,9 @@ type Result<T, E> = std::result::Result<T, StreamableHttpError<E>>;
 /// C仍是官方SDK HTTP实现，所有边界限额逐项转交，绝无自动POST重试。
 #[derive(Clone)]
 pub struct Audited<C> {
+    /// 官方SDK底层HTTP客户端；所有协议限额及发送参数逐项原样转交。
     pub inner: C,
+    /// 宿主LocalSet的有界审计端口；begin确认后才准许真实发送。
     pub port: Port,
 }
 impl<C: StreamableHttpClient> Audited<C> {
@@ -56,6 +58,9 @@ impl<C: StreamableHttpClient> Audited<C> {
         limits: StreamableHttpResponseLimits,
     ) -> Result<StreamableHttpPostResponse, C::Error> {
         let bytes = serde_json::to_vec(&message).map_err(StreamableHttpError::Deserialize)?;
+        let expected = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|value| value.get("id").cloned());
         let receipt = self.begin(&uri, &bytes, &token).await?;
         let result = self
             .inner
@@ -63,7 +68,7 @@ impl<C: StreamableHttpClient> Audited<C> {
             .await;
         match result {
             Ok(StreamableHttpPostResponse::Sse(stream, session)) => Ok(
-                StreamableHttpPostResponse::Sse(audited_stream(stream, receipt, true), session),
+                StreamableHttpPostResponse::Sse(audited_stream(stream, receipt, expected), session),
             ),
             Ok(StreamableHttpPostResponse::Json(message, session)) => {
                 let bytes =
@@ -92,7 +97,7 @@ impl<C: StreamableHttpClient> Audited<C> {
         }
     }
 }
-fn audited_stream(stream: Events, receipt: Receipt, response: bool) -> Events {
+fn audited_stream(stream: Events, receipt: Receipt, response: Option<serde_json::Value>) -> Events {
     Box::pin(futures_util::stream::unfold(
         (stream, Some(receipt), response),
         |(mut stream, mut receipt, response)| async move {
@@ -110,10 +115,10 @@ fn audited_stream(stream: Events, receipt: Receipt, response: bool) -> Events {
                             (stream, None, response),
                         ));
                     }
-                    let terminal = response
+                    let terminal = response.is_some()
                         && event.data.as_ref().is_some_and(|data| {
                             serde_json::from_str::<serde_json::Value>(data).is_ok_and(|value| {
-                                value.get("id").is_some()
+                                value.get("id") == response.as_ref()
                                     && (value.get("result").is_some()
                                         || value.get("error").is_some())
                             })
@@ -131,7 +136,7 @@ fn audited_stream(stream: Events, receipt: Receipt, response: bool) -> Events {
                 }
                 None => {
                     if let Some(receipt) = receipt.take() {
-                        let outcome = if response {
+                        let outcome = if response.is_some() {
                             Outcome::Transport
                         } else {
                             Outcome::Completed
@@ -261,7 +266,7 @@ impl<C: StreamableHttpClient + Sync> StreamableHttpClient for Audited<C> {
             .get_stream_with_max_sse_event_size(uri, session, last, token, headers, size)
             .await
         {
-            Ok(stream) => Ok(audited_stream(stream, receipt, false)),
+            Ok(stream) => Ok(audited_stream(stream, receipt, None)),
             Err(error) => {
                 let _ = receipt.finish(classify(&error)).await;
                 Err(error)

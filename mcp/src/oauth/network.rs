@@ -7,7 +7,9 @@ use rmcp::transport::auth::{
 /// 用于所有discovery/registration/code/refresh请求；可由可靠审计端口替换。
 #[derive(Clone)]
 pub struct Network {
+    /// 可信用户是否允许内网或回环目标；每次OAuth请求仍单独解析和校验地址。
     pub allow_private: bool,
+    /// 正式宿主的逐请求可靠审计端口；独立协议测试可明确省略。
     pub audit: Option<crate::audit::Port>,
 }
 impl OAuthHttpClient for Network {

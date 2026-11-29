@@ -135,5 +135,6 @@ MCP的POST、GET/SSE、DELETE及OAuth发现、注册、授权码、refresh逐请
 才准许发送，结果与流结束分别提交终态；stdio进程没有伪造的HTTP记录。
 OAuth边缘提供真实HTTP状态与消费字节；MCP SDK解析边缘提供协议结果投影，
 SDK隐藏的成功HTTP状态及原始编码字节保持未知，禁止合成为虚假计数。
+审计进度可选计数在JSON中为`null`，检视显示`Unknown`；真实零字节保留数字0。
 Bearer与token登记到原脱敏表，授权码、Cookie、敏感URL和原始SDK错误不写日志。
 审计查询、内容采集范围与导出沿应用网络审计设置，不新建旁路日志
