@@ -43,11 +43,21 @@ fn retrieval_configuration_and_runnable_example_are_strict() {
 }
 
 async fn request(socket: &mut TcpStream) -> serde_json::Value {
+    optional_request(socket)
+        .await
+        .expect("服务端需要完整HTTP请求")
+}
+
+// 总超时可能在写出请求之前关闭连接；仅超时夹具接受该传输结果。
+// 其余用例仍经request要求完整请求，避免取消路径放宽正常协议断言。
+async fn optional_request(socket: &mut TcpStream) -> Option<serde_json::Value> {
     let mut bytes = Vec::new();
     loop {
         let mut chunk = [0; 4096];
         let n = socket.read(&mut chunk).await.unwrap();
-        assert!(n > 0);
+        if n == 0 {
+            return None;
+        }
         bytes.extend_from_slice(&chunk[..n]);
         if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
             let header = String::from_utf8_lossy(&bytes[..end]);
@@ -61,7 +71,7 @@ async fn request(socket: &mut TcpStream) -> serde_json::Value {
                 .unwrap();
             if bytes.len() >= end + 4 + size {
                 assert!(!header.to_ascii_lowercase().contains("authorization:"));
-                return serde_json::from_slice(&bytes[end + 4..end + 4 + size]).unwrap();
+                return Some(serde_json::from_slice(&bytes[end + 4..end + 4 + size]).unwrap());
             }
         }
     }
@@ -520,13 +530,29 @@ async fn embedding_dimension_timeout_cancel_and_budget_errors_are_observable() {
             let url = format!("http://{}/embeddings", listener.local_addr().unwrap());
             let (runtime, semantic) = setup(&url).await;
             let config = model(&url);
+            let (cancel_ready, cancel_received) = tokio::sync::oneshot::channel();
             let server = tokio::task::spawn_local(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 request(&mut socket).await;
                 response(&mut socket, embedding_reply(&[1.0])).await;
-                for _ in 0..2 {
+                loop {
                     let (mut socket, _) = listener.accept().await.unwrap();
-                    request(&mut socket).await;
+                    let Some(body) = optional_request(&mut socket).await else {
+                        // 30ms总超时关闭尚未写完的连接也是有效回收。
+                        continue;
+                    };
+                    let cancelling = body["input"] == "cancel-fixture";
+                    if cancelling {
+                        cancel_ready.send(()).unwrap();
+                        let mut byte = [0];
+                        assert_eq!(
+                            socket.read(&mut byte).await.unwrap(),
+                            0,
+                            "取消必须关闭真实socket"
+                        );
+                        break;
+                    }
+                    assert_eq!(body["input"], "timeout-fixture");
                     let mut byte = [0];
                     assert_eq!(
                         socket.read(&mut byte).await.unwrap(),
@@ -551,7 +577,7 @@ async fn embedding_dimension_timeout_cancel_and_budget_errors_are_observable() {
                 .embed(
                     &runtime.store,
                     &timed,
-                    "fixture".into(),
+                    "timeout-fixture".into(),
                     CancellationToken::new(),
                 )
                 .await
@@ -563,12 +589,12 @@ async fn embedding_dimension_timeout_cancel_and_budget_errors_are_observable() {
             let cancel = CancellationToken::new();
             let stopping = cancel.clone();
             tokio::task::spawn_local(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                cancel_received.await.unwrap();
                 stopping.cancel();
             });
             assert_eq!(
                 semantic
-                    .embed(&runtime.store, &config, "fixture".into(), cancel)
+                    .embed(&runtime.store, &config, "cancel-fixture".into(), cancel)
                     .await
                     .unwrap_err(),
                 Error::Cancelled
