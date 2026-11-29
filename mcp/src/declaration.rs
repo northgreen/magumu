@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, ComponentValue)]
 #[component_value(name = "mcp.server_declaration", version = 1)]
 pub struct Declaration {
+    /// 明确选择OAuth时的公开客户端身份及scope。
+    pub oauth: Option<crate::oauth::Settings>,
     /// 是否允许在持久静态配置启动时自动连接。
     pub enabled: bool,
     /// 原始传输选择，与协议生命周期相互独立。
@@ -52,6 +54,7 @@ impl TryFrom<ServerSettings> for Declaration {
             Connection::StreamableHttp(settings) => Transport::StreamableHttp { settings },
         };
         Ok(Self {
+            oauth: settings.oauth,
             enabled: settings.enabled,
             connection,
         })
@@ -78,6 +81,7 @@ impl From<Declaration> for ServerSettings {
             Transport::StreamableHttp { settings } => Connection::StreamableHttp(settings),
         };
         Self {
+            oauth: declaration.oauth,
             enabled: declaration.enabled,
             connection,
         }

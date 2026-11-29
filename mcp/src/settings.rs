@@ -15,6 +15,9 @@ pub struct Settings {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServerSettings {
+    /// HTTP服务器的显式OAuth设置，缺省只使用匿名或环境Bearer。
+    #[serde(default)]
+    pub oauth: Option<crate::oauth::Settings>,
     /// 明确开启时才在应用启动连接；缺省停用，仍可由用户命令选择。
     #[serde(default)]
     pub enabled: bool,
@@ -51,7 +54,8 @@ impl Connection {
 }
 
 /// HTTP连接声明；URL禁止内嵌凭据，Bearer只能使用环境引用。
-#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema, composition_compat::ComponentValue)]
+#[component_value(name = "mcp.http_settings", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct HttpSettings {
     /// 完整服务器URL；拒绝userinfo、query及fragment。
@@ -83,7 +87,10 @@ impl std::fmt::Debug for HttpSettings {
 }
 
 /// MCP生命周期：旧版握手与逐请求发现协议明确区分。
-#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(
+    Clone, Debug, Default, Deserialize, Serialize, JsonSchema, composition_compat::ComponentValue,
+)]
+#[component_value(name = "mcp.lifecycle", version = 1)]
 #[serde(rename_all = "snake_case")]
 pub enum Lifecycle {
     /// 兼容采用initialize的服务器。

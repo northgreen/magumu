@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
 };
@@ -33,6 +34,9 @@ pub struct Bridge {
     store: AttachmentStore,
     servers: RefCell<BTreeMap<String, Connected>>,
     notify: Arc<tokio::sync::Notify>,
+    oauth_root: RefCell<Option<PathBuf>>,
+    pending_oauth: RefCell<BTreeMap<String, crate::oauth::Pending>>,
+    authorization: RefCell<BTreeMap<String, Arc<crate::oauth::Authorized>>>,
 }
 impl Bridge {
     /// 准备独立传输候选；复用相同发现、批准和受管工具执行链。
@@ -72,7 +76,102 @@ impl Bridge {
             store,
             servers: RefCell::new(BTreeMap::new()),
             notify: Arc::new(tokio::sync::Notify::new()),
+            oauth_root: RefCell::new(None),
+            pending_oauth: RefCell::new(BTreeMap::new()),
+            authorization: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// 组合根指定专用私有token目录，不能由远端声明提供路径。
+    pub fn set_oauth_root(&self, root: PathBuf) {
+        *self.oauth_root.borrow_mut() = Some(root);
+    }
+
+    /// 显式开始授权并返回给可信用户的URL，不自动启动浏览器。
+    pub async fn login(
+        &self,
+        server: String,
+        settings: &crate::HttpSettings,
+        oauth: &crate::oauth::Settings,
+        cancel: &CancellationToken,
+    ) -> Result<String> {
+        let root = self
+            .oauth_root
+            .borrow()
+            .clone()
+            .ok_or_else(|| Error::Configuration("MCP OAuth私有存储根尚未装配".into()))?;
+        let domain = format!("{server}\n{}", settings.endpoint);
+        let pending = crate::oauth::Pending::begin(
+            settings,
+            oauth,
+            root,
+            &domain,
+            cancel,
+            Arc::new(crate::oauth::network::Network {
+                allow_private: settings.allow_private,
+            }),
+        )
+        .await
+        .map_err(protocol)?;
+        let url = pending.authorization_url().to_owned();
+        self.pending_oauth.borrow_mut().insert(server, pending);
+        Ok(url)
+    }
+
+    /// 等待用户本地回调，成功后只保存授权能力，不自动扩大工具白名单。
+    pub async fn authorize(&self, server: &str, cancel: &CancellationToken) -> Result<()> {
+        let pending = self
+            .pending_oauth
+            .borrow_mut()
+            .remove(server)
+            .ok_or_else(|| Error::Unknown("MCP待决授权".into()))?;
+        let authorized = pending.finish(cancel).await.map_err(protocol)?;
+        self.authorization
+            .borrow_mut()
+            .insert(server.into(), authorized);
+        Ok(())
+    }
+
+    /// 先关闭服务器并撤回工具，再销毁待决state、listener及持久token。
+    pub async fn logout(&self, server: &str) -> Result<()> {
+        self.pending_oauth.borrow_mut().remove(server);
+        if self.servers.borrow().contains_key(server) {
+            self.close(server).await?;
+        }
+        let authorization = self.authorization.borrow_mut().remove(server);
+        if let Some(authorization) = authorization {
+            authorization.logout().await.map_err(protocol)?;
+        }
+        Ok(())
+    }
+
+    /// OAuth授权完成后的HTTP准备复用同一个候选与注册所有权。
+    pub async fn prepare_authorized(
+        &self,
+        server: String,
+        settings: &crate::HttpSettings,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolSpec>> {
+        self.check_identity(&server)?;
+        if settings.bearer_env.is_some() {
+            return Err(Error::Configuration("OAuth与环境Bearer互斥".into()));
+        }
+        let authorization = self
+            .authorization
+            .borrow()
+            .get(&server)
+            .cloned()
+            .ok_or_else(|| Error::PermissionDenied("请先显式完成MCP OAuth授权".into()))?;
+        let inner = crate::http::client(settings).await.map_err(protocol)?;
+        let transport = crate::oauth::transport::Transport {
+            inner,
+            authorization,
+        };
+        let session =
+            Session::connect_http_with_client(settings, transport, cancel, self.notify.clone())
+                .await
+                .map_err(protocol)?;
+        self.accept(server, session, cancel).await
     }
 
     /// 调用方必须已批准服务器启动声明；仅发布候选，不扩张角色白名单。
@@ -228,6 +327,7 @@ impl Bridge {
 
     /// 应用退役时逐项关闭；没有自动重放或后台重连。
     pub async fn close_all(&self) -> Result<()> {
+        self.pending_oauth.borrow_mut().clear();
         let servers: Vec<_> = self.servers.borrow().keys().cloned().collect();
         let mut failure = None;
         for server in servers {

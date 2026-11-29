@@ -4,8 +4,10 @@
 //! 均经过宿主工具执行器。服务器说明和返回内容始终作为不可信外部数据。
 pub mod bridge;
 pub mod component;
+pub mod declaration;
 pub mod http;
 pub mod material;
+pub mod oauth;
 mod settings;
 
 use rmcp::{
@@ -48,6 +50,12 @@ pub enum Error {
     Protocol,
     /// 连接关闭时底层任务失败。
     Shutdown,
+    /// OAuth元数据、授权码或刷新失败；绝无SDK原始错误内容。
+    Authentication,
+    /// 回环回调的Host、路径、state或issuer不匹配。
+    Callback,
+    /// 私有凭据存储权限、I/O或刷新互斥失败。
+    CredentialStorage,
 }
 
 impl std::fmt::Display for Error {

@@ -39,6 +39,35 @@ impl Handler {
         let args: Vec<_> = tokens.iter().map(|token| token.value.as_str()).collect();
         let invalid = || magumu_agent::Error::InvalidArguments(syntax().usage());
         let output = match args.as_slice() {
+            ["/mcp", "login", server] => self.mcp.login((*server).into()).await?.map(|url| {
+                format!("在浏览器手动打开以下授权地址，再执行/mcp authorize {server}。\n{url}")
+            }),
+            ["/mcp", "authorize", server] => self
+                .mcp
+                .authorize((*server).into())
+                .await?
+                .map(|()| "OAuth授权完成，可显式open服务器".into()),
+            ["/mcp", "logout", server] => self
+                .mcp
+                .logout((*server).into())
+                .await?
+                .map(|()| "OAuth授权已撤回，工具与凭据已回收".into()),
+            ["/mcp", "load", server, path] => {
+                match super::declarations::load((*path).into()).await {
+                    Ok(declaration) => self
+                        .mcp
+                        .load((*server).into(), declaration)
+                        .await?
+                        .map(tools),
+                    Err(error) => Err(error),
+                }
+            }
+            ["/mcp", "save", server, path] => match self.mcp.declaration((*server).into()).await? {
+                Ok(declaration) => super::declarations::save((*path).into(), declaration)
+                    .await
+                    .map(|()| "MCP声明已保存，凭据仅含环境引用".into()),
+                Err(error) => Err(error),
+            },
             ["/mcp", "list"] => Ok(format!(
                 "已声明服务器：\n{}",
                 self.mcp.servers().await?.join("\n")
@@ -189,7 +218,15 @@ fn syntax() -> CommandSyntax {
         arguments: vec![literal("list")],
         ..Default::default()
     }];
-    for action in ["open", "approve", "refresh", "close"] {
+    for action in [
+        "open",
+        "approve",
+        "refresh",
+        "close",
+        "login",
+        "authorize",
+        "logout",
+    ] {
         routes.push(Route {
             arguments: vec![literal(action), server()],
             ..Default::default()
@@ -201,6 +238,16 @@ fn syntax() -> CommandSyntax {
                 literal(action),
                 server(),
                 ArgumentSpec::required("游标", ArgumentKind::Text).optional(),
+            ],
+            ..Default::default()
+        });
+    }
+    for action in ["load", "save"] {
+        routes.push(Route {
+            arguments: vec![
+                literal(action),
+                server(),
+                ArgumentSpec::required("声明文件", ArgumentKind::Text),
             ],
             ..Default::default()
         });
