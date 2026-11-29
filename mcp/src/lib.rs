@@ -6,6 +6,7 @@ pub mod audit;
 pub mod audit_client;
 pub mod bridge;
 pub mod component;
+pub mod external;
 pub use magumu_mcp_protocol::declaration;
 pub mod http;
 pub mod material;
@@ -258,3 +259,4 @@ async fn request<T>(
         result = pending => result.map_err(|_| Error::Protocol),
     }
 }
+pub mod remote;

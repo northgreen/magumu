@@ -1,0 +1,11 @@
+[package]
+name = "magumu_mcp_module"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+composition_native = { path = "../compat-native" }
+magumu_mcp = { path = "../mcp" }

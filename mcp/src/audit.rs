@@ -8,6 +8,47 @@ use magumu_agent::{
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
+use std::rc::Rc;
+use magumu_agent::module_capabilities::audit::AuditClient;
+
+#[derive(Clone)]
+enum Owner {
+    Host(Application),
+    Module(AuditClient, Rc<tokio::sync::Mutex<()>>),
+}
+struct Client {
+    owner: Owner,
+    native: Option<NetworkAuditClient>,
+}
+impl Client {
+    async fn capture(&self, id: u64, direction: Direction, bytes: Vec<u8>) {
+        match &self.owner {
+            Owner::Host(_) => { let _ = self.native.as_ref().unwrap().capture(id, direction, bytes).await; }
+            Owner::Module(client, lock) => {
+                let _guard = lock.lock().await;
+                let _ = client.capture(id, direction, bytes).await;
+            }
+        }
+    }
+    async fn register_secret(&self, secret: String) -> composition_compat::Result<Result<(), audit::Failure>> {
+        match &self.owner {
+            Owner::Host(_) => self.native.as_ref().unwrap().register_secret(secret).await,
+            Owner::Module(client, lock) => {
+                let _guard = lock.lock().await;
+                client.register_secret(secret).await
+            }
+        }
+    }
+    async fn finish(&self, id: u64, outcome: Outcome, progress: Progress) -> composition_compat::Result<Result<(), audit::Failure>> {
+        match &self.owner {
+            Owner::Host(_) => self.native.as_ref().unwrap().finish(id, outcome, progress).await,
+            Owner::Module(client, lock) => {
+                let _guard = lock.lock().await;
+                client.finish(id, outcome, progress).await
+            }
+        }
+    }
+}
 
 /// SDK线程可克隆的有限通道；内部没有Rc或unsafe Send。
 #[derive(Clone)]
@@ -46,6 +87,13 @@ impl Worker {
 impl Port {
     /// 必须在原Application的LocalSet内安装，审计状态仍由原组件持有。
     pub fn install(app: Application) -> (Self, Worker) {
+        Self::install_owner(Owner::Host(app))
+    }
+    /// 外置组件的专属在途审计 pump；客户端只使用 pump 本次上下文。
+    pub fn install_remote(client: AuditClient) -> (Self, Worker) {
+        Self::install_owner(Owner::Module(client, Rc::new(tokio::sync::Mutex::new(()))))
+    }
+    fn install_owner(owner: Owner) -> (Self, Worker) {
         let (sender, mut receiver) = mpsc::channel::<Begin>(32);
         let cancel = CancellationToken::new();
         let shutdown = cancel.clone();
@@ -64,7 +112,7 @@ impl Port {
                             let _ = request.answer.send(Err(crate::Error::Protocol));
                             continue;
                         };
-                        let app = app.clone();
+                        let app = owner.clone();
                         let cancel = shutdown.clone();
                         requests.spawn_local(async move {
                             let _permit = permit;
@@ -134,7 +182,7 @@ impl Receipt {
             .map_err(|_| crate::Error::Protocol)
     }
 }
-async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
+async fn run(app: Owner, begin: Begin, cancel: CancellationToken) {
     let result = initialize(&app, &begin).await;
     let Ok((scope, client, id)) = result else {
         let _ = begin.answer.send(Err(crate::Error::Protocol));
@@ -142,7 +190,7 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
     };
     let (sender, mut events) = mpsc::channel(8);
     if begin.answer.send(Ok(Receipt { sender })).is_err() {
-        let _ = scope.close().await;
+        if let Some(scope) = scope { let _ = scope.close().await; }
         return;
     }
     let mut progress = Progress {
@@ -190,22 +238,34 @@ async fn run(app: Application, begin: Begin, cancel: CancellationToken) {
                     Ok(Ok(())) => Ok(()),
                     _ => Err(crate::Error::Protocol),
                 };
-                let cleanup = scope.close().await;
+                let cleanup = match scope { Some(scope) => scope.close().await, None => Ok(()) };
                 let _ = answer.send(result.and(cleanup.map_err(|_| crate::Error::Protocol)));
                 return;
             }
             None => {
                 let _ = client.finish(id, Outcome::Cancelled, progress).await;
-                let _ = scope.close().await;
+                if let Some(scope) = scope { let _ = scope.close().await; }
                 return;
             }
         }
     }
 }
 async fn initialize(
-    app: &Application,
+    owner: &Owner,
     begin: &Begin,
-) -> Result<(composition_host::Scope, NetworkAuditClient, u64), crate::Error> {
+) -> Result<(Option<composition_host::Scope>, Client, u64), crate::Error> {
+    if let Owner::Module(client, lock) = owner {
+        let _guard = lock.lock().await;
+        let id = client.begin(Start {
+            purpose: begin.purpose,
+            route: begin.route.clone(),
+            correlation: Correlation::default(),
+            sent_bytes: (begin.purpose != Purpose::Mcp).then_some(begin.bytes),
+        }).await.map_err(|_| crate::Error::Protocol)?
+            .map_err(|_| crate::Error::Protocol)?;
+        return Ok((None, Client { owner: owner.clone(), native: None }, id));
+    }
+    let Owner::Host(app) = owner else { unreachable!() };
     let scope = app
         .scope("mcp.http.audit", vec![audit::INTERFACE.into()])
         .await
@@ -231,7 +291,7 @@ async fn initialize(
     }
     .await;
     match result {
-        Ok((client, id)) => Ok((scope, client, id)),
+        Ok((client, id)) => Ok((Some(scope), Client { owner: owner.clone(), native: Some(client) }, id)),
         Err(error) => {
             let _ = scope.close().await;
             Err(error)

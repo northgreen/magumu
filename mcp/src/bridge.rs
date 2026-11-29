@@ -21,11 +21,11 @@ use tokio_util::sync::CancellationToken;
 /// 一个精确服务器连接，旧工具始终持有旧槽，禁止同名漂移。
 type Slot = Rc<RwLock<Option<Session>>>;
 
-struct Connected {
-    session: Slot,
+pub(crate) struct Connected {
+    pub(crate) session: Slot,
     registrations: BTreeMap<String, Registration>,
-    candidates: BTreeMap<String, ToolSpec>,
-    revision: Rc<Cell<u64>>,
+    pub(crate) candidates: BTreeMap<String, ToolSpec>,
+    pub(crate) revision: Rc<Cell<u64>>,
 }
 
 /// 由受管MCP组件持有；工具代次完全复用Tools的注册回执。
@@ -35,10 +35,11 @@ struct PendingOAuth {
 }
 /// 组合根注入的MCP管理边缘；复用原工具目录、附件和应用作用域权威。
 pub struct Bridge {
-    tools: Tools,
-    store: AttachmentStore,
-    servers: RefCell<BTreeMap<String, Connected>>,
-    notify: Arc<tokio::sync::Notify>,
+    tools: Option<Tools>,
+    store: Option<AttachmentStore>,
+    pub(crate) remote: Option<crate::remote::Host>,
+    pub(crate) servers: RefCell<BTreeMap<String, Connected>>,
+    pub(crate) notify: Arc<tokio::sync::Notify>,
     oauth_root: RefCell<Option<PathBuf>>,
     pending_oauth: RefCell<BTreeMap<String, PendingOAuth>>,
     authorization: RefCell<BTreeMap<String, Arc<crate::oauth::Authorized>>>,
@@ -48,6 +49,28 @@ pub struct Bridge {
     groups: RefCell<BTreeMap<String, composition_host::Scope>>,
 }
 impl Bridge {
+    /// 模块侧只保存拥有型服务引用，所有宿主资源仍归原 Application。
+    pub fn remote(host: crate::remote::Host) -> Self {
+        Self {
+            tools: None,
+            store: None,
+            remote: Some(host),
+            servers: RefCell::new(BTreeMap::new()),
+            notify: Arc::new(tokio::sync::Notify::new()),
+            oauth_root: RefCell::new(None),
+            pending_oauth: RefCell::new(BTreeMap::new()),
+            authorization: RefCell::new(BTreeMap::new()),
+            audit: RefCell::new(None),
+            audit_worker: RefCell::new(None),
+            application: RefCell::new(None),
+            groups: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    /// 注入专属审计 pump；其受管请求必须覆盖全部传输生存期。
+    pub fn remote_audit(&self, port: crate::audit::Port) {
+        *self.audit.borrow_mut() = Some(port);
+    }
     /// 准备独立传输候选；复用相同发现、批准和受管工具执行链。
     pub async fn prepare(
         &self,
@@ -88,13 +111,17 @@ impl Bridge {
     }
     /// 发布批准后的受管工具服务；不执行远端工具。
     pub async fn ready(&self) -> Result<()> {
-        self.tools.ready().await
+        match &self.tools {
+            Some(tools) => tools.ready().await,
+            None => Ok(()),
+        }
     }
     /// 只接收组合根的目录和附件，不创建Application或Coordinator。
     pub fn new(tools: Tools, store: AttachmentStore) -> Self {
         Self {
-            tools,
-            store,
+            tools: Some(tools),
+            store: Some(store),
+            remote: None,
             servers: RefCell::new(BTreeMap::new()),
             notify: Arc::new(tokio::sync::Notify::new()),
             oauth_root: RefCell::new(None),
@@ -118,6 +145,9 @@ impl Bridge {
     /// 只登记候选能力组，批准权仍归Coordinator与Journal。
     pub async fn publish_group(&self, server: &str) -> Result<u64> {
         use magumu_agent::capability::{Definition, Member, service};
+        if let Some(remote) = &self.remote {
+            return remote.publish_group(server, self).await;
+        }
         let app = self
             .application
             .borrow()
@@ -372,6 +402,9 @@ impl Bridge {
 
     /// 显式批准当前候选；remote hints永远不能成为自动授权规则。
     pub fn approve(&self, server: &str) -> Result<Vec<ToolSpec>> {
+        let tools = self.tools.as_ref().ok_or_else(|| {
+            Error::InvalidTransition("外置MCP须使用受管异步批准".into())
+        })?;
         let mut servers = self.servers.borrow_mut();
         let connected = servers
             .get_mut(server)
@@ -388,20 +421,19 @@ impl Bridge {
             if connected.registrations.contains_key(remote) {
                 continue;
             }
-            let registration = self.tools.register(
+            let registration = tools.register(
                 spec.clone(),
                 RemoteTool {
                     session: connected.session.clone(),
                     remote: remote.clone(),
                     server: server.into(),
-                    store: self.store.clone(),
+                    store: self.store.clone().ok_or(Error::Interrupted)?,
                     revision: connected.revision.clone(),
                 },
             )?;
             connected.registrations.insert(remote.clone(), registration);
         }
-        Ok(self
-            .tools
+        Ok(tools
             .snapshot()
             .into_iter()
             .filter(|spec| {
@@ -436,6 +468,11 @@ impl Bridge {
             (specs, changed)
         };
         let published = self.groups.borrow().contains_key(server);
+        if let Some(remote) = &self.remote {
+            let candidates = self.servers.borrow().get(server)
+                .ok_or(Error::Interrupted)?.candidates.clone();
+            remote.refresh(server, &candidates).await?;
+        }
         if changed && published {
             self.publish_group(server).await?;
         }
@@ -467,6 +504,9 @@ impl Bridge {
 
     /// 先撤回目录，后排空已接受请求并关闭真实进程；失败保持明确错误。
     pub async fn close(&self, server: &str) -> Result<()> {
+        if let Some(remote) = &self.remote {
+            remote.close(server).await?;
+        }
         let group = self.groups.borrow_mut().remove(server);
         if let Some(group) = group {
             group
@@ -518,7 +558,7 @@ impl Bridge {
     }
 }
 
-async fn discover(
+pub(crate) async fn discover(
     server: &str,
     session: &Session,
     cancel: &CancellationToken,
@@ -645,7 +685,7 @@ impl Tool for RemoteTool {
     }
 }
 
-fn convert(result: CallToolResult, store: &AttachmentStore, server: &str) -> Result<ToolOutput> {
+pub(crate) fn convert(result: CallToolResult, store: &AttachmentStore, server: &str) -> Result<ToolOutput> {
     if result.is_error == Some(true) {
         return Err(Error::InvalidOutput("MCP远端工具报告isError".into()));
     }

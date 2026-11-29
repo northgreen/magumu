@@ -12,7 +12,6 @@ magumu_knowledge = { path = "../knowledge" }
 magumu_agent.workspace = true
 magumu_i18n.workspace = true
 magumu_acp = { path = "../acp" }
-magumu_mcp = { path = "../mcp" }
 magumu_tui.workspace = true
 magumu_tool_presenter = { path = "../tool-presenter" }
 composition_core.workspace = true
@@ -32,6 +31,7 @@ tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 
 [dev-dependencies]
+magumu_mcp = { path = "../mcp" }
 agent-client-protocol = "=5.6.1"
 reqwest.workspace = true
 base64 = "0.22"

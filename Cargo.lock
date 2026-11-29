@@ -2267,6 +2267,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "magumu_mcp_module"
+version = "0.1.0"
+dependencies = [
+ "composition_native",
+ "magumu_mcp",
+]
+
+[[package]]
 name = "magumu_mcp_protocol"
 version = "0.1.0"
 dependencies = [

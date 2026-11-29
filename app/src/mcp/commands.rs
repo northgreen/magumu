@@ -2,7 +2,7 @@
 use composition_compat::{
     ExportObject, GuestContext, LocalExecutor, ObjectRef, component_interface,
 };
-use magumu_mcp::component::McpServiceClient;
+use magumu_mcp_protocol::service::McpServiceClient;
 use magumu_tui::{
     SlashCommand,
     command_syntax::{ArgumentKind, ArgumentSpec, CommandSyntax, Entity, Route},
@@ -46,14 +46,14 @@ impl Handler {
                 format!(
                     "候选能力 {} revision={revision}；\
                     显式group-approve后才发布",
-                    magumu_mcp::bridge::group_name(server)
+                    magumu_mcp_protocol::identity::group_name(server)
                 )
             }),
             ["/mcp", "group-approve", server, revision] => match revision.parse::<u64>() {
                 Ok(revision) => self
                     .client
                     .command(magumu_agent::Command::ApproveCapability {
-                        name: magumu_mcp::bridge::group_name(server),
+                        name: magumu_mcp_protocol::identity::group_name(server),
                         revision,
                     })
                     .await
@@ -63,7 +63,7 @@ impl Handler {
             ["/mcp", "group-revoke", server] => self
                 .client
                 .command(magumu_agent::Command::RevokeCapability {
-                    name: magumu_mcp::bridge::group_name(server),
+                    name: magumu_mcp_protocol::identity::group_name(server),
                 })
                 .await
                 .map(|_| "能力撤销已通过Journal确认".into()),

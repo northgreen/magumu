@@ -3,5 +3,7 @@
 pub mod declaration;
 pub mod material;
 pub mod oauth;
+pub mod service;
+pub mod identity;
 mod settings;
 pub use settings::{Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings};

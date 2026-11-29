@@ -28,6 +28,7 @@ members = [
     "mcp-protocol",
     "mcp",
     "i18n",
+    "mcp-module",
 ]
 resolver = "3"
 
