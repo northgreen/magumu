@@ -97,6 +97,13 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
                 record.start.correlation.session,
                 record.retry
             )));
+            lines.push(Line::from(format!(
+                "  project={:?} {} started={} finished={:?} phase={} sent={:?} send_invoked={} chunks={}",
+                record.start.correlation.project, record.start.route,
+                record.started_ms, record.finished_ms, record.progress.phase,
+                record.progress.sent_bytes, record.progress.send_invoked,
+                record.progress.chunks,
+            )));
         }
         lines
     };

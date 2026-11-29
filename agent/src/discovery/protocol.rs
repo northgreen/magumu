@@ -44,11 +44,7 @@ impl Discovery {
             cancellation.object,
             context,
         )?;
-        let result = tokio::select! {
-            biased;
-            _ = cancel.wait() => Err(crate::Error::Cancelled),
-            result = super::http::discover_audited(request, Some(&self.audit)) => result,
-        };
+        let result = super::http::discover_audited(request, Some(&self.audit), Some(&cancel)).await;
         Ok(result)
     }
 }

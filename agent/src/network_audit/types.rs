@@ -58,6 +58,7 @@ pub enum Purpose {
     /// 由受管MCP客户端登记的HTTP请求。
     Mcp,
     /// 由受管认证客户端登记的HTTP请求。
+    #[serde(rename = "oauth")]
     OAuth,
 }
 
@@ -129,6 +130,12 @@ pub enum Outcome {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "network.audit_progress", version = 1)]
 pub struct Progress {
+    /// 已调用真实HTTP发送入口；尚未连接成功也可为true。
+    #[serde(default)]
+    pub send_invoked: bool,
+    /// 应用层编码请求字节数，不含HTTP头及framing。
+    #[serde(default)]
+    pub sent_bytes: Option<u64>,
     /// HTTP状态码。
     pub status: Option<u16>,
     /// 已消费响应字节数，不含HTTP framing。

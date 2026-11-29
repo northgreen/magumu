@@ -3,6 +3,46 @@ use crate::{HttpModel, HttpModelSettings, Model, ModelRequest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
+#[test]
+fn oauth_nested_json_and_url_credentials_are_redacted_but_normal_body_remains() {
+    let raw = serde_json::json!({
+        "access_token": "OAUTH_ACCESS", "refresh_token": "OAUTH_REFRESH",
+        "code": "OAUTH_CODE", "client_secret": "CLIENT_SECRET",
+        "token_type": "Bearer", "expires_in": 300,
+        "scope": "ordinary scope",
+        "description": "ordinary body https://user:PASS@host/token?access_token=URL_TOKEN&safe=ordinary#fragment",
+        "nested": "{\"access_token\":\"NESTED_TOKEN\",\"ordinary\":\"visible\"}",
+        "echo": "OAUTH_ACCESS OAUTH_REFRESH OAUTH_CODE CLIENT_SECRET",
+        "unknown_token": "UNKNOWN_TOKEN",
+        "image": "IMAGE_BYTES", "opaque": "OPAQUE_BYTES",
+    });
+    let body =
+        content::project_body(&serde_json::to_vec(&raw).unwrap(), Purpose::OAuth, &[]).unwrap();
+    for secret in [
+        "OAUTH_ACCESS",
+        "OAUTH_REFRESH",
+        "OAUTH_CODE",
+        "CLIENT_SECRET",
+        "NESTED_TOKEN",
+        "URL_TOKEN",
+        "UNKNOWN_TOKEN",
+        "IMAGE_BYTES",
+        "OPAQUE_BYTES",
+        "user:PASS",
+    ] {
+        assert!(!body.contains(secret), "leaked sentinel");
+    }
+    for ordinary in [
+        "ordinary scope",
+        "ordinary body",
+        "safe=ordinary",
+        "visible",
+    ] {
+        assert!(body.contains(ordinary));
+    }
+    assert!(content::project_body(b"{\"unrecognized\":\"secret\"}", Purpose::OAuth, &[]).is_err());
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn explicit_body_mode_preserves_normal_text_and_complete_tool_arguments() {
     tokio::task::LocalSet::new().run_until(async {

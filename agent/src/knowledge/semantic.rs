@@ -193,6 +193,7 @@ async fn bounded_response<T: serde::de::DeserializeOwned>(
             .json(crate::network_audit::Direction::Request, bytes)
             .await;
     }
+    meter.sending(&request);
     let mut response = request
         .send()
         .await

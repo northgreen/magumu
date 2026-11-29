@@ -63,7 +63,19 @@ impl Settings {
     }
 }
 
-type Shared = Arc<Mutex<store::Store>>;
+#[derive(Clone)]
+struct Shared {
+    data: Arc<Mutex<store::Store>>,
+    slots: Arc<tokio::sync::Semaphore>,
+}
+impl Shared {
+    fn new(store: store::Store) -> Self {
+        Self {
+            data: Arc::new(Mutex::new(store)),
+            slots: Arc::new(tokio::sync::Semaphore::new(32)),
+        }
+    }
+}
 /// 审计权威；磁盘操作在有界阻塞任务内串行，原始网络字节从未进入存储。
 #[derive(composition_host::Component)]
 pub struct NetworkAudit {
@@ -257,8 +269,16 @@ async fn work<T: Send + 'static>(
     store: Shared,
     operation: impl FnOnce(&mut store::Store) -> std::result::Result<T, Failure> + Send + 'static,
 ) -> std::result::Result<T, Failure> {
+    // 后端最多32项已接受阻塞工作；终态等待空位，禁止因队列满而丢回执。
+    let permit = store
+        .slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| Failure::Capacity)?;
     tokio::task::spawn_blocking(move || {
-        let mut store = store.lock().map_err(|_| Failure::Storage)?;
+        let _permit = permit;
+        let mut store = store.data.lock().map_err(|_| Failure::Storage)?;
         operation(&mut store)
     })
     .await
@@ -295,7 +315,7 @@ pub async fn install_with_secrets(
     .map_err(|_| Error::Io("network audit startup failed".into()))?;
     application
         .install::<NetworkAudit>(NetworkAuditInputs {
-            store: Arc::new(Mutex::new(store)),
+            store: Shared::new(store),
             mode,
             admission: Arc::new(tokio::sync::Semaphore::new(32)),
             rejected: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -321,12 +341,17 @@ fn bridge(_: composition_compat::Error) -> Error {
 }
 
 mod client;
+pub(crate) use client::next_request;
 pub use client::{Client, Meter, correlate, correlation, observe};
 #[cfg(test)]
 mod body_tests;
 #[cfg(test)]
 mod content_tests;
 #[cfg(test)]
+mod fault_tests;
+#[cfg(test)]
 mod hardening_tests;
+#[cfg(test)]
+mod lifecycle_tests;
 #[cfg(test)]
 mod tests;

@@ -133,14 +133,19 @@ impl Store {
         file.write_all(&bytes).map_err(|_| Failure::Storage)?;
         file.sync_all().map_err(|_| Failure::Storage)?;
         #[cfg(unix)]
-        File::open(directory)
-            .and_then(|file| file.sync_all())
-            .map_err(|_| Failure::Storage)?;
+        {
+            File::open(directory)
+                .and_then(|file| file.sync_all())
+                .map_err(|_| Failure::Storage)?;
+            File::open(parent)
+                .and_then(|file| file.sync_all())
+                .map_err(|_| Failure::Storage)?;
+        }
         Ok(())
     }
     pub fn body(&mut self, id: u64, index: u32) -> Result<BodyPage, Failure> {
         self.prune(false)?;
-        let record = self.records.get(&id).ok_or(Failure::Stale)?;
+        let record = self.records.get(&id).cloned().ok_or(Failure::Stale)?;
         if index >= record.body_parts {
             return Ok(BodyPage {
                 part: None,
@@ -148,7 +153,21 @@ impl Store {
                 gap: record.content_gap,
             });
         }
-        let part = if let Some(root) = &self.root {
+        let part = match self.read_part(id, index) {
+            Ok(part) => part,
+            Err(failure) => {
+                self.content_gap(id)?;
+                return Err(failure);
+            }
+        };
+        Ok(BodyPage {
+            part: Some(part),
+            gap: record.content_gap,
+            next: (index + 1 < record.body_parts).then_some(index + 1),
+        })
+    }
+    fn read_part(&self, id: u64, index: u32) -> Result<BodyPart, Failure> {
+        let part: BodyPart = if let Some(root) = &self.root {
             let path = root
                 .join("bodies")
                 .join(id.to_string())
@@ -166,10 +185,9 @@ impl Store {
                 .cloned()
                 .ok_or(Failure::Storage)?
         };
-        Ok(BodyPage {
-            part: Some(part),
-            gap: record.content_gap,
-            next: (index + 1 < record.body_parts).then_some(index + 1),
-        })
+        if part.index != index || part.json.len() > 16000 {
+            return Err(Failure::Storage);
+        }
+        Ok(part)
     }
 }

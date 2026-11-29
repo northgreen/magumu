@@ -48,11 +48,12 @@ fn client(request: &Request) -> Result<Client> {
 }
 /// 一次遍历。总字节与条目计数包含重复页；失败不返回不完整列表。
 pub async fn discover(request: Request) -> Result<Candidates> {
-    discover_audited(request, None).await
+    discover_audited(request, None, None).await
 }
 pub(crate) async fn discover_audited(
     request: Request,
     audit: Option<&crate::network_audit::Client>,
+    cancel: Option<&crate::components::control::CancellationServiceClient>,
 ) -> Result<Candidates> {
     request.settings.validate()?;
     request.timeouts.validate()?;
@@ -83,8 +84,19 @@ pub(crate) async fn discover_audited(
                 let url = url.clone();
                 let total = &mut traversal.bytes;
                 async move {
-                    let response = send(client, url, key, request, &meter).await?;
-                    read_page(response, request, total, &meter).await
+                    let operation = async {
+                        let response = send(client, url, key, request, &meter).await?;
+                        read_page(response, request, total, &meter).await
+                    };
+                    if let Some(cancel) = cancel {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.wait() => Err(Error::Cancelled),
+                            result = operation => result,
+                        }
+                    } else {
+                        operation.await
+                    }
                 }
             },
         )
@@ -138,6 +150,7 @@ async fn send(
     if let Some(key) = key {
         builder = builder.bearer_auth(key);
     }
+    meter.sending(&builder);
     let response = crate::model_timeouts::wait(
         request.timeouts.response_headers_ms,
         Phase::ResponseHeaders,

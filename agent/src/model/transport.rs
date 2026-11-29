@@ -14,6 +14,7 @@ impl HttpModel {
         if let Some(key) = &self.key {
             http = http.bearer_auth(key);
         }
+        meter.sending(&http);
         let result = crate::model_timeouts::wait(
             self.timeouts.response_headers_ms,
             crate::ModelTimeoutPhase::ResponseHeaders,

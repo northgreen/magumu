@@ -12,13 +12,21 @@ use tokio_util::sync::CancellationToken;
 const RESPONSES: &str = "test-responses-discovery";
 #[derive(composition_host::Component)]
 #[component(contracts = vec![protocol::contract(RESPONSES)], exports = export)]
-struct ResponsesDiscovery {}
+struct ResponsesDiscovery {
+    #[input]
+    application: Application,
+}
 fn export(
-    _instance: Rc<ResponsesDiscovery>,
+    instance: Rc<ResponsesDiscovery>,
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Vec<Object>> {
-    Ok(vec![protocol::export_openai(RESPONSES, &executor, owner)?])
+    Ok(vec![protocol::export_openai(
+        RESPONSES,
+        &executor,
+        owner,
+        network_audit::Client::new(instance.application.clone()),
+    )?])
 }
 #[tokio::test]
 async fn api_types_select_their_own_component_and_share_http_codec() {
@@ -71,7 +79,9 @@ async fn scenario() {
         "不能隐式复用Chat组件的发现能力"
     );
     application
-        .install::<ResponsesDiscovery>(ResponsesDiscoveryInputs {})
+        .install::<ResponsesDiscovery>(ResponsesDiscoveryInputs {
+            application: application.clone(),
+        })
         .await
         .unwrap();
     let responses = discovery::refresh(&application, &provider, CancellationToken::new())

@@ -43,7 +43,18 @@ fn redact(
         return Err(Failure::Capacity);
     }
     Ok(match value {
-        Value::String(value) => text(value, secrets).into(),
+        Value::String(value) => {
+            if let Ok(nested) = serde_json::from_str::<Value>(value)
+                && matches!(nested, Value::Object(_) | Value::Array(_))
+            {
+                let protected = redact(&nested, secrets, depth + 1, nodes)?;
+                serde_json::to_string(&protected)
+                    .map_err(|_| Failure::InvalidMetadata)?
+                    .into()
+            } else {
+                text(value, secrets).into()
+            }
+        }
         Value::Array(values) => Value::Array(
             values
                 .iter()
@@ -133,7 +144,16 @@ fn sensitive(key: &str) -> bool {
             | "reasoning"
             | "reasoning_content"
             | "opaque"
-    )
+    ) || [
+        "token",
+        "secret",
+        "password",
+        "api_key",
+        "authorization",
+        "cookie",
+    ]
+    .iter()
+    .any(|suffix| key.ends_with(suffix))
 }
 fn text(value: &str, secrets: &[String]) -> String {
     if value.contains("data:image/") || value.contains("data:audio/") {
@@ -165,7 +185,7 @@ fn text(value: &str, secrets: &[String]) -> String {
         .into_owned();
     static TOKEN: OnceLock<regex::Regex> = OnceLock::new();
     let tokens = TOKEN.get_or_init(|| regex::Regex::new(
-        r#"(?i)\b(?:bearer\s+|(?:access_token|refresh_token|id_token|code|api_key|client_secret)\s*[:=]\s*[\"']?)[^&\s\"'<>]+"#
+        r#"(?i)\b(?:bearer\s+|(?:access_token|refresh_token|id_token|code|api_key|client_secret)[\"']?\s*[:=]\s*[\"']?)[^&\s\"'<>]+"#
     ).unwrap());
     tokens.replace_all(&output, "[REDACTED TOKEN]").into_owned()
 }

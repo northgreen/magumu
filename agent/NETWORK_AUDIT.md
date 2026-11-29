@@ -1,87 +1,147 @@
-# 网络生命周期审计
+# 网络请求审计
 
-公开模块：`magumu_agent::network_audit`，源码位于`agent/src/network_audit/`
-组件身份为`network.audit/v1`，使用现有`composition_host::Application`
+`magumu_agent::network_audit`提供独立于tracing的`network.audit/v1`
+所有调用复用宿主`composition_host::Application`和core作用域
 
-## 宿主装配
+## 配置
 
-```rust,ignore
-use magumu_agent::network_audit::{self, Client, Mode, Settings};
-network_audit::install(
-    &application,
-    Settings { mode: Mode::Required, ..Settings::default() },
-    Some(private_state_directory.join("network-audit")),
-).await?;
-let audit = Client::new(application.clone());
+应用配置根`network_audit`由审计所有者声明，正式Catalog、Reader、Schema、
+示例和启动DTO共用该声明，拒绝重复键、未知字段、null和越界值
+
+```json
+{
+  "network_audit": {
+    "mode": "required",
+    "max_records": 1024,
+    "retention_ms": 86400000,
+    "capture": {
+      "enabled": true,
+      "mode": "body",
+      "purposes": ["chat", "responses"],
+      "max_bytes": 65536,
+      "max_total_bytes": 8388608
+    }
+  }
+}
 ```
 
-应用配置根字段`network_audit`与Settings同源，严格拒绝未知字段、null及越界值。
-正式宿主在Adapter装配前安装到用户状态目录`network-audit/`，与日志开关独立。
-`root=None`用于显式内存宿主与测试。`ensure`只在服务缺席时装配默认
-内存实现；正式持久化宿主应在内置Adapter安装前显式调用`install`
-每条记录上限4096字节，默认保留1024条、24小时，最多4096条、七天
-目录0700，文件0600，单写者文件锁、原子替换及文件/目录刷新确认
-达到容量时淘汰最早已结束记录；在途记录保留，容量耗尽显式拒绝
+默认`best_effort`、1024条、24小时，内容默认关闭。记录容量1..4096、
+保留期1..604800000毫秒。开始保存失败时required返回
+`Error::NetworkAuditBeforeSend`，业务闭包尚未运行；best_effort继续请求并
+累计明确的`Page.gaps`。业务成功但required终态保存失败返回
+`Error::NetworkAuditAfterSend`，此错误禁止重放HTTP。业务原有失败类型保留
 
-## MCP/OAuth与其他受管HTTP客户端
+正式宿主保存到用户状态目录`network-audit/`，与`--no-log`独立；日志开关
+关闭时凭据登记仍生效。目录0700、文件0600，单写者文件锁、文件与目录同步、
+元数据原子替换。重开时上次遗留的在途记录保存为Interrupted并标gap
+终态记录过期在请求准入或检视时清理，正文块随记录一起回收
+
+## 显式内容采集
+
+`capture.enabled`默认false；开启时必须明确给出唯一用途集合
+`purposes`支持`chat/responses/discovery/embedding/rerank/mcp/oauth`
+`mode=structure`遮盖全部字符串，只检视字段形状
+`mode=body`保留脱敏后的普通model、role、text、content和完整工具参数
+界面和导出块的`mode`明确区分两者，结构投影不冒充正文
+
+- 凭据字段、Authorization、Cookie、OAuth code/access_token/refresh_token、
+  已登记密钥、URL userinfo及敏感查询始终脱敏
+- body对嵌套JSON字符串继续结构解析；未知协议或坏JSON只标content_gap
+- 图片、音频、opaque reasoning及加密续写内容排除
+- 原JSON/SSE输入最多64KiB；body模式SSE在最多1024帧、64KiB有界缓冲内
+  完整重组正文及工具参数，随后脱敏并写独立文件。超限、截断或未知事件只标gap，
+  该响应的未知原始帧绝不落盘
+- 单投影文件最多16000个UTF-8字节，正文分页一次只读一个块；安全JSON
+  可能跨页，顺序连接页可还原安全投影
+- 每记录内容上限1..262144字节，全保留窗口上限1..67108864字节；
+  单记录最多256块。达到限额显式content_gap，不伪报完整捕获
+- 采集只观察原始输入，不重写实际HTTP请求、模型正文或Prompt Cache键
+
+SSE正文采集缓冲有固定上限，不随流无限增长；超出64KiB的完整流继续正常
+业务消费，审计响应正文转为可检测缺口。元数据和已有安全请求正文仍保留
+
+## TUI检视与导出
+
+所有命令复用`/inspect`语法、候选、Control、Document与现有检视浮层，
+Esc关闭，窗口滚动继续使用全局快捷键与现有窗口视口
+
+```text
+/inspect network
+/inspect network list AFTER
+/inspect network body ID PART
+/inspect network export ID /绝对路径/audit.jsonl
+```
+
+列表每页20条，显示request、attempt、用途、状态、字节、真实身份、重试决定
+和缺口；`next`用于下一页AFTER。正文页号PART从0开始，显示方向与采集方式
+检视、分页和导出均只读取审计，不触发额外HTTP
+导出使用create_new、0600、逐块JSONL与显式同步，拒绝覆盖既有文件和符号链接；
+失败移除本次创建的残片。导出只含已脱敏记录/正文，不包含原始载荷
+
+## SDK复用API
+
+依赖crate为`magumu_agent`（`agent/`），完整签名在`src/network_audit/`
 
 ```rust,ignore
-use magumu_agent::network_audit::{Purpose, correlate, Correlation};
+pub type SecretRegistry = Arc<RwLock<Vec<String>>>;
+
+async fn install_with_secrets(
+    application: &Application,
+    settings: Settings,
+    root: Option<PathBuf>,
+    secrets: SecretRegistry,
+) -> magumu_agent::Result<()>;
+
+let audit = Client::new(application.clone());
+audit.register_secret(new_token).await?;
 let result = correlate(source, audit.observe(
     Purpose::OAuth,
     endpoint,
     |meter| async move {
+        meter.sending(&http_request);
         let mut response = http_request.send().await.map_err(map_transport)?;
         meter.headers(response.status().as_u16());
-        while let Some(chunk) = response.chunk().await.map_err(map_transport)? {
-            meter.chunk(chunk.len());
-            consume_original_bytes(chunk)?;
-        }
-        Ok(())
+        // JSON应有界读取完整文档再json；SSE须拆出完整data JSON后frame。
+        // 取消和超时select放在本闭包内部，确保observe保存明确终态。
+        consume_response(&mut response, meter).await
     },
 )).await;
 ```
 
-`Client::observe<T, F>`接受返回`magumu_agent::Result<T>`的异步闭包
-每次真实HTTP请求单独调用，包含重试和OAuth刷新请求；上层重试循环保持原样
-`Meter`只累计状态、应用层响应字节和块数，存储空间与响应长度无关
-`correlate(Correlation, future)`显式传递关联；跨`spawn_local`时重新包装
-原生模型请求通过ModelRequest.audit显式穿过core及异步任务边界；
-Worker绑定真实project/agent/task/run/session，Provider分配逻辑request并递增attempt。
-失败记录追加RetryDecision，包含是否调度、首事件锁存和退避毫秒数。
-项目字段仅接受最多128位十六进制稳定身份，未知关联保留`None`
-`endpoint`仅提取`http`/`https`，原URL、路径、查询及URL哈希均排除
+- `Client::observe<T,F>(&self, Purpose, &str, impl FnOnce(Meter)->F)`异步返回
+  `magumu_agent::Result<T>`，F的输出为相同业务Result
+- `Meter::sending(&RequestBuilder)`登记真实发送入口及编码请求体字节数；
+  `headers(u16)`、`chunk(usize)`累计状态和应用响应字节/块
+- `Meter::json(Direction, &[u8]).await`仅接受完整JSON文档
+- `Meter::value(Direction, &serde_json::Value).await`有界序列化请求对象
+- `Meter::frame(&[u8]).await`仅接受完整SSE data JSON，body模式重组后才保存
+- `Client::register_secret(String).await`登记后续凭据，复用宿主共享内存表
+- `Client::page(after, limit)`、`record(id)`、`body(id,index)`、
+  `export(id,&Path)`提供只读检视与显式导出
+- `Client::retry(&Correlation, RetryDecision).await`追加重试判定
+- `correlate(Correlation,future)`跨异步任务须显式继承；原生模型使用
+  `ModelRequest.audit`穿过core调度，不依赖task-local隐式传播
 
-闭包内部包含原取消/超时选择；审计包在该选择外侧，以保存取消终态
-required开始写盘失败返回`Error::NetworkAuditBeforeSend`，闭包尚未运行
-required终态写盘失败返回`Error::NetworkAuditAfterSend`，请求可能已发生副作用
-业务自身失败保持原错误，审计保存失败通过`gap`及`gaps`查询
-接受begin后的core作用域清理回执保证缺少finish时标为`Interrupted`
-重开持久存储时同样标记上次进程遗留的在途记录及缺口
+每次真实HTTP单独observe，包括重试、分页和token刷新。begin是准备阶段，
+`Progress.send_invoked`明确是否已经调用真实发送入口；禁止把准备失败记录
+当作已发送请求。sent_bytes只计应用层编码体，不含HTTP framing、头或压缩
 
-直接组件消费者使用生成的`NetworkAuditClient`：
+直接组件消费者使用生成的`NetworkAuditClient`：mode、begin、finish、page、
+record、retry、captures、capture_mode、capture、capture_stream、content_gap、
+body、register_secret。外层为composition_compat::Result，业务失败为内层
+Result<_,Failure>。begin附core清理回执，缺席finish时保存Interrupted
+后端最多32个已接受阻塞工作，begin准入最多32项，饱和显式Capacity与gap；
+终态排队等待空位后确认，不因队列满丢回执
 
-- `mode() -> Mode`
-- `begin(Start) -> Result<u64, Failure>`，附core清理回执
-- `finish(id, Outcome, Progress) -> Result<(), Failure>`
-- `page(after, limit) -> Result<Page, Failure>`，`limit`为1..100
-- `retry(request, attempt, RetryDecision) -> Result<(), Failure>`
+## 精确覆盖边界
 
-这些签名的外层均有`composition_compat::Result`；调用方须区分组件传输失败
-`Page.next`是续页after游标，`gaps`是当前实例写入缺口数，`evicted`是淘汰数
-分页查询只读取记录，禁止为检视重发HTTP请求
+内置Chat/Responses逐次生成、models发现逐页、embedding、rerank，以及使用
+这些受管服务的知识维护均已接入。Worker冻结真实project/agent/task/run/session，
+Provider为逻辑request分配身份并递增attempt，失败后记录首事件锁存、是否调度
+与延迟；费用准入、timeouts和首事件禁止重试继续由原执行路径决定
+发现和语义协议缺少业务身份时保持None，不伪造Run；其HTTP仍有独立request身份
 
-## 覆盖与隐私边界
-
-当前实际接线：内置Chat Completions、Responses生成的每次HTTP尝试、
-两种内置Adapter的`/v1/models`逐页发现、语义embedding/rerank及使用这些
-受管模型和语义服务的知识维护
-低层独立`HttpModel::new`需要显式`with_network_audit(Client)`注入
-第三方Adapter、第三方扩展自发IO及独立HTTP SDK无法由此组件强制拦截
-MCP/OAuth用途枚举与受管客户端已提供，协议接线由相应所有者完成
-
-当前仅采集固定类型元数据，任何请求/响应正文、Authorization、Cookie、
-OAuth code/access_token/refresh_token、图片及opaque reasoning均无落盘入口
-JSON/SSE坏帧及跨块半帧也不会传入审计存储
-显式内容采集、安全JSON/SSE协议投影、TUI检视与导出属于后续接线范围
-审计数据与tracing独立，关闭诊断日志保持审计行为
+独立HttpModel构造须显式with_network_audit(Client)，底层独立codec测试可省略
+第三方Adapter、扩展或独立SDK自发IO无法由此组件强制拦截；TUI明确提示该边界
+MCP/OAuth提供公开接入API及内容策略，实际协议产品须在自身HTTP边缘调用
+本组件不提供OS级网络封锁，也不声称任意第三方网络均受强制审计

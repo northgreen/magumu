@@ -8,6 +8,10 @@
 `retention_ms`（默认86400000，1..604800000）。required模式在开始记录
 保存失败时拒绝发送请求；best_effort继续业务并累计可查询缺口。
 审计接口与准确覆盖边界见[网络审计](../agent/NETWORK_AUDIT.md)。
+`capture.enabled`显式开启后，`mode=body`保存脱敏普通正文和完整工具参数，
+`mode=structure`只保留字段形状；`purposes`必须限定用途。默认关闭内容采集。
+`/inspect network`列请求，`body ID PART`分页读取，`export ID /绝对路径`
+创建0600脱敏JSONL；检视和导出均不会增加HTTP请求。
 
 模型流异常可在诊断日志中查看`model_transport_error`：phase区分响应头与响应体，reason_chain保留脱敏的错误分类链，计数显示中断前收到的字节/块/帧。`model_stream_protocol_error`区分SSE坏帧和缺少DONE，`model_stream_stopped.completed`表示是否验证完整终态。日志不含URL、密钥或正文，不会因记录日志自动重试请求
 

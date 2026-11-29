@@ -50,7 +50,7 @@ async fn real_sse_cross_chunk_secrets_are_projected_after_complete_json_and_expo
         let server = tokio::task::spawn_local(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut input = vec![0; 8192];
-            stream.read(&mut input).await.unwrap();
+            assert!(stream.read(&mut input).await.unwrap() > 0);
             let body = concat!(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"SENTINEL_TEXT\",",
                 "\"access_token\":\"SENTINEL_ACCESS\"}}]}\n\n",

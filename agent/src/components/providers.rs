@@ -427,9 +427,8 @@ async fn generate(
     observer: Object,
 ) -> Result<()> {
     let mut input = prepare_request(service, request)?;
-    static AUDIT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     input.audit.get_or_insert_with(Default::default).request =
-        Some(AUDIT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        Some(crate::network_audit::next_request());
     let policy = service.policy.clone();
     let published = Rc::new(Cell::new(false));
     let observer_client = super::model::ModelObserverClient::new(observer.clone(), context.clone())

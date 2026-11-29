@@ -5,6 +5,19 @@ use std::{cell::RefCell, future::Future, rc::Rc};
 mod inspection;
 
 tokio::task_local! { static CORRELATION: Correlation; }
+/// 跨进程重启仍按墙钟纳秒分域，进程内单调递增的逻辑请求身份。
+pub(crate) fn next_request() -> u64 {
+    static NEXT: std::sync::OnceLock<std::sync::atomic::AtomicU64> = std::sync::OnceLock::new();
+    NEXT.get_or_init(|| {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            .min(u64::MAX as u128) as u64;
+        std::sync::atomic::AtomicU64::new(seed)
+    })
+    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 /// 当前调用明确继承的来源；缺少来源保持空值。
 pub fn correlation() -> Correlation {
     CORRELATION.try_with(Clone::clone).unwrap_or_default()
@@ -28,6 +41,21 @@ struct Frames {
     failed: bool,
 }
 impl Meter {
+    /// 紧邻真实发送调用登记应用层字节数；不改变原始RequestBuilder。
+    pub fn sending(&self, request: &reqwest::RequestBuilder) {
+        let bytes = request
+            .try_clone()
+            .and_then(|request| request.build().ok())
+            .and_then(|request| {
+                request
+                    .body()
+                    .and_then(|body| body.as_bytes())
+                    .map(|bytes| bytes.len() as u64)
+            });
+        let mut progress = self.0.borrow_mut();
+        progress.send_invoked = true;
+        progress.sent_bytes = bytes;
+    }
     /// SSE完整JSON帧；body模式用64KiB协议缓冲重组分片正文/工具参数。
     pub async fn frame(&self, bytes: &[u8]) {
         let Some((client, id, mode)) = &self.1 else {
@@ -42,7 +70,8 @@ impl Meter {
             if frames.failed {
                 return;
             }
-            if frames.bytes.saturating_add(bytes.len()) > 65536
+            if frames.items.len() >= 1024
+                || frames.bytes.saturating_add(bytes.len()) > 65536
                 || serde_json::from_slice::<serde_json::Value>(bytes).is_err()
             {
                 frames.failed = true;
@@ -186,11 +215,16 @@ impl Client {
             let object = scope.require(INTERFACE).await.map_err(bridge)?;
             let client = NetworkAuditClient::new(object, scope.context()).map_err(bridge)?;
             let mode = client.mode().await.map_err(bridge)?;
+            let mut source = correlation();
+            source.request.get_or_insert_with(next_request);
+            if source.attempt == 0 {
+                source.attempt = 1;
+            }
             let begin = client
                 .begin(Start {
                     purpose,
                     route,
-                    correlation: correlation(),
+                    correlation: source,
                     sent_bytes: None,
                 })
                 .await
@@ -201,11 +235,11 @@ impl Client {
                 Err(_) => return Err(Error::NetworkAuditBeforeSend),
             };
             let mut meter = Meter::default();
-            if let Some(id) = id {
-                if client.captures(purpose).await.map_err(bridge)? {
-                    let capture_mode = client.capture_mode().await.map_err(bridge)?;
-                    meter.1 = Some((client.clone(), id, capture_mode));
-                }
+            if let Some(id) = id
+                && client.captures(purpose).await.map_err(bridge)?
+            {
+                let capture_mode = client.capture_mode().await.map_err(bridge)?;
+                meter.1 = Some((client.clone(), id, capture_mode));
             }
             meter.0.borrow_mut().phase = "response_headers".into();
             let result = operation(meter.clone()).await;

@@ -20,6 +20,8 @@ pub(super) struct Store {
     pub gaps: u64,
     evicted: u64,
     unavailable: bool,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fail_full: bool,
 }
 impl Store {
     pub fn with_secrets(mut self, secrets: super::SecretRegistry) -> Self {
@@ -38,6 +40,8 @@ impl Store {
             gaps: 0,
             evicted: 0,
             unavailable: false,
+            #[cfg(all(test, target_os = "linux"))]
+            fail_full: false,
         };
         if store.load().is_err() {
             store.unavailable = true;
@@ -79,6 +83,9 @@ impl Store {
                 record.outcome = Some(Outcome::Interrupted);
                 record.gap = true;
                 self.persist(&record)?;
+            }
+            if record.gap {
+                self.gaps = self.gaps.saturating_add(1);
             }
             self.records.insert(record.id, record);
         }
@@ -169,6 +176,7 @@ impl Store {
         let record = self
             .records
             .values_mut()
+            .rev()
             .find(|record| {
                 record.start.correlation.request == Some(request)
                     && record.start.correlation.attempt == attempt
@@ -226,6 +234,16 @@ impl Store {
         Ok(())
     }
     fn persist(&self, record: &Record) -> Result<(), Failure> {
+        #[cfg(all(test, target_os = "linux"))]
+        if self.fail_full {
+            // 故障注入仍走同一write/flush路径，内核/dev/full真实返回ENOSPC。
+            let mut file = OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .map_err(|_| Failure::Storage)?;
+            let bytes = serde_json::to_vec(record).map_err(|_| Failure::Storage)?;
+            return flush_record(&mut file, &bytes);
+        }
         let Some(root) = &self.root else {
             return Ok(());
         };
@@ -235,8 +253,7 @@ impl Store {
         }
         let temporary = root.join("record.tmp");
         let mut file = private_file(&temporary, true)?;
-        file.write_all(&bytes).map_err(|_| Failure::Storage)?;
-        file.sync_all().map_err(|_| Failure::Storage)?;
+        flush_record(&mut file, &bytes)?;
         fs::rename(&temporary, root.join(format!("{}.json", record.id)))
             .map_err(|_| Failure::Storage)?;
         #[cfg(unix)]
@@ -245,6 +262,10 @@ impl Store {
             .map_err(|_| Failure::Storage)?;
         Ok(())
     }
+}
+fn flush_record(file: &mut File, bytes: &[u8]) -> Result<(), Failure> {
+    file.write_all(bytes).map_err(|_| Failure::Storage)?;
+    file.sync_all().map_err(|_| Failure::Storage)
 }
 fn private_directory(path: &Path) -> Result<(), Failure> {
     if let Ok(metadata) = fs::symlink_metadata(path)

@@ -7,6 +7,9 @@ pub(super) fn assemble(
     purpose: Purpose,
     frames: &[Vec<u8>],
 ) -> Result<(Value, Vec<String>), Failure> {
+    if frames.len() > 1024 {
+        return Err(Failure::Capacity);
+    }
     let mut values = Vec::new();
     let mut bytes = 0;
     let mut secrets = Vec::new();

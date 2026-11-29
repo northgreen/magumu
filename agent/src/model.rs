@@ -275,7 +275,8 @@ impl HttpModel {
             })
             .transpose()?;
         // reqwest默认无总超时；连接和后续读取不共用绝对截止时间
-        let mut builder = reqwest::Client::builder();
+        // 自动跳转会在一次审计attempt内产生额外HTTP；路由改变须显式处理。
+        let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
         if let Some(timeout) = config.timeouts.connect_ms {
             builder = builder.connect_timeout(std::time::Duration::from_millis(timeout));
         }
