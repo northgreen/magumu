@@ -18,12 +18,14 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             *block = tool_card(ui, reference, block.lines.clone(), source);
         }
     }
-    let latest = ui
-        .snapshot
-        .runs
-        .values()
-        .rev()
-        .find(|run| run.agent == agent.id);
+    let latest = ui.snapshot.runs.values().rev().find(|run| {
+        run.agent == agent.id
+            && ui
+                .snapshot
+                .run_sessions
+                .get(&run.id)
+                .is_none_or(|session| *session == agent.session)
+    });
     if agent.current.is_some()
         && let Some(run) = latest
     {
@@ -45,6 +47,23 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         blocks.push(text(styled_text(&format!(
             "消息 #{} 来自 agent {}：{}",
             mail.id, mail.from, mail.text
+        ))));
+    }
+    for item in ui
+        .snapshot
+        .interjections
+        .iter()
+        .filter(|item| item.agent == agent.id && !item.delivered)
+    {
+        blocks.push(text(styled_text(&format!(
+            "插话 #{} · {}：{}",
+            item.id,
+            if item.run.is_some() {
+                "等待工具组收尾"
+            } else {
+                "待发送"
+            },
+            item.text,
         ))));
     }
     // 只有未进入消息历史的在途调用才临时附在尾部，避免状态列表与历史重复

@@ -12,11 +12,36 @@ impl Engine {
     /// 等批准、等锁和异步准备之后均需复核，拒绝排队期间已撤权或已被替换的调用
     pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
         let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
-        let a = &self.snapshot.agents[&r.agent];
+        let a = self.snapshot.subject(r.agent).unwrap();
         let t = &self.snapshot.tasks[&r.task];
         let role = &self.snapshot.roles[&a.role];
         let live = self.capabilities.resolve(role)?;
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
+        if control.stop.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let mut ancestor = run;
+        while let Some(domain) = self.snapshot.subagents.get(&ancestor) {
+            let parent = self
+                .snapshot
+                .runs
+                .get(&domain.parent_run)
+                .ok_or(Error::Cancelled)?;
+            if !parent.tools.iter().any(|tool| {
+                tool.name == spec.name
+                    && tool.generation == spec.generation
+                    && tool.permission == spec.permission
+            }) {
+                return Err(crate::permission::PermissionDenied::error(
+                    crate::permission::DenialKind::Generation,
+                    self.snapshot.approval.revision,
+                ));
+            }
+            ancestor = domain.parent_run;
+        }
+        if spec.name == "subagent" && self.snapshot.supervisors.contains(&a.id) {
+            return Err(Error::PermissionDenied("主管身份禁止内部 subagent".into()));
+        }
         if !live.retains(&control.selection, &spec.name)
             || !r
                 .tools
@@ -83,7 +108,7 @@ impl Engine {
             return Err(error);
         }
         let agent = self.snapshot.runs[&run].agent;
-        let role = &self.snapshot.roles[&self.snapshot.agents[&agent].role];
+        let role = &self.snapshot.roles[&self.snapshot.subject(agent).unwrap().role];
         let needs_confirmation =
             matches!(spec.permission, Permission::Execute | Permission::Manage)
                 || (spec.permission == Permission::Write && role.confirm_write)
@@ -139,10 +164,14 @@ impl Engine {
             self.audit_permission_approval(run, &call.id, "human", None);
         }
         let r = self.snapshot.runs[&run].clone();
-        let a = self.snapshot.agents[&r.agent].clone();
+        let a = self.snapshot.subject(r.agent).unwrap().clone();
         let t = self.snapshot.tasks[&r.task].clone();
         let role = &self.snapshot.roles[&a.role];
         match spec.name.as_str() {
+            "subagent" if !approved => {
+                return self.approval_interaction(run, spec, call);
+            }
+            "subagent" => return self.start_subagent(run, &call),
             "component.load" | "component.retire" | "agent.create" | "agent.delegate"
             | "agent.handoff"
                 if !approved =>
@@ -460,7 +489,7 @@ impl Engine {
     }
 }
 pub(super) fn special_specs() -> Vec<ToolSpec> {
-    [
+    let mut specs = [
         (
             "tools.list",
             Permission::Read,
@@ -582,5 +611,7 @@ pub(super) fn special_specs() -> Vec<ToolSpec> {
     })
     .chain(super::context_tools::specs())
     .chain(crate::knowledge::tools::specs())
-    .collect()
+    .collect::<Vec<_>>();
+    specs.push(crate::subagent::spec());
+    specs
 }

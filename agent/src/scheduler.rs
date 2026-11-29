@@ -86,6 +86,7 @@ impl Engine {
         }
         let id = self.id();
         let a = self.snapshot.agents[&agent].clone();
+        self.snapshot.run_sessions.insert(id, a.session);
         let role = self.snapshot.roles[&a.role].clone();
         let t = self.snapshot.tasks.get_mut(&task).unwrap();
         t.state = TaskState::Running;
@@ -121,12 +122,15 @@ impl Engine {
             },
         );
         let cancel = self.client.application().cancellation().child_token();
+        let stop = tokio_util::sync::CancellationToken::new();
         self.controls.insert(
             id,
             Control {
+                completion: None,
                 generations: Default::default(),
                 selection: Default::default(),
                 cancel: cancel.clone(),
+                stop: stop.clone(),
                 pause: false,
                 handoff: None,
                 knowledge_visible: vec![],
@@ -146,6 +150,7 @@ impl Engine {
             tools: self.tools.clone(),
             max_steps: self.config.max_steps,
             cancel,
+            stop,
         };
         self.publish(EventKind::Changed);
         tracing::info!(

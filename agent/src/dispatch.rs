@@ -31,7 +31,40 @@ impl Engine {
         Ok(agent)
     }
     pub(crate) fn command(&mut self, command: Command) -> Result<Id> {
+        let global_task = match &command {
+            Command::Assign { task, .. }
+            | Command::Pause { task, .. }
+            | Command::Resume { task, .. }
+            | Command::Handoff { task, .. }
+            | Command::Accept { task, .. }
+            | Command::Rework { task, .. } => Some(*task),
+            _ => None,
+        };
+        if global_task.is_some_and(|task| {
+            self.snapshot
+                .subagents
+                .values()
+                .any(|domain| domain.task == task)
+        }) {
+            return Err(Error::InvalidTransition(
+                "内部任务由父 Run 管理，禁止全局重调度或重放".into(),
+            ));
+        }
         match command {
+            Command::SetSupervisor { agent, enabled } => {
+                if !self.snapshot.agents.contains_key(&agent) {
+                    return Err(Error::Unknown("agent".into()));
+                }
+                self.snapshot.supervisors.retain(|id| *id != agent);
+                if enabled {
+                    self.snapshot.supervisors.push(agent);
+                }
+                self.publish(EventKind::Changed);
+                Ok(agent)
+            }
+            Command::ClearSession { agent } => self.clear_session(agent),
+            Command::Interject { agent, text } => self.interject(agent, text),
+            Command::StopCurrent { agent, force } => self.stop_current(agent, force),
             Command::ApproveCapability { name, revision } => {
                 let grant = self.capabilities.grant(&name, revision)?;
                 self.capabilities.approve(&name, revision)?;

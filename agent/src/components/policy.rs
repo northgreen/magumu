@@ -12,7 +12,7 @@ use std::rc::Rc;
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
 /// 实时授权服务的固定接口身份
-pub const INTERFACE: &str = "agent.policy/v2";
+pub const INTERFACE: &str = "agent.policy/v3";
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,7 +101,7 @@ impl PermissionControl {
         Ok(crate::permission::commands::execute(&self.client, &text, agent).await)
     }
 }
-#[component_interface(namespace = "agent", name = "policy", version = 2)]
+#[component_interface(namespace = "agent", name = "policy", version = 3)]
 impl PolicyService {
     /// 资源风险确认始终进入真实Question，不接受YOLO或模型自行批准。
     pub async fn resource_confirmation(
@@ -140,7 +140,7 @@ impl PolicyService {
 pub struct AnswerService {
     state: Rc<Mutex<AnswerState>>,
 }
-#[component_interface(namespace = "agent", name = "answer", version = 2)]
+#[component_interface(namespace = "agent", name = "answer", version = 3)]
 impl AnswerService {
     /// 可取消地等待可信用户或后台准备结果，保留明确业务结果分类
     ///
@@ -175,7 +175,7 @@ fn foreign(error: impl std::fmt::Display) -> composition_compat::Error {
 }
 /// 回答对象仍归请求 Scope；授权分支不能被开放 Map 或字符串伪造。
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.authorization", version = 2)]
+#[component_value(name = "agent.authorization", version = 3)]
 pub enum AuthorizationReply {
     /// 当前执行权检查通过
     Allowed,
@@ -202,8 +202,17 @@ pub enum AuthorizationReply {
 }
 /// 回答只在来源边界分类；用户正文永不用于解析准备结果或授权状态。
 #[derive(Clone, Debug, PartialEq, composition_compat::ComponentValue)]
-#[component_value(name = "agent.answer_value", version = 1)]
+#[component_value(name = "agent.answer_value", version = 2)]
 pub enum Answer {
+    /// 子 Run 排空后的独立结果；失败保留显式错误。
+    Subagent {
+        /// 实际子 Run 身份。
+        run: Id,
+        /// 子任务正文。
+        result: String,
+        /// 子任务失败或取消。
+        error: Option<Error>,
+    },
     /// 用户回答，永不据正文推断授权状态
     User {
         /// 原始用户正文

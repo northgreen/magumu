@@ -96,7 +96,11 @@ impl crate::coordinator::Engine {
         spec: &ToolSpec,
         arguments: &serde_json::Value,
     ) -> Result<Option<Decision>> {
-        let root = &self.snapshot.agents[&agent].workspace;
+        let root = &self
+            .snapshot
+            .subject(agent)
+            .ok_or(Error::Cancelled)?
+            .workspace;
         let input = json!({
             "arguments": arguments, "workspace": root.to_str(),
             "agent": agent, "task": task, "run": run,
@@ -119,7 +123,11 @@ impl crate::coordinator::Engine {
             return Ok(());
         }
         let agent = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?.agent;
-        let root = &self.snapshot.agents[&agent].workspace;
+        let root = &self
+            .snapshot
+            .subject(agent)
+            .ok_or(Error::Cancelled)?
+            .workspace;
         let path = call.arguments["path"]
             .as_str()
             .ok_or_else(|| Error::InvalidArguments("path".into()))?;
@@ -222,8 +230,32 @@ impl crate::coordinator::Engine {
     ) -> Result<Decision> {
         let owner = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let (agent, task) = (owner.agent, owner.task);
-        let root = self.snapshot.agents[&agent].workspace.clone();
-        self.review_permission((agent, task, run), &root, spec, call, needs_confirmation)
+        let root = self
+            .snapshot
+            .subject(agent)
+            .ok_or(Error::Cancelled)?
+            .workspace
+            .clone();
+        let mut decision =
+            self.review_permission((agent, task, run), &root, spec, call, needs_confirmation)?;
+        if matches!(decision, Decision::Deny(_)) {
+            return Ok(decision);
+        }
+        let mut current = run;
+        while let Some(domain) = self.snapshot.subagents.get(&current) {
+            let parent = &self.snapshot.runs[&domain.parent_run];
+            let (id, agent, task) = (parent.id, parent.agent, parent.task);
+            let inherited =
+                self.review_permission((agent, task, id), &root, spec, call, needs_confirmation)?;
+            if matches!(inherited, Decision::Deny(_)) {
+                return Ok(inherited);
+            }
+            if matches!(inherited, Decision::Ask) {
+                decision = inherited;
+            }
+            current = id;
+        }
+        Ok(decision)
     }
     pub(crate) fn review_permission(
         &mut self,

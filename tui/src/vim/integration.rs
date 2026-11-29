@@ -86,6 +86,16 @@ pub(crate) fn route(ui: &Ui, key: KeyEvent, action: Option<&str>) -> bool {
     if !enabled(ui) {
         return false;
     }
+    if key.code == KeyCode::Esc && action == Some("ui.escape") {
+        return target(ui)
+            .and_then(|id| ui.vim_views.get(&id))
+            .is_some_and(|state| {
+                state.mode != Mode::Normal
+                    || state.pending.is_some()
+                    || state.count != 0
+                    || state.goto
+            });
+    }
     if action.is_some_and(|a| a.starts_with("candidate.")) {
         return false;
     }

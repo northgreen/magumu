@@ -44,6 +44,6 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
     }
     assert_eq!(
         magumu_agent::components::coordinator::INTERFACE,
-        "agent.coordinator/v3"
+        "agent.coordinator/v4"
     );
 }

@@ -387,6 +387,22 @@ pub struct Mail {
     /// 邮件正文
     pub text: String,
 }
+/// 用户插话的持久交付记录；run 为空且 delivered 为假表示待发送。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Interjection {
+    /// 有序接受身份。
+    pub id: Id,
+    /// 接收主体。
+    pub agent: Id,
+    /// 接受时的会话，换代后拒绝交付。
+    pub session: Id,
+    /// 目标 Run；结束时尚未交付的记录清除此绑定。
+    pub run: Option<Id>,
+    /// 已在工具闭合边界写入一次 user 原文。
+    pub delivered: bool,
+    /// 用户原文。
+    pub text: String,
+}
 /// 工具执行审计事实，包含原注册会话/代次，防止旧记录调用新展示器
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolExecution {
@@ -434,6 +450,18 @@ pub struct Snapshot {
     /// 单 agent 的显式覆盖；缺失时继承普通默认值。
     #[serde(default)]
     pub agent_thinking: BTreeMap<Id, magumu_knowledge::Thinking>,
+    /// Run 的固定会话代次；clear 后保留归档映射，拒绝跨代展示。
+    #[serde(default)]
+    pub run_sessions: BTreeMap<Id, Id>,
+    /// 父 Run 内部子域；始终独立于全局 agents 目录。
+    #[serde(default)]
+    pub subagents: BTreeMap<Id, crate::subagent::Domain>,
+    /// 可信宿主指定的主管身份，模型管理工具无法写入。
+    #[serde(default)]
+    pub supervisors: Vec<Id>,
+    /// 有序用户插话，独立于 agent 间邮件。
+    #[serde(default)]
+    pub interjections: Vec<Interjection>,
     /// 当前角色有效工具来源，仅为展示；执行权始终实时重查目录与任务。
     #[serde(default, skip_serializing)]
     pub tool_selections: BTreeMap<String, crate::capability::Selection>,
@@ -577,6 +605,13 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 可信宿主标记全局主管身份；主管禁止发布内部 subagent 工具。
+    SetSupervisor {
+        /// 已有全局主体。
+        agent: Id,
+        /// 新主管标记。
+        enabled: bool,
+    },
     /// 可信宿主批准精确候选，成功确认等待 Journal 检查点。
     ApproveCapability {
         /// 候选精确名称。
@@ -630,6 +665,25 @@ pub enum Command {
     RebuildContext {
         /// 目标 Agent ID
         agent: Id,
+    },
+    /// 空闲时切换新会话；旧原文归档，保留角色、模型、授权及长期知识。
+    ClearSession {
+        /// 目标主体。
+        agent: Id,
+    },
+    /// 用户插话，仅在下一完整工具组边界交付。
+    Interject {
+        /// 目标主体。
+        agent: Id,
+        /// 用户原文。
+        text: String,
+    },
+    /// 温和停止；force 为真时升级取消工具并等待真实排空。
+    StopCurrent {
+        /// 目标主体。
+        agent: Id,
+        /// 显式升级。
+        force: bool,
     },
     /// 在空闲边界请求重新物化，保留原文、摘要和pending回收队列。
     FlushContext {
@@ -823,6 +877,10 @@ impl Command {
             Self::ClearApprovalRules { .. } => "ClearApprovalRules",
             Self::RebuildContext { .. } => "RebuildContext",
             Self::FlushContext { .. } => "FlushContext",
+            Self::ClearSession { .. } => "ClearSession",
+            Self::SetSupervisor { .. } => "SetSupervisor",
+            Self::Interject { .. } => "Interject",
+            Self::StopCurrent { .. } => "StopCurrent",
             Self::CancelCurrent { .. } => "CancelCurrent",
             Self::CreateWorkspace { .. } => "CreateWorkspace",
             Self::SetAgentEnabled { .. } => "SetAgentEnabled",

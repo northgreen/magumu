@@ -15,6 +15,108 @@ async fn external_agent_runs_without_models_and_denies_unknown_permissions() {
 }
 
 #[tokio::test]
+async fn external_clear_replaces_context_and_preserves_archived_history() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let application = Application::new();
+            application.start().await.unwrap();
+            let client = start_in_application(
+                application.clone(),
+                Config::demo(),
+                BTreeMap::new(),
+                Tools::in_application(application.clone()),
+                Journal::memory(),
+                Snapshot::default(),
+            )
+            .unwrap();
+            client.snapshot().await.unwrap();
+            magumu_acp::backend::install(
+                &application,
+                &BTreeMap::from([(
+                    "clear".into(),
+                    external::ExternalAgent {
+                        program: "/usr/bin/python3".into(),
+                        args: vec![
+                            format!("{}/tests/fake_agent.py", env!("CARGO_MANIFEST_DIR")),
+                            root.path().to_str().unwrap().into(),
+                            "clear".into(),
+                        ],
+                        env: BTreeMap::new(),
+                    },
+                )]),
+            )
+            .await
+            .unwrap();
+            let agent = client
+                .command(Command::CreateExternalAgent {
+                    name: "external".into(),
+                    role: "implementer".into(),
+                    backend: "clear".into(),
+                    workspace: root.path().into(),
+                })
+                .await
+                .unwrap();
+            let before = external_clear_task(&client, agent, "OLD_REMOTE_ONLY").await;
+            let old = before.agents[&agent].session;
+            let new = client
+                .command(Command::ClearSession { agent })
+                .await
+                .unwrap();
+            let after = external_clear_task(&client, agent, "NEW_REMOTE_ONLY").await;
+            let requests = std::fs::read_to_string(root.path().join("remote-prompts")).unwrap();
+            let requests = requests.lines().collect::<Vec<_>>();
+            assert_eq!(requests.len(), 2);
+            assert!(requests[0].contains("OLD_REMOTE_ONLY"));
+            assert!(!requests[1].contains("OLD_REMOTE_ONLY"));
+            assert!(requests[1].contains("NEW_REMOTE_ONLY"));
+            assert_ne!(old, new);
+            assert_eq!(
+                after.sessions[&old].messages,
+                before.sessions[&old].messages
+            );
+            assert!(after.resources.values().all(|status| status.released));
+            client.shutdown().await.unwrap();
+            application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+async fn external_clear_task(client: &Client, agent: Id, title: &str) -> Snapshot {
+    let task = client
+        .command(Command::CreateTask {
+            title: title.into(),
+            acceptance: "fresh external context".into(),
+            parent: None,
+            dependencies: vec![],
+        })
+        .await
+        .unwrap();
+    client
+        .command(Command::Assign {
+            task,
+            agent,
+            revision: 0,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut events = client.subscribe();
+        loop {
+            let snapshot = client.snapshot().await.unwrap();
+            if snapshot.agents[&agent].current.is_none() {
+                assert_eq!(snapshot.tasks[&task].state, TaskState::AwaitingReview);
+                break snapshot;
+            }
+            events.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
 async fn external_agent_cancel_resolves_permission_and_reaps_process() {
     tokio::task::LocalSet::new()
         .run_until(async {

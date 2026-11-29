@@ -96,6 +96,7 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
         .resolve(&config.roles[0])
         .unwrap();
     let engine = Engine {
+        child_answers: BTreeMap::new(),
         capabilities: crate::capability::Directory::new(&[]).unwrap(),
         _resource_registrations: vec![],
         knowledge: None,
@@ -128,6 +129,8 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
         controls: BTreeMap::from([(
             3,
             Control {
+                completion: None,
+                stop: CancellationToken::new(),
                 generations: Default::default(),
                 selection,
                 cancel: CancellationToken::new(),
@@ -144,6 +147,53 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
         storage_error: None,
     };
     (engine, spec, registrations)
+}
+
+#[tokio::test]
+async fn clear_rejects_late_old_run_facts_without_touching_either_session() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut engine, _, _registrations) = fixture(root.path());
+            engine.controls.clear();
+            engine.snapshot.agents.get_mut(&1).unwrap().current = None;
+            engine.snapshot.runs.get_mut(&3).unwrap().state = RunState::Completed;
+            engine.snapshot.sessions.insert(
+                4,
+                Session {
+                    id: 4,
+                    messages: vec![Message::text("user", "ARCHIVED_ORIGINAL")],
+                    recovery: Default::default(),
+                    summaries: vec![],
+                    context_tokens: 0,
+                    context_revision: 1,
+                },
+            );
+            let new = engine.clear_session(1).unwrap();
+            assert_ne!(new, 4);
+            let before = serde_json::to_value(&engine.snapshot).unwrap();
+            for event in [
+                WorkerEvent::Delta {
+                    run: 3,
+                    text: "LATE_OLD_TEXT".into(),
+                },
+                WorkerEvent::Messages {
+                    run: 3,
+                    messages: vec![Message::text("assistant", "LATE_OLD_MESSAGE")],
+                },
+                WorkerEvent::Phase {
+                    run: 3,
+                    state: RunState::Generating,
+                },
+            ] {
+                engine.worker(event);
+            }
+            assert_eq!(serde_json::to_value(&engine.snapshot).unwrap(), before);
+            assert_eq!(engine.snapshot.run_sessions[&3], 4);
+            engine.client.snapshot().await.unwrap();
+            engine.client.application().shutdown().await.unwrap();
+        })
+        .await;
 }
 fn authorize(
     engine: &mut Engine,

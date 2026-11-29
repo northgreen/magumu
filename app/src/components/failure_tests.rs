@@ -108,7 +108,7 @@ async fn missing_grant_and_unknown_contract_failure_do_not_destroy_other_modules
             // 未声明requires，脚本不能借加载器的权限读取协调器
             std::fs::write(
                 &source,
-                "return function(ctx) ctx:require('agent.coordinator/v3') end",
+                "return function(ctx) ctx:require('agent.coordinator/v4') end",
             )
             .unwrap();
             let manifest = serde_json::json!({
@@ -124,7 +124,7 @@ async fn missing_grant_and_unknown_contract_failure_do_not_destroy_other_modules
             // 拒绝候选不能破坏已有服务，也不能留下成功注册或新任务
             assert!(
                 application
-                    .provider("agent.coordinator/v3")
+                    .provider("agent.coordinator/v4")
                     .await
                     .unwrap()
                     .is_some()

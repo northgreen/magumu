@@ -73,9 +73,9 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
     for (index, contract) in contracts.into_iter().enumerate() {
         let expected = if matches!(index, 0 | 4 | 5) {
             5
-        } else if matches!(index, 1 | 7) {
+        } else if matches!(index, 1 | 7 | 8) {
             4
-        } else if matches!(index, 2 | 8) {
+        } else if matches!(index, 2 | 10) {
             3
         } else {
             2
@@ -165,6 +165,37 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
             .types
             .contains_key("agent.context_materialization/v2")
     );
+}
+
+#[test]
+fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
+    for command in [
+        Command::Interject {
+            agent: 7,
+            text: "ordered".into(),
+        },
+        Command::StopCurrent {
+            agent: 7,
+            force: false,
+        },
+        Command::StopCurrent {
+            agent: 7,
+            force: true,
+        },
+        Command::ClearSession { agent: 7 },
+        Command::SetSupervisor {
+            agent: 7,
+            enabled: true,
+        },
+    ] {
+        let expected = serde_json::to_value(&command).unwrap();
+        let wire = command.into_value().unwrap();
+        assert!(
+            matches!(&wire, Value::Variant { type_name, .. } if type_name == "agent.command/v6")
+        );
+        let actual = Command::from_value(wire).unwrap();
+        assert_eq!(serde_json::to_value(actual).unwrap(), expected);
+    }
 }
 
 #[test]

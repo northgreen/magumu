@@ -17,7 +17,14 @@ pub(crate) fn resolve(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json:
         ui.input_state.reset();
         return Some(plan);
     }
-    resolve_context(ui, key)
+    let plan = resolve_context(ui, key);
+    if plan
+        .as_ref()
+        .is_none_or(|(action, _)| action != "ui.escape")
+    {
+        ui.stop_press = None;
+    }
+    plan
 }
 pub(crate) fn safety(ui: &Ui, key: KeyEvent) -> Option<(String, serde_json::Value)> {
     // 安全入口也取自同一全局定义，先于瞬态前缀，不允许插件遮蔽
@@ -175,5 +182,116 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         Outcome::AcceptCandidate => Err(magumu_agent::Error::InvalidTransition(
             "异步候选需通过DesktopSession接受".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod run_control_tests {
+    use super::*;
+    use magumu_agent::*;
+
+    fn active() -> Ui {
+        let mut snapshot = Snapshot::default();
+        snapshot.agents.insert(
+            1,
+            Agent {
+                id: 1,
+                name: "fixture".into(),
+                role: "reviewer".into(),
+                model: "fixture".into(),
+                workspace: std::env::temp_dir(),
+                session: 2,
+                current: Some(3),
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+                backend: None,
+            },
+        );
+        snapshot.sessions.insert(
+            2,
+            Session {
+                id: 2,
+                recovery: Default::default(),
+                messages: vec![],
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+            },
+        );
+        snapshot.tasks.insert(
+            3,
+            Task {
+                id: 3,
+                title: "fixture".into(),
+                acceptance: String::new(),
+                assigned: Some(1),
+                parent: None,
+                dependencies: vec![],
+                state: TaskState::Running,
+                revision: 0,
+                lease: 1,
+                attempts: vec![4],
+                result: None,
+                error: None,
+                authority: None,
+                ceiling: None,
+                blocks: vec![],
+            },
+        );
+        let mut ui = Ui::new(snapshot);
+        ui.focus_editor().unwrap();
+        ui
+    }
+    fn esc(ui: &mut Ui) -> Option<Command> {
+        key_action(ui, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)).unwrap()
+    }
+    #[test]
+    fn double_escape_escalates_only_for_same_run_and_consecutive_action() {
+        let mut ui = active();
+        assert!(matches!(
+            esc(&mut ui),
+            Some(Command::StopCurrent { force: false, .. })
+        ));
+        assert!(matches!(
+            esc(&mut ui),
+            Some(Command::StopCurrent { force: true, .. })
+        ));
+        key_action(
+            &mut ui,
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+        )
+        .unwrap();
+        assert!(matches!(
+            esc(&mut ui),
+            Some(Command::StopCurrent { force: false, .. })
+        ));
+        ui.stop_press = Some((
+            4,
+            std::time::Instant::now() - std::time::Duration::from_secs(2),
+        ));
+        assert!(matches!(
+            esc(&mut ui),
+            Some(Command::StopCurrent { force: false, .. })
+        ));
+    }
+    #[test]
+    fn clear_command_preserves_editor_draft() {
+        let mut ui = active();
+        ui.insert_text("draft remains");
+        assert!(matches!(
+            ui.command("/clear".into()).unwrap(),
+            Some(Command::ClearSession { agent: 1 })
+        ));
+        assert_eq!(ui.pane().editor.text, "draft remains");
+    }
+    #[test]
+    fn escalation_settings_have_strict_boundaries() {
+        for value in ["0", "10001", "-1", "1.5", "true"] {
+            assert!(
+                crate::Bindings::parse(&format!("{{\"stop_escalation_ms\":{value}}}")).is_err()
+            );
+        }
+        assert!(crate::Bindings::parse("{\"stop_escalation_ms\":1000}").is_ok());
     }
 }

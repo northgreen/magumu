@@ -104,6 +104,16 @@ impl Journal {
             agent.current = None;
             agent.queue.clear();
         }
+        for domain in snapshot.subagents.values_mut() {
+            domain.agent.current = None;
+            domain.agent.queue.clear();
+            domain.drained = true;
+        }
+        for item in &mut snapshot.interjections {
+            if !item.delivered {
+                item.run = None;
+            }
+        }
         for interaction in snapshot.interactions.values_mut() {
             if interaction.answer.is_none() {
                 interaction.expired = true;

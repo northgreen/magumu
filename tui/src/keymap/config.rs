@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "ui.keymap.config", version = 2)]
+#[component_value(name = "ui.keymap.config", version = 3)]
 /// 用户文件及注册贡献的键位定义；协议DTO版本与文件version不是同一字段
 #[derive(schemars::JsonSchema)]
 pub struct Config {
@@ -17,6 +17,10 @@ pub struct Config {
     /// 半截序列超时毫秒数；None不自动超时，Some(0)无效
     #[serde(default)]
     pub prefix_timeout_ms: Option<u64>,
+    /// 连续运行级 Esc 升级窗口，毫秒；省略为 800，范围 1..10000。
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 10000))]
+    pub stop_escalation_ms: Option<u64>,
     /// 窗口滚动偏好；省略采用默认平滑滚动，低运动优先。
     #[serde(default)]
     pub scroll: Option<crate::configuration::ScrollSettings>,
@@ -38,6 +42,7 @@ impl Default for Config {
         Self {
             version: 1,
             prefix_timeout_ms: None,
+            stop_escalation_ms: None,
             scroll: None,
             global: vec![],
             modes: BTreeMap::new(),
@@ -290,6 +295,14 @@ impl Binding {
 impl Config {
     /// 规范单个来源并拒绝同列表重复键；跨来源覆盖留给overlay
     pub fn normalize_contribution(&mut self) -> Result<()> {
+        if self
+            .stop_escalation_ms
+            .is_some_and(|ms| ms == 0 || ms > 10000)
+        {
+            return Err(Error::Configuration(
+                "stop_escalation_ms 必须在 1..10000 毫秒范围内".into(),
+            ));
+        }
         let lists = std::iter::once(&mut self.global)
             .chain(self.modes.values_mut().map(|mode| &mut mode.bindings))
             .chain(self.buffers.iter_mut().map(|rule| &mut rule.bindings))
@@ -451,6 +464,9 @@ impl Config {
     }
     /// 按规范键序列覆盖同名规则，Hydra整体替换；不在此验证最终定义
     pub fn overlay(&mut self, other: Config) {
+        if other.stop_escalation_ms.is_some() {
+            self.stop_escalation_ms = other.stop_escalation_ms;
+        }
         if other.scroll.is_some() {
             self.scroll = other.scroll;
         }

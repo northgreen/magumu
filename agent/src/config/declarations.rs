@@ -73,6 +73,9 @@ pub struct AgentSettings {
     #[serde(default = "steps")]
     #[schemars(range(min = 1))]
     pub max_steps: usize,
+    /// 内部子 Run 并发与嵌套限制，复用父级权限及核心预算服务。
+    #[serde(default)]
+    pub subagents: crate::subagent::Settings,
     /// 精确工具名到保留调用数；不扩大硬预算，修改需要重启。
     #[serde(default)]
     #[schemars(transform = schema::retention)]
@@ -113,6 +116,7 @@ impl AgentSettings {
             agent.validate()?;
         }
         self.resources.validate()?;
+        self.subagents.validate()?;
         if self.max_agents == 0
             || self.max_per_model == 0
             || self.max_steps == 0
@@ -220,6 +224,7 @@ impl AgentSettings {
             permissions: Vec::new(),
             max_per_model: parallel(),
             max_steps: steps(),
+            subagents: Default::default(),
             context_limit: budget(),
             output_reserve: output(),
             tool_retention: BTreeMap::new(),
@@ -289,6 +294,7 @@ fn demo_roles() -> Vec<Role> {
         "ctx_reduce",
         "process.exec",
         "agent.delegate",
+        "subagent",
         "agent.create",
         "agent.handoff",
         "component.load",

@@ -96,6 +96,9 @@ commands![
         "检视上下文、指令与network网络审计；network支持list/body/export"
     ),
     ("/rebuild", "停用摘要并从原始历史重建"),
+    ("/clear", "空闲时切换新会话，归档原文并保留草稿与附件"),
+    ("/interject", "按序插话，当前工具组收尾后交付一次"),
+    ("/subagents", "查看父 Run 内部子域、结果与资源排空状态"),
     (
         "/ctx",
         "memory/note/search/expand/reduce共用知识权威与实时权限"

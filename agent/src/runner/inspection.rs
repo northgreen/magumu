@@ -41,7 +41,8 @@ impl Engine {
             .iter()
             .filter_map(|selected| all.iter().find(|spec| spec.name == selected.name))
             .filter(|spec| {
-                role.allows(&selection, &spec.name, &spec.permission)
+                !(spec.name == "subagent" && self.snapshot.supervisors.contains(&agent.id))
+                    && role.allows(&selection, &spec.name, &spec.permission)
                     && task.is_none_or(|task| {
                         self.task_allows(task.id, &spec.name, &spec.permission)
                             && task

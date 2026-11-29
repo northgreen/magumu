@@ -64,7 +64,19 @@ impl Engine {
             return Err(Error::PermissionDenied("history run".into()));
         }
         let source_task = source.task;
-        let session_id = self.snapshot.agents[&source.agent].session;
+        let session_id = self
+            .snapshot
+            .run_sessions
+            .get(&run)
+            .copied()
+            .or_else(|| {
+                self.snapshot
+                    .sessions
+                    .values()
+                    .find(|session| session.messages.iter().any(|m| m.run == Some(run)))
+                    .map(|session| session.id)
+            })
+            .unwrap_or(self.snapshot.subject(source.agent).unwrap().session);
         // 同轮追加的工具消息尚未经过下一次Prepare，也必须先登记稳定身份。
         // synchronize保留已有来源和墓碑，原文变更仍显式拒绝。
         synchronize(self.snapshot.sessions.get_mut(&session_id).unwrap())

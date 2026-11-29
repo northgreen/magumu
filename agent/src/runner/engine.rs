@@ -164,10 +164,27 @@ pub(crate) struct Worker {
     pub tools: Tools,
     pub max_steps: usize,
     pub cancel: CancellationToken,
+    pub stop: CancellationToken,
 }
 
 impl Engine {
     pub(crate) fn worker(&mut self, event: WorkerEvent) {
+        let fact_run = match &event {
+            WorkerEvent::Messages { run, .. }
+            | WorkerEvent::Delta { run, .. }
+            | WorkerEvent::Finish { run, .. }
+            | WorkerEvent::Phase { run, .. }
+            | WorkerEvent::Request { run, .. }
+            | WorkerEvent::Usage { run, .. }
+            | WorkerEvent::UsageDetails { run, .. }
+            | WorkerEvent::ToolDone { run, .. }
+            | WorkerEvent::Progress { run, .. }
+            | WorkerEvent::RemoteReport { run, .. } => Some(*run),
+            _ => None,
+        };
+        if fact_run.is_some_and(|run| !self.controls.contains_key(&run)) {
+            return;
+        }
         let event = match event {
             WorkerEvent::Authorize { reply, .. }
                 if self.client.application().cancellation().is_cancelled() =>
@@ -275,7 +292,7 @@ impl Engine {
                     && let Some(execution) = self.snapshot.runs.get(&run)
                 {
                     // 只有完整响应证明模型消费了恢复结果；传输失败/取消保留保护。
-                    let session = self.snapshot.agents[&execution.agent].session;
+                    let session = self.snapshot.subject(execution.agent).unwrap().session;
                     if let Some(cached) = self
                         .snapshot
                         .sessions
@@ -391,12 +408,14 @@ impl Engine {
                     if task.lease != r.lease || task.assigned != Some(r.agent) {
                         return Err(Error::Cancelled);
                     }
-                    self.check_agent(r.agent, r.task)?;
-                    let agent = &self.snapshot.agents[&r.agent];
+                    if !self.snapshot.subagents.contains_key(&run) {
+                        self.check_agent(r.agent, r.task)?;
+                    }
+                    let agent = self.snapshot.subject(r.agent).unwrap().clone();
                     let mut live = self
                         .capabilities
                         .resolve(&self.snapshot.roles[&agent.role])?;
-                    let mut visible = self.context_tools(agent, Some(task), catalog)?;
+                    let mut visible = self.context_tools(&agent, Some(task), catalog)?;
                     visible.retain(|spec| {
                         self.controls[&run]
                             .generations
@@ -522,7 +541,7 @@ impl Engine {
             }
             WorkerEvent::Messages { run, messages } => {
                 if let Some(r) = self.snapshot.runs.get(&run) {
-                    let session = self.snapshot.agents[&r.agent].session;
+                    let session = self.snapshot.subject(r.agent).unwrap().session;
                     let s = self.snapshot.sessions.get_mut(&session).unwrap();
                     // 时间只在原文接受边缘赋值，投影重放不能刷新它。
                     let now = crate::now_ms();
@@ -676,6 +695,7 @@ impl Engine {
                                 .snapshot
                                 .agents
                                 .values()
+                                .chain(self.snapshot.subagents.values().map(|d| &d.agent))
                                 .find(|a| a.session == session)
                                 .is_some_and(|a| {
                                     let role = &self.snapshot.roles[&a.role];
@@ -741,9 +761,10 @@ impl Engine {
         model: Option<String>,
         thinking: Option<Option<magumu_knowledge::Thinking>>,
     ) -> Result<Prepared> {
+        self.deliver_interjections(run)?;
         self.prepare_recovery(run)?;
         let r = &self.snapshot.runs[&run];
-        let a = &self.snapshot.agents[&r.agent];
+        let a = self.snapshot.subject(r.agent).unwrap().clone();
         let model_name = model.as_deref().unwrap_or(&a.model);
         let request_index = r.requests.len();
         let thinking = thinking.unwrap_or_else(|| crate::thinking::effective(&self.snapshot, a.id));
@@ -758,7 +779,7 @@ impl Engine {
         if !self.models.contains_key(model_name) {
             return Err(Error::Unknown(model_name.into()));
         }
-        let mut tools = self.context_tools(a, Some(task), catalog)?;
+        let mut tools = self.context_tools(&a, Some(task), catalog)?;
         let mut selection = self.capabilities.resolve(&role)?;
         tools.retain(|spec| {
             self.controls[&run]
@@ -770,7 +791,7 @@ impl Engine {
             .tools
             .retain(|selected| tools.iter().any(|spec| spec.name == selected.name));
         let system = PromptInstructions::for_role(&role);
-        let live = self.context_runtime(a, Some(task), Some(run), &tools);
+        let live = self.context_runtime(&a, Some(task), Some(run), &tools);
         let mut session = self.snapshot.sessions[&a.session].clone();
         session.recovery.tool_selection = selection.clone();
         let builder = self.builder(model_name);
@@ -914,6 +935,7 @@ impl Engine {
             .snapshot
             .agents
             .values()
+            .chain(self.snapshot.subagents.values().map(|d| &d.agent))
             .find(|agent| agent.session == id)
             .ok_or(Error::Cancelled)?;
         let protection = self.projection_protection(&agent.model)?;
@@ -946,7 +968,10 @@ impl Engine {
         {
             return Err(Error::Cancelled);
         }
-        let agent = &self.snapshot.agents[&self.snapshot.runs[&run].agent];
+        let agent = self
+            .snapshot
+            .subject(self.snapshot.runs[&run].agent)
+            .unwrap();
         let session = agent.session;
         let project = ProjectIdentity::session_workspace(&agent.workspace);
         let protection = self.projection_protection(&agent.model)?;
@@ -1001,9 +1026,39 @@ impl Engine {
         })
     }
     fn finish(&mut self, run: Id, result: Result<()>) {
+        let children = self
+            .snapshot
+            .subagents
+            .values()
+            .filter(|d| d.parent_run == run && !d.drained)
+            .map(|d| d.run)
+            .collect::<Vec<_>>();
+        if !children.is_empty() {
+            for child in children {
+                if let Some(control) = self.controls.get(&child) {
+                    control.cancel.cancel();
+                }
+            }
+            if let Some(control) = self.controls.get_mut(&run) {
+                control.completion = Some(result);
+            }
+            return;
+        }
         let Some(control) = self.controls.remove(&run) else {
             return;
         };
+        let mut pending = 0;
+        for item in &mut self.snapshot.interjections {
+            if item.run == Some(run) && !item.delivered {
+                item.run = None;
+                pending += 1;
+            }
+        }
+        if pending > 0 {
+            self.snapshot
+                .notices
+                .push(format!("Run {run} 已结束：{pending} 条插话保留为待发送"));
+        }
         let result = if control.cancel.is_cancelled() {
             Err(Error::Cancelled)
         } else {
@@ -1045,7 +1100,12 @@ impl Engine {
         }
         let (agent, task, text) = (r.agent, r.task, r.text.clone());
         self.auto_grants.retain(|(owner, _), _| *owner != run);
-        self.snapshot.agents.get_mut(&agent).unwrap().current = None;
+        if let Some(owner) = self.snapshot.agents.get_mut(&agent) {
+            owner.current = None;
+        } else if let Some(domain) = self.snapshot.subagents.get_mut(&run) {
+            domain.agent.current = None;
+            domain.drained = true;
+        }
         let t = self.snapshot.tasks.get_mut(&task).unwrap();
         t.result = Some(text);
         t.error = result.clone().err();
@@ -1089,6 +1149,25 @@ impl Engine {
                 .messages
                 .push(message);
             self.assign_internal(task, next);
+        }
+        if let Some(domain) = self.snapshot.subagents.get(&run) {
+            let parent = domain.parent_run;
+            if let Some(answer) = self.child_answers.remove(&run) {
+                let execution = &self.snapshot.runs[&run];
+                let value = crate::components::policy::Answer::Subagent {
+                    run,
+                    result: execution.text.clone(),
+                    error: execution.error.clone(),
+                };
+                let _ = answer.send(Ok(value));
+            }
+            let completed = self
+                .controls
+                .get_mut(&parent)
+                .and_then(|control| control.completion.take());
+            if let Some(result) = completed {
+                self.finish(parent, result);
+            }
         }
         self.publish(EventKind::Changed);
     }

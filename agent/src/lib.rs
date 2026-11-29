@@ -12,6 +12,8 @@ pub mod command_syntax;
 pub mod components;
 mod config;
 pub mod permission;
+mod run_control;
+pub mod subagent;
 pub use approval::{ApprovalPolicy, ApprovalRule, ApprovalScope, ApprovalSettings, ApprovalSource};
 pub mod attachments;
 pub mod clipboard;

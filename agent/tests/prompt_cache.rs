@@ -261,3 +261,73 @@ async fn recovery_scenario() {
     }
     client.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn clear_rotates_real_http_cache_and_keeps_original_history_queryable() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let archived_run = Rc::new(std::cell::Cell::new(0));
+        let query_run = archived_run.clone();
+        let server = tokio::task::spawn_local(async move {
+            let mut requests = vec![];
+            for index in 0..4 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                requests.push(read_request(&mut socket).await);
+                let delta = if index == 2 {
+                    json!({"tool_calls":[{"index":0,"id":"archive", "type":"function",
+                        "function":{"name":"history.read", "arguments":json!({
+                            "run": query_run.get(), "message_start": 0, "message_limit": 20
+                        }).to_string()}}]})
+                } else {
+                    json!({"content": if index == 0 { "ARCHIVED_OLD_SENTINEL" } else { "new-session" }})
+                };
+                let finish = if index == 2 { "tool_calls" } else { "stop" };
+                let body = format!("data: {}\n\ndata: [DONE]\n\n", json!({
+                    "choices":[{"delta":delta,"finish_reason":finish}]
+                }));
+                reply(&mut socket, "200 OK", &body).await;
+            }
+            requests
+        });
+        let provider: ProviderConfig = serde_json::from_value(json!({
+            "name":"clear", "adapter":"openai-chat-completions",
+            "endpoint":format!("http://{address}/v1/chat/completions"),
+            "options":{"prompt_cache":{"key_mode":"enabled"}},
+            "models":[{"name":"fixture","model":"remote","context_length":32768,
+                "max_output_tokens":4096}]
+        })).unwrap();
+        let app = Application::new();
+        app.start().await.unwrap();
+        components::adapter::install_builtin(&app).await.unwrap();
+        let models = components::providers::install(&app, &[provider]).await.unwrap();
+        let path = root.path().join("clear.jsonl");
+        let (journal, snapshot) = Journal::open(&path).unwrap();
+        let client = start_in_application(app.clone(), Config::demo(), models,
+            Tools::default(), journal, snapshot).unwrap();
+        let agent = client.command(Command::CreateAgent {
+            name: "clear".into(), role: "reviewer".into(), model: "clear/fixture".into(),
+            workspace: root.path().into(),
+        }).await.unwrap();
+        let before = run_task(&client, agent).await;
+        archived_run.set(*before.runs.keys().next().unwrap());
+        let old = before.agents[&agent].session;
+        let new = client.command(Command::ClearSession { agent }).await.unwrap();
+        assert_ne!(old, new);
+        run_task(&client, agent).await;
+        let after = run_task(&client, agent).await;
+        let requests = tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
+        assert_ne!(requests[0]["prompt_cache_key"], requests[1]["prompt_cache_key"]);
+        assert!(!requests[1]["messages"].to_string().contains("ARCHIVED_OLD_SENTINEL"));
+        assert!(requests[3]["messages"].to_string().contains("ARCHIVED_OLD_SENTINEL"), "{}", requests[3]["messages"]);
+        assert_eq!(after.sessions[&old].messages, before.sessions[&old].messages);
+        assert_eq!(after.agents[&agent].role, before.agents[&agent].role);
+        client.shutdown().await.unwrap();
+        app.shutdown().await.unwrap();
+        assert_eq!(app.executor().live_endpoints(), 0);
+        let (_journal, restored) = Journal::open(&path).unwrap();
+        assert!(restored.sessions[&old].messages.iter().any(|m| m.content.contains("ARCHIVED_OLD_SENTINEL")));
+        assert_eq!(restored.agents[&agent].session, new);
+    }).await;
+}

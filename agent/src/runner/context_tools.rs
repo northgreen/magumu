@@ -160,7 +160,7 @@ impl Engine {
             .and_then(|session| session.messages.get(ordinal))
             .and_then(|message| message.run)
             .and_then(|run| self.snapshot.runs.get(&run))
-            .is_some_and(|run| run.task == task.id)
+            .is_some_and(|run| run.task == task.id || run.agent == agent.id)
     }
 }
 

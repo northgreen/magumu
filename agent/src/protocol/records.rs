@@ -114,9 +114,22 @@ wire_struct!(tool_execution, ToolExecution, "agent.tool_execution", {
     error: Option<Error>, progress: String, started_ms: u64, finished_ms: Option<u64>,
 });
 identity_field!(crate::capability::Grant);
+wire_struct!(interjection, Interjection, "agent.interjection", {
+    id: Id, agent: Id, session: Id, run: Option<Id>, delivered: bool,
+    text: String,
+});
+use crate::subagent::Domain;
+wire_struct!(subagent_domain, Domain, "agent.subagent_domain", {
+    parent_run: Id, run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
+    max_steps: usize,
+});
 wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 4, {
     thinking: Option<magumu_knowledge::Thinking>,
     agent_thinking: BTreeMap<Id, magumu_knowledge::Thinking>,
+    run_sessions: BTreeMap<Id, Id>,
+    subagents: BTreeMap<Id, crate::subagent::Domain>,
+    supervisors: Vec<Id>,
+    interjections: Vec<Interjection>,
     capability_grants: Vec<crate::capability::Grant>,
     tool_selections: BTreeMap<String, crate::capability::Selection>,
     resources: BTreeMap<Id, crate::resources::Status>,

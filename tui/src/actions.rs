@@ -267,6 +267,28 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 .is_some_and(|window| matches!(window.mode, framework::WindowMode::Floating(_)))
             {
                 ui.close_focused()?;
+                ui.stop_press = None;
+            } else if let Some(agent) = ui.agent()
+                && let Some(task) = agent.current
+                && let Some(run) = ui.snapshot.tasks[&task].attempts.last().copied()
+            {
+                let agent = agent.id;
+                let now = std::time::Instant::now();
+                let window = std::time::Duration::from_millis(
+                    ui.keymaps.config.stop_escalation_ms.unwrap_or(800),
+                );
+                let force = ui
+                    .stop_press
+                    .is_some_and(|(owner, at)| owner == run && now.duration_since(at) <= window);
+                ui.stop_press = Some((run, now));
+                ui.message = if force {
+                    "升级取消：等待已接受工具真实排空".into()
+                } else {
+                    "温和停止：工具组收尾后停止；连续 Esc 升级取消".into()
+                };
+                command = Some(Command::StopCurrent { agent, force });
+            } else {
+                ui.stop_press = None;
             }
         }
         "ui.window.vsplit" => {

@@ -230,7 +230,7 @@ pub async fn check_product_contracts() {
             .content
             .contains("LUA_RUNTIME_DATA")
     );
-    let policy = context.require_object("agent.policy/v2").await.unwrap();
+    let policy = context.require_object("agent.policy/v3").await.unwrap();
     let request = magumu_agent::components::policy::Request {
         run: 0,
         spec: magumu_agent::ToolSpec {

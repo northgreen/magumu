@@ -297,7 +297,7 @@ impl KnowledgeRuntime {
             }
         }
         for task in snapshot.tasks.values() {
-            let Some(agent) = task.assigned.and_then(|id| snapshot.agents.get(&id)) else {
+            let Some(agent) = task.assigned.and_then(|id| snapshot.subject(id)) else {
                 continue;
             };
             if active.get(&agent.id) != Some(&task.id) {

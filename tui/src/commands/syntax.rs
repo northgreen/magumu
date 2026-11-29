@@ -24,6 +24,7 @@ fn route(arguments: Vec<A>) -> Route {
 /// 所有默认提供者的声明；未知命令必须自行提供语法
 pub(super) fn builtin(name: &str) -> S {
     let arguments = match name {
+        "/interject" => vec![raw("用户正文")],
         "/ctx" => vec![
             values("操作", &["memory", "note", "search", "expand", "reduce"]),
             raw("JSON参数"),

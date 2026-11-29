@@ -43,6 +43,7 @@ impl Pane {
 pub struct Ui {
     pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) vcs_status: crate::components::vcs_status::Cache,
+    pub(crate) stop_press: Option<(Id, std::time::Instant)>,
     pub(crate) vim_views:
         BTreeMap<(crate::framework::WindowId, crate::framework::BufferId), crate::vim::State>,
     pub(crate) scene_views: BTreeMap<
@@ -458,6 +459,7 @@ impl Ui {
         };
         Self {
             viewport_changes: tokio::sync::watch::channel(0).0,
+            stop_press: None,
             pending_actions: Default::default(),
             scroll_motions: Default::default(),
             vim_views: Default::default(),
@@ -743,6 +745,45 @@ impl Ui {
             ))?;
             return Ok(None);
         }
+        if name == "/subagents" {
+            let agent = self
+                .agent()
+                .ok_or_else(|| Error::Unknown("agent".into()))?
+                .id;
+            let mut rows = vec!["内部子域 · 父 Run / 子 Run / 深度 / 排空".to_owned()];
+            for domain in self.snapshot.subagents.values() {
+                let mut root = domain.parent_run;
+                while let Some(parent) = self.snapshot.subagents.get(&root) {
+                    root = parent.parent_run;
+                }
+                if self
+                    .snapshot
+                    .runs
+                    .get(&root)
+                    .is_none_or(|run| run.agent != agent)
+                {
+                    continue;
+                }
+                let run = &self.snapshot.runs[&domain.run];
+                rows.push(format!(
+                    "{} / {} / {} / {} · {:?} · {} · {}\n{}",
+                    domain.parent_run,
+                    domain.run,
+                    domain.depth,
+                    if domain.drained {
+                        "已排空"
+                    } else {
+                        "执行中"
+                    },
+                    run.state,
+                    domain.agent.role,
+                    domain.agent.model,
+                    run.text,
+                ));
+            }
+            self.keymap_help(rows.join("\n\n"))?;
+            return Ok(None);
+        }
         if self.layout_command(name, words.clone().next())? {
             return Ok(None);
         }
@@ -752,6 +793,19 @@ impl Ui {
                 .ok_or_else(|| Error::InvalidArguments("expected numeric ID".into()))
         };
         let command = match name {
+            "/clear" => Command::ClearSession {
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
+            },
+            "/interject" => Command::Interject {
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
+                text: raw_after(&text, &tokens, 1),
+            },
             "/rebuild" => Command::RebuildContext {
                 agent: self
                     .agent()
@@ -963,6 +1017,18 @@ impl Ui {
             },
             _ if name.starts_with('/') => {
                 return Err(Error::InvalidArguments(format!("unknown command {name}")));
+            }
+            _ if self.agent().is_some_and(|agent| agent.current.is_some()) => {
+                if !self.pane().attachments.is_empty() {
+                    return Err(Error::InvalidTransition(
+                        "插话仅接受文字；草稿附件保留，Run 结束后可随新任务提交".into(),
+                    ));
+                }
+                self.auto_assign = false;
+                Command::Interject {
+                    agent: self.agent().unwrap().id,
+                    text: self.attach_files(text)?,
+                }
             }
             _ => Command::CreateTask {
                 title: self.attach_files(text)?,

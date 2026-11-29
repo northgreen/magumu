@@ -237,16 +237,20 @@ impl Client {
     }
 }
 pub(crate) struct Control {
+    pub completion: Option<Result<()>>,
     /// Run已见工具身份，只允许同一generation继续出现，首次出现的新工具另行冻结。
     pub generations: BTreeMap<String, u64>,
     pub selection: crate::capability::Selection,
     pub cancel: CancellationToken,
+    /// 温和停止只阻止下一请求，保留已接受工具的取消域。
+    pub stop: CancellationToken,
     pub pause: bool,
     pub handoff: Option<Id>,
     /// 当前请求实际投影中的知识版本；随Run释放，不写入业务Snapshot。
     pub knowledge_visible: Vec<magumu_knowledge::Entry>,
 }
 pub(crate) struct Engine {
+    pub child_answers: BTreeMap<Id, oneshot::Sender<Result<crate::components::policy::Answer>>>,
     pub capabilities: crate::capability::Directory,
     pub knowledge: Option<crate::knowledge::KnowledgeRuntime>,
     /// 显式Historian归Coordinator所有；关闭等待取消和作用域回收完成。
@@ -384,6 +388,7 @@ fn start_host_with_knowledge(
     knowledge: Option<crate::knowledge::KnowledgeRuntime>,
 ) -> Result<Client> {
     config.validate()?;
+    snapshot.validate_domains()?;
     tools.attach(application.clone())?;
     let capabilities = match &tools.capabilities {
         Some(directory) => directory.clone(),
@@ -409,6 +414,11 @@ fn start_host_with_knowledge(
         ));
     }
     snapshot.roles.clear();
+    for item in &mut snapshot.interjections {
+        if !item.delivered {
+            item.run = None;
+        }
+    }
     for role in &config.roles {
         snapshot.roles.insert(role.name.clone(), role.clone());
     }
@@ -424,7 +434,7 @@ fn start_host_with_knowledge(
     for task in snapshot.tasks.values() {
         if task
             .assigned
-            .is_some_and(|id| !snapshot.agents.contains_key(&id))
+            .is_some_and(|id| snapshot.subject(id).is_none())
             || task
                 .dependencies
                 .iter()
@@ -465,6 +475,7 @@ fn start_host_with_knowledge(
     }
     .into();
     let engine = Engine {
+        child_answers: BTreeMap::new(),
         capabilities,
         knowledge,
         historians: BTreeMap::new(),
@@ -889,7 +900,10 @@ impl Engine {
                 return false;
             }
             if let Some(agent) = t.assigned {
-                let role = &self.snapshot.roles[&self.snapshot.agents[&agent].role];
+                if name == "subagent" && self.snapshot.supervisors.contains(&agent) {
+                    return false;
+                }
+                let role = &self.snapshot.roles[&self.snapshot.subject(agent).unwrap().role];
                 if !self.role_allows(role, name, permission) {
                     return false;
                 }

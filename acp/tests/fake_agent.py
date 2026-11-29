@@ -51,6 +51,14 @@ for line in sys.stdin:
         result(message["id"], {"sessionId": session})
     elif method == "session/prompt":
         prompt_id = message["id"]
+        if mode == "clear":
+            with open(os.path.join(root, "remote-prompts"), "a") as stream:
+                stream.write(json.dumps(message["params"]) + "\n")
+            update({"sessionUpdate": "agent_message_chunk", "content": {
+                "type": "text", "text": "CLEAR_REMOTE_RESULT",
+            }})
+            result(prompt_id, {"stopReason": "end_turn"})
+            continue
         if mode == "crash":
             sys.exit(17)
         if mode == "oversize":

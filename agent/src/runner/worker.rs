@@ -333,7 +333,7 @@ impl Worker {
         let mut seen_calls = std::collections::BTreeSet::new();
         for _ in 0..self.max_steps {
             crate::resources::boundary(self).await?;
-            if self.cancel.is_cancelled() {
+            if self.cancel.is_cancelled() || self.stop.is_cancelled() {
                 return Err(Error::Cancelled);
             }
             let prepared = self.request(self.prepare().await?).await?;
@@ -361,10 +361,11 @@ impl Worker {
                 return Ok(());
             }
             let parallel = calls.iter().all(|c| {
-                request
-                    .tools
-                    .iter()
-                    .any(|s| s.name == c.name && s.parallel && s.permission == Permission::Read)
+                request.tools.iter().any(|s| {
+                    s.name == c.name
+                        && s.parallel
+                        && (s.permission == Permission::Read || s.name == "subagent")
+                })
             });
             let mut results = futures_util::stream::iter(calls.into_iter().map(|call| {
                 let tools = &request.tools;
@@ -378,7 +379,7 @@ impl Worker {
             while let Some((call, result)) = results.next().await {
                 self.record_result(call, result).await?;
             }
-            if self.cancel.is_cancelled() {
+            if self.cancel.is_cancelled() || self.stop.is_cancelled() {
                 return Err(Error::Cancelled);
             }
         }
@@ -670,6 +671,9 @@ impl Worker {
         crate::components::policy::authorize(&self.client, self.run, spec, call, approved).await
     }
     async fn tool(&self, snapshot: &[ToolSpec], call: ToolCall) -> Result<crate::ToolOutput> {
+        if self.stop.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         let spec = snapshot
             .iter()
             .find(|s| s.name == call.name)
@@ -707,7 +711,7 @@ impl Worker {
             }
             Authorization::Allowed => {}
         }
-        if self.cancel.is_cancelled() {
+        if self.cancel.is_cancelled() || self.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
         let resource_permit = crate::resources::admission::prepare(self, &spec, &call).await?;
@@ -781,6 +785,9 @@ impl Worker {
 /// 只有最终模型工具输出转换为JSON；内部准备完成信号保持名义枚举。
 fn prepared_output(answer: crate::components::policy::Answer) -> Result<Value> {
     match answer {
+        crate::components::policy::Answer::Subagent { run, result, error } => {
+            Ok(json!({"run": run, "result": result, "error": error}))
+        }
         crate::components::policy::Answer::Knowledge { page } => Ok(serde_json::to_value(page)?),
         crate::components::policy::Answer::PreparedLua => Ok(json!({
             "registered": true,

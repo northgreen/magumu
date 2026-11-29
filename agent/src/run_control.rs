@@ -1,0 +1,206 @@
+//! 单写者运行控制；用户插话与 agent 邮件具有独立的交付生命周期。
+use crate::coordinator::Engine;
+use crate::*;
+
+impl Engine {
+    pub(crate) fn clear_session(&mut self, agent: Id) -> Result<Id> {
+        let owner = self
+            .snapshot
+            .agents
+            .get(&agent)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        if owner.current.is_some()
+            || !owner.queue.is_empty()
+            || self
+                .snapshot
+                .runs
+                .values()
+                .any(|run| run.agent == agent && self.controls.contains_key(&run.id))
+        {
+            return Err(Error::InvalidTransition(
+                "请等待活动 Run 排空后再清理会话".into(),
+            ));
+        }
+        let old = owner.session;
+        let workspace = owner.workspace.clone();
+        let revision = owner
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| Error::InvalidTransition("主体修订号耗尽".into()))?;
+        if let Some(job) = self.historians.get(&old) {
+            job.cancel.cancel();
+        }
+        let session = self.id();
+        for run in self.snapshot.runs.values().filter(|run| run.agent == agent) {
+            self.snapshot.run_sessions.entry(run.id).or_insert(old);
+        }
+        self.snapshot.sessions.insert(
+            session,
+            Session {
+                id: session,
+                recovery: RecoveryState {
+                    project: ProjectIdentity::session_workspace(&workspace),
+                    ..Default::default()
+                },
+                messages: vec![],
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+            },
+        );
+        let owner = self.snapshot.agents.get_mut(&agent).unwrap();
+        owner.session = session;
+        owner.revision = revision;
+        let removed = self
+            .snapshot
+            .interjections
+            .iter()
+            .filter(|item| item.agent == agent && !item.delivered)
+            .count();
+        self.snapshot
+            .interjections
+            .retain(|item| item.agent != agent);
+        self.snapshot.notices.push(format!(
+            "会话已切换为 {session}；原文保留于 {old}，清理 {removed} 条待发插话；草稿与草稿附件保留"
+        ));
+        self.publish(EventKind::Changed);
+        Ok(session)
+    }
+
+    pub(crate) fn interject(&mut self, agent: Id, text: String) -> Result<Id> {
+        if text.trim().is_empty() || text.len() > 2_097_152 {
+            return Err(Error::InvalidArguments("插话需要 1..2MiB 用户正文".into()));
+        }
+        let owner = self
+            .snapshot
+            .agents
+            .get(&agent)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        if self
+            .snapshot
+            .interjections
+            .iter()
+            .filter(|item| item.agent == agent && !item.delivered)
+            .count()
+            >= 128
+        {
+            return Err(Error::InvalidTransition("待发插话已达 128 条上限".into()));
+        }
+        let session = owner.session;
+        let run = owner
+            .current
+            .and_then(|task| self.snapshot.tasks[&task].attempts.last())
+            .copied()
+            .filter(|run| self.controls.contains_key(run));
+        let id = self.id();
+        self.snapshot.interjections.push(Interjection {
+            id,
+            agent,
+            session,
+            run,
+            delivered: false,
+            text,
+        });
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
+
+    pub(crate) fn stop_current(&mut self, agent: Id, force: bool) -> Result<Id> {
+        let task = self
+            .snapshot
+            .agents
+            .get(&agent)
+            .and_then(|a| a.current)
+            .ok_or_else(|| Error::InvalidTransition("agent has no active run".into()))?;
+        let run = *self.snapshot.tasks[&task]
+            .attempts
+            .last()
+            .ok_or(Error::Cancelled)?;
+        let tools = self.stop_run_tree(run, force)?;
+        self.snapshot.notices.push(format!(
+            "Run {run}：{}；等待真实调用排空，插话保留",
+            if force {
+                "已升级取消工具"
+            } else if tools {
+                "温和停止，工具组收尾后停止"
+            } else {
+                "取消模型生成"
+            }
+        ));
+        self.publish(EventKind::Changed);
+        Ok(run)
+    }
+
+    fn stop_run_tree(&mut self, run: Id, force: bool) -> Result<bool> {
+        let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
+        control.stop.cancel();
+        let agent = self.snapshot.runs[&run].agent;
+        let session = self
+            .snapshot
+            .subject(agent)
+            .ok_or(Error::Cancelled)?
+            .session;
+        let messages = &self.snapshot.sessions[&session].messages;
+        let calls = messages
+            .iter()
+            .filter(|m| m.run == Some(run))
+            .flat_map(|m| &m.calls);
+        let tools = calls.into_iter().any(|call| {
+            !messages.iter().any(|m| {
+                m.run == Some(run) && m.role == "tool" && m.call_id.as_deref() == Some(&call.id)
+            })
+        });
+        if force || !tools {
+            control.cancel.cancel();
+        }
+        let interactions = self
+            .snapshot
+            .interactions
+            .values()
+            .filter(|interaction| {
+                interaction.run == run && interaction.answer.is_none() && !interaction.expired
+            })
+            .map(|interaction| interaction.id)
+            .collect::<Vec<_>>();
+        for id in interactions {
+            self.snapshot.interactions.get_mut(&id).unwrap().expired = true;
+            if let Some(answer) = self.answers.remove(&id) {
+                let _ = answer.send(Err(Error::Cancelled));
+            }
+            self.waiting_approvals.remove(&id);
+        }
+        let children = self
+            .snapshot
+            .subagents
+            .values()
+            .filter(|domain| domain.parent_run == run && self.controls.contains_key(&domain.run))
+            .map(|domain| domain.run)
+            .collect::<Vec<_>>();
+        for child in children {
+            self.stop_run_tree(child, force)?;
+        }
+        Ok(tools)
+    }
+
+    pub(crate) fn deliver_interjections(&mut self, run: Id) -> Result<()> {
+        let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
+        if control.stop.is_cancelled() || control.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let session = self.snapshot.subject(execution.agent).unwrap().session;
+        let state = self.snapshot.sessions.get_mut(&session).unwrap();
+        for item in &mut self.snapshot.interjections {
+            if item.run != Some(run) || item.session != session || item.delivered {
+                continue;
+            }
+            let mut message = Message::text("user", item.text.clone());
+            message.run = Some(run);
+            message.recorded_at_ms = Some(crate::now_ms());
+            state.messages.push(message);
+            state.context_revision += 1;
+            item.delivered = true;
+        }
+        Ok(())
+    }
+}

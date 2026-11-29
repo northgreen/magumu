@@ -95,6 +95,10 @@ pub(super) fn config(value: &Config) -> usize {
     });
     object(&[
         (
+            "stop_escalation_ms",
+            optional_number(value.stop_escalation_ms),
+        ),
+        (
             "scroll",
             value.scroll.map_or(4, |settings| {
                 object(&[
