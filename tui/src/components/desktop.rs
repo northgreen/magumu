@@ -121,6 +121,13 @@ impl DesktopSession {
     pub(crate) fn take_editor_request(&self) -> Option<crate::external_editor::Request> {
         self.state.borrow_mut().editor_request.take()
     }
+    /// 最近一次外部编辑器失败；保留类型和原始诊断，译文仅作显示外壳。
+    pub fn editor_failure(&self) -> Option<crate::external_editor::Failure> {
+        self.state.borrow().editor_failure.clone()
+    }
+    pub(crate) fn report_editor_failure(&self, failure: crate::external_editor::Failure) {
+        self.state.borrow_mut().report_editor_failure(failure);
+    }
     pub(crate) fn apply_external_editor(
         &self,
         target: crate::external_editor::Target,

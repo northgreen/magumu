@@ -90,7 +90,7 @@ mod tests {
         ContextStatus {
             agent: 1,
             revision: 0,
-            source: "test".into(),
+            source: crate::ContextOrigin::Candidate,
             used,
             capacity: 1200,
             input_budget: 1000,

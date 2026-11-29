@@ -1,4 +1,4 @@
-//! External editor boundary: argv selection, private temporary data and CAS drafts.
+//! 外部编辑器边界：argv选择、私有临时文件和修订比较提交。
 use magumu_agent::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -35,6 +35,7 @@ fn parse_argv<'de, D: serde::Deserializer<'de>>(
     Ok(argv)
 }
 impl Settings {
+    /// 验证拥有型argv；只执行程序及参数，不拼接shell命令。
     pub fn validate(&self) -> Result<()> {
         if self.argv.len() > 64
             || self.argv.iter().any(|a| a.contains('\0') || a.len() > 4096)
@@ -106,14 +107,35 @@ fn executable(path: &Path) -> bool {
 
 #[derive(Clone, Debug, composition_compat::ComponentValue)]
 #[component_value(name = "ui.external_editor.failure", version = 1)]
+/// 外部编辑器的结构化失败；原始系统诊断不参与翻译。
 pub enum Failure {
+    /// 文件或进程I/O失败，保留原始诊断。
     Io(String),
+    /// 子进程的非零退出码。
     Exit(i32),
+    /// 子进程被信号中止。
     Cancelled,
+    /// 编辑结果不是受检常规文件。
     InvalidFile,
+    /// 编辑结果超过正文预算。
     TooLarge,
+    /// 编辑结果不是UTF-8。
     InvalidUtf8,
+    /// 终端恢复失败，保留原始诊断。
     Restore(String),
+}
+impl Failure {
+    pub(crate) fn message_id(&self) -> &'static str {
+        match self {
+            Self::Cancelled => "editor-cancelled",
+            Self::Exit(_) => "editor-exit",
+            Self::InvalidUtf8 => "editor-invalid-utf8",
+            Self::Restore(_) => "editor-restore",
+            Self::Io(_) => "editor-io",
+            Self::InvalidFile => "editor-invalid-file",
+            Self::TooLarge => "editor-too-large",
+        }
+    }
 }
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -210,6 +232,12 @@ pub(crate) enum Target {
     },
 }
 impl crate::Ui {
+    pub(crate) fn report_editor_failure(&mut self, failure: Failure) {
+        self.message = self
+            .translation
+            .fields(failure.message_id(), [("diagnostic", failure.to_string())]);
+        self.editor_failure = Some(failure);
+    }
     pub(crate) fn request_external_editor(&mut self, role: Option<&str>) -> Result<()> {
         if self.editor_request.is_some() {
             return Err(Error::InvalidTransition("外部编辑器已在等待".into()));
@@ -256,6 +284,7 @@ impl crate::Ui {
             text,
             target,
         });
+        self.editor_failure = None;
         self.input_state.cancel();
         self.close_which_key();
         Ok(())

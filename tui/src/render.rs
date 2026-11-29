@@ -417,20 +417,28 @@ pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content
             .commands
             .iter()
             .filter(|command| {
-                format!("{} {}", command.name, command.description)
-                    .to_lowercase()
-                    .contains(&query)
+                format!(
+                    "{} {}",
+                    command.name,
+                    ui.translation
+                        .command_description(&command.name, &command.description,)
+                )
+                .to_lowercase()
+                .contains(&query)
             })
             .map(|command| {
                 content::ContentItem::new(format!(
                     "{} {}\n{}",
-                    command.name, command.usage, command.description
+                    command.name,
+                    command.usage,
+                    ui.translation
+                        .command_description(&command.name, &command.description,)
                 ))
             })
             .collect();
         content::Projection {
             blocks: vec![],
-            lines: styled_text(&format!("筛选：{query}")),
+            lines: styled_text(&ui.translation.fields("palette-filter", [("query", query)])),
             items,
             pages: vec![],
         }
@@ -455,28 +463,29 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         .and_then(|id| ui.snapshot.agents.get(&id));
     let title = match kind {
         BufferKind::Conversation => format!(
-            " CONVERSATION · agent {} · F5 tool details ",
-            buffer.content.agent.unwrap_or(0)
+            " {} ",
+            ui.translation.fields(
+                "window-conversation",
+                [("agent", buffer.content.agent.unwrap_or(0).to_string()),]
+            )
         ),
         BufferKind::Editor => agent
             .map(|a| format!(" {} · {} · {} ", a.name, a.model, a.workspace.display()))
-            .unwrap_or_else(|| " 输入 · /agent NAME ROLE ".into()),
-        BufferKind::Agents => " AGENTS · Alt ↑↓ ".into(),
-        BufferKind::Tasks => " TASKS · ↑↓选择 · a验收 p暂停 r恢复 x取消 ".into(),
-        BufferKind::Inbox => " INBOX · y allow · n deny · /answer ID TEXT ".into(),
-        BufferKind::Runtime => " RUNTIME / ROLE CONTRACTS ".into(),
-        BufferKind::Palette => format!(
-            " COMMAND PALETTE · {} · ↑↓选择 · Enter/Tab填入 · Esc关闭 ",
-            buffer.content.query
-        ),
-        BufferKind::Tools => " TOOL DETAILS · Esc关闭 ".into(),
-        BufferKind::Diff => " DIFF · Esc关闭 ".into(),
-        BufferKind::Summary => " 上下文摘要 · Esc关闭 ".into(),
-        BufferKind::Prompt => " 提示词与工具快照 · Esc关闭 ".into(),
-        BufferKind::Buffers => format!(
-            " BUFFERS / WINDOWS · 搜索:{} · Enter打开/焦点 · Delete关窗口 · Esc关闭 ",
-            buffer.content.query
-        ),
+            .unwrap_or_else(|| ui.translation.label("window-input")),
+        BufferKind::Agents => ui.translation.label("window-agents"),
+        BufferKind::Tasks => ui.translation.label("window-tasks"),
+        BufferKind::Inbox => ui.translation.label("window-inbox"),
+        BufferKind::Runtime => ui.translation.label("window-runtime"),
+        BufferKind::Palette => ui
+            .translation
+            .fields("window-palette", [("query", buffer.content.query.clone())]),
+        BufferKind::Tools => ui.translation.label("window-tools"),
+        BufferKind::Diff => ui.translation.label("window-diff"),
+        BufferKind::Summary => ui.translation.label("window-summary"),
+        BufferKind::Prompt => ui.translation.label("window-prompt"),
+        BufferKind::Buffers => ui
+            .translation
+            .fields("window-buffers", [("query", buffer.content.query.clone())]),
         _ => buffer.title.clone(),
     };
     if kind == BufferKind::Candidates {

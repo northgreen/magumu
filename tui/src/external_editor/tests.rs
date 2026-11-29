@@ -1,4 +1,27 @@
 use super::*;
+
+#[test]
+fn translated_shell_retains_failure_identity_and_original_diagnostic() {
+    let mut ui = crate::Ui::new(magumu_agent::Snapshot::default());
+    ui.translation.language = magumu_i18n::Locale::English;
+    let focus = ui.desktop.focused();
+    ui.report_editor_failure(Failure::Cancelled);
+    assert!(matches!(ui.editor_failure, Some(Failure::Cancelled)));
+    assert!(ui.message.starts_with("Editor cancelled"));
+    for failure in [
+        Failure::Exit(17),
+        Failure::InvalidUtf8,
+        Failure::Restore("原始恢复错误: EIO".into()),
+    ] {
+        let diagnostic = failure.to_string();
+        let id = failure.message_id();
+        ui.report_editor_failure(failure);
+        assert_eq!(ui.editor_failure.as_ref().unwrap().message_id(), id);
+        assert!(ui.message.contains(&diagnostic));
+        assert!(!ui.message.contains("InvalidTransition"));
+        assert_eq!(ui.desktop.focused(), focus);
+    }
+}
 #[test]
 fn private_files_are_utf8_bounded_and_empty_is_a_value() {
     let file = Temporary::create("原文").unwrap();

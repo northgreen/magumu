@@ -8,7 +8,7 @@ mod bindings;
 pub mod command_syntax;
 mod commands;
 mod context_status;
-pub use context_status::{ContextPart, ContextStatus};
+pub use context_status::{ContextOrigin, ContextPart, ContextStatus};
 /// TUI 自有主题和键位声明，不初始化界面。
 pub mod configuration;
 mod editor;
@@ -352,7 +352,10 @@ where
             input = EventStream::new();
             let result = match edited {
                 Ok(Ok(text)) => ui.apply_external_editor(request.target, text),
-                Ok(Err(error)) => Err(Error::InvalidTransition(error.to_string())),
+                Ok(Err(failure)) => {
+                    ui.report_editor_failure(failure);
+                    Ok(None)
+                }
                 Err(error) => Err(error),
             };
             match result {

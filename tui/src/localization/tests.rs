@@ -166,3 +166,34 @@ fn builtin_resources_render_language_specific_labels_and_plural_parameters() {
         "2 running · 3 requests"
     );
 }
+
+#[test]
+fn every_builtin_command_has_a_complete_english_description() {
+    let english = View {
+        catalog: resources::builtin().clone(),
+        language: Locale::English,
+    };
+    for command in crate::commands::builtins() {
+        let id = format!("command-{}", command.name.trim_start_matches('/'));
+        let formatted = english
+            .catalog
+            .format(
+                Locale::English,
+                &Message {
+                    namespace: "ui".into(),
+                    id,
+                    arguments: Arguments::new(),
+                },
+            )
+            .unwrap();
+        assert!(!formatted.fallback, "{}", command.name);
+        assert_eq!(
+            english.command_description(&command.name, &command.description),
+            formatted.text
+        );
+    }
+    assert_eq!(
+        english.command_description("/extension", "扩展原文"),
+        "扩展原文"
+    );
+}

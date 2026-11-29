@@ -46,8 +46,23 @@ fn header(ui: &Ui) -> Vec<Line<'static>> {
                 span(
                     format!(
                         " {} ",
-                        tab.map(|t| t.name.clone())
-                            .unwrap_or_else(|| ui.translation.label("no-tab"))
+                        tab.map(|t| {
+                            ui.defaults
+                                .iter()
+                                .position(|default| default.tab == t.id)
+                                .map(|index| {
+                                    ui.translation.label(
+                                        [
+                                            "agents-title",
+                                            "tasks-title",
+                                            "inbox-title",
+                                            "runtime-title",
+                                        ][index],
+                                    )
+                                })
+                                .unwrap_or_else(|| t.name.clone())
+                        })
+                        .unwrap_or_else(|| ui.translation.label("no-tab"))
                     ),
                     "ui.topbar",
                 ),
@@ -139,7 +154,10 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         .map(|status| {
             format!(
                 "{} · r{} · {}",
-                status.source,
+                ui.translation.fields(
+                    "context-estimated",
+                    [("source", status.source.label(&ui.translation)),]
+                ),
                 status.revision,
                 status
                     .parts
@@ -151,11 +169,7 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
         })
         .unwrap_or_else(|| cache_status(ui));
     let segments = if let Some(status) = meter {
-        let origin = if status.source.starts_with("只读候选") {
-            format!(" {}", ui.translation.label("context-candidate"))
-        } else {
-            format!(" {}", ui.translation.label("context-request"))
-        };
+        let origin = format!(" {}", status.source.label(&ui.translation));
         let narrow = ui.last_area.width < 80;
         let cache = cache_status(ui);
         let mut fields = vec![span(" ".into(), "ui.statusbar")];
@@ -260,7 +274,7 @@ mod tests {
         ui.context_status = Some(ContextStatus {
             agent: 1,
             revision: 0,
-            source: "只读候选".into(),
+            source: crate::ContextOrigin::Candidate,
             used: 1600,
             capacity: 2000,
             input_budget: 1500,

@@ -49,7 +49,7 @@ impl CommandHandler {
     ) -> composition_compat::Result<Result<registry::Execution>> {
         let words = invocation.text.split_whitespace().collect::<Vec<_>>();
         if matches!(words.first(), Some(&"/yolo" | &"/approve" | &"/permission")) {
-            let permission = self.permission.in_context(context);
+            let permission = self.permission.in_context(context.clone());
             match permission
                 .prepare(invocation.text.clone(), invocation.agent)
                 .await?
@@ -63,6 +63,20 @@ impl CommandHandler {
                 }
                 Err(error) => return Ok(Err(error)),
                 Ok(None) => {}
+            }
+            if matches!(words.first(), Some(&"/yolo" | &"/approve")) {
+                // 权限所有者已完成语法与变更判定；只读页复用唯一UI显示投影。
+                let reply = self
+                    .control
+                    .in_context(context)
+                    .command(CommandInput {
+                        buffer: invocation.buffer,
+                        text: invocation.text,
+                        window: invocation.window,
+                        agent: invocation.agent,
+                    })
+                    .await?;
+                return Ok(reply.map(|reply| registry::Execution::Builtin(Box::new(reply))));
             }
             return Ok(permission
                 .execute(invocation.text, invocation.agent)

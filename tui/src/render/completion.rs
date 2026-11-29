@@ -25,10 +25,12 @@ pub(super) fn render_completion(
     let selected = completion.selected;
     frame.render_widget(Clear, rect);
     let title = if options.title {
-        format!(
-            " 斜杠命令 · {}/{} · ↑↓选择 · Tab/Enter填入 · Esc关闭 ",
-            selected + 1,
-            candidates.len()
+        ui.translation.fields(
+            "completion-title",
+            [
+                ("selected", (selected + 1).to_string()),
+                ("count", candidates.len().to_string()),
+            ],
         )
     } else {
         String::new()
@@ -59,8 +61,14 @@ pub(super) fn render_completion(
     );
     let command = &candidates[selected];
     frame.render_widget(
-        Paragraph::new(format!("用法：{} {}", command.name, command.usage))
-            .style(theme(ui).style("ui.muted")),
+        Paragraph::new(ui.translation.fields(
+            "completion-usage",
+            [
+                ("name", command.name.clone()),
+                ("usage", command.usage.clone()),
+            ],
+        ))
+        .style(theme(ui).style("ui.muted")),
         Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
     );
 }
@@ -88,7 +96,10 @@ fn candidate_line(ui: &Ui, item: &crate::commands::MenuItem) -> Line<'static> {
         .saturating_sub(unicode_width::UnicodeWidthStr::width(item.name.as_str()))
         .max(1);
     spans.push(Span::raw(" ".repeat(padding)));
-    spans.push(Span::raw(item.description.clone()));
+    spans.push(Span::raw(
+        ui.translation
+            .command_description(&item.name, &item.description),
+    ));
     Line::from(spans)
 }
 use ratatui::{

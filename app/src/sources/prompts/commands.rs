@@ -1,4 +1,4 @@
-//! Managed slash commands and generation-bound parameter completion for presets.
+//! 受管预设命令与绑定目录代次的参数补全。
 use super::messages;
 use super::{Metadata, Snapshot, service::PromptServiceClient};
 use composition_compat::{
@@ -22,6 +22,8 @@ struct Commands {
     registry: registry::CommandControlClient,
     #[inject]
     desktop: DesktopClient,
+    #[inject]
+    locale: magumu_tui::localization::LocaleServiceClient,
 }
 #[component_interface(namespace = "app", name = "prompt_commands", version = 1)]
 impl Commands {
@@ -30,6 +32,7 @@ impl Commands {
     }
 }
 struct Handler {
+    locale: magumu_tui::localization::LocaleServiceClient,
     client: magumu_agent::Client,
     prompts: PromptServiceClient,
     registry: registry::CommandControlClient,
@@ -116,7 +119,7 @@ impl Handler {
         let snapshot = self.prompts.snapshot().await?;
         if generation.is_some_and(|g| g != snapshot.generation) {
             return Ok(Err(magumu_agent::Error::InvalidTransition(
-                messages::DIRECTORY_CHANGED.into(),
+                messages::label(&self.locale, messages::DIRECTORY_CHANGED).await?,
             )));
         }
         let tokens = magumu_tui::command_syntax::tokenize(&request.text);
@@ -132,9 +135,10 @@ impl Handler {
                 if let Some(handler) = self.weak.upgrade() {
                     handler.aliases(&snapshot).await?;
                 }
-                Ok(Ok(registry::Execution::Notice(messages::reloaded(
-                    snapshot.generation,
-                ))))
+                Ok(Ok(registry::Execution::Notice(
+                    messages::generation(&self.locale, "prompt-reloaded", snapshot.generation)
+                        .await?,
+                )))
             }
             ["/prompt", "use", name, ..] => {
                 let offset = if tokens.get(3).is_some_and(|t| t.value == "--") {
@@ -194,7 +198,8 @@ impl Handler {
         snapshot: Snapshot,
         name: Option<&str>,
     ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
-        let mut lines = vec![messages::heading(snapshot.generation)];
+        let mut lines =
+            vec![messages::generation(&self.locale, "prompt-heading", snapshot.generation).await?];
         for prompt in snapshot
             .prompts
             .iter()
@@ -219,7 +224,7 @@ impl Handler {
         self.buffer.update(revision, lines.join("\n")).await?;
         self.buffer.open(true).await?;
         Ok(Ok(registry::Execution::Notice(
-            messages::METADATA_SHOWN.into(),
+            messages::label(&self.locale, messages::METADATA_SHOWN).await?,
         )))
     }
     async fn aliases(self: &Rc<Self>, snapshot: &Snapshot) -> composition_compat::Result<()> {
@@ -342,10 +347,14 @@ async fn activate(
 ) -> composition_compat::Result<Commands> {
     let attached = instance
         .desktop
-        .attach("app.prompts".into(), messages::DIRECTORY_TITLE.into())
+        .attach(
+            "app.prompts".into(),
+            messages::label(&instance.locale, messages::DIRECTORY_TITLE).await?,
+        )
         .await?;
     let buffer = BufferClient::new(attached.object, owner.clone())?;
     let handler = Rc::new_cyclic(|weak| Handler {
+        locale: instance.locale.clone(),
         client: instance.client.clone(),
         prompts: instance.prompts.clone(),
         registry: instance.registry.clone(),
@@ -359,7 +368,7 @@ async fn activate(
         .register(
             "/prompt".into(),
             primary_syntax(),
-            messages::COMMAND_DESCRIPTION.into(),
+            messages::label(&instance.locale, messages::COMMAND_DESCRIPTION).await?,
             None,
             None,
         )

@@ -1,4 +1,4 @@
-//! Non-focusable hint window; lifecycle follows the authoritative input state.
+//! 非焦点提示窗口；生命周期跟随权威输入状态。
 use crate::scene::text::{Line, Span, Style};
 use crate::{Ui, framework::*, interaction_messages as messages};
 
@@ -61,7 +61,7 @@ impl Ui {
         let mut lines = vec![];
         for row in rows.iter().skip(self.which_key.scroll).take(capacity) {
             let label = if row.group {
-                messages::group_count(row.available)
+                messages::group_count(&self.translation, row.available)
             } else {
                 row.label.clone()
             };
@@ -78,15 +78,16 @@ impl Ui {
             rows.len()
         )));
         lines.push(Line::from(vec![Span::styled(
-            messages::WHICH_KEY_FOOTER,
+            self.translation.label(messages::WHICH_KEY_FOOTER),
             Style::group("ui.muted"),
         )]));
         let buffer = match self.which_key.buffer {
             Some(buffer) => buffer,
             None => {
-                let buffer = self
-                    .desktop
-                    .create_buffer(messages::WHICH_KEY_TITLE, crate::AppBuffer::extension());
+                let buffer = self.desktop.create_buffer(
+                    self.translation.label(messages::WHICH_KEY_TITLE),
+                    crate::AppBuffer::extension(),
+                );
                 self.which_key.buffer = Some(buffer);
                 buffer
             }
@@ -95,6 +96,9 @@ impl Ui {
             .desktop
             .buffer(buffer)
             .is_some_and(|b| b.content.lines != lines);
+        if let Some(buffer) = self.desktop.buffer_mut(buffer) {
+            buffer.title = self.translation.label(messages::WHICH_KEY_TITLE);
+        }
         if changed {
             let _ = self
                 .desktop

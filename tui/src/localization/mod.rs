@@ -1,5 +1,6 @@
 //! 本地化权威与绘制快照；语言变化只更新派生界面，不进入模型上下文。
 pub(crate) mod commands;
+mod presentation;
 #[cfg(test)]
 mod publication_tests;
 mod resources;
@@ -21,6 +22,16 @@ pub struct View {
 }
 
 impl View {
+    /// 将拥有型显示参数交给消息目录；业务标识和原始正文只作为参数。
+    pub fn fields<const N: usize>(&self, id: &str, fields: [(&str, String); N]) -> String {
+        self.text(
+            id,
+            fields
+                .into_iter()
+                .map(|(name, value)| (name.into(), magumu_i18n::Argument::Text(value)))
+                .collect(),
+        )
+    }
     /// 使用稳定ID和显式参数解析内置界面消息。
     pub fn text(&self, id: &str, arguments: magumu_i18n::Arguments) -> String {
         let message = magumu_i18n::Message {

@@ -49,6 +49,7 @@ pub struct Ui {
     pub(crate) translation: crate::localization::View,
     pub(crate) editor_settings: crate::external_editor::Settings,
     pub(crate) editor_request: Option<crate::external_editor::Request>,
+    pub(crate) editor_failure: Option<crate::external_editor::Failure>,
     pub(crate) which_key: crate::which_key::Hint,
     pub(crate) keymap_browser: crate::keymap_browser::Browser,
     pub(crate) vim_views:
@@ -152,8 +153,29 @@ impl Ui {
             self.translation = view;
             self.locale_revision = revision;
             self.content_generation = self.content_generation.wrapping_add(1);
-            self.projection_cache.clear();
-            self.tool_cards.borrow_mut().clear();
+            // 原始历史、工具正文和提示词与界面语言无关；延续成功投影身份，
+            // 只使含可翻译标签的列表和chrome失效，保留Markdown与几何缓存。
+            let previous = self.content_generation.wrapping_sub(1);
+            self.projection_cache.retain(|buffer, stamp| {
+                let stable = self.desktop.buffer(*buffer).is_some_and(|buffer| {
+                    matches!(
+                        buffer.content.kind,
+                        crate::BufferKind::Conversation
+                            | crate::BufferKind::Tools
+                            | crate::BufferKind::Diff
+                            | crate::BufferKind::Summary
+                            | crate::BufferKind::Prompt
+                    )
+                });
+                if stable && stamp.0 == previous {
+                    stamp.0 = self.content_generation;
+                    true
+                } else {
+                    false
+                }
+            });
+            self.refresh_localized_titles();
+            self.refresh_keymap_browser();
         }
         Ok(())
     }
@@ -502,6 +524,7 @@ impl Ui {
             which_key: Default::default(),
             editor_settings: Default::default(),
             editor_request: None,
+            editor_failure: None,
             keymap_browser: Default::default(),
             scroll_motions: Default::default(),
             vim_views: Default::default(),
@@ -1032,13 +1055,17 @@ impl Ui {
                     if let Some(model) = words.next() {
                         Command::SetDefaultModel(model.into())
                     } else {
-                        self.message = format!(
-                            "默认模型：{} · 来源：{}",
-                            self.snapshot
-                                .default_model
-                                .as_deref()
-                                .unwrap_or("按发布顺序首项"),
-                            self.snapshot.default_model_source
+                        self.message = self.translation.fields(
+                            "default-model",
+                            [
+                                (
+                                    "model",
+                                    self.snapshot.default_model.clone().unwrap_or_else(|| {
+                                        self.translation.label("default-model-first")
+                                    }),
+                                ),
+                                ("source", self.snapshot.default_model_source.clone()),
+                            ],
                         );
                         return Ok(None);
                     }

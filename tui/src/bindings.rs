@@ -10,6 +10,7 @@ pub struct Bindings {
     config: Option<crate::keymap::Config>,
 }
 impl Bindings {
+    /// 验证并应用受信外部编辑器argv；非法参数返回Configuration。
     pub fn with_external_editor(
         mut self,
         settings: crate::external_editor::Settings,

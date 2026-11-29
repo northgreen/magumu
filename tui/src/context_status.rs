@@ -1,6 +1,23 @@
 //! 用量显示只消费冻结ContextUsage，禁止界面重新计数或构建请求。
 use magumu_agent::{ContextUsage, ContextUsagePart, Id, Snapshot};
 
+/// 冻结用量的来源身份；与显示语言分离。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextOrigin {
+    /// 只读候选，尚未发送到模型。
+    Candidate,
+    /// 已实际发送的最近请求。
+    Request,
+}
+impl ContextOrigin {
+    pub(crate) fn label(self, view: &crate::localization::View) -> String {
+        view.label(match self {
+            Self::Candidate => "context-candidate",
+            Self::Request => "context-request",
+        })
+    }
+}
+
 /// 同一次冻结请求的显示快照；缺失时显示未知。
 #[derive(Clone, Debug)]
 pub struct ContextStatus {
@@ -9,7 +26,7 @@ pub struct ContextStatus {
     /// 请求冻结时的上下文修订。
     pub revision: u64,
     /// 最近实际请求或只读候选，并说明估算口径。
-    pub source: String,
+    pub source: ContextOrigin,
     /// 输入总量，包含图片。
     pub used: u64,
     /// 模型硬窗口。
@@ -31,7 +48,7 @@ mod tests {
         let mut status = ContextStatus {
             agent: 1,
             revision: 0,
-            source: "test".into(),
+            source: ContextOrigin::Candidate,
             used: 1000,
             capacity: 2000,
             input_budget: 1500,
@@ -120,11 +137,16 @@ impl ContextStatus {
         }
     }
 
-    pub(crate) fn from_usage(agent: Id, revision: u64, source: &str, usage: &ContextUsage) -> Self {
+    pub(crate) fn from_usage(
+        agent: Id,
+        revision: u64,
+        source: ContextOrigin,
+        usage: &ContextUsage,
+    ) -> Self {
         Self {
             agent,
             revision,
-            source: format!("{source} · 分项估算"),
+            source,
             used: usage.input as u64,
             capacity: usage.capacity as u64,
             input_budget: usage.input_budget as u64,
@@ -162,7 +184,7 @@ impl ContextStatus {
         Some(Self::from_usage(
             agent,
             request.context_revision,
-            "最近实际请求",
+            ContextOrigin::Request,
             request.context_usage.as_ref()?,
         ))
     }

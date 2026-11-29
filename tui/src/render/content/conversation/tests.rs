@@ -18,6 +18,42 @@ fn source(state: &str) -> ToolExecution {
         finished_ms: None,
     }
 }
+
+#[test]
+fn language_switch_preserves_the_actual_completed_tool_card() {
+    let mut source = source("Completed");
+    source.finished_ms = Some(10);
+    let mut ui = Ui::new(magumu_agent::Snapshot::default());
+    let (changes, _) = tokio::sync::watch::channel(0);
+    let locale = crate::localization::Localization::new(changes);
+    ui.localization = Some(locale.clone());
+    ui.sync_localization().unwrap();
+    ui.tool_views.insert(
+        (source.run, source.id.clone()),
+        crate::components::tool_presenters::View {
+            source: source.clone(),
+            owner: None,
+            blocks: Some(vec![text(vec![Line::raw("原始工具结果")])]),
+            error: None,
+            raw: Default::default(),
+        },
+    );
+    let reference = ToolRef {
+        run: 7,
+        call: "same".into(),
+    };
+    let before = tool_card(&ui, reference.clone(), Default::default(), Some(&source));
+    let revision = locale.status().unwrap().revision;
+    locale
+        .select(revision, magumu_i18n::Locale::English)
+        .unwrap();
+    ui.sync_localization().unwrap();
+    let after = tool_card(&ui, reference.clone(), Default::default(), Some(&source));
+    assert!(std::sync::Arc::ptr_eq(&before.lines, &after.lines));
+    assert!(std::sync::Arc::ptr_eq(&before.children, &after.children));
+    assert!(ui.tool_cards.borrow().contains_key(&reference));
+    assert_eq!(ui.translation.label("which-key-title"), "Next key");
+}
 #[test]
 fn host_status_survives_misleading_custom_body_and_each_terminal_kind_is_explicit() {
     for state in [

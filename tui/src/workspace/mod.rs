@@ -293,17 +293,48 @@ impl Ui {
             self.defaults.push(Defaults { tab, main, input });
         }
         self.select_view(View::Agents).unwrap();
+        self.refresh_localized_titles();
+    }
+    pub(crate) fn refresh_localized_titles(&mut self) {
+        for (kind, id) in [
+            (BufferKind::Header, "overview-title"),
+            (BufferKind::Status, "status-title"),
+            (BufferKind::Agents, "agents-title"),
+            (BufferKind::Tasks, "tasks-title"),
+            (BufferKind::Inbox, "inbox-title"),
+            (BufferKind::Runtime, "runtime-title"),
+            (BufferKind::Buffers, "buffers-title"),
+        ] {
+            if let Some(buffer) = self
+                .shared_buffers
+                .get(&(kind as u8))
+                .and_then(|id| self.desktop.buffer_mut(*id))
+            {
+                buffer.title = self.translation.label(id);
+            }
+        }
+        for (agent, buffers) in &self.agent_buffers {
+            for (buffer, id) in [
+                (buffers.conversation, "conversation-title"),
+                (buffers.editor, "input-title"),
+                (buffers.candidates, "candidates-title"),
+            ] {
+                if let Some(buffer) = self.desktop.buffer_mut(buffer) {
+                    buffer.title = format!("{} {agent}", self.translation.label(id));
+                }
+            }
+        }
     }
     pub(crate) fn ensure_agent_buffers(&mut self, agent: Id) {
         if self.agent_buffers.contains_key(&agent) {
             return;
         }
         let conversation = self.desktop.create_buffer(
-            format!("会话 {agent}"),
+            format!("{} {agent}", self.translation.label("conversation-title")),
             AppBuffer::view(BufferKind::Conversation, Some(agent)),
         );
         let editor = self.desktop.create_buffer(
-            format!("输入 {agent}"),
+            format!("{} {agent}", self.translation.label("input-title")),
             AppBuffer::view(BufferKind::Editor, Some(agent)),
         );
         self.desktop
@@ -316,7 +347,7 @@ impl Ui {
             .completion
             .catalogue = self.commands.clone();
         let candidates = self.desktop.create_buffer(
-            format!("命令候选 {agent}"),
+            format!("{} {agent}", self.translation.label("candidates-title")),
             AppBuffer::view(BufferKind::Candidates, Some(agent)),
         );
         self.agent_buffers.insert(

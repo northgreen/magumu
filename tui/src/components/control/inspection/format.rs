@@ -92,50 +92,97 @@ impl Write for PageWriter {
     }
 }
 
-pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line<'static>>> {
+pub(super) fn localized_page(
+    report: &ContextInspection,
+    wanted: usize,
+    view: &crate::localization::View,
+) -> Result<Vec<Line<'static>>> {
     let mut writer = PageWriter::new(wanted);
     let task = report
         .task
-        .map_or_else(|| "尚未确定".into(), |id| id.to_string());
+        .map_or_else(|| view.label("inspect-undetermined"), |id| id.to_string());
     let run = report
         .run
-        .map_or_else(|| "尚未确定".into(), |id| id.to_string());
-    let tokens = report
-        .tokens
-        .map_or_else(|| "不可用".into(), |count| count.to_string());
+        .map_or_else(|| view.label("inspect-undetermined"), |id| id.to_string());
+    let tokens = report.tokens.map_or_else(
+        || view.label("inspect-unavailable"),
+        |count| count.to_string(),
+    );
     writer.group = "ui.title";
     writer.print(format_args!(
-        "上下文概览\nAgent #{} · Session #{}\n模型 {} · 修订 {}\nTask {} · Run {}\n",
-        report.agent, report.session, report.model, report.revision, task, run,
+        "{}\n",
+        view.fields(
+            "inspect-overview",
+            [
+                ("agent", report.agent.to_string()),
+                ("session", report.session.to_string()),
+                ("model", report.model.clone()),
+                ("revision", report.revision.to_string()),
+                ("task", task),
+                ("run", run),
+            ]
+        )
     ))?;
     writer.group = "ui.muted";
     writer.print(format_args!(
-        "输入预算  {} / {} tokens\n待回收    {} 项（仅模拟）\n",
-        tokens, report.input_budget, report.would_apply,
+        "{}\n",
+        view.fields(
+            "inspect-budget",
+            [
+                ("tokens", tokens),
+                ("budget", report.input_budget.to_string()),
+                ("pending", report.would_apply.to_string()),
+            ]
+        )
     ))?;
     if let Some(usage) = &report.context_usage {
         let status = crate::ContextStatus::from_usage(
             report.agent,
             report.revision,
-            "只读候选（未发送）",
+            crate::ContextOrigin::Candidate,
             usage,
         );
         writer.print(format_args!(
-            "{} · 硬窗口 {} · 输出预留 {} · 输入上限 {}\n",
-            status.source, status.capacity, status.output_reserve, status.input_budget,
+            "{}\n",
+            view.fields(
+                "inspect-capacity",
+                [
+                    ("source", status.source.label(view)),
+                    ("capacity", status.capacity.to_string()),
+                    ("reserve", status.output_reserve.to_string()),
+                    ("budget", status.input_budget.to_string()),
+                ]
+            )
         ))?;
         writer.group = "ui.title";
         writer.print(format_args!(
-            "输入占用 {:.1}% · 可用输入预算 {:.1}%\n",
-            status.used as f64 * 100.0 / status.capacity.max(1) as f64,
-            status.used as f64 * 100.0 / status.input_budget.max(1) as f64,
+            "{}\n",
+            view.fields(
+                "inspect-occupancy",
+                [
+                    (
+                        "capacity",
+                        format!(
+                            "{:.1}",
+                            status.used as f64 * 100.0 / status.capacity.max(1) as f64
+                        )
+                    ),
+                    (
+                        "budget",
+                        format!(
+                            "{:.1}",
+                            status.used as f64 * 100.0 / status.input_budget.max(1) as f64
+                        )
+                    ),
+                ]
+            )
         ))?;
         for (part, cells) in status.parts.iter().zip(status.bar_cells(48)) {
             writer.group = part.group();
             writer.print(format_args!("{}", "█".repeat(cells)))?;
         }
         writer.group = "ui.muted";
-        writer.print(format_args!("\n输入组成（各项占输入总量，估算）\n"))?;
+        writer.print(format_args!("\n{}\n", view.label("inspect-composition")))?;
         for part in &status.parts {
             writer.group = part.group();
             writer.print(format_args!(
@@ -147,40 +194,61 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
         }
         writer.group = "ui.muted";
     }
-    if let Some(view) = &report.materialization {
+    if let Some(materialization) = &report.materialization {
         writer.print(format_args!(
-            "候选物化代次 {} · {}（未提交）\n",
-            view.epoch,
-            view.reason.key()
+            "{}\n",
+            view.fields(
+                "inspect-materialization",
+                [
+                    ("epoch", materialization.epoch.to_string()),
+                    ("reason", materialization.reason.key().into()),
+                ]
+            )
         ))?;
     }
     for warning in &report.warnings {
         writer.group = "diagnostic.warning";
-        writer.print(format_args!("提示：{warning}\n"))?;
+        writer.print(format_args!(
+            "{}\n",
+            view.fields("inspect-warning", [("diagnostic", warning.clone()),])
+        ))?;
     }
     if report.would_compress {
         writer.group = "diagnostic.warning";
-        writer.print(format_args!(
-            "实际发送前可能先摘要；检视没有调用摘要模型，之后的上下文仍待确定\n"
-        ))?;
+        writer.print(format_args!("{}\n", view.label("inspect-compression")))?;
     }
     if let Some(error) = &report.problem {
         writer.group = "diagnostic.error";
-        writer.print(format_args!("无法准备：{error}\n"))?;
+        writer.print(format_args!(
+            "{}\n",
+            view.fields("inspect-error", [("diagnostic", error.to_string()),])
+        ))?;
     }
     if let Some(request) = &report.request {
         writer.group = "ui.muted";
         writer.print(format_args!(
-            "输出上限  {} tokens\n缓存身份  {}\n\n消息（{}条，按实际顺序）\n",
-            request
-                .output_limit
-                .map_or_else(|| "由供应商决定".into(), |limit| limit.to_string()),
-            if request.cache_key.is_some() {
-                "已确定，不展示键"
-            } else {
-                "尚未确定或不使用"
-            },
-            request.messages.len(),
+            "{}\n",
+            view.fields(
+                "inspect-request",
+                [
+                    (
+                        "limit",
+                        request.output_limit.map_or_else(
+                            || view.label("inspect-provider-limit"),
+                            |limit| limit.to_string()
+                        )
+                    ),
+                    (
+                        "cache",
+                        view.label(if request.cache_key.is_some() {
+                            "inspect-cache-known"
+                        } else {
+                            "inspect-cache-unknown"
+                        })
+                    ),
+                    ("count", request.messages.len().to_string()),
+                ]
+            )
         ))?;
         for (index, message) in request.messages.iter().enumerate() {
             let section = match index {
@@ -241,7 +309,13 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
             }
         }
         writer.group = "ui.title";
-        writer.print(format_args!("\n工具定义（{}个）\n", request.tools.len()))?;
+        writer.print(format_args!(
+            "\n{}\n",
+            view.fields(
+                "inspect-tools",
+                [("count", request.tools.len().to_string()),]
+            )
+        ))?;
         for tool in request.tools.iter() {
             writer.group = "ui.title";
             writer.print(format_args!("\n{}\n", tool.name))?;
@@ -255,14 +329,13 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
         }
     } else {
         writer.group = "diagnostic.warning";
-        writer.print(format_args!(
-            "没有通过投影校验的可发送候选；这不是空上下文，也没有退回旧请求\n"
-        ))?;
+        writer.print(format_args!("{}\n", view.label("inspect-no-candidate")))?;
     }
     if let Some(inventory) = &report.instructions {
         writer.group = "ui.muted";
         writer.print(format_args!(
-            "\n指令来源（审计元数据，不写入system）\n{}\n",
+            "\n{}\n{}\n",
+            view.label("inspect-instructions"),
             serde_json::to_string_pretty(inventory)?
         ))?;
     }
@@ -273,10 +346,15 @@ pub(super) fn page(report: &ContextInspection, wanted: usize) -> Result<Vec<Line
         )));
     }
     let header = format!(
-        "只读统一上下文预览（Adapter之前，不是HTTP封包；控制字符转义显示）\n\
-         第 {wanted}/{} 页 · 共 {} 字节；没有发送生成请求或提交回收\n\
-         Esc关闭；/inspect context --page N 翻页（重新冻结快照，请核对修订）\n\n",
-        writer.current, writer.total,
+        "{}\n\n",
+        view.fields(
+            "inspect-header",
+            [
+                ("page", wanted.to_string()),
+                ("pages", writer.current.to_string()),
+                ("bytes", writer.total.to_string()),
+            ]
+        )
     );
     let mut fragments = vec![("ui.muted", header)];
     fragments.extend(writer.fragments);

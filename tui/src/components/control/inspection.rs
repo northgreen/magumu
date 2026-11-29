@@ -99,11 +99,19 @@ pub(super) async fn execute(control: &Control, request: CommandInput) -> Result<
     let report = result.and_then(|report| cleanup.map(|_| report))?;
     let model = report.model.clone();
     let status = report.context_usage.as_ref().map(|usage| {
-        crate::ContextStatus::from_usage(report.agent, report.revision, "只读候选（未发送）", usage)
+        crate::ContextStatus::from_usage(
+            report.agent,
+            report.revision,
+            crate::ContextOrigin::Candidate,
+            usage,
+        )
     });
-    let text = tokio::task::spawn_blocking(move || format::page(&report, options.page))
-        .await
-        .map_err(|_| Error::Protocol("上下文检视排版任务失败".into()))??;
+    let translation = control.state.borrow().translation.clone();
+    let text = tokio::task::spawn_blocking(move || {
+        format::localized_page(&report, options.page, &translation)
+    })
+    .await
+    .map_err(|_| Error::Protocol("上下文检视排版任务失败".into()))??;
     let mut ui = control.state.borrow_mut();
     validate_input_target(&ui, &request)?;
     let current = ui

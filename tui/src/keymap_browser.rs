@@ -1,4 +1,4 @@
-//! Searchable directory generated from the compiled matcher, with stable row IDs.
+//! 从已编译匹配器生成可搜索目录，以稳定行身份保留选择。
 use crate::keymap::{BindingEntry, BindingStatus, InputState};
 use crate::render::content::ContentItem;
 use crate::scene::text::{Line, Span, Style};
@@ -21,7 +21,7 @@ impl Ui {
             context: self.input_state.clone(),
             ..Default::default()
         };
-        self.help_lines(250, messages::KEYMAP_TITLE, vec![])?;
+        self.help_lines(250, &self.translation.label(messages::KEYMAP_TITLE), vec![])?;
         let window = self
             .desktop
             .focused()
@@ -117,34 +117,39 @@ impl Ui {
                 }
                 row
             })
-            .filter(|row| row_text(row).to_lowercase().contains(&query))
+            .filter(|row| {
+                row_text(&self.translation, row)
+                    .to_lowercase()
+                    .contains(&query)
+            })
             .collect::<Vec<_>>();
         let selected = anchor
             .as_ref()
             .and_then(|a| rows.iter().position(|row| &row.identity == a))
             .unwrap_or(selected.min(rows.len().saturating_sub(1)));
         if let Some(buffer) = self.desktop.buffer_mut(buffer) {
-            buffer.title = messages::keymap_title(&self.keymap_browser.query, rows.len());
+            buffer.title =
+                messages::keymap_title(&self.translation, &self.keymap_browser.query, rows.len());
         }
         let mut lines = vec![
             Line::from(vec![
                 Span::styled(
-                    format!("{}: ", messages::KEYMAP_SEARCH),
+                    format!("{}: ", self.translation.label(messages::KEYMAP_SEARCH)),
                     Style::group("ui.accent"),
                 ),
                 Span::raw(self.keymap_browser.query.clone()),
             ]),
-            Line::from(messages::KEYMAP_DETAILS),
+            Line::from(self.translation.label(messages::KEYMAP_DETAILS)),
         ];
         let items = if self.keymap_browser.detail {
             if let Some(row) = rows.get(selected) {
-                lines.extend(detail(row));
+                lines.extend(detail(&self.translation, row));
             }
             vec![]
         } else {
             rows.iter()
                 .map(|row| {
-                    ContentItem::new(row_text(row)).style(Style::group(
+                    ContentItem::new(row_text(&self.translation, row)).style(Style::group(
                         if matches!(row.status, BindingStatus::Active) {
                             "ui.accent"
                         } else {
@@ -175,35 +180,35 @@ impl Ui {
     }
 }
 
-fn status(row: &BindingEntry) -> String {
+fn status(view: &crate::localization::View, row: &BindingEntry) -> String {
     match &row.status {
-        BindingStatus::Active => messages::KEYMAP_ACTIVE.into(),
-        BindingStatus::Inactive => messages::KEYMAP_INACTIVE.into(),
-        BindingStatus::Unbound => messages::KEYMAP_UNBOUND.into(),
-        BindingStatus::Unavailable => messages::KEYMAP_UNAVAILABLE.into(),
-        BindingStatus::Shadowed(layer) => messages::shadowed(layer),
+        BindingStatus::Active => view.label(messages::KEYMAP_ACTIVE),
+        BindingStatus::Inactive => view.label(messages::KEYMAP_INACTIVE),
+        BindingStatus::Unbound => view.label(messages::KEYMAP_UNBOUND),
+        BindingStatus::Unavailable => view.label(messages::KEYMAP_UNAVAILABLE),
+        BindingStatus::Shadowed(layer) => messages::shadowed(view, layer),
     }
 }
-fn row_text(row: &BindingEntry) -> String {
+fn row_text(view: &crate::localization::View, row: &BindingEntry) -> String {
     format!(
         "[{}] {} → {}\n{}: {} · {} · {}: {}",
         row.layer,
         row.binding.keys.join(" "),
-        label(row),
-        messages::KEYMAP_SOURCE,
+        label(view, row),
+        view.label(messages::KEYMAP_SOURCE),
         row.binding.origin,
-        status(row),
-        messages::KEYMAP_SCOPE,
+        status(view, row),
+        view.label(messages::KEYMAP_SCOPE),
         row.layer
     )
 }
-fn label(row: &BindingEntry) -> String {
+fn label(view: &crate::localization::View, row: &BindingEntry) -> String {
     use crate::keymap::Target;
     let target = match row.binding.target() {
         Ok(Target::Action(name, _)) => name,
         Ok(Target::Hydra(name)) => format!("Hydra: {name}"),
         Ok(Target::Mode(name)) => format!("Mode: {name}"),
-        Ok(Target::Unbind) => messages::KEYMAP_UNBOUND.into(),
+        Ok(Target::Unbind) => view.label(messages::KEYMAP_UNBOUND),
         Ok(Target::Consume) => "consume".into(),
         Err(error) => error.to_string(),
     };
@@ -213,8 +218,8 @@ fn label(row: &BindingEntry) -> String {
         format!("{} · {target}", row.binding.hint)
     }
 }
-fn detail(row: &BindingEntry) -> Vec<Line<'static>> {
-    let mut lines = row_text(row)
+fn detail(view: &crate::localization::View, row: &BindingEntry) -> Vec<Line<'static>> {
+    let mut lines = row_text(view, row)
         .lines()
         .map(|s| Line::from(s.to_owned()))
         .collect::<Vec<_>>();
