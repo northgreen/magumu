@@ -13,6 +13,8 @@ use tokio::sync::watch;
 mod context_tools;
 mod inspection;
 mod network_audit;
+#[cfg(test)]
+mod wheel_tests;
 pub(super) const INTERFACE: &str = "ui.desktop_control/v2";
 #[cfg(test)]
 mod contract_tests {
@@ -252,6 +254,26 @@ impl Control {
         &self,
         input: InputAction,
     ) -> composition_compat::Result<magumu_agent::Result<InputReply>> {
+        // 滚轮不改草稿、命令或正文，避开目录查询及完整内容准备通知。
+        // 独立视口唤醒保留其他组件同时发出的完整内容通知。
+        if let InputAction::Mouse(event) = &input
+            && matches!(
+                event.kind,
+                crossterm::event::MouseEventKind::ScrollUp
+                    | crossterm::event::MouseEventKind::ScrollDown
+            )
+            && self
+                .state
+                .borrow()
+                .wheel_viewport_only(event.column, event.row)
+        {
+            let mut state = self.state.borrow_mut();
+            let result = super::desktop::dispatch(&mut state, input);
+            state.viewport_changes.send_modify(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
+            return Ok(result);
+        }
         // 高频业务进度仍经受管输入服务，只在真实展示变化时唤醒 Prepare。
         if matches!(input, InputAction::TextDeltas(_)) {
             let mut state = self.state.borrow_mut();

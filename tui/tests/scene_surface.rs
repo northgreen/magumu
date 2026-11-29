@@ -128,7 +128,7 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
             }
             let cells = prepare(&desktop).await;
             locate(&cells, "RIGHT_03");
-            // 两个区域同时运动；右侧即时单行只结束右侧票据。
+            // 滚轮立即移动各自区域；右侧单行操作不改变左侧位置。
             let left_point = locate(&cells, "LEFT_00");
             let right_point = locate(&cells, "RIGHT_03");
             wheel_at(&desktop, left_point, MouseEventKind::ScrollDown).await;
@@ -147,7 +147,7 @@ async fn wheel_and_keyboard_scroll_only_the_hit_region_and_split_views_are_indep
                 .await
                 .unwrap();
             let cells = prepare(&desktop).await;
-            locate(&cells, "LEFT_00");
+            locate(&cells, "LEFT_03");
             locate(&cells, "RIGHT_03");
             settle_scene(&desktop).await;
             let cells = prepare(&desktop).await;

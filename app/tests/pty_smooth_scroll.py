@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""真实VT验证目标合并、反向、收键、低运动和到位静止；仅访问本地模型。"""
+"""真实VT验证即时滚轮、平滑翻页、反向和收键；仅访问本地模型。"""
 
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -176,13 +176,20 @@ def run_case(binary, reduced, parent):
             wait(0.15)
             positions = [v for _, v in trajectory[start:]]
             distinct = list(dict.fromkeys(positions))
-            if not reduced:
-                assert len(distinct) >= 3, distinct
-                assert distinct[0] > baseline - 30, distinct
+            stopped = top()
+            wait(0.2)
+            assert top() == stopped, "松手后不能继续播放滚轮动画"
             wheel(False, 10)
             until(lambda: top() == baseline, "return tail")
             wait(0.15)
-            # 输入反向直接修改同一目标；只播放回到尾部的剩余距离。
+            # 每个连续输入直接移动三行，反向不抵消旧方向的隐藏目标。
+            wheel_latency = []
+            for up in [True] * 6 + [False] * 6:
+                expected = top() + (-3 if up else 3)
+                stamp = time.monotonic()
+                wheel(up, 1)
+                until(lambda: top() == expected, "instant wheel step")
+                wheel_latency.append((time.monotonic() - stamp) * 1000)
             wheel(True, 10)
             until(lambda: top() < baseline, "reverse start")
             reverse_at = top()
@@ -236,6 +243,10 @@ def run_case(binary, reduced, parent):
                             ordered[math.ceil(len(ordered) * 0.95) - 1], 2
                         ),
                         "input_samples": len(latencies),
+                        "wheel_p95_ms": round(sorted(wheel_latency)[
+                            math.ceil(len(wheel_latency) * 0.95) - 1], 2),
+                        "wheel_samples": len(wheel_latency),
+                        "wheel_has_no_tail": True,
                         "idle_output_bytes": idle_bytes,
                         "idle_cpu_ticks_600ms": idle_cpu,
                         "requests": len(requests),
@@ -266,7 +277,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="magumu-smooth-vt-") as directory:
         for reduced in [False, True]:
             run_case(binary, reduced, directory)
-    print("PTY PASS: smooth/reduced, merged target, reversal, input, idle, restore")
+    print("PTY PASS: instant wheel, reversal, smooth pages, input, idle, restore")
 
 
 if __name__ == "__main__":

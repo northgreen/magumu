@@ -445,6 +445,9 @@ impl Ui {
         }
         self.finish_scroll(id);
         let limit = crate::render::scroll_limit(self, id).unwrap_or(u16::MAX);
+        self.scroll_window_by(id, delta, limit);
+    }
+    fn scroll_window_by(&mut self, id: WindowId, delta: i32, limit: u16) {
         let conversation = self
             .desktop
             .window(id)
@@ -454,10 +457,11 @@ impl Ui {
             return;
         };
         let next = (i64::from(view.scroll) + i64::from(delta)).clamp(0, i64::from(limit)) as u16;
+        // 取消页动画后，follow必须依据当前视口重算；零位移也要撤销旧尾部意图。
+        view.follow = conversation && next == limit;
         if next == view.scroll {
             return;
         }
         view.scroll = next;
-        view.follow = conversation && next == limit;
     }
 }

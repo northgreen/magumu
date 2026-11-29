@@ -214,13 +214,15 @@ impl Ui {
     /// 滚动命中窗口最内层Scroll或列表选择；delta为有符号行/条目增量
     pub fn scroll_at(&mut self, x: u16, y: u16, delta: i32) {
         if let Some(id) = self.desktop.hit_test(self.last_area, x, y) {
+            // 连续输入以当前画面为基准；撤掉翻页的待到达目标，不跳到旧目标。
+            self.scroll_motions.retain(|key, _| key.0 != id);
             if self
                 .desktop
                 .window(id)
                 .and_then(|w| self.desktop.buffer(w.buffer))
                 .is_some_and(|b| b.content.scene.is_some())
             {
-                self.scroll_animated(id, Some((x, y)), delta);
+                super::scene::scroll(self, id, Some((x, y)), delta);
                 return;
             }
             let window = self.desktop.window(id).unwrap();
@@ -239,12 +241,39 @@ impl Ui {
                     .clamp(0, count.saturating_sub(1) as i64)
                     as usize;
             } else {
-                self.scroll_animated(id, Some((x, y)), delta);
+                // resize间隙沿用最后成功的同Buffer/页边界，不放大到u16上限。
+                let window = self.desktop.window(id).unwrap();
+                let limit = self
+                    .scroll_bounds
+                    .get(&id)
+                    .filter(|(buffer, _, page, _)| {
+                        *buffer == window.buffer && *page == window.viewport.selection
+                    })
+                    .map_or(0, |(_, _, _, limit)| *limit);
+                self.scroll_window_by(id, delta, limit);
             }
             if self.desktop.focused() == Some(id) {
                 self.sync_focus();
             }
         }
+    }
+    /// 列表选项变化需要重新投影；正文和Surface只改变已有几何的视口。
+    pub(crate) fn wheel_viewport_only(&self, x: u16, y: u16) -> bool {
+        self.desktop
+            .hit_test(self.last_area, x, y)
+            .and_then(|id| self.desktop.window(id))
+            .and_then(|window| self.desktop.buffer(window.buffer))
+            .is_none_or(|buffer| {
+                buffer.content.scene.is_some()
+                    || !matches!(
+                        buffer.content.kind,
+                        BufferKind::Agents
+                            | BufferKind::Tasks
+                            | BufferKind::Palette
+                            | BufferKind::Buffers
+                            | BufferKind::Inbox
+                    )
+            })
     }
     pub(crate) fn sync_candidates(&mut self) {
         crate::components::argument_completion::invalidate(self);

@@ -95,6 +95,7 @@ where
     let terminal = components::TerminalClient::mount(&ui).await?;
     let mut graphics = terminal.subscribe();
     let mut changes = ui.subscribe();
+    let mut viewport_changes = ui.subscribe_viewport();
     let mut input = EventStream::new();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -102,6 +103,7 @@ where
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = true;
     let mut needs_prepare = true;
+    let mut needs_viewport = false;
     let mut has_prepared = false;
     // 内容扩展在独立可回收任务中计算，收键和已准备画面的绘制不等待它
     let mut preparing = tokio::task::JoinSet::new();
@@ -122,6 +124,10 @@ where
             _ = changes.changed() => {
                 dirty = true;
                 needs_prepare = true;
+            }
+            _ = viewport_changes.changed() => {
+                dirty = true;
+                needs_viewport = true;
             }
             Some(result) = preparing.join_next(), if !preparing.is_empty() => {
                 result.map_err(|error| Error::Protocol(format!("内容准备任务失败：{error}")))??;
@@ -174,13 +180,21 @@ where
                     needs_prepare = true;
                 }
                 Some(Ok(Event::Mouse(event))) => {
+                    let viewport = matches!(event.kind,
+                        crossterm::event::MouseEventKind::ScrollUp
+                            | crossterm::event::MouseEventKind::ScrollDown)
+                        && ui.wheel_viewport_only(event.column, event.row);
                     if let Err(error) = ui.dispatch(components::InputAction::Mouse(event)).await {
                         ui.dispatch(components::InputAction::Notice(
                             error.to_string(),
                         )).await?;
                     }
                     dirty = true;
-                    needs_prepare = true;
+                    if viewport {
+                        needs_viewport = true;
+                    } else {
+                        needs_prepare = true;
+                    }
                 }
                 Some(Ok(Event::Resize(..))) => {
                     dirty = true;
@@ -238,16 +252,18 @@ where
                 dirty = true;
                 needs_prepare = true;
             },
-            _ = tick.tick(), if dirty || needs_prepare || refresh
+            _ = tick.tick(), if dirty || needs_prepare || needs_viewport || refresh
                 || !deltas.is_empty() || ui.input_timer_active()
                 || ui.scroll_active() => {
-                if preparing.is_empty() && !needs_prepare
-                    && ui.advance_scroll(std::time::Instant::now()) {
+                if ui.advance_scroll(std::time::Instant::now()) {
                     dirty = true;
-                    if !needs_prepare {
-                        let ui = ui.clone();
-                        preparing.spawn_local(async move { ui.prepare_scroll().await });
-                    }
+                    needs_viewport = true;
+                }
+                if needs_viewport && preparing.is_empty() && syncing.is_empty()
+                    && !needs_prepare && !refresh {
+                    let ui = ui.clone();
+                    preparing.spawn_local(async move { ui.prepare_scroll().await });
+                    needs_viewport = false;
                 }
                 while let Some(response) = ui.take_action_reply() {
                     if let Some(command) = response.command {
@@ -311,6 +327,7 @@ where
                                 .await.map(|_| ())
                         });
                         needs_prepare = false;
+                        needs_viewport = false;
                     }
                     terminal.draw().await?;
                     dirty = false;

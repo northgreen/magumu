@@ -73,6 +73,31 @@ fn accumulating_reversing_and_finishing_uses_target_not_display() {
 }
 
 #[test]
+fn wheel_at_top_cancels_pending_tail_follow_without_a_jump() {
+    let mut ui = setup();
+    let window = ui.desktop.focused().unwrap();
+    let placement = ui
+        .desktop
+        .arrange(Rect::new(0, 0, 120, 35))
+        .into_iter()
+        .find(|placement| placement.window == window)
+        .unwrap();
+    let area = ui
+        .desktop
+        .window(window)
+        .unwrap()
+        .content_rect(placement.area);
+    ui.scroll_page(i32::MAX);
+    assert!(ui.viewport().follow);
+    assert!(ui.scroll_active());
+    ui.scroll_at(area.x, area.y, -3);
+    assert!(!ui.viewport().follow);
+    assert!(!ui.scroll_active());
+    prepare(&mut ui, Rect::new(0, 0, 120, 35));
+    assert_eq!(ui.viewport().scroll, 0);
+}
+
+#[test]
 fn streaming_preserves_review_target_and_buffer_replacement_cancels() {
     let mut ui = setup();
     let now = Instant::now();

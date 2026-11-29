@@ -127,7 +127,8 @@ Visual选区。异步返回核对原Window/Buffer/revision/字节光标。普通
 
 ### 平滑滚动
 
-滚轮与PageUp/Down默认平滑，单行键、`ui.scroll`及定位保持即时。
+PageUp/Down默认平滑；滚轮、单行键、`ui.scroll`及定位保持即时。
+滚轮以当前画面为基准，反向立即响应、松手即停，并取消该窗口未完成的翻页目标。
 `scroll.enabled=false`或`scroll.reduced_motion=true`立即滚动；省略scroll采用
 上述示例默认值，设置由同一键位Schema声明，布尔字段拒绝null和数值
 

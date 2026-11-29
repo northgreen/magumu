@@ -375,6 +375,12 @@ impl DesktopSession {
     pub(crate) fn scroll_active(&self) -> bool {
         !self.state.borrow().scroll_motions.is_empty()
     }
+    pub(crate) fn subscribe_viewport(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.state.borrow().viewport_changes.subscribe()
+    }
+    pub(crate) fn wheel_viewport_only(&self, x: u16, y: u16) -> bool {
+        self.state.borrow().wheel_viewport_only(x, y)
+    }
     /// 以宿主单调时钟推进窗口滚动；返回是否需要准备新的整行画面。
     /// 此入口仅更新本地视口，后续Prepare或生产帧循环负责提交单元格。
     pub fn advance_scroll(&self, now: std::time::Instant) -> bool {

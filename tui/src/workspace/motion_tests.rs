@@ -15,6 +15,48 @@ fn document() -> (Ui, crate::framework::WindowId) {
     ui.scroll_focused(i32::MIN);
     (ui, window)
 }
+
+#[test]
+fn wheel_is_immediate_reversible_and_has_no_animation_tail() {
+    let (mut ui, window) = document();
+    let (x, y) = wheel_point(&ui, window);
+    for expected in [3, 6, 9, 12] {
+        ui.scroll_at(x, y, 3);
+        assert_eq!(ui.viewport().scroll, expected);
+        assert!(!ui.scroll_active());
+    }
+    ui.scroll_at(x, y, -3);
+    assert_eq!(ui.viewport().scroll, 9);
+    assert!(!ui.advance_scroll(std::time::Instant::now() + std::time::Duration::from_secs(1)));
+    assert_eq!(ui.viewport().scroll, 9);
+}
+
+#[test]
+fn wheel_cancels_page_target_without_jumping_to_it() {
+    let (mut ui, window) = document();
+    let (x, y) = wheel_point(&ui, window);
+    ui.scroll_focused(30);
+    ui.scroll_page(60);
+    assert!(ui.scroll_active());
+    ui.scroll_at(x, y, -3);
+    assert_eq!(ui.viewport().scroll, 27);
+    assert!(!ui.scroll_active());
+}
+
+fn wheel_point(ui: &Ui, window: crate::framework::WindowId) -> (u16, u16) {
+    let placement = ui
+        .desktop
+        .arrange(ui.last_area)
+        .into_iter()
+        .find(|placement| placement.window == window)
+        .unwrap();
+    let area = ui
+        .desktop
+        .window(window)
+        .unwrap()
+        .content_rect(placement.area);
+    (area.x, area.y)
+}
 #[test]
 fn input_during_resize_keeps_last_successful_coordinate_space() {
     let (mut ui, window) = document();

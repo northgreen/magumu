@@ -41,6 +41,7 @@ impl Pane {
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
+    pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) vim_views:
         BTreeMap<(crate::framework::WindowId, crate::framework::BufferId), crate::vim::State>,
     pub(crate) scene_views: BTreeMap<
@@ -455,6 +456,7 @@ impl Ui {
             .into()
         };
         Self {
+            viewport_changes: tokio::sync::watch::channel(0).0,
             pending_actions: Default::default(),
             scroll_motions: Default::default(),
             vim_views: Default::default(),
