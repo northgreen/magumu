@@ -45,7 +45,8 @@ pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 pub mod json_order;
 mod runner;
 mod scheduler;
-mod schema;
+/// 自包含工具Schema的注册和调用边缘校验。
+pub mod schema;
 mod tools;
 mod types;
 mod workspace;

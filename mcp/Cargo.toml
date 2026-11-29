@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+composition_compat.workspace = true
+composition_host.workspace = true
+composition_config.workspace = true
+magumu_agent = { path = "../agent" }
+base64 = "0.22"
+sha2.workspace = true
 rmcp = { version = "=3.12.0", default-features = false, features = ["client", "transport-child-process"] }
 serde.workspace = true
 serde_json.workspace = true

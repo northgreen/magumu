@@ -1,8 +1,12 @@
 //! 明确支持的 JSON Schema 2020-12 子集；未知约束在注册时拒绝而非忽略
 use crate::{Error, Result};
 use serde_json::Value;
+mod standard;
 /// 校验 schema 使用的类型、关键字和范围；未知或错配约束返回 Configuration
 pub fn check_schema(schema: &Value) -> Result<()> {
+    if standard::selected(schema) {
+        return standard::compile(schema).map(|_| ());
+    }
     let obj = schema
         .as_object()
         .ok_or_else(|| Error::Configuration("schema must be an object".into()))?;
@@ -157,6 +161,9 @@ pub fn check_schema(schema: &Value) -> Result<()> {
     Ok(())
 }
 pub fn validate(schema: &Value, value: &Value) -> Result<()> {
+    if standard::selected(schema) {
+        return standard::validate(schema, value);
+    }
     validate_at(schema, value, "$")
 }
 fn validate_at(s: &Value, v: &Value, path: &str) -> Result<()> {

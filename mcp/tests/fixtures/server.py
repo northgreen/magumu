@@ -22,7 +22,7 @@ for line in sys.stdin:
             identifier,
             {
                 "protocolVersion": request["params"]["protocolVersion"],
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": "independent-python-peer", "version": "1"},
             },
         )
@@ -34,7 +34,7 @@ for line in sys.stdin:
                 "supportedVersions": ["2026-07-28"],
                 "ttlMs": 0,
                 "cacheScope": "private",
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": "independent-python-peer", "version": "1"},
             },
         )
@@ -52,6 +52,19 @@ for line in sys.stdin:
                 ]
             },
         )
+    elif method == "resources/list":
+        send(identifier, {"resources": [{"uri": "mcp://fixture/note",
+            "name": "note", "description": "外部数据"}]})
+    elif method == "resources/read":
+        send(identifier, {"contents": [{"uri": request["params"]["uri"],
+            "mimeType": "text/plain", "text": "明确选取的资源"}]})
+    elif method == "prompts/list":
+        send(identifier, {"prompts": [{"name": "review",
+            "arguments": [{"name": "subject", "required": True}]}]})
+    elif method == "prompts/get":
+        send(identifier, {"messages": [{"role": "user", "content": {
+            "type": "text", "text": "仅供用户检查：" +
+            request["params"].get("arguments", {}).get("subject", "")}}]})
     elif method == "tools/call":
         if request["params"]["name"] == "hang":
             marker.write_text("started")

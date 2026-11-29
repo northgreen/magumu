@@ -2,6 +2,9 @@
 //!
 //! 此库不自动启动配置中的程序。调用方须先完成信任批准，且每次工具调用
 //! 均经过宿主工具执行器。服务器说明和返回内容始终作为不可信外部数据。
+pub mod bridge;
+pub mod component;
+pub mod material;
 mod settings;
 
 use rmcp::{

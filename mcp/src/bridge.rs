@@ -1,0 +1,309 @@
+//! 宿主工具适配：目录回执、会话和附件共享原Application权威。
+use crate::{Session, StdioSettings};
+use base64::Engine;
+use magumu_agent::{
+    AttachmentStore, ContentBlock, Error, LocalFuture, Permission, Registration, Result, Tool,
+    ToolContext, ToolOutput, ToolSpec, Tools,
+};
+use rmcp::model::{CallToolRequestParams, CallToolResult, PaginatedRequestParams};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
+
+/// 一个精确服务器连接，旧工具始终持有旧槽，禁止同名漂移。
+type Slot = Rc<RwLock<Option<Session>>>;
+
+struct Connected {
+    session: Slot,
+    registrations: BTreeMap<String, Registration>,
+    candidates: BTreeMap<String, ToolSpec>,
+}
+
+/// 由受管MCP组件持有；工具代次完全复用Tools的注册回执。
+pub struct Bridge {
+    tools: Tools,
+    store: AttachmentStore,
+    servers: RefCell<BTreeMap<String, Connected>>,
+}
+impl Bridge {
+    /// 只接收组合根的目录和附件，不创建Application或Coordinator。
+    pub fn new(tools: Tools, store: AttachmentStore) -> Self {
+        Self {
+            tools,
+            store,
+            servers: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    /// 调用方必须已批准服务器启动声明；仅发布候选，不扩张角色白名单。
+    pub async fn connect(
+        &self,
+        server: String,
+        settings: &StdioSettings,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolSpec>> {
+        if server.is_empty() || server.len() > 128 || self.servers.borrow().contains_key(&server) {
+            return Err(Error::Configuration("MCP服务器身份重复或无效".into()));
+        }
+        let session = Session::connect(settings, cancel).await.map_err(protocol)?;
+        let candidates = match discover(&server, &session, cancel).await {
+            Ok(candidates) => candidates,
+            Err(error) => {
+                session.close().await.map_err(protocol)?;
+                return Err(error);
+            }
+        };
+        let specs = candidates.values().cloned().collect();
+        self.servers.borrow_mut().insert(
+            server,
+            Connected {
+                session: Rc::new(RwLock::new(Some(session))),
+                registrations: BTreeMap::new(),
+                candidates,
+            },
+        );
+        Ok(specs)
+    }
+
+    /// 显式批准当前候选；remote hints永远不能成为自动授权规则。
+    pub fn approve(&self, server: &str) -> Result<Vec<ToolSpec>> {
+        let mut servers = self.servers.borrow_mut();
+        let connected = servers
+            .get_mut(server)
+            .ok_or_else(|| Error::Unknown("MCP服务器".into()))?;
+        for (remote, spec) in &connected.candidates {
+            if connected.registrations.contains_key(remote) {
+                continue;
+            }
+            let registration = self.tools.register(
+                spec.clone(),
+                RemoteTool {
+                    session: connected.session.clone(),
+                    remote: remote.clone(),
+                    server: server.into(),
+                    store: self.store.clone(),
+                },
+            )?;
+            connected.registrations.insert(remote.clone(), registration);
+        }
+        Ok(self
+            .tools
+            .snapshot()
+            .into_iter()
+            .filter(|spec| {
+                connected
+                    .candidates
+                    .values()
+                    .any(|candidate| candidate.name == spec.name)
+            })
+            .collect())
+    }
+
+    /// 刷新候选；删除和修改立即撤销旧回执，新增项等待approve。
+    pub async fn refresh(&self, server: &str, cancel: &CancellationToken) -> Result<Vec<ToolSpec>> {
+        let slot = self.slot(server)?;
+        let guard = slot.read().await;
+        let session = guard.as_ref().ok_or(Error::Interrupted)?;
+        let candidates = discover(server, session, cancel).await?;
+        let mut servers = self.servers.borrow_mut();
+        let connected = servers.get_mut(server).ok_or(Error::Interrupted)?;
+        connected
+            .registrations
+            .retain(|remote, _| candidates.get(remote) == connected.candidates.get(remote));
+        let specs = candidates.values().cloned().collect();
+        connected.candidates = candidates;
+        Ok(specs)
+    }
+
+    /// 先撤回目录，后排空已接受请求并关闭真实进程；失败保持明确错误。
+    pub async fn close(&self, server: &str) -> Result<()> {
+        let connected = self
+            .servers
+            .borrow_mut()
+            .remove(server)
+            .ok_or_else(|| Error::Unknown("MCP服务器".into()))?;
+        drop(connected.registrations);
+        if let Some(session) = connected.session.write().await.take() {
+            session.close().await.map_err(protocol)?;
+        }
+        Ok(())
+    }
+
+    /// 应用退役时逐项关闭；没有自动重放或后台重连。
+    pub async fn close_all(&self) -> Result<()> {
+        let servers: Vec<_> = self.servers.borrow().keys().cloned().collect();
+        let mut failure = None;
+        for server in servers {
+            if let Err(error) = self.close(&server).await {
+                failure = Some(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn slot(&self, server: &str) -> Result<Slot> {
+        self.servers
+            .borrow()
+            .get(server)
+            .map(|entry| entry.session.clone())
+            .ok_or_else(|| Error::Unknown("MCP服务器".into()))
+    }
+}
+
+async fn discover(
+    server: &str,
+    session: &Session,
+    cancel: &CancellationToken,
+) -> Result<BTreeMap<String, ToolSpec>> {
+    let mut cursor = None;
+    let mut seen = BTreeSet::new();
+    let mut tools = BTreeMap::new();
+    for _ in 0..64 {
+        let params = cursor.map(|cursor| {
+            let mut params = PaginatedRequestParams::default();
+            params.cursor = Some(cursor);
+            params
+        });
+        let page = session.tool_page(params, cancel).await.map_err(protocol)?;
+        for tool in page.tools {
+            if tools.len() >= 1024 || tools.contains_key(tool.name.as_ref()) {
+                return Err(Error::Configuration("MCP工具目录重复或超限".into()));
+            }
+            let mut input = Value::Object((*tool.input_schema).clone());
+            if input
+                .get("$schema")
+                .is_some_and(|dialect| dialect != "https://json-schema.org/draft/2020-12/schema")
+            {
+                return Err(Error::Configuration("MCP Schema方言未支持".into()));
+            }
+            input["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+            magumu_agent::schema::check_schema(&input)?;
+            let output = match tool.output_schema {
+                Some(schema) => json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {"structuredContent": schema},
+                    "required": ["structuredContent"]
+                }),
+                None => json!({"type": "object"}),
+            };
+            magumu_agent::schema::check_schema(&output)?;
+            let spec = ToolSpec {
+                name: tool_name(server, &tool.name),
+                description: format!(
+                    "MCP [{server}] {}\n{}",
+                    tool.name,
+                    tool.description.as_deref().unwrap_or("")
+                ),
+                input,
+                output,
+                default_policy: None,
+                generation: 0,
+                permission: Permission::Execute,
+                parallel: false,
+            };
+            tools.insert(tool.name.to_string(), spec);
+        }
+        let Some(next) = page.next_cursor else {
+            return Ok(tools);
+        };
+        if !seen.insert(next.clone()) {
+            return Err(Error::Configuration("MCP分页游标循环".into()));
+        }
+        cursor = Some(next);
+    }
+    Err(Error::Configuration("MCP分页超过64页".into()))
+}
+
+/// 长度固定且仅含Provider允许字符；完整远端身份保留在描述与映射中。
+pub fn tool_name(server: &str, remote: &str) -> String {
+    let server = format!("{:x}", Sha256::digest(server.as_bytes()));
+    let remote = format!("{:x}", Sha256::digest(remote.as_bytes()));
+    format!("mcp.{}.{}", &server[..8], &remote[..16])
+}
+
+struct RemoteTool {
+    session: Slot,
+    remote: String,
+    server: String,
+    store: AttachmentStore,
+}
+impl Tool for RemoteTool {
+    fn execute(&self, context: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
+        let pending = self.execute_content(context, args);
+        Box::pin(async move { pending.await.map(|output| output.value) })
+    }
+    fn execute_content(
+        &self,
+        context: ToolContext,
+        args: Value,
+    ) -> LocalFuture<Result<ToolOutput>> {
+        let slot = self.session.clone();
+        let remote = self.remote.clone();
+        let server = self.server.clone();
+        let store = self.store.clone();
+        Box::pin(async move {
+            let guard = slot.read().await;
+            let session = guard.as_ref().ok_or(Error::Interrupted)?;
+            let arguments = args
+                .as_object()
+                .cloned()
+                .ok_or_else(|| Error::InvalidArguments("MCP参数须为对象".into()))?;
+            let params = CallToolRequestParams::new(remote).with_arguments(arguments);
+            let result = session
+                .call(params, &context.cancel)
+                .await
+                .map_err(protocol)?;
+            convert(result, &store, &server)
+        })
+    }
+}
+
+fn convert(result: CallToolResult, store: &AttachmentStore, server: &str) -> Result<ToolOutput> {
+    if result.is_error == Some(true) {
+        return Err(Error::InvalidOutput("MCP远端工具报告isError".into()));
+    }
+    let mut value = serde_json::to_value(result)
+        .map_err(|_| Error::InvalidOutput("MCP工具结果编码失败".into()))?;
+    let mut content = Vec::new();
+    for item in value["content"].as_array_mut().into_iter().flatten() {
+        if item["type"] != "image" {
+            continue;
+        }
+        let encoded = item["data"]
+            .as_str()
+            .ok_or_else(|| Error::InvalidOutput("MCP图片缺少数据".into()))?;
+        if encoded.len() > 12 * 1024 * 1024 {
+            return Err(Error::InvalidOutput("MCP图片超过配额".into()));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| Error::InvalidOutput("MCP图片编码无效".into()))?;
+        let image = store.import(&bytes, format!("MCP:{server}"))?;
+        if item["mimeType"] != image.mime {
+            return Err(Error::InvalidOutput("MCP图片MIME与内容矛盾".into()));
+        }
+        // 图片外层结构保留；二进制只入附件，历史中保存同一个ImageRef。
+        item.as_object_mut().unwrap().remove("data");
+        item["image"] = serde_json::to_value(&image)
+            .map_err(|_| Error::InvalidOutput("MCP图片引用编码失败".into()))?;
+        content.push(ContentBlock::Image { image });
+    }
+    Ok(ToolOutput { value, content })
+}
+
+pub(crate) fn protocol(error: crate::Error) -> Error {
+    match error {
+        crate::Error::Cancelled => Error::Cancelled,
+        crate::Error::MissingEnvironment(name) => {
+            Error::Configuration(format!("MCP凭据环境变量缺失：{name}"))
+        }
+        _ => Error::Protocol(error.to_string()),
+    }
+}
