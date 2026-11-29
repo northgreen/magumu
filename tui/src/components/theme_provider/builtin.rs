@@ -9,7 +9,9 @@ pub const BUILTINS: &[&str] = magumu_agent::theme::BUILTIN_THEMES;
 /// 读取宿主最小 Mocha；其他合法名称返回明确的外置模块要求。
 pub fn builtin_theme(name: &str) -> magumu_agent::Result<Theme> {
     if !BUILTINS.contains(&name) {
-        return Err(magumu_agent::Error::Configuration(format!("未知主题：{name}")));
+        return Err(magumu_agent::Error::Configuration(format!(
+            "未知主题：{name}"
+        )));
     }
     if name != "mocha" {
         return Err(magumu_agent::Error::Configuration(format!(

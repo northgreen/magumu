@@ -29,7 +29,6 @@ pub struct TaskModel {
 )]
 #[serde(rename_all = "snake_case")]
 #[component_value(name = "knowledge.thinking", version = 1)]
-#[derive(composition_compat::PortableValue)]
 pub enum Thinking {
     /// 请求关闭可选推理。
     Off,

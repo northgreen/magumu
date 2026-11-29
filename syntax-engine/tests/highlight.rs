@@ -22,11 +22,12 @@ fn eight_grammars_are_compiled_and_rust_preserves_original_text() {
         .flat_map(|line| line.spans.iter().map(|span| span.text.as_str()))
         .collect();
     assert_eq!(plain, source);
-    assert!(lines.iter().flat_map(|line| &line.spans).any(|span| span
-        .style
-        .groups
-        .iter()
-        .any(|group| group == "syntax.keyword")));
+    assert!(lines.iter().flat_map(|line| &line.spans).any(|span| {
+        span.style
+            .groups
+            .iter()
+            .any(|group| group == "syntax.keyword")
+    }));
     assert!(!stream(source, "rust").is_empty());
 }
 

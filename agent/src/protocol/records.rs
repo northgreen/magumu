@@ -8,16 +8,9 @@ use crate::components::adapter::{Capabilities, Descriptor, OpenRequest};
 use crate::model_catalog::{Metadata, Price, ResolvedMetadata};
 use crate::model_selection::ModelSelection;
 use crate::model_selection::failover::AttemptFailure;
-wire_struct!(#[derive(PortableValue)]
-attempt_failure, AttemptFailure, "agent.provider_attempt_failure", {
+wire_struct!(attempt_failure, AttemptFailure, "agent.provider_attempt_failure", {
     kind: String, status: Option<u16>, phase: Option<ModelTimeoutPhase>, timeout_ms: Option<u64>,
 });
-impl PortableValue for crate::model_selection::failover::AttemptFailure {
-    fn __check_portable_fields() {
-        fn check<T: PortableValue>() {}
-        check::<attempt_failure::Dto>();
-    }
-}
 identity_field!(crate::permission::Rule);
 identity_field!(crate::network_audit::Correlation);
 identity_field!(crate::permission::Audit);
