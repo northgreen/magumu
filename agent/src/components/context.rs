@@ -333,6 +333,16 @@ pub(crate) async fn historian_routed(
 
 /// 仅生成失败允许显式回退；授权、预算、协议与取消保留原类型。
 pub(crate) fn retry_task_model(error: &Error) -> bool {
+    if let Error::ProviderExhausted {
+        failures,
+        published: false,
+    } = error
+    {
+        return failures.last().is_some_and(|failure| {
+            matches!(failure.kind.as_str(), "ModelTimeout" | "ModelTransport")
+                || matches!(failure.status, Some(408 | 429 | 500..=599))
+        });
+    }
     matches!(
         error,
         Error::Model(_)

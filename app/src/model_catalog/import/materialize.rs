@@ -19,6 +19,7 @@ pub(super) fn entry(row: ImportedRow) -> Result<Entry> {
         source: row.source,
         field_sources: row.field_sources,
         metadata: Metadata {
+            thinking_levels: None,
             context_length: number(&value, "contextWindow")?,
             max_output_tokens: number(&value, "maxTokens")?,
             input_modalities: optional(&value, "input")?,

@@ -30,6 +30,9 @@ pub struct Metadata {
     pub tools: Option<bool>,
     /// 推理能力；未知时保持空。
     pub reasoning: Option<bool>,
+    /// 已确认的推理等级；未知时显式请求须报错，绝不猜测或降级。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_levels: Option<Vec<magumu_knowledge::Thinking>>,
     /// 缓存能力；未知时保持空。
     pub cache: Option<bool>,
     /// USD/百万 token 报价；缺报价仍为未知。

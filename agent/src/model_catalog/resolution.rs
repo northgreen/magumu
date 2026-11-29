@@ -109,6 +109,10 @@ pub struct RawModelDeclaration {
     #[serde(default, skip_serializing_if = "FieldOverride::is_missing")]
     #[schemars(with = "Option<bool>")]
     pub reasoning: FieldOverride<bool>,
+    /// 已确认的推理等级；省略继承，null 清空。
+    #[serde(default, skip_serializing_if = "FieldOverride::is_missing")]
+    #[schemars(with = "Option<Vec<magumu_knowledge::Thinking>>")]
+    pub thinking_levels: FieldOverride<Vec<magumu_knowledge::Thinking>>,
     /// 缓存能力；省略继承，null 清空。
     #[serde(default, skip_serializing_if = "FieldOverride::is_missing")]
     #[schemars(with = "Option<bool>")]
@@ -223,6 +227,9 @@ fn resolve_model(
         result.sources.extend(entry.field_sources.clone());
     }
     let mut metadata = serde_json::to_value(&result.metadata)?;
+    if metadata.get("thinking_levels").is_none() {
+        metadata["thinking_levels"] = Value::Null;
+    }
     for key in metadata
         .as_object()
         .expect("metadata object")
@@ -252,7 +259,13 @@ fn resolve_model(
     if !object.contains_key("name") {
         object.insert("name".into(), object["model"].clone());
     }
-    for key in ["context_length", "max_output_tokens", "input_modalities"] {
+    for key in [
+        "context_length",
+        "max_output_tokens",
+        "input_modalities",
+        "thinking_levels",
+        "tools",
+    ] {
         if !object.contains_key(key) && metadata[key] != Value::Null {
             object.insert(key.into(), metadata[key].clone());
         }

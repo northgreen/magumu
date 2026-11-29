@@ -17,7 +17,8 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
             r#"return function(ctx)
         local adapter=ctx:object(ctx:describe('{interface}'),{{
         describe=function(args)
-          local capabilities=ctx:record('agent.adapter_capabilities/v1',{{
+          local capabilities=ctx:record('agent.adapter_capabilities/v2',{{
+            thinking={{ctx:variant('knowledge.thinking/v1','High',{{}})}},
             input={{'text'}}, tools=false,
             token_count=ctx:variant('agent.token_counting/v1','Conservative',{{}}),
             authentication=setmetatable({{}},{{__composition_list=true}})
@@ -79,6 +80,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
                     "context_length": 8192,
                     "max_output_tokens": 512,
                     "output_limit": 128,
+                    "thinking_levels": ["high"],
                     "parameters": {"style": "brief"},
                 }],
             }))

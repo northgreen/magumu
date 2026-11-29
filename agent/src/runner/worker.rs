@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
+type Generation = (String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>);
+
 impl Worker {
     pub(crate) async fn send(&self, event: WorkerEvent) -> Result<()> {
         self.client
@@ -21,20 +23,36 @@ impl Worker {
             .map_err(|_| Error::Interrupted)
     }
     async fn prepare(&self) -> Result<Prepared> {
+        self.prepare_model(None).await
+    }
+    async fn prepare_model(&self, model: Option<&str>) -> Result<Prepared> {
+        self.prepare_model_with_thinking(model, None).await
+    }
+    async fn prepare_model_with_thinking(
+        &self,
+        model: Option<&str>,
+        thinking: Option<Option<magumu_knowledge::Thinking>>,
+    ) -> Result<Prepared> {
         self.tools.ready().await?;
         for _ in 0..3 {
-            match self.prepare_once().await {
+            match self.prepare_once(model, thinking.clone()).await {
                 Err(Error::Conflict { .. }) => continue,
                 result => return result,
             }
         }
         Err(Error::Protocol("上下文在准备期间持续变化".into()))
     }
-    async fn prepare_once(&self) -> Result<Prepared> {
+    async fn prepare_once(
+        &self,
+        model: Option<&str>,
+        thinking: Option<Option<magumu_knowledge::Thinking>>,
+    ) -> Result<Prepared> {
         crate::capability::service::snapshot(&self.client.application()).await?;
         let (tx, rx) = oneshot::channel();
         self.send(WorkerEvent::Prepare {
             run: self.run,
+            model: model.map(str::to_owned),
+            thinking,
             catalog: crate::components::catalog::snapshot(&self.client.application()).await?,
             reply: tx,
         })
@@ -87,6 +105,11 @@ impl Worker {
         .await?;
         rx.await.map_err(|_| Error::Interrupted)??;
         prepared.request.messages = messages;
+        if model.is_some() {
+            crate::model_selection::failover::discard_foreign_replay(
+                &mut prepared.request.messages,
+            );
+        }
         // 默认物化器按契约将实时状态追加在末尾；外部投影器不猜正文。
         let runtime = materialized
             .then(|| prepared.request.messages.len().checked_sub(1))
@@ -292,7 +315,7 @@ impl Worker {
             result: Ok(Some(summary)),
         })
         .await?;
-        let next = self.prepare().await?;
+        let next = self.prepare_model(Some(&prepared.model_name)).await?;
         tracing::info!(
             event = "compression_completed",
             session = prepared.session.id,
@@ -314,24 +337,8 @@ impl Worker {
                 return Err(Error::Cancelled);
             }
             let prepared = self.request(self.prepare().await?).await?;
-            let request = prepared.request.clone();
-            self.send(WorkerEvent::Request {
-                run: self.run,
-                record: RequestRecord {
-                    selection: prepared.selection.clone(),
-                    context_usage: prepared.context_usage.clone(),
-                    usage: None,
-                    instructions: prepared.instructions.clone(),
-                    finish: None,
-                    model: prepared.model_name.clone(),
-                    system_prompt: request.messages[0].content.clone(),
-                    tools: request.tools.clone().into(),
-                    context_revision: prepared.session.context_revision,
-                    runtime_context: crate::runtime_context_message(&prepared.live).content,
-                },
-            })
-            .await?;
-            let (text, calls, finish, replay) = self.generate(&prepared, request.clone()).await?;
+            let (prepared, (text, calls, finish, replay)) = self.generate_routed(prepared).await?;
+            let request = prepared.request;
             if calls.iter().any(|call| !seen_calls.insert(call.id.clone())) {
                 return Err(Error::Protocol("tool call ID reused within a run".into()));
             }
@@ -378,6 +385,84 @@ impl Worker {
         Err(Error::InvalidTransition(
             "maximum model steps exceeded".into(),
         ))
+    }
+    /// 转移只包住一次模型请求；工具循环位于此边界之外，历史工具永远不重跑。
+    async fn generate_routed(&self, mut prepared: Prepared) -> Result<(Prepared, Generation)> {
+        let thinking = prepared.request.thinking.clone();
+        let mut pending = std::collections::VecDeque::new();
+        let mut visited = std::collections::BTreeSet::new();
+        let mut parent = None;
+        let mut transfers = 0;
+        loop {
+            crate::resources::boundary(self).await?;
+            visited.insert(prepared.model_name.clone());
+            self.record_request(&prepared, parent).await?;
+            let result = self.generate(&prepared, prepared.request.clone()).await;
+            let error = match result {
+                Ok(generation) => return Ok((prepared, generation)),
+                Err(error) => error,
+            };
+            self.send(WorkerEvent::RequestFailed {
+                run: self.run,
+                error: error.clone(),
+            })
+            .await?;
+            if !crate::model_selection::failover::eligible(&error)
+                || transfers >= crate::model_selection::failover::MAX_TRANSFERS
+            {
+                return Err(error);
+            }
+            pending.extend(prepared.failover.clone());
+            let target = loop {
+                match pending.pop_front() {
+                    Some(target) if !visited.contains(&target) => break target,
+                    Some(_) => continue,
+                    None => return Err(error),
+                }
+            };
+            parent = Some(prepared.request_index);
+            transfers += 1;
+            prepared = self.prepare_frozen_model(&target, thinking.clone()).await?;
+            prepared.request.thinking = thinking.clone();
+            if prepared.over_budget {
+                return Err(Error::ContextBudgetExceeded);
+            }
+        }
+    }
+
+    async fn prepare_frozen_model(
+        &self,
+        target: &str,
+        thinking: Option<magumu_knowledge::Thinking>,
+    ) -> Result<Prepared> {
+        self.prepare_model_with_thinking(Some(target), Some(thinking))
+            .await
+    }
+
+    async fn record_request(
+        &self,
+        prepared: &Prepared,
+        parent_request: Option<usize>,
+    ) -> Result<()> {
+        self.send(WorkerEvent::Request {
+            run: self.run,
+            record: Box::new(RequestRecord {
+                thinking: prepared.request.thinking.clone(),
+                parent_request,
+                failure: None,
+                selection: prepared.selection.clone(),
+                context_usage: prepared.context_usage.clone(),
+                usage: None,
+                instructions: prepared.instructions.clone(),
+                finish: None,
+                model: prepared.model_name.clone(),
+                system_prompt: prepared.request.messages[0].content.clone(),
+                tools: prepared.request.tools.clone().into(),
+                context_revision: prepared.session.context_revision,
+                runtime_context: crate::runtime_context_message(&prepared.live).content,
+            }),
+        })
+        .await
     }
     /// 收集正文/工具/终态，并把部分正文与结束原因先送回单写者；异常终态不执行工具
     async fn generate(

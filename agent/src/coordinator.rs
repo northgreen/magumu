@@ -456,6 +456,7 @@ fn start_host_with_knowledge(
         snapshot.lua_tools.push(definition.clone());
     }
     snapshot.default_model = config.default_model.clone();
+    snapshot.thinking = config.thinking.clone();
     snapshot.model_metadata = config.model_metadata.clone();
     snapshot.default_model_source = if config.default_model.is_some() {
         "configuration"

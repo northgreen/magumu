@@ -57,6 +57,7 @@ impl Engine {
                 self.publish(EventKind::Changed);
                 Ok(0)
             }
+            Command::SetThinking { agent, thinking } => self.set_thinking(agent, thinking),
             Command::SetYolo { scope, enabled } => self.set_yolo(scope, enabled),
             Command::ReplacePermissions { scope, rules } => self.replace_permissions(scope, rules),
             Command::AddApprovalRule {

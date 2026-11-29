@@ -7,6 +7,10 @@ use super::*;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, remote = "Self")]
 pub struct AgentSettings {
+    /// 普通 agent 的默认推理等级；省略或 null 沿用模型参数。
+    /// 摘要和 Historian 使用各自 TaskModel 设置。
+    #[serde(default)]
+    pub thinking: Option<magumu_knowledge::Thinking>,
     /// 受信stdio完整Agent提供者；项目来源须经宿主信任批准。
     #[serde(default)]
     pub external_agents: BTreeMap<String, super::external::ExternalAgent>,
@@ -210,6 +214,7 @@ impl AgentSettings {
             providers: vec![],
             catalogs: vec![],
             default_model: None,
+            thinking: None,
             model_metadata: BTreeMap::new(),
             max_agents: parallel(),
             permissions: Vec::new(),

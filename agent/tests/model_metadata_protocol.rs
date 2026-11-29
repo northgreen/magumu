@@ -13,6 +13,7 @@ fn model_metadata_snapshot_keeps_numbers_unknowns_and_field_sources_typed() {
         "proxy/org/model".into(),
         ResolvedMetadata {
             metadata: Metadata {
+                thinking_levels: None,
                 context_length: Some(32768),
                 max_output_tokens: Some(2048),
                 input_modalities: Some(vec!["text".into(), "image".into()]),
@@ -49,8 +50,8 @@ fn model_metadata_snapshot_keeps_numbers_unknowns_and_field_sources_typed() {
     assert_eq!(restored.model_selections[&7].resolved, "proxy/org/model");
     let mut types = BTreeMap::new();
     Snapshot::shape(&mut types);
-    assert!(types.contains_key("agent.catalog_metadata/v1"));
+    assert!(types.contains_key("agent.catalog_metadata/v2"));
     assert!(types.contains_key("agent.catalog_price/v1"));
     assert!(types.contains_key("agent.model_selection/v1"));
-    assert!(types.contains_key("agent.snapshot/v3"));
+    assert!(types.contains_key("agent.snapshot/v4"));
 }

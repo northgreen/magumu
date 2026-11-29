@@ -136,6 +136,16 @@ pub(super) fn builtin(name: &str) -> S {
                 ],
             };
         }
+        "/thinking" => {
+            let levels = ["off", "minimal", "low", "medium", "high", "inherit"];
+            return S {
+                routes: vec![
+                    Route::default(),
+                    route(vec![literal("default"), values("等级", &levels).optional()]),
+                    route(vec![values("等级", &levels)]),
+                ],
+            };
+        }
         "/assign" | "/handoff" => vec![entity("任务ID", E::Task), entity("agentID", E::Agent)],
         "/pause" | "/resume" | "/cancel" | "/accept" => vec![entity("任务ID", E::Task)],
         "/taskdep" => vec![entity("依赖任务ID", E::Task), raw("任务文本")],

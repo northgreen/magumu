@@ -4,6 +4,19 @@ use std::fmt;
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ThinkingUnsupported { model, level } => f
+                .debug_struct(self.kind())
+                .field("model", model)
+                .field("level", level)
+                .finish(),
+            Self::ProviderExhausted {
+                failures,
+                published,
+            } => f
+                .debug_struct(self.kind())
+                .field("failures", failures)
+                .field("published", published)
+                .finish(),
             Self::ModelHttp {
                 status,
                 retry_after_ms,

@@ -55,6 +55,12 @@ pub struct ProviderConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
+    /// 模型工具能力；显式 false 拒绝携带工具的请求。
+    #[serde(default)]
+    pub tools: Option<bool>,
+    /// 模型元数据确认的推理等级；空或未知时拒绝显式 thinking。
+    #[serde(default)]
+    pub thinking_levels: Option<Vec<magumu_knowledge::Thinking>>,
     /// 模型已确认的输入模态；未知或省略只允许text，图片须显式包含image
     #[serde(default)]
     pub input_modalities: Option<Vec<String>>,
@@ -114,6 +120,10 @@ impl<'de> serde::Deserialize<'de> for ProviderConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RetryPolicy {
+    /// 所有实际尝试均为阶段超时后使用的有序目标；目标为 Provider
+    /// 或 provider/model。每个逻辑请求最多转移八次，首事件后禁止转移。
+    #[schemars(schema_with = "failover_schema")]
+    pub failover: Vec<String>,
     /// 总尝试数，含首次，范围 1..=10；重试次数为 max_attempts - 1
     #[schemars(range(min = 1, max = MAX_ATTEMPTS))]
     pub max_attempts: u32,
@@ -138,6 +148,17 @@ const MAX_ATTEMPTS: u32 = 10;
 const MAX_RETRY_DELAY_MS: u64 = 3_600_000;
 const INPUT_MARGIN: usize = 1024;
 const MIN_CONTEXT_LENGTH: usize = INPUT_MARGIN + 2;
+
+fn failover_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let provider = crate::model_catalog::provider_schema(generator);
+    let model = crate::model_catalog::reference_schema(generator);
+    schemars::json_schema!({
+        "type": "array",
+        "maxItems": 8,
+        "uniqueItems": true,
+        "items": {"anyOf": [provider, model]}
+    })
+}
 
 fn identity_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     crate::model_catalog::provider_schema(generator)
@@ -184,6 +205,7 @@ fn object() -> serde_json::Value {
 impl Default for RetryPolicy {
     fn default() -> Self {
         Self {
+            failover: vec![],
             max_attempts: 1,
             initial_delay_ms: 500,
             max_delay_ms: 10000,
@@ -317,5 +339,5 @@ pub fn validate(providers: &[ProviderConfig]) -> Result<()> {
             return Err(Error::Configuration("Provider名称重复".into()));
         }
     }
-    Ok(())
+    crate::model_selection::failover::validate(providers)
 }

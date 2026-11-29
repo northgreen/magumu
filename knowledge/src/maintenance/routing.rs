@@ -15,8 +15,18 @@ pub struct TaskModel {
     pub thinking: Option<Thinking>,
 }
 
-/// 统一的有界推理策略，由Adapter映射至供应商字段。
-#[derive(Clone, Debug, Serialize, Deserialize, ComponentValue, schemars::JsonSchema)]
+/// 统一的有界推理策略，由 Adapter 映射至供应商字段。
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    schemars::JsonSchema,
+    composition_compat::PortableValue,
+)]
 #[serde(rename_all = "snake_case")]
 #[component_value(name = "knowledge.thinking", version = 1)]
 #[derive(composition_compat::PortableValue)]

@@ -264,6 +264,15 @@ pub struct Run {
 /// 与实际模型请求同时冻结的审计元数据，不重新读取提示词文件
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RequestRecord {
+    /// 与发送输入同一次冻结的推理等级。
+    #[serde(default)]
+    pub thinking: Option<magumu_knowledge::Thinking>,
+    /// 当前 Run 中引发此转移的父请求下标；普通请求为空。
+    #[serde(default)]
+    pub parent_request: Option<usize>,
+    /// 已结束请求的原始业务错误；成功请求为空。
+    #[serde(default)]
+    pub failure: Option<Error>,
     /// 实际工具选择的冻结来源链；旧审计缺失时为空，拒绝据此扩大授权。
     #[serde(default)]
     pub selection: crate::capability::Selection,
@@ -419,6 +428,12 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 普通 agent 的运行时默认推理等级；后台任务独立配置。
+    #[serde(default)]
+    pub thinking: Option<magumu_knowledge::Thinking>,
+    /// 单 agent 的显式覆盖；缺失时继承普通默认值。
+    #[serde(default)]
+    pub agent_thinking: BTreeMap<Id, magumu_knowledge::Thinking>,
     /// 当前角色有效工具来源，仅为展示；执行权始终实时重查目录与任务。
     #[serde(default, skip_serializing)]
     pub tool_selections: BTreeMap<String, crate::capability::Selection>,
@@ -776,6 +791,13 @@ pub enum Command {
     UpdateRole(Role),
     /// 仅修改当前应用实例后续选择与回退的默认模型。
     SetDefaultModel(String),
+    /// 更新普通默认值或单 agent 推理等级；None 清除当前覆盖。
+    SetThinking {
+        /// None 修改普通默认值，Some 只修改指定 agent。
+        agent: Option<Id>,
+        /// 合法等级或清除覆盖。
+        thinking: Option<magumu_knowledge::Thinking>,
+    },
     /// 切换 agent 的模型绑定
     ChangeModel {
         /// 目标 Agent ID
@@ -822,6 +844,7 @@ impl Command {
             Self::UpdateRole(_) => "UpdateRole",
             Self::ChangeModel { .. } => "ChangeModel",
             Self::SetDefaultModel(_) => "SetDefaultModel",
+            Self::SetThinking { .. } => "SetThinking",
             Self::Compress { .. } => "Compress",
             Self::RegisterProvider(_) => "RegisterProvider",
         }

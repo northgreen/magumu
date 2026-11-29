@@ -110,7 +110,7 @@ fn retry_rules_keep_structured_codes_and_reject_previous_nominal_errors() {
     let Value::Variant { type_name, .. } = &mut value else {
         panic!("错误须使用名义Variant");
     };
-    assert_eq!(type_name, "agent.error/v4");
+    assert_eq!(type_name, "agent.error/v5");
     *type_name = "agent.error/v3".into();
     assert!(Error::from_value(value).is_err());
 }
@@ -161,7 +161,7 @@ fn open_fields_are_data_not_json_strings_or_capabilities() {
     assert!(ToolCall::from_value(forged).is_err());
     let mut types = BTreeMap::new();
     assert!(!matches!(Snapshot::shape(&mut types), Shape::String));
-    assert!(types.contains_key("agent.snapshot/v3"));
+    assert!(types.contains_key("agent.snapshot/v4"));
 }
 
 #[cfg(unix)]

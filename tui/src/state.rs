@@ -937,6 +937,7 @@ impl Ui {
                     }
                 }
             }
+            "/thinking" => return self.thinking_command(words.collect()),
             "/compress" => Command::Compress {
                 agent: self
                     .agent()

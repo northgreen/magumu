@@ -39,7 +39,7 @@ fn external_agent_command_and_snapshot_use_upgraded_nominal_types() {
     Command::shape(&mut types);
     Agent::shape(&mut types);
     Snapshot::shape(&mut types);
-    for name in ["agent.command/v5", "agent.agent/v2", "agent.snapshot/v3"] {
+    for name in ["agent.command/v6", "agent.agent/v2", "agent.snapshot/v4"] {
         assert!(types.contains_key(name), "{name}");
     }
     assert_eq!(

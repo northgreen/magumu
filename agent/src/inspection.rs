@@ -119,6 +119,7 @@ fn knowledge_deletions(seed: &InspectionSeed) -> Result<Vec<u64>> {
 /// 只比较会改变投影的事实；全局sequence会随在途Delta变化，不能据此无限重试。
 fn unchanged(before: &InspectionSeed, after: &InspectionSeed) -> bool {
     before.agent.revision == after.agent.revision
+        && before.thinking == after.thinking
         && before.agent.session == after.agent.session
         && before.agent.workspace == after.agent.workspace
         && before.agent.enabled == after.agent.enabled
@@ -291,7 +292,7 @@ async fn project_copy(
             });
         output.request = Some(ModelRequest {
             audit: None,
-            thinking: None,
+            thinking: seed.thinking.clone(),
             cache_key: prompt_cache_scope(&session.recovery.project.id, session.id, "conversation"),
             messages: projected.messages,
             tools: seed.tools.clone(),

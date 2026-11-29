@@ -1,5 +1,6 @@
 //! 身份解析阶段的唯一选择器；HTTP错误绝不进入此模块。
 mod engine;
+pub mod failover;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 /// 无已发布模型时的统一引导，应用与终端复用同一说明。

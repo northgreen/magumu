@@ -84,8 +84,12 @@ fn status(ui: &Ui) -> Vec<Line<'static>> {
     let middle = agent
         .map(|a| {
             format!(
-                "{} · {}",
+                "{} · thinking {} · {}",
                 a.model,
+                magumu_agent::thinking::effective(&ui.snapshot, a.id)
+                    .as_ref()
+                    .map(magumu_agent::thinking::name)
+                    .unwrap_or("model"),
                 a.workspace
                     .file_name()
                     .unwrap_or(a.workspace.as_os_str())

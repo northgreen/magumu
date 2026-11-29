@@ -114,6 +114,7 @@ pub(crate) async fn acquire_budget_cancellable(
 #[derive(Clone)]
 struct Policy {
     retry: rules::CompiledPolicy,
+    failover: bool,
 }
 struct ProviderModelService {
     application: Application,
@@ -122,6 +123,7 @@ struct ProviderModelService {
     model: ModelConfig,
     provider: String,
     allows_tools: bool,
+    thinking: Vec<magumu_knowledge::Thinking>,
 }
 #[component_interface(namespace = "agent", name = "provider_model_template", version = 5)]
 impl ProviderModelService {
@@ -186,6 +188,7 @@ impl AttemptObserver {
 /// 应用级共享 Provider 配额服务及已登记的配额槽保留
 /// 客户端按 Adapter 代次绑定；尝试 Scope 先排空再归还许可，首事件后禁止重放
 pub async fn install(application: &Application, providers: &[ProviderConfig]) -> Result<Models> {
+    crate::model_selection::failover::validate(providers)?;
     if !providers.is_empty()
         && application
             .provider("agent.provider_budget/v1")
@@ -214,6 +217,7 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
             }
             resolved.push(prepare(application, provider).await?);
         }
+        validate_failover_readiness(&resolved)?;
         for provider in &resolved {
             if readiness(provider) != Readiness::Ready {
                 continue;
@@ -221,6 +225,9 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
             register_budget(application, provider).await?;
             let policy = Policy {
                 retry: rules::CompiledPolicy::new(&provider.retry)?,
+                failover: resolved
+                    .iter()
+                    .any(|value| !value.retry.failover.is_empty()),
             };
             for model in &provider.models {
                 let alias = provider.model_id(model);
@@ -267,6 +274,26 @@ pub async fn install(application: &Application, providers: &[ProviderConfig]) ->
         return Err(error);
     }
     result
+}
+
+fn validate_failover_readiness(providers: &[ProviderConfig]) -> Result<()> {
+    for source in providers {
+        for model in &source.models {
+            for target in
+                crate::model_selection::failover::targets(providers, &source.model_id(model))?
+            {
+                let (name, _) = crate::model_catalog::split_reference(&target)?;
+                let target = providers
+                    .iter()
+                    .find(|provider| provider.name == name)
+                    .expect("validated failover graph");
+                if readiness(target) != Readiness::Ready {
+                    return Err(Error::Configuration(format!("故障转移目标已停用：{name}")));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 #[derive(composition_host::Component)]
 #[component(contracts=vec![inputs.descriptor.clone()],exports_async=export_provider_model)]
@@ -386,6 +413,7 @@ async fn bind(
     let descriptor = factory.describe().await?;
     super::adapter::validate(&descriptor, &provider).map_err(foreign)?;
     let allows_tools = descriptor.capabilities.tools;
+    let thinking = descriptor.capabilities.thinking.clone();
     let request = super::adapter::OpenRequest {
         provider: provider.clone(),
         model: model.clone(),
@@ -413,6 +441,7 @@ async fn bind(
         model,
         provider: provider.name,
         allows_tools,
+        thinking,
     })
     .export_owned(executor, owner.core_owner(), contract.interface)
 }
@@ -436,6 +465,7 @@ async fn generate(
     let cancelled = observer_client.cancelled();
     tokio::pin!(cancelled);
     let mut first_failure = None;
+    let mut failures = Vec::new();
     // 每条规则的次数同样包含首次；全局硬上限为配置允许的十次。
     for attempt in 1..=10 {
         input.audit.as_mut().expect("source initialized").attempt = attempt;
@@ -475,6 +505,7 @@ async fn generate(
             return result;
         };
         let failure = RetryFailure::new(error, published.get());
+        failures.push(crate::model_selection::failover::AttemptFailure::from_error(error));
         let first = *first_failure.get_or_insert((failure.kind, failure.http_status));
         tracing::debug!(
             event = "provider_attempt_failed",
@@ -507,10 +538,10 @@ async fn generate(
             )
             .await;
         let Some(decision) = decision else {
-            return result;
+            return exhausted(result, policy.failover, failures, published.get());
         };
         if attempt >= decision.policy.max_attempts {
-            return result;
+            return exhausted(result, policy.failover, failures, published.get());
         }
         tracing::info!(
             event = "provider_retry_scheduled",
@@ -530,12 +561,47 @@ async fn generate(
     unreachable!("尝试次数已在配置边界验证")
 }
 
+fn exhausted(
+    result: Result<()>,
+    failover: bool,
+    failures: Vec<crate::model_selection::failover::AttemptFailure>,
+    published: bool,
+) -> Result<()> {
+    if failover
+        && !published
+        && failures.iter().all(|failure| {
+            matches!(
+                failure.kind.as_str(),
+                "ModelTimeout" | "ModelTransport" | "ModelHttp"
+            )
+        })
+        && failures
+            .iter()
+            .all(|failure| !matches!(failure.status, Some(401 | 403)))
+    {
+        return Err(Error::ProviderExhausted {
+            failures,
+            published,
+        });
+    }
+    result
+}
+
 fn prepare_request(
     service: &ProviderModelService,
     mut request: ModelRequest,
 ) -> Result<ModelRequest> {
     let model = &service.model;
-    if !service.allows_tools && !request.tools.is_empty() {
+    if let Some(thinking) = &request.thinking {
+        crate::thinking::validate_model(model, thinking)?;
+        if !service.thinking.contains(thinking) {
+            return Err(Error::ThinkingUnsupported {
+                model: format!("{}/{}", service.provider, model.name),
+                level: thinking.clone(),
+            });
+        }
+    }
+    if (!service.allows_tools || model.tools == Some(false)) && !request.tools.is_empty() {
         return Err(Error::InvalidArguments(
             "Adapter不支持工具调用，请选择无工具角色或支持工具的API type".into(),
         ));

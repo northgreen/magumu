@@ -203,6 +203,9 @@ pub struct Descriptor {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
+    /// Adapter 可映射的推理等级；仍须与模型元数据取交集。
+    #[serde(default)]
+    pub thinking: Vec<magumu_knowledge::Thinking>,
     /// 支持的输入类型，当前必须包含 text
     pub input: Vec<String>,
     /// 是否支持工具调用
@@ -225,6 +228,13 @@ pub enum TokenCounting {
 pub fn openai_descriptor() -> Descriptor {
     Descriptor {
         capabilities: Capabilities {
+            thinking: vec![
+                magumu_knowledge::Thinking::Off,
+                magumu_knowledge::Thinking::Minimal,
+                magumu_knowledge::Thinking::Low,
+                magumu_knowledge::Thinking::Medium,
+                magumu_knowledge::Thinking::High,
+            ],
             input: vec!["text".into(), "image".into()],
             tools: true,
             token_count: TokenCounting::Conservative,

@@ -23,6 +23,7 @@ pub use bindings::Bindings;
 mod render;
 mod scroll_motion;
 mod state;
+mod thinking;
 mod workspace;
 pub use commands::SlashCommand;
 #[cfg(test)]

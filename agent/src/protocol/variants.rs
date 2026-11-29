@@ -47,7 +47,7 @@ wire_enum!(timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
     units [Connect, ResponseHeaders, ResponseBody], tuples [], records []);
 wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
-wire_enum!(error, Error, "agent.error", version = 4,
+wire_enum!(error, Error, "agent.error", version = 5,
 units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel,
     NetworkAuditBeforeSend, NetworkAuditAfterSend],
 tuples [Configuration(message: String), Unknown(message: String), InvalidTransition(message: String),
@@ -58,10 +58,12 @@ tuples [Configuration(message: String), Unknown(message: String), InvalidTransit
     Resource(error: crate::resources::ResourceError)],
 records [
     Conflict { expected: u64, actual: u64 },
+    ThinkingUnsupported { model: String, level: magumu_knowledge::Thinking },
     FileAccess { path: String, reason: FileFailure },
     SourceChanged { expected: String, actual: String },
     ModelIncomplete { reason: String }, ModelTransport { phase: ModelTimeoutPhase },
     ModelTimeout { phase: ModelTimeoutPhase, timeout_ms: u64 },
+    ProviderExhausted { failures: Vec<crate::model_selection::failover::AttemptFailure>, published: bool },
     ModelHttp { status: u16, code: Option<Box<str>>, message: String,
         retry_after_ms: Option<u64> },
     CommandFailed { code: Option<i32>, stdout: String, stderr: String, truncated: bool },
@@ -70,11 +72,12 @@ records [
 wire_enum!(file_failure, FileFailure, "agent.file_failure",
 units [InvalidPath, OutsideWorkspace, Missing, Permission, NotRegular],
 tuples [], records []);
-wire_enum!(command, Command, "agent.command", version = 5,
+wire_enum!(command, Command, "agent.command", version = 6,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],
 records [
+    SetThinking { agent: Option<Id>, thinking: Option<magumu_knowledge::Thinking> },
     ApproveCapability { name: String, revision: u64 },
     RevokeCapability { name: String },
     SetYolo { scope: ApprovalScope, enabled: bool },

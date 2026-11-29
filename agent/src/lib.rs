@@ -40,6 +40,7 @@ mod model_timeouts;
 pub mod network_audit;
 mod prompt_cache;
 mod retry_failure;
+pub mod thinking;
 pub use retry_failure::RetryFailure;
 pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
@@ -81,6 +82,13 @@ pub(crate) fn now_ms() -> u64 {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "detail")]
 pub enum Error {
+    /// 所选模型元数据或 Adapter 明确未声明此推理等级。
+    ThinkingUnsupported {
+        /// 实际模型身份。
+        model: String,
+        /// 被拒绝的等级，绝不自动降级。
+        level: magumu_knowledge::Thinking,
+    },
     /// 配置、声明或装配约束不合法
     Configuration(String),
     /// 尚无已发布模型；保留配置引导，不创建模拟成功请求。
@@ -132,6 +140,13 @@ pub enum Error {
         phase: ModelTimeoutPhase,
         /// 生效的毫秒上限
         timeout_ms: u64,
+    },
+    /// 已耗尽的 Provider 网络尝试；仅显式故障转移策略使用此类型。
+    ProviderExhausted {
+        /// 按实际请求顺序保存的脱敏失败链，最多十项。
+        failures: Vec<model_selection::failover::AttemptFailure>,
+        /// 任意观察者 push 后置为 true，消费者拒绝也视为发布。
+        published: bool,
     },
     /// 供应商 HTTP 拒绝及有界可行动详情
     ModelHttp {
@@ -227,6 +242,7 @@ impl Error {
     /// 诊断日志仅记录稳定类型，不序列化可能包含提示词或工具数据的错误正文
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::ThinkingUnsupported { .. } => "ThinkingUnsupported",
             Self::Configuration(_) => "Configuration",
             Self::NoAvailableModel => "NoAvailableModel",
             Self::NetworkAuditBeforeSend => "NetworkAuditBeforeSend",
@@ -244,6 +260,7 @@ impl Error {
             Self::ModelIncomplete { .. } => "ModelIncomplete",
             Self::ModelTransport { .. } => "ModelTransport",
             Self::ModelTimeout { .. } => "ModelTimeout",
+            Self::ProviderExhausted { .. } => "ProviderExhausted",
             Self::ModelHttp { .. } => "ModelHttp",
             Self::FileAccess { .. } => "FileAccess",
             Self::SourceChanged { .. } => "SourceChanged",

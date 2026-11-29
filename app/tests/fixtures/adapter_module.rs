@@ -16,6 +16,7 @@ fn success(value: Wire) -> Wire {
 fn descriptor() -> adapter::Descriptor {
     adapter::Descriptor {
         capabilities: adapter::Capabilities {
+            thinking: vec![],
             input: vec!["text".into()],
             tools: true,
             token_count: adapter::TokenCounting::Conservative,

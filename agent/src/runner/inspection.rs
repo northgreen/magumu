@@ -5,6 +5,7 @@ use crate::*;
 
 /// 仅进程内的可信输入，含知识读取句柄；不能放进公共检视结果跨ABI传递。
 pub(crate) struct InspectionSeed {
+    pub thinking: Option<magumu_knowledge::Thinking>,
     pub agent: Agent,
     pub session: Session,
     pub task: Option<Id>,
@@ -135,7 +136,12 @@ impl Engine {
         });
         let tools = self.context_tools(agent, task, catalog)?;
         let system = PromptInstructions::for_role(role);
+        let thinking = crate::thinking::effective(&self.snapshot, id);
+        if let Some(thinking) = &thinking {
+            self.validate_thinking(&agent.model, thinking)?;
+        }
         Ok(InspectionSeed {
+            thinking,
             live: self.context_runtime(agent, task, run, &tools),
             tools,
             agent: agent.clone(),

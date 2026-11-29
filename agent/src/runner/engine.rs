@@ -48,7 +48,7 @@ pub(crate) enum WorkerEvent {
     },
     Request {
         run: Id,
-        record: RequestRecord,
+        record: Box<RequestRecord>,
     },
     Usage {
         run: Id,
@@ -61,8 +61,14 @@ pub(crate) enum WorkerEvent {
     },
     Prepare {
         run: Id,
+        model: Option<String>,
+        thinking: Option<Option<magumu_knowledge::Thinking>>,
         catalog: Vec<ToolSpec>,
         reply: oneshot::Sender<Result<Prepared>>,
+    },
+    RequestFailed {
+        run: Id,
+        error: Error,
     },
     ContextBuilt {
         catalog: Vec<ToolSpec>,
@@ -123,6 +129,8 @@ pub(crate) enum WorkerEvent {
     },
 }
 pub(crate) struct Prepared {
+    pub(super) failover: Vec<String>,
+    pub(super) request_index: usize,
     pub(super) selection: crate::capability::Selection,
     pub(super) summary_models: Vec<(String, ContextBuilder, Option<usize>)>,
     pub(super) summary_thinking: Option<magumu_knowledge::Thinking>,
@@ -303,7 +311,7 @@ impl Engine {
             }
             WorkerEvent::Request { run, record } => {
                 if let Some(r) = self.snapshot.runs.get_mut(&run) {
-                    r.requests.push(record);
+                    r.requests.push(*record);
                 }
                 self.publish(EventKind::Changed);
             }
@@ -333,12 +341,25 @@ impl Engine {
             }
             WorkerEvent::Prepare {
                 run,
+                model,
+                thinking,
                 reply,
                 catalog,
             } => {
                 self.snapshot.catalog = catalog.clone();
-                let result = self.prepare(run, catalog);
+                let result = self.prepare(run, catalog, model, thinking);
                 self.confirm(reply, result);
+            }
+            WorkerEvent::RequestFailed { run, error } => {
+                if let Some(record) = self
+                    .snapshot
+                    .runs
+                    .get_mut(&run)
+                    .and_then(|run| run.requests.last_mut())
+                {
+                    record.failure = Some(error);
+                }
+                self.publish(EventKind::Changed);
             }
             WorkerEvent::ExternalPrepare { run, reply } => {
                 let result = self.prepare_external(run);
@@ -713,17 +734,29 @@ impl Engine {
             }
         }
     }
-    fn prepare(&mut self, run: Id, catalog: Vec<ToolSpec>) -> Result<Prepared> {
+    fn prepare(
+        &mut self,
+        run: Id,
+        catalog: Vec<ToolSpec>,
+        model: Option<String>,
+        thinking: Option<Option<magumu_knowledge::Thinking>>,
+    ) -> Result<Prepared> {
         self.prepare_recovery(run)?;
         let r = &self.snapshot.runs[&run];
         let a = &self.snapshot.agents[&r.agent];
+        let model_name = model.as_deref().unwrap_or(&a.model);
+        let request_index = r.requests.len();
+        let thinking = thinking.unwrap_or_else(|| crate::thinking::effective(&self.snapshot, a.id));
+        if let Some(thinking) = &thinking {
+            self.validate_thinking(model_name, thinking)?;
+        }
         let task = &self.snapshot.tasks[&r.task];
         if task.lease != r.lease || self.controls[&run].cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
         let role = self.snapshot.roles[&a.role].clone();
-        if !self.models.contains_key(&a.model) {
-            return Err(Error::Unknown(a.model.clone()));
+        if !self.models.contains_key(model_name) {
+            return Err(Error::Unknown(model_name.into()));
         }
         let mut tools = self.context_tools(a, Some(task), catalog)?;
         let mut selection = self.capabilities.resolve(&role)?;
@@ -740,8 +773,20 @@ impl Engine {
         let live = self.context_runtime(a, Some(task), Some(run), &tools);
         let mut session = self.snapshot.sessions[&a.session].clone();
         session.recovery.tool_selection = selection.clone();
-        let builder = self.builder(&a.model);
-        let output_limit = self.context_output_limit(&a.model);
+        let builder = self.builder(model_name);
+        let output_limit = self.context_output_limit(model_name);
+        let has_provider = self.config.providers.iter().any(|provider| {
+            provider
+                .models
+                .iter()
+                .any(|model| provider.model_id(model) == model_name)
+        });
+        let failover = if has_provider {
+            crate::model_selection::failover::targets(&self.config.providers, model_name)?
+        } else {
+            Vec::new()
+        };
+        let model_name = model_name.to_owned();
         let summary_models = self
             .config
             .summary
@@ -782,6 +827,8 @@ impl Engine {
                 .insert(spec.name.clone(), spec.generation);
         }
         Ok(Prepared {
+            failover,
+            request_index,
             selection,
             summary_models,
             summary_thinking,
@@ -791,7 +838,7 @@ impl Engine {
             binding_revision: a.revision,
             request: ModelRequest {
                 audit: None,
-                thinking: None,
+                thinking,
                 cache_key: crate::prompt_cache_scope(
                     &session.recovery.project.id,
                     session.id,
@@ -807,7 +854,7 @@ impl Engine {
             over_budget: false,
             system,
             live,
-            model_name: a.model.clone(),
+            model_name,
         })
     }
     fn prepare_summary_publication(

@@ -201,6 +201,8 @@ fn configuration(base: &str) -> Config {
         options: json!({}),
         discovery: None,
         models: vec![ModelConfig {
+            tools: None,
+            thinking_levels: None,
             input_modalities: None,
             name: "chat".into(),
             model: "chat-local".into(),

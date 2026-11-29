@@ -7,6 +7,17 @@ use super::*;
 use crate::components::adapter::{Capabilities, Descriptor, OpenRequest};
 use crate::model_catalog::{Metadata, Price, ResolvedMetadata};
 use crate::model_selection::ModelSelection;
+use crate::model_selection::failover::AttemptFailure;
+wire_struct!(#[derive(PortableValue)]
+attempt_failure, AttemptFailure, "agent.provider_attempt_failure", {
+    kind: String, status: Option<u16>, phase: Option<ModelTimeoutPhase>, timeout_ms: Option<u64>,
+});
+impl PortableValue for crate::model_selection::failover::AttemptFailure {
+    fn __check_portable_fields() {
+        fn check<T: PortableValue>() {}
+        check::<attempt_failure::Dto>();
+    }
+}
 identity_field!(crate::permission::Rule);
 identity_field!(crate::network_audit::Correlation);
 identity_field!(crate::permission::Audit);
@@ -19,10 +30,11 @@ wire_struct!(catalog_price, Price, "agent.catalog_price", {
     cache_read_usd_per_million: Option<f64>,
     cache_write_usd_per_million: Option<f64>,
 });
-wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", {
+wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", version = 2, {
     context_length: Option<usize>, max_output_tokens: Option<usize>,
     input_modalities: Option<Vec<String>>, tools: Option<bool>,
     reasoning: Option<bool>, cache: Option<bool>, price: Option<Price>,
+    thinking_levels: Option<Vec<magumu_knowledge::Thinking>>,
 });
 wire_struct!(resolved_metadata, ResolvedMetadata, "agent.resolved_model_metadata", {
     metadata: Metadata, sources: BTreeMap<String, String>,
@@ -73,7 +85,9 @@ wire_struct!(run, Run, "agent.run", {
     input_tokens: u64, output_tokens: u64, requests: Vec<RequestRecord>,
 });
 identity_field!(crate::capability::Selection);
-wire_struct!(request_record, RequestRecord, "agent.request_record", version = 4, {
+wire_struct!(request_record, RequestRecord, "agent.request_record", version = 5, {
+    thinking: Option<magumu_knowledge::Thinking>,
+    parent_request: Option<usize>, failure: Option<Error>,
     selection: crate::capability::Selection,
     context_usage: Option<ContextUsage>,
     usage: Option<ModelUsage>,
@@ -100,7 +114,9 @@ wire_struct!(tool_execution, ToolExecution, "agent.tool_execution", {
     error: Option<Error>, progress: String, started_ms: u64, finished_ms: Option<u64>,
 });
 identity_field!(crate::capability::Grant);
-wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 3, {
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 4, {
+    thinking: Option<magumu_knowledge::Thinking>,
+    agent_thinking: BTreeMap<Id, magumu_knowledge::Thinking>,
     capability_grants: Vec<crate::capability::Grant>,
     tool_selections: BTreeMap<String, crate::capability::Selection>,
     resources: BTreeMap<Id, crate::resources::Status>,
@@ -141,12 +157,15 @@ wire_struct!(provider, ProviderConfig, "agent.provider_config", version = 2, {
     max_concurrent: usize, options: serde_json::Value,
     discovery: Option<crate::discovery::DiscoverySettings>, models: Vec<ModelConfig>,
 });
-wire_struct!(model_config, ModelConfig, "agent.model_config", version = 2, {
+wire_struct!(model_config, ModelConfig, "agent.model_config", version = 3, {
+    tools: Option<bool>,
+    thinking_levels: Option<Vec<magumu_knowledge::Thinking>>,
     input_modalities: Option<Vec<String>>,
     name: String, model: String, context_length: usize, max_output_tokens: Option<usize>,
     output_limit: Option<usize>, output_reserve: Option<usize>, parameters: serde_json::Value,
 });
-wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", version = 2, {
+wire_struct!(retry_policy, RetryPolicy, "agent.retry_policy", version = 3, {
+    failover: Vec<String>,
     max_attempts: u32, initial_delay_ms: u64, max_delay_ms: u64,
     statuses: Vec<u16>, transport_errors: bool, rules: Vec<RetryRule>,
 });
@@ -187,7 +206,8 @@ wire_struct!(open_request, OpenRequest, "agent.adapter_open", version = 2, {
 wire_struct!(descriptor, Descriptor, "agent.adapter_descriptor", {
     capabilities: Capabilities, options: serde_json::Value, parameters: serde_json::Value,
 });
-wire_struct!(capabilities, Capabilities, "agent.adapter_capabilities", {
+wire_struct!(capabilities, Capabilities, "agent.adapter_capabilities", version = 2, {
+    thinking: Vec<magumu_knowledge::Thinking>,
     input: Vec<String>, tools: bool,
     token_count: crate::components::adapter::TokenCounting, authentication: Vec<String>,
 });

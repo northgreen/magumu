@@ -3,6 +3,88 @@ use super::{retry_delay, retryable};
 use crate::*;
 use std::{cell::Cell, rc::Rc};
 
+#[tokio::test]
+async fn fee_denial_keeps_exact_error_and_never_enters_timeout_failover() {
+    tokio::task::LocalSet::new()
+        .run_until(fee_denial_scenario())
+        .await;
+}
+
+async fn fee_denial_scenario() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/generate", listener.local_addr().unwrap());
+    let server = tokio::task::spawn_local(fee_denial_server(listener));
+    let app = Application::new();
+    app.start().await.unwrap();
+    super::super::model_budget::install(&app, 1).await.unwrap();
+    super::super::adapter::install_builtin(&app).await.unwrap();
+    let provider: ProviderConfig = serde_json::from_value(serde_json::json!({
+        "name": "local",
+        "adapter": "openai-chat-completions",
+        "endpoint": endpoint,
+        "retry": {
+            "max_attempts": 2,
+            "initial_delay_ms": 1,
+            "max_delay_ms": 1,
+        },
+        "models": [{ "model": "remote", "context_length": 8192 }],
+    }))
+    .unwrap();
+    super::install(&app, &[provider]).await.unwrap();
+    let admitted = Rc::new(Cell::new(0));
+    let calls = admitted.clone();
+    let admission = Rc::new(move || {
+        calls.set(calls.get() + 1);
+        Err(Error::Knowledge(magumu_knowledge::Error::Budget))
+    });
+    let model =
+        super::super::model::client_with_retry_admission(app.clone(), "local/remote", admission);
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let error = model
+        .generate(
+            ModelRequest {
+                audit: None,
+                thinking: None,
+                cache_key: None,
+                tools: vec![],
+                messages: vec![Message::text("user", "local fee probe")],
+                output_limit: Some(128),
+            },
+            tx,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error, Error::Knowledge(magumu_knowledge::Error::Budget));
+    assert_eq!(admitted.get(), 1);
+    assert!(!crate::model_selection::failover::eligible(&error));
+    server.await.unwrap();
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
+}
+
+async fn fee_denial_server(listener: tokio::net::TcpListener) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let mut bytes = [0; 8192];
+    assert!(socket.read(&mut bytes).await.unwrap() > 0);
+    socket
+        .write_all(
+            concat!(
+                "HTTP/1.1 503 Busy\r\nContent-Length: 2\r\n",
+                "Connection: close\r\n\r\n{}",
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept(),)
+            .await
+            .is_err()
+    );
+}
+
 fn busy(delay: Option<u64>) -> Result<()> {
     Err(Error::ModelHttp {
         code: None,

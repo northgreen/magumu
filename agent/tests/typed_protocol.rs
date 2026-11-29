@@ -6,6 +6,9 @@ use std::{collections::BTreeMap, rc::Rc};
 #[test]
 fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
     let record = RequestRecord {
+        thinking: None,
+        parent_request: None,
+        failure: None,
         selection: Default::default(),
         context_usage: None,
         usage: None,
@@ -130,7 +133,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Variant { type_name, .. } = &mut command else {
         panic!("command variant")
     };
-    assert_eq!(type_name, "agent.command/v5");
+    assert_eq!(type_name, "agent.command/v6");
     *type_name = "agent.command/v4".into();
     assert!(Command::from_value(command).is_err());
 
@@ -138,7 +141,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Record { type_name, fields } = &mut snapshot else {
         panic!("snapshot record")
     };
-    assert_eq!(type_name, "agent.snapshot/v3");
+    assert_eq!(type_name, "agent.snapshot/v4");
     assert!(fields.contains_key("capability_grants"));
     assert!(fields.contains_key("tool_selections"));
     *type_name = "agent.snapshot/v2".into();

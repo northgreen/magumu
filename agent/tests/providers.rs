@@ -11,6 +11,8 @@ use tokio_util::sync::CancellationToken;
 mod availability;
 #[path = "providers/backoff_rules.rs"]
 mod backoff_rules;
+#[path = "providers/model_controls.rs"]
+mod model_controls;
 #[path = "providers/rules.rs"]
 mod rules;
 #[path = "providers/tool_boundary.rs"]

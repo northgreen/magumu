@@ -16,7 +16,7 @@ pub struct RetryFailure<'a> {
     pub(crate) message: Option<&'a str>,
 }
 impl<'a> RetryFailure<'a> {
-    /// 从业务错误构造投影；仅 HTTP 与传输错误有资格进入策略。
+    /// 从业务错误构造投影；HTTP、传输和阶段超时进入策略。
     pub fn new(error: &'a Error, published: bool) -> Self {
         let mut value = Self {
             kind: error.kind(),
@@ -42,7 +42,9 @@ impl<'a> RetryFailure<'a> {
                     .map_or(message.len(), |(index, _)| index);
                 value.message = Some(&message[..end]);
             }
-            Error::ModelTransport { phase } => value.phase = Some(*phase),
+            Error::ModelTransport { phase } | Error::ModelTimeout { phase, .. } => {
+                value.phase = Some(*phase);
+            }
             _ => {}
         }
         value
