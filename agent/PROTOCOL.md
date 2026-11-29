@@ -19,7 +19,7 @@
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
 | `agent.model_budget/v2` | `acquire(String, ModelObserver)` | `Result<(), Error>` |
 | `agent.context/v4` | `project(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<Option<Summary>, Error>` |
-| `agent.coordinator/v2` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
+| `agent.coordinator/v3` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
 | `agent.events/v2` | `next()`、`close()` | `Result<Event, Error>`、`()` |
 | `agent.policy/v2` | `authorize(Request)` | `Result<AuthorizationReply, Error>` |
 | `agent.permission_control/v1` | `commands()`、`execute(String, Option<Id>)` | `Vec<Descriptor>`、`Result<String, Error>` |
@@ -57,6 +57,10 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.snapshot/v3`携带动态能力批准和展示用tool_selections，
   保留默认模型来源和requested/resolved/reason选择记录
 - `agent.role/v2`保留tools并增加capabilities；角色声明保持原始组名
+- `agent.command/v5`新增CreateExternalAgent，完整外部执行主体与模型独立
+- `agent.agent/v2`新增backend；None表示本地模型/工具循环
+- `agent.execution/v1`与`agent.execution_observer/v1`连接完整Agent提供者，
+  回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
 - `agent.error/v4`包含PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
   SourceChanged携带expected/actual。旧v3名义身份明确拒绝

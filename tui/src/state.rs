@@ -441,7 +441,10 @@ impl Ui {
     }
     pub(crate) fn empty(snapshot: Snapshot) -> Self {
         let message = if !snapshot.agents.is_empty()
-            && snapshot.agents.values().all(|agent| agent.model.is_empty())
+            && snapshot
+                .agents
+                .values()
+                .all(|agent| agent.model.is_empty() && agent.backend.is_none())
         {
             magumu_agent::model_selection::CONFIGURATION_GUIDE.into()
         } else {

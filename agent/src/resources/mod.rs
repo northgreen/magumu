@@ -7,8 +7,7 @@ mod config;
 mod monitor;
 mod request;
 pub(crate) use child_wait::wait_child;
-/// 回收已登记外部进程并提交终态资源事实，须保留原Child直到完成。
-pub use child_wait::wait_child as reap_external_child;
+pub use child_wait::{ExternalChild, external_child};
 pub use monitor::ResourceObserver;
 pub use request::Allocation;
 #[cfg(test)]
@@ -30,8 +29,6 @@ mod tools;
 pub use config::ResourceSettings;
 pub use ledger::{Owner, ResourceError, Status};
 pub(crate) use runtime::{boundary, child, install, run};
-/// 将外部完整Agent的进程纳入真实Run资源监控；须在spawn后立即登记。
-pub use runtime::child as track_external_child;
 pub use service::{
     ResourceBudget, ResourceBudgetClient, ResourceBudgetInputs, ResourceScope, ResourceScopeClient,
 };

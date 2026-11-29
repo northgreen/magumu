@@ -1,8 +1,6 @@
 //! 完整 Agent 执行边界；远端工具循环不属于 Model.generate。
 use crate::*;
-use composition_compat::{
-    ComponentValue, Data, GuestContext, ObjectRef, component_interface,
-};
+use composition_compat::{ComponentValue, Data, GuestContext, ObjectRef, component_interface};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// 应用装配的完整执行提供者目录，受管调用仍属于真实 Run。
@@ -26,6 +24,8 @@ pub struct Input {
     pub workspace: crate::protocol::PathValue,
     /// 用户正文。
     pub prompt: String,
+    /// 本Agent先前会话原文，作为用户层历史数据交给新外部会话。
+    pub history: Vec<Message>,
     /// 显式用户附件。
     pub blocks: Vec<ContentBlock>,
     /// 不能替换外部Agent的system，仅作为用户层host guidance。
@@ -62,6 +62,8 @@ pub trait AgentProvider {
 /// 组件门面持有实现目录，提供者名称与模型别名独立。
 #[derive(composition_host::Component)]
 pub struct Execution {
+    #[inject]
+    _resources: crate::resources::ResourceBudgetClient,
     #[input]
     providers: BTreeMap<String, Rc<dyn AgentProvider>>,
 }
@@ -87,7 +89,9 @@ pub async fn install(
     application: &Application,
     providers: BTreeMap<String, Rc<dyn AgentProvider>>,
 ) -> Result<()> {
-    application.install::<Execution>(ExecutionInputs { providers })
-        .await.map_err(|error| Error::Protocol(error.to_string()))?;
+    application
+        .install::<Execution>(ExecutionInputs { providers })
+        .await
+        .map_err(|error| Error::Protocol(error.to_string()))?;
     Ok(())
 }

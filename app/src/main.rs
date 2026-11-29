@@ -130,8 +130,10 @@ async fn run() -> Result<()> {
             "--headless" => headless = true,
             "--acp-stdio" => acp_stdio = true,
             "--external-agent" => {
-                external_agent = Some(args.next().ok_or_else(||
-                    Error::Configuration("--external-agent 提供者名称".into()))?);
+                external_agent =
+                    Some(args.next().ok_or_else(|| {
+                        Error::Configuration("--external-agent 提供者名称".into())
+                    })?);
             }
             "--prompt" => {
                 prompt = args
@@ -285,7 +287,7 @@ async fn run() -> Result<()> {
                 "外部Agent的模型由其会话管理，不能使用--model".into(),
             ));
         }
-        magumu_acp::backend::install(&application, &config.external_agents).await?;
+        let external_configurations = config.external_agents.clone();
         let theme = config.theme.clone();
         let images = configuration.images().await?;
         // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
@@ -362,6 +364,7 @@ async fn run() -> Result<()> {
         )
         .await?;
         let mut snapshot = client.snapshot().await?;
+        magumu_acp::backend::install(&application, &external_configurations).await?;
         manager.set_client(client.clone(), &provider_definitions);
         if let Some(source) = loaded.winners.get("/providers") {
             manager.set_provider_source(source);
@@ -377,7 +380,9 @@ async fn run() -> Result<()> {
             .await?;
         // 候选模型全部发布后再解析恢复身份，准备中的组件不会被判成缺失。
         for agent in snapshot.agents.values() {
-            if agent.backend.is_some() { continue; }
+            if agent.backend.is_some() {
+                continue;
+            }
             match client
                 .command(Command::ChangeModel {
                     agent: agent.id,
@@ -390,11 +395,18 @@ async fn run() -> Result<()> {
             }
         }
         snapshot = client.snapshot().await?;
+        let mut launch_agent = None;
         if let Some(backend) = external_agent {
-            client.command(Command::CreateExternalAgent {
-                name: "ACP".into(), role: default_role.clone(), backend,
-                workspace: default_workspace.clone(),
-            }).await?;
+            launch_agent = Some(
+                client
+                    .command(Command::CreateExternalAgent {
+                        name: "ACP".into(),
+                        role: default_role.clone(),
+                        backend,
+                        workspace: default_workspace.clone(),
+                    })
+                    .await?,
+            );
             snapshot = client.snapshot().await?;
         }
         if snapshot.agents.is_empty() && !acp_stdio {
@@ -418,7 +430,7 @@ async fn run() -> Result<()> {
                 )
                 .await
             } else if headless {
-                let agent = *snapshot.agents.keys().next().unwrap();
+                let agent = launch_agent.unwrap_or_else(|| *snapshot.agents.keys().next().unwrap());
                 let task = client
                     .command(Command::CreateTask {
                         title: prompt,

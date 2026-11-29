@@ -430,16 +430,19 @@ mod tests {
             let mut snapshot = magumu_agent::Snapshot::default();
             snapshot.agents.insert(
                 1,
-                magumu_agent::Agent { backend: None, id: 1,
-                name: "test".into(),
-                role: "reviewer".into(),
-                model: "main".into(),
-                workspace: ".".into(),
-                session: 1,
-                current: None,
-                queue: vec![],
-                revision: 0,
-                enabled: true, },
+                magumu_agent::Agent {
+                    backend: None,
+                    id: 1,
+                    name: "test".into(),
+                    role: "reviewer".into(),
+                    model: "main".into(),
+                    workspace: ".".into(),
+                    session: 1,
+                    current: None,
+                    queue: vec![],
+                    revision: 0,
+                    enabled: true,
+                },
             );
             let tool_result = serde_json::json!({
                 "ok": true,
@@ -514,16 +517,19 @@ mod tests {
         let mut snapshot = magumu_agent::Snapshot::default();
         snapshot.agents.insert(
             1,
-            magumu_agent::Agent { backend: None, id: 1,
-            name: "test".into(),
-            role: "reviewer".into(),
-            model: "main".into(),
-            workspace: ".".into(),
-            session: 1,
-            current: None,
-            queue: vec![],
-            revision: 0,
-            enabled: true, },
+            magumu_agent::Agent {
+                backend: None,
+                id: 1,
+                name: "test".into(),
+                role: "reviewer".into(),
+                model: "main".into(),
+                workspace: ".".into(),
+                session: 1,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            },
         );
         let mut ui = Ui::new(snapshot.clone());
         snapshot.runs.insert(
@@ -694,16 +700,19 @@ mod tests {
         for id in [1, 2] {
             snapshot.agents.insert(
                 id,
-                magumu_agent::Agent { backend: None, id,
-                name: format!("agent{id}"),
-                role: "reviewer".into(),
-                model: "demo".into(),
-                workspace: std::path::PathBuf::from("."),
-                session: id,
-                current: None,
-                queue: vec![],
-                revision: 0,
-                enabled: true, },
+                magumu_agent::Agent {
+                    backend: None,
+                    id,
+                    name: format!("agent{id}"),
+                    role: "reviewer".into(),
+                    model: "demo".into(),
+                    workspace: std::path::PathBuf::from("."),
+                    session: id,
+                    current: None,
+                    queue: vec![],
+                    revision: 0,
+                    enabled: true,
+                },
             );
         }
         let mut ui = Ui::new(snapshot);

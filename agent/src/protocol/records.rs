@@ -8,6 +8,7 @@ use crate::components::adapter::{Capabilities, Descriptor, OpenRequest};
 use crate::model_catalog::{Metadata, Price, ResolvedMetadata};
 use crate::model_selection::ModelSelection;
 identity_field!(crate::permission::Rule);
+identity_field!(crate::network_audit::Correlation);
 identity_field!(crate::permission::Audit);
 identity_field!(crate::permission::PermissionDenied);
 wire_struct!(model_selection, ModelSelection, "agent.model_selection", {
@@ -178,6 +179,7 @@ wire_struct!(approval_policy, ApprovalPolicy, "agent.approval_policy", version =
     revision: u64, audit: Vec<crate::permission::Audit>,
 });
 wire_struct!(model_request, ModelRequest, "agent.model_request", version = 3, {
+    audit: Option<crate::network_audit::Correlation>,
     thinking: Option<magumu_knowledge::Thinking>,
     cache_key: Option<String>,
     messages: Vec<Message>, tools: Vec<ToolSpec>, output_limit: Option<usize>,

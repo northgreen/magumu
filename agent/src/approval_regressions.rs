@@ -38,16 +38,19 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
     };
     snapshot.agents.insert(
         1,
-        Agent { backend: None, id: 1,
-        name: "test".into(),
-        role: "implementer".into(),
-        model: "test".into(),
-        workspace: root.into(),
-        session: 4,
-        current: Some(2),
-        queue: vec![],
-        revision: 0,
-        enabled: true, },
+        Agent {
+            backend: None,
+            id: 1,
+            name: "test".into(),
+            role: "implementer".into(),
+            model: "test".into(),
+            workspace: root.into(),
+            session: 4,
+            current: Some(2),
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
     );
     snapshot.tasks.insert(
         2,

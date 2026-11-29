@@ -183,29 +183,42 @@ impl Engine {
                 );
                 self.snapshot.agents.insert(
                     id,
-                    Agent { backend: None, id,
-                    name,
-                    role,
-                    model,
-                    workspace,
-                    session,
-                    current: None,
-                    queue: vec![],
-                    revision: 0,
-                    enabled: true, },
+                    Agent {
+                        backend: None,
+                        id,
+                        name,
+                        role,
+                        model,
+                        workspace,
+                        session,
+                        current: None,
+                        queue: vec![],
+                        revision: 0,
+                        enabled: true,
+                    },
                 );
                 self.publish(EventKind::Changed);
                 Ok(id)
             }
-            Command::CreateExternalAgent { name, role, backend, workspace } => {
+            Command::CreateExternalAgent {
+                name,
+                role,
+                backend,
+                workspace,
+            } => {
                 if backend.is_empty() || backend.len() > 128 {
                     return Err(Error::Configuration("外部执行提供者键无效".into()));
                 }
-                self.client.application().interfaces()
+                self.client
+                    .application()
+                    .interfaces()
                     .describe(crate::components::execution::INTERFACE)
                     .map_err(|_| Error::Configuration("外部执行组件尚未装配".into()))?;
                 let id = self.command(Command::CreateAgent {
-                    name, role, model: String::new(), workspace,
+                    name,
+                    role,
+                    model: String::new(),
+                    workspace,
                 })?;
                 let agent = self.snapshot.agents.get_mut(&id).unwrap();
                 agent.backend = Some(backend);
@@ -505,6 +518,16 @@ impl Engine {
                 Ok(0)
             }
             Command::ChangeModel { agent, model } => {
+                if self
+                    .snapshot
+                    .agents
+                    .get(&agent)
+                    .is_some_and(|agent| agent.backend.is_some())
+                {
+                    return Err(Error::InvalidTransition(
+                        "外部Agent模型属于其ACP会话".into(),
+                    ));
+                }
                 let choice = self.select_model(Some(&model))?;
                 let a = self
                     .snapshot

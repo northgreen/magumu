@@ -22,16 +22,19 @@ fn task(id: Id, state: TaskState) -> Task {
 }
 
 pub(super) fn fixture() -> (Agent, Session, Task, Snapshot) {
-    let agent = Agent { backend: None, id: 1,
-    name: "fixture".into(),
-    role: "reviewer".into(),
-    model: "demo".into(),
-    workspace: Path::new("/tmp/authority-fixture").into(),
-    session: 2,
-    current: Some(3),
-    queue: vec![5],
-    revision: 0,
-    enabled: true, };
+    let agent = Agent {
+        backend: None,
+        id: 1,
+        name: "fixture".into(),
+        role: "reviewer".into(),
+        model: "demo".into(),
+        workspace: Path::new("/tmp/authority-fixture").into(),
+        session: 2,
+        current: Some(3),
+        queue: vec![5],
+        revision: 0,
+        enabled: true,
+    };
     let mut session = Session {
         id: 2,
         messages: vec![Message::text("user", "private evidence")],

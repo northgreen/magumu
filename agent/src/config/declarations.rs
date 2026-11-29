@@ -103,8 +103,7 @@ impl AgentSettings {
     /// 不读取文件、不检查主题或外部组件、不发模型请求。
     pub fn validate(&self) -> Result<()> {
         for (name, agent) in &self.external_agents {
-            if name.is_empty() || name.len() > 128
-                || name.chars().any(char::is_control) {
+            if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
                 return Err(Error::Configuration("外部Agent名称无效".into()));
             }
             agent.validate()?;

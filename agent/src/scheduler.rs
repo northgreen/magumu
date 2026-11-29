@@ -38,7 +38,9 @@ impl Engine {
                 .snapshot
                 .agents
                 .values()
-                .filter(|a| a.current.is_some() && a.model == agent.model)
+                .filter(|a| {
+                    a.current.is_some() && a.model == agent.model && a.backend == agent.backend
+                })
                 .count()
                 >= self.config.max_per_model
             {

@@ -56,6 +56,12 @@ for line in sys.stdin:
         if mode == "oversize":
             print("x" * (17 * 1024 * 1024), flush=True)
             continue
+        if mode == "pollute":
+            print("welcome to fake agent", flush=True)
+            continue
+        if mode == "bad_jsonrpc":
+            print('{"jsonrpc":"1.0","method":"oops"}', flush=True)
+            continue
         if mode == "foreign":
             send(
                 {
@@ -108,6 +114,8 @@ for line in sys.stdin:
         outcome = message.get("result", {}).get("outcome", {})
         with open(os.path.join(root, "permission-outcome"), "w") as stream:
             json.dump(outcome, stream)
+        if outcome.get("outcome") == "cancelled":
+            continue
         update(
             {
                 "sessionUpdate": "tool_call_update",
@@ -124,4 +132,6 @@ for line in sys.stdin:
         )
         result(prompt_id, {"stopReason": "end_turn"})
     elif method == "session/cancel":
+        with open(os.path.join(root, "permission-outcome")) as stream:
+            assert json.load(stream)["outcome"] == "cancelled"
         result(prompt_id, {"stopReason": "cancelled"})

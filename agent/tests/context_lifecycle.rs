@@ -44,16 +44,19 @@ async fn slow_historian_keeps_snapshot_responsive_and_shutdown_drains_it() {
             };
             snapshot.agents.insert(
                 1,
-                Agent { backend: None, id: 1,
-                name: "synthetic".into(),
-                role: "reviewer".into(),
-                model: "test".into(),
-                workspace: root.path().into(),
-                session: 2,
-                current: None,
-                queue: vec![],
-                revision: 0,
-                enabled: true, },
+                Agent {
+                    backend: None,
+                    id: 1,
+                    name: "synthetic".into(),
+                    role: "reviewer".into(),
+                    model: "test".into(),
+                    workspace: root.path().into(),
+                    session: 2,
+                    current: None,
+                    queue: vec![],
+                    revision: 0,
+                    enabled: true,
+                },
             );
             snapshot.sessions.insert(
                 2,

@@ -128,17 +128,18 @@ async fn scenario() {
             .values()
             .all(|agent| agent.current.is_none())
     );
-    let updates = updates.lock().unwrap();
-    assert!(updates.iter().any(|update| matches!(update,
+    {
+        let updates = updates.lock().unwrap();
+        assert!(updates.iter().any(|update| matches!(update,
         SessionUpdate::AgentMessageChunk(chunk)
             if matches!(&chunk.content, ContentBlock::Text(text)
                 if text.text == "ACP真实回复"))));
-    assert!(
-        updates
-            .iter()
-            .any(|update| matches!(update, SessionUpdate::ToolCall(_)))
-    );
-    drop(updates);
+        assert!(
+            updates
+                .iter()
+                .any(|update| matches!(update, SessionUpdate::ToolCall(_)))
+        );
+    }
     client.shutdown().await.unwrap();
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);

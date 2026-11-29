@@ -7,33 +7,42 @@ use tokio_util::sync::CancellationToken;
 pub struct Observer {
     pub(crate) client: Client,
     pub(crate) run: Id,
+    pub(crate) backend: String,
     pub(crate) cancel: CancellationToken,
 }
 
 #[component_interface(namespace = "agent", name = "execution_observer", version = 1)]
 impl Observer {
     /// 转交远端文字增量，不伪造模型请求或供应商usage。
-    pub async fn text(&self, text: String)
-        -> composition_compat::Result<Result<()>>
-    {
-        Ok(self.send(crate::runner::WorkerEvent::Delta {
-            run: self.run, text,
-        }).await)
+    pub async fn text(&self, text: String) -> composition_compat::Result<Result<()>> {
+        Ok(self
+            .send(crate::runner::WorkerEvent::Delta {
+                run: self.run,
+                text,
+            })
+            .await)
     }
 
     /// 保存带显式remote_reported标记的工具事实。
-    pub async fn report(&self, report: super::execution::Report)
-        -> composition_compat::Result<Result<()>>
-    {
-        Ok(self.send(crate::runner::WorkerEvent::RemoteReport {
-            run: self.run, report,
-        }).await)
+    pub async fn report(
+        &self,
+        report: super::execution::Report,
+    ) -> composition_compat::Result<Result<()>> {
+        Ok(self
+            .send(crate::runner::WorkerEvent::RemoteReport {
+                run: self.run,
+                report,
+            })
+            .await)
     }
 
     /// 统一acp.bridge作用域；远端title/name都不会被解释成本地工具身份。
-    pub async fn permission(&self, id: String, kind: String, input: Data)
-        -> composition_compat::Result<Result<bool>>
-    {
+    pub async fn permission(
+        &self,
+        id: String,
+        kind: String,
+        input: Data,
+    ) -> composition_compat::Result<Result<bool>> {
         Ok(self.authorize(id, kind, input).await)
     }
 
@@ -52,8 +61,11 @@ impl Observer {
 
 impl Observer {
     async fn send(&self, event: crate::runner::WorkerEvent) -> Result<()> {
-        self.client.tx.send(crate::coordinator::Input::Worker(event))
-            .await.map_err(|_| Error::Interrupted)
+        self.client
+            .tx
+            .send(crate::coordinator::Input::Worker(event))
+            .await
+            .map_err(|_| Error::Interrupted)
     }
 
     async fn authorize(&self, id: String, kind: String, input: Data) -> Result<bool> {
@@ -63,10 +75,11 @@ impl Observer {
             input: serde_json::json!({
                 "type": "object",
                 "properties": {
+                    "provider": {"type": "string"},
                     "kind": {"type": "string"},
                     "raw_input": {"type": "object", "additionalProperties": true},
                 },
-                "required": ["kind", "raw_input"],
+                "required": ["provider", "kind", "raw_input"],
                 "additionalProperties": false,
             }),
             output: serde_json::json!({"type": "boolean"}),
@@ -79,13 +92,15 @@ impl Observer {
             id: format!("acp-permission:{id}"),
             name: spec.name.clone(),
             arguments: serde_json::json!({
+                "provider": self.backend,
                 "kind": kind,
                 "raw_input": input.into_json().map_err(|error|
                     Error::Protocol(error.to_string()))?,
             }),
         };
-        let decision = super::policy::authorize(&self.client, self.run,
-            spec.clone(), call.clone(), false).await?;
+        let decision =
+            super::policy::authorize(&self.client, self.run, spec.clone(), call.clone(), false)
+                .await?;
         let answer = match decision {
             super::policy::Decision::Allowed => return Ok(true),
             super::policy::Decision::Wait(answer) => answer.wait(&self.cancel).await?,
@@ -95,7 +110,9 @@ impl Observer {
             return Ok(false);
         }
         // 真实角色、task ceiling、字段规则和lease在人工回答后重新复核。
-        Ok(matches!(super::policy::authorize(&self.client, self.run,
-            spec, call, true).await?, super::policy::Decision::Allowed))
+        Ok(matches!(
+            super::policy::authorize(&self.client, self.run, spec, call, true).await?,
+            super::policy::Decision::Allowed
+        ))
     }
 }

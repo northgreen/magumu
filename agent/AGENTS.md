@@ -9,7 +9,7 @@
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
   模型/Adapter接口为v5，观察者为v4，Error为v4；ModelRequest为v3，Context为v4，Compression与
   HistorianWork为v2；工具执行/模型事件为v3，Command为v5，Snapshot为v3，
-  Role为v2，RequestRecord为v4。其余契约见PROTOCOL.md。
+  Role/Agent为v2，RequestRecord为v4，Coordinator/Engine为v3。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - ToolExecution 的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO
   传递，包含授权来源、模型超时与知识错误；不要求业务 JSON 实现证明，
@@ -28,6 +28,9 @@
 - `coordinator.rs`：有界客户端命令通道、单写者业务状态和权限辅助方法
 - `components/`：模型与上下文的core服务提供者/客户端、观察流和取消契约；宿主统一使用composition_host::Application，约束见该目录AGENTS.md
 - `scheduler.rs`：队列和依赖调度、全局与单模型限额、规范化工作区写入互斥
+- `components/execution*.rs`与`runner/external.rs`：完整外部Agent后端；Agent.backend
+  独立于模型，真实Worker/Run/lease和资源监控保持。acp.bridge只作宿主权限决定，
+  远端工具状态标记remote_reported。Config.external_agents声明受信argv与环境引用
 - `dispatch.rs`：用户命令、任务分配与修订、暂停取消交接、邮箱和交互响应
 - `runner/worker.rs`：协调器之外的模型工具循环、有界模型事件、最多四个安全只读工具并行；取消时仍补齐工具调用结果配对
 - 模型观察者入口与Worker向Actor交付前，仅合并相邻Text：最多32事件、64KiB、
@@ -57,6 +60,9 @@
 - ModelConfig.input_modalities未知时只允许文字；内置Adapter支持图片不等于模型支持，目录分支的ResolvedModel须将有效模态传至OpenRequest.model。CreateTaskWithContent只接受显式用户附件，Scheduler将块保留到用户消息，read的ToolOutput经Worker写入tool消息再传下一轮；图片按瓦片保守计入预算
 - ModelConfig.output_limit省略/null默认模型max_output_tokens，能力也未声明时才不发max_tokens；output_reserve独立计算输入预算，默认已声明模型最大输出或4096。ModelEvent.End(ModelFinish)保存reason(stop/length/tool_use/content_filter/error/aborted)和有限长raw_reason，经Worker写入Run.requests[].finish与Message.finish，历史恢复与UI保留原因；日志只固定分类。异常结束保留部分正文、不执行工具、不保存截断摘要。旧Finished与仅[DONE]端点按有无工具推断正常原因，raw_reason为空
 - `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、头值或模型正文。reqwest的decode=true不等同于压缩错误
+- `network_audit/`：独立network.audit/v1与有界元数据存储，公开Client复用宿主Application。
+  ModelRequest.audit显式跨core传递身份；Worker绑定真实业务身份，Provider逐attempt追加重试决定。
+  required开始保存失败须在HTTP发送前返回NetworkAuditBeforeSend；契约及覆盖边界见NETWORK_AUDIT.md。
 - `prompt_cache.rs`：Provider.options的严格缓存策略、持久会话摘要键及供应商用量。
   默认short；未知代理不自动发送专有键或usage选项。缓存不参与权限和预算，
   不隐式预热。UsageDetails为绝对快照，Coordinator逐请求替换后更新Run总量，

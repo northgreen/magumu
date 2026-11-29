@@ -14,6 +14,7 @@ Cargo 工作区使用 Rust 2024，resolver 为 3
 注意应该优先使用合并或者变基来合并子工作区更改而不是复制提交，除非万不得已
 
 ## 项目组成
+- `acp/`：官方SDK稳定v1 stdio双向连接、完整Agent执行后端及受管取消；包名`magumu_acp`，边界见`acp/AGENTS.md`
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
 - `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`
 - `dual-components/`：Echo/Greeter、多接口与子图的同源可部署业务；`dual-components-module/` 为其 cdylib 薄入口

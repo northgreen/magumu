@@ -4,16 +4,19 @@ fn ui() -> Ui {
     let mut s = Snapshot::default();
     s.agents.insert(
         2,
-        Agent { backend: None, id: 2,
-        name: "two".into(),
-        role: "implementer".into(),
-        model: "demo".into(),
-        workspace: ".".into(),
-        session: 1,
-        current: None,
-        queue: vec![],
-        revision: 0,
-        enabled: true, },
+        Agent {
+            backend: None,
+            id: 2,
+            name: "two".into(),
+            role: "implementer".into(),
+            model: "demo".into(),
+            workspace: ".".into(),
+            session: 1,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
     );
     s.sessions.insert(
         1,

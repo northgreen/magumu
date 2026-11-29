@@ -23,16 +23,19 @@ fn seed(root: &std::path::Path, deleted: bool) -> Snapshot {
     };
     snapshot.agents.insert(
         1,
-        Agent { backend: None, id: 1,
-        name: "reader".into(),
-        role: "reviewer".into(),
-        model: "test".into(),
-        workspace: root.into(),
-        session: 2,
-        current: None,
-        queue: vec![],
-        revision: 0,
-        enabled: true, },
+        Agent {
+            backend: None,
+            id: 1,
+            name: "reader".into(),
+            role: "reviewer".into(),
+            model: "test".into(),
+            workspace: root.into(),
+            session: 2,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true,
+        },
     );
     let mut session = Session {
         id: 2,

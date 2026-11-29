@@ -1,8 +1,82 @@
 //! 回收前读取内核终态；waitid的WNOWAIT保留PID，避免采样间隙丢CPU。
 use super::*;
+use std::{cell::RefCell, rc::Rc};
+
+/// 外部进程的受管登记回执；根退役也须等原Child实际reap后核销责任。
+pub struct ExternalChild {
+    scope: composition_host::Scope,
+    finished: tokio::sync::oneshot::Sender<Option<u64>>,
+}
+
+/// 登记真实spawn，同时在持有资源依赖的作用域保存清理义务。
+pub async fn external_child(
+    application: &crate::Application,
+    run: crate::Id,
+    pid: u32,
+) -> crate::Result<ExternalChild> {
+    use composition_compat::{Effect, Value};
+    let scope = application
+        .scope("external-child", vec![INTERFACE.into()])
+        .await
+        .map_err(bridge)?;
+    let object = scope.require(INTERFACE).await.map_err(bridge)?;
+    let client = ResourceBudgetClient::new(object.clone(), scope.context()).map_err(bridge)?;
+    client.child(run, pid).await.map_err(bridge)?;
+    let (finished, receiver) = tokio::sync::oneshot::channel();
+    let receiver = Rc::new(RefCell::new(Some(receiver)));
+    let endpoint = application
+        .executor()
+        .endpoint(move |_, _| {
+            let receiver = receiver.borrow_mut().take();
+            let object = object.clone();
+            Box::pin(async move {
+                let receiver = receiver.ok_or(composition_compat::Error::Closed)?;
+                Ok(Effect::new(
+                    Value::Null,
+                    Box::new(move |cleanup| {
+                        Box::pin(async move {
+                            // 正常调用上下文可能已撤销；沿原依赖的cleanup上下文核销。
+                            let cpu = receiver
+                                .await
+                                .map_err(|_| composition_compat::Error::Closed)?;
+                            ResourceBudgetClient::new(object, cleanup)?
+                                .finish_child(run, pid, cpu)
+                                .await
+                        })
+                    }),
+                ))
+            })
+        })
+        .map_err(bridge)?;
+    scope
+        .context()
+        .invoke(endpoint, Value::Null)
+        .await
+        .map_err(bridge)?;
+    Ok(ExternalChild { scope, finished })
+}
+
+impl ExternalChild {
+    /// 等待原Child退出，再唤醒清理回执；返回前排空资源核销与作用域。
+    pub async fn reap(
+        self,
+        child: &mut tokio::process::Child,
+    ) -> crate::Result<std::process::ExitStatus> {
+        let cpu = match child.id() {
+            Some(pid) => terminal_cpu(pid).await,
+            None => None,
+        };
+        let status = child.wait().await;
+        let _ = self.finished.send(cpu);
+        let closed = self.scope.close().await.map_err(bridge);
+        let status = status?;
+        closed?;
+        Ok(status)
+    }
+}
 
 /// 等待并回收真实工具进程；终态事实与scope清理都在结果交付前完成。
-pub async fn wait_child(
+pub(crate) async fn wait_child(
     application: &crate::Application,
     run: crate::Id,
     child: &mut tokio::process::Child,

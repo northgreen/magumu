@@ -334,8 +334,10 @@ impl Engine {
                 );
             }
             "acp.bridge" => {
-                if a.backend.is_none() || spec.generation != 0
-                    || spec.permission != Permission::Execute {
+                if a.backend.is_none()
+                    || spec.generation != 0
+                    || spec.permission != Permission::Execute
+                {
                     return Err(Error::PermissionDenied("外部权限桥主体无效".into()));
                 }
                 if !approved && needs_confirmation {

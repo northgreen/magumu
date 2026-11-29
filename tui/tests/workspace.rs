@@ -8,16 +8,19 @@ fn ui() -> Ui {
     for id in [1, 2] {
         snapshot.agents.insert(
             id,
-            Agent { backend: None, id,
-            name: format!("agent{id}"),
-            role: "reviewer".into(),
-            model: "demo".into(),
-            workspace: ".".into(),
-            session: id,
-            current: None,
-            queue: vec![],
-            revision: 0,
-            enabled: true, },
+            Agent {
+                backend: None,
+                id,
+                name: format!("agent{id}"),
+                role: "reviewer".into(),
+                model: "demo".into(),
+                workspace: ".".into(),
+                session: id,
+                current: None,
+                queue: vec![],
+                revision: 0,
+                enabled: true,
+            },
         );
         snapshot.sessions.insert(
             id,

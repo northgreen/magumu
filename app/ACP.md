@@ -1,15 +1,89 @@
-# ACP v1 无界面入口
+# ACP v1 双向stdio
 
-截至2026年，magumu通过官方Rust SDK 5.6.1提供稳定ACP v1 stdio服务端
+截至2026年，magumu使用官方Rust SDK `agent-client-protocol=5.6.1`及固定
+schema1.22.0，采用稳定v1。未启用预览v2，未提供HTTP传输
+
+## magumu作为Agent
 
 ```sh
 magumu --acp-stdio --workspace /可信项目 --config /用户配置.json
 ```
 
-标准输出仅传送协议，诊断沿原日志路径。`--memory`关闭历史持久化；正常启动沿原Journal保存真实Agent、Task、Run和会话。客户端每次session/new创建独立Agent，cwd必须位于启动workspace之内；另一个连接的session ID无法接管当前会话。当前未发布loadSession能力，重启后应创建新协议会话
+stdout独占协议；诊断沿既有日志路径。客户端session/new创建独立Agent，
+cwd必须位于启动workspace规范根之内。每条连接隔离session映射，拒绝其他
+连接的ID。没有持久客户端身份映射，因此未协商loadSession
 
-支持文字、图片Prompt，文字增量、工具状态及原始结构结果，人工授权和session/cancel。图片使用既有受限附件存储。授权仅接受声明的allow_once或reject_once；未知回答拒绝。取消命令先唤醒授权等待，再请求取消真实Run，协议Prompt结束等待工具收尾及Journal确认
+Prompt经同一Client/Coordinator创建真实Task和Run，复用角色、权限、工具、
+资源与Journal检查点。支持文字和受限PNG/JPEG/WebP图片输入；图片进入既有
+AttachmentStore。回复提供文字增量、工具开始/更新及结构结果、人工批准和终态
 
-当前未声明客户端文件/终端回调、MCP服务器、音频、资源引用、模式切换或会话模型切换。任意问题交互缺少稳定ACP v1映射时取消当前任务。宿主配置中的模型、角色、权限与公共运行规范保持生效
+permission只提供allow_once/reject_once，未知回答拒绝。session/cancel先唤醒
+授权等待，再取消真实Run；Prompt终态等待已接受工具收尾及Journal确认。
+断连同样排空本连接的执行。任意提问缺少稳定ACP v1映射时取消当前任务
 
-外部Agent客户端后端尚未实现。本入口当前的合同证据来自官方Rust SDK独立对端与真实Coordinator、fs.read、拒绝/取消、Journal重开和端点回收测试；真实stdio进程与其他语言对端仍需独立验收
+## magumu作为客户端
+
+配置中声明独立完整Agent提供者，和providers模型目录分开：
+
+```json
+{
+  "roles": [
+    {"name": "external", "system_prompt": "完成用户任务", "tools": []}
+  ],
+  "providers": [],
+  "external_agents": {
+    "example": {
+      "program": "/绝对路径/example-agent",
+      "args": ["--stdio"],
+      "env": {"API_TOKEN": "EXAMPLE_API_TOKEN"}
+    }
+  }
+}
+```
+
+```sh
+magumu --config /用户配置.json --workspace /可信项目 --external-agent example
+```
+
+`--external-agent`显式创建完整执行主体；也可由可信Client提交
+`CreateExternalAgent`。普通TUI正文派发任务，文字和带remote_reported标记的
+工具卡片沿原界面显示。远端文字保留在原会话，Journal恢复不会自动重放Prompt
+
+每次Run建立受管子进程和新ACP会话，把本Agent先前正文作为显式用户层历史数据
+发送；原历史保留在宿主Journal。当前没有外部会话持久恢复、远端mode/model选择
+入口。`/model`和`--model`属于本地模型，外部执行主体明确拒绝该切换
+
+外部Agent有自己的system。公共运行规范、角色说明和宿主历史通过用户层host
+guidance传送，不能宣称已经替换外部system；宿主内部权限仍由宿主强制执行
+
+## 信任及边界
+
+- 配置为严格无版本JSON，未知字段、重复键、相对program及非法env映射拒绝
+- 项目配置沿宿主信任入口加载；装配不会启动服务器，显式选择或分配任务才启动
+- program+argv直接执行，env_clear后只转交env中明确引用的变量，无隐式HOME、
+  PATH或宿主模型密钥继承。外部程序需要的运行环境必须由用户显式声明
+- 外部权限统一使用`acp.bridge`，字段包含provider、kind、raw_input；默认拒绝。
+  角色须显式允许该工具并具备execute权限，实时Policy继续检查字段规则、任务上限、
+  人工回答和原lease。标题、可选name和远端kind无法冒充本地工具身份
+- 远端工具事件只是remote_reported数据，不是本地执行证明。受信外部进程仍可
+  自行使用操作系统IO，协议批准不是OS沙箱
+- fs读写、terminal回调和MCP均未声明能力；这些请求默认拒绝，无法借此任意访问路径
+- 客户端取消先发送所有待决permission的cancelled回答，再发送session/cancel。
+  若远端拒绝收尾，等待2秒后终止并回收所拥有进程树，再交还执行结果
+- 真实子进程登记到原Run资源监控，回收后同步提交终态资源事实；连接关闭不冒充回收
+- 输入帧限16MiB，外部stdout污染、坏信封、跨会话更新及崩溃均使Run失败。
+  含副作用Prompt绝不自动重放。音频、资源引用和图片输出当前明确拒绝
+
+## 本地验收
+
+`acp/tests`使用独立stdio假Agent及官方SDK客户端，覆盖真实Run、默认拒绝、
+人工授权取消竞态、根退役、进程回收、坏JSON-RPC、超大帧、stdout污染及会话攻击。
+`app/tests/acp_stdio.rs`通过真实magumu子进程与独立官方SDK互通，使用回环模型
+验证图片、工具、permission、文字及Journal重开；全部零付费
+
+`python3 app/tests/pty_acp.py`验收真实Linux终端任务、远端报告卡片、回复可见、
+最小环境、子进程回收和终端恢复。Windows/macOS尚无实机验收
+
+协议参考：
+https://agentclientprotocol.com/protocol/v1/transports
+https://agentclientprotocol.com/protocol/v1/cancellation
