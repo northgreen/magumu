@@ -183,6 +183,9 @@ impl Ui {
                 pane.completion.selected = index;
                 pane.completion.accept(&mut pane.editor);
             }
+            if crate::vim::enabled(self) {
+                crate::vim::completion::applied(self, &before);
+            }
             self.edit_after(before);
             if crate::vim::enabled(self) {
                 self.pane().undo.split();

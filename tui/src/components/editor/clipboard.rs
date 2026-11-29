@@ -27,11 +27,8 @@ pub(crate) async fn invoke(
             .require(super::super::clipboard::INTERFACE)
             .await
             .map_err(bridge)?;
-        let client = super::super::clipboard::ClipboardClient::new(
-            object,
-            scope.context(),
-        )
-        .map_err(bridge)?;
+        let client = super::super::clipboard::ClipboardClient::new(object, scope.context())
+            .map_err(bridge)?;
         let pasted = if read {
             Some(
                 client
@@ -50,17 +47,13 @@ pub(crate) async fn invoke(
         };
         let mut ui = state.borrow_mut();
         let current = capture(&ui)?;
-        if (current.0, current.1, current.2, current.3)
-            != (window, buffer, revision, cursor)
-        {
+        if (current.0, current.1, current.2, current.3) != (window, buffer, revision, cursor) {
             return Err(Error::InvalidTransition(
                 "剪贴板返回时编辑目标已改变".into(),
             ));
         }
         if !read && current.4 != text {
-            return Err(Error::InvalidTransition(
-                "复制返回时选区已改变".into(),
-            ));
+            return Err(Error::InvalidTransition("复制返回时选区已改变".into()));
         }
         if let Some(text) = pasted {
             crate::vim::paste(&mut ui, &text);

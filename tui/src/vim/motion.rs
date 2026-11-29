@@ -61,9 +61,7 @@ fn word(text: &str, mut at: usize, key: char) -> usize {
             at = next(text, at);
         }
         let kind = class(text, at);
-        while at < text.len()
-            && next(text, at) < text.len()
-            && class(text, next(text, at)) == kind
+        while at < text.len() && next(text, at) < text.len() && class(text, next(text, at)) == kind
         {
             at = next(text, at);
         }
@@ -72,6 +70,14 @@ fn word(text: &str, mut at: usize, key: char) -> usize {
 }
 /// 未知动作返回 false；G/gg 的计数由调用者区分。
 pub(super) fn apply(editor: &mut Editor, key: char, count: usize) -> bool {
+    if key == '$' {
+        for _ in 1..count {
+            editor.vertical(true);
+        }
+        editor.end();
+        clamp(editor);
+        return true;
+    }
     if !"hjklwbe0^$gG".contains(key) {
         return false;
     }
@@ -88,9 +94,7 @@ pub(super) fn apply(editor: &mut Editor, key: char, count: usize) -> bool {
                 }
             }
             'j' | 'k' => editor.vertical(key == 'j'),
-            'w' | 'b' | 'e' => {
-                editor.cursor = word(&editor.text, editor.cursor, key)
-            }
+            'w' | 'b' | 'e' => editor.cursor = word(&editor.text, editor.cursor, key),
             '0' => editor.home(),
             '^' => {
                 editor.home();
@@ -110,6 +114,13 @@ pub(super) fn apply(editor: &mut Editor, key: char, count: usize) -> bool {
         }
     }
     true
+}
+pub(super) fn absolute_line(editor: &mut Editor, count: usize) {
+    editor.cursor = 0;
+    for _ in 1..count {
+        editor.vertical(true);
+    }
+    editor.home();
 }
 pub(super) fn lines(editor: &Editor, count: usize) -> std::ops::Range<usize> {
     let start = line_start(&editor.text, editor.cursor);

@@ -1,10 +1,13 @@
 //! 可替换本地 Vim 常用子集；Window 持模式，Buffer 持正文和撤销。
+pub(crate) mod completion;
 mod engine;
 mod integration;
 mod motion;
 pub(crate) mod paint;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_final;
 #[cfg(test)]
 mod tests_latency;
 #[cfg(test)]
@@ -36,6 +39,11 @@ struct Operator {
 enum Input {
     Key(KeyEvent),
     Paste(String),
+    Completed {
+        left: usize,
+        right: usize,
+        text: String,
+    },
 }
 /// 仅保存窗口交互状态；寄存器和点重复是操作记录，绝非正文或撤销副本。
 #[derive(Clone, Default)]
@@ -52,7 +60,7 @@ pub(crate) struct State {
     changed: bool,
     replay: bool,
     insert_count: usize,
-    insert_keys: Vec<KeyEvent>,
+    insert_keys: Vec<Input>,
     error: Option<String>,
     pub(crate) revision: u64,
 }
@@ -64,8 +72,7 @@ impl State {
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "VISUAL LINE",
         };
-        let operator =
-            self.pending.map_or(String::new(), |p| p.key.to_string());
+        let operator = self.pending.map_or(String::new(), |p| p.key.to_string());
         let count = if self.count == 0 {
             String::new()
         } else {
@@ -90,6 +97,5 @@ impl State {
     }
 }
 pub(crate) use integration::{
-    changes_text, copied, enabled, key, moved, paste, record, route, status,
-    tracks, updated,
+    changes_text, copied, enabled, key, moved, paste, record, route, status, tracks, updated,
 };

@@ -21,13 +21,7 @@ impl Undo {
     pub(crate) fn split(&mut self) {
         self.group = None;
     }
-    pub(crate) fn record(
-        &mut self,
-        text: String,
-        cursor: usize,
-        window: WindowId,
-        insert: bool,
-    ) {
+    pub(crate) fn record(&mut self, text: String, cursor: usize, window: WindowId, insert: bool) {
         if std::mem::take(&mut self.restoring) {
             return;
         }
@@ -41,9 +35,7 @@ impl Undo {
     fn trim(&mut self) {
         let mut size: usize = self.past.iter().map(|s| s.text.len()).sum();
         size += self.future.iter().map(|s| s.text.len()).sum::<usize>();
-        while self.past.len() + self.future.len() > 128
-            || size > 8 * 1024 * 1024
-        {
+        while self.past.len() + self.future.len() > 128 || size > 8 * 1024 * 1024 {
             if !self.future.is_empty() {
                 size -= self.future.remove(0).text.len();
                 continue;

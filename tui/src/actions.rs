@@ -155,6 +155,9 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
             "界面动作被拒绝"
         );
     }
+    if crate::vim::enabled(ui) && matches!(id, "candidate.accept" | "candidate.submit") {
+        crate::vim::completion::applied(ui, &before);
+    }
     ui.edit_after(before);
     if movement {
         crate::vim::moved(ui);

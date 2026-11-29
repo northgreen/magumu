@@ -69,8 +69,7 @@ pub(crate) fn changes_text(ui: &Ui, args: &serde_json::Value) -> bool {
         KeyCode::Enter
             | KeyCode::Delete
             | KeyCode::Char('x' | 'o' | 'O' | 'p' | 'P' | 'u' | 'r' | '.')
-    ) || (state
-        .is_some_and(|s| matches!(s.mode, Mode::Visual | Mode::VisualLine))
+    ) || (state.is_some_and(|s| matches!(s.mode, Mode::Visual | Mode::VisualLine))
         && matches!(key.code, KeyCode::Char('d' | 'c')))
 }
 pub(crate) fn moved(ui: &mut Ui) {
@@ -108,8 +107,7 @@ pub(crate) fn route(ui: &Ui, key: KeyEvent, action: Option<&str>) -> bool {
     if action == Some("edit.submit") && key.code != KeyCode::Enter {
         return false;
     }
-    if key.code == KeyCode::Char('r') && key.modifiers == KeyModifiers::CONTROL
-    {
+    if key.code == KeyCode::Char('r') && key.modifiers == KeyModifiers::CONTROL {
         return action.is_none();
     }
     if key
@@ -127,9 +125,7 @@ pub(crate) fn key(ui: &mut Ui, args: &serde_json::Value) -> Result<Outcome> {
     let key = args
         .get("key")
         .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| {
-            Error::InvalidArguments("vim.key必须是规范按键名称".into())
-        })?;
+        .ok_or_else(|| Error::InvalidArguments("vim.key必须是规范按键名称".into()))?;
     let event = crate::keymap::parse_key(key)?;
     let id = target(ui).unwrap();
     let revision = ui.desktop.buffer(id.1).unwrap().revision;
@@ -143,8 +139,7 @@ pub(crate) fn key(ui: &mut Ui, args: &serde_json::Value) -> Result<Outcome> {
         }
     }
     let pane = ui.pane();
-    pane.editor.cursor =
-        super::paint::boundary(&pane.editor.text, pane.editor.cursor);
+    pane.editor.cursor = super::paint::boundary(&pane.editor.text, pane.editor.cursor);
     // 寄存器权威属于Buffer；同步策略调用期间移动借出，返回立即归还。
     state.register = std::mem::take(&mut pane.vim_register.text);
     state.linewise = pane.vim_register.linewise;
@@ -175,12 +170,7 @@ pub(crate) fn paste(ui: &mut Ui, text: &str) {
     ui.edit_after(before);
     ui.pane().undo.split();
 }
-pub(crate) fn record(
-    ui: &mut Ui,
-    window: WindowId,
-    buffer: BufferId,
-    before: String,
-) {
+pub(crate) fn record(ui: &mut Ui, window: WindowId, buffer: BufferId, before: String) {
     let cursor = ui.desktop.window(window).map_or(0, |w| w.viewport.cursor);
     let insert = ui
         .vim_views
@@ -213,7 +203,6 @@ pub(crate) fn updated(ui: &mut Ui, window: WindowId, buffer: BufferId) {
             pane.undo.split();
         }
     }
-    ui.vim_views.retain(|(w, b), _| {
-        ui.desktop.window(*w).is_some_and(|v| v.buffer == *b)
-    });
+    ui.vim_views
+        .retain(|(w, b), _| ui.desktop.window(*w).is_some_and(|v| v.buffer == *b));
 }

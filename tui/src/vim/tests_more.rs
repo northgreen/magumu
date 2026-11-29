@@ -53,12 +53,7 @@ fn opt_in_and_schema_are_strict() {
     ui.configure_keymap(Default::default()).unwrap();
     keys(&mut ui, &["x"]);
     assert!(text(&mut ui).contains('x'));
-    assert!(
-        serde_json::from_value::<keymap::Config>(
-            serde_json::json!({"vim":true})
-        )
-        .is_err()
-    );
+    assert!(serde_json::from_value::<keymap::Config>(serde_json::json!({"vim":true})).is_err());
     let schema = crate::configuration::keymap_schema();
     assert_eq!(schema["additionalProperties"], false);
 }
@@ -73,8 +68,7 @@ fn visual_paint_marks_whole_graphemes_and_is_window_local() {
         .unwrap();
     keys(&mut ui, &["v", "l"]);
     let editor = ui.pane().editor.clone();
-    let style = ratatui::style::Style::default()
-        .add_modifier(ratatui::style::Modifier::REVERSED);
+    let style = ratatui::style::Style::default().add_modifier(ratatui::style::Modifier::REVERSED);
     let painted = paint::selected(&ui, first, &editor, 4, style).unwrap();
     let selected = painted
         .lines

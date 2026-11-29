@@ -353,6 +353,9 @@ pub(crate) async fn accept(
     let before = ui.edit_before();
     let pane = ui.pane();
     pane.completion.accept(&mut pane.editor);
+    if crate::vim::enabled(&ui) {
+        crate::vim::completion::applied(&mut ui, &before);
+    }
     ui.edit_after(before);
     if crate::vim::enabled(&ui) {
         ui.pane().undo.split();
