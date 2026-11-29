@@ -14,8 +14,10 @@ fn effective_source_catalog_accepts_declared_stdio_server() {
     }}}});
     let catalog = magumu::configuration::discovery::catalog(&document).unwrap();
     catalog.compile().unwrap().validate(&document).unwrap();
-    magumu_agent::Config::parse(&magumu::configuration::discovery::startup_document(
-        &document).to_string()).unwrap();
+    magumu_agent::Config::parse(
+        &magumu::configuration::discovery::startup_document(&document).to_string(),
+    )
+    .unwrap();
 }
 
 #[tokio::test]

@@ -16,3 +16,14 @@ listChanged先使旧批准失效，再按通知刷新候选；未变化项目保
 清理先唤醒维护任务的取消等待，撤回注册，再关闭真实会话；端点归零须实测。
 
 用户格式与命令见`../app/MCP.md`；配置Schema由Settings所有者派生。
+
+HTTP传输和协议生命周期分别配置，禁止404恢复后重放工具。OAuth采用官方
+PKCE/授权码/refresh，Transport逐发送取token，不使用SDK默认401重放包装。
+授权URL仅给可信用户，回环任务归MCP owner，根关闭与logout排空listener/state。
+FileStore在Unix以0700/0600和原子替换保护token，刷新锁覆盖读/兑换/保存。
+
+audit.rs是有界Send→LocalSet端口，继续调用唯一network.audit组件，不标记Rc为
+Send。audit_client.rs转交全部官方SDK限额，POST/GET/SSE/DELETE分别拥有回执。
+SDK隐藏的原HTTP状态或字节保持未知，禁止从序列化结果伪造网络计数。
+能力候选登记在服务器长寿命scope，批准只经可信Coordinator/Journal；角色与
+任务上限沿用原权威，listChanged改变成员时撤回旧组批准。

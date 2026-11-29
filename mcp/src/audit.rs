@@ -51,14 +51,25 @@ impl Port {
         let shutdown = cancel.clone();
         let task = tokio::task::spawn_local(async move {
             let mut requests = tokio::task::JoinSet::new();
+            let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(32));
             loop {
+                // 连续输入也回收已完成任务，避免JoinSet的终态积压。
+                while requests.try_join_next().is_some() {}
                 tokio::select! {
                     biased;
                     _ = shutdown.cancelled() => break,
                     request = receiver.recv() => {
                         let Some(request) = request else { break; };
-                        requests.spawn_local(run(app.clone(), request,
-                            shutdown.clone()));
+                        let Ok(permit) = slots.clone().try_acquire_owned() else {
+                            let _ = request.answer.send(Err(crate::Error::Protocol));
+                            continue;
+                        };
+                        let app = app.clone();
+                        let cancel = shutdown.clone();
+                        requests.spawn_local(async move {
+                            let _permit = permit;
+                            run(app, request, cancel).await;
+                        });
                     }
                     _ = requests.join_next(), if !requests.is_empty() => {}
                 }

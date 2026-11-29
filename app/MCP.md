@@ -9,6 +9,9 @@ Application、Tools、字段权限、角色和任务上限。服务器说明作�
 `mcp`由独立组件Schema声明，拒绝未知字段。服务器默认停用；
 可信静态配置中的`enabled: true`才允许自动启动，凭据缺失时保持停用
 
+以下示例是应用配置的MCP片段；完整应用配置仍须提供`roles`与`providers`，
+没有模型时可以明确写`providers: []`，管理命令仍然可用
+
 ```json
 {
   "mcp": {
@@ -67,6 +70,14 @@ Bearer只引用环境变量名，Debug隐藏端点和凭据。404会话过期直
 - `/mcp approve SERVER`：批准当前候选进入原工具目录
 - `/mcp refresh SERVER`：复核候选，新增和修改项继续等待批准
 - `/mcp close SERVER`：先撤回工具，再排空会话与进程
+- `/mcp load SERVER FILE`：用户显式批准读取声明文件并准备候选；工具仍需approve
+- `/mcp save SERVER FILE`：以0600保存当前独立声明，拒绝覆盖已有文件
+- `/mcp login SERVER`：开始显式OAuth，显示用户手动打开的授权URL
+- `/mcp authorize SERVER`：领取已完成回环回调的授权；尚未完成时明确提示
+- `/mcp logout SERVER`：取消待决授权、撤回工具并清除私有token
+- `/mcp group SERVER`：把当前工具集合登记为`mcp.SERVER`候选能力组，返回revision
+- `/mcp group-approve SERVER REVISION`：经Coordinator与Journal确认批准精确修订
+- `/mcp group-revoke SERVER`：经相同可信入口撤销组批准
 - `/mcp resources SERVER [CURSOR]`：查询一页资源元数据
 - `/mcp read SERVER URI`：把明确选中的文字资源作为用户正文提交
 - `/mcp prompts SERVER [CURSOR]`：查询一页提示词元数据
@@ -79,9 +90,21 @@ Bearer只引用环境变量名，Debug隐藏端点和凭据。404会话过期直
 open/approve显示精确名称及generation，用户仍须把名称加入角色工具集合；
 目录注册本身从未扩大角色或委派权限
 
+所有子命令来自统一语法声明，服务器名参与补全，revision校验为正整数。
+资源URI、预设正文和原始参数尾部按字面处理。动态load只属于可信用户控制面，
+模型工具没有此管理服务；文件读取上限2MiB，拒绝重复键、未知字段和非法Schema。
+stdio相对工作目录按声明文件目录固定，显式程序路径也在此边缘规范化。
+save只保存环境变量引用和连接声明，绝无token或密钥值；保存本身不会扩大角色权限
+
 服务器listChanged立即使旧批准失效，受管任务响应通知刷新候选。
 未变化工具保留generation，删除或修改项撤回旧回执，新增项等待批准。
 分页最多64页和1024工具，重复游标及重复名称明确拒绝
+
+能力组与服务器信任分别批准。角色通过`capabilities`选择组，可用自定义组嵌套
+`mcp.SERVER`；启动配置的`external_capabilities`明确预留动态组身份。
+group只登记候选，只有group-approve确认后才供后续模型请求选择；字段规则和
+task ceiling继续复核。目录成员改变会撤销旧组批准，旧工具generation立即失效，
+新增危险工具须重新审查；关闭服务器同步退役组owner
 
 ## 结果与权限
 
@@ -93,4 +116,24 @@ isError映射为类型化工具失败；图片有界解码后导入AttachmentSto
 显式Draft 2020-12使用标准校验器，支持本地$defs/$ref、oneOf和条件组合。
 未知约束、外部引用、未支持方言、超大或过深Schema在注册时拒绝
 
-OAuth及HTTP逐请求审计接入尚待完成，当前认证支持显式环境Bearer
+## OAuth与网络审计
+
+HTTP服务器声明可增加`oauth: {"client_id": "公开客户端身份", "scopes": ["read"]}`。
+这是与`connection`同级的服务器字段；oauth和bearer_env互斥，OAuth服务器启动
+保持停用，用户login并完成手动授权后再open。省略client_id时由官方SDK动态注册
+
+官方SDK负责S256 PKCE、state、issuer、授权码和refresh。授权URL只供发起用户
+显示，从未自动开浏览器；回环随机端口检查GET、精确Host、callback路径及重复
+参数。回调等待120秒，logout与应用退役回收监听器及待决state。
+私有token存储在用户状态目录`magumu/mcp/oauth`，Unix目录0700、文件0600，
+原子替换与文件锁保护刷新；其他平台当前明确拒绝本地token持久化。
+用户显式open可恢复同服务器/端点域的凭据，issuer变化交SDK撤销；logout先关闭
+会话，再取消token取得并删除持久凭据。401直接失败，禁止刷新后重放工具副作用
+
+MCP的POST、GET/SSE、DELETE及OAuth发现、注册、授权码、refresh逐请求复用
+原network.audit服务。Send SDK通过有界broker回到宿主LocalSet，begin确认后
+才准许发送，结果与流结束分别提交终态；stdio进程没有伪造的HTTP记录。
+OAuth边缘提供真实HTTP状态与消费字节；MCP SDK解析边缘提供协议结果投影，
+SDK隐藏的成功HTTP状态及原始编码字节保持未知，禁止合成为虚假计数。
+Bearer与token登记到原脱敏表，授权码、Cookie、敏感URL和原始SDK错误不写日志。
+审计查询、内容采集范围与导出沿应用网络审计设置，不新建旁路日志

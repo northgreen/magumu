@@ -59,11 +59,16 @@ async fn model(listener: TcpListener, deny: bool) {
     let name = tool["function"]["name"].as_str().unwrap();
     // 实际HTTP模型收到完整$defs/oneOf，字段约束沿途保持。
     assert!(tool["function"]["parameters"]["$defs"].is_object());
+    let arguments = if deny {
+        "{\"flag\":\"blocked\"}"
+    } else {
+        "{\"flag\":\"remove\"}"
+    };
     respond(
         &mut socket,
         json!({"choices": [{
             "delta": {"tool_calls": [{"index": 0, "id": "real-mcp",
-                "function": {"name": name, "arguments": "{\"flag\":\"blocked\"}"}}]},
+                "function": {"name": name, "arguments": arguments}}]},
             "finish_reason": "tool_calls"
         }]}),
     )
@@ -96,11 +101,23 @@ async fn run(deny: bool) {
     let root = tempfile::tempdir().unwrap();
     let app = Application::new();
     app.start().await.unwrap();
-    let tools = Tools::in_application(app.clone());
+    let groups = vec![capability::Definition {
+        name: "user.remote".into(),
+        description: "用户选择的外部工具组".into(),
+        members: vec![capability::Member::Capability("mcp.fixture".into())],
+    }];
+    let external = vec!["mcp.fixture".into()];
+    let directory = capability::Directory::with_external(&groups, &external).unwrap();
+    capability::service::install(&app, directory.clone())
+        .await
+        .unwrap();
+    network_audit::ensure(&app).await.unwrap();
+    let tools = Tools::in_application(app.clone()).with_capabilities(directory);
     let bridge = Rc::new(Bridge::new(
         tools.clone(),
         AttachmentStore::new(root.path().join("attachments")),
     ));
+    bridge.install_audit(app.clone());
     app.install::<McpService>(McpServiceInputs {
         bridge: bridge.clone(),
         settings: Default::default(),
@@ -131,6 +148,14 @@ async fn run(deny: bool) {
         .unwrap();
     let specs = bridge.approve("fixture").unwrap();
     bridge.ready().await.unwrap();
+    bridge.publish_group("fixture").await.unwrap();
+    let candidate = capability::service::snapshot(&app)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.definition.name == "mcp.fixture")
+        .unwrap();
+    assert!(!candidate.approved);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let model_server = tokio::task::spawn_local(model(listener, deny));
@@ -147,16 +172,42 @@ async fn run(deny: bool) {
         .unwrap();
     let mut config = Config::demo();
     config.providers = vec![provider];
-    config.roles[0].tools = vec![specs[0].name.clone()];
+    config.capabilities = groups;
+    config.external_capabilities = external;
+    config.roles[0].tools.clear();
+    config.roles[0].capabilities = vec!["user.remote".into()];
     let client = start_in_application(
         app.clone(),
         config,
         models,
-        tools,
+        tools.clone(),
         Journal::memory(),
         Snapshot::default(),
     )
     .unwrap();
+    // 初始候选没有批准，可信命令返回时已经等到原Journal检查点确认。
+    client.snapshot().await.unwrap();
+    let revision = capability::service::snapshot(&app)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.definition.name == "mcp.fixture")
+        .unwrap()
+        .revision;
+    client
+        .command(Command::ApproveCapability {
+            name: "mcp.fixture".into(),
+            revision,
+        })
+        .await
+        .unwrap();
+    assert!(
+        capability::service::snapshot(&app)
+            .await
+            .unwrap()
+            .iter()
+            .any(|entry| entry.definition.name == "mcp.fixture" && entry.approved)
+    );
     let agent = client
         .command(Command::CreateAgent {
             name: "MCP用户".into(),
@@ -228,6 +279,23 @@ async fn run(deny: bool) {
         assert!(state.approval.audit.iter().any(|entry| entry.agent == agent
             && entry.source == "agent"
             && entry.decision == "deny"));
+        assert!(tools.available(&specs[0]));
+    } else {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while tools.available(&specs[0]) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!tools.available(&specs[0]));
+        assert!(
+            capability::service::snapshot(&app)
+                .await
+                .unwrap()
+                .iter()
+                .any(|entry| entry.definition.name == "mcp.fixture" && !entry.approved)
+        );
     }
     model_server.await.unwrap();
     client.shutdown().await.unwrap();
