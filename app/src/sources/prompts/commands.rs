@@ -33,6 +33,8 @@ impl Commands {
 }
 struct Handler {
     locale: magumu_tui::localization::LocaleServiceClient,
+    desktop: DesktopClient,
+    presentation_title: RefCell<String>,
     client: magumu_agent::Client,
     prompts: PromptServiceClient,
     registry: registry::CommandControlClient,
@@ -198,6 +200,15 @@ impl Handler {
         snapshot: Snapshot,
         name: Option<&str>,
     ) -> composition_compat::Result<magumu_agent::Result<registry::Execution>> {
+        let title = messages::label(&self.locale, messages::DIRECTORY_TITLE).await?;
+        let changed = *self.presentation_title.borrow() != title;
+        if changed {
+            // 同owner的attach复用原Buffer，只更新目录标题与已有归属。
+            self.desktop
+                .attach("app.prompts".into(), title.clone())
+                .await?;
+            *self.presentation_title.borrow_mut() = title;
+        }
         let mut lines =
             vec![messages::generation(&self.locale, "prompt-heading", snapshot.generation).await?];
         for prompt in snapshot
@@ -345,16 +356,16 @@ async fn activate(
     owner: GuestContext,
     executor: LocalExecutor,
 ) -> composition_compat::Result<Commands> {
+    let title = messages::label(&instance.locale, messages::DIRECTORY_TITLE).await?;
     let attached = instance
         .desktop
-        .attach(
-            "app.prompts".into(),
-            messages::label(&instance.locale, messages::DIRECTORY_TITLE).await?,
-        )
+        .attach("app.prompts".into(), title.clone())
         .await?;
     let buffer = BufferClient::new(attached.object, owner.clone())?;
     let handler = Rc::new_cyclic(|weak| Handler {
         locale: instance.locale.clone(),
+        desktop: instance.desktop.clone(),
+        presentation_title: RefCell::new(title.clone()),
         client: instance.client.clone(),
         prompts: instance.prompts.clone(),
         registry: instance.registry.clone(),

@@ -114,6 +114,7 @@ def run():
                     terminal.send("\x03")
                     terminal.command("/prompt list")
                     terminal.until(shown)
+                    terminal.until("Prompt presets" if locale == "en-US" else "预设提示词")
                     terminal.until("PRESET_METADATA")
                     terminal.dismiss()
                     terminal.send("\x18\x05")
