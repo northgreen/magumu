@@ -28,6 +28,13 @@
 
 ## 交互不变量
 
+localization::View将稳定Message/Arguments投影为界面文案；命令名、键位匹配树、
+协议、工具/模型正文及角色提示词保持原身份。ContextStatus.source为ContextOrigin，
+禁止通过显示文字推断来源。切语言保留正文投影、工具卡、Markdown/高亮/几何缓存，
+只更新含译文的列表与chrome；localization_cache.rs量测12,000行历史的零解析增量。
+外部编辑器Failure保留于DesktopSession::editor_failure，译文外壳包含原始诊断，
+不能转成InvalidTransition字符串。用户说明见../app/LOCALIZATION.md
+
 主视图使用 Alt+1～Alt+4，不绑定 F1～F4。Ctrl+W 是窗口操作前缀，v/s 分割、w 切焦点、c 关闭、f 浮动/平铺、t 创建 Tab、n/p 切 Tab、i 聚焦输入、m 打开模态收件箱。Ctrl+D 始终可退出，即使已进入窗口前缀或模态窗口
 
 Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一个 Buffer 可被不同 Tab 内多个 Window 展示。关闭视图不能删除 Buffer。平铺/浮动转换保持同一个 Window 和 Buffer 身份，Tab 不绑定 agent

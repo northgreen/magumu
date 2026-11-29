@@ -2,6 +2,9 @@
 
 本地多 agent 运行时与全屏调度台
 
+界面默认中文，提交 `/language en-US` 切换英文，`/language zh-CN` 切回。
+消息覆盖、交互显示范围和模型原文边界见[界面语言](LOCALIZATION.md)
+
 独立网络审计默认保存脱敏生命周期元数据到用户状态目录`network-audit/`，
 与`--no-log`分离。严格JSON配置字段`network_audit`支持`mode`（默认
 `best_effort`，可选`required`）、`max_records`（默认1024，1..4096）与

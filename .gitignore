@@ -5,3 +5,4 @@
 **/__pycache__/
 dist/
 .aider*
+/evidence-b4-locale-integrated/
