@@ -117,8 +117,11 @@ pub(super) fn recognized(purpose: Purpose, value: &Value) -> bool {
     }
 }
 fn sensitive(key: &str) -> bool {
-    let key: String = key.chars().filter(|ch| !matches!(ch, '_' | '-'))
-        .flat_map(char::to_lowercase).collect();
+    let key: String = key
+        .chars()
+        .filter(|ch| !matches!(ch, '_' | '-'))
+        .flat_map(char::to_lowercase)
+        .collect();
     matches!(
         key.as_str(),
         "authorization"

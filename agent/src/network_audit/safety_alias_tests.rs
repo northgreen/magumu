@@ -1,6 +1,6 @@
 //! 凭据别名、任意JSON类型与跨转义/跨SSE帧的落盘安全负例。
 use super::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 #[test]
 fn credential_aliases_are_normalized_and_every_value_type_is_redacted() {
     let aliases = [
