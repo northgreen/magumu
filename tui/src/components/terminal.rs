@@ -16,7 +16,7 @@ use std::{
     io::{Stdout, stdout},
     rc::Rc,
 };
-const INTERFACE: &str = "ui.terminal/v1";
+pub(super) const INTERFACE: &str = "ui.terminal/v2";
 type TerminalSlot = Rc<RefCell<Option<TerminalState>>>;
 struct TerminalState {
     terminal: Terminal<CrosstermBackend<Stdout>>,
@@ -38,7 +38,7 @@ pub(super) struct TerminalService {
     terminal: TerminalSlot,
     state: Rc<RefCell<crate::Ui>>,
 }
-#[component_interface(namespace = "ui", name = "terminal", version = 1)]
+#[component_interface(namespace = "ui", name = "terminal", version = 2)]
 impl TerminalService {
     /// 切换应用鼠标捕获；关闭后终端可原生拖选，键盘保持可用。
     pub fn toggle_mouse(&self) -> composition_compat::Result<bool> {
@@ -52,7 +52,10 @@ impl TerminalService {
         Ok(enabled)
     }
     /// 显式复制专用：编码并输出有界OSC52，不支持终端剪贴板读取。
-    pub fn write_clipboard(&self, text: String) -> composition_compat::Result<std::result::Result<(), String>> {
+    pub fn write_clipboard(
+        &self,
+        text: String,
+    ) -> composition_compat::Result<std::result::Result<(), String>> {
         use std::io::Write;
         let slot = self.terminal.borrow();
         if slot.is_none() {
@@ -239,18 +242,34 @@ impl TerminalClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use composition_compat::{InterfaceId, Method, Shape};
+    use composition_compat::{ComponentValue, InterfaceId, Method, Shape};
     use std::collections::BTreeMap;
     #[test]
-    fn generated_terminal_keeps_previous_wire_contract() {
+    fn generated_terminal_documents_clipboard_and_mouse_contract() {
+        let mut types = BTreeMap::new();
+        let clipboard_output = std::result::Result::<(), String>::shape(&mut types);
         let previous = Contract {
             interface: InterfaceId {
                 namespace: "ui".into(),
                 name: "terminal".into(),
-                major: 1,
+                major: 2,
             },
-            types: BTreeMap::new(),
+            types,
             methods: BTreeMap::from([
+                (
+                    "toggle_mouse".into(),
+                    Method {
+                        arguments: vec![],
+                        output: Shape::Bool,
+                    },
+                ),
+                (
+                    "write_clipboard".into(),
+                    Method {
+                        arguments: vec![Shape::String],
+                        output: clipboard_output,
+                    },
+                ),
                 (
                     "size".into(),
                     Method {

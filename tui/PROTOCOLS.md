@@ -36,7 +36,9 @@
 
 表中Result是业务结果；生成客户端仍在外层返回`composition_compat::Result`表示契约、解码、失活和调用关闭等桥接错误。注册方法继续返回TypedEffect，输出失败不能丢失撤销回执
 
-`ui.terminal/v1`、`ui.workspace/v1`、`ui.providers/v1`和`ui.builtin_commands/v1`的方法形状未变化，保持主版本1。接口版本与配置文件version、动作公开version、ABI_VERSION互相独立，不按同一个数值解释
+`ui.terminal/v2`增加受管剪贴板写入及鼠标捕获切换，接口指纹随方法集升级。
+`ui.workspace/v1`、`ui.providers/v1`和`ui.builtin_commands/v1`保持原形状。
+这些内部接口版本与无版本用户配置、动作公开version、ABI_VERSION各自独立。
 
 ## DTO与开放数据
 

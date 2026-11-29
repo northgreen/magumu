@@ -306,8 +306,18 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
     let Some(point) = point else { return false };
     let result = match event.kind {
         MouseEventKind::Down(MouseButton::Left) => {
-            let _ = ui.focus_window(window);
-            let result = begin(ui, window, point, OutputMode::Visual);
+            // 普通点击仍选择原工具记录；文本选区不能截断F5详情身份。
+            let result = ui.click(event.column, event.row).and_then(|()| {
+                let tool_message = ui
+                    .selected_tools
+                    .contains_key(&window)
+                    .then(|| ui.message.clone());
+                begin(ui, window, point, OutputMode::Visual)?;
+                if let Some(message) = tool_message {
+                    ui.message = message;
+                }
+                Ok(())
+            });
             ui.desktop.output_selection_mut(window).unwrap().dragging = true;
             result
         }

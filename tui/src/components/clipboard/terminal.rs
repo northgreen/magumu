@@ -2,7 +2,7 @@
 use super::*;
 impl Clipboard {
     pub(super) async fn write_terminal(&self, text: String) -> Result<(), ClipboardError> {
-        let interface = "ui.terminal/v1";
+        let interface = crate::components::terminal::INTERFACE;
         let scope = self
             .application
             .scope_in(&self.root, "ui.clipboard.osc52", vec![interface.into()])
@@ -37,7 +37,7 @@ pub(crate) async fn toggle(
     let bridge = |error: composition_compat::Error| {
         magumu_agent::Error::Protocol(format!("终端鼠标模式：{error}"))
     };
-    let interface = "ui.terminal/v1";
+    let interface = crate::components::terminal::INTERFACE;
     let scope = app
         .scope_in(root, "ui.mouse.toggle", vec![interface.into()])
         .await

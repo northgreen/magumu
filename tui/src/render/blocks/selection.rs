@@ -38,6 +38,23 @@ pub(super) fn layout(
     width: u16,
     sources: &mut Vec<Arc<Line<'static>>>,
 ) -> Vec<Line<'static>> {
+    if block.image.is_some() {
+        let mut output = block
+            .lines
+            .iter()
+            .map(|line| original(line, sources))
+            .collect::<Vec<_>>();
+        output.extend((0..crate::images::PREVIEW_ROWS).map(|_| {
+            let mut row = Line::raw("");
+            row.copy_range = Some(0..0);
+            row.source_map = Some(SourceMap::default());
+            row
+        }));
+        for line in &mut output {
+            line.overflow = scene::Overflow::Clip;
+        }
+        return output;
+    }
     if let Some(table) = &block.table {
         return table::mapped(table, width as usize, sources);
     }
@@ -150,10 +167,10 @@ pub(super) fn card_rows(
                 {
                     cells.next();
                 }
-                if let Some((cell, origin)) = cells.peek().zip(origin.as_mut()) {
-                    if let Some(source) = origin.map_range(&cell.bytes) {
-                        map.ranges.push((display..display + glyph.len(), source));
-                    }
+                if let Some((cell, origin)) = cells.peek().zip(origin.as_mut())
+                    && let Some(source) = origin.map_range(&cell.bytes)
+                {
+                    map.ranges.push((display..display + glyph.len(), source));
                 }
                 display += glyph.len();
                 column = column.saturating_add(glyph.width() as u16);
