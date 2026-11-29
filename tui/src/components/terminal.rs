@@ -90,7 +90,9 @@ impl TerminalService {
             .terminal
             .draw(|frame| {
                 crate::render::render(frame, &ui);
-                state.graphics.paint(frame, &places);
+                state
+                    .graphics
+                    .paint(frame, &places, crate::render::theme(&ui).style("ui.muted"));
             })
             .map_err(foreign)?;
         Ok(())
@@ -112,10 +114,11 @@ async fn activate(
     )
     .map_err(foreign)?;
     let terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(foreign)?;
-    let graphics = graphics
+    let mut graphics = graphics
         .borrow_mut()
         .take()
         .ok_or(composition_compat::Error::Closed)?;
+    graphics.detect();
     let terminal = Rc::new(RefCell::new(Some(TerminalState {
         terminal,
         graphics,

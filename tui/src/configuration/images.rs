@@ -27,6 +27,9 @@ pub struct ImageSettings {
     /// 单个缩略图像素上限，范围4096..1048576，默认262144。
     #[schemars(range(min = 4096, max = 1048576))]
     pub preview_pixels: u32,
+    /// auto能力查询等待上限，1..150毫秒，默认40；显式协议和disabled跳过查询。
+    #[schemars(range(min = 1, max = 150))]
+    pub probe_timeout_ms: u16,
 }
 impl Default for ImageSettings {
     fn default() -> Self {
@@ -34,6 +37,7 @@ impl Default for ImageSettings {
             protocol: ImageProtocol::Auto,
             cache_bytes: 16 * 1024 * 1024,
             preview_pixels: 262144,
+            probe_timeout_ms: 40,
         }
     }
 }
@@ -42,6 +46,7 @@ impl ImageSettings {
     pub fn validate(&self) -> magumu_agent::Result<()> {
         if !(1048576..=67108864).contains(&self.cache_bytes)
             || !(4096..=1048576).contains(&self.preview_pixels)
+            || !(1..=150).contains(&self.probe_timeout_ms)
         {
             return Err(magumu_agent::Error::Configuration(
                 "图片显示预算超出允许范围".into(),

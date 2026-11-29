@@ -50,7 +50,7 @@ pub(crate) fn visible(ui: &Ui, area: Rect) -> Vec<Placement> {
             if height == 0 {
                 continue;
             }
-            for (i, image) in pane.attachments.iter().enumerate() {
+            for (i, image) in pane.attachments.iter().take(8).enumerate() {
                 images.push(Placement {
                     image: image.clone(),
                     area: Rect::new(
@@ -72,6 +72,9 @@ pub(crate) fn visible(ui: &Ui, area: Rect) -> Vec<Placement> {
             let Some(block) = blocks.get(&(window.buffer, inner.width.max(1))) else {
                 continue;
             };
+            if !block.current(buffer.revision) || !wrap.current(buffer.revision) {
+                continue;
+            }
             for image in block.images() {
                 let row = wrap.screen_line(image.row);
                 let scroll = usize::from(window.viewport.scroll);
@@ -104,3 +107,6 @@ pub(crate) fn visible(ui: &Ui, area: Rect) -> Vec<Placement> {
     }
     output
 }
+
+#[cfg(test)]
+mod tests;

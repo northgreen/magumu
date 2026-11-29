@@ -21,7 +21,7 @@
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
 - `keys.rs`：全局动作、窗口前缀、焦点窗口和具体内容的输入路由
 - `state.rs`：业务快照、调度命令和文件附件；View 是业务默认视图，不能与框架 Tab 混用
-- `state.rs::Pane.attachments`：编辑Buffer共享图片草稿，不属于Window。Alt+v触发异步edit.paste_image，先读取平台MIME、有界回收进程，返回复核原Window/Buffer。Alt+Backspace删末张，Esc取消在途读取保留草稿，Ctrl+C清空非空草稿；提交CreateTaskWithContent后转移引用。附件只显示描述不在UI内复制二进制；未提交草稿不落Journal
+- `state.rs::Pane.attachments`：编辑Buffer共享图片草稿，不属于Window。Alt+v触发异步edit.paste_image，先读取平台MIME、有界回收进程，返回复核原Window/Buffer。Alt+Backspace删末张，Esc取消在途读取保留草稿，Ctrl+C清空非空草稿；提交CreateTaskWithContent后转移引用。附件预览由Terminal持有，正文只含描述和引用；未提交草稿不落Journal
 - `editor.rs`：共享文本编辑器和字素簇布局；实际绘制与光标定位使用同一硬折行规则
 - `bindings.rs`、`commands.rs`：物理按键映射、拥有型命令描述和窗口局部候选状态；生产目录来自core注册服务，默认描述仅由内置命令提供者发布
 - `command_syntax.rs`重导出agent共享语法；/yolo、/approve、/permission的声明与执行属于权限组件，可信PermissionControl由内置适配器注入，UI只登记与呈现
@@ -37,6 +37,13 @@ Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一
 斜杠候选覆盖命令词及语法声明的当前参数，命令名Tab/Enter只填入；参数默认无主动选择，普通Enter提交，↑↓主动选择后Enter只填入。Esc关闭且保留草稿。UTF-8范围含原始引号，行中替换保留参数外字节。RawTail不解释选项或反斜杠；普通prompt的@路径共用范围/候选机制。状态按Window/Buffer保存，候选为非模态锚定浮窗。F9使用同一目录和自己的筛选文本
 
 ## 绘制与运行时
+
+图片实际预览属于images/与Terminal：可信NativeBlock持ImageRef和六行几何，
+单名额计算池做有界解码/缩略/协议准备，Frame只消费成功Kitty缓存。
+几何完整可见且未被浮窗遮盖才绘制；Dim层下隐藏，文字复制沿附件描述。
+普通扩展须显式取得ui.image_import/v1，向自己已attach的Buffer提交编码字节；
+导入复核owner/revision且没有按任意引用读取Store的接口。公开固定shape未变化。
+图片配置由configuration/images.rs发布，app目录和Reader同源；用户矩阵见app/IMAGES.md
 
 滚动上限使用scene保留式文本的实际屏幕行索引；宽字完整折行，不能用字符宽度除以行宽估算。工具正文默认折叠，完整保留结果在工具 Buffer 中。Run 的生成、压缩、工具、等待、完成和失败分别展示，失败不能仅显示为空闲
 

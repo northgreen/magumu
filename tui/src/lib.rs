@@ -50,6 +50,7 @@ impl Drop for Guard {
     }
 }
 fn restore() {
+    images::terminal::cleanup(&mut stdout());
     let _ = disable_raw_mode();
     let _ = execute!(
         stdout(),

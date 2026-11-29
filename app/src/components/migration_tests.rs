@@ -252,6 +252,7 @@ async fn check_migration() {
     let contracts = vec![
         app.interfaces().describe("ui.desktop/v3").unwrap(),
         app.interfaces().describe("ui.desktop_control/v2").unwrap(),
+        app.interfaces().describe("ui.image_import/v1").unwrap(),
     ];
     std::fs::write(
         &desktop_path,

@@ -32,6 +32,11 @@ ui_draft.rs为每个Publication创建一次私有Desktop草稿，Buffer/Surface/
 
 ## 权限与生命周期
 
+desktop_service/image_import.rs提供独立ui.image_import/v1，同Desktop的authority
+facade和候选发布屏障装配。present只处理编码字节和调用者已经attach的Buffer键，
+计算任务持单Semaphore名额，提交前复核owner与expected revision。
+此能力没有读取私有Store或按路径导入的方法；普通Surface无ImageRef提交字段。
+
 公开Desktop只授予扩展Buffer创建/操作，不导出全局snapshot、输入或宿主清理控制。Control/command_control是受限门面，公开方法存在不等于获得对象。Desktop/Theme/CommandRegistry多门面仍共享一个owner
 
 对象同时绑定代码owner与内容owner。普通操作pin_live；清理只能使用原所有者已安装代码。Window句柄核对原Buffer绑定，不能操作被重绑定视图。同一owner重新attach复用Buffer并共享当前临时浮窗集合；退役只撤销交互和临时浮窗，保留草稿、最后内容与用户平铺窗口

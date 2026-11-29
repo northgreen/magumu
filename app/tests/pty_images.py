@@ -52,6 +52,7 @@ class Model(BaseHTTPRequestHandler):
 
     calls = 0
     failures = []
+    read_image = os.environ.get("MAGUMU_IMAGE_READ") == "1"
 
     def log_message(self, *args):
         pass
@@ -68,6 +69,12 @@ class Model(BaseHTTPRequestHandler):
             ]
             assert len(images) == 1
             assert base64.b64decode(images[0]["image_url"].split(",", 1)[1]) == png()
+            if Model.read_image and Model.calls == 1:
+                result = next(item for item in body["input"]
+                    if item.get("type") == "function_call_output")
+                part = next(part for part in result["output"]
+                    if part.get("type") == "input_image")
+                assert base64.b64decode(part["image_url"].split(",", 1)[1]) == png()
             Model.calls += 1
             event = {
                 "type": "response.completed",
@@ -90,6 +97,12 @@ class Model(BaseHTTPRequestHandler):
                     ],
                 },
             }
+            if Model.read_image and Model.calls == 1:
+                event["response"]["output"] = [{
+                    "type": "function_call", "id": "fc_read", "call_id": "read",
+                    "name": "t_66732e72656164", "status": "completed",
+                    "arguments": json.dumps({"path": "image.dat"}),
+                }]
             data = ("data: " + json.dumps(event) + "\r\n\r\n").encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -236,6 +249,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="magumu-images-pty-") as directory:
             root = Path(directory)
+            (root / "image.dat").write_bytes(png())
             config = root / "config.json"
             config.write_text(
                 json.dumps(
@@ -246,7 +260,7 @@ def main():
                             {
                                 "name": "reader",
                                 "system_prompt": "只回复文字",
-                                "tools": [],
+                                "tools": ["fs.read"] if Model.read_image else [],
                             }
                         ],
                         "providers": [
@@ -283,6 +297,24 @@ def main():
                 assert decoded == bytes([1, 2, 3, 255]) * 4, (
                     len(decoded), commands, decoded[:32])
             assert Model.calls == 0
+            latency = []
+            typed = "MAGUMU_KEY_SAMPLE_"
+            terminal.send(typed.encode())
+            terminal.wait(lambda: typed in terminal.visible(), "输入采样前缀")
+            for char in "IMAGE_INPUT_LATENCY":
+                typed += char
+                started = time.monotonic()
+                terminal.send(char.encode())
+                terminal.wait(lambda: typed in terminal.visible(), "图片显示时键入")
+                latency.append((time.monotonic() - started) * 1000)
+            latency.sort()
+            print("图片键入延迟ms median/p95/max", os.environ.get("MAGUMU_IMAGE_PROTOCOL"),
+                round(latency[len(latency)//2], 2),
+                round(latency[int((len(latency)-1)*0.95)], 2), round(latency[-1], 2))
+            terminal.send(b"\x03")
+            terminal.wait(lambda: "[附件1" not in terminal.visible(), "清空输入采样")
+            terminal.send(b"\x1bv")
+            terminal.wait(lambda: "[附件1" in terminal.visible(), "恢复附件草稿")
             terminal.send(b"\x1b\x7f")
             terminal.wait(lambda: "[附件1" not in terminal.visible(), "删除附件")
             terminal.send(b"\x1bv")
@@ -294,7 +326,8 @@ def main():
             terminal.send(b"\x17v")
             terminal.wait(lambda: terminal.visible().count("[附件1") >= 2, "共享窗口")
             terminal.send(b"PTY_IMAGE_SEND\r")
-            terminal.wait(lambda: Model.calls == 1, "真实模型图片请求")
+            expected_calls = 2 if Model.read_image else 1
+            terminal.wait(lambda: Model.calls == expected_calls, "真实模型图片请求")
             terminal.wait(
                 lambda: any(
                     task["state"] == "AwaitingReview"
@@ -303,6 +336,12 @@ def main():
                 "正常完成",
             )
             terminal.wait(lambda: "PTY_IMAGE_ACCEPTED" in terminal.visible(), "正文")
+            if Model.read_image:
+                terminal.send(b"\x1b[15~")
+                terminal.wait(lambda: "TOOL DETAILS" in terminal.visible(), "read详情")
+                terminal.wait(lambda: "图片 2×2" in terminal.visible(), "read图片描述")
+                if os.environ.get("MAGUMU_IMAGE_PROTOCOL") == "kitty":
+                    terminal.wait(lambda: "\U0010eeee" in terminal.visible(), "read详情图片占位")
             terminal.close()
             if os.environ.get("MAGUMU_IMAGE_PROTOCOL") == "kitty":
                 assert b"a=d,d=I,i=" in terminal.output, "退出须释放本进程图像"
@@ -329,11 +368,17 @@ def main():
                 if message["role"] == "user"
             )
             assert "base64" not in journal.read_text()
+            if Model.read_image:
+                refs = [part["image"] for session in saved["sessions"].values()
+                    for message in session["messages"]
+                    for part in message.get("blocks", []) if part.get("type") == "image"]
+                assert len(refs) >= 2
+                assert len({image["digest"] for image in refs}) == 1
             terminal = Terminal(root, config, journal)
             terminal.wait(
                 lambda: "PTY_IMAGE_ACCEPTED" in terminal.visible(), "历史恢复"
             )
-            assert Model.calls == 1, "恢复不能自动重放模型或工具"
+            assert Model.calls == expected_calls, "恢复不能自动重放模型或工具"
             terminal.close()
             terminal = None
             assert not Model.failures, Model.failures

@@ -53,11 +53,25 @@ fn kitty_transmits_once_and_stays_within_reserved_cells() {
 
 #[test]
 fn invalid_reference_and_missing_or_corrupt_bytes_are_display_failures() {
-    let (_root, store, mut place) = fixture();
+    let (root, store, mut place) = fixture();
+    let original = place.clone();
     place.image.width += 1;
     assert!(prepare_from_store(&store, &place, 1, 4096, (10, 20), 4096).is_err());
     place.image.digest = "../../private".into();
     assert!(prepare_from_store(&store, &place, 1, 4096, (10, 20), 4096).is_err());
+    let path = root.path().join("attachments").join(&original.image.digest);
+    std::fs::write(&path, vec![0; original.image.bytes as usize]).unwrap();
+    assert!(prepare_from_store(&store, &original, 1, 4096, (10, 20), 4096).is_err());
+    std::fs::remove_file(path).unwrap();
+    assert!(prepare_from_store(&store, &original, 1, 4096, (10, 20), 4096).is_err());
+}
+
+#[test]
+fn extreme_terminal_geometry_cannot_overflow_cache_accounting() {
+    let (_root, _store, mut place) = fixture();
+    place.area.width = u16::MAX;
+    place.area.height = u16::MAX;
+    assert_eq!(estimate(&place, (u16::MAX, u16::MAX)), usize::MAX);
 }
 
 #[tokio::test]
@@ -70,6 +84,7 @@ async fn hidden_cache_reuses_protocol_and_eviction_deletes_only_owned_id() {
     let key = Key::new(&place);
     let entry = prepare_from_store(&store, &place, 1337, 4096, (10, 20), 4096).unwrap();
     graphics.live_ids.push(1337);
+    OWNED.with(|owned| owned.borrow_mut().insert(1337));
     graphics.cache.insert(key, Ok(entry));
     let mut output = Vec::new();
     graphics.prune(&[], &mut output);

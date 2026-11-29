@@ -1,8 +1,8 @@
 # 图片与 Responses
 
 Provider 的 `adapter` 可选择 `openai-responses`，`endpoint` 必须是完整的
-生成地址，例如 `https://api.openai.com/v1/responses`。内置 Adapter major 为 3，
-与应用配置的 `version: 2` 无关
+生成地址，例如 `https://api.openai.com/v1/responses`。应用配置是严格无版本JSON，
+Adapter协议major由发布物解析；根配置禁止`version`
 
 ```json
 {
@@ -34,7 +34,50 @@ Windows PowerShell 的 STA/Forms 后端。两者只输出 PNG 字节，缺工具
 Ctrl+C 清空非空草稿（包括图片），无草稿时继续沿用取消当前 Run 的行为。
 只有提交普通 prompt 或 `/task` 后，引用才转移到任务和消息历史。
 未提交的草稿是进程内状态，退出应用不保存；历史导航不伪造图片恢复。
-输入区显示图片类型、尺寸和字节数，不直接渲染像素
+输入区显示图片类型、尺寸、字节数以及受终端能力约束的图片预览。
+提交后的用户消息、`fs.read`工具卡片与F5详情都复用同一个`ImageRef`
+
+## 终端显示（2026）
+
+```json
+{
+  "images": {
+    "protocol": "auto",
+    "cache_bytes": 16777216,
+    "preview_pixels": 262144,
+    "probe_timeout_ms": 40
+  }
+}
+```
+
+`auto`仅对本地原生Kitty环境做一次有界查询，未知终端、SSH与tmux回退附件文字。
+查询发生在事件流启动前，默认最多40毫秒，可设1..150。
+`kitty`显式指定Kitty unicode-placeholder协议并跳过查询；`disabled`完全关闭图形。
+当前发布矩阵仅Kitty，Sixel/iTerm2尚未完成生命周期验收，配置明确拒绝这两个值
+
+终端组件唯一持有协议、像素缓存与输出能力，正文组件只交付引用和几何。
+解码/缩略/编码在单名额计算池，绘制只消费成功缓存。
+原图沿用下述8MiB/16Mi像素/64MiB解码限制；预览限制4096..1048576像素，
+编码缓存1..64MiB、最多64项（后台完成批次至多再占八项，下一帧回收）。
+UI草稿与显示缓存属于宿主会话，不伪造业务Run预留；资源组件继续观测宿主RSS，
+该显示缓存上限与单任务资源申请保持独立。
+缓存按完整引用元数据和单元格大小隔离，隐藏后再次显示可复用传输；预算紧张淘汰最旧项
+
+图片预留六行，输入区最少保留两行文字。预览部分滚出窗口、水平滚动或被浮窗覆盖时，
+保留文字描述并隐藏图形；Dim遮罩下的背景图片同样隐藏，避免覆盖邻窗和弹窗。
+resize重新匹配几何；退出与panic恢复前只删除当前终端签发的图像ID。
+显示失败只影响预览，原工具结果、模型图片及原始历史保持原样
+
+扩展可显式申请独立`ui.image_import/v1`能力，先通过`ui.desktop/v3.attach`
+取得自己的Buffer，再调用`present(key, expected, bytes, source)`。
+返回新revision及存储签发的ImageRef；提交会替换该Buffer为图片正文。
+导入只接受编码字节，拒绝路径与其他owner的Buffer，也没有读取任意ImageRef的接口。
+公开Scene/Surface/Document/ToolPresenter固定shape保持原版本
+
+Linux回归使用独立headless Sway、真实wl-copy/wl-paste和PTY，
+核对粘贴与模型HTTP原图、`fs.read`输出图片、详情占位、Kitty RGBA和退出删除。
+可选在同一个私有显示服务运行真实Kitty渲染器并截图；这属于隔离软件渲染器观察，
+物理显示器、SSH/tmux与macOS/Windows图形终端验收仍单列
 
 ## read 与存储
 

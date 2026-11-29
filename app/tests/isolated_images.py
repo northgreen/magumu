@@ -53,9 +53,16 @@ def main():
                 for protocol in ("disabled", "kitty"):
                     subprocess.run(
                         ["python3", str(script)],
-                        env={**env, "MAGUMU_IMAGE_PROTOCOL": protocol},
+                        env={**env, "MAGUMU_IMAGE_PROTOCOL": protocol,
+                            "MAGUMU_IMAGE_READ": "1"},
                         check=True,
                         timeout=120,
+                    )
+                if os.environ.get("MAGUMU_IMAGE_SCREENSHOT"):
+                    subprocess.run(
+                        ["python3", str(script.with_name("graphical_images.py"))],
+                        env={**env, "MAGUMU_PRIVATE_DISPLAY": "1"},
+                        check=True, timeout=90,
                     )
             finally:
                 process.terminate()

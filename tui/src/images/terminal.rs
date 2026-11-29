@@ -9,6 +9,20 @@ use ratatui_image::{
 };
 use std::{collections::BTreeMap, io::Write};
 use tokio::sync::{mpsc, watch};
+thread_local! {
+    static OWNED: std::cell::RefCell<std::collections::BTreeSet<u32>> =
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// panic hook和正常恢复共用本Terminal的签发ID集合，先释放再离开备用屏幕。
+pub(crate) fn cleanup(out: &mut impl Write) {
+    OWNED.with(|owned| {
+        for id in std::mem::take(&mut *owned.borrow_mut()) {
+            let _ = write!(out, "\x1b_Ga=d,d=I,i={id},q=2;\x1b\\");
+        }
+    });
+    let _ = out.flush();
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
@@ -56,6 +70,28 @@ pub(crate) struct Graphics {
     pub(crate) store: Option<AttachmentStore>,
 }
 impl Graphics {
+    /// 备用屏幕和raw模式已启用、输入事件流尚未启动时执行一次有界查询。
+    pub(crate) fn detect(&mut self) {
+        if !self.enabled || !matches!(self.settings.protocol, ImageProtocol::Auto) {
+            return;
+        }
+        use ratatui_image::picker::cap_parser::QueryStdioOptions;
+        use ratatui_image::picker::{Capability, Picker, ProtocolType};
+        let options = QueryStdioOptions {
+            timeout: std::time::Duration::from_millis(u64::from(self.settings.probe_timeout_ms)),
+            ..Default::default()
+        };
+        match Picker::from_query_stdio_with_options(options) {
+            Ok(picker)
+                if picker.protocol_type() == ProtocolType::Kitty
+                    && picker.capabilities().contains(&Capability::Kitty) =>
+            {
+                let size = picker.font_size();
+                self.cell = (size.width, size.height);
+            }
+            _ => self.enabled = false,
+        }
+    }
     pub(crate) fn new(settings: ImageSettings) -> Self {
         let enabled = enabled(settings.protocol);
         let cell = crossterm::terminal::window_size()
@@ -77,7 +113,10 @@ impl Graphics {
             sender,
             completed,
             changed,
-            next_id: 100,
+            next_id: {
+                use std::hash::BuildHasher;
+                std::collections::hash_map::RandomState::new().hash_one(std::process::id()) as u32
+            },
             live_ids: Vec::new(),
             used: BTreeMap::new(),
             epoch: 0,
@@ -100,6 +139,7 @@ impl Graphics {
             for (key, entry) in results {
                 if let Ok(entry) = &entry {
                     self.live_ids.push(entry.id);
+                    OWNED.with(|owned| owned.borrow_mut().insert(entry.id));
                 }
                 self.cache.insert(key, entry);
             }
@@ -156,10 +196,31 @@ impl Graphics {
             }
         }));
     }
-    pub(crate) fn paint(&self, frame: &mut Frame, places: &[Placement]) {
+    pub(crate) fn paint(
+        &self,
+        frame: &mut Frame,
+        places: &[Placement],
+        fallback: ratatui::style::Style,
+    ) {
+        if !self.enabled {
+            return;
+        }
         for place in places.iter().take(8) {
-            if let Some(Ok(entry)) = self.cache.get(&Key::new(place)) {
-                frame.render_widget(Image::new(&entry.protocol), place.area);
+            match self.cache.get(&Key::new(place)) {
+                Some(Ok(entry)) => {
+                    frame.render_widget(Image::new(&entry.protocol), place.area);
+                }
+                entry => {
+                    let label = if entry.is_some() {
+                        "图片预览不可用"
+                    } else {
+                        "图片预览等待预算或后台准备"
+                    };
+                    frame.render_widget(
+                        ratatui::widgets::Paragraph::new(label).style(fallback),
+                        place.area,
+                    );
+                }
             }
         }
     }
@@ -170,7 +231,7 @@ impl Graphics {
             .take(8)
             .filter(|place| !self.cache.contains_key(&Key::new(place)))
             .map(|place| estimate(place, self.cell))
-            .sum::<usize>();
+            .fold(0usize, usize::saturating_add);
         let mut charge = self
             .cache
             .values()
@@ -195,7 +256,9 @@ impl Graphics {
     }
     fn delete(&mut self, id: u32, out: &mut impl Write) {
         // 大写I同时释放图像数据，只删除本Terminal签发的ID。
-        let _ = write!(out, "\x1b_Ga=d,d=I,i={id},q=2;\x1b\\");
+        if OWNED.with(|owned| owned.borrow_mut().remove(&id)) {
+            let _ = write!(out, "\x1b_Ga=d,d=I,i={id},q=2;\x1b\\");
+        }
         self.live_ids.retain(|live| *live != id);
     }
     pub(crate) async fn finish(&mut self) {
@@ -236,11 +299,11 @@ fn enabled(protocol: ImageProtocol) -> bool {
 fn estimate(place: &Placement, cell: (u16, u16)) -> usize {
     // RGBA+base64+转义串副本保守收费，图像原始解码最多64MiB且只有一个工作名额。
     usize::from(place.area.width)
-        * usize::from(cell.0)
-        * usize::from(place.area.height)
-        * usize::from(cell.1)
-        * 24
-        + 4096
+        .saturating_mul(usize::from(cell.0))
+        .saturating_mul(usize::from(place.area.height))
+        .saturating_mul(usize::from(cell.1))
+        .saturating_mul(24)
+        .saturating_add(4096)
 }
 fn prepare_image(
     place: &Placement,

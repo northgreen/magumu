@@ -13,6 +13,7 @@
 | `ui.buffer/v3` | document接Document、keymap接Config；update/edit仍是实际文本 |
 | `ui.window/v3` | viewport返回Viewport；float、set_viewport、split分别接FloatPlacement、Viewport、WindowSplit；options/set_options读写WindowOptions |
 | `ui.surface/v2` | commit接Batch，返回新树revision |
+| `ui.image_import/v1` | present接自有Buffer键、expected revision、编码bytes和来源标签；返回新revision与agent.image_ref |
 | `ui.actions/v2` | register接Descriptor；snapshot返回描述列表 |
 | `ui.action_handler/v2` | invoke接Invocation，返回有界提示文本 |
 | `ui.commands/v3` | register/register_completed原子登记SlashCommand.syntax、handler与可选Completer；complete只返回当前参数的值；snapshot返回命令列表 |
@@ -62,6 +63,11 @@ Crossterm键码、媒体键、修饰键、Press/Repeat/Release和鼠标事件有
 Read.section为Agents/Tasks/Inbox/Messages/Run枚举；ReadReply具有对应结构化分支。先分页再转换，单次结果保持8MiB预算。ContentRequest带BufferKind和可选ToolRef，详情绑定固定run/call，不把它们藏在query字符串
 
 ## 生命周期与快路径
+
+ImageImport与Desktop共享代码owner及候选发布屏障，普通组件须显式获得该能力。
+present只接受自身编码字节，没有按引用/路径读取Store的入口；导入在计算池执行，
+提交前重新pin原owner并复核Buffer版本。内部NativeBlock才可携带可信图片引用，
+公开Document、Scene、Surface与ToolPresenter固定shape保持原主版本。
 
 Authority、代码owner、原签发者、Buffer/Window/Scene身份与revision检查不变。节点动作还固定原handler和公开版本，后台准备后再次复核，不能把迟到调用重定向给同名新提供者
 
