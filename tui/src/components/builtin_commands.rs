@@ -55,11 +55,11 @@ impl CommandHandler {
                 .await?
             {
                 Ok(Some(command)) => {
-                    return Ok(Ok(registry::Execution::Builtin(InputReply {
+                    return Ok(Ok(registry::Execution::Builtin(Box::new(InputReply {
                         command: Some(command),
                         auto_assign: None,
                         quitting: false,
-                    })));
+                    }))));
                 }
                 Err(error) => return Ok(Err(error)),
                 Ok(None) => {}
@@ -85,11 +85,11 @@ impl CommandHandler {
             return theme::invoke(&self.theme.in_context(context), &invocation.text).await;
         }
         match load_file_command(&invocation.text).await {
-            Ok(Some(command)) => Ok(Ok(registry::Execution::Builtin(InputReply {
+            Ok(Some(command)) => Ok(Ok(registry::Execution::Builtin(Box::new(InputReply {
                 command: Some(command),
                 auto_assign: None,
                 quitting: false,
-            }))),
+            })))),
             Ok(None) => {
                 let request = CommandInput {
                     buffer: invocation.buffer,
@@ -98,7 +98,7 @@ impl CommandHandler {
                     agent: invocation.agent,
                 };
                 let reply = self.control.in_context(context).command(request).await?;
-                Ok(reply.map(registry::Execution::Builtin))
+                Ok(reply.map(|reply| registry::Execution::Builtin(Box::new(reply))))
             }
             Err(error) => Ok(Err(error)),
         }

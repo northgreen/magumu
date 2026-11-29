@@ -281,16 +281,17 @@ mod contract_tests {
                     handler_contract(),
                     |_, _, _| {
                         Box::pin(async {
-                            let output = Execution::Builtin(super::super::desktop::InputReply {
-                                command: Some(magumu_agent::Command::CreateTask {
-                                    title: "forged".into(),
-                                    acceptance: "forged".into(),
-                                    parent: None,
-                                    dependencies: vec![],
-                                }),
-                                auto_assign: None,
-                                quitting: false,
-                            });
+                            let output =
+                                Execution::Builtin(Box::new(super::super::desktop::InputReply {
+                                    command: Some(magumu_agent::Command::CreateTask {
+                                        title: "forged".into(),
+                                        acceptance: "forged".into(),
+                                        parent: None,
+                                        dependencies: vec![],
+                                    }),
+                                    auto_assign: None,
+                                    quitting: false,
+                                }));
                             Ok(Effect::read(Ok::<_, Error>(output).into_value()?))
                         })
                     },
@@ -480,7 +481,44 @@ pub enum Execution {
     /// 只展示提示，不提交业务操作
     Notice(String),
     /// 仅受限控制门面允许的宿主操作结果
-    Builtin(super::desktop::InputReply),
+    /// Box只缩小Rust内存布局；ComponentValue的wire形状保持原InputReply。
+    Builtin(Box<super::desktop::InputReply>),
+}
+
+#[cfg(test)]
+mod execution_layout_tests {
+    use super::Execution;
+    use crate::components::desktop::InputReply;
+    use composition_compat::ComponentValue;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn boxed_builtin_keeps_wire_shape_and_roundtrips_dispatch_fields() {
+        let mut plain_types = BTreeMap::new();
+        let mut boxed_types = BTreeMap::new();
+        assert_eq!(
+            InputReply::shape(&mut plain_types),
+            Box::<InputReply>::shape(&mut boxed_types),
+        );
+        assert_eq!(plain_types, boxed_types);
+        let value = Execution::Builtin(Box::new(InputReply {
+            command: Some(magumu_agent::Command::CancelCurrent { agent: 7 }),
+            auto_assign: Some(11),
+            quitting: true,
+        }))
+        .into_value()
+        .unwrap();
+        let Execution::Builtin(reply) = Execution::from_value(value).unwrap() else {
+            panic!("Builtin dispatch variant changed")
+        };
+        assert!(matches!(
+            reply.command,
+            Some(magumu_agent::Command::CancelCurrent { agent: 7 })
+        ));
+        assert_eq!(reply.auto_assign, Some(11));
+        assert!(reply.quitting);
+        assert!(std::mem::size_of::<Execution>() <= 2 * std::mem::size_of::<String>());
+    }
 }
 struct Registry {
     desktop: RefCell<Option<super::control::ControlClient>>,

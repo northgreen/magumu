@@ -556,7 +556,7 @@ pub(super) async fn execute_command(
             if response.command.is_some() || response.quitting {
                 validate_command_target(&state.borrow(), &request)?;
             }
-            Ok(response)
+            Ok(*response)
         }
         super::command_registry::Execution::Notice(message) => {
             let mut state = state.borrow_mut();
