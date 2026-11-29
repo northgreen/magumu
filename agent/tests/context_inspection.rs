@@ -275,18 +275,16 @@ async fn reclamation_scenario() {
     };
     snapshot.agents.insert(
         1,
-        Agent {
-            id: 1,
-            name: "reader".into(),
-            role: "reviewer".into(),
-            model: "test".into(),
-            workspace: root.path().into(),
-            session: 2,
-            current: None,
-            queue: vec![],
-            revision: 0,
-            enabled: true,
-        },
+        Agent { backend: None, id: 1,
+        name: "reader".into(),
+        role: "reviewer".into(),
+        model: "test".into(),
+        workspace: root.path().into(),
+        session: 2,
+        current: None,
+        queue: vec![],
+        revision: 0,
+        enabled: true, },
     );
     snapshot.sessions.insert(
         2,

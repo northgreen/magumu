@@ -65,18 +65,16 @@ fn seed(root: &std::path::Path) -> Snapshot {
     };
     snapshot.agents.insert(
         1,
-        Agent {
-            id: 1,
-            name: "reader".into(),
-            role: "reviewer".into(),
-            model: "p/foreground".into(),
-            workspace: root.into(),
-            session: 2,
-            current: None,
-            queue: vec![],
-            revision: 0,
-            enabled: true,
-        },
+        Agent { backend: None, id: 1,
+        name: "reader".into(),
+        role: "reviewer".into(),
+        model: "p/foreground".into(),
+        workspace: root.into(),
+        session: 2,
+        current: None,
+        queue: vec![],
+        revision: 0,
+        enabled: true, },
     );
     snapshot.sessions.insert(
         2,

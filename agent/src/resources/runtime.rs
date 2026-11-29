@@ -45,7 +45,7 @@ pub(super) fn failure(error: ResourceError) -> Error {
     Error::Resource(error)
 }
 /// 内置进程工具登记真实spawn回执；独立Tools测试未装配资源能力时跳过。
-pub(crate) async fn child(application: &Application, run: crate::Id, pid: u32) -> Result<()> {
+pub async fn child(application: &Application, run: crate::Id, pid: u32) -> Result<()> {
     if application.interfaces().describe(INTERFACE).is_err() {
         return Ok(());
     }

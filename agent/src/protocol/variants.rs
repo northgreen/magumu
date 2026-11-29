@@ -108,6 +108,7 @@ records [
     CreateWorkspace { root: PathBuf, destination: PathBuf },
     SetAgentEnabled { agent: Id, enabled: bool }, UnloadTool { name: String },
     CreateAgent { name: String, role: String, model: String, workspace: PathBuf },
+    CreateExternalAgent { name: String, role: String, backend: String, workspace: PathBuf },
     CreateTask { title: String, acceptance: String, parent: Option<Id>, dependencies: Vec<Id> },
     CreateTaskWithContent {
         title: String, acceptance: String, parent: Option<Id>,

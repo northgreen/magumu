@@ -333,6 +333,19 @@ impl Engine {
                     },
                 );
             }
+            "acp.bridge" => {
+                if a.backend.is_none() || spec.generation != 0
+                    || spec.permission != Permission::Execute {
+                    return Err(Error::PermissionDenied("外部权限桥主体无效".into()));
+                }
+                if !approved && needs_confirmation {
+                    return self.approval_interaction(run, spec, call);
+                }
+                // 这是宿主权限决定，不能制造本地工具执行证明。
+                self.snapshot.tasks.get_mut(&t.id).unwrap().state = TaskState::Running;
+                self.publish(EventKind::Changed);
+                return Ok(Authorization::Allowed);
+            }
             _ => {}
         }
         if !self.tools.available(&spec) {

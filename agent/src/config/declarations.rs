@@ -7,6 +7,9 @@ use super::*;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, remote = "Self")]
 pub struct AgentSettings {
+    /// 受信stdio完整Agent提供者；项目来源须经宿主信任批准。
+    #[serde(default)]
+    pub external_agents: BTreeMap<String, super::external::ExternalAgent>,
     /// 资源申请、共享磁盘扫描与告警；配置仅在应用启动时生效。
     #[serde(default)]
     pub resources: crate::resources::ResourceSettings,
@@ -99,6 +102,13 @@ impl AgentSettings {
     /// 校验 Agent 自有预算、角色、Provider、检索与纯转换工具。
     /// 不读取文件、不检查主题或外部组件、不发模型请求。
     pub fn validate(&self) -> Result<()> {
+        for (name, agent) in &self.external_agents {
+            if name.is_empty() || name.len() > 128
+                || name.chars().any(char::is_control) {
+                return Err(Error::Configuration("外部Agent名称无效".into()));
+            }
+            agent.validate()?;
+        }
         self.resources.validate()?;
         if self.max_agents == 0
             || self.max_per_model == 0
@@ -190,6 +200,7 @@ impl AgentSettings {
     /// 离线演示角色与同源默认限制；不配置远端 Provider。
     pub fn demo() -> Self {
         Self {
+            external_agents: BTreeMap::new(),
             resources: Default::default(),
             summary: Default::default(),
             historian: Default::default(),

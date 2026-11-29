@@ -75,6 +75,9 @@ pub enum RunState {
 /// Agent 的当前身份与工作队列；状态只由 Coordinator 修改
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Agent {
+    /// 完整外部执行提供者；None使用本地模型/工具循环。
+    #[serde(default)]
+    pub backend: Option<String>,
     /// Agent 身份
     pub id: Id,
     /// 用户可见名称
@@ -657,6 +660,17 @@ pub enum Command {
         /// 将被规范化的工作区根
         workspace: PathBuf,
     },
+    /// 创建完整外部Agent执行主体；模型选择由外部会话协商。
+    CreateExternalAgent {
+        /// 展示名称。
+        name: String,
+        /// 宿主权限角色。
+        role: String,
+        /// 已装配的执行提供者键。
+        backend: String,
+        /// 可信工作区。
+        workspace: PathBuf,
+    },
     /// 创建任务，用户正文仅作为数据
     CreateTask {
         /// 任务正文
@@ -793,6 +807,7 @@ impl Command {
             Self::LoadLua(_) => "LoadLua",
             Self::UnloadTool { .. } => "UnloadTool",
             Self::CreateAgent { .. } => "CreateAgent",
+            Self::CreateExternalAgent { .. } => "CreateExternalAgent",
             Self::CreateTask { .. } => "CreateTask",
             Self::CreateTaskWithContent { .. } => "CreateTaskWithContent",
             Self::Assign { .. } => "Assign",

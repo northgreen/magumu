@@ -2,7 +2,7 @@
 use super::*;
 
 /// 等待并回收真实工具进程；终态事实与scope清理都在结果交付前完成。
-pub(crate) async fn wait_child(
+pub async fn wait_child(
     application: &crate::Application,
     run: crate::Id,
     child: &mut tokio::process::Child,

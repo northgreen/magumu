@@ -9,6 +9,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    RemoteReport {
+        run: Id,
+        report: crate::components::execution::Report,
+    },
     ResourceQuestion {
         run: Id,
         spec: ToolSpec,
@@ -175,6 +179,9 @@ impl Engine {
             return;
         }
         match event {
+            WorkerEvent::RemoteReport { run, report } => {
+                self.remote_report(run, report);
+            }
             WorkerEvent::ResourceQuestion {
                 run,
                 spec,

@@ -86,18 +86,16 @@ async fn history_read_recovers_an_original_message_by_projection_reference() {
         };
         snapshot.agents.insert(
             1,
-            Agent {
-                id: 1,
-                name: "reader".into(),
-                role: "reviewer".into(),
-                model: "test".into(),
-                workspace: root.path().into(),
-                session: 2,
-                current: None,
-                queue: vec![],
-                revision: 0,
-                enabled: true,
-            },
+            Agent { backend: None, id: 1,
+            name: "reader".into(),
+            role: "reviewer".into(),
+            model: "test".into(),
+            workspace: root.path().into(),
+            session: 2,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true, },
         );
         snapshot.sessions.insert(
             2,
@@ -219,18 +217,16 @@ async fn optional_compression_scenario(with_tool: bool) {
     };
     snapshot.agents.insert(
         1,
-        Agent {
-            id: 1,
-            name: "reader".into(),
-            role: "reviewer".into(),
-            model: "test".into(),
-            workspace: root.path().into(),
-            session: 2,
-            current: None,
-            queue: vec![],
-            revision: 0,
-            enabled: true,
-        },
+        Agent { backend: None, id: 1,
+        name: "reader".into(),
+        role: "reviewer".into(),
+        model: "test".into(),
+        workspace: root.path().into(),
+        session: 2,
+        current: None,
+        queue: vec![],
+        revision: 0,
+        enabled: true, },
     );
     snapshot.sessions.insert(
         2,

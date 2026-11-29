@@ -1,0 +1,234 @@
+//! 官方SDK客户端驱动；有副作用的Prompt只有一次发送，绝不自动重放。
+use agent_client_protocol as acp;
+use acp::v1::schema::*;
+use composition_compat::{Data, GuestContext, ObjectRef};
+use magumu_agent::{Error, Result, components::{execution,
+    execution_observer::{Observer, ObserverClient}}};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+// Only protocol data and reply senders cross the SDK Send boundary.
+enum Event {
+    Update(SessionNotification),
+    Permission(RequestPermissionRequest, oneshot::Sender<bool>),
+}
+
+pub(crate) async fn run<T: acp::ConnectTo<acp::Client>>(
+    context: GuestContext,
+    input: execution::Input,
+    observer: ObjectRef<Observer>,
+    transport: T,
+) -> Result<()> {
+    let observer = ObserverClient::new(observer.object, context).map_err(foreign)?;
+    let (tx, mut rx) = mpsc::channel(32);
+    let updates = tx.clone();
+    let cancellation = CancellationToken::new();
+    let requests_cancel = cancellation.clone();
+    let cancelled = cancellation.clone();
+    let session_owner = std::sync::Arc::new(std::sync::Mutex::new(None::<SessionId>));
+    let update_owner = session_owner.clone();
+    let permission_owner = session_owner.clone();
+    let connection = acp::Client.v1().name("magumu")
+        .on_receive_notification(
+            async move |notification: SessionNotification, _| {
+                if update_owner.lock().unwrap().as_ref() != Some(&notification.session_id) {
+                    return Err(acp::Error::invalid_params());
+                }
+                updates.send(Event::Update(notification)).await
+                    .map_err(|_| acp::Error::internal_error())
+            }, acp::on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |request: RequestPermissionRequest, responder, cx| {
+                if permission_owner.lock().unwrap().as_ref() != Some(&request.session_id) {
+                    return responder.respond_with_error(acp::Error::invalid_params());
+                }
+                let tx = tx.clone();
+                let cancel = requests_cancel.clone();
+                cx.spawn(async move {
+                    let allow = request.options.iter().find(|option|
+                        option.kind == PermissionOptionKind::AllowOnce)
+                        .map(|option| option.option_id.clone());
+                    let reject = request.options.iter().find(|option|
+                        option.kind == PermissionOptionKind::RejectOnce)
+                        .map(|option| option.option_id.clone());
+                    let (reply, answer) = oneshot::channel();
+                    tx.send(Event::Permission(request, reply)).await
+                        .map_err(|_| acp::Error::internal_error())?;
+                    let outcome = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => RequestPermissionOutcome::Cancelled,
+                        answer = answer => {
+                            let option = if answer.unwrap_or(false) { allow } else { reject };
+                            match option {
+                                Some(option) => RequestPermissionOutcome::Selected(
+                                    SelectedPermissionOutcome::new(option)),
+                                None => RequestPermissionOutcome::Cancelled,
+                            }
+                        }
+                    };
+                    responder.respond(RequestPermissionResponse::new(outcome))
+                })
+            }, acp::on_receive_request!(),
+        )
+        .connect_with(transport, async move |cx| {
+            let initial = cx.send_request(InitializeRequest::new(
+                acp::schema::ProtocolVersion::V1,
+            )).block_task();
+            let initialized = tokio::time::timeout(
+                std::time::Duration::from_secs(30), initial,
+            ).await.map_err(|_| acp::Error::internal_error())??;
+            if initialized.protocol_version != acp::schema::ProtocolVersion::V1 {
+                return Err(acp::Error::invalid_params());
+            }
+            let workspace: std::path::PathBuf = input.workspace.try_into()
+                .map_err(|_| acp::Error::invalid_params())?;
+            let session = cx.send_request(NewSessionRequest::new(workspace))
+                .block_task().await?.session_id;
+            *session_owner.lock().unwrap() = Some(session.clone());
+            let mut prompt = vec![ContentBlock::Text(TextContent::new(
+                format!("{}\n\n{}", input.guidance, input.prompt),
+            ))];
+            for block in input.blocks {
+                match block {
+                    magumu_agent::ContentBlock::Text { text } => {
+                        prompt.push(ContentBlock::Text(TextContent::new(text)));
+                    }
+                    magumu_agent::ContentBlock::Image { image } => {
+                        if !initialized.agent_capabilities.prompt_capabilities.image {
+                            return Err(acp::Error::invalid_params());
+                        }
+                        use base64::Engine;
+                        let bytes = magumu_agent::AttachmentStore::user()
+                            .and_then(|store| store.read(&image))
+                            .map_err(|_| acp::Error::invalid_params())?;
+                        prompt.push(ContentBlock::Image(ImageContent::new(
+                            base64::engine::general_purpose::STANDARD.encode(bytes),
+                            image.mime,
+                        )));
+                    }
+                }
+            }
+            let request = cx.send_request(PromptRequest::new(session.clone(), prompt))
+                .block_task();
+            tokio::pin!(request);
+            let response = tokio::select! {
+                response = &mut request => response?,
+                _ = cancelled.cancelled() => {
+                    cx.send_notification(CancelNotification::new(session))?;
+                    // permission callbacks observe the same token first;
+                    // remote Prompt still owns accepted operations until reply.
+                    tokio::time::timeout(std::time::Duration::from_secs(5), request)
+                        .await.map_err(|_| acp::Error::internal_error())??
+                }
+            };
+            if response.stop_reason != StopReason::EndTurn
+                && response.stop_reason != StopReason::Cancelled {
+                return Err(acp::Error::internal_error());
+            }
+            if response.stop_reason == StopReason::Cancelled {
+                return Err(acp::Error::request_cancelled());
+            }
+            Ok(())
+        });
+    let pump = async {
+        let mut pending = Vec::new();
+        while let Some(event) = rx.recv().await {
+            match event {
+                Event::Update(notification) => update(&observer, notification).await?,
+                Event::Permission(request, answer) => {
+                    let observer = observer.clone();
+                    pending.push(tokio::task::spawn_local(async move {
+                        let fields = request.tool_call.fields;
+                        let kind = fields.kind.map(|kind| format!("{kind:?}"))
+                            .unwrap_or_else(|| "Other".into());
+                        let input = Data::from_json(fields.raw_input
+                            .unwrap_or(serde_json::Value::Null));
+                        let allowed = match input {
+                            Ok(input) => observer.permission(
+                                request.tool_call.tool_call_id.to_string(), kind, input,
+                            ).await.ok().and_then(|result| result.ok()).unwrap_or(false),
+                            Err(_) => false,
+                        };
+                        let _ = answer.send(allowed);
+                    }));
+                }
+            }
+        }
+        for task in pending { let _ = task.await; }
+        Ok::<_, Error>(())
+    };
+    let observe_cancel = async {
+        let _ = observer.cancelled().await;
+        cancellation.cancel();
+    };
+    let driver = async {
+        let finish = async {
+            let result = connection.await;
+            let _ = observer.finish().await;
+            result
+        };
+        let (result, events) = tokio::join!(finish, pump);
+        events?;
+        result.map_err(|error| {
+            if error.code == acp::ErrorCode::REQUEST_CANCELLED { Error::Cancelled }
+            else { Error::Protocol("ACP连接中断；Prompt未重放".into()) }
+        })
+    };
+    tokio::pin!(driver, observe_cancel);
+    let result = tokio::select! {
+        result = &mut driver => result,
+        _ = &mut observe_cancel => driver.await,
+    };
+    result
+}
+
+async fn update(observer: &ObserverClient, notification: SessionNotification)
+    -> Result<()>
+{
+    match notification.update {
+        SessionUpdate::AgentMessageChunk(chunk) => {
+            let ContentBlock::Text(text) = chunk.content else {
+                return Err(Error::Protocol("外部Agent输出了未支持的内容".into()));
+            };
+            observer.text(text.text).await.map_err(foreign)??;
+        }
+        SessionUpdate::ToolCall(call) => {
+            let report = execution::Report {
+                id: call.tool_call_id.to_string(), title: call.title,
+                status: status(call.status),
+                input: Data::from_json(call.raw_input.unwrap_or_default()).map_err(foreign)?,
+                output: Data::from_json(call.raw_output.unwrap_or_default()).map_err(foreign)?,
+            };
+            observer.report(report).await.map_err(foreign)??;
+        }
+        SessionUpdate::ToolCallUpdate(call) => {
+            let report = execution::Report {
+                id: call.tool_call_id.to_string(),
+                title: call.fields.title.unwrap_or_else(|| "远端操作".into()),
+                status: status(call.fields.status.unwrap_or_default()),
+                input: Data::from_json(call.fields.raw_input.unwrap_or_default())
+                    .map_err(foreign)?,
+                output: Data::from_json(call.fields.raw_output.unwrap_or_default())
+                    .map_err(foreign)?,
+            };
+            observer.report(report).await.map_err(foreign)??;
+        }
+        // Thinking/config/plan are not local execution evidence.
+        _ => {}
+    }
+    Ok(())
+}
+
+fn status(status: ToolCallStatus) -> String {
+    match status {
+        ToolCallStatus::Completed => "completed",
+        ToolCallStatus::Failed => "failed",
+        ToolCallStatus::InProgress => "in_progress",
+        _ => "pending",
+    }.into()
+}
+
+fn foreign(error: composition_compat::Error) -> Error {
+    Error::Protocol(error.to_string())
+}

@@ -8,12 +8,13 @@ magumu_agent.workspace = true
 composition_host.workspace = true
 composition_compat.workspace = true
 agent-client-protocol = { version = "=5.6.1", features = ["stdio"] }
-tokio = { workspace = true, features = ["io-util", "io-std"] }
+tokio = { workspace = true, features = ["io-util", "io-std", "process"] }
 tokio-util = { workspace = true, features = ["compat"] }
 base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 futures-util = { workspace = true, features = ["io"] }
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

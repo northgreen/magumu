@@ -201,18 +201,16 @@ mod tests {
         let mut snapshot = Snapshot::default();
         snapshot.agents.insert(
             1,
-            Agent {
-                id: 1,
-                name: "reader".into(),
-                role: "reader".into(),
-                model: "local".into(),
-                workspace: "/tmp".into(),
-                session: 1,
-                current: None,
-                queue: vec![],
-                revision: 0,
-                enabled: true,
-            },
+            Agent { backend: None, id: 1,
+            name: "reader".into(),
+            role: "reader".into(),
+            model: "local".into(),
+            workspace: "/tmp".into(),
+            session: 1,
+            current: None,
+            queue: vec![],
+            revision: 0,
+            enabled: true, },
         );
         let mut ui = Ui::new(snapshot);
         ui.context_status = Some(ContextStatus {

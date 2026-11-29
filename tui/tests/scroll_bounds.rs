@@ -6,18 +6,16 @@ fn setup() -> (Ui, Terminal<TestBackend>) {
     let mut snapshot = Snapshot::default();
     snapshot.agents.insert(
         1,
-        Agent {
-            id: 1,
-            name: "scroll".into(),
-            role: "reviewer".into(),
-            model: "demo".into(),
-            workspace: ".".into(),
-            session: 1,
-            current: None,
-            queue: vec![],
-            revision: 0,
-            enabled: true,
-        },
+        Agent { backend: None, id: 1,
+        name: "scroll".into(),
+        role: "reviewer".into(),
+        model: "demo".into(),
+        workspace: ".".into(),
+        session: 1,
+        current: None,
+        queue: vec![],
+        revision: 0,
+        enabled: true, },
     );
     snapshot.sessions.insert(
         1,

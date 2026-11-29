@@ -8,6 +8,7 @@ mod declaration_tests;
 /// 各 Agent 子系统的独立配置声明，不依赖应用聚合 Config。
 pub mod declarations;
 mod document;
+pub mod external;
 mod providers;
 pub(crate) mod retry;
 pub use retry::RetryRule;

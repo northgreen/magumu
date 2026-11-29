@@ -55,6 +55,7 @@ async fn run() -> Result<()> {
     let mut bindings = magumu_tui::Bindings::default();
     let mut headless = false;
     let mut acp_stdio = false;
+    let mut external_agent = None;
     let mut prompt = "Inspect this workspace".to_string();
     let mut log_directory = None;
     let mut no_log = false;
@@ -128,6 +129,10 @@ async fn run() -> Result<()> {
             }
             "--headless" => headless = true,
             "--acp-stdio" => acp_stdio = true,
+            "--external-agent" => {
+                external_agent = Some(args.next().ok_or_else(||
+                    Error::Configuration("--external-agent 提供者名称".into()))?);
+            }
             "--prompt" => {
                 prompt = args
                     .next()
@@ -143,6 +148,7 @@ async fn run() -> Result<()> {
                     "模型候选：models list|discover --provider NAME [--config FILE]\n",
                     "[--journal PATH | --memory] [--keys FILE] [--headless]\n",
                     "--acp-stdio：ACP v1独占stdio，无TUI；cwd限制到workspace\n",
+                    "--external-agent 名称：明确启动受信外部stdio Agent\n",
                     "[--prompt TEXT] [--trust-project]\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
                     "来源：--config-sources · --instruction-sources（查询后退出）\n",
@@ -274,6 +280,12 @@ async fn run() -> Result<()> {
         sources::context::install(&application).await?;
         let config = configuration.bootstrap(loaded.config).await?;
         config.validate()?;
+        if external_agent.is_some() && requested_model.is_some() {
+            return Err(Error::Configuration(
+                "外部Agent的模型由其会话管理，不能使用--model".into(),
+            ));
+        }
+        magumu_acp::backend::install(&application, &config.external_agents).await?;
         let theme = config.theme.clone();
         let images = configuration.images().await?;
         // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
@@ -365,6 +377,7 @@ async fn run() -> Result<()> {
             .await?;
         // 候选模型全部发布后再解析恢复身份，准备中的组件不会被判成缺失。
         for agent in snapshot.agents.values() {
+            if agent.backend.is_some() { continue; }
             match client
                 .command(Command::ChangeModel {
                     agent: agent.id,
@@ -377,6 +390,13 @@ async fn run() -> Result<()> {
             }
         }
         snapshot = client.snapshot().await?;
+        if let Some(backend) = external_agent {
+            client.command(Command::CreateExternalAgent {
+                name: "ACP".into(), role: default_role.clone(), backend,
+                workspace: default_workspace.clone(),
+            }).await?;
+            snapshot = client.snapshot().await?;
+        }
         if snapshot.agents.is_empty() && !acp_stdio {
             client
                 .command(Command::CreateAgent {

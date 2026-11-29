@@ -304,6 +304,9 @@ impl Worker {
         Ok(next)
     }
     pub(crate) async fn loop_run(&self) -> Result<()> {
+        if self.agent.backend.is_some() {
+            return super::external::run(self).await;
+        }
         let mut seen_calls = std::collections::BTreeSet::new();
         for _ in 0..self.max_steps {
             crate::resources::boundary(self).await?;

@@ -55,6 +55,9 @@ impl Engine {
             .agents
             .get(&agent)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
+        if owner.backend.is_some() {
+            return Ok(());
+        }
         let choice = self.select_model(Some(&owner.model))?;
         if owner.model != choice.resolved {
             let owner = self.snapshot.agents.get_mut(&agent).unwrap();

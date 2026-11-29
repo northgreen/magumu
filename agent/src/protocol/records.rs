@@ -26,7 +26,8 @@ wire_struct!(catalog_metadata, Metadata, "agent.catalog_metadata", {
 wire_struct!(resolved_metadata, ResolvedMetadata, "agent.resolved_model_metadata", {
     metadata: Metadata, sources: BTreeMap<String, String>,
 });
-wire_struct!(agent, Agent, "agent.agent", {
+wire_struct!(agent, Agent, "agent.agent", version = 2, {
+    backend: Option<String>,
     id: Id, name: String, role: String, model: String, workspace: PathBuf,
     session: Id, current: Option<Id>, queue: Vec<Id>, revision: u64, enabled: bool,
 });
