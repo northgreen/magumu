@@ -2106,6 +2106,7 @@ dependencies = [
  "composition_host",
  "composition_native",
  "core",
+ "futures-util",
  "image",
  "libc",
  "magumu_acp",
@@ -2113,6 +2114,8 @@ dependencies = [
  "magumu_i18n",
  "magumu_knowledge",
  "magumu_mcp",
+ "magumu_mcp_protocol",
+ "magumu_tool_presenter",
  "magumu_tui",
  "reqwest 0.12.28",
  "rusqlite",
@@ -2179,20 +2182,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "magumu_diagram_worker"
+name = "magumu_diagram_protocol"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
+ "libc",
+ "unicode-width 0.2.3",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "magumu_diagram_worker"
+version = "0.1.0"
+dependencies = [
  "composition_host",
  "figurehead",
- "libc",
+ "magumu_diagram_protocol",
  "magumu_tui",
  "tokio",
  "tokio-util",
  "tracing",
  "unicode-segmentation",
  "unicode-width 0.2.3",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2239,6 +2250,7 @@ dependencies = [
  "image",
  "libc",
  "magumu_agent",
+ "magumu_mcp_protocol",
  "oauth2",
  "reqwest 0.13.5",
  "rmcp",
@@ -2254,15 +2266,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "magumu_tool_presenter"
+name = "magumu_mcp_protocol"
 version = "0.1.0"
 dependencies = [
  "composition_compat",
- "libc",
  "magumu_agent",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
- "tokio",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "magumu_syntax_engine"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "magumu_tool_presenter",
+ "serde_json",
  "tree-sitter-bash",
  "tree-sitter-highlight",
  "tree-sitter-javascript",
@@ -2274,10 +2295,45 @@ dependencies = [
 ]
 
 [[package]]
-name = "magumu_tool_presenter_module"
+name = "magumu_syntax_module"
 version = "0.1.0"
 dependencies = [
  "composition_native",
+ "magumu_syntax_engine",
+]
+
+[[package]]
+name = "magumu_theme_module"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_native",
+ "magumu_agent",
+ "magumu_tui",
+ "ratatui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "magumu_tool_presenter"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "libc",
+ "magumu_agent",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "magumu_tool_presenter_module"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_native",
+ "magumu_syntax_engine",
  "magumu_tool_presenter",
 ]
 
@@ -2296,8 +2352,10 @@ dependencies = [
  "image",
  "libc",
  "magumu_agent",
- "magumu_diagram_worker",
+ "magumu_diagram_protocol",
  "magumu_i18n",
+ "magumu_syntax_engine",
+ "magumu_theme_module",
  "magumu_tool_presenter",
  "proptest",
  "pulldown-cmark",
@@ -2313,6 +2371,31 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width 0.2.3",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "magumu_vcs_module"
+version = "0.1.0"
+dependencies = [
+ "composition_native",
+ "magumu_vcs_provider",
+]
+
+[[package]]
+name = "magumu_vcs_provider"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_host",
+ "composition_native",
+ "futures-util",
+ "libc",
+ "magumu_agent",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

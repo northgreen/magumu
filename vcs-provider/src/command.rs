@@ -192,7 +192,7 @@ impl Process {
         {
             // SAFETY: 此 PID 是本方法创建的独立进程组，负号仅指定该组。
             unsafe {
-                nix::libc::kill(-(self.id as i32), nix::libc::SIGKILL);
+                libc::kill(-(self.id as i32), libc::SIGKILL);
             }
         }
         #[cfg(windows)]

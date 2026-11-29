@@ -78,7 +78,14 @@ impl Connection {
 }
 
 /// HTTP连接声明；URL禁止内嵌凭据，Bearer只能使用环境引用。
-#[derive(Clone, Deserialize, Serialize, JsonSchema, composition_compat::ComponentValue)]
+#[derive(
+    Clone,
+    Deserialize,
+    Serialize,
+    JsonSchema,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
 #[component_value(name = "mcp.http_settings", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct HttpSettings {
@@ -112,7 +119,14 @@ impl std::fmt::Debug for HttpSettings {
 
 /// MCP生命周期：旧版握手与逐请求发现协议明确区分。
 #[derive(
-    Clone, Debug, Default, Deserialize, Serialize, JsonSchema, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    Deserialize,
+    Serialize,
+    JsonSchema,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "mcp.lifecycle", version = 1)]
 #[serde(rename_all = "snake_case")]

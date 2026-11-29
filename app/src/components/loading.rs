@@ -42,7 +42,7 @@ pub(super) async fn prepare(
     migrations: &[migration::Migration],
     expected_code: Option<&str>,
 ) -> Result<Prepared> {
-    config.validate_for_profile(grant.is_some())?;
+    official::validate(&config, grant.is_some())?;
     let authority_scope = if let Some(grant) = &grant {
         let scope = application
             .scope_root(format!("authority:{}", config.name), vec![])

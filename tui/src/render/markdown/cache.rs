@@ -22,6 +22,7 @@ struct Entry {
 }
 #[derive(Default)]
 struct Cache {
+    syntax: String,
     entries: VecDeque<Arc<Entry>>,
     // 超预算项与本批被淘汰项仅由Prepared持有；全局只有弱引用
     pending: Vec<Weak<Entry>>,
@@ -38,6 +39,7 @@ fn cache() -> &'static Mutex<Cache> {
     CACHE.get_or_init(|| Mutex::new(Cache::default()))
 }
 pub(crate) fn release_owner(owner: u64) {
+    super::highlight::release_owner(owner);
     let mut cache = cache().lock().expect("markdown cache");
     cache.entries.retain(|entry| entry.source.owner != owner);
     cache.pending.retain(|entry| {
@@ -206,17 +208,27 @@ pub(crate) fn ready(source: &str, live: bool, owner: u64) -> Arc<Vec<NativeBlock
 pub(crate) async fn prepare(sources: Vec<Source>) -> magumu_agent::Result<Prepared> {
     prepare_guarded(sources, None).await
 }
+#[cfg(test)]
 pub(crate) async fn prepare_guarded(
     sources: Vec<Source>,
     preparation: Option<crate::diagram::Preparation>,
+) -> magumu_agent::Result<Prepared> {
+    prepare_syntax(sources, preparation, Arc::default()).await
+}
+pub(crate) async fn prepare_syntax(
+    sources: Vec<Source>,
+    preparation: Option<crate::diagram::Preparation>,
+    syntax: super::highlight::Snapshot,
 ) -> magumu_agent::Result<Prepared> {
     let (entries, missing) = plan_sources(sources);
     if missing.is_empty() {
         return Ok(Prepared { _entries: entries });
     }
-    tokio::task::spawn_blocking(move || prepare_missing(entries, missing, preparation))
-        .await
-        .map_err(|error| magumu_agent::Error::Protocol(format!("Markdown排版任务失败：{error}")))
+    tokio::task::spawn_blocking(move || {
+        super::highlight::with_snapshot(syntax, || prepare_missing(entries, missing, preparation))
+    })
+    .await
+    .map_err(|error| magumu_agent::Error::Protocol(format!("Markdown排版任务失败：{error}")))
 }
 /// backend绑定core提供者代次；替换后不能沿用仅正文相同的旧几何
 pub(crate) async fn prepare_renderer(
@@ -225,6 +237,7 @@ pub(crate) async fn prepare_renderer(
     backend: String,
     options: crate::diagram::Options,
     preparation: crate::diagram::Preparation,
+    syntax: super::highlight::Snapshot,
 ) -> magumu_agent::Result<Prepared> {
     let generation = select_backend(backend);
     let (entries, missing) = plan_sources(sources);
@@ -264,7 +277,9 @@ pub(crate) async fn prepare_renderer(
     tokio::task::spawn_blocking(move || {
         let mut entries = entries;
         for source in missing {
-            let blocks = render_diagrams(&source.text, source.live, Some(diagrams.clone()));
+            let blocks = super::highlight::with_snapshot(syntax.clone(), || {
+                render_diagrams(&source.text, source.live, Some(diagrams.clone()))
+            });
             let mut cache = cache().lock().expect("markdown cache");
             if cache.generation != generation || !preparation.accepts() {
                 break;
@@ -286,6 +301,17 @@ pub(super) fn select_backend(backend: String) -> u64 {
         cache.generation += 1;
     }
     cache.generation
+}
+pub(crate) fn select_syntax(identity: &str) {
+    let mut cache = cache().lock().expect("markdown cache");
+    if cache.syntax == identity {
+        return;
+    }
+    cache.syntax = identity.into();
+    cache.entries.clear();
+    cache.pending.clear();
+    cache.bytes = 0;
+    cache.generation += 1;
 }
 fn closed_diagrams(texts: Vec<String>) -> std::collections::BTreeSet<String> {
     let mut sources = std::collections::BTreeSet::new();

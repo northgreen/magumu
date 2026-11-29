@@ -1,3 +1,4 @@
+use composition_compat::ExportObject;
 use magumu_agent::*;
 use magumu_tui::{
     Bindings,
@@ -27,6 +28,15 @@ impl Fixture {
         )
         .unwrap();
         let desktop = DesktopSession::mount(&client, Bindings::default())
+            .await
+            .unwrap();
+        app.install_in::<magumu_syntax_engine::Syntax>(
+            &desktop.owner_context(),
+            magumu_syntax_engine::SyntaxInputs {},
+        )
+        .await
+        .unwrap();
+        app.install_in::<OfficialCatalog>(&desktop.owner_context(), OfficialCatalogInputs {})
             .await
             .unwrap();
         Self {
@@ -77,6 +87,23 @@ impl Fixture {
         self.app.shutdown().await.unwrap();
         assert_eq!(self.app.executor().live_endpoints(), 0);
     }
+}
+
+#[derive(composition_host::Component)]
+#[component(
+    contracts=vec![magumu_tui::components::theme_catalog::ThemeCatalog::contract()],
+    exports=export_catalog
+)]
+struct OfficialCatalog {}
+
+fn export_catalog(
+    _instance: Rc<OfficialCatalog>,
+    owner: composition_compat::GuestContext,
+    executor: composition_compat::LocalExecutor,
+) -> composition_compat::Result<Vec<composition_compat::Object>> {
+    use magumu_tui::components::theme_catalog::ThemeCatalog;
+    let catalog = Rc::new(ThemeCatalog::new(Rc::new(magumu_theme_module::theme)));
+    Ok(vec![catalog.export(&executor, owner)?])
 }
 pub fn positions(cells: &Buffer, label: &str) -> Vec<(u16, u16)> {
     let mut positions = vec![];

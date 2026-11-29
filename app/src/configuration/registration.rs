@@ -23,7 +23,7 @@ pub struct InstalledConfiguration {
     clipboard: ConfigRef<magumu_tui::configuration::ClipboardSettings>,
     images: ConfigRef<magumu_tui::configuration::ImageSettings>,
     localization: ConfigRef<magumu_i18n::Settings>,
-    mcp: ConfigRef<magumu_mcp::Settings>,
+    mcp: ConfigRef<magumu_mcp_protocol::Settings>,
 }
 impl InstalledConfiguration {
     /// 读取本地化所有者的语言与显式资源文件，不读取角色或模型配置。
@@ -44,7 +44,7 @@ impl InstalledConfiguration {
         Ok(self.images.read().await.map_err(bridge)?.value)
     }
     /// 读取MCP组件自带Schema约束的独立配置段。
-    pub async fn mcp(&self) -> Result<magumu_mcp::Settings> {
+    pub async fn mcp(&self) -> Result<magumu_mcp_protocol::Settings> {
         Ok(self.mcp.read().await.map_err(bridge)?.value)
     }
     /// 只读取 Skills 所有者的限域设置，不扩展中央 Config。
@@ -132,7 +132,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 None if id == "localization" => {
                     serde_json::to_value(magumu_i18n::Settings::default())?
                 }
-                None if id == "mcp" => serde_json::to_value(magumu_mcp::Settings::default())?,
+                None if id == "mcp" => {
+                    serde_json::to_value(magumu_mcp_protocol::Settings::default())?
+                }
                 None if id == "network_audit" => {
                     serde_json::to_value(magumu_agent::network_audit::Settings::default())?
                 }

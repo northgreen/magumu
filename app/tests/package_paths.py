@@ -1,25 +1,34 @@
-"""双产物脚本的路径合同；只运行假cargo，不构建或执行Windows程序。"""
+"""真实 PowerShell 的清单与路径合同；使用假 cargo，不冒充 Windows 实机。"""
 
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "package.ps1"
-# 假cargo仍检查完整参数；Mutex、复制和路径解析由真实PowerShell执行。
+APP = Path(__file__).resolve().parents[1]
+SCRIPT = APP / "package.ps1"
+SPECIFICATION = json.loads((APP / "distribution.json").read_text())
+PACKAGES = " ".join("-p " + name for name in SPECIFICATION["packages"])
 COMMAND = """
 $ErrorActionPreference = 'Stop'
+function git {
+    if (($args -join ' ') -ne 'rev-parse --path-format=absolute --git-common-dir') {
+        throw 'unexpected git arguments'
+    }
+    $global:LASTEXITCODE = 0
+    return (Join-Path $env:PACKAGE_TEST_ROOT '.git')
+}
 function cargo {
     $Command = $args -join ' '
-    if ($Command -match
-        '^build --profile (dev|release) -p magumu -p magumu_diagram_worker --bins$') {
+    if ($Command -eq "build --profile $env:MAGUMU_PROFILE $env:PACKAGE_TEST_PACKAGES") {
         $global:LASTEXITCODE = 0
         return
     }
-    # PowerShell函数把--当成解析分隔符，不把它留在$args；真实native cargo仍接收它。
+    # PowerShell 函数消费 -- 分隔符；native cargo 接收完整 argv。
     if ($Command -notmatch '^run --profile (dev|release) -p magumu config (schema|docs) ') {
         throw "unexpected cargo arguments: $Command"
     }
@@ -40,13 +49,24 @@ function cargo {
 Set-Location -LiteralPath $env:PACKAGE_TEST_CALLER
 & $env:PACKAGE_TEST_SCRIPT -Destination $env:PACKAGE_TEST_DESTINATION
 """
-BINARIES = ("magumu.exe", "magumu-diagram-worker.exe")
+SUFFIX = ".exe" if sys.platform == "win32" else ""
+BINARIES = tuple(name + SUFFIX for name in SPECIFICATION["binaries"])
+
+
+def library_name(name):
+    """夹具按当前平台生成文件名，内容明确是假产物。"""
+    if sys.platform == "win32":
+        return name + ".dll"
+    if sys.platform == "darwin":
+        return "lib" + name + ".dylib"
+    return "lib" + name + ".so"
 
 
 def prepare_repository(root):
-    """创建含空格与元字符的假仓库和双产物，不运行真实cargo。"""
+    """复制真实发布规格和资源，二进制仅作为复制路径的文字夹具。"""
     (root / "app").mkdir(parents=True)
-    shutil.copyfile(SCRIPT, root / "app/package.ps1")
+    for name in ("package.ps1", "distribution.json", "release_inventory.py"):
+        shutil.copyfile(APP / name, root / "app" / name)
     for entry in (
         "agent/src/lib.rs",
         "tui/src/lib.rs",
@@ -54,87 +74,120 @@ def prepare_repository(root):
         "app/src/main.rs",
         "diagram-worker/src/lib.rs",
         "diagram-worker/src/main.rs",
+        "language-lua/src/lib.rs",
+        "tool-presenter-module/src/lib.rs",
+        "theme-module/src/lib.rs",
+        "syntax-engine/src/lib.rs",
+        "syntax-module/src/lib.rs",
+        "vcs-provider/src/lib.rs",
+        "vcs-module/src/lib.rs",
     ):
         path = root / entry
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    (root / "app/config.example.json").write_text(
-        '{"version":2}',
-        encoding="utf-8",
-    )
+    for resource in SPECIFICATION["resources"]:
+        source = APP.parent / resource["source"]
+        destination = root / resource["source"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, destination)
+        else:
+            shutil.copyfile(source, destination)
+    for pattern in SPECIFICATION["documents"]:
+        for source in APP.parent.glob(pattern):
+            destination = root / source.relative_to(APP.parent)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+    modules = [library_name(module["name"]) for module in SPECIFICATION["modules"]]
     for profile in ("debug", "release"):
-        artifact = root / "output space & literal" / profile
+        artifact = root / "target" / profile
         artifact.mkdir(parents=True)
-        for name in BINARIES:
+        for name in (*BINARIES, *modules):
             (artifact / name).write_text(name, encoding="utf-8")
 
 
-@unittest.skipUnless(shutil.which("pwsh"), "需要PowerShell解析和执行脚本")
+@unittest.skipUnless(shutil.which("pwsh"), "需要 PowerShell 解析和执行脚本")
 class PackagePaths(unittest.TestCase):
-    """真实PowerShell执行打包脚本，所有文件由addCleanup回收。"""
+    """PowerShell 和发布解析器真实执行，cargo 以有断言的函数替代。"""
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="next package & ")
+        temporary = tempfile.TemporaryDirectory(prefix="magumu package & ")
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name)
         root = base / "repository space"
         self.caller = base / "caller space"
         self.caller.mkdir()
         prepare_repository(root)
-        self.env = os.environ.copy()
-        self.env["PACKAGE_TEST_SCRIPT"] = str(root / "app/package.ps1")
-        self.env["PACKAGE_TEST_CALLER"] = str(self.caller)
-        self.env["CARGO_TARGET_DIR"] = "output space & literal"
+        self.env = {
+            **os.environ,
+            "PACKAGE_TEST_SCRIPT": str(root / "app/package.ps1"),
+            "PACKAGE_TEST_CALLER": str(self.caller),
+            "PACKAGE_TEST_ROOT": str(root),
+            "PACKAGE_TEST_PACKAGES": PACKAGES,
+            "CARGO_TARGET_DIR": "target",
+        }
 
     def test_destination_and_target_with_spaces(self):
-        # 调用目录与仓库分离，检测Push-Location改变相对安装路径的问题。
         for profile in ("dev", "release"):
             for absolute in (False, True):
                 with self.subTest(profile=profile, absolute=absolute):
-                    self.check_install(profile, absolute)
+                    self.check_package(profile, absolute)
 
-    def check_install(self, profile, absolute):
-        """核对相对/绝对安装目录与相对target，并逐字比较复制产物。"""
+    def check_package(self, profile, absolute):
+        """核对相对/绝对安装目录，模块清单和真实资源的完整复制。"""
         name = f"install space & [literal] {profile} {absolute}"
         destination = self.caller / name
         self.env["MAGUMU_PROFILE"] = profile
-        self.env["PACKAGE_TEST_DESTINATION"] = (
-            str(destination) if absolute else name
-        )
+        self.env["PACKAGE_TEST_DESTINATION"] = str(destination) if absolute else name
         result = subprocess.run(
             ["pwsh", "-NoProfile", "-NonInteractive", "-Command", COMMAND],
             env=self.env,
             text=True,
             capture_output=True,
             timeout=30,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(destination.is_dir(), result.stdout)
-        self.assertEqual(
-            sorted(p.name for p in destination.iterdir()),
-            sorted(["config.example.json", "schema", "reference", *BINARIES]),
-        )
-        self.assertEqual(
-            json.loads((destination / "config.example.json").read_text()),
-            {"version": 2},
-        )
+        document = json.loads((destination / "release-manifest.json").read_text())
+        self.assertEqual(document["format"], 1)
+        self.assertEqual(len(document["modules"]), len(SPECIFICATION["modules"]))
         for binary in BINARIES:
             self.assertEqual((destination / binary).read_text(), binary)
+        for module in document["modules"]:
+            self.assertEqual(
+                (destination / module["path"]).read_text(),
+                library_name(module["name"]),
+            )
         self.assertEqual(
             sorted(path.name for path in (destination / "schema").iterdir()),
-            [f"{section}.schema.json" for section in
-             ["agent", "application", "keymap", "knowledge", "skills", "startup", "theme"]],
+            [
+                f"{section}.schema.json"
+                for section in (
+                    "agent",
+                    "application",
+                    "keymap",
+                    "knowledge",
+                    "skills",
+                    "startup",
+                    "theme",
+                )
+            ],
         )
-        self.assertIn("reference", (destination / "reference/configuration.md").read_text())
+        self.assertIn(
+            "reference", (destination / "reference/configuration.md").read_text()
+        )
+        runtime = json.loads((destination / "components/lua-runtime.json").read_text())
+        self.assertEqual(
+            (destination / "components" / runtime["path"]).resolve(),
+            destination / "modules" / library_name("composition_language_lua"),
+        )
 
     def test_no_shell_string_execution(self):
-        # 静态合同：参数原样传递，禁止拼接shell命令字符串。
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertNotIn("Invoke-Expression", source)
         self.assertNotIn("cmd /c", source)
-        self.assertIn("& cargo build --profile $Profile", source)
-        self.assertIn("'magumu.exe', 'magumu-diagram-worker.exe'", source)
-        self.assertIn("Copy-Item -LiteralPath", source)
+        self.assertIn("& cargo build --profile $Profile @PackageArguments", source)
+        self.assertIn("app/release_inventory.py", source)
         self.assertIn("-p magumu -- config schema", source)
         self.assertIn("-p magumu -- config docs", source)
 

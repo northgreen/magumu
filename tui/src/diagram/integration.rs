@@ -10,9 +10,11 @@ pub(crate) async fn prepare_markdown(
     source_detail: bool,
     preparation: super::Preparation,
 ) -> magumu_agent::Result<markdown::Prepared> {
+    let (syntax_identity, syntax) = markdown::prepare_syntax(application, parent, &sources).await?;
     let (sources, needs_renderer) = markdown::needs_renderer(sources).await?;
     if !needs_renderer {
-        return markdown::prepare_guarded(sources, Some(preparation)).await;
+        markdown::select_syntax(&syntax_identity);
+        return markdown::prepare_with_syntax(sources, Some(preparation), syntax).await;
     }
     let provider = application
         .provider(super::INTERFACE)
@@ -22,12 +24,13 @@ pub(crate) async fn prepare_markdown(
         return markdown::prepare_renderer(
             sources,
             None,
-            "unavailable".into(),
+            format!("unavailable/{syntax_identity}"),
             super::Options {
                 source_detail,
                 ..Default::default()
             },
             preparation,
+            syntax,
         )
         .await;
     }
@@ -45,9 +48,10 @@ pub(crate) async fn prepare_markdown(
         let prepared = markdown::prepare_renderer(
             sources,
             Some(&client),
-            format!("{provider:?}/{source_detail}"),
+            format!("{provider:?}/{source_detail}/{syntax_identity}"),
             options,
             preparation,
+            syntax,
         )
         .await?;
         if application

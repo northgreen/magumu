@@ -5,6 +5,7 @@ pub mod document;
 mod highlight;
 #[cfg(test)]
 mod page_tests;
+pub mod syntax;
 mod text;
 mod worker;
 use composition_compat::{Component, component_interface};
@@ -20,18 +21,20 @@ use std::{
 type Engine = Arc<Mutex<RefCell<highlight::Engine>>>;
 
 static HIGHLIGHTS: AtomicU64 = AtomicU64::new(0);
-fn record_highlight() {
-    HIGHLIGHTS.fetch_add(1, Ordering::Relaxed);
-}
-/// 当前映像实际执行的 Tree-sitter 高亮次数，不包含缓存命中
+/// 最小宿主的本地引擎计数；此 crate 已无 grammar，固定保持零。
+/// 外置语法调用由 TUI 的 statistics.highlight 单独计数。
 pub fn highlight_count() -> u64 {
     HIGHLIGHTS.load(Ordering::Relaxed)
 }
-/// 复用静态 grammar/query；未知语言返回 None
-pub fn highlight_configuration(
-    name: &str,
-) -> Option<tree_sitter_highlight::HighlightConfiguration> {
-    highlight::configuration(name)
+/// 受管有限计算线程，取消和返回前始终回收线程。
+pub async fn compute<T: Send + 'static>(
+    work: impl FnOnce() -> composition_compat::Result<T> + Send + 'static,
+) -> composition_compat::Result<T> {
+    worker::run(work).await
+}
+/// 将任意文本转成可安全显示的数据，不执行控制字符。
+pub fn safe_text(text: &str) -> String {
+    safe(text)
 }
 /// 完整代码着色；超过既有 64KiB 预算只降级样式，不裁剪正文
 pub fn highlight_code(source: &str, language: &str) -> Vec<DocumentLine> {
@@ -70,6 +73,29 @@ impl ToolPresenter {
 /// 不在此校验传输预算；接收端仍执行自身的文档校验
 pub fn project_document(source: &ToolExecution, mode: Mode) -> Document {
     project_with(source, mode, highlight::code)
+}
+/// 外置展示器复用同一工具投影，只注入拥有型语法结果。
+pub async fn project_highlighted<H>(
+    request: Request,
+    mut highlighter: H,
+) -> composition_compat::Result<Document>
+where
+    H: FnMut(&str, &str) -> Vec<DocumentLine> + Send + 'static,
+{
+    request.validate().map_err(foreign)?;
+    compute(move || {
+        Ok(project_with(
+            &request.execution,
+            request.mode,
+            |source, name| {
+                highlighter(source, name)
+                    .into_iter()
+                    .map(text::Line::from)
+                    .collect()
+            },
+        ))
+    })
+    .await
 }
 fn project_with(
     source: &ToolExecution,

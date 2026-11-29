@@ -1,0 +1,20 @@
+[package]
+name = "magumu_diagram_protocol"
+version.workspace = true
+edition.workspace = true
+
+[features]
+component = ["dep:composition_compat"]
+
+[dependencies]
+composition_compat = { workspace = true, optional = true }
+unicode-width.workspace = true
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

@@ -1,4 +1,4 @@
-# Windows双产物打包；路径由PowerShell原样传递，不拼接shell命令
+# 与Unix入口共用发布清单，原样传递路径；不执行提权或shell字符串。
 param([Parameter(Mandatory = $true)][string]$Destination)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
@@ -9,10 +9,8 @@ if ($Profile -notin @('dev', 'release')) {
     throw 'MAGUMU_PROFILE只接受dev或release'
 }
 $Artifact = if ($Profile -eq 'dev') { 'debug' } else { 'release' }
-# 安装目录相对调用者解析；后续切到仓库根只影响Cargo与相对target目录。
 $Destination = $ExecutionContext.SessionState.Path.
     GetUnresolvedProviderPathFromPSPath($Destination)
-# 所有Windows工作树共享命名锁，覆盖构建与复制，避免复制时被其他构建覆盖
 $Mutex = [Threading.Mutex]::new($false, 'magumu-integration-cargo')
 $Locked = $false
 $Stage = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
@@ -20,20 +18,43 @@ Push-Location $Root
 try {
     try { $Locked = $Mutex.WaitOne() }
     catch [Threading.AbandonedMutexException] {
-        # 异常表示前一持有者退出，本进程已经取得互斥锁
         $Locked = $true
     }
-    $Target = if ($env:CARGO_TARGET_DIR) {
-        $env:CARGO_TARGET_DIR
-    } else { Join-Path $Root 'target' }
+    $Common = & git rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE -ne 0) { throw '无法解析共享仓库目录' }
+    $Shared = [IO.Path]::GetFullPath((Join-Path (Split-Path $Common) 'target'))
+    $Target = $Shared
+    if ($env:CARGO_TARGET_DIR) {
+        $Target = $env:CARGO_TARGET_DIR
+        if (-not [IO.Path]::IsPathRooted($Target)) {
+            $Target = Join-Path $Root $Target
+        }
+        $Target = [IO.Path]::GetFullPath($Target)
+    }
+    if ($Target -ne $Shared) { throw 'CARGO_TARGET_DIR必须使用唯一根target' }
+    $Volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root))
+    if ($Volume.AvailableFreeSpace -lt 10GB) {
+        throw '构建需要至少10 GiB可用空间'
+    }
+    $env:CARGO_TARGET_DIR = $Target
+    $env:CARGO_BUILD_JOBS = '1'
+    $Specification = Get-Content -LiteralPath `
+        (Join-Path $Root 'app/distribution.json') -Raw | ConvertFrom-Json
+    $PackageArguments = @()
+    foreach ($Package in $Specification.packages) {
+        $PackageArguments += @('-p', $Package)
+    }
     foreach ($Entry in @('agent/src/lib.rs', 'tui/src/lib.rs',
         'app/src/lib.rs', 'app/src/main.rs',
-        'diagram-worker/src/lib.rs', 'diagram-worker/src/main.rs')) {
-        (Get-Item $Entry).LastWriteTimeUtc = [DateTime]::UtcNow
+        'diagram-worker/src/lib.rs', 'diagram-worker/src/main.rs',
+        'language-lua/src/lib.rs', 'tool-presenter-module/src/lib.rs',
+        'theme-module/src/lib.rs', 'syntax-engine/src/lib.rs',
+        'syntax-module/src/lib.rs', 'vcs-provider/src/lib.rs',
+        'vcs-module/src/lib.rs')) {
+        (Get-Item -LiteralPath $Entry).LastWriteTimeUtc = [DateTime]::UtcNow
     }
-    & cargo build --profile $Profile -p magumu `
-        -p magumu_diagram_worker --bins
-    if ($LASTEXITCODE -ne 0) { throw '应用与图表worker构建失败' }
+    & cargo build --profile $Profile @PackageArguments
+    if ($LASTEXITCODE -ne 0) { throw '官方发布物构建失败' }
     & cargo run --profile $Profile -p magumu -- config schema `
         --out (Join-Path $Stage 'schema/application.schema.json')
     if ($LASTEXITCODE -ne 0) { throw '应用Schema导出失败' }
@@ -46,17 +67,13 @@ try {
     & cargo run --profile $Profile -p magumu -- config docs `
         --out (Join-Path $Stage 'reference')
     if ($LASTEXITCODE -ne 0) { throw '配置参考导出失败' }
-    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-    foreach ($Binary in @('magumu.exe', 'magumu-diagram-worker.exe')) {
-        Copy-Item -LiteralPath (Join-Path $Target "$Artifact/$Binary") `
-            -Destination $Destination
-    }
-    Copy-Item -LiteralPath (Join-Path $Root 'app/config.example.json') `
-        -Destination $Destination
-    Copy-Item -LiteralPath (Join-Path $Stage 'schema') `
-        -Destination $Destination -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $Stage 'reference') `
-        -Destination $Destination -Recurse -Force
+    $Python = if (Get-Command python3 -ErrorAction SilentlyContinue) {
+        'python3'
+    } else { 'python' }
+    & $Python (Join-Path $Root 'app/release_inventory.py') package `
+        --root $Root --artifacts (Join-Path $Target $Artifact) `
+        --generated $Stage --destination $Destination
+    if ($LASTEXITCODE -ne 0) { throw '官方清单装配或发布校验失败' }
 } finally {
     try {
         if (Test-Path -LiteralPath $Stage) {
@@ -68,4 +85,4 @@ try {
         $Mutex.Dispose()
     }
 }
-Write-Output "应用、worker、Schema与配置参考已写入：$Destination"
+Write-Output "官方发布物与校验清单已写入：$Destination"

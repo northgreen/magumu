@@ -72,3 +72,22 @@ impl From<Line<'_>> for DocumentLine {
         }
     }
 }
+impl From<DocumentLine> for Line<'static> {
+    fn from(line: DocumentLine) -> Self {
+        Self {
+            style: Style {
+                groups: line.style.groups,
+            },
+            spans: line
+                .spans
+                .into_iter()
+                .map(|span| Span {
+                    content: span.text.into(),
+                    style: Style {
+                        groups: span.style.groups,
+                    },
+                })
+                .collect(),
+        }
+    }
+}

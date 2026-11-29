@@ -32,31 +32,8 @@ impl ProcessRepository {
         };
         // 先持久化创建意图，进程中断后仍可按原所有权检查/回收。
         self.registry.insert(&workspace)?;
-        if let Err(error) = std::fs::create_dir(&destination) {
-            self.registry.remove(&workspace)?;
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                return Err(Failure::DestinationExists);
-            }
-            return Err(command::io(error));
-        }
-        let directory = identity::file_identity(&destination)
-            .map_err(|_| Failure::CleanupRequired(workspace.path.clone()))?;
-        self.registry
-            .bind(&workspace, registry::State::Reserved(directory.clone()))
-            .map_err(|_| Failure::CleanupRequired(workspace.path.clone()))?;
-        let result = self.run_create(&workspace, &destination, &cancel).await;
-        // 子进程已 wait。目录预留身份与真实 admin 同时可证明时才签发授权。
-        // 失败确认也可能发生在后端创建完成之后，仍须保留原取消收尾保证。
-        if let Ok(identity) = self.capture_identity(&workspace).await {
-            if identity.directory != directory {
-                return Err(Failure::CleanupRequired(workspace.path.clone()));
-            }
-            self.registry
-                .bind(&workspace, registry::State::Ready(identity))
-                .map_err(|_| Failure::CleanupRequired(workspace.path.clone()))?;
-        } else if result.is_ok() {
-            return Err(Failure::CleanupRequired(workspace.path.clone()));
-        }
+        let args = create_args(self.kind, &destination, &workspace.name);
+        let result = run(&self.root, self.kind, args, &cancel).await;
         if result.is_ok() && !cancel.is_cancelled() {
             return Ok(workspace);
         }
@@ -67,25 +44,6 @@ impl ProcessRepository {
         self.registry.remove(&workspace)?;
         result?;
         Err(Failure::Cancelled)
-    }
-
-    async fn run_create(
-        &self,
-        workspace: &Workspace,
-        destination: &Path,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<u8>> {
-        if self.kind == Kind::Git {
-            let args = create_args(self.kind, destination, &workspace.name);
-            return run(&self.root, self.kind, args, cancel).await;
-        }
-        // JJ 的 argv 解析仅接受 UTF-8。通过原生 cwd 传递目标，argv 保持 "."。
-        let mut args = vec![
-            OsString::from("--repository"),
-            self.root.as_os_str().to_owned(),
-        ];
-        args.extend(create_args(self.kind, Path::new("."), &workspace.name));
-        run(destination, self.kind, args, cancel).await
     }
 
     pub(super) async fn commit_changes(
@@ -140,24 +98,18 @@ impl ProcessRepository {
         if !path.try_exists().map_err(command::io)? {
             return Ok(());
         }
-        let canonical = path.canonicalize().map_err(|_| Failure::NotManaged)?;
+        let canonical = path.canonicalize().map_err(command::io)?;
         if canonical != path || canonical == self.root {
             return Err(Failure::NotManaged);
         }
-        let expected = match self.registry.state(workspace)? {
-            registry::State::Intent => {
-                return Err(Failure::CleanupRequired(workspace.path.clone()));
-            }
-            registry::State::Reserved(directory) => {
-                return remove_reserved(&path, workspace, directory);
-            }
-            registry::State::Ready(identity) => identity,
-        };
-        let actual = self
-            .capture_identity(workspace)
-            .await
-            .map_err(|_| Failure::NotManaged)?;
-        if actual != expected {
+        if std::fs::read_dir(&path)
+            .map_err(command::io)?
+            .next()
+            .is_none()
+        {
+            return std::fs::remove_dir(&path).map_err(command::io);
+        }
+        if repository_store(&path, self.kind).await? != self.registry.store() {
             return Err(Failure::NotManaged);
         }
         let cancel = CancellationToken::new();
@@ -178,14 +130,6 @@ impl ProcessRepository {
             if !output.is_empty() {
                 return Err(Failure::Dirty);
             }
-            if self
-                .capture_identity(workspace)
-                .await
-                .map_err(|_| Failure::NotManaged)?
-                != expected
-            {
-                return Err(Failure::NotManaged);
-            }
             let args = vec![
                 OsString::from("worktree"),
                 "remove".into(),
@@ -196,14 +140,6 @@ impl ProcessRepository {
             return Ok(());
         }
         ensure_jj_clean(&path).await?;
-        if self
-            .capture_identity(workspace)
-            .await
-            .map_err(|_| Failure::NotManaged)?
-            != expected
-        {
-            return Err(Failure::NotManaged);
-        }
         let names = run(
             &self.root,
             self.kind,
@@ -221,27 +157,8 @@ impl ProcessRepository {
             &cancel,
         )
         .await?;
-        expected.verify_filesystem(&path)?;
         std::fs::remove_dir_all(&path).map_err(command::io)
     }
-}
-
-fn remove_reserved(
-    path: &Path,
-    workspace: &Workspace,
-    directory: identity::FileIdentity,
-) -> Result<()> {
-    if identity::file_identity(path).map_err(|_| Failure::NotManaged)? != directory {
-        return Err(Failure::NotManaged);
-    }
-    if std::fs::read_dir(path)
-        .map_err(command::io)?
-        .next()
-        .is_some()
-    {
-        return Err(Failure::CleanupRequired(workspace.path.clone()));
-    }
-    std::fs::remove_dir(path).map_err(command::io)
 }
 
 fn destination_path(path: &Path) -> Result<PathBuf> {
@@ -287,11 +204,11 @@ async fn ensure_jj_clean(path: &Path) -> Result<()> {
         &cancel,
     )
     .await?;
-    let tracked: BTreeSet<PathBuf> = files
-        .split(|byte| *byte == 0)
+    let tracked: BTreeSet<PathBuf> = text(&files)?
+        .split('\0')
         .filter(|name| !name.is_empty())
-        .map(identity::raw_path)
-        .collect::<Result<_>>()?;
+        .map(PathBuf::from)
+        .collect();
     ensure_no_untracked(path, &tracked)
 }
 fn ensure_no_untracked(root: &Path, tracked: &BTreeSet<PathBuf>) -> Result<()> {

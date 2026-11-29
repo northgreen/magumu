@@ -1,56 +1,13 @@
 //! 显式资源和提示词选取；服务器文本始终是外部数据，绝无system注入。
 use crate::bridge::{Bridge, protocol};
-use composition_compat::ComponentValue;
 use magumu_agent::{Error, Result};
+pub use magumu_mcp_protocol::material::{Entry, Page, PromptMessage, ResourceContent};
 use rmcp::model::{
     ContentBlock, GetPromptRequestParams, PaginatedRequestParams, ReadResourceRequestParams,
     ResourceContents,
 };
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
-
-/// 用户可选条目，不包含执行或自动读取权限。
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "mcp.material_entry", version = 1)]
-pub struct Entry {
-    /// 资源URI或提示词名称；保持远端真实身份。
-    pub name: String,
-    /// 仅用于展示的标题。
-    pub title: Option<String>,
-    /// 不可信说明，仅作为数据展示。
-    pub description: Option<String>,
-    /// 提示词声明的参数名称，资源项为空。
-    pub arguments: Vec<String>,
-}
-/// 资源与提示词目录页，游标只能送回同一个服务器。
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "mcp.material_page", version = 1)]
-pub struct Page {
-    /// 当前页条目。
-    pub entries: Vec<Entry>,
-    /// 服务端续页标识。
-    pub next: Option<String>,
-}
-/// 资源正文；未知载荷显式拒绝，文字不会当成本地文件路径。
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "mcp.resource_content", version = 1)]
-pub struct ResourceContent {
-    /// 远端资源URI。
-    pub uri: String,
-    /// 声明的MIME，仅作为远端元数据。
-    pub mime: Option<String>,
-    /// 原始文字正文。
-    pub text: String,
-}
-/// 已展开的提示词消息；角色保留，但仅供用户检查和选取。
-#[derive(Clone, Debug, ComponentValue)]
-#[component_value(name = "mcp.prompt_message", version = 1)]
-pub struct PromptMessage {
-    /// 远端声明的user/assistant角色，不授予system权限。
-    pub role: String,
-    /// 完整文字正文。
-    pub text: String,
-}
 
 fn page(cursor: Option<String>) -> Option<PaginatedRequestParams> {
     cursor.map(|cursor| {

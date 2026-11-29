@@ -3,6 +3,7 @@
 //! 运行时与界面状态分别由 agent/host 和 TUI 持有；本库只提供宿主装配入口
 pub mod configuration;
 pub mod default_agent;
+pub mod distribution;
 pub mod knowledge;
 /// MCP服务器的可信启动和用户管理命令。
 pub mod mcp;

@@ -1,10 +1,10 @@
 //! 信任边缘把服务器JSON转换为类型化声明；组件内部不传原始JSON。
 use crate::{Connection, HttpSettings, Lifecycle, ServerSettings, StdioSettings};
-use composition_compat::ComponentValue;
+use composition_compat::{ComponentValue, PortableValue};
 use std::collections::BTreeMap;
 
 /// 可信用户提交的服务器声明，只携带环境变量引用。
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, PortableValue)]
 #[component_value(name = "mcp.server_declaration", version = 1)]
 pub struct Declaration {
     /// 明确选择OAuth时的公开客户端身份及scope。
@@ -15,7 +15,7 @@ pub struct Declaration {
     pub connection: Transport,
 }
 /// 类型化传输设置；JSON路径本来就是UTF-8，转换拒绝其他路径表示。
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, ComponentValue, PortableValue)]
 #[component_value(name = "mcp.transport_declaration", version = 1)]
 pub enum Transport {
     /// 直接程序和argv，没有shell求值。

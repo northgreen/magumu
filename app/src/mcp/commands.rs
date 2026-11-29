@@ -207,7 +207,7 @@ fn tools(specs: Vec<magumu_agent::ToolSpec>) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-fn entries(page: magumu_mcp::material::Page) -> String {
+fn entries(page: magumu_mcp_protocol::material::Page) -> String {
     let mut lines: Vec<_> = page
         .entries
         .into_iter()

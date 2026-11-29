@@ -40,6 +40,7 @@ mod scene_actions;
 pub mod surface;
 mod terminal;
 pub mod theme_provider;
+pub mod theme_catalog;
 pub mod tool_presenters;
 pub(crate) mod vcs_status;
 mod window;

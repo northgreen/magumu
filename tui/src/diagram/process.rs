@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::Options;
 use super::{Failure, Request};
-use magumu_diagram_worker::{PROTOCOL, platform};
+use magumu_diagram_protocol::{PROTOCOL, platform};
 use std::{
     io::{Read, Write},
     process::{Child, Command, Stdio},

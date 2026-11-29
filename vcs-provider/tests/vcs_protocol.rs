@@ -9,11 +9,11 @@ fn portable_contracts_separate_read_and_write_without_host_objects() {
     let write = vcs::WritableRepository::contract();
     if let Some(path) = std::env::var_os("MAGUMU_VCS_API_EVIDENCE") {
         let mut inputs = BTreeMap::new();
-        let shape = vcs::process::ProcessProviderInputs::shape(&mut inputs);
+        let shape = magumu_vcs_provider::ProcessProviderInputs::shape(&mut inputs);
         let artifact = serde_json::json!({
             "contracts": [directory.clone(), read.clone(), write.clone(),
                 vcs::WritableDirectory::contract(), vcs::control::Probe::contract()],
-            "module_component": "magumu_agent::vcs::process::ProcessProvider",
+            "module_component": "magumu_vcs_provider::ProcessProvider",
             "module_inputs": {"shape": shape, "types": inputs},
         });
         std::fs::write(path, serde_json::to_vec_pretty(&artifact).unwrap()).unwrap();
@@ -59,7 +59,12 @@ async fn readonly_core_scope_cannot_discover_writer_and_handles_retire_cleanly()
         .run_until(async {
             let application = Application::new();
             application.start().await.unwrap();
-            vcs::install(&application).await.unwrap();
+            vcs::install_backend(
+                &application,
+                std::rc::Rc::new(magumu_vcs_provider::ProcessBackend::default()),
+            )
+            .await
+            .unwrap();
             let scope = application
                 .scope("vcs.readonly", vec![vcs::DIRECTORY.into()])
                 .await

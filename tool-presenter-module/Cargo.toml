@@ -7,5 +7,7 @@ edition.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+composition_compat.workspace = true
+magumu_syntax_engine = { path = "../syntax-engine" }
 composition_native = { path = "../compat-native" }
 magumu_tool_presenter = { path = "../tool-presenter" }

@@ -1,0 +1,12 @@
+[package]
+name = "magumu_mcp_protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+magumu_agent.workspace = true
+composition_compat.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

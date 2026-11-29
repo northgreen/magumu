@@ -2,7 +2,7 @@
 use composition_compat::{Contract, ExportObject, GuestContext, Result, component_interface};
 use composition_host::Application;
 mod builtin;
-pub use builtin::{BUILTINS, builtin_theme};
+pub use builtin::{BUILTINS, builtin_theme, complete_theme, theme_from_palette};
 /// 仅支持全量快照的来源接口
 pub const INTERFACE: &str = "ui.theme_provider/v2";
 /// 支持轻量revision检查的来源接口
@@ -103,83 +103,8 @@ pub(crate) fn default_theme() -> crate::scene::highlight::Theme {
     builtin_theme("mocha").expect("内置官方色表必须有效")
 }
 
-fn legacy_theme() -> crate::scene::highlight::Theme {
-    use crate::scene::highlight::{Assignment, Effect, Theme};
-    let mut theme = Theme::default();
-    for (name, color) in [
-        ("text", "#dadfd8"),
-        ("background", "#11191c"),
-        ("accent", "#76d7b4"),
-        ("muted", "#849591"),
-        ("user", "#1c2c31"),
-        ("tool", "#1b2224"),
-        ("error", "#f08080"),
-        ("warning", "#e5b567"),
-    ] {
-        theme.palette.insert(name.into(), color.into());
-    }
-    let groups = &mut theme.groups;
-    for (name, foreground) in [
-        ("ui.text", "text"),
-        ("ui.muted", "muted"),
-        ("ui.backdrop", "muted"),
-        ("diagnostic.error", "error"),
-        ("diagnostic.warning", "warning"),
-        ("ui.accent", "accent"),
-        ("diff.header", "cyan"),
-        ("diff.add", "lightgreen"),
-        ("syntax.keyword", "#c6a0de"),
-        ("syntax.string", "#a5cb92"),
-        ("syntax.comment", "muted"),
-        ("syntax.function", "#7bbfda"),
-        ("syntax.type", "#e3c380"),
-        ("syntax.number", "#e1a578"),
-        ("syntax.constant", "#e1a578"),
-        ("syntax.operator", "text"),
-        ("syntax.property", "accent"),
-        ("syntax.variable", "text"),
-        ("syntax.punctuation", "text"),
-        ("syntax.plain", "#c1c79b"),
-    ] {
-        groups.insert(name.into(), style(Some(foreground), None, vec![]));
-    }
-    for (name, target) in [
-        ("markdown.heading", "ui.title"),
-        ("tool.title", "ui.title"),
-        ("tool.error", "diagnostic.error"),
-    ] {
-        groups.insert(
-            name.into(),
-            Assignment::Link {
-                group: target.into(),
-            },
-        );
-    }
-    for (name, foreground, background, effects) in [
-        ("ui.surface", "text", Some("background"), vec![]),
-        ("user.surface", "text", Some("user"), vec![]),
-        ("tool.surface", "text", Some("tool"), vec![]),
-        ("ui.title", "accent", None, vec![Effect::Bold]),
-        ("ui.selected", "accent", Some("#223a38"), vec![Effect::Bold]),
-        ("markdown.link", "accent", None, vec![Effect::Underline]),
-        ("markdown.code", "#e3c380", Some("#1e282a"), vec![]),
-    ] {
-        groups.insert(name.into(), style(Some(foreground), background, effects));
-    }
-    for (name, effect) in [
-        ("bold", Effect::Bold),
-        ("dim", Effect::Dim),
-        ("italic", Effect::Italic),
-        ("underline", Effect::Underline),
-        ("reverse", Effect::Reverse),
-        ("strike", Effect::Strike),
-    ] {
-        groups.insert(format!("text.{name}"), style(None, None, vec![effect]));
-    }
-    theme
-}
-
-fn style(
+/// 构造完整语义样式；宿主映射与外置主题共用相同赋值规则。
+pub fn theme_style(
     foreground: Option<&str>,
     background: Option<&str>,
     add: Vec<crate::scene::highlight::Effect>,

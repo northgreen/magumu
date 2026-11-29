@@ -7,9 +7,7 @@ mod process;
 mod service;
 pub(crate) use commands::install_commands;
 pub(crate) use integration::prepare_markdown;
-#[doc(hidden)]
-pub use magumu_diagram_worker::worker_main;
-pub use magumu_diagram_worker::{Failure, Options, Reply, Request, Row};
+pub use magumu_diagram_protocol::{Failure, Options, Reply, Request, Row};
 pub use service::{DiagramRenderer, DiagramRendererClient, contract, install};
 use std::sync::{
     Arc,
@@ -17,7 +15,7 @@ use std::sync::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub use magumu_diagram_worker::BACKEND;
+pub use magumu_diagram_protocol::BACKEND;
 /// 可替换图表后端接口；失败作为Reply.failure返回以保留原文回退
 pub const INTERFACE: &str = "ui.diagram_renderer/v1";
 

@@ -16,7 +16,7 @@ use crate::scene::highlight::ColorMode;
 #[component_value(name = "ui.theme.settings", version = 1)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeSettings {
-    /// provider或内置flavor名称
+    /// provider 或配置合同中声明的主题名称。
     pub theme: String,
     /// 用户调色板及组赋值覆盖，同名assignment整体替换
     pub overrides: Theme,
@@ -74,7 +74,7 @@ pub struct GroupDiagnostic {
 }
 
 impl Appearance {
-    /// 返回provider和固定内置flavor名，不进行外部发现
+    /// 返回 provider 与固定可选名称；扩展实现由受管主题目录提供。
     pub fn list(&self) -> Vec<String> {
         std::iter::once("provider")
             .chain(theme_provider::BUILTINS.iter().copied())
@@ -86,6 +86,13 @@ impl Appearance {
     pub async fn configure(&self, expected: u64, settings: ThemeSettings) -> Result<u64> {
         let base = if settings.theme == "provider" {
             self.state.borrow().provider_theme.clone()
+        } else if settings.theme != "mocha" {
+            crate::components::theme_catalog::resolve(
+                &self.application,
+                &self.owner,
+                &settings.theme,
+            )
+            .await?
         } else {
             theme_provider::builtin_theme(&settings.theme).map_err(foreign)?
         };

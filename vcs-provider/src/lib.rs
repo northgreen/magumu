@@ -1,19 +1,20 @@
 //! argv 提供者；状态与写操作共享仓库锁，输出和等待均有界。
 mod command;
-mod identity;
 mod mutations;
-mod path_json;
 mod registry;
 mod status;
-use super::*;
 use command::{run, text};
 use composition_compat::{
     ExportObject,
     portable::{CallContext, ServiceObject},
 };
+use futures_util::future::LocalBoxFuture;
+use magumu_agent::vcs::*;
 use registry::Registry;
 use std::{cell::RefCell, collections::BTreeMap, path::Path};
+use std::{path::PathBuf, rc::Rc};
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
 /// 可直接用于 `Module::from_component` 的无输入模块工厂。
 /// 进程、仓库锁和后端实例仅在提供者一侧创建，C ABI 上传递目录 Object。
@@ -33,13 +34,20 @@ fn export_process_provider(
     publish_directories(backend, context)
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 /// 默认 Git/JJ 提供者；可由模块分支复用，宿主只保留同源契约。
 #[derive(Default)]
 pub struct ProcessBackend {
     locks: RefCell<BTreeMap<PathBuf, std::rc::Weak<Mutex<()>>>>,
 }
 
-pub(super) struct ProcessRepository {
+struct ProcessRepository {
     root: PathBuf,
     kind: Kind,
     registry: Registry,

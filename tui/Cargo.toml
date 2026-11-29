@@ -23,7 +23,7 @@ serde_json.workspace = true
 tracing.workspace = true
 tempfile.workspace = true
 pulldown-cmark.workspace = true
-magumu_diagram_worker = { workspace = true, features = ["component"] }
+magumu_diagram_protocol = { path = "../diagram-protocol", features = ["component"] }
 libc.workspace = true
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
@@ -39,6 +39,8 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
+magumu_syntax_engine = { path = "../syntax-engine" }
+magumu_theme_module = { path = "../theme-module", default-features = false }
 proptest.workspace = true
 composition_lua.workspace = true
 composition_native = { path = "../compat-native" }

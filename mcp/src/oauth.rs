@@ -15,25 +15,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 用户明确指定的OAuth客户端信息；没有client secret或token明文字段。
-#[derive(
-    Clone,
-    Debug,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-    composition_compat::ComponentValue,
-)]
-#[serde(deny_unknown_fields)]
-#[component_value(name = "mcp.oauth_settings", version = 1)]
-pub struct Settings {
-    /// 已注册的公开client_id；省略时由官方SDK动态注册。
-    #[serde(default)]
-    pub client_id: Option<String>,
-    /// 用户明确授权的scope列表。
-    #[serde(default)]
-    pub scopes: Vec<String>,
-}
+pub use magumu_mcp_protocol::oauth::Settings;
 /// 待用户授权的回环会话。drop立即关闭监听器且释放SDK内存state。
 pub struct Pending {
     session: AuthorizationSession,

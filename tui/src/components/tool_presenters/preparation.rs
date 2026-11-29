@@ -24,6 +24,8 @@ pub(in crate::components) async fn prepare(
         )
     };
     bindings::ensure(app, root, &directory, specs).await?;
+    let catalog = state.borrow().snapshot.catalog.clone();
+    official::ensure(app, root, &directory, &catalog).await?;
     let pending = requests(state, app);
     for (source, mode) in pending {
         if started.elapsed() > Duration::from_millis(150) {

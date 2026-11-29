@@ -5,24 +5,14 @@ edition.workspace = true
 
 [features]
 # 仅宿主需要组件描述；独立worker不链接组合内核或agent。
-component = ["dep:composition_compat"]
+component = ["magumu_diagram_protocol/component"]
 
 [dependencies]
-composition_compat = { workspace = true, optional = true }
+magumu_diagram_protocol = { path = "../diagram-protocol" }
 figurehead.workspace = true
 unicode-width.workspace = true
 unicode-segmentation.workspace = true
 tracing.workspace = true
-libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_JobObjects",
-    "Win32_System_Threading",
-] }
-
 [[bin]]
 name = "magumu-diagram-worker"
 path = "src/main.rs"

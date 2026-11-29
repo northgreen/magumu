@@ -1,8 +1,11 @@
 //! Markdown只在内容准备阶段解析，不在render或滚动时调用；原文由业务历史完整保留
 mod cache;
 #[cfg(test)]
+pub(crate) use cache::prepare_guarded;
+#[cfg(test)]
 mod diagram_tests;
 mod highlight;
+pub(crate) use highlight::prepare as prepare_syntax;
 mod selection;
 use super::safe;
 use crate::components::document::{NativeBlock, NativeTable};
@@ -12,9 +15,10 @@ pub(crate) use cache::Source;
 pub(crate) use cache::needs_renderer;
 #[cfg(test)]
 pub(crate) use cache::prepare;
-pub(crate) use cache::prepare_guarded;
 pub(crate) use cache::prepare_renderer;
+pub(crate) use cache::prepare_syntax as prepare_with_syntax;
 pub(crate) use cache::ready;
+pub(crate) use cache::select_syntax;
 pub(crate) use cache::{release_owner, usage};
 /// 每个Desktop独立缓存身份，隔离相同BindingId来自不同Runtime的renderer结果
 pub(crate) fn new_owner() -> u64 {

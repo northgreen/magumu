@@ -72,7 +72,9 @@ impl<T> Future for Receive<T> {
         Poll::Pending
     }
 }
-async fn run<T: Send + 'static>(compute: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn run<T: Send + 'static>(
+    compute: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     ACTIVE
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
             (active < 4).then_some(active + 1)

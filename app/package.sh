@@ -1,65 +1,66 @@
 #!/bin/sh
-# 同一构建产出应用和隔离worker，二者必须安装在同一目录。
+# 同一清单构建宿主、邻接 worker、官方模块与完整资源。
 set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 PROFILE=${MAGUMU_PROFILE:-release}
-DEST=${1:?请指定独立的安装目录}
+DEST=${1:?请指定尚未存在的发布目录}
 case "$DEST" in /*) ;; *) DEST="$(pwd)/$DEST" ;; esac
-TARGET=${CARGO_TARGET_DIR:-"$ROOT/target"}
+COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)
+SHARED=$(dirname -- "$COMMON")/target
+TARGET=${CARGO_TARGET_DIR:-"$SHARED"}
+case "$TARGET" in /*) ;; *) TARGET="$ROOT/$TARGET" ;; esac
+if [ "$TARGET" != "$SHARED" ]; then
+    printf '%s\n' 'CARGO_TARGET_DIR 必须使用唯一根 target' >&2
+    exit 2
+fi
 case "$PROFILE" in
     dev) ARTIFACT=debug ;;
     release) ARTIFACT=release ;;
-    *) printf '%s\n' 'MAGUMU_PROFILE只接受dev或release' >&2; exit 2 ;;
+    *) printf '%s\n' 'MAGUMU_PROFILE 只接受 dev 或 release' >&2; exit 2 ;;
 esac
+export CARGO_TARGET_DIR="$TARGET" CARGO_BUILD_JOBS=1
+LOCK=${MAGUMU_BUILD_LOCK:-"$(dirname -- "$COMMON")/../.magumu-workspaces/build.lock"}
 cd "$ROOT"
-# macOS基础系统不带flock；目录锁仅作该平台的同脚本构建互斥。
-with_build_lock() {
-    if command -v flock >/dev/null 2>&1; then
-        rtk proxy flock /tmp/magumu-integration-cargo.lock "$@"
-        return
+# 锁覆盖构建、Schema 导出和打包，避免共享产物被其他工作区替换。
+# macOS 缺 flock 命令时仍对同一文件使用 POSIX flock，而非第二套锁域。
+if command -v flock >/dev/null 2>&1; then
+    set -- flock "$LOCK"
+else
+    set -- python3 "$ROOT/app/build_lock.py" "$LOCK"
+fi
+exec "$@" sh -eu -c '
+    AVAILABLE=$(df -Pk "$4" | python3 -c "
+import sys
+print(int(sys.stdin.readlines()[-1].split()[3]))
+")
+    if [ "$AVAILABLE" -lt 10485760 ]; then
+        printf "%s\n" "构建需要至少 10 GiB 可用空间" >&2
+        exit 2
     fi
-    LOCK=/tmp/magumu-integration-cargo.lock.d
-    ATTEMPTS=0
-    until rtk proxy mkdir "$LOCK" 2>/dev/null; do
-        ATTEMPTS=$((ATTEMPTS + 1))
-        if [ "$ATTEMPTS" -ge 120 ]; then
-            printf '%s\n' '等待打包锁超时；请检查其他打包进程' >&2
-            return 1
-        fi
-        rtk proxy sleep 1
-    done
-    trap 'rtk proxy rmdir "$LOCK"' EXIT
-    trap 'exit 130' HUP INT TERM
-    "$@"
-    rtk proxy rmdir "$LOCK"
-    trap - EXIT HUP INT TERM
-}
-# 共享target时各工作树也使用此锁，禁止同时覆盖同名产物。
-# 锁同时覆盖构建与复制，避免其他工作树在两步之间覆盖同名二进制。
-with_build_lock sh -eu -c '
-    # 多jj工作树共享target时，同包指纹可能复用另一源码根的产物。
-    # 仅刷新当前工作树入口mtime，不改内容、清缓存或新建target。
-    rtk proxy touch agent/src/lib.rs tui/src/lib.rs \
-        diagram-worker/src/lib.rs diagram-worker/src/main.rs \
-        app/src/lib.rs app/src/main.rs
-    rtk proxy cargo build --profile "$1" \
-        -p magumu -p magumu_diagram_worker --bins
-    STAGE=$(rtk proxy mktemp -d)
-    trap '\''rtk proxy rm -rf "$STAGE"'\'' EXIT
+    STAGE=$(mktemp -d)
+    trap '\''rm -rf "$STAGE"'\'' EXIT
     trap '\''exit 130'\'' HUP INT TERM
-    rtk proxy cargo run --profile "$1" -p magumu -- \
-        config schema --out "$STAGE/schema/application.schema.json"
+    # 同包入口刷新使共享 target 按当前工作区重建，保持源码内容原样。
+    touch agent/src/lib.rs tui/src/lib.rs app/src/lib.rs app/src/main.rs \
+        diagram-worker/src/lib.rs diagram-worker/src/main.rs \
+        language-lua/src/lib.rs tool-presenter-module/src/lib.rs \
+        theme-module/src/lib.rs syntax-engine/src/lib.rs syntax-module/src/lib.rs \
+        vcs-provider/src/lib.rs vcs-module/src/lib.rs
+    python3 -c "
+import json, subprocess, sys
+with open(\"app/distribution.json\") as stream:
+    packages = json.load(stream)[\"packages\"]
+command = [\"cargo\", \"build\", \"--profile\", sys.argv[1]]
+for package in packages:
+    command.extend([\"-p\", package])
+subprocess.run(command, check=True)
+" "$1"
+    "$2/magumu" config schema --out "$STAGE/schema/application.schema.json"
     for SECTION in agent theme knowledge keymap startup skills; do
-        rtk proxy cargo run --profile "$1" -p magumu -- \
-            config schema --component "$SECTION" \
+        "$2/magumu" config schema --component "$SECTION" \
             --out "$STAGE/schema/$SECTION.schema.json"
     done
-    rtk proxy cargo run --profile "$1" -p magumu -- \
-        config docs --out "$STAGE/reference"
-    rtk proxy mkdir -p "$3"
-    rtk proxy cp "$2/magumu" "$3/"
-    rtk proxy cp "$2/magumu-diagram-worker" "$3/"
-    rtk proxy cp "$4/app/config.example.json" "$3/"
-    rtk proxy cp -R "$STAGE/schema" "$STAGE/reference" "$3/"
+    "$2/magumu" config docs --out "$STAGE/reference"
+    python3 app/release_inventory.py package --root "$4" \
+        --artifacts "$2" --generated "$STAGE" --destination "$3"
 ' package "$PROFILE" "$TARGET/$ARTIFACT" "$DEST" "$ROOT"
-printf '应用、worker、Schema与配置参考已写入：%s\n' "$DEST"

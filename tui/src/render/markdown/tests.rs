@@ -58,7 +58,11 @@ fn all_grammars_produce_token_colours_and_preserve_source() {
             highlight::configuration(language).is_some(),
             "grammar/query mismatch: {language}"
         );
-        let lines = highlight::code(source, language);
+        use crate::components::document::LineExt;
+        let lines = magumu_syntax_engine::code(source, language)
+            .into_iter()
+            .map(|line| line.native().unwrap())
+            .collect::<Vec<_>>();
         assert_eq!(plain(&lines), source);
         let styles = lines
             .iter()

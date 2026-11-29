@@ -124,7 +124,7 @@ async fn verify_cutover(
         .await
         .unwrap();
     source.borrow_mut().revision = 2;
-    source.borrow_mut().theme = theme_provider::builtin_theme("latte").unwrap();
+    source.borrow_mut().theme = magumu_theme_module::theme("latte").unwrap();
     tokio::time::timeout(Duration::from_secs(3), appearance.reload(app, parent))
         .await
         .unwrap()

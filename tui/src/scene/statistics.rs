@@ -2,6 +2,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 static CONTENT: AtomicU64 = AtomicU64::new(0);
 static MARKDOWN: AtomicU64 = AtomicU64::new(0);
+static HIGHLIGHT: AtomicU64 = AtomicU64::new(0);
 static LAYOUT: AtomicU64 = AtomicU64::new(0);
 static PAINT: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,7 +12,7 @@ pub struct Snapshot {
     pub content: u64,
     /// Markdown解析次数
     pub markdown: u64,
-    /// Tree-sitter高亮次数
+    /// 已完成的外置语法请求次数；宿主快照缓存命中排除在外。
     pub highlight: u64,
     /// 场景布局次数
     pub layout: u64,
@@ -23,7 +24,7 @@ pub fn snapshot() -> Snapshot {
     Snapshot {
         content: CONTENT.load(Ordering::Relaxed),
         markdown: MARKDOWN.load(Ordering::Relaxed),
-        highlight: magumu_tool_presenter::highlight_count(),
+        highlight: HIGHLIGHT.load(Ordering::Relaxed),
         layout: LAYOUT.load(Ordering::Relaxed),
         paint: PAINT.load(Ordering::Relaxed),
     }
@@ -33,6 +34,9 @@ pub(crate) fn content() {
 }
 pub(crate) fn markdown() {
     MARKDOWN.fetch_add(1, Ordering::Relaxed);
+}
+pub(crate) fn highlight() {
+    HIGHLIGHT.fetch_add(1, Ordering::Relaxed);
 }
 pub(crate) fn layout() {
     LAYOUT.fetch_add(1, Ordering::Relaxed);

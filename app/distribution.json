@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "packages": [
+    "magumu",
+    "magumu_diagram_worker",
+    "composition_language_lua",
+    "magumu_tool_presenter_module",
+    "magumu_theme_module",
+    "magumu_syntax_module",
+    "magumu_vcs_module"
+  ],
+  "binaries": ["magumu", "magumu-diagram-worker"],
+  "modules": [
+    {
+      "name": "composition_language_lua", "role": "language",
+      "interface": {"namespace": "composition", "name": "backend_6c7561", "major": 2}
+    },
+    {
+      "name": "magumu_tool_presenter_module", "role": "tool-presenter",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+    },
+    {
+      "name": "magumu_theme_module", "role": "themes",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+    },
+    {
+      "name": "magumu_syntax_module", "role": "syntax",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+    },
+    {
+      "name": "magumu_vcs_module", "role": "vcs",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+    }
+  ],
+  "module_manifests": [
+    {
+      "path": "components/lua-runtime.json",
+      "module": "composition_language_lua"
+    }
+  ],
+  "resources": [
+    {"source": "app/config.example.json", "destination": "config.example.json"},
+    {"source": "app/roles", "destination": "roles"},
+    {"source": "agent/prompts", "destination": "prompts"},
+    {"source": "app/components", "destination": "components"},
+    {"source": "app/tools", "destination": "tools"},
+    {"source": "theme-module/resources", "destination": "themes/catppuccin"},
+    {
+      "source": "tui/themes/catppuccin/LICENSE",
+      "destination": "themes/catppuccin/LICENSE"
+    },
+    {"source": "app/install.py", "destination": "installer/install.py"},
+    {
+      "source": "app/installation_validation.py",
+      "destination": "installer/installation_validation.py"
+    },
+    {
+      "source": "app/release_inventory.py",
+      "destination": "installer/release_inventory.py"
+    }
+  ],
+  "documents": [
+    "README.md", "app/*.md", "tui/*.md",
+    "language-lua/README.md", "tool-presenter/README.md"
+  ],
+  "generated": ["schema", "reference"]
+}

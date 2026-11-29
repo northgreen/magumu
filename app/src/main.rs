@@ -2,6 +2,7 @@
 //!
 //! 单线程 LocalSet 承载非 Send 组件；业务状态由 Coordinator/Journal 持有
 //! 无界面等待和 TUI 共用关闭路径，诊断守卫最后释放，早于 main 的 process::exit
+use composition_compat::ExportObject;
 use magumu::configuration;
 use magumu::sources::{
     self, ConfigSelection, InstructionLoader, InstructionStore, ProjectScope, UserDirectories,
@@ -14,11 +15,29 @@ use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    let _installation_lease = match runtime_lease() {
+        Ok(lease) => lease,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
     let result = tokio::task::LocalSet::new().run_until(run()).await;
     if let Err(error) = result {
         eprintln!("{error}");
         std::process::exit(1);
     }
+}
+
+fn runtime_lease() -> Result<Option<magumu::distribution::RuntimeLease>> {
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("config" | "modules" | "migrate")
+    ) {
+        return Ok(None);
+    }
+    magumu::distribution::RuntimeLease::current()
+        .map_err(|error| Error::Configuration(error.to_string()))
 }
 /// 装配前的配置错误直接返回；启动后的结果与 Application 关闭结果一起检查
 async fn run() -> Result<()> {
@@ -27,6 +46,9 @@ async fn run() -> Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("config") {
         return configuration::command(std::env::args().skip(2));
+    }
+    if std::env::args().nth(1).as_deref() == Some("modules") {
+        return magumu::distribution::command(std::env::args().skip(2)).await;
     }
     let mut arguments = std::env::args().skip(1);
     let model_command = if std::env::args().nth(1).as_deref() == Some("models") {
@@ -145,6 +167,7 @@ async fn run() -> Result<()> {
                     "magumu [--config FILE] [--workspace PATH]\n",
                     "[--model PROVIDER/MODEL]（本次启动选择，不改配置）\n",
                     "配置工具：magumu config schema|docs|check（不启动业务）\n",
+                    "发布模块：magumu modules list|verify（发现或校验邻接模块）\n",
                     "模型目录：magumu config models import-pi|list|show\n",
                     "旧数据：magumu migrate [--dry-run | --apply] [--project PATH]\n",
                     "模型候选：models list|discover --provider NAME [--config FILE]\n",
@@ -305,6 +328,18 @@ async fn run() -> Result<()> {
         magumu_agent::capability::service::install(&application, capabilities.clone()).await?;
         let tools = Tools::in_application(application.clone()).with_capabilities(capabilities);
         let manager = components::Manager::install(application.clone(), tools.clone()).await?;
+        manager
+            .install_official_component(
+                "magumu_vcs_module",
+                "official-vcs",
+                composition_compat::Value::Record {
+                    type_name: "vcs.process_provider.inputs/v1".into(),
+                    fields: Default::default(),
+                },
+                magumu_agent::vcs::Directory::contract(),
+                false,
+            )
+            .await?;
         manager.set_configuration(&loaded.document)?;
         manager.set_trust_file(directories.state.join("component-trust.json"))?;
         for path in &trust_components {
@@ -505,6 +540,7 @@ async fn run() -> Result<()> {
                 magumu_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
                     let parent = ui.owner_context();
                     manager.set_ui(parent.clone());
+                    manager.install_official_ui(&manifests).await?;
                     manager
                         .install_many(
                             manifests

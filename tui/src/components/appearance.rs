@@ -176,6 +176,8 @@ struct State {
 /// 只交给可信原生装配器；组件只能通过获授的契约访问声明或主题控制接口
 #[derive(Clone)]
 pub struct Appearance {
+    application: Application,
+    owner: GuestContext,
     source_dirty: Rc<std::cell::Cell<bool>>,
     state: Rc<RefCell<State>>,
     changes: watch::Sender<u64>,
@@ -351,7 +353,12 @@ pub async fn install(
     application
         .interfaces()
         .declare_contract(super::theme_provider::revisioned_contract())?;
+    application
+        .interfaces()
+        .declare_contract(super::theme_catalog::ThemeCatalog::contract())?;
     let appearance = Appearance {
+        application: application.clone(),
+        owner: parent.clone(),
         source_dirty: Rc::new(std::cell::Cell::new(true)),
         state: Rc::new(RefCell::new(State::default())),
         changes,

@@ -1,51 +1,39 @@
-//! 固定官方 v1.8.0 色表；语义用途映射属于本应用，不修改官方26色
-use super::{legacy_theme, style};
+//! 宿主最小 Mocha 与共用语义映射；完整扩展色表位于官方模块。
+use super::theme_style as style;
 use crate::scene::highlight::{Assignment, Effect, Theme};
 use std::collections::BTreeMap;
 
-/// 与宿主配置共用的固定内置名称，包含官方flavor及legacy
+/// 配置合同的固定名称；Mocha 之外的实现由外置目录提供。
 pub const BUILTINS: &[&str] = magumu_agent::theme::BUILTIN_THEMES;
 
-#[derive(serde::Deserialize)]
-struct Palette {
-    version: String,
-    #[serde(flatten)]
-    flavors: BTreeMap<String, Flavor>,
-}
-#[derive(serde::Deserialize)]
-struct Flavor {
-    colors: BTreeMap<String, Swatch>,
-}
-#[derive(serde::Deserialize)]
-struct Swatch {
-    hex: String,
+/// 读取宿主最小 Mocha；其他合法名称返回明确的外置模块要求。
+pub fn builtin_theme(name: &str) -> magumu_agent::Result<Theme> {
+    if !BUILTINS.contains(&name) {
+        return Err(magumu_agent::Error::Configuration(format!("未知主题：{name}")));
+    }
+    if name != "mocha" {
+        return Err(magumu_agent::Error::Configuration(format!(
+            "OfficialThemeModuleRequired：{name} 由 ui.theme_catalog/v1 提供",
+        )));
+    }
+    let palette = serde_json::from_str(include_str!("../../../themes/catppuccin/mocha.json"))?;
+    Ok(theme_from_palette(palette))
 }
 
-/// 只返回拥有的数据；无解释器、环境探测或宿主能力隐藏在配色中
-pub fn builtin_theme(name: &str) -> magumu_agent::Result<Theme> {
-    if name == "legacy" {
-        let mut theme = legacy_theme();
-        aliases(&mut theme);
-        return Ok(theme);
-    }
-    let palette: Palette =
-        serde_json::from_str(include_str!("../../../themes/catppuccin/palette.json"))?;
-    assert_eq!(palette.version, "1.8.0");
-    let flavor = palette
-        .flavors
-        .get(name)
-        .ok_or_else(|| magumu_agent::Error::Configuration(format!("未知内置主题：{name}")))?;
+/// 将拥有型色表绑定到同一套语义用途；扩展模块复用此映射而非复制业务。
+pub fn theme_from_palette(palette: BTreeMap<String, String>) -> Theme {
     let mut theme = Theme {
-        palette: flavor
-            .colors
-            .iter()
-            .map(|(key, value)| (key.clone(), value.hex.clone()))
-            .collect(),
+        palette,
         groups: BTreeMap::new(),
     };
     assign_colors(&mut theme);
+    complete_theme(theme)
+}
+
+/// 给完整主题补齐兼容用途链接，保持配色数据与语义映射独立。
+pub fn complete_theme(mut theme: Theme) -> Theme {
     aliases(&mut theme);
-    Ok(theme)
+    theme
 }
 
 fn assign_colors(theme: &mut Theme) {
@@ -191,25 +179,24 @@ mod tests {
 
     #[test]
     fn catppuccin_bars_use_deep_surfaces_and_blue_mode_blocks() {
-        for flavor in ["latte", "frappe", "macchiato", "mocha"] {
-            let theme = builtin_theme(flavor).unwrap();
-            for group in ["ui.topbar", "ui.statusbar"] {
-                let foreground = if group == "ui.topbar" {
-                    "subtext1"
-                } else {
-                    "text"
-                };
-                assert_eq!(
-                    theme.groups[group],
-                    style(Some(foreground), Some("crust"), vec![]),
-                    "{flavor}: {group}",
-                );
-            }
+        let flavor = "mocha";
+        let theme = builtin_theme(flavor).unwrap();
+        for group in ["ui.topbar", "ui.statusbar"] {
+            let foreground = if group == "ui.topbar" {
+                "subtext1"
+            } else {
+                "text"
+            };
             assert_eq!(
-                theme.groups["ui.mode"],
-                style(Some("base"), Some("blue"), vec![Effect::Bold]),
-                "{flavor}: mode",
+                theme.groups[group],
+                style(Some(foreground), Some("crust"), vec![]),
+                "{flavor}: {group}",
             );
         }
+        assert_eq!(
+            theme.groups["ui.mode"],
+            style(Some("base"), Some("blue"), vec![Effect::Bold]),
+            "{flavor}: mode",
+        );
     }
 }

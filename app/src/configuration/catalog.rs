@@ -69,7 +69,8 @@ impl Catalog {
             Some("images"),
         )?;
         catalog.mount(
-            Definition::typed::<magumu_mcp::Settings>("mcp").map_err(configuration_error)?,
+            Definition::typed::<magumu_mcp_protocol::Settings>("mcp")
+                .map_err(configuration_error)?,
             Some("mcp"),
         )?;
         catalog.mount(

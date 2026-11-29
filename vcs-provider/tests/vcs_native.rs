@@ -21,8 +21,8 @@ fn build_module() -> PathBuf {
             "[package]\nname='magumu_vcs_ffi_fixture'\nversion='0.0.0'\nedition='2024'\n\
          [lib]\ncrate-type=['cdylib']\npath='lib.rs'\n\
          [workspace]\n\
-         [dependencies]\nmagumu_agent={{path={:?}}}\ncomposition_native={{path={:?}}}\n",
-            workspace.join("agent"),
+          [dependencies]\nmagumu_vcs_provider={{path={:?}}}\ncomposition_native={{path={:?}}}\n",
+            workspace.join("vcs-provider"),
             workspace.join("compat-native"),
         ),
     )
@@ -31,8 +31,8 @@ fn build_module() -> PathBuf {
         temp.path().join("lib.rs"),
         "fn module() -> composition_native::sdk::Module {\n\
          composition_native::sdk::Module::from_component::<\n\
-         magumu_agent::vcs::process::ProcessProvider>()\n}\n\
-         composition_native::export_module!(module);\n",
+          magumu_vcs_provider::ProcessProvider>()\n}\n\
+          composition_native::export_async_module!(module);\n",
     )
     .unwrap();
     let output = Command::new("cargo")
@@ -78,7 +78,9 @@ async fn same_process_provider_runs_through_real_c_abi_with_repository_objects()
                     .await
                     .unwrap();
                 let factory = scope.require(&interface).await.unwrap();
-                let inputs = vcs::process::ProcessProviderInputs {}.into_value().unwrap();
+                let inputs = magumu_vcs_provider::ProcessProviderInputs {}
+                    .into_value()
+                    .unwrap();
                 let prepared = application
                     .prepare_component_module(factory, scope.context(), inputs)
                     .await

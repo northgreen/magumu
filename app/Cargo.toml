@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+magumu_mcp_protocol = { path = "../mcp-protocol" }
+futures-util.workspace = true
 composition_config.workspace = true
 tempfile.workspace = true
 magumu_knowledge = { path = "../knowledge" }
@@ -12,6 +14,7 @@ magumu_i18n.workspace = true
 magumu_acp = { path = "../acp" }
 magumu_mcp = { path = "../mcp" }
 magumu_tui.workspace = true
+magumu_tool_presenter = { path = "../tool-presenter" }
 composition_core.workspace = true
 composition_compat.workspace = true
 composition_host.workspace = true

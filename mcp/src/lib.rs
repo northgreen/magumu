@@ -6,13 +6,15 @@ pub mod audit;
 pub mod audit_client;
 pub mod bridge;
 pub mod component;
-pub mod declaration;
+pub use magumu_mcp_protocol::declaration;
 pub mod http;
 pub mod material;
 pub mod oauth;
-mod settings;
 mod stdio;
 
+pub use magumu_mcp_protocol::{
+    Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings,
+};
 use rmcp::{
     ClientHandler, ClientLifecycleMode, ClientServiceExt, RoleClient,
     model::{
@@ -22,7 +24,6 @@ use rmcp::{
     },
     service::RunningService,
 };
-pub use settings::{Connection, HttpSettings, Lifecycle, ServerSettings, Settings, StdioSettings};
 use std::{
     future::Future,
     process::Stdio,

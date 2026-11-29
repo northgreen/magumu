@@ -2,6 +2,7 @@
 //! 注册者必须持有宿主签发的只读工具绑定，不能只凭工具名冒充；不向UI授予execute能力
 pub mod bindings;
 mod defaults;
+mod official;
 mod preparation;
 mod registration;
 #[cfg(test)]
@@ -117,10 +118,13 @@ impl ToolPresenterExt for ToolPresenter {
 pub(crate) struct Directory {
     entries: Rc<super::registrations::Registrations<(String, u64), Entry>>,
     bindings: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    official: Rc<RefCell<official::State>>,
 }
 impl Directory {
     pub(super) fn revision(&self) -> u64 {
-        self.entries.revision()
+        self.entries
+            .revision()
+            .wrapping_add(self.official.borrow().revision)
     }
     fn entry(&self, app: &Application, source: &ToolExecution) -> Option<Entry> {
         if source.tool_session.as_deref() != Some(app.instance_id()) {
@@ -130,6 +134,13 @@ impl Directory {
             .borrow()
             .get(&(source.name.clone(), source.tool_generation))
             .cloned()
+            .or_else(|| {
+                self.official
+                    .borrow()
+                    .entries
+                    .get(&(source.name.clone(), source.tool_generation))
+                    .map(|(_, entry)| entry.clone())
+            })
     }
 }
 #[derive(Clone)]

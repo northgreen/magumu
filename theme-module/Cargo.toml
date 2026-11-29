@@ -1,0 +1,22 @@
+[package]
+name = "magumu_theme_module"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["module-abi"]
+module-abi = []
+
+[dependencies]
+composition_compat.workspace = true
+composition_native = { path = "../compat-native" }
+magumu_agent.workspace = true
+magumu_tui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+ratatui.workspace = true

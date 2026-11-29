@@ -1,0 +1,11 @@
+[package]
+name = "magumu_vcs_module"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+composition_native = { path = "../compat-native" }
+magumu_vcs_provider = { path = "../vcs-provider" }

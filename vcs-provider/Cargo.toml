@@ -1,0 +1,19 @@
+[package]
+name = "magumu_vcs_provider"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+magumu_agent.workspace = true
+composition_compat.workspace = true
+composition_host.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["process", "io-util"] }
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+composition_native = { path = "../compat-native" }
+tempfile.workspace = true

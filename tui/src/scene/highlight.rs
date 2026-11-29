@@ -35,7 +35,15 @@ impl Declaration {
     }
 }
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.theme.effect", version = 2)]
 #[serde(rename_all = "snake_case")]
@@ -67,7 +75,14 @@ impl Effect {
     }
 }
 #[derive(
-    Clone, Debug, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.theme.assignment", version = 2)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -95,7 +110,15 @@ pub enum Assignment {
     },
 }
 #[derive(
-    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, composition_compat::ComponentValue,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "ui.theme.definition", version = 2)]
 #[serde(deny_unknown_fields)]

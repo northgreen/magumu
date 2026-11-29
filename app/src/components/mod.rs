@@ -21,6 +21,7 @@ mod migration_tests;
 mod native_assembly;
 #[cfg(test)]
 mod native_assembly_tests;
+mod official;
 mod provider_management;
 #[cfg(test)]
 mod provider_management_tests;
@@ -314,7 +315,7 @@ impl Manager {
             .trust
             .borrow_mut()
             .grant(origin.as_deref(), &config.name)?;
-        config.validate_for_profile(grant.is_some())?;
+        official::validate(&config, grant.is_some())?;
         if let ComponentTarget::Model { alias } = &config.target
             && grant.is_none()
             && self.providers.borrow().values().any(|provider| {
@@ -384,9 +385,18 @@ impl Manager {
         let backend_options = candidate
             .as_ref()
             .and_then(|candidate| candidate.backend_options.clone());
-        let expected_code = candidate
+        let discovered_code = candidate
             .as_ref()
             .map(|candidate| candidate.source_sha256.clone());
+        let official_code = official::expected_code(&config)?;
+        if let (Some(declared), Some(released)) = (&discovered_code, &official_code)
+            && declared != released
+        {
+            return Err(Error::Configuration(
+                "官方模块发布摘要与配置声明摘要冲突".into(),
+            ));
+        }
+        let expected_code = official_code.or(discovered_code);
         let adapter_schemas = candidate
             .as_ref()
             .and_then(|candidate| candidate.adapter.clone());

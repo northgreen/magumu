@@ -1,7 +1,6 @@
 //! 类型化 VCS 能力。目录、只读仓库和写仓库分离授权；宿主状态从未跨 ABI。
 mod client;
 pub mod control;
-pub mod process;
 mod services;
 mod types;
 

@@ -1,8 +1,6 @@
 //! 逐项锁定官方26色与paint降级，避免只验一个强调色就误称完整色表
-use magumu_tui::{
-    components::theme_provider::builtin_theme,
-    scene::highlight::{ColorMode, TerminalColors},
-};
+use magumu_theme_module::theme as builtin_theme;
+use magumu_tui::scene::highlight::{ColorMode, TerminalColors};
 use ratatui::style::{Color, Modifier};
 
 const TOKENS: &str = concat!(

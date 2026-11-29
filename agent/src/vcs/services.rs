@@ -234,5 +234,16 @@ pub async fn install_backend(
 
 /// 安装默认 argv 提供者；同一应用复用既有外部服务。
 pub async fn install(application: &Application) -> crate::Result<()> {
-    install_backend(application, Rc::new(process::ProcessBackend::default())).await
+    install_backend(application, Rc::new(UnavailableBackend)).await
+}
+
+struct UnavailableBackend;
+impl Backend for UnavailableBackend {
+    fn open(&self, _: PathBuf) -> LocalBoxFuture<'_, Result<Option<Rc<dyn RepositoryBackend>>>> {
+        Box::pin(async {
+            Err(Failure::MissingExecutable(
+                "OfficialVcsModuleMissing".into(),
+            ))
+        })
+    }
 }
