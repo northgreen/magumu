@@ -205,6 +205,13 @@ fn semantic_equality_preserves_numeric_domains_and_zero_sign() {
     ]));
 }
 
+#[test]
+fn control_responses_roundtrip() {
+    // 无载荷控制帧与随机样本独立，每次回归覆盖一次即可。
+    roundtrip(&Response::Pending {});
+    roundtrip(&Response::Released {});
+}
+
 proptest! {
     #[test]
     fn recursive_wire_roundtrips(value in wire()) {
@@ -217,8 +224,6 @@ proptest! {
         error in ".{0,32}", target in any::<u64>(), contract in contract(),
     ) {
         roundtrip(&input);
-        roundtrip(&Response::Pending {});
-        roundtrip(&Response::Released {});
         roundtrip(&Response::Description { contract });
         roundtrip(&Response::Complete { result: Ok(value.clone()), receipt });
         roundtrip(&Response::Complete { result: Err(error), receipt });
