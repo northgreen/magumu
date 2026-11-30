@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(os.environ.get("MAGUMU_BIN", ROOT / "target/debug/magumu"))
 
 
-def run():
+def run(cancel=False):
     with tempfile.TemporaryDirectory(prefix="magumu-acp-pty-") as directory:
         root = Path(directory)
         config = root / "config.json"
@@ -32,9 +32,16 @@ def run():
                             "name": "implementer",
                             "system_prompt": "isolated",
                             "tools": [],
+                            "capabilities": ["user.acp-test"] if cancel else [],
+                            "execute": cancel,
                         }
                     ],
                     "providers": [],
+                    "capabilities": [{
+                        "name": "user.acp-test",
+                        "description": "显式ACP权限桥验收",
+                        "members": [{"kind": "tool", "name": "acp.bridge"}],
+                    }] if cancel else [],
                     "external_agents": {
                         "fake": {
                             "program": "/usr/bin/python3",
@@ -110,21 +117,39 @@ def run():
         try:
             until(lambda: b"MAGUMU" in output, "first frame")
             os.write(master, b"ACP terminal task\r")
+            if cancel:
+                until(
+                    lambda: any(task["state"] == "AwaitingInput"
+                                for task in snapshot().get("tasks", {}).values()),
+                    "real permission pending",
+                )
+                os.write(master, b"\x1b")
+                deadline = time.monotonic() + 0.18
+                while time.monotonic() < deadline:
+                    pump()
+                os.write(master, b"\x1b")
+            expected = "Cancelled" if cancel else "AwaitingReview"
             until(
                 lambda: any(
-                    task["state"] == "AwaitingReview"
+                    task["state"] == expected
                     for task in snapshot().get("tasks", {}).values()
                 ),
                 "real task",
             )
-            until(
-                lambda: "remote-finished" in "\n".join(screen.display),
-                "remote reply visible",
-            )
+            if not cancel:
+                until(
+                    lambda: "remote-finished" in "\n".join(screen.display),
+                    "remote reply visible",
+                )
             state = snapshot()
             assert len(state["runs"]) == 1
             run = next(iter(state["runs"].values()))
             assert run["requests"] == []
+            if cancel:
+                outcome = json.loads((root / "permission-outcome").read_text())
+                assert outcome["outcome"] == "cancelled"
+                assert all(item["expired"]
+                           for item in state["interactions"].values())
             assert any(
                 tool["state"].startswith("remote_reported:") for tool in state["tools"]
             )
@@ -145,13 +170,15 @@ def run():
             assert termios.tcgetattr(slave) == original
             assert b"\x1b[?1049l" in output
             assert any(
-                "remote-finished" in message["content"]
+                ("remote-prefix" if cancel else "remote-finished")
+                in message["content"]
                 for session in snapshot()["sessions"].values()
                 for message in session["messages"]
             )
             print(
                 "ACP PTY PASS: real Run, remote report, reply visible, "
                 "minimum env, process reaped, Journal, terminal restored"
+                + (", pending permission and double-Esc cancelled" if cancel else "")
             )
         finally:
             if process.poll() is None:
@@ -163,3 +190,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+    run(cancel=True)

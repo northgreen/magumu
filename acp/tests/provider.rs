@@ -10,6 +10,80 @@ use std::{
     time::Duration,
 };
 
+struct ObservedInput {
+    stream: tokio::io::ReadHalf<tokio::io::DuplexStream>,
+    ready: Arc<tokio::sync::Notify>,
+}
+impl tokio::io::AsyncRead for ObservedInput {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.ready.notify_one();
+        std::pin::Pin::new(&mut self.stream).poll_read(cx, buffer)
+    }
+}
+
+#[tokio::test]
+async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let app = magumu_agent::Application::new();
+            app.start().await.unwrap();
+            let client = magumu_agent::start_in_application(
+                app.clone(),
+                magumu_agent::Config::demo(),
+                BTreeMap::new(),
+                magumu_agent::Tools::in_application(app.clone()),
+                magumu_agent::Journal::memory(),
+                magumu_agent::Snapshot::default(),
+            )
+            .unwrap();
+            client.snapshot().await.unwrap();
+            let ready = Arc::new(tokio::sync::Notify::new());
+            let (host, peer) = tokio::io::duplex(65536);
+            let (stream, write) = tokio::io::split(host);
+            let reader = ObservedInput {
+                stream,
+                ready: ready.clone(),
+            };
+            let serve = magumu_acp::serve(
+                client,
+                root.path().into(),
+                "implementer".into(),
+                "test".into(),
+                (reader, write),
+            );
+            let close = async {
+                // 等真实DLL已到达宿主IO读取边缘，保持对端打开且完全静默。
+                ready.notified().await;
+                app.shutdown().await
+            };
+            let (_served, closed) = tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(serve, close)
+            })
+            .await
+            .unwrap();
+            closed.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+            #[cfg(target_os = "linux")]
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while std::fs::read_to_string("/proc/self/maps")
+                    .unwrap()
+                    .contains("composition-module-")
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            drop(peer);
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn overlapping_modules_keep_connection_local_publications() {
     use magumu_acp_protocol::ByteTransport;
@@ -70,7 +144,7 @@ async fn overlapping_modules_keep_connection_local_publications() {
             let served = b.client.serve(
                 b.transport(endpoint.clone()).unwrap(),
                 session,
-                root.path().into(),
+                root.path().to_owned().into(),
                 "implementer".into(),
                 "test".into(),
             );

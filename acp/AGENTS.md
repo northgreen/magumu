@@ -15,10 +15,13 @@ argv直接执行、env_clear后只注入明确环境引用；取消先按协议�
 其他平台的stdio能力当前明确报Configuration错误，尚无实机验收
 
 `loader.rs`只加载可执行程序邻接动态库，可信MAGUMU_ACP_MODULE可显式覆盖路径。
+每条连接隔离模块根和acp/v1的发布Realm，宿主附件等能力仍沿原全局目录解析。
+同根同时加载的连接有各自所有权树；关闭一条连接不会撤销另一条连接的发布。
 加载不会建立第二Application/Actor/权限/Journal；每次调用必须排空协议、子域、
 组件和模块服务，再检查live_instances并释放映像。普通配置/schema发现不调用加载器
 
 `serve.rs`是可注入拥有型管道的验收入口；`examples/sdk_peer.rs`为独立官方SDK进程。
+`app/tests/pty_acp.py`验证真实终端等待授权时double-Esc取消并回收子进程。
 测试只用临时HOME/XDG、本地回环及合成数据；禁止真实密钥和付费网络。
 构建共用根target、CARGO_BUILD_JOBS=1及工作区父目录build.lock，运行固定宿主时锁外执行。
 物理卸载须核对live_instances、临时映像删除、Linux映射及最终live_endpoints

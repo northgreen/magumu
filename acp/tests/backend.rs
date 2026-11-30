@@ -358,6 +358,7 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
                 application.shutdown().await.unwrap();
                 assert_eq!(application.executor().live_endpoints(), 0);
                 assert_original_recovered(&journal_path);
+                assert_reaped(root.path());
                 return;
             }
             client
@@ -432,14 +433,7 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
                 .any(|block| block["type"] == "image" && block["mimeType"] == "image/png")
         );
     }
-    #[cfg(unix)]
-    {
-        let pid: i32 = std::fs::read_to_string(root.path().join("remote-pid"))
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-    }
+    assert_reaped(root.path());
     client.shutdown().await.unwrap();
     if application.shutdown().await.is_err() {
         for status in application.runtime().status().await.unwrap().fibers {
@@ -462,4 +456,18 @@ fn assert_original_recovered(path: &std::path::Path) {
             .iter()
             .any(|message| message.content == "external real task")
     }));
+}
+
+fn assert_reaped(root: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        let pid: i32 = std::fs::read_to_string(root.join("remote-pid"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        // SAFETY: 信号0仅观察合成子进程是否已核销。
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+    #[cfg(not(unix))]
+    let _ = root;
 }

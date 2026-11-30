@@ -2140,6 +2140,7 @@ dependencies = [
  "composition_compat",
  "composition_host",
  "composition_native",
+ "core",
  "image",
  "libc",
  "magumu_acp_protocol",
