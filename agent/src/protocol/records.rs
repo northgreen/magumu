@@ -159,13 +159,14 @@ wire_struct!(lua_tool, LuaToolDefinition, "agent.lua_tool_definition", {
     output: serde_json::Value, source: String,
 });
 identity_field!(crate::discovery::DiscoverySettings);
-wire_struct!(provider, ProviderConfig, "agent.provider_config", version = 2, {
+wire_struct!(provider, ProviderConfig, "agent.provider_config", version = 3, {
     name: String, adapter: String, adapter_version: u32, endpoint: String,
     api_key_env: Option<String>, timeouts: ModelTimeouts, retry: RetryPolicy,
     max_concurrent: usize, options: serde_json::Value,
     discovery: Option<crate::discovery::DiscoverySettings>, models: Vec<ModelConfig>,
 });
-wire_struct!(model_config, ModelConfig, "agent.model_config", version = 3, {
+wire_struct!(model_config, ModelConfig, "agent.model_config", version = 4, {
+    prompt_file: Option<PathBuf>,
     tools: Option<bool>,
     thinking_levels: Option<Vec<magumu_knowledge::Thinking>>,
     input_modalities: Option<Vec<String>>,
@@ -208,7 +209,7 @@ wire_struct!(model_finish, ModelFinish, "agent.model_finish", {
 wire_struct!(context_builder, ContextBuilder, "agent.context_builder", {
     limit: usize, output_reserve: usize, margin: usize,
 });
-wire_struct!(open_request, OpenRequest, "agent.adapter_open", version = 2, {
+wire_struct!(open_request, OpenRequest, "agent.adapter_open", version = 3, {
     provider: ProviderConfig, model: ModelConfig,
 });
 wire_struct!(descriptor, Descriptor, "agent.adapter_descriptor", {

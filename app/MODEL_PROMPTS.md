@@ -78,3 +78,5 @@ macOS 为 `~/Library/Application Support/magumu`，Windows 为 Roaming AppData �
 
 接口使用 `agent.context/v5`、Projection v3 和 PromptInstructions v3
 实现该接口的外置组件须同步 `guidance` 方法及对应 DTO 契约
+模型声明的 `prompt_file` 使用 ModelConfig v4、Provider/OpenRequest v3，
+Adapter 工厂为 v6，RegisterProvider 所在 Command 为 v7，Coordinator/Engine 为 v5

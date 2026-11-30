@@ -14,7 +14,7 @@
 |上下文与恢复|`agent.context/v5`|实现project/guidance/compress/expand/search/historian全部方法；装饰器转发完整原协议|
 |主题|`ui.theme_provider/v2.snapshot`|返回结构化Theme；可变主题使用v3 revision协议|
 |检查点策略|`agent.journal/v2.append`|成功确认必须承担实际提交责任；原生示例写入并sync_all后才返回|
-|内置调度控制门面|`agent.coordinator/v4`和`composition.authority_coordinator/v1`|经连续性协议替换，稳定Actor仍为单写者|
+|内置调度控制门面|`agent.coordinator/v5`和`composition.authority_coordinator/v1`|经连续性协议替换，稳定Actor仍为单写者|
 |未知服务与子图|`AssemblyDefinition.provides/requires`|使用任意合法、版本化Contract；无需宿主预登记产品名称|
 |图管理|`ctx:capability('graph')`|inspect/define/prepare/difference/mount/replace/discard/retire/grant/revoke|
 |实际产品服务|`ctx:capability('product')`|services枚举契约和真实provider/epoch，open返回实际服务Object；已打开对象同样受实时撤权约束|

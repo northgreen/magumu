@@ -12,8 +12,8 @@ mod read_session;
 pub(crate) use read_session::SnapshotReader;
 
 /// 可信管理门面的固定接口身份
-pub const INTERFACE: &str = "agent.coordinator/v4";
-const ENGINE: &str = "agent.coordinator_engine/v4";
+pub const INTERFACE: &str = "agent.coordinator/v5";
+const ENGINE: &str = "agent.coordinator_engine/v5";
 type Completion = watch::Receiver<Option<Result<()>>>;
 
 /// 返回管理命令、快照和有界事件流契约
@@ -24,7 +24,7 @@ fn engine_contract() -> Contract {
     CoordinatorService::contract_at(composition_compat::InterfaceId {
         namespace: "agent".into(),
         name: "coordinator_engine".into(),
-        major: 4,
+        major: 5,
     })
 }
 /// 可信宿主的受管门面，业务事实仍由 Actor 单写
@@ -32,7 +32,7 @@ pub struct CoordinatorService {
     client: Client,
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "agent", name = "coordinator", version = 4)]
+#[component_interface(namespace = "agent", name = "coordinator", version = 5)]
 impl CoordinatorService {
     /// 提交可信 command，内层保留 CAS/状态/权限及落盘失败，不重放副作用
     pub async fn command(&self, command: Command) -> composition_compat::Result<Result<Id>> {

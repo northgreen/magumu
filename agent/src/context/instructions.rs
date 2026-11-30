@@ -87,9 +87,9 @@ impl PromptInstructions {
         self.section_inventory("runtime", &self.host)
     }
 
-    /// 冻结来源清单与正文保持同一次组装，不包含代次字符串。
-    pub fn inventory(&self) -> crate::instructions::InstructionInventory {
-        let mut sources: Vec<_> = [
+    /// 正文与来源共用唯一稳定层序，实时槽位由单独渲染器处理。
+    fn layers(&self) -> [(&str, &[InstructionSection]); 7] {
+        [
             ("runtime", &self.host),
             ("model", &self.model),
             ("global", &self.global),
@@ -98,9 +98,15 @@ impl PromptInstructions {
             ("append", &self.append),
             ("skills", &self.skills),
         ]
-        .into_iter()
-        .flat_map(|(scope, sections)| self.section_inventory(scope, sections))
-        .collect();
+    }
+
+    /// 冻结来源清单与正文保持同一次组装，不包含代次字符串。
+    pub fn inventory(&self) -> crate::instructions::InstructionInventory {
+        let mut sources: Vec<_> = self
+            .layers()
+            .into_iter()
+            .flat_map(|(scope, sections)| self.section_inventory(scope, sections))
+            .collect();
         if self.runtime.is_some() {
             let template = crate::runtime_prompt::TEMPLATE;
             sources.push(crate::instructions::InstructionSource {
@@ -143,37 +149,21 @@ impl PromptInstructions {
     }
     /// 将Context Projection.system中的冻结分层值拼装为模型正文。
     pub fn assemble(&self) -> String {
-        [
-            &self.host,
-            &self.model,
-            &self.global,
-            &self.project,
-            &self.role,
-            &self.append,
-            &self.skills,
-        ]
-        .into_iter()
-        .flat_map(|sections| sections.iter())
-        .map(|section| section.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+        self.layers()
+            .into_iter()
+            .flat_map(|(_, sections)| sections.iter())
+            .map(|section| section.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 
     /// 不返回正文，便于请求/诊断记录来源而不泄漏指令全文。
     pub fn sources(&self) -> Vec<(String, String)> {
-        [
-            &self.host,
-            &self.model,
-            &self.global,
-            &self.project,
-            &self.role,
-            &self.append,
-            &self.skills,
-        ]
-        .into_iter()
-        .flat_map(|sections| sections.iter())
-        .map(|section| (section.source.clone(), section.digest.clone()))
-        .collect()
+        self.layers()
+            .into_iter()
+            .flat_map(|(_, sections)| sections.iter())
+            .map(|section| (section.source.clone(), section.digest.clone()))
+            .collect()
     }
 }
 

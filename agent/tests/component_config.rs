@@ -158,7 +158,7 @@ fn privileged_manifests_require_explicit_host_profile_after_parsing() {
         "kind": "service",
         "interface": "agent.policy/v1"
     });
-    input["requires"] = json!(["agent.coordinator/v4"]);
+    input["requires"] = json!(["agent.coordinator/v5"]);
     let config =
         ComponentConfig::parse(&input.to_string(), std::path::Path::new("/config")).unwrap();
     assert!(config.validate().is_err());
@@ -182,7 +182,7 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
         json!({"limits":{"instructions":0}}),
         json!({"path":""}),
         json!({"name":"../invalid"}),
-        json!({"requires":["agent.coordinator/v4"]}),
+        json!({"requires":["agent.coordinator/v5"]}),
         json!({"requires":["ui.desktop/v1"]}),
         json!({"requires":["test.x/v01"]}),
         json!({"requires":["test.x/v1","test.x/v1"]}),

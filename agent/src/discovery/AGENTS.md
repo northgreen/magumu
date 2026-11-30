@@ -6,6 +6,6 @@
 - `service.rs`：可信用户显式刷新；经 core require 和生成客户端调用发现协议，使用 Provider 的同一配额槽、阶段超时、凭据引用与重试策略。取消观察者先唤醒再排空 Scope；排队取消也须归还短 Scope
 - `cache.rs`：来源摘要隔离、成功原子替换、失败保旧；load 仅读本地，stale 仅表示旧快照，不触发联网。缓存不发布或撤销模型
 
-ProviderConfig 的 discovery 参与跨语言协议，因此使用 agent.provider_config/v2、agent.adapter_open/v2 和 Adapter 工厂 major3。发现协议是独立接口，不改变 describe/Descriptor 的旧 Shape。新增接口不能偷偷改变旧主版本指纹
+ProviderConfig 的 discovery 参与跨语言协议，当前使用 agent.provider_config/v3、agent.adapter_open/v3 和 Adapter 工厂 major6。发现协议是独立接口，describe/Descriptor 保持原 Shape。公开字段变化须同步主版本和指纹
 
 实际验收：`model_discovery`（HTTP边界）、`discovery_budget`（发现与生成共享配额/排队取消）、`discovery_dynamic`（固定宿主晚编译未知发现组件）、app 的 `model_discovery_cli`（真实CLI及凭据/缓存）。动态 fixture 复用共享 target，只回收自身包产物

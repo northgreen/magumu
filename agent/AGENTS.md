@@ -7,11 +7,12 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型/Adapter接口为v5，模型观察者为v4，Error为v5；ModelRequest为v3，
+  模型接口为v5，Adapter为v6，模型观察者为v4，Error为v5；ModelRequest为v3，
   Context为v5，Projection为v3，PromptInstructions为v3，
   Compression与HistorianWork为v2；工具执行/模型事件为v3，
-  Command为v6，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，
-  Coordinator/Engine为v4。事件观察接口agent.events/v2只传序号和事件种类，
+  Command为v7，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，
+  ModelConfig为v4、Provider/OpenRequest为v3，Coordinator/Engine为v5。
+  事件观察接口agent.events/v2只传序号和事件种类，
   保持原形。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
 - 公开协议的 PortableValue 证明沿 ProtocolField::Wire 和私有 DTO

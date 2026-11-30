@@ -72,7 +72,7 @@ records [
 wire_enum!(file_failure, FileFailure, "agent.file_failure",
 units [InvalidPath, OutsideWorkspace, Missing, Permission, NotRegular],
 tuples [], records []);
-wire_enum!(command, Command, "agent.command", version = 6,
+wire_enum!(command, Command, "agent.command", version = 7,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],

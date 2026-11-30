@@ -13,13 +13,13 @@
 | `agent.model_<别名十六进制>/v5` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
 | 同上、`api.model_client/v5` | `tokens(TokenInput)` | `u64` |
 | `agent.model_observer/v4` | `push(ModelEvent)`、`admit_retry()`、`cancelled()` | `Result<(), Error>`、`Result<(), Error>`、`()` |
-| `api.adapter_<API type十六进制>/v5` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
+| `api.adapter_<API type十六进制>/v6` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
 | `agent.tool_<工具名十六进制>_<代次>/v3` | `execute(Invocation, ToolObserver)` | `Result<ToolOutput, Error>` |
 | `agent.tool_observer/v2` | `authorize()`、`progress(String)`、`cancelled()` | `Result<(), Error>`、`()`、`()` |
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
 | `agent.model_budget/v2` | `acquire(String, ModelObserver)` | `Result<(), Error>` |
 | `agent.context/v5` | `project(Projection)`、`guidance(Projection)`、`compress(Compression, CancellationService)` | `Result<Projected, Error>`、`Result<String, Error>`、`Result<Option<Summary>, Error>` |
-| `agent.coordinator/v4` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
+| `agent.coordinator/v5` | `command(Command)`、`snapshot()`、`subscribe()` | `Result<Id, Error>`、`Result<Snapshot, Error>`、`ObjectRef<EventStream>` |
 | `agent.events/v2` | `next()`、`close()` | `Result<Event, Error>`、`()` |
 | `agent.policy/v2` | `authorize(Request)` | `Result<AuthorizationReply, Error>` |
 | `agent.permission_control/v1` | `commands()`、`execute(String, Option<Id>)` | `Vec<Descriptor>`、`Result<String, Error>` |
@@ -34,7 +34,7 @@
 `api.model_client/v5`的generate与普通模型同形。
 
 动态Adapter通过`contract(name, version)`声明主版本；内置工厂及Provider与
-ComponentTarget::Adapter的缺省版本为5。语言Backend和未改Shape的
+ComponentTarget::Adapter的缺省版本为6。语言Backend和未改Shape的
 `agent.cancellation/v1`保持独立版本。
 
 显式发现设置为`agent.discovery_settings/v1`，由Provider和OpenRequest携带。
@@ -81,14 +81,14 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
 DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺失字段和错误身份直接拒绝。
 稳定身份由protocol/字段清单声明，不能使用Rust模块路径充当身份。
 
-- `agent.command/v6`包含精确候选批准ApproveCapability、撤销RevokeCapability，
+- `agent.command/v7`包含精确候选批准ApproveCapability、撤销RevokeCapability，
   以及ReplacePermissions和其他可信用户管理命令
 - `agent.snapshot/v4`携带动态能力批准和展示用tool_selections，
   保留默认模型来源和requested/resolved/reason选择记录
 - `agent.role/v3`保留tools/capabilities并携带独立permissions规则数组；
   规则复用agent.permission_rule/v1，字段与正则语义见PERMISSIONS.md
 - `agent.permission_denial_source/v2`增加Role变体，序列化与审计标签为role
-- `agent.command/v6`包含CreateExternalAgent，完整外部执行主体与模型独立
+- `agent.command/v7`包含CreateExternalAgent和RegisterProvider的模型层路径，完整外部执行主体与模型独立
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
@@ -107,7 +107,7 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v3支持附件和交接权限域
 - `agent.request_record/v5`保存usage、context_usage、冻结指令来源、工具选择来源链，
   以及thinking、parent_request和完整failure链
-- `agent.model_config/v3`携带已解析身份、预算、input_modalities、tools和
+- `agent.model_config/v4`携带prompt_file、已解析身份、预算、input_modalities、tools和
   thinking_levels；未知模态只允许文字
 - `agent.model_usage/v2`的input包含缓存，output包含reasoning；各细项为可空绝对快照
 
