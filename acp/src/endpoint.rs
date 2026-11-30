@@ -7,6 +7,10 @@ use tokio_util::sync::CancellationToken;
 
 type Reader = Pin<Box<dyn AsyncRead>>;
 type Writer = Pin<Box<dyn AsyncWrite>>;
+#[cfg(windows)]
+pub(crate) trait IoOwner {
+    fn close(&self) -> LocalFuture<Result<()>>;
+}
 struct Io {
     reader: Reader,
     writer: Writer,
@@ -25,6 +29,8 @@ struct State {
     child: tokio::sync::Mutex<Option<Child>>,
     stop: CancellationToken,
     parent: CancellationToken,
+    #[cfg(windows)]
+    owner: Option<Rc<dyn IoOwner>>,
 }
 impl Endpoint {
     /// 注入可信宿主已拥有的管道；用于 stdio 与回环验收。
@@ -34,6 +40,24 @@ impl Endpoint {
             child: tokio::sync::Mutex::new(None),
             stop: CancellationToken::new(),
             parent: app.cancellation(),
+            #[cfg(windows)]
+            owner: None,
+        })))
+    }
+    /// Windows IO工作线程与字节端点共享同一受管关闭回执。
+    #[cfg(windows)]
+    pub(crate) fn streams_owned(
+        app: &magumu_agent::Application,
+        reader: Reader,
+        writer: Writer,
+        owner: Rc<dyn IoOwner>,
+    ) -> Rc<Self> {
+        Rc::new(Self(Rc::new(State {
+            io: tokio::sync::Mutex::new(Io { reader, writer }),
+            child: tokio::sync::Mutex::new(None),
+            stop: CancellationToken::new(),
+            parent: app.cancellation(),
+            owner: Some(owner),
         })))
     }
     /// 仅消费受信 argv，登记真实 Run 的子进程责任。
@@ -105,6 +129,8 @@ impl Endpoint {
             })),
             stop: CancellationToken::new(),
             parent: app.cancellation(),
+            #[cfg(windows)]
+            owner: None,
         }))))
     }
 }
@@ -152,6 +178,10 @@ impl ByteTransport for Endpoint {
         let state = self.0.clone();
         Box::pin(async move {
             state.stop.cancel();
+            #[cfg(windows)]
+            if let Some(owner) = &state.owner {
+                owner.close().await?;
+            }
             let mut child = state.child.lock().await;
             if let Some(mut child) = child.take() {
                 #[cfg(unix)]

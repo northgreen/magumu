@@ -1,4 +1,8 @@
 //! 可取消的宿主 stdio；没有 Tokio 的永久 blocking stdin 线程。
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+mod windows_worker;
 #[cfg(unix)]
 mod unix {
     use std::{
@@ -114,7 +118,11 @@ pub fn open(
             Box::pin(unix::Fd::new(1)?),
         ))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::open(app)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = app;
         Err(magumu_agent::Error::Configuration(
