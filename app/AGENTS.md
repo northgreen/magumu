@@ -15,8 +15,10 @@ ACP独占stdio入口为`--acp-stdio`；`--external-agent NAME`显式选择完整
 恢复边界见`ACP.md`。`tests/acp_stdio.rs`使用独立官方SDK和回环模型，
 `tests/pty_acp.py`使用真实Linux PTY与独立stdio假Agent，测试根隔离HOME/XDG
 
-ACP官方SDK只链接独立magumu_acp_module动态库，须与程序邻接分发。
-可信MAGUMU_ACP_MODULE可指定替代DLL；普通配置/Schema发现不加载它。
+ACP官方SDK只链接独立magumu_acp_module动态库，按官方发布清单分发。
+acp_module.rs仅在app层调用Installation.module("magumu_acp_module")，把拥有型
+ModuleLocation的path/SHA交给ACP薄宿主。生产入口没有环境或项目同名库后备；
+普通配置/Schema发现不加载它，最终DLLopen须再次核对冻结映像摘要。
 宿主acp只持可唤醒传输、进程回执和原Coordinator桥；stdio与外部Run的协议
 子Scope均须在模块退役前关闭，以释放取消回调和代码租约。ACP测试的SDK及
 tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的传递feature

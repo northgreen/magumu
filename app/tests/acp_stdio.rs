@@ -95,6 +95,10 @@ async fn scenario() {
     let executable = std::env::var_os("MAGUMU_TEST_BIN")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_magumu").into());
+    let release = acp_release::stage(&executable);
+    let executable = release
+        .path()
+        .join(format!("magumu{}", std::env::consts::EXE_SUFFIX));
     let mut child = tokio::process::Command::new(executable)
         .args(["--acp-stdio", "--no-log", "--config"])
         .arg(&config)
@@ -106,6 +110,7 @@ async fn scenario() {
         .env("XDG_CONFIG_HOME", root.path().join("global"))
         .env("XDG_STATE_HOME", root.path().join("state"))
         .env("XDG_CACHE_HOME", root.path().join("cache"))
+        .env("MAGUMU_ACP_MODULE", root.path().join("untrusted.so"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -192,3 +197,5 @@ async fn scenario() {
             .any(|message| message.content == "STDIO-ACP-PROOF")
     }));
 }
+#[path = "fixtures/acp_release.rs"]
+mod acp_release;

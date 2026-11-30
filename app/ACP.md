@@ -3,15 +3,18 @@
 截至2026年，magumu使用官方Rust SDK `agent-client-protocol=5.6.1`及固定
 schema1.22.0，采用稳定v1。未启用预览v2，未提供HTTP传输
 
-官方SDK由独立`magumu_acp_module`动态库提供，须随程序放在同一目录。
+官方SDK由独立`magumu_acp_module`动态库提供，须随官方发布清单一起分发。
 Linux为`libmagumu_acp_module.so`，macOS为`libmagumu_acp_module.dylib`，
-Windows为`magumu_acp_module.dll`。可信环境变量`MAGUMU_ACP_MODULE`可显式指定
-替代文件。缺失模块只在实际启动ACP连接时明确报错，普通配置及Schema发现无需加载它
+Windows为`magumu_acp_module.dll`。生产app只从`release-manifest.json`的
+`magumu_acp_module`登记取得路径和SHA-256，在冻结映像上核对摘要后才执行DLL。
+环境变量及项目同名库均无加载后备。缺清单、缺登记和缺文件保留明确错误分类；
+普通配置及Schema发现无需加载它。开发宿主可显式传入ModuleLocation用于隔离验收
 
 宿主只保留拥有型字节传输、真实子进程责任及原Coordinator执行桥，生产依赖图
 没有ACP SDK。动态库在自己的专属Tokio线程运行协议；任务、权限、附件和Journal
 仍来自唯一宿主。Unix stdio为可唤醒的非阻塞管道，静默输入也能随父根关闭回收；
-其他平台stdio当前明确返回Configuration错误
+Windows stdio通过拥有型IO工作线程投影同步管道/标准句柄；取消覆盖提交竞态，
+父关闭等待真实线程join和句柄释放，标准句柄原件仍归进程所有
 
 ## magumu作为Agent
 

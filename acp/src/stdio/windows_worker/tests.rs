@@ -116,7 +116,11 @@ fn writes_report_actual_bytes_and_keep_original_peer_alive() {
     peer.read_exact(&mut bytes).unwrap();
     assert_eq!(&bytes, b"ACP-output");
     close(&worker);
-    assert!(peer.metadata().is_ok());
+    let mut flags = 0;
+    assert_ne!(
+        unsafe { GetHandleInformation(peer.as_raw_handle(), &mut flags) },
+        0
+    );
 }
 #[test]
 fn standard_duplicates_preserve_process_standard_handles() {

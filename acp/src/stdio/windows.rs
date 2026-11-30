@@ -97,16 +97,27 @@ pub(super) fn open(
 ) -> magumu_agent::Result<Rc<crate::endpoint::Endpoint>> {
     let input = Worker::standard(true)?;
     let output = Worker::standard(false)?;
+    Ok(owned(app, input, output))
+}
+fn owned(
+    app: &magumu_agent::Application,
+    input: Arc<Worker>,
+    output: Arc<Worker>,
+) -> Rc<crate::endpoint::Endpoint> {
     let reader = Reader {
         worker: input.clone(),
         bytes: Vec::new(),
         offset: 0,
     };
     let writer = Writer(output.clone());
-    Ok(crate::endpoint::Endpoint::streams_owned(
+    crate::endpoint::Endpoint::streams_owned(
         app,
         Box::pin(reader),
         Box::pin(writer),
         Rc::new(Owner { input, output }),
-    ))
+    )
 }
+
+#[cfg(test)]
+#[path = "windows/tests.rs"]
+mod tests;
