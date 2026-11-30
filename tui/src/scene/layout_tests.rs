@@ -326,4 +326,6 @@ fn replacing_wide_text_without_background_forces_the_old_continuation_blank() {
             .iter()
             .any(|(x, y, cell)| *x == 16 && *y == 0 && cell.symbol() == " ")
     );
+    // 内容缓存和心跳可以再次提交相同帧，清尾标记不能变成永久写指令。
+    assert!(next.diff(&next.clone()).is_empty());
 }

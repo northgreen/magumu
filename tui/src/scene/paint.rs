@@ -31,6 +31,7 @@ pub(crate) fn copy_cells(source: &Buffer, target: &mut Buffer, clip: Rect) {
 /// 而终端diff会把未变的空格省略；只强制更新这些受影响的格子，不重画整行
 pub(crate) fn preserve_wide_transitions(previous: &Buffer, next: &mut Buffer) {
     use ratatui::buffer::{CellDiffOption, CellWidth};
+    use std::num::NonZeroU16;
     let area = previous.area.intersection(next.area);
     for y in area.y..area.bottom() {
         for x in area.x..area.right() {
@@ -42,7 +43,11 @@ pub(crate) fn preserve_wide_transitions(previous: &Buffer, next: &mut Buffer) {
             for trailing in
                 x.saturating_add(new_width)..x.saturating_add(old_width).min(area.right())
             {
-                next[(trailing, y)].set_diff_option(CellDiffOption::AlwaysUpdate);
+                let cell = &mut next[(trailing, y)];
+                // 缓存会跨帧复制此格：AlwaysUpdate 会让相同画面持续写终端。
+                // 固定其真实宽度同样产生一次差异；后续相同缓存的 diff 为空。
+                let width = NonZeroU16::new(cell.cell_width().max(1)).unwrap();
+                cell.set_diff_option(CellDiffOption::ForcedWidth(width));
             }
         }
     }
