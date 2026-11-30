@@ -168,6 +168,7 @@ async fn ancestor_confirmations_and_yolo_are_intersected_over_real_http() {
         "ceiling-rule",
         "live-role-deny",
         "waiting-role-deny",
+        "child-role-deny",
     ] {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -220,6 +221,9 @@ async fn scenario(mode: &str) {
     let mut role = config.roles[0].clone();
     role.name = "writer".into();
     role.confirm_write = false;
+    if mode == "child-role-deny" {
+        role.permissions = vec![parent_rule(true)];
+    }
     if matches!(mode, "role-deny" | "role-condition" | "ceiling-rule") {
         config.roles[0].permissions = vec![parent_rule(mode == "role-condition")];
     }
@@ -260,6 +264,7 @@ async fn scenario(mode: &str) {
             | "role-condition"
             | "ceiling-rule"
             | "live-role-deny"
+            | "child-role-deny"
     ) || mode.starts_with("lock-");
     if auto {
         client
@@ -428,6 +433,7 @@ async fn scenario(mode: &str) {
             | "ceiling-rule"
             | "live-role-deny"
             | "waiting-role-deny"
+            | "child-role-deny"
     ) || mode.starts_with("lock-");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
@@ -435,6 +441,18 @@ async fn scenario(mode: &str) {
         "{mode}"
     );
     let requests = server.await.unwrap();
+    let first_leaf = requests
+        .iter()
+        .find(|value| value["model"] == "leaf")
+        .unwrap();
+    let selected = call("fs.patch", json!({}))["name"].clone();
+    assert!(
+        first_leaf["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == selected)
+    );
     let leaf = requests
         .iter()
         .rev()

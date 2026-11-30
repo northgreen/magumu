@@ -6,6 +6,44 @@ use serde_json::json;
 
 proptest! {
     #[test]
+    fn permissions_preserve_capability_selection_and_hard_flags(
+        flags in prop::array::uniform4(any::<bool>()),
+    ) {
+        let [selected, write, execute, manage] = flags;
+        let mut role = Config::demo().roles[0].clone();
+        role.tools = if selected {
+            vec!["test.tool".into()]
+        } else {
+            vec![]
+        };
+        role.capabilities.clear();
+        role.write = write;
+        role.execute = execute;
+        role.manage = manage;
+        role.permissions = vec![Rule {
+            id: "allow-selected".into(),
+            tool: "test.tool".into(),
+            effect: Effect::Allow,
+            condition: None,
+        }];
+        let selection = magumu_agent::capability::Directory::new(&[])
+            .unwrap()
+            .resolve(&role)
+            .unwrap();
+        for (permission, expected) in [
+            (magumu_agent::Permission::Read, true),
+            (magumu_agent::Permission::Write, write),
+            (magumu_agent::Permission::Execute, execute),
+            (magumu_agent::Permission::Manage, manage),
+        ] {
+            prop_assert_eq!(
+                role.allows(&selection, "test.tool", &permission),
+                selected && expected,
+            );
+        }
+    }
+
+    #[test]
     fn role_rules_roundtrip_and_match_generated_fields(
         key in "[a-z]{1,12}",
         value in "[a-zA-Z0-9]{0,32}",
