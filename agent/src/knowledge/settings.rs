@@ -32,7 +32,8 @@ impl KnowledgeSettings {
     pub fn validate(&self) -> crate::Result<()> {
         self.retrieval.validate(&self.providers)?;
         self.retrieval.validate_project_budget(&self.maintenance)?;
-        magumu_knowledge::MaintenanceConfig::parse_json(&serde_json::to_string(&self.maintenance)?)
+        self.maintenance
+            .validate()
             .map_err(|error| crate::Error::Configuration(error.to_string()))?;
         Ok(())
     }

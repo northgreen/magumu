@@ -15,4 +15,5 @@ tokio-util.workspace = true
 futures-util.workspace = true
 
 [dev-dependencies]
+proptest = "1"
 tempfile.workspace = true

@@ -84,8 +84,15 @@ impl MaintenanceConfig {
     /// 未知字段/错类型/边界错误为 Invalid，缺失限额所需报价为 UnknownPrice
     pub fn parse_json(text: &str) -> Result<Self> {
         let config: Self = serde_json::from_str(text)?;
-        validate_config(&config)?;
+        config.validate()?;
         Ok(config)
+    }
+
+    /// 校验已有配置的时间窗、预算和模型路由，供进程内装配复用。
+    ///
+    /// 返回与 JSON 入口相同的语义错误；文本字段检查仍由读取边界负责。
+    pub fn validate(&self) -> Result<()> {
+        validate_config(self)
     }
 }
 const YEAR_MS: u64 = 366 * 24 * 60 * 60 * 1000;
