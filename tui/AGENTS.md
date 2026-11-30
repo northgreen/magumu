@@ -23,6 +23,10 @@
   然后进入收键循环；初始化期间没有部分业务首屏或后台模块发布分支。
   任意初始化或循环错误都先释放 setup future 和事件任务，再关闭 Desktop 所有权根。
   `tests/startup_lifecycle.rs` 通过真实 PTY 验证输入、取消、失败、旧入口顺序和端点归零
+- `components/terminal/backend.rs` 在实际差异迭代器为空时跳过后端绘制，
+  并合并已成功应用的相同光标状态，避免静止画面输出颜色复位/隐藏光标序列。
+  非空差异使光标位置缓存失效，外部编辑器恢复时同时失效位置与可见性；
+  宽字清尾使用可缓存的真实宽度标记，相同内容帧再次提交产生零单元格差异
 - `keys.rs`：全局动作、窗口前缀、焦点窗口和具体内容的输入路由
 - `state.rs`：业务快照、调度命令和文件附件；View 是业务默认视图，不能与框架 Tab 混用
 - `state.rs::Pane.attachments`：编辑Buffer共享图片草稿，不属于Window。Alt+v触发异步edit.paste_image，先读取平台MIME、有界回收进程，返回复核原Window/Buffer。Alt+Backspace删末张，Esc取消在途读取保留草稿，Ctrl+C清空非空草稿；提交CreateTaskWithContent后转移引用。附件预览由Terminal持有，正文只含描述和引用；未提交草稿不落Journal

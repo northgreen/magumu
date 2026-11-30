@@ -1,5 +1,7 @@
 //! 唯一拥有终端后端的组件；扩展只提供数据，不拿Frame或stdout
+mod backend;
 use super::desktop::DesktopSession;
+use backend::QuietBackend;
 use composition_compat::{
     Contract, Effect, ExportObject, GuestContext, LocalExecutor, Object, Value as Wire,
     component_interface,
@@ -19,7 +21,7 @@ use std::{
 pub(super) const INTERFACE: &str = "ui.terminal/v2";
 type TerminalSlot = Rc<RefCell<Option<TerminalState>>>;
 struct TerminalState {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
+    terminal: Terminal<QuietBackend<CrosstermBackend<Stdout>>>,
     graphics: crate::images::terminal::Graphics,
     // 字段按声明顺序释放，图像删除须在恢复备用屏幕之前完成。
     _guard: crate::Guard,
@@ -52,6 +54,7 @@ impl ResumeTerminal {
             execute!(stdout(), EnableMouseCapture)?;
         }
         if let Some(terminal) = self.terminal.borrow_mut().as_mut() {
+            terminal.terminal.backend_mut().invalidate();
             // Fullscreen resize invalidates both frame buffers without a DSR cursor
             // query competing with Crossterm's event reader after suspension.
             let size = terminal.terminal.size()?;
@@ -252,7 +255,8 @@ async fn activate(
         EnableMouseCapture
     )
     .map_err(foreign)?;
-    let terminal = Terminal::new(CrosstermBackend::new(stdout())).map_err(foreign)?;
+    let backend = QuietBackend::new(CrosstermBackend::new(stdout()));
+    let terminal = Terminal::new(backend).map_err(foreign)?;
     let mut graphics = graphics
         .borrow_mut()
         .take()
