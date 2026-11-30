@@ -36,7 +36,10 @@
   `default_role`精确引用现有角色，省略/null沿用roles首项；仅影响创建入口，
   恢复与显式角色保持原选择，模型由default_model独立选择。
 - `coordinator::Engine`及内部启动只接收AgentSettings；start/start_in_application是校验后拆开Config的便利入口，start_with_knowledge显式接收AgentSettings。知识后台使用KnowledgeSettings投影，不持有全局Config
-- `config/document.rs`：分层前的统一JSON解析器，所有嵌套对象（包括开放options）拒绝重复键。Config::parse/load共用；显式文件加载只读至多2MiB常规UTF-8，自动发现和信任根由宿主负责
+- `Config::parse/load`使用composition_config::ParsedDocument的JSONC边界；所有
+  嵌套对象（包括开放options）先拒绝重复键。config/document.rs与parse_document
+  保留机器协议严格JSON入口。显式文件加载只读至多2MiB常规UTF-8，自动发现和
+  信任根由宿主负责
 - `instructions.rs`：InstructionSnapshot/Source/Section/Inventory/Scope结构化ComponentValue DTO；system_for_role固定全局/项目→role→append，宿主规则由ContextBuilder先加，task仍为user/data。来源文件读取不进agent库；外部上下文适配器通过公开compress_with_output_limit桥复用原生压缩
 - `coordinator.rs`：有界客户端命令通道、单写者业务状态和权限辅助方法
 - `components/`：模型与上下文的core服务提供者/客户端、观察流和取消契约；宿主统一使用composition_host::Application，约束见该目录AGENTS.md

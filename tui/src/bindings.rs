@@ -27,7 +27,12 @@ impl Bindings {
     /// 解析严格JSON键位，合并默认规则并编译；安全入口必须保留。
     /// 用户文件没有版本字段，重复键和未知字段均在边界拒绝。
     pub fn parse(text: &str) -> Result<Self> {
-        let value = magumu_agent::Config::parse_document(text)?;
+        let parsed = composition_config::ParsedDocument::parse(text)
+            .map_err(|error| Error::Configuration(error.to_string()))?;
+        Self::from_document(parsed.into_value())
+    }
+    /// 应用已解析的用户键位，保留具名动作编译检查。
+    pub fn from_document(value: serde_json::Value) -> Result<Self> {
         if value.get("version").is_some() {
             return Err(Error::Configuration("请删除Keymap根字段 version".into()));
         }
@@ -75,6 +80,48 @@ pub(crate) fn parse_key(text: &str) -> Result<KeyEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    proptest! {
+        #[test]
+        fn parsed_boundary_preserves_required_safety_entries(
+            action in prop_oneof![Just("ui.quit"), Just("ui.cancel")],
+        ) {
+            let entries: Vec<_> = crate::keymap::defaults().global.into_iter()
+                .filter(|binding| binding.action.as_deref() == Some(action))
+                .map(|binding| serde_json::json!({
+                    "keys": binding.keys, "consume": true,
+                })).collect();
+            let value = serde_json::json!({"global": entries});
+            let text = value.to_string();
+            let a = Bindings::parse(&text).err().unwrap().to_string();
+            let b = Bindings::from_document(value).err().unwrap().to_string();
+            prop_assert!(a.contains(action));
+            prop_assert_eq!(a, b);
+        }
+
+        #[test]
+        fn parsed_and_text_boundaries_have_identical_compilation(
+            key in "[a-z]{1,3}",
+            action in prop_oneof![Just("ui.quit"), Just("ui.cancel"),
+                Just("ui.missing")],
+            version in any::<bool>(),
+            unknown in any::<bool>(),
+            null in any::<bool>(),
+        ) {
+            let mut value = serde_json::json!({
+                "global": [{ "keys": [key], "action": action }],
+            });
+            if version { value["version"] = 1.into(); }
+            if unknown { value["unknown"] = true.into(); }
+            if null { value["global"] = serde_json::Value::Null; }
+            let text = value.to_string();
+            let a = Bindings::parse(&text).map(|b| b.compiled().is_ok())
+                .map_err(|e| e.to_string());
+            let b = Bindings::from_document(value).map(|b| b.compiled().is_ok())
+                .map_err(|e| e.to_string());
+            prop_assert_eq!(a, b);
+        }
+    }
 
     #[test]
     fn strict_file_rejects_legacy_and_duplicate_fields() {

@@ -273,11 +273,17 @@ impl Config {
     pub fn parse_document(text: &str) -> Result<serde_json::Value> {
         Ok(document::parse(text)?)
     }
-    /// 解析严格 JSON 并验证完整配置；不读取提示词或组件文件
+    /// 解析 JSONC 并严格验证完整配置；不读取提示词或组件文件
     ///
     /// 重复键、未知字段、旧版本和无效预算返回 Configuration
     pub fn parse(text: &str) -> Result<Self> {
-        let c: Self = serde_json::from_value(Self::parse_document(text)?)?;
+        let parsed = composition_config::ParsedDocument::parse(text)
+            .map_err(|error| Error::Configuration(error.to_string()))?;
+        Self::from_document(parsed.into_value())
+    }
+    /// 从已通过重复键检查的配置边界构造启动类型。
+    pub fn from_document(value: serde_json::Value) -> Result<Self> {
+        let c: Self = serde_json::from_value(value)?;
         if c.roles
             .iter()
             .any(|r| r.system_prompt_file.is_some() && !r.system_prompt.is_empty())
@@ -293,7 +299,9 @@ impl Config {
     ///
     /// 不负责自动发现/项目信任；文件错误为 Io，格式/大小/空提示词为 Configuration
     pub fn load(path: &Path) -> Result<Self> {
-        let mut document = Self::parse_document(&read_config_text(path)?)?;
+        let mut document = composition_config::ParsedDocument::parse(&read_config_text(path)?)
+            .map_err(|error| Error::Configuration(format!("{}:{error}", path.display())))?
+            .into_value();
         if let Some(catalogs) = document
             .get_mut("catalogs")
             .and_then(serde_json::Value::as_array_mut)
@@ -312,7 +320,7 @@ impl Config {
                 }
             }
         }
-        let mut config = Self::parse(&document.to_string())?;
+        let mut config = Self::from_document(document)?;
         config.agent.model_prompt_overrides = model_prompts::load(
             &mut config.agent.providers,
             path.parent().unwrap_or(Path::new(".")),
@@ -324,8 +332,8 @@ impl Config {
                         "choose system_prompt or system_prompt_file, not both".into(),
                     ));
                 }
-                role.system_prompt =
-                    read_config_text(&path.parent().unwrap_or(Path::new(".")).join(file))?;
+                let text = read_config_text(&path.parent().unwrap_or(Path::new(".")).join(file))?;
+                role.system_prompt = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
                 if role.system_prompt.trim().is_empty() {
                     return Err(Error::Configuration("empty prompt file".into()));
                 }
@@ -419,7 +427,7 @@ fn read_config_text(path: &Path) -> Result<String> {
     }
     let text =
         String::from_utf8(bytes).map_err(|_| Error::Configuration("配置来源不是 UTF-8".into()))?;
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
+    Ok(text)
 }
 /// 工作区输入值；实际访问边界由 workspace_root/resolve 规范化校验
 #[derive(Clone, Debug)]

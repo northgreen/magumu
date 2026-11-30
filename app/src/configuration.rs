@@ -153,19 +153,23 @@ pub fn command(mut arguments: impl Iterator<Item = String>) -> Result<()> {
 }
 /// 键位文件使用同一个 TUI 声明及具名编译检查，不启用桌面。
 pub fn parse_keymap(text: &str) -> Result<magumu_tui::Bindings> {
-    let mut value = magumu_agent::Config::parse_document(text)
-        .map_err(|_| Error::Configuration("键位 JSON 或重复键无效".into()))?;
+    let parsed = composition_config::ParsedDocument::parse(text)
+        .map_err(|error| Error::Configuration(error.to_string()))?;
+    let mut value = parsed.value().clone();
     Catalog::builtin()?
         .definition("keymap")
         .expect("keymap declaration")
         .compile()
         .map_err(configuration_error)?
         .validate(&value)
-        .map_err(configuration_error)?;
+        .map_err(|error| {
+            Error::Configuration(parsed.error(&error.pointer, error.constraint).to_string())
+        })?;
     if let Some(object) = value.as_object_mut() {
         object.remove("$schema");
     }
-    magumu_tui::Bindings::parse(&serde_json::to_string(&value)?)
+    magumu_tui::Bindings::from_document(value)
+        .map_err(|error| Error::Configuration(parsed.error("", error.to_string()).to_string()))
 }
 fn check_standalone(options: &Options) -> Result<()> {
     let id = options.component.as_deref().ok_or_else(usage)?;
@@ -173,19 +177,29 @@ fn check_standalone(options: &Options) -> Result<()> {
     let bytes = discovery::read_document(path)?;
     let text =
         std::str::from_utf8(&bytes).map_err(|_| Error::Configuration("配置不是 UTF-8".into()))?;
-    let value = magumu_agent::Config::parse_document(text)
-        .map_err(|_| Error::Configuration("配置 JSON 或重复键无效".into()))?;
+    if id == "keymap" {
+        parse_keymap(text)
+            .map_err(|error| Error::Configuration(format!("{}: {error}", path.display())))?;
+        println!("配置校验通过");
+        return Ok(());
+    }
+    let parsed = composition_config::ParsedDocument::parse(text)
+        .map_err(|error| Error::Configuration(format!("{}:{error}", path.display())))?;
+    let value = parsed.value().clone();
     Catalog::builtin()?
         .definition(id)
         .expect("standalone declaration")
         .compile()
         .map_err(configuration_error)?
         .validate(&value)
-        .map_err(configuration_error)?;
+        .map_err(|error| {
+            Error::Configuration(format!(
+                "{}:{}",
+                path.display(),
+                parsed.error(&error.pointer, error.constraint)
+            ))
+        })?;
     match id {
-        "keymap" => {
-            parse_keymap(text)?;
-        }
         "startup" => {
             serde_json::from_value::<LaunchSettings>(value)
                 .map_err(|_| Error::Configuration("启动设置无效".into()))?
