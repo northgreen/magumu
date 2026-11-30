@@ -175,6 +175,7 @@ impl DesktopSession {
     ///
     /// 仅在LocalSet调用；组件调用错误转Protocol，键位错误保持Configuration
     pub async fn mount(client: &Client, bindings: Bindings) -> Result<Self> {
+        let started = std::time::Instant::now();
         // 首次调用先等待agent装配完成，不能在宿主根尚未创建时提前申请UI作用域
         let snapshot = client.snapshot().await?;
         let application = client.application();
@@ -189,6 +190,7 @@ impl DesktopSession {
                 .await
                 .map_err(bridge)?;
         state.borrow_mut().localization = Some(localization);
+        crate::startup_stage("desktop.localization", started);
         state.borrow_mut().editor_settings = bindings.external_editor.clone();
         let appearance = super::appearance::install(&application, &root.context(), changes.clone())
             .await
@@ -204,6 +206,7 @@ impl DesktopSession {
             .await
             .map_err(bridge)?;
         state.borrow_mut().appearance = Some(appearance);
+        crate::startup_stage("desktop.appearance", started);
         super::vcs_status::install(
             &application,
             &root.context(),
@@ -220,6 +223,7 @@ impl DesktopSession {
         .await
         .map_err(bridge)?;
         super::content::install(&application, &root.context(), state.clone()).await?;
+        crate::startup_stage("desktop.content", started);
         super::command_registry::install(&application, &root.context(), changes.clone()).await?;
         super::builtin_commands::install(&application, &root.context()).await?;
         crate::localization::commands::install(&application, &root.context()).await?;
@@ -232,6 +236,7 @@ impl DesktopSession {
         .await
         .map_err(bridge)?;
         super::workspace::install(&application, &root.context()).await?;
+        crate::startup_stage("desktop.commands", started);
         super::clipboard::install(&application, &root.context(), bindings.clipboard.clone())
             .await?;
         super::editor::install(&application, &root.context(), state.clone()).await?;
@@ -256,6 +261,7 @@ impl DesktopSession {
         state
             .borrow_mut()
             .configure_keymap(bindings.compiled()?.config)?;
+        crate::startup_stage("desktop.providers", started);
         let action_directory = state.borrow().action_directory.clone();
         super::action_registry::install(&application, &root.context(), action_directory).await?;
         let keymap_directory = state.borrow().keymap_directory.clone();
@@ -268,6 +274,7 @@ impl DesktopSession {
         )
         .await?;
         super::input::install(&application, &root.context(), bindings).await?;
+        crate::startup_stage("desktop.input", started);
 
         // 所有装配完成后冻结初始提供者，避免首轮监视被误判成替换并撤销长历史准备
         let diagram_provider = application

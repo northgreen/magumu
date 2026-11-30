@@ -139,6 +139,26 @@ where
     }));
     let started = std::time::Instant::now();
     let ui = components::DesktopSession::mount(&client, bindings).await?;
+    let result = run_desktop(client, ui.clone(), initialize, setup, deferred, started).await;
+    // 任何初始化/输入/绘制错误都经过同一所有权根回收；
+    // run_desktop 返回前先释放初始化 future 和事件任务，再撤销其依赖。
+    let cleanup = ui.close().await;
+    result.and(cleanup)
+}
+
+async fn run_desktop<I, F, Fut>(
+    client: Client,
+    ui: components::DesktopSession,
+    initialize: I,
+    setup: F,
+    deferred: bool,
+    started: std::time::Instant,
+) -> Result<()>
+where
+    I: FnOnce(&components::DesktopSession) -> Result<()>,
+    F: FnOnce(components::DesktopSession) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
     // 终端图像能力/预算等不可变输入须在创建 Terminal 时冻结。
     initialize(&ui)?;
     startup_stage("desktop", started);
@@ -175,8 +195,10 @@ where
     let mut syncing = tokio::task::JoinSet::new();
     let mut deltas = Vec::new();
     let (completed, mut replies) = tokio::sync::mpsc::channel(16);
-    let mut pending = Vec::new();
+    let mut pending = tokio::task::JoinSet::new();
     let mut quitting = false;
+    let mut first_frame = true;
+    let mut first_input = true;
     while !quitting {
         tokio::select! {
             result = setup.as_mut(), if !setup_complete => {
@@ -238,6 +260,10 @@ where
                                 error.to_string(),
                             )).await?;
                         }
+                    }
+                    if first_input {
+                        startup_stage("first_input", started);
+                        first_input = false;
                     }
                     dirty = true;
                     needs_prepare = true;
@@ -398,6 +424,10 @@ where
                         needs_viewport = false;
                     }
                     terminal.draw().await?;
+                    if first_frame {
+                        startup_stage("first_frame", started);
+                        first_frame = false;
+                    }
                     dirty = false;
                     if has_prepared && cfg!(debug_assertions)
                         && std::env::var_os("MAGUMU_TEST_PANIC").is_some()
@@ -450,11 +480,8 @@ where
         client.application().request_shutdown();
     }
     drop(replies);
-    for request in pending {
-        let _ = request.await;
-    }
+    while pending.join_next().await.is_some() {}
     bridge.close().await?;
-    ui.close().await?;
     tracing::info!(event = "tui_stopped", "终端执行收尾完成");
     Ok(())
 }
@@ -471,7 +498,7 @@ fn display_needs_refresh(
 
 /// 两个输入入口共用同一提交路径；后台任务由主循环在退出时统一回收
 fn queue_command(
-    pending: &mut Vec<tokio::task::JoinHandle<()>>,
+    pending: &mut tokio::task::JoinSet<()>,
     bridge: &components::AgentBridge,
     completed: &tokio::sync::mpsc::Sender<Result<magumu_agent::Id>>,
     command: Command,
@@ -479,11 +506,11 @@ fn queue_command(
 ) {
     let bridge = bridge.clone();
     let completed = completed.clone();
-    pending.retain(|task| !task.is_finished());
-    pending.push(tokio::task::spawn_local(async move {
+    while pending.try_join_next().is_some() {}
+    pending.spawn_local(async move {
         let result = submit(&bridge, command, agent).await;
         let _ = completed.send(result).await;
-    }));
+    });
 }
 
 async fn submit(

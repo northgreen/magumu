@@ -41,14 +41,15 @@ print(int(sys.stdin.readlines()[-1].split()[3]))
     trap '\''rm -rf "$STAGE"'\'' EXIT
     trap '\''exit 130'\'' HUP INT TERM
     # 同包入口刷新使共享 target 按当前工作区重建，保持源码内容原样。
-    touch agent/src/lib.rs tui/src/lib.rs app/src/lib.rs app/src/main.rs \
-        diagram-worker/src/lib.rs diagram-worker/src/main.rs \
-        language-lua/src/lib.rs tool-presenter-module/src/lib.rs \
-        theme-module/src/lib.rs syntax-engine/src/lib.rs syntax-module/src/lib.rs \
-        vcs-provider/src/lib.rs vcs-module/src/lib.rs \
-        mcp-module/src/lib.rs acp-module/src/lib.rs
     python3 -c "
 import json, subprocess, sys
+from pathlib import Path
+metadata = json.loads(subprocess.check_output([
+    \"cargo\", \"metadata\", \"--format-version\", \"1\", \"--no-deps\"
+]))
+for package in metadata[\"packages\"]:
+    for target in package[\"targets\"]:
+        Path(target[\"src_path\"]).touch()
 with open(\"app/distribution.json\") as stream:
     packages = json.load(stream)[\"packages\"]
 command = [\"cargo\", \"build\", \"--profile\", sys.argv[1]]

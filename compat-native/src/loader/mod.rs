@@ -487,6 +487,7 @@ impl NativeLibrary {
     }
     unsafe fn open_versioned_inner(path: &Path, expected: Option<&str>) -> Result<Self> {
         use std::io::Read;
+        let started = std::time::Instant::now();
         let initial =
             std::fs::metadata(path).map_err(|error| Error::NativeProtocol(error.to_string()))?;
         if !initial.is_file() || initial.len() > 64 * 1024 * 1024 {
@@ -534,6 +535,13 @@ impl NativeLibrary {
             return Err(Error::NativeProtocol("复制期间模块文件发生变化".into()));
         }
         let image = image.into_temp_path();
+        tracing::debug!(
+            target: "magumu_perf",
+            event = "native_image_stage",
+            stage = "copy",
+            bytes = copied,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         if let Some(expected) = expected {
             use sha2::{Digest, Sha256};
             let mut frozen = std::fs::File::open(&image)
@@ -555,6 +563,13 @@ impl NativeLibrary {
                 ));
             }
         }
+        tracing::debug!(
+            target: "magumu_perf",
+            event = "native_image_stage",
+            stage = "hash",
+            bytes = copied,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         // SAFETY: 调用者对源模块的信任覆盖其私有副本，映像随后由租约保活
         let mut library = unsafe { Self::open(&image) }?;
         let Code::Local(code) = &mut library.code else {

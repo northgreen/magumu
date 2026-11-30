@@ -4,8 +4,7 @@ use composition_compat::{ExportObject, portable::assembly::PortableAssembly};
 
 #[path = "../../test-support/native_component.rs"]
 mod component;
-#[path = "../../../compat-native/tests/dynamic/fixture.rs"]
-mod fixture;
+use super::native_fixture as fixture;
 #[path = "../../tests/fixtures/dual_observer.rs"]
 mod observer;
 #[path = "native_revocation_tests.rs"]
@@ -342,7 +341,7 @@ async fn exercise(library: PathBuf, directory: &Path) {
         None,
         Vec::new(),
         &[],
-        None,
+        loading::CodeSource::default(),
     )
     .await
     .unwrap();

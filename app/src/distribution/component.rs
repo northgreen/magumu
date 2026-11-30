@@ -181,19 +181,49 @@ impl ModuleArtifact {
         application: &Application,
         inputs: Value,
     ) -> Result<AssemblyDefinition, Error> {
+        // SAFETY: 与本方法相同的官方代码信任边界。
+        let (definition, _) = unsafe { self.open_definition(application, inputs).await }?;
+        Ok(definition)
+    }
+
+    /// 从一次摘要绑定的不可变映像读取声明，并将代码租约交给 Manager。
+    /// 后续候选仍须重新核对工厂声明、输入 Schema、指纹和实际子树。
+    ///
+    /// # Safety
+    /// 调用者须信任本发布物的原生代码；不得以声明代替组件准入。
+    pub async unsafe fn open_definition(
+        &self,
+        application: &Application,
+        inputs: Value,
+    ) -> Result<(AssemblyDefinition, composition_native::NativeLibrary), Error> {
+        let started = std::time::Instant::now();
         // SAFETY: 原生代码的信任义务由本方法调用者承担。
         let library = unsafe { self.open().await }?;
+        tracing::debug!(
+            target: "magumu",
+            event = "module_definition_stage",
+            module = self.name(),
+            stage = "open",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         let scope = application
             .scope_root("official.module.describe", vec![])
             .await
             .map_err(Error::Abi)?;
         let result = describe_factory(application, &library, &scope, inputs).await;
+        tracing::debug!(
+            target: "magumu",
+            event = "module_definition_stage",
+            module = self.name(),
+            stage = "describe",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         let closed = scope.close().await.map_err(Error::Abi);
         let drained = library.drain().await.map_err(Error::Abi);
         let definition = result?;
         closed?;
         drained?;
-        Ok(definition)
+        Ok((definition, library))
     }
 }
 

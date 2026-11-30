@@ -19,6 +19,10 @@
 - `render/wrapped.rs`：按Buffer/宽度/分页缓存逻辑行→屏幕行前缀索引，原始行未变时复用换行计数；只把可见附近逻辑行交给原Paragraph绘制，不能每次滚动从历史开头重新排版。prepare后只保留可见视口的索引
 - `render/completion.rs`：命令候选 Buffer 的绘制，几何由锚定输入 Window 的框架浮窗提供
 - `lib.rs`：有界异步命令提交和输入/事件/时钟循环；终端由TerminalHost组件持有与恢复，退出UI不直接关闭agent
+- `run_with_setup` 在 Terminal 创建前完成可信 setup；`run_with_deferred_setup`
+  的同步 initialize 先冻结图片/语言，再进入收键循环轮询可选扩展。
+  任意初始化或循环错误都先释放 setup future 和事件任务，再关闭 Desktop 所有权根。
+  `tests/startup_lifecycle.rs` 通过真实 PTY 验证输入、取消、失败、旧入口顺序和端点归零
 - `keys.rs`：全局动作、窗口前缀、焦点窗口和具体内容的输入路由
 - `state.rs`：业务快照、调度命令和文件附件；View 是业务默认视图，不能与框架 Tab 混用
 - `state.rs::Pane.attachments`：编辑Buffer共享图片草稿，不属于Window。Alt+v触发异步edit.paste_image，先读取平台MIME、有界回收进程，返回复核原Window/Buffer。Alt+Backspace删末张，Esc取消在途读取保留草稿，Ctrl+C清空非空草稿；提交CreateTaskWithContent后转移引用。附件预览由Terminal持有，正文只含描述和引用；未提交草稿不落Journal

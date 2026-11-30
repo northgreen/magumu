@@ -21,6 +21,9 @@ mod migration_tests;
 mod native_assembly;
 #[cfg(test)]
 mod native_assembly_tests;
+#[cfg(test)]
+#[path = "../../../compat-native/tests/dynamic/fixture.rs"]
+mod native_fixture;
 mod official;
 mod provider_management;
 #[cfg(test)]
@@ -309,8 +312,18 @@ impl Manager {
         origin: Option<PathBuf>,
         settings: Option<serde_json::Value>,
     ) -> Result<String> {
+        self.load_candidate(config, origin, settings, None).await
+    }
+    async fn load_candidate(
+        &self,
+        config: ComponentConfig,
+        origin: Option<PathBuf>,
+        settings: Option<serde_json::Value>,
+        opened: Option<official::Opened>,
+    ) -> Result<String> {
         // 锁跨候选准备到提交；所有 RefCell 内容先复制，避免借用跨服务 await
         let _operation = self.operations.lock().await;
+        let started = std::time::Instant::now();
         let grant = self
             .trust
             .borrow_mut()
@@ -382,6 +395,12 @@ impl Manager {
             .cloned();
         configuration::discovery::check_backend_options(&config, backend.as_ref())?;
         let candidate = configuration::discovery::discover(&config, settings.as_ref())?;
+        tracing::debug!(
+            event = "manager_startup_stage",
+            module = config.name,
+            stage = "discovery",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         let backend_options = candidate
             .as_ref()
             .and_then(|candidate| candidate.backend_options.clone());
@@ -419,10 +438,19 @@ impl Manager {
             grant.clone(),
             capabilities,
             &migrations,
-            expected_code.as_deref(),
+            loading::CodeSource {
+                expected: expected_code.as_deref(),
+                opened,
+            },
         )
         .await?;
         prepared._configuration_scope = configured.map(|(scope, _)| scope);
+        tracing::debug!(
+            event = "manager_startup_stage",
+            module = prepared.config.name,
+            stage = "prepared",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         prepared.backend_options = backend_options;
         prepared.adapter_schemas = adapter_schemas;
         let providers = self

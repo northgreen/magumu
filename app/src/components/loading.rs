@@ -4,6 +4,13 @@
 //! 其他语言经开放Backend准备，授予目录始终由requires收紧，不能继承加载命令的私有能力
 use super::*;
 use composition_compat::{Definition, Effect, ExportObject, Value as Wire};
+
+/// 候选代码声明与同次官方发现得到的冻结映像，重载默认重新打开。
+#[derive(Default)]
+pub(super) struct CodeSource<'a> {
+    pub expected: Option<&'a str>,
+    pub opened: Option<official::Opened>,
+}
 #[derive(Clone)]
 /// 未发布候选；保留 authority Scope 与原生库，直到候选/在途对象租约释放
 pub(super) struct Prepared {
@@ -40,8 +47,12 @@ pub(super) async fn prepare(
     grant: Option<composition_compat::CapabilityGrant>,
     capabilities: Vec<(String, Object)>,
     migrations: &[migration::Migration],
-    expected_code: Option<&str>,
+    code: CodeSource<'_>,
 ) -> Result<Prepared> {
+    let CodeSource {
+        expected: expected_code,
+        opened,
+    } = code;
     official::validate(&config, grant.is_some())?;
     let authority_scope = if let Some(grant) = &grant {
         let scope = application
@@ -76,7 +87,10 @@ pub(super) async fn prepare(
                 application,
                 native_assembly::NativeSource {
                     config: config.clone(),
-                    library: native_library(&config.path, expected_code).await?,
+                    library: match opened {
+                        Some(opened) => opened.into_library(&config, expected_code)?,
+                        None => native_library(&config.path, expected_code).await?,
+                    },
                 },
                 definition,
                 inputs.clone(),

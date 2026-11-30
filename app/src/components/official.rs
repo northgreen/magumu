@@ -3,6 +3,30 @@ use super::*;
 use composition_compat::ExportObject;
 use magumu::distribution::{Error as DistributionError, Installation};
 
+#[cfg(test)]
+#[path = "official_tests.rs"]
+mod tests;
+
+/// 只在官方发现与同次 Manager 候选间转移，不能跨重载缓存原路径代码。
+pub(super) struct Opened {
+    artifact: magumu::distribution::ModuleArtifact,
+    library: composition_native::NativeLibrary,
+}
+impl Opened {
+    pub(super) fn into_library(
+        self,
+        config: &ComponentConfig,
+        expected: Option<&str>,
+    ) -> Result<composition_native::NativeLibrary> {
+        if self.artifact.path() != config.path || expected != Some(self.artifact.sha256()) {
+            return Err(Error::Configuration(
+                "官方冻结映像与候选路径或摘要不符".into(),
+            ));
+        }
+        Ok(self.library)
+    }
+}
+
 fn installation() -> Result<Option<Installation>> {
     match Installation::current() {
         Ok(installation) => Ok(Some(installation)),
@@ -129,6 +153,7 @@ impl Manager {
         expected: composition_compat::Contract,
         ui: bool,
     ) -> Result<bool> {
+        let started = std::time::Instant::now();
         let Some(installation) = installation()? else {
             return Ok(false);
         };
@@ -136,8 +161,18 @@ impl Manager {
             .module(module)
             .map_err(|error| Error::Configuration(error.to_string()))?;
         // SAFETY: 仅接受可信可执行文件邻接清单，工厂准备保持业务未激活。
-        let definition = unsafe { artifact.definition(&self.application, inputs.clone()).await }
-            .map_err(|error| Error::Configuration(error.to_string()))?;
+        let (definition, library) = unsafe {
+            artifact
+                .open_definition(&self.application, inputs.clone())
+                .await
+        }
+        .map_err(|error| Error::Configuration(error.to_string()))?;
+        tracing::debug!(
+            event = "official_startup_stage",
+            module,
+            stage = "definition",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         check_export(&definition, &expected)?;
         let target = ComponentTarget::Assembly {
             definition: Box::new(definition),
@@ -145,7 +180,14 @@ impl Manager {
             ui,
         };
         let config = official_config(instance, artifact.path().into(), target);
-        self.load(config, None).await?;
+        self.load_candidate(config, None, None, Some(Opened { artifact, library }))
+            .await?;
+        tracing::debug!(
+            event = "official_startup_stage",
+            module,
+            stage = "loaded",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        );
         Ok(true)
     }
 }

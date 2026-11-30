@@ -2,6 +2,47 @@
 use super::*;
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
+#[tokio::test]
+async fn terminal_freezes_disabled_and_custom_image_budget_before_preparing() {
+    let (_root, store, mut place) = fixture();
+    place.area = Rect::new(0, 0, 40, 10);
+    let mut ui = crate::Ui::empty(magumu_agent::Snapshot::default());
+    ui.image_store = Some(store);
+    ui.image_settings = ImageSettings {
+        protocol: ImageProtocol::Disabled,
+        cache_bytes: 1024 * 1024,
+        preview_pixels: 4096,
+        ..Default::default()
+    };
+    let mut disabled = Graphics::for_ui(&ui);
+    disabled.prepare(std::slice::from_ref(&place));
+    assert!(!disabled.enabled);
+    assert!(disabled.worker.is_none());
+    assert!(disabled.cache.is_empty());
+
+    ui.image_settings.protocol = ImageProtocol::Kitty;
+    let mut limited = Graphics::for_ui(&ui);
+    limited.cell = (10, 20);
+    limited.prepare(std::slice::from_ref(&place));
+    assert_eq!(limited.settings.preview_pixels, 4096);
+    assert_eq!(limited.settings.cache_bytes, 1024 * 1024);
+    assert!(limited.worker.is_none(), "真实估算超过自定义缓存预算");
+
+    ui.image_settings.cache_bytes = 4 * 1024 * 1024;
+    let mut allowed = Graphics::for_ui(&ui);
+    allowed.cell = (10, 20);
+    allowed.prepare(std::slice::from_ref(&place));
+    allowed
+        .worker
+        .take()
+        .expect("足额预算允许后台准备")
+        .await
+        .unwrap();
+    allowed.prepare(std::slice::from_ref(&place));
+    assert!(matches!(allowed.cache.get(&Key::new(&place)), Some(Ok(_))));
+    allowed.finish().await;
+}
+
 fn fixture() -> (tempfile::TempDir, AttachmentStore, Placement) {
     let root = tempfile::tempdir().unwrap();
     let store = AttachmentStore::new(root.path().join("attachments"));

@@ -98,3 +98,11 @@ incremental = false
 [profile.test]
 debug = 0
 incremental = false
+
+# 官方模块在 dlopen 前完整核对冻结映像；仅优化摘要压缩内核，
+# 避免开发包把逐字节强校验放大成秒级启动阻塞。
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.test.package.sha2]
+opt-level = 3

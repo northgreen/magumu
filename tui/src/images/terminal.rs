@@ -70,6 +70,12 @@ pub(crate) struct Graphics {
     pub(crate) store: Option<AttachmentStore>,
 }
 impl Graphics {
+    /// 与 TerminalClient 共用冻结入口，配置和附件仓库来自同一次 UI 初始化。
+    pub(crate) fn for_ui(ui: &crate::Ui) -> Self {
+        let mut graphics = Self::new(ui.image_settings.clone());
+        graphics.store = ui.image_store.clone();
+        graphics
+    }
     /// 备用屏幕和raw模式已启用、输入事件流尚未启动时执行一次有界查询。
     pub(crate) fn detect(&mut self) {
         if !self.enabled || !matches!(self.settings.protocol, ImageProtocol::Auto) {
