@@ -148,6 +148,9 @@ async fn scenario() {
         started_ms: 1,
         finished_ms: Some(2),
     });
+    // 本场景验收已准备正文的主题切换；冷grammar/query构造属于准备阶段。
+    // 通过同Application的正式客户端预备，UI调用仍受原100ms预算约束。
+    prepare_presenter(&app, state.tools.last().unwrap().clone()).await;
     desktop
         .dispatch(InputAction::Snapshot(Box::new(state)))
         .await
@@ -267,4 +270,28 @@ async fn scenario() {
     desktop.close().await.unwrap();
     client.shutdown().await.unwrap();
     app.shutdown().await.unwrap();
+}
+
+/// 实际调用正式展示器，预备实例私有语法缓存并检查组件返回的语义组。
+async fn prepare_presenter(app: &Application, execution: ToolExecution) {
+    use magumu_tui::components::tool_presenters::{Mode, Request, ToolPresenterClient};
+    let name = "ui.tool_presenter/v2";
+    let scope = app
+        .scope_root("semantic.presenter.prepare", vec![name.into()])
+        .await
+        .unwrap();
+    let object = scope.require(name).await.unwrap();
+    let presenter = ToolPresenterClient::new(object, scope.context()).unwrap();
+    let document = presenter
+        .project(Request {
+            version: 2,
+            mode: Mode::Compact,
+            content_version: "semantic.fixture".into(),
+            execution,
+        })
+        .await
+        .unwrap();
+    let value = serde_json::to_string(&document).unwrap();
+    assert!(value.contains("syntax.function"), "{value}");
+    scope.close().await.unwrap();
 }

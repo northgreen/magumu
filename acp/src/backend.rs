@@ -1,5 +1,5 @@
 //! 只为真实外部 Run 装配动态协议与受管进程，没有 Model 适配。
-use composition_compat::{GuestContext, ObjectRef, portable::ServiceRef};
+use composition_compat::{ExportObject, GuestContext, ObjectRef, portable::ServiceRef};
 use magumu_acp_protocol::ByteTransport;
 use magumu_agent::{
     Application, Error, LocalFuture, Result,
@@ -91,12 +91,20 @@ async fn install_selected(
     configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
     module: Option<crate::ModuleLocation>,
 ) -> Result<()> {
-    magumu_agent::module_capabilities::attachments::install(
-        app,
-        magumu_agent::AttachmentStore::user()?,
-    )
-    .await
-    .map_err(foreign)?;
+    // MCP 与 ACP 共享宿主附件域，已有 owner 保留其配置与生命周期。
+    let attachments = magumu_agent::module_capabilities::attachments::Attachments::contract();
+    let name = app
+        .interfaces()
+        .declare_contract(attachments)
+        .map_err(foreign)?;
+    if app.provider(&name).await.map_err(foreign)?.is_none() {
+        magumu_agent::module_capabilities::attachments::install(
+            app,
+            magumu_agent::AttachmentStore::user()?,
+        )
+        .await
+        .map_err(foreign)?;
+    }
     if configs.is_empty() {
         return Ok(());
     }
