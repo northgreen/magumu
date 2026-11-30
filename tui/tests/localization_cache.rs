@@ -37,6 +37,10 @@ async fn check_long_history() {
         })
         .await
         .unwrap();
+    // 合同测试显式装配语法实现；正式宿主通过官方外置模块提供同一接口。
+    app.install::<magumu_syntax_engine::Syntax>(magumu_syntax_engine::SyntaxInputs {})
+        .await
+        .unwrap();
     let desktop = DesktopSession::mount(&client, Bindings::default())
         .await
         .unwrap();
