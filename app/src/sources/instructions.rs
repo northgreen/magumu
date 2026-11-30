@@ -12,6 +12,7 @@ use std::{
 };
 
 const TOTAL_LIMIT: usize = 8 * 1024 * 1024;
+mod managed;
 #[derive(Clone, Debug)]
 /// 一次宿主选择的工作树与活动目录，不从模型输入推断活动目录
 pub struct ProjectScope {
@@ -77,16 +78,24 @@ impl InstructionLoader {
         generation: u64,
         frozen: Option<&InstructionSnapshot>,
     ) -> SourceResult<InstructionSnapshot> {
+        self.load_formats(generation, frozen, super::formats::BUILTIN)
+    }
+    fn load_formats(
+        &self,
+        generation: u64,
+        frozen: Option<&InstructionSnapshot>,
+        extensions: &[&str],
+    ) -> SourceResult<InstructionSnapshot> {
         let mut draft = Draft::default();
-        let global = super::formats::select(&self.global, "AGENTS")?;
+        let global = super::formats::select_with(&self.global, "AGENTS", extensions)?;
         if !draft.copy_frozen(frozen, &global)? {
             draft.optional(&global, &self.global, "global", true)?;
         }
-        self.load_project_rules(&mut draft)?;
-        self.load_append(&mut draft, frozen)?;
+        self.load_project_rules(&mut draft, extensions)?;
+        self.load_append(&mut draft, frozen, extensions)?;
         Ok(draft.freeze(generation))
     }
-    fn load_project_rules(&self, draft: &mut Draft) -> SourceResult<()> {
+    fn load_project_rules(&self, draft: &mut Draft, extensions: &[&str]) -> SourceResult<()> {
         let mut chain = self
             .project
             .active
@@ -98,7 +107,7 @@ impl InstructionLoader {
         for directory in chain {
             draft.optional(
                 &if self.project.trusted {
-                    super::formats::select(&directory, "AGENTS")?
+                    super::formats::select_with(&directory, "AGENTS", extensions)?
                 } else {
                     directory.join("AGENTS.md")
                 },
@@ -113,15 +122,20 @@ impl InstructionLoader {
         &self,
         draft: &mut Draft,
         frozen: Option<&InstructionSnapshot>,
+        extensions: &[&str],
     ) -> SourceResult<()> {
         let append = if self.project.trusted {
-            super::formats::select(&self.project.root.join(".magumu"), "APPEND_SYSTEM")?
+            super::formats::select_with(
+                &self.project.root.join(".magumu"),
+                "APPEND_SYSTEM",
+                extensions,
+            )?
         } else {
             self.project.root.join(".magumu/APPEND_SYSTEM.md")
         };
         let loaded = draft.optional(&append, &self.project.root, "append", self.project.trusted)?;
         if !loaded {
-            let append = super::formats::select(&self.global, "APPEND_SYSTEM")?;
+            let append = super::formats::select_with(&self.global, "APPEND_SYSTEM", extensions)?;
             if !draft.copy_frozen(frozen, &append)? {
                 draft.optional(&append, &self.global, "append", true)?;
             }
@@ -239,6 +253,7 @@ impl Draft {
 pub struct InstructionStore {
     loader: InstructionLoader,
     current: Rc<RefCell<Published>>,
+    reader: Option<super::reader::Reader>,
 }
 struct Published {
     primary: Rc<InstructionSnapshot>,
@@ -256,7 +271,11 @@ impl InstructionStore {
             primary,
             scoped: Vec::new(),
         }));
-        Ok(Self { loader, current })
+        Ok(Self {
+            loader,
+            current,
+            reader: None,
+        })
     }
     /// 返回当前主快照的 Rc，不读盘；请求持有该 Rc 直到提交结束
     pub fn snapshot(&self) -> Rc<InstructionSnapshot> {
@@ -266,6 +285,9 @@ impl InstructionStore {
     /// 同仓库其他 worktree/jj workspace 不继承当前工作树的项目批准。
     /// 返回独立存储；目录、信任边界或来源预算失败通过 SourceError 返回
     pub fn for_workspace(&self, workspace: &Path, active: &Path) -> SourceResult<Self> {
+        if self.reader.is_some() {
+            return Err(SourceError::new(SourceErrorKind::ReaderUnavailable, active));
+        }
         let mut project = ProjectScope::discover(workspace, active, false)?;
         project.trusted = self.loader.project.trusted && project.root == self.loader.project.root;
         Self::open(InstructionLoader {
@@ -281,6 +303,9 @@ impl InstructionStore {
         workspace: &Path,
         active: &Path,
     ) -> SourceResult<Rc<InstructionSnapshot>> {
+        if self.reader.is_some() {
+            return Err(SourceError::new(SourceErrorKind::ReaderUnavailable, active));
+        }
         let mut project = ProjectScope::discover(workspace, active, false)?;
         project.trusted = self.loader.project.trusted && project.root == self.loader.project.root;
         let current = self.current.borrow();
@@ -315,6 +340,12 @@ impl InstructionStore {
     ///
     /// 代次溢出、任一读取或预算错误均保留整批旧快照；在途 Rc 不变
     pub fn reload(&self) -> SourceResult<Rc<InstructionSnapshot>> {
+        if self.reader.is_some() {
+            return Err(SourceError::new(
+                SourceErrorKind::ReaderUnavailable,
+                &self.loader.global,
+            ));
+        }
         let generation =
             self.snapshot().generation.checked_add(1).ok_or_else(|| {
                 SourceError::new(SourceErrorKind::InvalidScope, &self.loader.global)

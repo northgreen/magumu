@@ -66,6 +66,12 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 `sources/skills.rs`及`skills/`拥有独立Settings/Schema、SkillCatalog和受管app.skills/v1。只冻结frontmatter元数据，正文在显式use读取；默认global/skills及可信项目.magumu/skills，额外根跟随配置来源信任。system目录排除正文和计数，稳定排序；跨工作树与撤权必须移除项目项。两种slash入口共用展开及正常用户提交，正文@保持数据；命令/参数候选按generation/revision拒绝迟到结果。用户规则见SKILLS.md，测试skills.rs、skill_commands.rs和pty_skills.py
 
 指令、技能及预设内置识别md/markdown/mdown/mkdn/org；正文保留原格式。
+documents配置归document-reader::Settings所有，Schema离线导出；默认装配随包
+magumu_document_formats_module，源码执行缺少官方清单时仅内置格式。
+sources/reader.rs在原Application受保护初始化段内加载受管portable组件，
+再异步初始化来源；instruction-sources查询也经过真实shutdown且保持零模型装配。
+扩展名完全由Reader.describe发现，调用只传已授权text/format，文件路径留在宿主。
+异步reload整批构建后检查代次再发布；调用失败保留全部旧快照。
 同目录AGENTS或APPEND_SYSTEM出现多个格式时返回AmbiguousFormat。
 Org技能元数据取文件顶部#+NAME/#+DESCRIPTION、#+PROPERTY或property drawer，
 字段名忽略大小写并将下划线规范为连字符；重复字段拒绝，布尔值仅true/false。

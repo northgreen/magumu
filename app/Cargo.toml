@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+magumu_document_reader = { path = "../document-reader" }
 magumu_mcp_protocol = { path = "../mcp-protocol" }
 futures-util.workspace = true
 composition_config.workspace = true

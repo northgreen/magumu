@@ -152,6 +152,21 @@ fn validate(header: Header, path: &Path) -> SourceResult<Skill> {
         disable_model_invocation: header.disable_model_invocation,
     })
 }
+/// Reader元数据再次绑定宿主规范位置并复用技能标识符校验。
+pub(super) fn from_reader(
+    metadata: magumu_document_reader::Metadata,
+    path: &Path,
+) -> SourceResult<Skill> {
+    validate(
+        Header {
+            name: metadata.name,
+            description: metadata.description,
+            path: metadata.path,
+            disable_model_invocation: metadata.disable_model_invocation,
+        },
+        path,
+    )
+}
 /// 根内递归有界、排序稳定；目录软链留在根内且只遍历一次。
 pub(super) fn discover(root: &Path, budget: &mut usize) -> SourceResult<Vec<PathBuf>> {
     discover_documents(root, budget, false)
@@ -160,6 +175,14 @@ pub(crate) fn discover_documents(
     root: &Path,
     budget: &mut usize,
     prompts: bool,
+) -> SourceResult<Vec<PathBuf>> {
+    discover_documents_with(root, budget, prompts, super::super::formats::BUILTIN)
+}
+pub(crate) fn discover_documents_with(
+    root: &Path,
+    budget: &mut usize,
+    prompts: bool,
+    extensions: &[&str],
 ) -> SourceResult<Vec<PathBuf>> {
     if !root.try_exists().map_err(|error| io_failure(root, error))? {
         return Ok(vec![]);
@@ -188,10 +211,15 @@ pub(crate) fn discover_documents(
             if real.is_dir() {
                 pending.push(path);
             } else if if prompts {
-                super::super::formats::supported(&path)
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| extensions.contains(&e))
             } else {
                 path.file_stem().is_some_and(|name| name == "SKILL")
-                    && super::super::formats::supported(&path)
+                    && path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| extensions.contains(&e))
             } {
                 found.push(path);
             }

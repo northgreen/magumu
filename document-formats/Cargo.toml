@@ -1,0 +1,12 @@
+[package]
+name = "magumu_document_formats"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+magumu_document_reader = { path = "../document-reader" }
+composition_compat.workspace = true
+serde_yaml = "0.9"
+
+[dev-dependencies]
+proptest.workspace = true

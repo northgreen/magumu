@@ -2113,6 +2113,7 @@ dependencies = [
  "libc",
  "magumu_acp",
  "magumu_agent",
+ "magumu_document_reader",
  "magumu_i18n",
  "magumu_knowledge",
  "magumu_mcp",
@@ -2236,6 +2237,33 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "magumu_document_formats"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "magumu_document_reader",
+ "proptest",
+ "serde_yaml",
+]
+
+[[package]]
+name = "magumu_document_formats_module"
+version = "0.1.0"
+dependencies = [
+ "composition_native",
+ "magumu_document_formats",
+]
+
+[[package]]
+name = "magumu_document_reader"
+version = "0.1.0"
+dependencies = [
+ "composition_compat",
+ "composition_config",
+ "serde",
 ]
 
 [[package]]

@@ -241,6 +241,7 @@ pub fn startup_document(document: &Value) -> Value {
     let mut document = document.clone();
     if let Some(object) = document.as_object_mut() {
         object.remove("skills");
+        object.remove("documents");
         object.remove("external_editor");
         object.remove("clipboard");
         object.remove("images");

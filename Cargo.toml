@@ -31,6 +31,9 @@ members = [
     "mcp",
     "mcp-module",
     "i18n",
+    "document-reader",
+    "document-formats",
+    "document-formats-module",
 ]
 resolver = "3"
 

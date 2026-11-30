@@ -9,7 +9,8 @@
     "magumu_syntax_module",
     "magumu_vcs_module",
     "magumu_mcp_module",
-    "magumu_acp_module"
+    "magumu_acp_module",
+    "magumu_document_formats_module"
   ],
   "binaries": ["magumu", "magumu-diagram-worker"],
   "modules": [
@@ -39,6 +40,10 @@
     },
     {
       "name": "magumu_acp_module", "role": "acp",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+    },
+    {
+      "name": "magumu_document_formats_module", "role": "document-reader",
       "interface": {"namespace": "composition", "name": "component_module", "major": 1}
     }
   ],
@@ -72,7 +77,8 @@
   ],
   "documents": [
     "README.md", "app/*.md", "tui/*.md",
-    "language-lua/README.md", "tool-presenter/README.md"
+    "language-lua/README.md", "tool-presenter/README.md",
+    "document-formats/README.md"
   ],
   "generated": ["schema", "reference"]
 }

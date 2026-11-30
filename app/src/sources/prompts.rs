@@ -1,5 +1,6 @@
 //! 用户提示词预设：元数据发现复用 Skills 的有界可信目录遍历。
 pub mod commands;
+mod managed;
 mod messages;
 pub mod service;
 use super::{ProjectScope, SourceError, SourceErrorKind, SourceResult};
@@ -64,6 +65,7 @@ pub struct Catalog {
     global: PathBuf,
     project: ProjectScope,
     current: Rc<RefCell<Published>>,
+    reader: Option<super::reader::Reader>,
 }
 struct Published {
     trusted: bool,
@@ -80,6 +82,7 @@ impl Catalog {
         };
         let catalog = Self {
             global,
+            reader: None,
             project: project.clone(),
             current: Rc::new(RefCell::new(Published {
                 trusted: project.trusted,
@@ -106,6 +109,12 @@ impl Catalog {
     }
     /// 两份候选均扫描成功后原子发布；失败保持旧目录和代次。
     pub fn reload(&self) -> SourceResult<Snapshot> {
+        if self.reader.is_some() {
+            return Err(SourceError::new(
+                SourceErrorKind::ReaderUnavailable,
+                &self.global,
+            ));
+        }
         let current = self.current.borrow();
         let generation = current
             .snapshot
@@ -214,57 +223,52 @@ impl Catalog {
                 "提示词元数据已变化，请重载".into(),
             ));
         }
-        let tokens = magumu_tui::command_syntax::tokenize(args);
-        if tokens.len() > metadata.parameters.len()
-            || tokens
-                .iter()
-                .any(|t| t.quote != magumu_tui::command_syntax::Quote::None)
-        {
-            return Err(magumu_agent::Error::InvalidArguments(
-                "提示词参数数量错误或引号未闭合".into(),
-            ));
-        }
-        let mut values = BTreeMap::new();
-        for (index, parameter) in metadata.parameters.iter().enumerate() {
-            let value = tokens
-                .get(index)
-                .map(|t| t.value.clone())
-                .or_else(|| parameter.default.clone())
-                .ok_or_else(|| {
-                    magumu_agent::Error::InvalidArguments(format!(
-                        "提示词缺少参数：{}",
-                        parameter.name
-                    ))
-                })?;
-            values.insert(parameter.name.as_str(), value);
-        }
-        expand_template(body, &values)
+        expand_arguments(metadata, body, args)
     }
+}
+fn expand_arguments(metadata: &Metadata, body: &str, args: &str) -> magumu_agent::Result<String> {
+    let tokens = magumu_tui::command_syntax::tokenize(args);
+    if tokens.len() > metadata.parameters.len()
+        || tokens
+            .iter()
+            .any(|t| t.quote != magumu_tui::command_syntax::Quote::None)
+    {
+        return Err(magumu_agent::Error::InvalidArguments(
+            "提示词参数数量错误或引号未闭合".into(),
+        ));
+    }
+    let mut values = BTreeMap::new();
+    for (index, parameter) in metadata.parameters.iter().enumerate() {
+        let value = tokens
+            .get(index)
+            .map(|t| t.value.clone())
+            .or_else(|| parameter.default.clone())
+            .ok_or_else(|| {
+                magumu_agent::Error::InvalidArguments(format!("提示词缺少参数：{}", parameter.name))
+            })?;
+        values.insert(parameter.name.as_str(), value);
+    }
+    expand_template(body, &values)
 }
 fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Metadata, &'a str)> {
     if super::formats::org(path) {
         let (mut fields, body) = super::formats::org_header(text, path)?;
         let name = fields.remove("name").ok_or_else(|| invalid(path))?;
         let description = fields.remove("description").ok_or_else(|| invalid(path))?;
-        if !identifier(&name)
-            || description.trim().is_empty()
-            || description.len() > 512
-            || description.chars().any(char::is_control)
-        {
-            return Err(invalid(path));
-        }
         let parameters = fields
             .remove("parameters")
             .map(|value| serde_yaml::from_str(&value).map_err(|_| invalid(path)))
             .transpose()?
             .unwrap_or_default();
         return Ok((
-            Metadata {
-                name,
-                description,
-                parameters,
-                location: path.to_str().ok_or_else(|| invalid(path))?.into(),
-            },
+            validate(
+                Header {
+                    name,
+                    description,
+                    parameters,
+                },
+                path,
+            )?,
             body,
         ));
     }
@@ -282,51 +286,51 @@ fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Metadata, &'a str)> {
         if line.trim_end() == "---" {
             let header: Header =
                 serde_yaml::from_str(&text[start..offset]).map_err(|_| invalid(path))?;
-            let description = header
-                .description
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !identifier(&header.name)
-                || description.is_empty()
-                || description.len() > 512
-                || description.chars().any(char::is_control)
-                || header.parameters.len() > 32
-            {
-                return Err(invalid(path));
-            }
-            let mut seen = BTreeSet::new();
-            let mut optional = false;
-            for parameter in &header.parameters {
-                if !identifier(&parameter.name)
-                    || !seen.insert(&parameter.name)
-                    || parameter.description.len() > 512
-                    || parameter.description.chars().any(char::is_control)
-                    || parameter.default.as_ref().is_some_and(|s| s.len() > 4096)
-                    || optional && parameter.default.is_none()
-                {
-                    return Err(invalid(path));
-                }
-                optional |= parameter.default.is_some();
-            }
-            let location = path
-                .to_str()
-                .filter(|p| !p.chars().any(char::is_control))
-                .ok_or_else(|| invalid(path))?
-                .into();
-            return Ok((
-                Metadata {
-                    name: header.name,
-                    description,
-                    location,
-                    parameters: header.parameters,
-                },
-                &text[offset + line.len()..],
-            ));
+            return Ok((validate(header, path)?, &text[offset + line.len()..]));
         }
         offset += line.len();
     }
     Err(invalid(path))
+}
+fn validate(header: Header, path: &Path) -> SourceResult<Metadata> {
+    let description = header
+        .description
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !identifier(&header.name)
+        || description.is_empty()
+        || description.len() > 512
+        || description.chars().any(char::is_control)
+        || header.parameters.len() > 32
+    {
+        return Err(invalid(path));
+    }
+    let mut seen = BTreeSet::new();
+    let mut optional = false;
+    for parameter in &header.parameters {
+        if !identifier(&parameter.name)
+            || !seen.insert(&parameter.name)
+            || parameter.description.len() > 512
+            || parameter.description.chars().any(char::is_control)
+            || parameter.default.as_ref().is_some_and(|s| s.len() > 4096)
+            || optional && parameter.default.is_none()
+        {
+            return Err(invalid(path));
+        }
+        optional |= parameter.default.is_some();
+    }
+    let location = path
+        .to_str()
+        .filter(|p| !p.chars().any(char::is_control))
+        .ok_or_else(|| invalid(path))?
+        .into();
+    Ok(Metadata {
+        name: header.name,
+        description,
+        location,
+        parameters: header.parameters,
+    })
 }
 fn identifier(value: &str) -> bool {
     !value.is_empty()

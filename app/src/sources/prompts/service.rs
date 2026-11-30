@@ -14,11 +14,15 @@ impl PromptService {
         Ok(self.catalog.snapshot())
     }
     /// 原子重载目录；内层错误保留业务诊断，失败不替换旧快照。
-    pub fn reload(&self) -> composition_compat::Result<magumu_agent::Result<Snapshot>> {
-        Ok(self.catalog.reload().map_err(super::source_error))
+    pub async fn reload(&self) -> composition_compat::Result<magumu_agent::Result<Snapshot>> {
+        Ok(self
+            .catalog
+            .reload_async()
+            .await
+            .map_err(super::source_error))
     }
     /// 为明确工作区展开匹配代次的预设，输出只作为用户消息或草稿。
-    pub fn expand_for(
+    pub async fn expand_for(
         &self,
         workspace: magumu_agent::protocol::PathValue,
         name: String,
@@ -32,7 +36,8 @@ impl PromptService {
         };
         Ok(self
             .catalog
-            .expand_for(&workspace, &name, generation, &args))
+            .expand_for_async(&workspace, &name, generation, &args)
+            .await)
     }
     /// 删除当前项目来源并使旧代次调用失效，保留全局预设。
     pub fn revoke_project(&self) -> composition_compat::Result<()> {

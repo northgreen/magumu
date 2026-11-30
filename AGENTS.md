@@ -44,6 +44,8 @@
 # 项目组成
 Cargo 工作区使用 Rust 2024，resolver 为 3
 
+- `document-reader/`：文档Reader固定拥有型协议与配置声明
+- `document-formats/`：可选指令、技能及预设元数据解释器；`document-formats-module/`为薄cdylib入口
 - `acp/`：官方SDK稳定v1 stdio双向连接、完整Agent执行后端及受管取消；包名`magumu_acp`，边界见`acp/AGENTS.md`
 - `core/`：组合内核；包名 `core`，库名 `composition_core`。修改内核语义前阅读 `core/AGENTS.md`
 - `example/`：仅通过公开 API 使用内核的可执行示例；包名和默认二进制名均为 `example`

@@ -29,15 +29,16 @@ impl SkillService {
         Ok(self.catalog.snapshot_for(&path).map_err(Into::into))
     }
     /// 原子重载目录；失败保留旧快照。
-    pub fn reload(&self) -> composition_compat::Result<Result<Snapshot, SourceFailure>> {
+    pub async fn reload(&self) -> composition_compat::Result<Result<Snapshot, SourceFailure>> {
         Ok(self
             .catalog
-            .reload()
+            .reload_async()
+            .await
             .map(|s| (*s).clone())
             .map_err(Into::into))
     }
     /// 用户显式使用才展开正文，参数原文保留。
-    pub fn expand(
+    pub async fn expand(
         &self,
         name: String,
         generation: u64,
@@ -45,11 +46,12 @@ impl SkillService {
     ) -> composition_compat::Result<Result<String, SourceFailure>> {
         Ok(self
             .catalog
-            .expand(&name, generation, &args)
+            .expand_async(&name, generation, &args)
+            .await
             .map_err(Into::into))
     }
     /// 目标工作区须能看到该项；目录存在本身并非跨工作区授权。
-    pub fn expand_for(
+    pub async fn expand_for(
         &self,
         workspace: magumu_agent::protocol::PathValue,
         name: String,
@@ -59,7 +61,7 @@ impl SkillService {
         let visible = self.snapshot_for(workspace)?;
         match visible {
             Ok(snapshot) if snapshot.skills.iter().any(|s| s.name == name) => {
-                self.expand(name, generation, args)
+                self.expand(name, generation, args).await
             }
             _ => Ok(Err(SourceFailure {
                 kind: crate::sources::SourceErrorKind::OutsideTrustedRoot,

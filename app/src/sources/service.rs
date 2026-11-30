@@ -118,7 +118,7 @@ impl SourceService {
     }
     /// 按宿主冻结的 scope 取得正文；首次作用域准备可能同步读盘
     /// 路径表示、边界与预算失败在内层 SourceFailure 中返回，不发布部分结果
-    pub fn instruction_snapshot_for(
+    pub async fn instruction_snapshot_for(
         &self,
         scope: magumu_agent::instructions::InstructionScope,
     ) -> composition_compat::Result<Result<InstructionSnapshot, SourceFailure>> {
@@ -142,17 +142,19 @@ impl SourceService {
         };
         Ok(self
             .instructions
-            .snapshot_for(&workspace, &active)
+            .snapshot_for_async(&workspace, &active)
+            .await
             .map(|snapshot| (*snapshot).clone())
             .map_err(Into::into))
     }
     /// 整批重载已发现作用域并返回新清单；内层失败保留全部旧快照
-    pub fn reload_instructions(
+    pub async fn reload_instructions(
         &self,
     ) -> composition_compat::Result<Result<InstructionInventory, SourceFailure>> {
         Ok(self
             .instructions
-            .reload()
+            .reload_async()
+            .await
             .map(|s| s.inventory())
             .map_err(Into::into))
     }

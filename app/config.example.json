@@ -1,4 +1,7 @@
 {
+  "documents": {
+    "optional_formats": true
+  },
   "$schema": "schema/application.schema.json",
   "theme": {
     "theme": "mocha",

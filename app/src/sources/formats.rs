@@ -16,8 +16,15 @@ pub(crate) fn supported(path: &Path) -> bool {
 
 /// 同目录同名的多个格式明确拒绝，避免无意重复注入。
 pub(crate) fn select(directory: &Path, stem: &str) -> SourceResult<PathBuf> {
+    select_with(directory, stem, BUILTIN)
+}
+pub(crate) fn select_with(
+    directory: &Path,
+    stem: &str,
+    extensions: &[&str],
+) -> SourceResult<PathBuf> {
     let mut found = None;
-    for extension in BUILTIN {
+    for extension in extensions {
         let path = directory.join(format!("{stem}.{extension}"));
         if path.symlink_metadata().is_err() {
             continue;
@@ -105,5 +112,9 @@ pub(crate) fn header_complete(header: &str, path: &Path) -> bool {
     if !org(path) {
         return header.lines().count() > 1 && header.lines().last() == Some("---");
     }
-    org_header(header, path).is_ok_and(|(_, body)| !body.is_empty())
+    header
+        .lines()
+        .last()
+        .is_some_and(|line| line.trim().eq_ignore_ascii_case(":END:"))
+        || org_header(header, path).is_ok_and(|(_, body)| !body.is_empty())
 }

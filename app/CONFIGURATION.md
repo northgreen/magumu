@@ -357,6 +357,11 @@ oneOf/anyOf选择值整体替换。高亮style换成link因而不会残留旧字
 打包在复制产物前完成文档生成，失败不安装半份Schema。
 # 指令文档格式
 
+`documents: {"optional_formats": true}`由文档Reader所有者Schema校验，
+官方发布物包含可选格式组件及其离线依赖。设为`false`只启用内置格式。
+可选元数据写法见`document-formats/README.md`；来源仅向Reader传递已授权文本，
+所有Reader初始化错误、来源失败及查询出口统一进入原Application关闭路径。
+
 `AGENTS`及`APPEND_SYSTEM`支持`md/markdown/mdown/mkdn/org`扩展名，
 预设目录也识别这些格式。正文保持原文；Org技能和预设使用文档顶部关键字
 声明`NAME`、`DESCRIPTION`及属性。相同目录的同一指令入口出现多个格式时

@@ -18,6 +18,7 @@ mod paths;
 mod selection;
 pub use keymap::load_keymap;
 pub mod prompts;
+pub mod reader;
 pub mod service;
 pub mod skills;
 

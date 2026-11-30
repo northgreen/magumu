@@ -54,6 +54,11 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
+            Definition::typed::<magumu_document_reader::Settings>("documents")
+                .map_err(configuration_error)?,
+            Some("documents"),
+        )?;
+        catalog.mount(
             Definition::typed::<magumu_i18n::Settings>("localization")
                 .map_err(configuration_error)?,
             Some("localization"),

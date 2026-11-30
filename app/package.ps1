@@ -50,7 +50,8 @@ try {
         'language-lua/src/lib.rs', 'tool-presenter-module/src/lib.rs',
         'theme-module/src/lib.rs', 'syntax-engine/src/lib.rs',
         'syntax-module/src/lib.rs', 'vcs-provider/src/lib.rs',
-        'vcs-module/src/lib.rs')) {
+        'vcs-module/src/lib.rs', 'document-reader/src/lib.rs',
+        'document-formats/src/lib.rs', 'document-formats-module/src/lib.rs')) {
         (Get-Item -LiteralPath $Entry).LastWriteTimeUtc = [DateTime]::UtcNow
     }
     & cargo build --profile $Profile @PackageArguments
@@ -58,7 +59,7 @@ try {
     & cargo run --profile $Profile -p magumu -- config schema `
         --out (Join-Path $Stage 'schema/application.schema.json')
     if ($LASTEXITCODE -ne 0) { throw '应用Schema导出失败' }
-    foreach ($Section in @('agent', 'theme', 'knowledge', 'keymap', 'startup', 'skills')) {
+    foreach ($Section in @('agent', 'theme', 'knowledge', 'keymap', 'startup', 'skills', 'documents')) {
         & cargo run --profile $Profile -p magumu -- config schema `
             --component $Section `
             --out (Join-Path $Stage "schema/$Section.schema.json")

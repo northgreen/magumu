@@ -1,6 +1,7 @@
 //! 受信技能目录：只冻结元数据，正文仅在显式展开时读取。
 pub mod commands;
 pub(super) mod document;
+mod managed;
 pub mod service;
 
 use super::{ProjectScope, SourceError, SourceErrorKind, SourceResult};
@@ -86,6 +87,7 @@ pub struct SkillCatalog {
     extra: Vec<PathBuf>,
     project_settings: bool,
     current: Rc<RefCell<Published>>,
+    reader: Option<super::reader::Reader>,
 }
 impl SkillCatalog {
     /// 发现全局、额外根和可信项目根；错误时整批拒绝。
@@ -112,6 +114,7 @@ impl SkillCatalog {
             project: project.clone(),
             extra: settings.paths,
             project_settings,
+            reader: None,
             current: Rc::new(RefCell::new(Published {
                 snapshot: Rc::new(Snapshot {
                     generation: 0,
@@ -143,6 +146,12 @@ impl SkillCatalog {
     }
     /// 整批成功后发布新代次；失败保留旧目录。
     pub fn reload(&self) -> SourceResult<Rc<Snapshot>> {
+        if self.reader.is_some() {
+            return Err(SourceError::new(
+                SourceErrorKind::ReaderUnavailable,
+                &self.global,
+            ));
+        }
         let generation = self
             .snapshot()
             .generation
@@ -161,17 +170,15 @@ impl SkillCatalog {
     /// 撤销立即剔除项目项；读取失败时也先关闭旧目录可见性。
     pub fn revoke_project(&self) -> SourceResult<()> {
         let generation = self.snapshot().generation.saturating_add(1);
-        let global = self.current.borrow().global.clone();
+        let mut global = (*self.current.borrow().global).clone();
+        global.generation = generation;
+        let global = Rc::new(global);
         *self.current.borrow_mut() = Published {
             trusted: false,
+            snapshot: global.clone(),
             global,
-            snapshot: Rc::new(Snapshot {
-                generation,
-                skills: vec![],
-                conflicts: vec![],
-            }),
         };
-        self.reload().map(|_| ())
+        Ok(())
     }
     /// 显式使用时复核代次、信任、规范路径和 frontmatter。
     pub fn expand(&self, name: &str, generation: u64, args: &str) -> SourceResult<String> {

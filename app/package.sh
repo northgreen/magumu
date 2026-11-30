@@ -58,7 +58,7 @@ for package in packages:
 subprocess.run(command, check=True)
 " "$1"
     "$2/magumu" config schema --out "$STAGE/schema/application.schema.json"
-    for SECTION in agent theme knowledge keymap startup skills; do
+    for SECTION in agent theme knowledge keymap startup skills documents; do
         "$2/magumu" config schema --component "$SECTION" \
             --out "$STAGE/schema/$SECTION.schema.json"
     done

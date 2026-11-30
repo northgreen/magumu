@@ -24,8 +24,13 @@ pub struct InstalledConfiguration {
     images: ConfigRef<magumu_tui::configuration::ImageSettings>,
     localization: ConfigRef<magumu_i18n::Settings>,
     mcp: ConfigRef<magumu_mcp_protocol::Settings>,
+    documents: ConfigRef<magumu_document_reader::Settings>,
 }
 impl InstalledConfiguration {
+    /// 按文档来源所有者的声明读取开关，零文件正文加载。
+    pub async fn documents(&self) -> Result<magumu_document_reader::Settings> {
+        Ok(self.documents.read().await.map_err(bridge)?.value)
+    }
     /// 读取本地化所有者的语言与显式资源文件，不读取角色或模型配置。
     pub async fn localization(&self) -> Result<magumu_i18n::Settings> {
         Ok(self.localization.read().await.map_err(bridge)?.value)
@@ -102,6 +107,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         "theme",
         "knowledge",
         "skills",
+        "documents",
         "clipboard",
         "images",
         "localization",
@@ -122,6 +128,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 }
                 None if id == "skills" => {
                     serde_json::to_value(crate::sources::skills::Settings::default())?
+                }
+                None if id == "documents" => {
+                    serde_json::to_value(magumu_document_reader::Settings::default())?
                 }
                 None if id == "clipboard" => {
                     serde_json::to_value(magumu_tui::configuration::ClipboardSettings::default())?
@@ -152,6 +161,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let external_editor = resolve(&control, &scope, "external_editor").await?;
     let knowledge = resolve(&control, &scope, "knowledge").await?;
     let skills = resolve(&control, &scope, "skills").await?;
+    let documents = resolve(&control, &scope, "documents").await?;
     let clipboard = resolve(&control, &scope, "clipboard").await?;
     let images = resolve(&control, &scope, "images").await?;
     let localization = resolve(&control, &scope, "localization").await?;
@@ -164,6 +174,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         theme,
         knowledge,
         skills,
+        documents,
         clipboard,
         images,
         localization,

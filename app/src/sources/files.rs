@@ -48,6 +48,12 @@ pub enum SourceErrorKind {
     SkillChanged,
     /// 同一逻辑入口同时发现多个格式文件。
     AmbiguousFormat,
+    /// 外置Reader组件已退役或调用失败。
+    ReaderUnavailable,
+    /// Reader返回的身份或原文切片违反固定契约。
+    InvalidReader,
+    /// Reader明确拒绝当前格式。
+    UnsupportedFormat,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// 可安全展示的来源错误；不保存底层可能包含正文的解析错误
@@ -208,6 +214,45 @@ fn read_bounded(path: &Path) -> SourceResult<Vec<u8>> {
         return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, path));
     }
     Ok(bytes)
+}
+
+/// 外置Reader只取得16KiB授权前缀，后续正文留到显式使用。
+pub(super) fn read_prefix(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
+    let canonical = trusted_path(path, root)?;
+    let before = std::fs::metadata(&canonical).map_err(|e| io_error(path, e))?;
+    check_metadata(path, &before)?;
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(&canonical).map_err(|e| io_error(path, e))?;
+    let before = file.metadata().map_err(|e| io_error(path, e))?;
+    check_metadata(path, &before)?;
+    let mut bytes = Vec::new();
+    (&file)
+        .take(16 * 1024)
+        .read_to_end(&mut bytes)
+        .map_err(|e| io_error(path, e))?;
+    let after = file.metadata().map_err(|e| io_error(path, e))?;
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(SourceError::new(SourceErrorKind::ChangedDuringRead, path));
+    }
+    let end = match std::str::from_utf8(&bytes) {
+        Ok(_) => bytes.len(),
+        Err(error) if error.error_len().is_none() && bytes.len() == 16 * 1024 => {
+            error.valid_up_to()
+        }
+        Err(_) => return Err(SourceError::new(SourceErrorKind::InvalidEncoding, path)),
+    };
+    let text = std::str::from_utf8(&bytes[..end])
+        .map_err(|_| SourceError::new(SourceErrorKind::InvalidEncoding, path))?;
+    Ok((
+        text.strip_prefix('\u{feff}').unwrap_or(text).into(),
+        canonical,
+    ))
 }
 
 /// 只限制新建目录，不 chmod 用户原有目录；Windows 继承当前用户目录 ACL。

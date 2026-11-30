@@ -96,6 +96,10 @@ PTY 测试使用隔离 HOME、合成技能、本地 HTTP 模型及实际 Journal
 正文变更的前缀稳定性、元数据变更及旧别名撤回，不访问付费服务
 # 文件格式
 
+官方发布物的可选Reader还支持textile/rdoc/creole/wiki/mediawiki/rst/
+asciidoc/adoc/asc/pod；文件名为`SKILL.扩展名`。
+元数据采用各格式的原生属性、字段或注释写法，见`document-formats/README.md`。
+
 技能文件名支持`SKILL.md`、`SKILL.markdown`、`SKILL.mdown`、`SKILL.mkdn`
 与`SKILL.org`；Markdown别名共用YAML文档头。Org使用文件顶部元数据：
 

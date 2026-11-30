@@ -242,17 +242,6 @@ async fn run() -> Result<()> {
             return Ok(());
         }
     }
-    let instructions = InstructionStore::open(InstructionLoader {
-        global: directories.config.clone(),
-        project: project.clone(),
-    })?;
-    if instruction_sources {
-        println!(
-            "{}",
-            sources::service::format_instructions(instructions.snapshot().inventory())
-        );
-        return Ok(());
-    }
     warn_legacy_state(&directories);
     let directory = if no_log {
         None
@@ -291,13 +280,33 @@ async fn run() -> Result<()> {
             .start()
             .await
             .map_err(|error| Error::Protocol(error.to_string()))?;
+        let configuration = configuration::install(&application, &loaded.document).await?;
+        let document_settings = configuration.documents().await?;
+        let reader = sources::reader::Reader::install(&application, document_settings).await?;
+        if let Some(reader) = &reader {
+            reader.validate_roles(&loaded).await?;
+        }
+        let instructions = InstructionStore::open_async(
+            InstructionLoader {
+                global: directories.config.clone(),
+                project: project.clone(),
+            },
+            reader.clone(),
+        )
+        .await?;
+        if instruction_sources {
+            println!(
+                "{}",
+                sources::service::format_instructions(instructions.snapshot().inventory())
+            );
+            return Ok(());
+        }
         diagnostics.install(&application).await?;
         application
             .start()
             .await
             .map_err(|e| Error::Protocol(e.to_string()))?;
         sources::service::install(&application, instructions.clone(), loaded.inventory()).await?;
-        let configuration = configuration::install(&application, &loaded.document).await?;
         bindings = bindings.with_clipboard(configuration.clipboard().await?);
         bindings = bindings.with_external_editor(configuration.external_editor().await?)?;
         let project_settings = selection.explicit.is_none()
@@ -308,14 +317,21 @@ async fn run() -> Result<()> {
                     .iter()
                     .any(|source| &source.path == path && source.trusted_root == project.root)
             });
-        let skills = sources::skills::SkillCatalog::open_scoped(
+        let skills = sources::skills::SkillCatalog::open_async(
             directories.config.clone(),
             project.clone(),
             configuration.skills().await?,
             project_settings,
-        )?;
+            reader.clone(),
+        )
+        .await?;
         sources::skills::service::install(&application, skills).await?;
-        let prompts = sources::prompts::Catalog::open(directories.config.clone(), project.clone())?;
+        let prompts = sources::prompts::Catalog::open_async(
+            directories.config.clone(),
+            project.clone(),
+            reader,
+        )
+        .await?;
         sources::prompts::service::install(&application, prompts).await?;
         let localization = configuration.localization().await?;
         let model_prompts = sources::model_prompts::ModelPrompts::new(
