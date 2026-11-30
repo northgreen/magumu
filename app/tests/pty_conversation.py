@@ -341,8 +341,8 @@ def main():
                         "name": "lua-runtime",
                         "backend": "native",
                         "path": str(
-                            ROOT
-                            / "target/debug"
+                            Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+                            / "debug"
                             / ("libcomposition_language_lua" + suffix)
                         ),
                         "target": {

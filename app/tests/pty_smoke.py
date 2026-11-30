@@ -166,7 +166,7 @@ def run(panic=False):
             )
             for digit, marker in [
                 ("3", b"Inbox"),
-                ("4", b"Components"),
+                ("4", b"Runtime"),
                 ("1", b"Agents"),
             ]:
                 output.clear()
@@ -202,7 +202,11 @@ def run(panic=False):
             until(
                 lambda: any(
                     "AwaitingReview" in line and f"v{task['revision']}" in line
-                    for line in screen.display
+                    # 直接读取终端单元格，保留宽字续列；pyte.display 会对空续列取 char[0]。
+                    for line in (
+                        "".join(screen.buffer[y][x].data for x in range(screen.columns))
+                        for y in range(screen.lines)
+                    )
                 ),
                 "latest review result visible before acceptance",
             )
