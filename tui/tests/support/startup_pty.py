@@ -76,23 +76,27 @@ def scenario(binary, case):
                 assert b"\x1b[?1049h" not in output
             else:
                 until(lambda: (root / "setup-started").exists(), "setup started")
-                if case == "legacy":
-                    # 握手确认 setup 正在等待；旧入口在其完成前不能创建终端。
-                    pump(0.15)
+                # 握手确认 setup 正在等待；完成前不能创建终端或收业务输入。
+                pump(0.15)
+                assert b"\x1b[?1049h" not in output
+                assert "MAGUMU" not in visible()
+                if case == "cancel":
+                    (root / "cancel").touch()
+                    until(lambda: process.poll() is not None, "cancel setup")
+                elif case == "failure":
+                    (root / "release").touch()
+                    until(lambda: process.poll() is not None, "setup failure")
                     assert b"\x1b[?1049h" not in output
-                    assert "MAGUMU" not in visible()
-                    (root / "release").touch()
-                until(lambda: "MAGUMU" in visible(), "real frame")
-                frame_ms = round((time.monotonic() - started) * 1000)
-                os.write(master, b"STARTUP_INPUT")
-                until(lambda: "STARTUP_INPUT" in visible(), "input rendered")
-                input_ms = round((time.monotonic() - started) * 1000)
-                if case == "failure":
-                    (root / "release").touch()
                 else:
+                    (root / "release").touch()
+                    until(lambda: "MAGUMU" in visible(), "real frame")
+                    frame_ms = round((time.monotonic() - started) * 1000)
+                    os.write(master, b"STARTUP_INPUT")
+                    until(lambda: "STARTUP_INPUT" in visible(), "input rendered")
+                    input_ms = round((time.monotonic() - started) * 1000)
                     os.write(master, b"\x04")
-                until(lambda: process.poll() is not None, "exit")
-                print({"case": case, "frame_ms": frame_ms, "input_ms": input_ms})
+                    until(lambda: process.poll() is not None, "exit")
+                    print({"case": case, "frame_ms": frame_ms, "input_ms": input_ms})
             assert process.returncode == 0, output[-5000:]
             assert termios.tcgetattr(slave) == original
             assert f"STARTUP_CLEAN endpoints=0 case={case}".encode() in output
@@ -107,5 +111,5 @@ def scenario(binary, case):
 for case in ("cancel", "failure", "initialize-failure", "legacy"):
     scenario(sys.argv[1], case)
 print(
-    "PTY PASS: initialization input, cancellation, failures, legacy order, endpoints=0"
+    "PTY PASS: complete setup before input, cancellation, failures, endpoints=0"
 )

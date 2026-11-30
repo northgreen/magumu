@@ -1,4 +1,4 @@
-//! 真实 PTY 验证延后装配的收键、取消、错误回收和旧入口顺序。
+//! 真实 PTY 验证完整装配首屏、初始化取消、错误回收及旧入口顺序。
 use magumu_agent::{
     Application, Command, Config, DemoModel, Error, Journal, Model, Snapshot, Tools,
     start_in_application,
@@ -36,31 +36,39 @@ fn startup_child() {
     runtime.block_on(tokio::task::LocalSet::new().run_until(scenario(case)));
 }
 
-struct PendingSetup {
-    dropped: Rc<Cell<bool>>,
-}
+struct PendingSetup(Rc<Cell<bool>>);
 impl Drop for PendingSetup {
     fn drop(&mut self) {
-        self.dropped.set(true);
+        self.0.set(true);
     }
 }
 
-async fn signal_setup(
+async fn marker(path: PathBuf) {
+    while !path.exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn setup(
     ui: DesktopSession,
     directory: PathBuf,
     case: String,
     dropped: Rc<Cell<bool>>,
     completed: Rc<Cell<bool>>,
 ) -> magumu_agent::Result<()> {
-    let _pending = PendingSetup { dropped };
-    std::fs::write(directory.join("setup-started"), "ready").unwrap();
-    loop {
-        if directory.join("release").exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    let _pending = PendingSetup(dropped);
+    let mut settings = magumu_tui::configuration::ImageSettings {
+        protocol: magumu_tui::configuration::ImageProtocol::Disabled,
+        cache_bytes: 1024 * 1024,
+        preview_pixels: 4096,
+        ..Default::default()
+    };
+    if case == "initialize-failure" {
+        settings.preview_pixels = 0;
     }
-    // 释放前仍持有真实 Desktop，取消必须先丢弃本 future 再关根。
+    ui.configure_images(settings)?;
+    std::fs::write(directory.join("setup-started"), "ready").unwrap();
+    marker(directory.join("release")).await;
     assert!(!ui.inspect().await?.buffers.is_empty());
     completed.set(true);
     if case == "failure" {
@@ -96,47 +104,25 @@ async fn scenario(case: String) {
         .unwrap();
     let dropped = Rc::new(Cell::new(false));
     let completed = Rc::new(Cell::new(false));
-    let initialized = Rc::new(Cell::new(false));
-    let setup = {
+    let callback = {
         let directory = directory.clone();
         let case = case.clone();
         let dropped = dropped.clone();
         let completed = completed.clone();
-        let initialized = initialized.clone();
-        move |ui| {
-            assert!(initialized.get());
-            signal_setup(ui, directory, case, dropped, completed)
-        }
+        move |ui| setup(ui, directory, case, dropped, completed)
     };
-    let result = if case == "legacy" {
-        initialized.set(true);
-        magumu_tui::run_with_setup(client.clone(), Bindings::default(), setup).await
+    let run = magumu_tui::run_with_setup(client.clone(), Bindings::default(), callback);
+    let result = if case == "cancel" {
+        tokio::select! {
+            result = run => result,
+            _ = marker(directory.join("cancel")) => Err(Error::Interrupted),
+        }
     } else {
-        let failing = case == "initialize-failure";
-        magumu_tui::run_with_deferred_setup(
-            client.clone(),
-            Bindings::default(),
-            move |ui| {
-                if failing {
-                    return Err(Error::Configuration("initialize fixture failure".into()));
-                }
-                let settings = magumu_tui::configuration::ImageSettings {
-                    protocol: magumu_tui::configuration::ImageProtocol::Disabled,
-                    cache_bytes: 1024 * 1024,
-                    preview_pixels: 4096,
-                    ..Default::default()
-                };
-                ui.configure_images(settings)?;
-                initialized.set(true);
-                Ok(())
-            },
-            setup,
-        )
-        .await
+        run.await
     };
     match case.as_str() {
         "cancel" => {
-            result.unwrap();
+            assert_eq!(result, Err(Error::Interrupted));
             assert!(dropped.get());
             assert!(!completed.get());
         }
@@ -147,16 +133,12 @@ async fn scenario(case: String) {
             );
             assert!(dropped.get());
             assert!(completed.get());
-            // UI 初始化失败只回收其所属子树，agent 仍能经公开接口回应。
             client.snapshot().await.unwrap();
         }
         "initialize-failure" => {
-            assert_eq!(
-                result,
-                Err(Error::Configuration("initialize fixture failure".into()))
-            );
+            assert!(matches!(result, Err(Error::Configuration(_))));
             assert!(!completed.get());
-            assert!(!dropped.get());
+            assert!(dropped.get());
             client.snapshot().await.unwrap();
         }
         "legacy" => {
