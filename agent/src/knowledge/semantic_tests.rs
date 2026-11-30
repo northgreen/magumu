@@ -395,10 +395,11 @@ fn evidence(runtime: &KnowledgeRuntime) -> knowledge::SourceRef {
     };
     runtime.store.index_original(&original).unwrap();
     runtime.register(original).unwrap();
-    runtime.authority.grants.borrow_mut().insert(
-        "reader".into(),
-        BTreeSet::from([serde_json::to_string(&source).unwrap()]),
-    );
+    runtime
+        .authority
+        .grants
+        .borrow_mut()
+        .insert("reader".into(), BTreeSet::from([source.clone()]));
     source
 }
 

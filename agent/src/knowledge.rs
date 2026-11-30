@@ -53,20 +53,17 @@ use std::{
 #[derive(Default)]
 struct Authority {
     searchers: RefCell<BTreeSet<String>>,
-    originals: RefCell<BTreeMap<String, knowledge::Original>>,
-    grants: RefCell<BTreeMap<String, BTreeSet<String>>>,
+    originals: RefCell<BTreeMap<knowledge::SourceRef, knowledge::Original>>,
+    grants: RefCell<BTreeMap<String, BTreeSet<knowledge::SourceRef>>>,
 }
 impl knowledge::SourceAuthority for Authority {
     fn permits(&self, principal: &str, source: &knowledge::SourceRef) -> bool {
-        let Ok(key) = serde_json::to_string(source) else {
-            return false;
-        };
-        self.originals.borrow().contains_key(&key)
+        self.originals.borrow().contains_key(source)
             && self
                 .grants
                 .borrow()
                 .get(principal)
-                .is_some_and(|sources| sources.contains(&key))
+                .is_some_and(|sources| sources.contains(source))
     }
 }
 /// LocalSet 内项目知识接线，区分共享事实主体与原文主体
@@ -125,7 +122,7 @@ impl KnowledgeRuntime {
         original.payload = String::new();
         original.search_text = String::new();
         original.dependencies = Vec::new();
-        let key = serde_json::to_string(&original.source)?;
+        let key = original.source.clone();
         self.authority.originals.borrow_mut().insert(key, original);
         Ok(())
     }
@@ -143,14 +140,13 @@ impl KnowledgeRuntime {
     /// 可信用户的逻辑遗忘。墓碑同时阻断知识、原文预览、全文及未来重新摄取。
     /// Journal仍由其保留策略持有；不宣称SQLite页或备份的物理擦除。
     pub fn forget_source(&self, source: &knowledge::SourceRef) -> Result<()> {
-        let key = serde_json::to_string(source)?;
-        if !self.authority.originals.borrow().contains_key(&key) {
+        if !self.authority.originals.borrow().contains_key(source) {
             return Err(Error::Knowledge(knowledge::Error::NotFound));
         }
         self.authority
             .grants
             .borrow_mut()
-            .insert("host:forget".into(), BTreeSet::from([key]));
+            .insert("host:forget".into(), BTreeSet::from([source.clone()]));
         let result = self
             .store
             .delete_source("host:forget", source)
@@ -212,7 +208,7 @@ impl KnowledgeRuntime {
                 continue;
             };
             for entry in &session.recovery.sources {
-                let key = serde_json::to_string(&self.source(&entry.reference)?)?;
+                let key = self.source(&entry.reference)?;
                 if self.authority.originals.borrow().contains_key(&key) {
                     continue;
                 }
@@ -279,8 +275,7 @@ impl KnowledgeRuntime {
             .store
             .project_evidence()
             .unwrap_or_default()
-            .iter()
-            .filter_map(|source| serde_json::to_string(source).ok())
+            .into_iter()
             .collect();
         let mut active = BTreeMap::new();
         for task in snapshot.tasks.values() {
@@ -327,7 +322,7 @@ impl KnowledgeRuntime {
                 })
                 .map(|(key, _)| key.clone())
                 .collect();
-            let mut allowed: BTreeSet<String> = allowed;
+            let mut allowed: BTreeSet<knowledge::SourceRef> = allowed;
             // Git档案仍遵循原仓库检索许可；共享事实证据只授予事实门面。
             if tools
                 .iter()

@@ -5,7 +5,7 @@ use composition_compat::ComponentValue;
 use serde::{Deserialize, Serialize};
 
 /// 身份由宿主登记，不从目录或调用者提供的字符串推导授权
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.project", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectIdentity {
@@ -16,7 +16,7 @@ pub struct ProjectIdentity {
 }
 
 /// 原文由外部来源服务持有；序号和文件路径都不是主键
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ComponentValue)]
 #[component_value(name = "knowledge.source", version = 1)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRef {
