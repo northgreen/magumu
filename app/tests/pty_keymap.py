@@ -29,8 +29,22 @@ def main():
                 "writing": {"extends": ["edit"]},
             },
         }
-        keys = directory / "keys.json"
-        keys.write_text(json.dumps(config))
+        discovery = os.environ.get("MAGUMU_KEYMAP_DISCOVERY") == "1"
+        user_config = directory / "config" / "magumu"
+        user_config.mkdir(parents=True)
+        keys = user_config / "keys.jsonc" if discovery else directory / "keys.json"
+        document = json.dumps(config)
+        keys.write_text("/*键位发现*/\r\n" + document[:-1] + ",}")
+        key_arguments = [] if discovery else ["--keys", str(keys)]
+        environment = {
+            **os.environ,
+            "TERM": "xterm-256color",
+            "HOME": temporary,
+            "XDG_CONFIG_HOME": str(directory / "config"),
+            "XDG_STATE_HOME": str(directory / "state"),
+            "XDG_CACHE_HOME": str(directory / "cache"),
+        }
+        environment.pop("MAGUMU_CONFIG", None)
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
         fcntl.ioctl(
@@ -50,8 +64,7 @@ def main():
                 "--memory",
                 "--workspace",
                 temporary,
-                "--keys",
-                str(keys),
+                *key_arguments,
                 "--log-dir",
                 str(directory / "logs"),
                 "--log-level",
@@ -61,7 +74,7 @@ def main():
             stdout=slave,
             stderr=slave,
             preexec_fn=child,
-            env={**os.environ, "TERM": "xterm-256color"},
+            env=environment,
         )
 
         def pump():

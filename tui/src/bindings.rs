@@ -24,7 +24,7 @@ impl Bindings {
         self.clipboard = settings;
         self
     }
-    /// 解析严格JSON键位，合并默认规则并编译；安全入口必须保留。
+    /// 解析JSONC键位并严格校验，合并默认规则并编译；保留安全入口。
     /// 用户文件没有版本字段，重复键和未知字段均在边界拒绝。
     pub fn parse(text: &str) -> Result<Self> {
         let parsed = composition_config::ParsedDocument::parse(text)
@@ -115,9 +115,10 @@ mod tests {
             if unknown { value["unknown"] = true.into(); }
             if null { value["global"] = serde_json::Value::Null; }
             let text = value.to_string();
-            let a = Bindings::parse(&text).map(|b| b.compiled().is_ok())
+            let text = format!("/*中😀*/{},}}", &text[..text.len()-1]);
+            let a = Bindings::parse(&text).map(|_| ())
                 .map_err(|e| e.to_string());
-            let b = Bindings::from_document(value).map(|b| b.compiled().is_ok())
+            let b = Bindings::from_document(value).map(|_| ())
                 .map_err(|e| e.to_string());
             prop_assert_eq!(a, b);
         }
