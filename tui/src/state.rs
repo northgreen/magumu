@@ -759,7 +759,7 @@ impl Ui {
             view.selection = selection;
         }
     }
-    /// 将明确提交文本解析为布局操作或待协调器确认的Command；不在此执行模型
+    /// 将明确提交文本解析为查询展示或待协调器确认的Command；模型由协调器执行
     pub fn command(&mut self, text: String) -> Result<Option<Command>> {
         let text = if text.trim().is_empty() {
             if self.pane().attachments.is_empty() {

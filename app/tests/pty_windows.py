@@ -102,8 +102,56 @@ def main():
 
         try:
             until(lambda: b"MAGUMU" in output, "initial frame")
+            removed = [
+                "/vsplit", "/split", "/float", "/close", "/tabnew",
+                "/tabnext", "/tabprev", "/buffer", "/window", "/quit",
+                "/agent-default",
+            ]
+            layout_events = [
+                "tui_window_split", "tui_window_closed",
+                "tui_window_mode_changed", "tui_tab_created",
+                "tui_tab_selected",
+            ]
+            before = {name: len(events(name)) for name in layout_events}
+            for command in removed:
+                os.write(
+                    master,
+                    b"\x1b[200~" + command.encode() + b"\x1b[201~",
+                )
+                until(lambda: command.encode() in visible(), command)
+                # /buffer 可匹配合法的 /buffers；Esc 保留原文后明确提交。
+                send("\x1b")
+                # 给终端独立解析 Esc，避免相邻 Enter 被识别为 Alt+Enter。
+                deadline = time.monotonic() + 0.1
+                while time.monotonic() < deadline:
+                    if select.select([master], [], [], 0.02)[0]:
+                        chunk = os.read(master, 65536)
+                        output.extend(chunk)
+                        stream.feed(chunk)
+                send("\r")
+                error = f"命令不存在或已卸载：{command}".encode()
+                until(lambda: error in visible(), "removed slash rejected")
+                assert process.poll() is None
+                assert before == {
+                    name: len(events(name)) for name in layout_events
+                }, command
+            window_key("s")
+            until(lambda: bool(events("tui_window_split")), "horizontal split")
+            horizontal = events("tui_window_split")[-1]
+            window_key("c")
+            until(
+                lambda: any(
+                    e["window"] == horizontal["window"]
+                    for e in events("tui_window_closed")
+                ),
+                "real close key",
+            )
+            split_count = len(events("tui_window_split"))
             window_key("v")
-            until(lambda: bool(events("tui_window_split")), "vertical split")
+            until(
+                lambda: len(events("tui_window_split")) > split_count,
+                "vertical split",
+            )
             split = events("tui_window_split")[-1]
             assert split["window"] != split["source"]
             output.clear()
@@ -213,6 +261,8 @@ def main():
             assert not snapshots[-1][
                 "tasks"
             ], "window operations accidentally submitted a task"
+            assert len(snapshots[-1]["agents"]) == 1
+            assert not snapshots[-1]["runs"]
             assert (
                 "shared draft" not in (logs / "diagnostic.jsonl").read_text()
             ), "editor content leaked into diagnostics"

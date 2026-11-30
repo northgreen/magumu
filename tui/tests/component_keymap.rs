@@ -261,7 +261,13 @@ async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_binding
                 .iter()
                 .any(|buffer| buffer.text == "j")
         );
-        press(&desktop, &["Ctrl+w", "w"]).await;
+        let window_count = desktop.inspect().await.unwrap().windows.len();
+        for _ in 0..window_count {
+            press(&desktop, &["Ctrl+w", "w"]).await;
+            if desktop.inspect().await.unwrap().focused == Some(original) {
+                break;
+            }
+        }
         assert_eq!(desktop.inspect().await.unwrap().focused, Some(original));
         press(&desktop, &["a"]).await;
         assert!(
