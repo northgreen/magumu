@@ -902,7 +902,9 @@ impl Engine {
     pub(crate) fn task_allows(&self, task: Id, name: &str, permission: &Permission) -> bool {
         let mut current = Some(task);
         while let Some(id) = current {
-            let t = &self.snapshot.tasks[&id];
+            let Some(t) = self.snapshot.execution(id) else {
+                return false;
+            };
             if t.authority
                 .as_ref()
                 .is_some_and(|v| !v.iter().any(|n| n == name))
@@ -933,7 +935,7 @@ impl Engine {
                     return false;
                 }
             }
-            current = t.parent;
+            current = self.snapshot.tasks.get(&id).and_then(|task| task.parent);
         }
         true
     }
@@ -986,7 +988,8 @@ impl Engine {
             .agents
             .get(&agent)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
-        if let Some(ceiling) = &self.snapshot.tasks[&task].ceiling {
+        let execution = self.snapshot.execution(task).ok_or(Error::Cancelled)?;
+        if let Some(ceiling) = &execution.ceiling {
             let role = &self.snapshot.roles[&a.role];
             if (role.write && !ceiling.write)
                 || (role.execute && !ceiling.execute)
@@ -997,7 +1000,7 @@ impl Engine {
                 ));
             }
         }
-        if let Some(authority) = &self.snapshot.tasks[&task].authority
+        if let Some(authority) = &execution.authority
             && self.snapshot.roles[&a.role]
                 .tools
                 .iter()
@@ -1041,8 +1044,7 @@ impl Engine {
         }
         let t = self
             .snapshot
-            .tasks
-            .get_mut(&id)
+            .execution_mut(id)
             .ok_or_else(|| Error::Unknown("task".into()))?;
         if t.state.terminal() {
             return Ok(());

@@ -13,7 +13,7 @@ impl Engine {
     pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
         let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let a = self.snapshot.subject(r.agent).unwrap();
-        let t = &self.snapshot.tasks[&r.task];
+        let t = self.snapshot.execution(r.task).unwrap();
         let role = &self.snapshot.roles[&a.role];
         let live = self.capabilities.resolve(role)?;
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
@@ -158,7 +158,11 @@ impl Engine {
         }
         let r = self.snapshot.runs[&run].clone();
         let a = self.snapshot.subject(r.agent).unwrap().clone();
-        let t = self.snapshot.tasks[&r.task].clone();
+        let t = self
+            .snapshot
+            .execution(r.task)
+            .ok_or(Error::Cancelled)?
+            .clone();
         let role = &self.snapshot.roles[&a.role];
         match spec.name.as_str() {
             "subagent" if !approved => {
@@ -356,7 +360,7 @@ impl Engine {
                     agent,
                     revision: 0,
                 }) {
-                    let task = self.snapshot.tasks.get_mut(&id).unwrap();
+                    let task = self.snapshot.execution_mut(id).unwrap();
                     task.state = TaskState::Failed;
                     task.error = Some(error.clone());
                     task.revision += 1;
@@ -385,7 +389,7 @@ impl Engine {
                     return self.approval_interaction(run, spec, call);
                 }
                 // 这是宿主权限决定，不能制造本地工具执行证明。
-                self.snapshot.tasks.get_mut(&t.id).unwrap().state = TaskState::Running;
+                self.snapshot.execution_mut(t.id).unwrap().state = TaskState::Running;
                 self.publish(EventKind::Changed);
                 return Ok(Authorization::Allowed);
             }
@@ -431,7 +435,7 @@ impl Engine {
             }
             return self.approval_interaction(run, spec, call);
         }
-        self.snapshot.tasks.get_mut(&t.id).unwrap().state = TaskState::Running;
+        self.snapshot.execution_mut(t.id).unwrap().state = TaskState::Running;
         if let Some(execution) = self
             .snapshot
             .tools
@@ -488,7 +492,7 @@ impl Engine {
             },
         );
         self.answers.insert(id, tx);
-        self.snapshot.tasks.get_mut(&r.task).unwrap().state = TaskState::AwaitingInput;
+        self.snapshot.execution_mut(r.task).unwrap().state = TaskState::AwaitingInput;
         self.snapshot.runs.get_mut(&run).unwrap().state = RunState::AwaitingInput;
         self.publish(EventKind::Changed);
         Ok(if question {

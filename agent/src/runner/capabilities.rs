@@ -28,7 +28,7 @@ impl Engine {
     pub(super) fn tool_directory(
         &self,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         catalog: Vec<ToolSpec>,
     ) -> Result<Authorization> {
         let tools = self.context_tools(agent, Some(task), catalog)?;
@@ -42,7 +42,7 @@ impl Engine {
         &self,
         run: Id,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         args: &Value,
         mut catalog: Vec<ToolSpec>,
     ) -> Result<Authorization> {
@@ -71,7 +71,7 @@ impl Engine {
         &self,
         run: Id,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         catalog: &[ToolSpec],
         name: &str,
         arguments: Option<&Value>,

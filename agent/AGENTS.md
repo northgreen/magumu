@@ -137,6 +137,12 @@ RequestRecord.tools以Arc切片共享已冻结工具Schema，Actor/Journal快照
 
 ## 不变量
 
+普通正文通过 `Command::SendMessage` 创建 `ConversationTurn`，由原 Scheduler
+消费 Agent 队列并启动 Worker。`Snapshot.turns` 独立保存轮次事实，`tasks`
+只由显式任务入口创建。`Execution` 是两种主体共用的输入、归属和租约记录；
+`Run.subject` 明确区分 ConversationTurn、Task 和内部 Subagent。
+普通轮次自然结束为 Completed，显式任务继续保留 AwaitingReview 人工验收层。
+
 组件提供能力，agent 消费能力，任务拥有执行权，Run 表示单次尝试。任务取消不等于组件退役
 
 只有协调器修改业务状态。预期任务修订号拒绝过期 UI 或 agent 命令。交接等旧 Run 结束后才增加租约并分配新执行者。shutdown 等待已接受执行收尾

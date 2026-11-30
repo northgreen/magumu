@@ -131,6 +131,7 @@ async fn streaming_scroll_latency() {
                     id: 500,
                     agent,
                     task: 501,
+                    subject: magumu_agent::ExecutionSubject::Task(501),
                     lease: 1,
                     state: RunState::Generating,
                     prompt: String::new(),

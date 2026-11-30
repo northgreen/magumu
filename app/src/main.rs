@@ -550,40 +550,30 @@ async fn run() -> Result<()> {
             } else if headless {
                 let agent = launch_agent.unwrap_or_else(|| *snapshot.agents.keys().next().unwrap());
                 let task = client
-                    .command(Command::CreateTask {
-                        title: prompt,
-                        acceptance: "Headless completion".into(),
-                        parent: None,
-                        dependencies: vec![],
-                    })
-                    .await?;
-                client
-                    .command(Command::Assign {
-                        task,
+                    .command(Command::SendMessage {
                         agent,
-                        revision: 0,
+                        text: prompt,
+                        blocks: vec![],
                     })
                     .await?;
                 let mut events = client.subscribe();
                 tokio::time::timeout(Duration::from_secs(120), async {
                     loop {
                         let snapshot = client.snapshot().await?;
-                        let state = &snapshot.tasks[&task].state;
+                        let execution = snapshot.execution(task).ok_or(Error::Interrupted)?;
+                        let state = &execution.state;
                         if matches!(
                             state,
-                            TaskState::AwaitingReview
+                            TaskState::Completed
                                 | TaskState::Failed
                                 | TaskState::Cancelled
                                 | TaskState::Interrupted
                         ) {
-                            println!("{}", serde_json::to_string_pretty(&snapshot.tasks[&task])?);
-                            return if *state == TaskState::AwaitingReview {
+                            println!("{}", serde_json::to_string_pretty(&snapshot.turns[&task])?);
+                            return if *state == TaskState::Completed {
                                 Ok::<_, Error>(())
                             } else {
-                                Err(snapshot.tasks[&task]
-                                    .error
-                                    .clone()
-                                    .unwrap_or(Error::Interrupted))
+                                Err(execution.error.clone().unwrap_or(Error::Interrupted))
                             };
                         }
                         if *state == TaskState::AwaitingInput {

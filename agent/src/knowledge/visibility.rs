@@ -108,7 +108,7 @@ fn tool_result(message: &Message, annotations: &Annotations) -> Option<ToolResul
 }
 
 impl Engine {
-    pub(super) fn knowledge_visible(&self, run: Id, agent: &Agent, task: &Task) -> Vec<u64> {
+    pub(super) fn knowledge_visible(&self, run: Id, agent: &Agent, task: &Execution) -> Vec<u64> {
         let Some(runtime) = &self.knowledge else {
             return vec![];
         };

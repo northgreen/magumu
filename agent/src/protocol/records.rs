@@ -37,13 +37,19 @@ wire_struct!(agent, Agent, "agent.agent", version = 2, {
     id: Id, name: String, role: String, model: String, workspace: PathBuf,
     session: Id, current: Option<Id>, queue: Vec<Id>, revision: u64, enabled: bool,
 });
-wire_struct!(task, Task, "agent.task", version = 3, {
+wire_struct!(execution, Execution, "agent.execution", {
     blocks: Vec<ContentBlock>,
-    id: Id, title: String, acceptance: String, assigned: Option<Id>,
-    parent: Option<Id>, dependencies: Vec<Id>, state: TaskState, revision: u64,
+    id: Id, title: String, assigned: Option<Id>, state: TaskState, revision: u64,
     lease: u64, attempts: Vec<Id>, result: Option<String>, error: Option<Error>,
     authority: Option<Vec<String>>, ceiling: Option<Role>,
     handoff_ceilings: BTreeMap<Id, Role>,
+});
+wire_struct!(task, Task, "agent.task", version = 3, {
+    execution: Execution, acceptance: String,
+    parent: Option<Id>, dependencies: Vec<Id>,
+});
+wire_struct!(conversation_turn, ConversationTurn, "agent.conversation_turn", {
+    execution: Execution, session: Id,
 });
 wire_struct!(tool_call, ToolCall, "agent.tool_call", {
     id: String, name: String, arguments: serde_json::Value,
@@ -73,7 +79,8 @@ wire_struct!(session, Session, "agent.session", {
     id: Id, messages: Vec<Message>, summaries: Vec<Summary>,
     context_tokens: usize, context_revision: u64,
 });
-wire_struct!(run, Run, "agent.run", {
+wire_struct!(run, Run, "agent.run", version = 2, {
+    subject: ExecutionSubject,
     id: Id, agent: Id, task: Id, lease: u64, state: RunState, prompt: String,
     tools: Vec<ToolSpec>, text: String, error: Option<Error>, steps: usize,
     input_tokens: u64, output_tokens: u64, requests: Vec<RequestRecord>,
@@ -117,7 +124,8 @@ wire_struct!(subagent_domain, Domain, "agent.subagent_domain", {
     parent_run: Id, run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
     max_steps: usize,
 });
-wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 4, {
+wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 5, {
+    turns: BTreeMap<Id, ConversationTurn>,
     thinking: Option<magumu_knowledge::Thinking>,
     agent_thinking: BTreeMap<Id, magumu_knowledge::Thinking>,
     run_sessions: BTreeMap<Id, Id>,

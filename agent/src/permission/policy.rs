@@ -142,7 +142,7 @@ impl crate::coordinator::Engine {
         }
         let mut current = Some(owner.task);
         while let Some(id) = current {
-            let task = self.snapshot.tasks.get(&id).ok_or(Error::Cancelled)?;
+            let task = self.snapshot.execution(id).ok_or(Error::Cancelled)?;
             if task.ceiling.as_ref().is_some_and(|role| role.confirm_write) {
                 return Ok(true);
             }
@@ -159,7 +159,7 @@ impl crate::coordinator::Engine {
                     return Ok(true);
                 }
             }
-            current = task.parent;
+            current = self.snapshot.tasks.get(&id).and_then(|task| task.parent);
         }
         Ok(false)
     }

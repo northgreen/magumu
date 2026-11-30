@@ -21,12 +21,15 @@ impl Engine {
                 continue;
             }
             let task = agent.queue.iter().copied().find(|id| {
-                let task = &self.snapshot.tasks[id];
-                matches!(task.state, TaskState::Queued | TaskState::Blocked)
-                    && task
-                        .dependencies
-                        .iter()
-                        .all(|dep| self.snapshot.tasks[dep].state == TaskState::Completed)
+                let Some(execution) = self.snapshot.execution(*id) else {
+                    return false;
+                };
+                matches!(execution.state, TaskState::Queued | TaskState::Blocked)
+                    && self.snapshot.tasks.get(id).is_none_or(|task| {
+                        task.dependencies
+                            .iter()
+                            .all(|dep| self.snapshot.tasks[dep].state == TaskState::Completed)
+                    })
             });
             let Some(task) = task else {
                 continue;
@@ -77,7 +80,7 @@ impl Engine {
         if let Err(error) = self.resolve_agent_model(agent) {
             let owner = self.snapshot.agents.get_mut(&agent).unwrap();
             owner.queue.retain(|id| *id != task);
-            let task = self.snapshot.tasks.get_mut(&task).unwrap();
+            let task = self.snapshot.execution_mut(task).unwrap();
             task.state = TaskState::Failed;
             task.error = Some(error);
             task.revision += 1;
@@ -88,7 +91,8 @@ impl Engine {
         let a = self.snapshot.agents[&agent].clone();
         self.snapshot.run_sessions.insert(id, a.session);
         let role = self.snapshot.roles[&a.role].clone();
-        let t = self.snapshot.tasks.get_mut(&task).unwrap();
+        let subject = self.snapshot.execution_subject(task).unwrap();
+        let t = self.snapshot.execution_mut(task).unwrap();
         t.state = TaskState::Running;
         t.revision += 1;
         t.attempts.push(id);
@@ -109,6 +113,7 @@ impl Engine {
                 id,
                 agent,
                 task,
+                subject,
                 lease,
                 state: RunState::Generating,
                 prompt: role.system_prompt,

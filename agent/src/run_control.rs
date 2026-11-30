@@ -3,6 +3,51 @@ use crate::coordinator::Engine;
 use crate::*;
 
 impl Engine {
+    /// 普通消息只创建会话轮次；调度、授权和落盘沿现有 Actor 链执行。
+    pub(crate) fn send_message(
+        &mut self,
+        agent: Id,
+        text: String,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<Id> {
+        if text.trim().is_empty() && blocks.is_empty() {
+            return Err(Error::InvalidArguments("消息内容为空".into()));
+        }
+        if text.len() > 2_097_152 {
+            return Err(Error::InvalidArguments("消息超过 2MiB".into()));
+        }
+        crate::attachments::validate_blocks(&blocks)?;
+        let owner = self
+            .snapshot
+            .agents
+            .get(&agent)
+            .ok_or_else(|| Error::Unknown("agent".into()))?;
+        let session = owner.session;
+        let id = self.id();
+        self.snapshot.turns.insert(
+            id,
+            ConversationTurn {
+                session,
+                execution: Execution {
+                    id,
+                    blocks,
+                    title: text,
+                    assigned: Some(agent),
+                    state: TaskState::Queued,
+                    revision: 0,
+                    lease: 1,
+                    attempts: vec![],
+                    result: None,
+                    error: None,
+                    authority: None,
+                    ceiling: None,
+                },
+            },
+        );
+        self.snapshot.agents.get_mut(&agent).unwrap().queue.push(id);
+        self.publish(EventKind::Changed);
+        Ok(id)
+    }
     pub(crate) fn clear_session(&mut self, agent: Id) -> Result<Id> {
         let owner = self
             .snapshot
@@ -89,7 +134,7 @@ impl Engine {
         let session = owner.session;
         let run = owner
             .current
-            .and_then(|task| self.snapshot.tasks[&task].attempts.last())
+            .and_then(|task| self.snapshot.execution(task)?.attempts.last())
             .copied()
             .filter(|run| self.controls.contains_key(run));
         let id = self.id();
@@ -112,7 +157,10 @@ impl Engine {
             .get(&agent)
             .and_then(|a| a.current)
             .ok_or_else(|| Error::InvalidTransition("agent has no active run".into()))?;
-        let run = *self.snapshot.tasks[&task]
+        let run = *self
+            .snapshot
+            .execution(task)
+            .ok_or(Error::Cancelled)?
             .attempts
             .last()
             .ok_or(Error::Cancelled)?;

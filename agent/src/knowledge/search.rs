@@ -9,7 +9,7 @@ impl Engine {
         &self,
         run: Id,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         args: Value,
     ) -> Result<Authorization> {
         let runtime = self.knowledge.as_ref().unwrap();
@@ -172,7 +172,7 @@ impl Engine {
     pub(crate) fn knowledge_expand(
         &mut self,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         args: Value,
     ) -> Result<Authorization> {
         let runtime = self.knowledge.as_ref().unwrap();

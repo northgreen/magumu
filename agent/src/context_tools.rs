@@ -107,11 +107,13 @@ impl crate::coordinator::Engine {
         }
         let task = agent
             .current
-            .and_then(|id| self.snapshot.tasks.get(&id))
+            .and_then(|id| self.snapshot.execution(id))
             .or_else(|| {
                 self.snapshot
                     .tasks
                     .values()
+                    .map(|task| &task.execution)
+                    .chain(self.snapshot.turns.values().map(|turn| &turn.execution))
                     .filter(|task| task.assigned == Some(id))
                     .max_by_key(|task| task.id)
             })

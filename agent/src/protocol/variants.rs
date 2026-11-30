@@ -7,6 +7,9 @@
 // 才能由 Provider 决定重试；编码失败才是外层 composition_compat::Error。
 use super::*;
 use crate::components::adapter::TokenCounting;
+wire_enum!(execution_subject, ExecutionSubject, "agent.execution_subject",
+    units [], tuples [ConversationTurn(id: Id), Task(id: Id), Subagent(id: Id)],
+    records []);
 wire_enum!(task_state, TaskState, "agent.task_state",
     units [Unassigned, Queued, Running, AwaitingInput, Pausing, Paused,
         Cancelling, Cancelled, Blocked, AwaitingReview, Completed, Failed, Interrupted],
@@ -77,6 +80,7 @@ units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],
 records [
+    SendMessage { agent: Id, text: String, blocks: Vec<ContentBlock> },
     SetThinking { agent: Option<Id>, thinking: Option<magumu_knowledge::Thinking> },
     UpdateRolePrompt { role: String, expected: Role, prompt: String },
     ApproveCapability { name: String, revision: u64 },

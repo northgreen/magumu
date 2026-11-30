@@ -101,10 +101,10 @@ impl Snapshot {
                     .is_some_and(|run| run.task == domain.task && run.agent == domain.agent.id)
                 && self.tasks.get(&domain.task).is_some_and(|task| {
                     task.assigned == Some(domain.agent.id)
-                        && self
-                            .runs
-                            .get(&domain.parent_run)
-                            .is_some_and(|parent| task.parent == Some(parent.task))
+                        && self.runs.get(&domain.parent_run).is_some_and(|parent| {
+                            task.parent
+                                == self.tasks.contains_key(&parent.task).then_some(parent.task)
+                        })
                 });
             if !valid {
                 return Err(Error::Configuration(
@@ -337,22 +337,28 @@ impl Engine {
         self.snapshot.tasks.insert(
             task,
             Task {
-                id: task,
-                title: prompt,
                 acceptance: "返回父 Run 的内部结果".into(),
-                assigned: Some(agent),
-                parent: Some(parent.task),
+                parent: self
+                    .snapshot
+                    .tasks
+                    .contains_key(&parent.task)
+                    .then_some(parent.task),
                 dependencies: vec![],
-                state: TaskState::Running,
-                revision: 0,
-                lease: 1,
-                attempts: vec![run],
-                result: None,
-                error: None,
-                authority: Some(tools),
-                ceiling: Some(parent_role),
-                handoff_ceilings: Default::default(),
-                blocks: vec![],
+                execution: Execution {
+                    id: task,
+                    title: prompt,
+                    assigned: Some(agent),
+                    state: TaskState::Running,
+                    revision: 0,
+                    lease: 1,
+                    attempts: vec![run],
+                    result: None,
+                    error: None,
+                    authority: Some(tools),
+                    ceiling: Some(parent_role),
+                    handoff_ceilings: Default::default(),
+                    blocks: vec![],
+                },
             },
         );
         self.snapshot.runs.insert(
@@ -361,6 +367,7 @@ impl Engine {
                 id: run,
                 agent,
                 task,
+                subject: ExecutionSubject::Subagent(task),
                 lease: 1,
                 state: RunState::Generating,
                 prompt: role.system_prompt,

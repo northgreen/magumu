@@ -62,7 +62,7 @@ impl Engine {
     pub(super) fn context_tools(
         &self,
         agent: &Agent,
-        task: Option<&Task>,
+        task: Option<&Execution>,
         catalog: Vec<ToolSpec>,
     ) -> Result<Vec<ToolSpec>> {
         let role = self
@@ -123,7 +123,18 @@ impl Engine {
                     task.id, task.lease, task.title, task.acceptance,
                 )
             })
-            .unwrap_or_else(|| "Task/lease尚未创建；实际发送时确定".into());
+            .unwrap_or_else(|| {
+                agent
+                    .current
+                    .and_then(|id| self.snapshot.turns.get(&id))
+                    .map(|turn| {
+                        format!(
+                            "ConversationTurn {} lease {}",
+                            turn.execution.id, turn.execution.lease
+                        )
+                    })
+                    .unwrap_or_else(|| "普通会话；执行身份将在发送时确定".into())
+            });
         let run = run.map_or_else(|| "尚未创建，实际发送时确定".into(), |id| id.to_string());
         [
             format!("Agent {} role {}", agent.name, agent.role),
@@ -155,7 +166,8 @@ impl Engine {
             .get(&id)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
         let task = agent.current.and_then(|id| self.snapshot.tasks.get(&id));
-        let run = task.and_then(|task| {
+        let execution = agent.current.and_then(|id| self.snapshot.execution(id));
+        let run = execution.and_then(|task| {
             self.snapshot
                 .runs
                 .values()
@@ -163,7 +175,7 @@ impl Engine {
                 .find(|run| run.agent == id && run.task == task.id && run.lease == task.lease)
                 .map(|run| run.id)
         });
-        let tools = self.context_tools(agent, task, catalog)?;
+        let tools = self.context_tools(agent, execution, catalog)?;
         let system = self.context_system(agent, &agent.model, &tools);
         let thinking = crate::thinking::effective(&self.snapshot, id);
         if let Some(thinking) = &thinking {
@@ -176,7 +188,7 @@ impl Engine {
             agent: agent.clone(),
             session: self.snapshot.sessions[&agent.session].clone(),
             task: task.map(|task| task.id),
-            lease: task.map(|task| task.lease),
+            lease: execution.map(|task| task.lease),
             run,
             builder: self.builder(&agent.model),
             output_limit: self.context_output_limit(&agent.model),

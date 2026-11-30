@@ -116,15 +116,20 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
             }
             blocks.push(text(vec![Line::styled(
                 format!(
-                    "执行未完成 · 任务 #{} · Run #{} · {:?}",
-                    run.task, run.id, run.state
+                    "执行未完成 · {:?} · Run #{} · {:?}",
+                    run.subject, run.id, run.state
                 ),
                 Style::group("diagnostic.error").add_modifier(Modifier::BOLD),
             )]));
             blocks.push(text(styled_text(&error.to_string())));
         } else if run.state == RunState::Completed && agent.current.is_none() {
             blocks.push(text(vec![Line::styled(
-                format!("本轮执行已完成 · 任务 #{} · 可在任务视图验收", run.task),
+                match run.subject {
+                    magumu_agent::ExecutionSubject::ConversationTurn(_) => {
+                        format!("本轮会话已完成 · Run #{}", run.id)
+                    }
+                    _ => format!("本次任务执行已完成 · 任务 #{} · 待人工验收", run.task),
+                },
                 Style::group(ACCENT),
             )]));
         }
@@ -134,6 +139,8 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         .snapshot
         .tasks
         .values()
+        .map(|task| &task.execution)
+        .chain(ui.snapshot.turns.values().map(|turn| &turn.execution))
         .rev()
         .find(|task| task.assigned == Some(agent.id))
         && task.state == magumu_agent::TaskState::Failed

@@ -278,7 +278,12 @@ impl KnowledgeRuntime {
             .into_iter()
             .collect();
         let mut active = BTreeMap::new();
-        for task in snapshot.tasks.values() {
+        for task in snapshot
+            .tasks
+            .values()
+            .map(|task| &task.execution)
+            .chain(snapshot.turns.values().map(|turn| &turn.execution))
+        {
             if let Some(agent) = task.assigned {
                 active
                     .entry(agent)
@@ -291,7 +296,12 @@ impl KnowledgeRuntime {
                 active.insert(agent.id, task);
             }
         }
-        for task in snapshot.tasks.values() {
+        for task in snapshot
+            .tasks
+            .values()
+            .map(|task| &task.execution)
+            .chain(snapshot.turns.values().map(|turn| &turn.execution))
+        {
             let Some(agent) = task.assigned.and_then(|id| snapshot.subject(id)) else {
                 continue;
             };
@@ -370,11 +380,11 @@ fn owner(workspace: &Path, id: Id) -> String {
     format!("{}:{id}", ProjectIdentity::workspace(workspace).id)
 }
 /// 原文主体始终绑定工作区、agent 和本次任务；不会因事实共享扩大可见域
-fn principal(agent: &Agent, task: &Task) -> String {
+fn principal(agent: &Agent, task: &Execution) -> String {
     format!("{}:{}", owner(&agent.workspace, agent.id), task.id)
 }
 /// 独立事实主体仅用于知识条目及证据复核，不能用于 original/ctx_expand
-fn fact_principal(agent: &Agent, task: &Task) -> String {
+fn fact_principal(agent: &Agent, task: &Execution) -> String {
     format!("{}:facts", principal(agent, task))
 }
 fn bridge(error: knowledge::Error) -> Error {

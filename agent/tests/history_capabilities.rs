@@ -325,6 +325,7 @@ fn orphan_audit(snapshot: &mut Snapshot, foreign: bool) {
             agent: owner,
             // CreateTask 的真实 ID；同 Task 关系不能替代消息来源证据。
             task: 3,
+            subject: ExecutionSubject::Task(3),
             lease: 0,
             state: RunState::Completed,
             prompt: String::new(),

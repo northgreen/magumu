@@ -80,6 +80,12 @@ impl Journal {
                 task.revision += 1;
             }
         }
+        for turn in snapshot.turns.values_mut() {
+            if !turn.execution.state.terminal() {
+                turn.execution.state = TaskState::Paused;
+                turn.execution.revision += 1;
+            }
+        }
         for run in snapshot.runs.values_mut() {
             if !matches!(
                 run.state,
@@ -269,22 +275,24 @@ mod tests {
         snapshot.tasks.insert(
             2,
             crate::Task {
-                blocks: vec![],
-                id: 2,
-                title: "queued".into(),
                 acceptance: "".into(),
-                assigned: None,
                 parent: None,
                 dependencies: vec![],
-                state: crate::TaskState::Queued,
-                revision: 0,
-                lease: 0,
-                attempts: vec![],
-                result: None,
-                error: None,
-                authority: None,
-                ceiling: None,
-                handoff_ceilings: Default::default(),
+                execution: crate::Execution {
+                    blocks: vec![],
+                    id: 2,
+                    title: "queued".into(),
+                    assigned: None,
+                    state: crate::TaskState::Queued,
+                    revision: 0,
+                    lease: 0,
+                    attempts: vec![],
+                    result: None,
+                    error: None,
+                    authority: None,
+                    ceiling: None,
+                    handoff_ceilings: Default::default(),
+                },
             },
         );
         journal.append(&snapshot).unwrap();

@@ -416,7 +416,7 @@ impl Engine {
                             actual: 1,
                         });
                     }
-                    let task = &self.snapshot.tasks[&r.task];
+                    let task = self.snapshot.execution(r.task).unwrap();
                     if task.lease != r.lease || task.assigned != Some(r.agent) {
                         return Err(Error::Cancelled);
                     }
@@ -680,7 +680,8 @@ impl Engine {
                                 .get(&run)
                                 .is_some_and(|control| !control.cancel.is_cancelled())
                             && self.snapshot.runs.get(&run).is_some_and(|execution| {
-                                self.snapshot.tasks[&execution.task].lease == execution.lease
+                                self.snapshot.execution(execution.task).unwrap().lease
+                                    == execution.lease
                             })
                             && s.recovery.historian_generation == generation
                             && summary.start <= summary.end
@@ -783,7 +784,7 @@ impl Engine {
         if let Some(thinking) = &thinking {
             self.validate_thinking(model_name, thinking)?;
         }
-        let task = &self.snapshot.tasks[&r.task];
+        let task = self.snapshot.execution(r.task).unwrap();
         if task.lease != r.lease || self.controls[&run].cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -803,7 +804,7 @@ impl Engine {
             .tools
             .retain(|selected| tools.iter().any(|spec| spec.name == selected.name));
         let system = self.context_system(&a, model_name, &tools);
-        let live = self.context_runtime(&a, Some(task), Some(run));
+        let live = self.context_runtime(&a, self.snapshot.tasks.get(&r.task), Some(run));
         let mut session = self.snapshot.sessions[&a.session].clone();
         session.recovery.tool_selection = selection.clone();
         let builder = self.builder(model_name);
@@ -990,7 +991,7 @@ impl Engine {
     /// 只有已确认原文才可进入回收重建；Prepare在提交泵排空前会延后。
     fn prepare_recovery(&mut self, run: Id) -> Result<()> {
         let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
-        if self.snapshot.tasks[&execution.task].lease != execution.lease
+        if self.snapshot.execution(execution.task).unwrap().lease != execution.lease
             || self
                 .controls
                 .get(&run)
@@ -1128,6 +1129,7 @@ impl Engine {
                 "执行失败"
             ),
         }
+        let ordinary = matches!(r.subject, ExecutionSubject::ConversationTurn(_));
         let (agent, task, text) = (r.agent, r.task, r.text.clone());
         self.auto_grants.retain(|(owner, _), _| *owner != run);
         if let Some(owner) = self.snapshot.agents.get_mut(&agent) {
@@ -1136,7 +1138,7 @@ impl Engine {
             domain.agent.current = None;
             domain.drained = true;
         }
-        let t = self.snapshot.tasks.get_mut(&task).unwrap();
+        let t = self.snapshot.execution_mut(task).unwrap();
         t.result = Some(text);
         t.error = result.clone().err();
         t.revision += 1;
@@ -1144,6 +1146,7 @@ impl Engine {
             TaskState::Paused
         } else {
             match result {
+                Ok(()) if ordinary => TaskState::Completed,
                 Ok(()) => TaskState::AwaitingReview,
                 Err(Error::Cancelled) => TaskState::Cancelled,
                 Err(_) => TaskState::Failed,

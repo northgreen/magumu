@@ -10,7 +10,7 @@ impl Engine {
     pub(crate) fn knowledge_tool(
         &mut self,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         name: &str,
         args: Value,
     ) -> Result<Authorization> {

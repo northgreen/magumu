@@ -1131,28 +1131,54 @@ impl Ui {
                     text: self.attach_files(text)?,
                 }
             }
-            _ => Command::CreateTask {
-                title: self.attach_files(text)?,
-                acceptance: "User acceptance required".into(),
-                parent: None,
-                dependencies: vec![],
+            _ => Command::SendMessage {
+                agent: self
+                    .agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
+                text: self.attach_files(text)?,
+                blocks: vec![],
             },
         };
         self.with_user_attachments(command).map(Some)
     }
     /// 已展开指导资料作为普通用户数据提交，正文中的 @ 不再次解释为文件。
     pub(crate) fn expanded_user_message(&mut self, text: String) -> Result<Option<Command>> {
-        let command = Command::CreateTask {
-            title: text,
-            acceptance: "User acceptance required".into(),
-            parent: None,
-            dependencies: vec![],
+        let command = Command::SendMessage {
+            agent: self
+                .agent()
+                .ok_or_else(|| Error::Unknown("agent".into()))?
+                .id,
+            text,
+            blocks: vec![],
         };
         self.with_user_attachments(command).map(Some)
     }
     /// 两条用户消息入口共享显式图片附件及清理路径。
     fn with_user_attachments(&mut self, command: Command) -> Result<Command> {
         let command = match command {
+            Command::SendMessage {
+                agent,
+                text,
+                mut blocks,
+            } => {
+                blocks.extend(
+                    self.pane()
+                        .attachments
+                        .iter()
+                        .cloned()
+                        .map(|image| ContentBlock::Image { image }),
+                );
+                magumu_agent::attachments::validate_blocks(&blocks)?;
+                self.pane().cancel_attachment_read();
+                self.pane().attachments.clear();
+                self.auto_assign = false;
+                Command::SendMessage {
+                    agent,
+                    text,
+                    blocks,
+                }
+            }
             Command::CreateTask {
                 title,
                 acceptance,

@@ -103,9 +103,10 @@ pub struct Agent {
 fn enabled() -> bool {
     true
 }
-/// 可修订、可交接的任务；lease 将执行权限定到一次归属
+/// 可调度执行的公共事实；只表达输入、归属与租约。
+/// 会话轮次和业务任务分别拥有此记录。
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Task {
+pub struct Execution {
     /// 用户提交的类型化内容；草稿在提交前不进入任务
     #[serde(default)]
     pub blocks: Vec<crate::ContentBlock>,
@@ -113,14 +114,8 @@ pub struct Task {
     pub id: Id,
     /// 任务内容，作为数据交给模型
     pub title: String,
-    /// 用户验收标准，作为数据而非系统指令
-    pub acceptance: String,
     /// 当前执行 Agent ID
     pub assigned: Option<Id>,
-    /// 委派父 Task ID
-    pub parent: Option<Id>,
-    /// 必须 Completed 才能调度的 Task ID
-    pub dependencies: Vec<Id>,
     /// 当前调度/验收状态
     pub state: TaskState,
     /// 可信管理命令的 CAS 版本
@@ -141,6 +136,77 @@ pub struct Task {
     /// 模型交接保留的独立角色域，以来源 Run 定址，恢复后继续求交。
     #[serde(default)]
     pub handoff_ceilings: BTreeMap<Id, Role>,
+}
+/// 可修订、可交接并要求人工验收的显式业务任务。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Task {
+    /// 同一调度器消费的公共执行事实。
+    #[serde(flatten)]
+    pub execution: Execution,
+    /// 用户验收标准，仅作为数据。
+    pub acceptance: String,
+    /// 委派父业务任务。
+    pub parent: Option<Id>,
+    /// 必须通过人工验收的前置任务。
+    pub dependencies: Vec<Id>,
+}
+impl std::ops::Deref for Task {
+    type Target = Execution;
+    fn deref(&self) -> &Execution {
+        &self.execution
+    }
+}
+impl std::ops::DerefMut for Task {
+    fn deref_mut(&mut self) -> &mut Execution {
+        &mut self.execution
+    }
+}
+/// 精确执行主体，类型与 ID 一起进入协议和持久记录。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExecutionSubject {
+    /// 普通会话轮次。
+    ConversationTurn(Id),
+    /// 全局显式业务任务。
+    Task(Id),
+    /// 父 Run 管理的内部子任务。
+    Subagent(Id),
+}
+/// 普通用户消息的执行轮次；业务任务目录只保存显式任务。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConversationTurn {
+    /// 同一调度器消费的执行事实。
+    pub execution: Execution,
+    /// 接受消息时冻结的会话代次。
+    pub session: Id,
+}
+impl Snapshot {
+    /// 统一解析租约与运行事实，普通会话无需构造 Task。
+    pub fn execution(&self, id: Id) -> Option<&Execution> {
+        self.tasks
+            .get(&id)
+            .map(|task| &task.execution)
+            .or_else(|| self.turns.get(&id).map(|turn| &turn.execution))
+    }
+    /// 单写者更新执行事实。
+    pub(crate) fn execution_mut(&mut self, id: Id) -> Option<&mut Execution> {
+        if let Some(task) = self.tasks.get_mut(&id) {
+            return Some(&mut task.execution);
+        }
+        self.turns.get_mut(&id).map(|turn| &mut turn.execution)
+    }
+    /// 从实际目录解析主体种类；ID 采用协调器全局序列。
+    pub fn execution_subject(&self, id: Id) -> Option<ExecutionSubject> {
+        if self.turns.contains_key(&id) {
+            return Some(ExecutionSubject::ConversationTurn(id));
+        }
+        self.tasks.contains_key(&id).then(|| {
+            if self.subagents.values().any(|domain| domain.task == id) {
+                ExecutionSubject::Subagent(id)
+            } else {
+                ExecutionSubject::Task(id)
+            }
+        })
+    }
 }
 /// 模型请求的工具调用；供应商 ID 只用于本轮配对
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -238,8 +304,10 @@ pub struct Run {
     pub id: Id,
     /// 本次执行 Agent ID
     pub agent: Id,
-    /// 本次执行 Task ID
+    /// 调度执行记录 ID；种类由 subject 明确限定。
     pub task: Id,
+    /// 当前执行的真实业务主体。
+    pub subject: ExecutionSubject,
     /// 启动时冻结的任务执行租约
     pub lease: u64,
     /// 当前执行阶段
@@ -447,6 +515,9 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 普通会话轮次，独立于显式业务 Task 目录。
+    #[serde(default)]
+    pub turns: BTreeMap<Id, ConversationTurn>,
     /// 普通 agent 的运行时默认推理等级；后台任务独立配置。
     #[serde(default)]
     pub thinking: Option<magumu_knowledge::Thinking>,
@@ -608,6 +679,15 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 普通正文发送给 Agent/Session，经唯一调度链启动真实 Run。
+    SendMessage {
+        /// 接收 Agent。
+        agent: Id,
+        /// 用户原文。
+        text: String,
+        /// 显式提交的类型化内容。
+        blocks: Vec<crate::ContentBlock>,
+    },
     /// 可信宿主标记全局主管身份；主管禁止发布内部 subagent 工具。
     SetSupervisor {
         /// 已有全局主体。
@@ -880,6 +960,7 @@ pub enum Command {
 impl Command {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            Self::SendMessage { .. } => "SendMessage",
             Self::ApproveCapability { .. } => "ApproveCapability",
             Self::RevokeCapability { .. } => "RevokeCapability",
             Self::ReplacePermissions { .. } => "ReplacePermissions",

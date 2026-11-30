@@ -292,7 +292,11 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 ui.stop_press = None;
             } else if let Some(agent) = ui.agent()
                 && let Some(task) = agent.current
-                && let Some(run) = ui.snapshot.tasks[&task].attempts.last().copied()
+                && let Some(run) = ui
+                    .snapshot
+                    .execution(task)
+                    .and_then(|execution| execution.attempts.last())
+                    .copied()
             {
                 let agent = agent.id;
                 let now = std::time::Instant::now();

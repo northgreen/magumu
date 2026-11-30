@@ -51,6 +51,11 @@ impl Engine {
             ));
         }
         match command {
+            Command::SendMessage {
+                agent,
+                text,
+                blocks,
+            } => self.send_message(agent, text, blocks),
             Command::SetSupervisor { agent, enabled } => {
                 if !self.snapshot.agents.contains_key(&agent) {
                     return Err(Error::Unknown("agent".into()));
@@ -326,22 +331,24 @@ impl Engine {
                 self.snapshot.tasks.insert(
                     id,
                     Task {
-                        blocks: vec![],
-                        id,
-                        title,
                         acceptance,
                         parent,
                         dependencies,
-                        assigned: None,
-                        state: TaskState::Unassigned,
-                        revision: 0,
-                        lease: 0,
-                        attempts: vec![],
-                        result: None,
-                        error: None,
-                        authority,
-                        ceiling,
-                        handoff_ceilings: Default::default(),
+                        execution: Execution {
+                            blocks: vec![],
+                            id,
+                            title,
+                            assigned: None,
+                            state: TaskState::Unassigned,
+                            revision: 0,
+                            lease: 0,
+                            attempts: vec![],
+                            result: None,
+                            error: None,
+                            authority,
+                            ceiling,
+                            handoff_ceilings: Default::default(),
+                        },
                     },
                 );
                 self.publish(EventKind::Changed);
@@ -700,7 +707,10 @@ impl Engine {
             .interactions
             .get(&id)
             .ok_or_else(|| Error::Unknown("interaction".into()))?;
-        if i.expired || i.answer.is_some() || self.snapshot.tasks[&i.task].lease != i.lease {
+        if i.expired
+            || i.answer.is_some()
+            || self.snapshot.execution(i.task).unwrap().lease != i.lease
+        {
             return Err(Error::InvalidTransition("interaction expired".into()));
         }
         if matches!(i.kind, InteractionKind::Approval { .. })

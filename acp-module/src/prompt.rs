@@ -1,4 +1,4 @@
-//! Prompt 只创建真实任务；部分正文和工具状态来自协调器快照。
+//! Prompt 进入真实会话轮次；部分正文和工具状态来自协调器快照。
 use crate::provider::{Peer, State};
 use agent_client_protocol::{Error, Result, v1::schema::*};
 use base64::Engine;
@@ -89,20 +89,10 @@ async fn execute(
 ) -> Result<PromptResponse> {
     let task = state
         .bridge
-        .command(Command::CreateTaskWithContent {
-            title: text,
-            acceptance: "ACP prompt".into(),
-            parent: None,
-            dependencies: vec![],
-            blocks,
-        })
-        .await?;
-    state
-        .bridge
-        .command(Command::Assign {
-            task,
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text,
+            blocks,
         })
         .await?;
     let mut projection = Projection::default();
@@ -137,7 +127,7 @@ async fn execute(
                     .await?;
             }
         }
-        let execution = &snapshot.tasks[&task];
+        let execution = snapshot.execution(task).ok_or_else(Error::internal_error)?;
         if matches!(
             execution.state,
             TaskState::AwaitingReview
@@ -176,7 +166,9 @@ impl Projection {
         snapshot: &Snapshot,
         peer: &Peer,
     ) -> Result<()> {
-        let Some(run) = snapshot.tasks[&task]
+        let Some(run) = snapshot
+            .execution(task)
+            .ok_or_else(Error::internal_error)?
             .attempts
             .last()
             .and_then(|id| snapshot.runs.get(id))

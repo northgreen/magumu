@@ -3,6 +3,13 @@
 组件内部传递`ComponentValue`，固定结构由显式wire DTO映射导出。
 配置、HTTP/SSE、Journal JSONL及授权正则匹配的原参数JSON保持各自边界。
 
+普通消息使用 `Command::SendMessage { agent, text, blocks }`；返回独立会话轮次
+ID。`agent.command/v7`、`agent.snapshot/v5`、`agent.run/v2` 与
+`agent.task/v3` 显式携带新字段；`agent.execution/v1` 保存共享执行事实，
+`agent.conversation_turn/v1` 保存会话代次，`agent.execution_subject/v1`
+区分 ConversationTurn、Task、Subagent。轮次具有真实 Run、租约和 Journal，
+`Snapshot.tasks` 的条目仅来自显式任务入口。
+
 ## 方法与接口
 
 下表省略外层`composition_compat::Result`；内层`Result<T, Error>`是业务结果。

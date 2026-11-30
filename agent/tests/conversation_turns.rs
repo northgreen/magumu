@@ -1,0 +1,110 @@
+//! 普通正文沿真实 Actor/Worker/core/Journal 链执行，业务任务目录保持为空。
+use magumu_agent::*;
+use proptest::prelude::*;
+use std::{cell::RefCell, collections::BTreeMap, collections::VecDeque, rc::Rc};
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(8))]
+    #[test]
+    fn ordinary_tool_turns_preserve_identity_and_raw_text(
+        text in "[a-zA-Z一-龥][a-zA-Z0-9 一-龥]{0,96}",
+        rounds in 1usize..4,
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap();
+        runtime.block_on(tokio::task::LocalSet::new().run_until(
+            scenario(text, rounds),
+        ));
+    }
+}
+
+async fn scenario(text: String, rounds: usize) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("evidence"), &text).unwrap();
+    let mut script = VecDeque::new();
+    for index in 0..rounds {
+        script.push_back(Ok(vec![
+            ModelEvent::Call(ToolCall {
+                id: format!("read-{index}"),
+                name: "fs.read".into(),
+                arguments: serde_json::json!({"path": "evidence"}),
+            }),
+            ModelEvent::Finished,
+        ]));
+        script.push_back(Ok(vec![
+            ModelEvent::Text(text.clone()),
+            ModelEvent::Finished,
+        ]));
+    }
+    let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(script)));
+    let tools = Tools::default();
+    let _builtins = tools.builtins().unwrap();
+    let path = root.path().join("journal.jsonl");
+    let (journal, snapshot) = Journal::open(&path).unwrap();
+    let client = start(
+        Config::demo(),
+        BTreeMap::from([("test".into(), model)]),
+        tools,
+        journal,
+        snapshot,
+    )
+    .unwrap();
+    let agent = client
+        .command(Command::CreateAgent {
+            name: "conversation".into(),
+            role: "implementer".into(),
+            model: "test".into(),
+            workspace: root.path().into(),
+        })
+        .await
+        .unwrap();
+    let session = client.snapshot().await.unwrap().agents[&agent].session;
+    for _ in 0..rounds {
+        let turn = client
+            .command(Command::SendMessage {
+                agent,
+                text: text.clone(),
+                blocks: vec![],
+            })
+            .await
+            .unwrap();
+        let snapshot = wait(&client, turn).await;
+        assert!(snapshot.tasks.is_empty());
+        let execution = &snapshot.turns[&turn].execution;
+        assert_eq!(execution.state, TaskState::Completed);
+        let run = &snapshot.runs[&execution.attempts[0]];
+        assert_eq!(run.subject, ExecutionSubject::ConversationTurn(turn));
+        assert_eq!(run.requests.len(), 2);
+        assert!(snapshot.sessions[&session].messages.iter().any(|message| {
+            message.run == Some(run.id) && message.role == "user" && message.content == text
+        }));
+        assert_eq!(
+            snapshot
+                .tools
+                .iter()
+                .filter(|tool| { tool.run == run.id && tool.finished_ms.is_some() })
+                .count(),
+            1
+        );
+    }
+    client.shutdown().await.unwrap();
+    let (_, recovered) = Journal::open(&path).unwrap();
+    assert!(recovered.tasks.is_empty());
+    assert_eq!(recovered.turns.len(), rounds);
+    assert_eq!(recovered.runs.len(), rounds);
+}
+
+async fn wait(client: &Client, turn: Id) -> Snapshot {
+    let mut events = client.subscribe();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let snapshot = client.snapshot().await.unwrap();
+            if snapshot.turns[&turn].execution.state.terminal() {
+                return snapshot;
+            }
+            events.recv().await.unwrap();
+        }
+    })
+    .await
+    .unwrap()
+}

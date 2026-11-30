@@ -9,7 +9,7 @@ impl Engine {
         &mut self,
         run: Id,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         name: &str,
         args: Value,
     ) -> Result<Authorization> {
@@ -107,7 +107,7 @@ impl Engine {
     fn local_context_search(
         &self,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         session: &Session,
         args: &Value,
     ) -> Result<Authorization> {
@@ -147,7 +147,7 @@ impl Engine {
     pub(crate) fn context_source_allowed(
         &self,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         session: Id,
         ordinal: usize,
     ) -> bool {

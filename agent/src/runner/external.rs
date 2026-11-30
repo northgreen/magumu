@@ -24,7 +24,7 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
         .await?;
     let prepared = prepared.await.map_err(|_| Error::Interrupted)??;
     let snapshot = worker.client.snapshot().await?;
-    let task = &snapshot.tasks[&worker.task];
+    let task = snapshot.execution(worker.task).ok_or(Error::Cancelled)?;
     let agent = &snapshot.agents[&worker.agent.id];
     let application = worker.client.application();
     let guidance = crate::components::context::guidance(
@@ -105,7 +105,7 @@ impl crate::coordinator::Engine {
     pub(super) fn prepare_external(&mut self, run: Id) -> Result<Preparation> {
         let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let agent = &self.snapshot.agents[&execution.agent];
-        let task = &self.snapshot.tasks[&execution.task];
+        let task = self.snapshot.execution(execution.task).unwrap();
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
         if agent.backend.is_none()
             || task.lease != execution.lease

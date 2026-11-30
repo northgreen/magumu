@@ -51,7 +51,7 @@ impl Engine {
     pub(super) fn history(
         &mut self,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         args: Value,
     ) -> Result<Authorization> {
         let run = args["run"].as_u64().unwrap_or(0);
@@ -193,7 +193,7 @@ impl Engine {
     fn history_source(
         &self,
         agent: &Agent,
-        task: &Task,
+        task: &Execution,
         session: &Session,
         ordinal: usize,
     ) -> Result<()> {

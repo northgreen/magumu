@@ -3,22 +3,24 @@ use super::*;
 
 fn task(id: Id, state: TaskState) -> Task {
     Task {
-        blocks: vec![],
-        id,
-        title: "fixture".into(),
         acceptance: "scope".into(),
-        assigned: Some(1),
         parent: None,
         dependencies: vec![],
-        state,
-        revision: 0,
-        lease: 1,
-        attempts: vec![],
-        result: None,
-        error: None,
-        authority: None,
-        ceiling: None,
-        handoff_ceilings: Default::default(),
+        execution: crate::Execution {
+            blocks: vec![],
+            id,
+            title: "fixture".into(),
+            assigned: Some(1),
+            state,
+            revision: 0,
+            lease: 1,
+            attempts: vec![],
+            result: None,
+            error: None,
+            authority: None,
+            ceiling: None,
+            handoff_ceilings: Default::default(),
+        },
     }
 }
 
