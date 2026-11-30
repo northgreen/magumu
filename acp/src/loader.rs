@@ -23,19 +23,12 @@ impl Loaded {
     pub fn image_path(&self) -> Option<&std::path::Path> {
         self.library.image_path()
     }
-    /// 默认加载程序邻接动态库，可信环境可显式覆盖。
-    pub async fn open(app: &Application) -> Result<Self> {
-        let path = match std::env::var_os("MAGUMU_ACP_MODULE") {
-            Some(path) => std::path::PathBuf::from(path),
-            None => std::env::current_exe()?.with_file_name(format!(
-                "{}magumu_acp_module{}",
-                std::env::consts::DLL_PREFIX,
-                std::env::consts::DLL_SUFFIX,
-            )),
-        };
+    /// 只消费宿主显式定位值，在冻结映像上核对清单摘要。
+    pub async fn open(app: &Application, location: &crate::ModuleLocation) -> Result<Self> {
         // SAFETY: 受信分发模块通过稳定 C ABI 在模块专属线程执行。
         let library =
-            unsafe { NativeLibrary::open_isolated(&path, None).await }.map_err(foreign)?;
+            unsafe { NativeLibrary::open_isolated(location.path(), Some(location.sha256())).await }
+                .map_err(foreign)?;
         let owner = private_owner(app, &library).await?;
         let assembled = assemble(app, &owner, &library).await;
         match assembled {

@@ -1,5 +1,6 @@
 //! 独立stdio假Agent经真实执行后端进入Task/Run；模型目录为空。
 #![cfg(unix)]
+mod common;
 use magumu_agent::*;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -31,7 +32,7 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
             )
             .unwrap();
             client.snapshot().await.unwrap();
-            magumu_acp::backend::install(
+            magumu_acp::backend::install_with_module(
                 &application,
                 &BTreeMap::from([(
                     "clear".into(),
@@ -45,6 +46,7 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
                         env: BTreeMap::new(),
                     },
                 )]),
+                common::module(),
             )
             .await
             .unwrap();
@@ -276,9 +278,13 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     )
     .unwrap();
     client.snapshot().await.unwrap();
-    magumu_acp::backend::install(&application, &BTreeMap::from([("fake".into(), definition)]))
-        .await
-        .unwrap();
+    magumu_acp::backend::install_with_module(
+        &application,
+        &BTreeMap::from([("fake".into(), definition)]),
+        common::module(),
+    )
+    .await
+    .unwrap();
     let agent = client
         .command(Command::CreateExternalAgent {
             name: "external".into(),

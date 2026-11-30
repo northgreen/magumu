@@ -438,7 +438,21 @@ async fn run() -> Result<()> {
         )
         .await?;
         let mut snapshot = client.snapshot().await?;
-        magumu_acp::backend::install(&application, &external_configurations).await?;
+        let acp_module = if acp_stdio || !external_configurations.is_empty() {
+            Some(magumu::acp_module::official()?)
+        } else {
+            None
+        };
+        if let Some(module) = &acp_module {
+            magumu_acp::backend::install_with_module(
+                &application,
+                &external_configurations,
+                module.clone(),
+            )
+            .await?;
+        } else {
+            magumu_acp::backend::install(&application, &external_configurations).await?;
+        }
         manager.set_client(client.clone(), &provider_definitions);
         if let Some(source) = loaded.winners.get("/providers") {
             manager.set_provider_source(source);
@@ -496,11 +510,14 @@ async fn run() -> Result<()> {
         }
         let outcome = async {
             if acp_stdio {
-                magumu_acp::component::run(
+                magumu_acp::component::run_with_module(
                     client.clone(),
                     default_workspace.clone(),
                     default_role.clone(),
                     requested_model.clone().unwrap_or_default(),
+                    acp_module
+                        .clone()
+                        .ok_or_else(|| Error::Configuration("ACP官方模块尚未由宿主登记".into()))?,
                 )
                 .await
             } else if headless {

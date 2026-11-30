@@ -13,6 +13,7 @@ composition_native = { path = "../compat-native" }
 tokio = { workspace = true, features = ["io-util", "net", "process"] }
 tokio-util.workspace = true
 libc.workspace = true
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,6 +1,7 @@
 //! 官方 SDK 对端与真实 Coordinator/Run/Journal 的本地合同测试。
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
+mod common;
 use magumu_agent::{ModelEvent, ScriptedModel};
 use std::{
     cell::RefCell,
@@ -55,6 +56,7 @@ async fn parent_shutdown_drains_real_module_waiting_on_silent_transport() {
                 "implementer".into(),
                 "test".into(),
                 (reader, write),
+                common::module(),
             );
             let close = async {
                 // 等真实DLL已到达宿主IO读取边缘，保持对端打开且完全静默。
@@ -121,9 +123,10 @@ async fn overlapping_modules_keep_connection_local_publications() {
             )
             .unwrap();
             let session = coordinator.open().await.unwrap();
+            let module = common::module();
             let (a, b) = tokio::join!(
-                magumu_acp::loader::Loaded::open(&app),
-                magumu_acp::loader::Loaded::open(&app)
+                magumu_acp::loader::Loaded::open(&app, &module),
+                magumu_acp::loader::Loaded::open(&app, &module)
             );
             let (a, b) = (a.unwrap(), b.unwrap());
             a.close().await.unwrap();
@@ -275,6 +278,7 @@ async fn scenario() {
         "implementer".into(),
         "test".into(),
         agent_transport,
+        common::module(),
     );
     let (served, connected) = tokio::join!(provider, counterpart);
     let image = served.unwrap();

@@ -2,6 +2,7 @@
 use acp::v1::schema::StopReason;
 use acp::v1::schema::*;
 use agent_client_protocol as acp;
+mod common;
 use magumu_agent::*;
 use std::{
     cell::RefCell,
@@ -112,6 +113,7 @@ async fn scenario(cancel: bool) {
         "implementer".into(),
         "test".into(),
         agent_transport,
+        common::module(),
     );
     let (served, connected) = tokio::join!(provider, counterpart);
     served.unwrap();

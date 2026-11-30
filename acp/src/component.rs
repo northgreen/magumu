@@ -14,6 +14,8 @@ pub struct Provider {
     client: Client,
     #[input]
     taken: Cell<bool>,
+    #[input]
+    module: crate::ModuleLocation,
     #[inject]
     coordinator: CoordinatorClient,
 }
@@ -33,7 +35,7 @@ impl Provider {
             )));
         }
         let app = self.client.application();
-        let loaded = crate::loader::Loaded::open(&app)
+        let loaded = crate::loader::Loaded::open(&app, &self.module)
             .await
             .map_err(|error| composition_compat::Error::InvalidOperation(error.to_string()))?;
         let result = async {
@@ -72,24 +74,30 @@ impl Provider {
     }
 }
 /// 原 Actor 是唯一业务协调器。
-pub async fn install(app: &Application, client: Client) -> composition_compat::Result<()> {
+pub async fn install(
+    app: &Application,
+    client: Client,
+    module: crate::ModuleLocation,
+) -> composition_compat::Result<()> {
     magumu_agent::module_capabilities::coordinator::install(app, client.clone()).await?;
     app.install::<Provider>(ProviderInputs {
         client,
         taken: Cell::new(false),
+        module,
     })
     .await?;
     Ok(())
 }
 /// CLI 只访问可信入口，连接结束后显式关闭所属 Scope。
-pub async fn run(
+pub async fn run_with_module(
     client: Client,
     workspace: std::path::PathBuf,
     role: String,
     model: String,
+    module: crate::ModuleLocation,
 ) -> magumu_agent::Result<()> {
     let app = client.application();
-    install(&app, client).await.map_err(foreign)?;
+    install(&app, client, module).await.map_err(foreign)?;
     let scope = app
         .scope("acp-stdio", vec![INTERFACE.into()])
         .await

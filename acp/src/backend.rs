@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, rc::Rc};
 struct Backend {
     config: magumu_agent::external::ExternalAgent,
     application: Application,
+    module: Option<crate::ModuleLocation>,
 }
 impl execution::AgentProvider for Backend {
     fn execute(
@@ -19,8 +20,11 @@ impl execution::AgentProvider for Backend {
     ) -> LocalFuture<Result<()>> {
         let config = self.config.clone();
         let app = self.application.clone();
+        let module = self.module.clone();
         Box::pin(async move {
-            let loaded = crate::loader::Loaded::open(&app).await?;
+            let module =
+                module.ok_or_else(|| Error::Configuration("ACP官方模块尚未由宿主登记".into()))?;
+            let loaded = crate::loader::Loaded::open(&app, &module).await?;
             let result = execute(&app, &config, &loaded, context, input, observer).await;
             result.and(loaded.close().await)
         })
@@ -72,6 +76,21 @@ pub async fn install(
     app: &Application,
     configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
 ) -> Result<()> {
+    install_selected(app, configs, None).await
+}
+/// 生产宿主从官方发布清单传入路径和摘要；本函数不会执行DLL。
+pub async fn install_with_module(
+    app: &Application,
+    configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
+    module: crate::ModuleLocation,
+) -> Result<()> {
+    install_selected(app, configs, Some(module)).await
+}
+async fn install_selected(
+    app: &Application,
+    configs: &BTreeMap<String, magumu_agent::external::ExternalAgent>,
+    module: Option<crate::ModuleLocation>,
+) -> Result<()> {
     magumu_agent::module_capabilities::attachments::install(
         app,
         magumu_agent::AttachmentStore::user()?,
@@ -89,6 +108,7 @@ pub async fn install(
                 Rc::new(Backend {
                     config: config.clone(),
                     application: app.clone(),
+                    module: module.clone(),
                 }) as Rc<dyn execution::AgentProvider>,
             )
         })

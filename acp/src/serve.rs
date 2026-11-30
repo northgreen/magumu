@@ -9,6 +9,7 @@ pub async fn serve<R, W>(
     role: String,
     model: String,
     streams: (R, W),
+    module: crate::ModuleLocation,
 ) -> Result<std::path::PathBuf>
 where
     R: tokio::io::AsyncRead + 'static,
@@ -38,7 +39,7 @@ where
     )
     .map_err(foreign)?;
     let session = coordinator.open().await.map_err(foreign)?;
-    let loaded = crate::loader::Loaded::open(&app).await?;
+    let loaded = crate::loader::Loaded::open(&app, &module).await?;
     let image = loaded.image_path().expect("isolated image").to_owned();
     let endpoint =
         crate::endpoint::Endpoint::streams(&app, Box::pin(streams.0), Box::pin(streams.1));
