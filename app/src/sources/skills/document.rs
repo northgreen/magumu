@@ -69,13 +69,16 @@ pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, Pat
             .read_line(&mut line)
             .map_err(|error| io_failure(path, error))?;
         if count == 0 {
+            if super::super::formats::org(path) {
+                break;
+            }
             return Err(invalid(path));
         }
         header.push_str(&line);
         if header.len() > HEADER_LIMIT {
             return Err(SourceError::new(SourceErrorKind::TooLarge, path));
         }
-        if header.lines().count() > 1 && line.trim_end() == "---" {
+        if super::super::formats::header_complete(&header, path) {
             break;
         }
     }
@@ -83,6 +86,20 @@ pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, Pat
 }
 /// 解析严格 YAML；path 如显式填写，须等于宿主发现的规范路径。
 pub(super) fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Skill, &'a str)> {
+    if super::super::formats::org(path) {
+        let (mut fields, body) = super::super::formats::org_header(text, path)?;
+        let header = Header {
+            name: fields.remove("name").ok_or_else(|| invalid(path))?,
+            description: fields.remove("description").ok_or_else(|| invalid(path))?,
+            path: fields.remove("path"),
+            disable_model_invocation: match fields.remove("disable-model-invocation").as_deref() {
+                None | Some("false") => false,
+                Some("true") => true,
+                _ => return Err(invalid(path)),
+            },
+        };
+        return Ok((validate(header, path)?, body));
+    }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.split_inclusive('\n');
     if lines.next().map(str::trim_end) != Some("---") {
@@ -171,9 +188,10 @@ pub(crate) fn discover_documents(
             if real.is_dir() {
                 pending.push(path);
             } else if if prompts {
-                path.extension().is_some_and(|e| e == "md")
+                super::super::formats::supported(&path)
             } else {
-                path.file_name().is_some_and(|name| name == "SKILL.md")
+                path.file_stem().is_some_and(|name| name == "SKILL")
+                    && super::super::formats::supported(&path)
             } {
                 found.push(path);
             }

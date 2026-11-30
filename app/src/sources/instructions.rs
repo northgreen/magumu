@@ -78,7 +78,7 @@ impl InstructionLoader {
         frozen: Option<&InstructionSnapshot>,
     ) -> SourceResult<InstructionSnapshot> {
         let mut draft = Draft::default();
-        let global = self.global.join("AGENTS.md");
+        let global = super::formats::select(&self.global, "AGENTS")?;
         if !draft.copy_frozen(frozen, &global)? {
             draft.optional(&global, &self.global, "global", true)?;
         }
@@ -97,7 +97,11 @@ impl InstructionLoader {
         chain.reverse();
         for directory in chain {
             draft.optional(
-                &directory.join("AGENTS.md"),
+                &if self.project.trusted {
+                    super::formats::select(&directory, "AGENTS")?
+                } else {
+                    directory.join("AGENTS.md")
+                },
                 &self.project.root,
                 "project",
                 self.project.trusted,
@@ -110,10 +114,14 @@ impl InstructionLoader {
         draft: &mut Draft,
         frozen: Option<&InstructionSnapshot>,
     ) -> SourceResult<()> {
-        let append = self.project.root.join(".magumu/APPEND_SYSTEM.md");
+        let append = if self.project.trusted {
+            super::formats::select(&self.project.root.join(".magumu"), "APPEND_SYSTEM")?
+        } else {
+            self.project.root.join(".magumu/APPEND_SYSTEM.md")
+        };
         let loaded = draft.optional(&append, &self.project.root, "append", self.project.trusted)?;
         if !loaded {
-            let append = self.global.join("APPEND_SYSTEM.md");
+            let append = super::formats::select(&self.global, "APPEND_SYSTEM")?;
             if !draft.copy_frozen(frozen, &append)? {
                 draft.optional(&append, &self.global, "append", true)?;
             }

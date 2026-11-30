@@ -6,6 +6,7 @@ pub mod commands;
 mod configuration;
 pub mod context;
 pub(crate) mod files;
+pub(crate) mod formats;
 mod instructions;
 mod keymap;
 /// 显式本地化资源的来源与可信文件读取。

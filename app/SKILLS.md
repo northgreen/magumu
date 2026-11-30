@@ -94,3 +94,20 @@ MAGUMU_BIN=/absolute/path/magumu python3 app/tests/pty_skills.py
 PTY 测试使用隔离 HOME、合成技能、本地 HTTP 模型及实际 Journal 重启，
 检查元数据请求、按需读取、两种显式使用、零请求补全、只读角色权限、
 正文变更的前缀稳定性、元数据变更及旧别名撤回，不访问付费服务
+# 文件格式
+
+技能文件名支持`SKILL.md`、`SKILL.markdown`、`SKILL.mdown`、`SKILL.mkdn`
+与`SKILL.org`；Markdown别名共用YAML文档头。Org使用文件顶部元数据：
+
+```org
+#+NAME: review
+#+DESCRIPTION: 检查当前变更
+:PROPERTIES:
+:DISABLE_MODEL_INVOCATION: true
+:END:
+
+原始Org正文
+```
+
+`#+PROPERTY: NAME review`同样有效，`path`如声明须等于规范来源路径。
+正文按原格式传入，元数据目录保持惰性加载与原有generation、撤权规则。

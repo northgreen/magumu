@@ -65,6 +65,12 @@ Logging 守卫必须覆盖运行时关闭并在 main 调用 process::exit 前释
 
 `sources/skills.rs`及`skills/`拥有独立Settings/Schema、SkillCatalog和受管app.skills/v1。只冻结frontmatter元数据，正文在显式use读取；默认global/skills及可信项目.magumu/skills，额外根跟随配置来源信任。system目录排除正文和计数，稳定排序；跨工作树与撤权必须移除项目项。两种slash入口共用展开及正常用户提交，正文@保持数据；命令/参数候选按generation/revision拒绝迟到结果。用户规则见SKILLS.md，测试skills.rs、skill_commands.rs和pty_skills.py
 
+指令、技能及预设内置识别md/markdown/mdown/mkdn/org；正文保留原格式。
+同目录AGENTS或APPEND_SYSTEM出现多个格式时返回AmbiguousFormat。
+Org技能元数据取文件顶部#+NAME/#+DESCRIPTION、#+PROPERTY或property drawer，
+字段名忽略大小写并将下划线规范为连字符；重复字段拒绝，布尔值仅true/false。
+发现阶段只取16KiB内的文档头，显式展开才读取完整正文。
+
 自动配置为内置默认→全局config.jsonc或config.json→可信项目.magumu/同名候选；
 同目录双文件报歧义。--config优先于MAGUMU_CONFIG，显式模式仅一个外部配置。
 用户配置和Keymap共用composition_config::ParsedDocument；接受行块注释和尾随

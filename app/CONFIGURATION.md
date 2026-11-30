@@ -355,3 +355,9 @@ oneOf/anyOf选择值整体替换。高亮style换成link因而不会残留旧字
 
 `app/package.sh`及`app/package.ps1`同时导出并安装schema/与reference/。
 打包在复制产物前完成文档生成，失败不安装半份Schema。
+# 指令文档格式
+
+`AGENTS`及`APPEND_SYSTEM`支持`md/markdown/mdown/mkdn/org`扩展名，
+预设目录也识别这些格式。正文保持原文；Org技能和预设使用文档顶部关键字
+声明`NAME`、`DESCRIPTION`及属性。相同目录的同一指令入口出现多个格式时
+返回`AmbiguousFormat`，重载保留全部旧快照。来源信任和字节预算沿原规则。

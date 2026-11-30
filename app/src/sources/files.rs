@@ -46,6 +46,8 @@ pub enum SourceErrorKind {
     StaleSkill,
     /// 技能元数据或规范路径与已冻结条目发生变化。
     SkillChanged,
+    /// 同一逻辑入口同时发现多个格式文件。
+    AmbiguousFormat,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// 可安全展示的来源错误；不保存底层可能包含正文的解析错误
@@ -184,7 +186,14 @@ fn read_bounded(path: &Path) -> SourceResult<Vec<u8>> {
     let metadata = std::fs::metadata(path).map_err(|e| io_error(path, e))?;
     check_metadata(path, &metadata)?;
     let mut bytes = Vec::new();
-    let file = File::open(path).map_err(|e| io_error(path, e))?;
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|e| io_error(path, e))?;
     let before = file.metadata().map_err(|e| io_error(path, e))?;
     check_metadata(path, &before)?;
     (&file)

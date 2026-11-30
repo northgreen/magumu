@@ -242,6 +242,32 @@ impl Catalog {
     }
 }
 fn parse<'a>(text: &'a str, path: &Path) -> SourceResult<(Metadata, &'a str)> {
+    if super::formats::org(path) {
+        let (mut fields, body) = super::formats::org_header(text, path)?;
+        let name = fields.remove("name").ok_or_else(|| invalid(path))?;
+        let description = fields.remove("description").ok_or_else(|| invalid(path))?;
+        if !identifier(&name)
+            || description.trim().is_empty()
+            || description.len() > 512
+            || description.chars().any(char::is_control)
+        {
+            return Err(invalid(path));
+        }
+        let parameters = fields
+            .remove("parameters")
+            .map(|value| serde_yaml::from_str(&value).map_err(|_| invalid(path)))
+            .transpose()?
+            .unwrap_or_default();
+        return Ok((
+            Metadata {
+                name,
+                description,
+                parameters,
+                location: path.to_str().ok_or_else(|| invalid(path))?.into(),
+            },
+            body,
+        ));
+    }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.split_inclusive('\n');
     if lines.next().map(str::trim_end) != Some("---") {
