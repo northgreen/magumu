@@ -8,6 +8,9 @@ use std::{cell::RefCell, rc::Rc};
 use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
+mod read_session;
+pub(crate) use read_session::SnapshotReader;
+
 /// 可信管理门面的固定接口身份
 pub const INTERFACE: &str = "agent.coordinator/v4";
 const ENGINE: &str = "agent.coordinator_engine/v4";
@@ -293,6 +296,10 @@ pub(crate) async fn command(client: &Client, command: Command) -> Result<Id> {
     .await
 }
 pub(crate) async fn snapshot(client: &Client) -> Result<Snapshot> {
+    // 组件调用继承实际caller；只有可信宿主入口复用根下的只读会话。
+    if composition_compat::active_context().is_none() {
+        return client.snapshot_reader.snapshot(client).await;
+    }
     call(client, |service| async move { service.snapshot().await }).await
 }
 

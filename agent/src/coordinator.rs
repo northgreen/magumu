@@ -2,6 +2,7 @@
 //!
 //! Worker在Actor之外等待模型和工具，不能让本循环等待会反向请求授权的服务。
 //! 快照表示当前内存事实；命令/批准的成功确认仍须经过有序检查点落盘
+use crate::components::coordinator::SnapshotReader;
 use crate::declarations::AgentSettings;
 use crate::*;
 use std::collections::BTreeMap;
@@ -48,6 +49,7 @@ pub(crate) struct PreparedLua {
 /// 可信用户的有界命令客户端；模型不得任意生成此管理 API 的命令
 #[derive(Clone)]
 pub struct Client {
+    pub(crate) snapshot_reader: std::rc::Rc<SnapshotReader>,
     capabilities: crate::capability::Directory,
     owns_host: bool,
     ready: watch::Receiver<Option<Result<()>>>,
@@ -228,6 +230,7 @@ impl Client {
         &self,
         context: Option<composition_compat::GuestContext>,
     ) -> Result<()> {
+        self.snapshot_reader.close().await?;
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Input::Stop(tx, context))
@@ -450,6 +453,7 @@ fn start_host_with_knowledge(
     let (ready, readiness) = watch::channel(None);
     let (done, completion) = watch::channel(None);
     let client = Client {
+        snapshot_reader: Default::default(),
         capabilities: capabilities.clone(),
         owns_host,
         ready: readiness,
