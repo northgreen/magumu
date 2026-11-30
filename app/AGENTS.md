@@ -23,7 +23,11 @@ ModuleLocation的path/SHA交给ACP薄宿主。生产入口没有环境或项目�
 子Scope均须在模块退役前关闭，以释放取消回调和代码租约。ACP测试的SDK及
 tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的传递feature
 
-`default_agent.rs`在全局命令目录注册`/agent-default 名称 [模型]`，冻结启动配置的默认角色和工作区，经原Client::command创建；显式`/agent`及历史角色保持原选择。所选配置导出的Schema通过configuration/role_schema.rs将default_role限定为现角色名称或null
+启动配置的默认角色通过 DesktopSession::configure_default_role 冻结，
+普通 `/agent 名称` 使用该角色，经原 Client::command 创建；
+`/agent 名称 角色 [模型] [工作区]` 的显式选择及历史角色保持原身份。
+所选配置导出的 Schema 通过 configuration/role_schema.rs 将 default_role
+限定为现角色名称或 null
 
 `knowledge.rs`按repository身份在私有state/knowledge目录打开独立SQLite，--memory使用内存库；Git common-dir与JJ repo指针共享仓库事实。agent::knowledge负责实时来源授权、原文索引和ctx工具，KnowledgeBackground等待模型就绪后按严格knowledge配置决定是否spawn维护。默认关闭无后台HTTP，关闭先撤权取消再等待回收；用户合同见KNOWLEDGE.md
 

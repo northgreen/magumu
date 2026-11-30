@@ -47,6 +47,10 @@ localization::View将稳定Message/Arguments投影为界面文案；命令名、
 
 布局由 Action/Keymap 操作，查询 `/buffers` 保留内容与窗口管理页。
 `/quit` 与退出键位共用 `ui.quit`，退出沿原运行时关闭链排空。
+普通创建语法为 `/agent 名称 [角色] [模型] [工作区]`；省略角色时使用
+可信宿主经 DesktopSession::configure_default_role 冻结的启动默认角色，
+显式角色和恢复快照保持原身份。配置字段及跨语言 DTO 维持原形状
+
 Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一个 Buffer 可被不同 Tab 内多个 Window 展示。关闭视图不能删除 Buffer。平铺/浮动转换保持同一个 Window 和 Buffer 身份，Tab 不绑定 agent
 
 只有焦点编辑窗口能修改草稿或接受粘贴。只读窗口不能悄悄把文字写进隐藏的输入。全局动作先处理，随后遵循模态范围和当前焦点；鼠标从顶层向下命中，非焦点型候选浮窗可接收点击但不夺走键盘焦点。浮窗关闭后恢复有效旧焦点

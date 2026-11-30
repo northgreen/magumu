@@ -574,10 +574,10 @@ async fn run() -> Result<()> {
             } else {
                 let setup_application = application.clone();
                 let skill_client = client.clone();
-                let default_client = client.clone();
                 // 官方提供者与命令在首个业务输入前固定，避免首轮正文准备
                 // 与主题/语法/展示器发布竞争；所有代码仍经 Manager 装配。
                 magumu_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
+                    ui.configure_default_role(default_role)?;
                     ui.configure_images(images)?;
                     ui.configure_localization(localization.language, localized_resources)?;
                     let started = std::time::Instant::now();
@@ -595,14 +595,6 @@ async fn run() -> Result<()> {
                         .await?;
                     manager.install_commands(&parent).await?;
                     record_ui_setup_stage("component_commands", started);
-                    magumu::default_agent::install(
-                        &setup_application,
-                        &parent,
-                        default_client,
-                        default_role,
-                        default_workspace,
-                    )
-                    .await?;
                     sources::commands::install(&setup_application, &parent).await?;
                     if mcp_available {
                         magumu::mcp::commands::install(

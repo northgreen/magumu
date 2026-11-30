@@ -702,6 +702,7 @@ mod tests {
             "/tabprev",
             "/buffer",
             "/window",
+            "/agent-default",
         ];
         let mut ui = Ui::new(magumu_agent::Snapshot::default());
         let windows = ui.desktop.windows().count();
@@ -709,6 +710,15 @@ mod tests {
         for name in removed {
             assert!(!ui.commands.iter().any(|entry| entry.name == name));
             assert!(crate::commands::builtin_syntax(name).is_none());
+            let pane = ui.pane();
+            pane.editor.insert(name);
+            assert!(
+                pane.completion
+                    .candidates(&pane.editor)
+                    .iter()
+                    .all(|entry| entry.name != name)
+            );
+            pane.editor.take();
             assert!(matches!(
                 ui.command(name.into()),
                 Err(magumu_agent::Error::InvalidArguments(message))
@@ -718,6 +728,38 @@ mod tests {
             assert_eq!(ui.desktop.focused(), focused);
             assert!(!ui.quitting);
             assert!(ui.snapshot.tasks.is_empty());
+        }
+    }
+    proptest::proptest! {
+        #[test]
+        fn agent_creation_preserves_default_and_explicit_role_selection(
+            name in "[a-zA-Z][a-zA-Z0-9]{0,20}",
+            default_role in "default_[a-z]{1,16}",
+            explicit_role in "explicit_[a-z]{1,16}",
+            model in "provider/[a-z]{1,16}",
+        ) {
+            let mut ui = Ui::new(magumu_agent::Snapshot::default());
+            ui.default_role = Some(default_role.clone());
+            let command = ui.command(format!("/agent {name}")).unwrap();
+            proptest::prop_assert!(matches!(
+                command,
+                Some(Command::CreateAgent {
+                    name: actual_name, role, model, ..
+                }) if actual_name == name && role == default_role
+                    && model.is_empty()
+            ), "普通创建须采用冻结默认角色和默认模型选择器");
+            let text = format!("/agent {name} {explicit_role} {model}");
+            let command = ui.command(text).unwrap();
+            proptest::prop_assert!(matches!(
+                command,
+                Some(Command::CreateAgent {
+                    name: actual_name, role, model: actual_model, ..
+                }) if actual_name == name && role == explicit_role
+                    && actual_model == model
+            ), "显式创建须保留角色与模型参数");
+            proptest::prop_assert!(ui.snapshot.agents.is_empty());
+            proptest::prop_assert!(ui.snapshot.tasks.is_empty());
+            proptest::prop_assert!(ui.snapshot.runs.is_empty());
         }
     }
     #[test]

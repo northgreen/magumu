@@ -145,6 +145,16 @@ impl DesktopSession {
         self.state.borrow_mut().image_settings = settings;
         Ok(())
     }
+    /// 可信宿主冻结普通 `/agent 名称` 的默认角色；显式角色及恢复身份沿用原值。
+    /// 应在接收首个输入前调用，角色须已存在于权威快照中。
+    pub fn configure_default_role(&self, role: String) -> Result<()> {
+        let mut state = self.state.borrow_mut();
+        if !state.snapshot.roles.contains_key(&role) {
+            return Err(Error::InvalidArguments(format!("unknown role {role}")));
+        }
+        state.default_role = Some(role);
+        Ok(())
+    }
     /// 观察当前缓存容量与共享索引规模，不触发内容解析或完整快照传输。
     pub fn cache_usage(&self) -> CacheUsage {
         let state = self.state.borrow();

@@ -138,6 +138,8 @@ pub struct Ui {
     pub quitting: bool,
     /// 宿主是否启用自动任务分配
     pub auto_assign: bool,
+    /// 可信宿主冻结的普通创建默认角色；恢复快照保持各 agent 的原角色。
+    pub(crate) default_role: Option<String>,
     /// 上游冻结用量的显示快照；None明确表示未知，UI不自行估算。
     pub context_status: Option<crate::ContextStatus>,
 }
@@ -580,6 +582,7 @@ impl Ui {
             completion_views: BTreeMap::new(),
             message,
             quitting: false,
+            default_role: None,
             auto_assign: false,
             context_status: None,
             vcs_status: crate::components::vcs_status::Cache::default(),
@@ -986,8 +989,10 @@ impl Ui {
                     .into();
                 let role = words
                     .next()
-                    .ok_or_else(|| Error::InvalidArguments("role".into()))?
-                    .into();
+                    .map(str::to_owned)
+                    .or_else(|| self.default_role.clone())
+                    .or_else(|| self.snapshot.roles.keys().next().cloned())
+                    .ok_or_else(|| Error::InvalidArguments("role".into()))?;
                 let model = words.next().map(str::to_owned).unwrap_or_default();
                 let workspace = words
                     .next()

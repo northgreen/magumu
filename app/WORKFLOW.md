@@ -12,7 +12,7 @@
 `default_model` 独立控制缺省模型选择。恢复的 agent 保持已有选择。
 
 ```text
-/agent-default 助手
+/agent 助手
 /agent 审查员 reviewer
 /agent 实现员 implementer provider/main /绝对路径/工作区
 /model provider/main
@@ -21,8 +21,9 @@
 ```
 
 名称、角色和模型可通过命令候选核对；示例中的 `provider/main`
-须换成实际目录中的模型名。`/agent-default` 使用启动配置的默认角色和
-启动工作区；`/agent` 显式选择角色，可选模型及工作区。
+须换成实际目录中的模型名。`/agent 名称` 使用启动配置的默认角色；
+完整位置参数语法为 `/agent 名称 [角色] [模型] [工作区]`。
+省略工作区沿用当前 agent 的工作区，尚无 agent 时采用进程工作目录。
 `/model` 切换当前 agent 的模型；`/model default` 查询或设置后续选择的默认值，
 已有 agent 的模型保持原选择。缺省选择依次使用显式请求、当前默认、
 已发布目录首项；没有可用模型时返回 `NoAvailableModel`。

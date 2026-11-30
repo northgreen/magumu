@@ -182,7 +182,7 @@ def pty_creation(binary, root, config, journal):
         )
         until(lambda: "Explicit" in visible())
         submit(
-            "/agent-default DefaultAgain",
+            "/agent DefaultAgain",
             lambda: any(
                 a["name"] == "DefaultAgain" and a["role"] == "reviewer"
                 for a in agents()
