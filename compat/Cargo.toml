@@ -13,3 +13,6 @@ schemars.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 composition_compat_macros = { path = "../compat-macros" }
+
+[dev-dependencies]
+proptest.workspace = true
