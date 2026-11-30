@@ -34,8 +34,10 @@ struct State {
 #[derive(Component)]
 #[component(portable, initialize = initialize, input_name = "app.mcp.inputs")]
 pub struct Mcp {
+    /// 可信配置 Reader 校验后的服务器声明，仅在模块边界解析。
     #[input]
     settings: Data,
+    /// 原宿主指定的私有凭据根，远端声明无法替换。
     #[input]
     oauth_root: String,
     #[inject]

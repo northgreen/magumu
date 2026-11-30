@@ -4,6 +4,21 @@
 Application、Tools、字段权限、角色和任务上限。服务器说明作为外部数据，
 客户端没有sampling、elicitation或roots反向能力
 
+## 安装与加载
+
+2026 年的官方发行包将 MCP 实现放在独立的 `magumu_mcp_module` 动态库中，
+普通宿主仅链接严格配置和管理 DTO 合同。网络、stdio、OAuth 和工具发现由
+动态库专属 Tokio reactor 执行，所有工具继续使用同一个宿主工具目录
+
+模块只从实际可执行文件邻接的官方 `release-manifest.json` 解析，并在加载前
+核对路径和摘要。项目目录中的同名模块无法覆盖官方实现。发布清单缺失报告
+`OfficialManifestMissing`，模块未登记报告 `OfficialModuleMissing`，文件缺失
+报告 `OfficialArtifactMissing`；配置检查和 Schema 查询保持离线，不加载扩展
+
+应用组合根在退出、前台失败或后续装配失败时先关闭 MCP 管理和审计 pump，
+排空会话与代码租约后才冻结原 Application。模块没有另一套 Actor、权限或
+Journal，服务器组批准仍通过原可信命令确认
+
 ## 配置
 
 `mcp`由独立组件Schema声明，拒绝未知字段。服务器默认停用；
@@ -138,3 +153,7 @@ SDK隐藏的成功HTTP状态及原始编码字节保持未知，禁止合成为�
 审计进度可选计数在JSON中为`null`，检视显示`Unknown`；真实零字节保留数字0。
 Bearer与token登记到原脱敏表，授权码、Cookie、敏感URL和原始SDK错误不写日志。
 审计查询、内容采集范围与导出沿应用网络审计设置，不新建旁路日志
+
+动态部署为审计保留组件拥有的持久 session 和独立在途 pump；每个实际请求
+单独持有 core 回执，终态保存后及时归还准入配额。HTTP 工具请求绑定原 Tools
+冻结的 agent/task/run，后台 GET、目录查询和 OAuth 保持各自的真实关联

@@ -11,6 +11,7 @@ use composition_compat::portable::{CallContext, CallEffect, ServiceRef};
 pub struct Audit {
     #[inject]
     audit: NetworkAuditClient,
+    /// 唯一宿主组合根，只用于创建受管审计 scope。
     #[input]
     application: crate::Application,
 }

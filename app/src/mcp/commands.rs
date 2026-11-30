@@ -9,6 +9,9 @@ use magumu_tui::{
     components::command_registry as registry,
 };
 use std::{collections::BTreeMap, rc::Rc};
+#[cfg(test)]
+#[path = "external_tests.rs"]
+mod external_tests;
 
 #[derive(composition_host::Component)]
 #[component(initialize = activate)]

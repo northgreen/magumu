@@ -76,10 +76,21 @@ async fn model(listener: TcpListener, deny: bool) {
     };
     respond(
         &mut socket,
-        json!({"choices":[{
-            "delta":{"tool_calls":[{"index":0,"id":"real-mcp","function":{
-                "name":name,"arguments":arguments}}]},"finish_reason":"tool_calls"
-        }]}),
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "real-mcp",
+                        "function": {
+                            "name": name,
+                            "arguments": arguments
+                        }
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }]
+        }),
     )
     .await;
     drop(socket);
@@ -95,9 +106,12 @@ async fn model(listener: TcpListener, deny: bool) {
     assert_eq!(text.contains("精确结果😀"), !deny);
     respond(
         &mut socket,
-        json!({"choices":[{
-            "delta":{"content":"本地模型续写完成"},"finish_reason":"stop"
-        }]}),
+        json!({
+            "choices": [{
+                "delta": {"content": "本地模型续写完成"},
+                "finish_reason": "stop"
+            }]
+        }),
     )
     .await;
 }
@@ -108,6 +122,20 @@ pub async fn exercise(
     root: &Path,
     deny: bool,
 ) {
+    exercise_with_setup(app, tools, mcp, root, deny, |_| async {}).await;
+}
+/// 在同一个真实 Actor 就绪后装配可信命令，再继续模型工具循环。
+pub async fn exercise_with_setup<F, Fut>(
+    app: &Application,
+    tools: &Tools,
+    mcp: &ManagementClient,
+    root: &Path,
+    deny: bool,
+    setup: F,
+) where
+    F: FnOnce(Client) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     mcp.open("model".into()).await.unwrap().unwrap();
     let specs = mcp.approve("model".into()).await.unwrap().unwrap();
     mcp.group("model".into()).await.unwrap().unwrap();
@@ -123,10 +151,15 @@ pub async fn exercise(
     let server = tokio::task::spawn_local(model(listener, deny));
     components::adapter::install_builtin(app).await.unwrap();
     let provider: ProviderConfig = serde_json::from_value(json!({
-        "name":"local", "adapter":"openai-chat-completions",
-        "endpoint":format!("http://{address}/v1"), "models":[{
-            "name":"test","model":"fixture","context_length":16000,
-            "max_output_tokens":1024}]
+        "name": "local",
+        "adapter": "openai-chat-completions",
+        "endpoint": format!("http://{address}/v1"),
+        "models": [{
+            "name": "test",
+            "model": "fixture",
+            "context_length": 16000,
+            "max_output_tokens": 1024
+        }]
     }))
     .unwrap();
     let models = components::providers::install(app, std::slice::from_ref(&provider))
@@ -148,6 +181,7 @@ pub async fn exercise(
     )
     .unwrap();
     client.snapshot().await.unwrap();
+    setup(client.clone()).await;
     client
         .command(Command::ApproveCapability {
             name: "mcp.model".into(),

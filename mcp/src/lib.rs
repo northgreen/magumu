@@ -11,6 +11,7 @@ pub use magumu_mcp_protocol::declaration;
 pub mod http;
 pub mod material;
 pub mod oauth;
+mod output;
 mod stdio;
 
 pub use magumu_mcp_protocol::{

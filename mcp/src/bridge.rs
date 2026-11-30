@@ -1,11 +1,10 @@
 //! 宿主工具适配：目录回执、会话和附件共享原Application权威。
 use crate::{Connection, Session, StdioSettings};
-use base64::Engine;
 use magumu_agent::{
-    AttachmentStore, ContentBlock, Error, LocalFuture, Permission, Registration, Result, Tool,
-    ToolContext, ToolOutput, ToolSpec, Tools,
+    AttachmentStore, Error, LocalFuture, Permission, Registration, Result, Tool, ToolContext,
+    ToolOutput, ToolSpec, Tools,
 };
-use rmcp::model::{CallToolRequestParams, CallToolResult, PaginatedRequestParams};
+use rmcp::model::{CallToolRequestParams, PaginatedRequestParams};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -661,17 +660,7 @@ pub fn tool_name(server: &str, remote: &str) -> String {
 }
 
 /// 能力身份只标识服务器目录，绝无自动角色赋权。
-pub fn group_name(server: &str) -> String {
-    if server.len() <= 100
-        && !server.is_empty()
-        && server
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-    {
-        return format!("mcp.{server}");
-    }
-    format!("mcp.{:x}", Sha256::digest(server.as_bytes()))
-}
+pub use magumu_mcp_protocol::identity::group_name;
 
 struct RemoteTool {
     session: Slot,
@@ -727,52 +716,14 @@ impl Tool for RemoteTool {
                 .call(params, &context.cancel)
                 .await
                 .map_err(protocol)?;
-            convert(result, &store, &server)
+            crate::output::convert(result, |bytes| {
+                let store = store.clone();
+                let server = server.clone();
+                async move { store.import(&bytes, format!("MCP:{server}")) }
+            })
+            .await
         })
     }
-}
-
-pub(crate) fn convert(
-    result: CallToolResult,
-    store: &AttachmentStore,
-    server: &str,
-) -> Result<ToolOutput> {
-    if result.is_error == Some(true) {
-        return Err(Error::InvalidOutput("MCP远端工具报告isError".into()));
-    }
-    let mut value = serde_json::to_value(result)
-        .map_err(|_| Error::InvalidOutput("MCP工具结果编码失败".into()))?;
-    let mut content = Vec::new();
-    for item in value["content"].as_array_mut().into_iter().flatten() {
-        if !matches!(
-            item["type"].as_str(),
-            Some("text" | "image" | "resource_link" | "resource")
-        ) {
-            return Err(Error::InvalidOutput("MCP工具载荷类型尚未支持".into()));
-        }
-        if item["type"] != "image" {
-            continue;
-        }
-        let encoded = item["data"]
-            .as_str()
-            .ok_or_else(|| Error::InvalidOutput("MCP图片缺少数据".into()))?;
-        if encoded.len() > 12 * 1024 * 1024 {
-            return Err(Error::InvalidOutput("MCP图片超过配额".into()));
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|_| Error::InvalidOutput("MCP图片编码无效".into()))?;
-        let image = store.import(&bytes, format!("MCP:{server}"))?;
-        if item["mimeType"] != image.mime {
-            return Err(Error::InvalidOutput("MCP图片MIME与内容矛盾".into()));
-        }
-        // 图片外层结构保留；二进制只入附件，历史中保存同一个ImageRef。
-        item.as_object_mut().unwrap().remove("data");
-        item["image"] = serde_json::to_value(&image)
-            .map_err(|_| Error::InvalidOutput("MCP图片引用编码失败".into()))?;
-        content.push(ContentBlock::Image { image });
-    }
-    Ok(ToolOutput { value, content })
 }
 
 pub(crate) fn protocol(error: crate::Error) -> Error {

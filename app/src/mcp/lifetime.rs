@@ -69,6 +69,10 @@ pub struct Runtime {
     library: composition_native::NativeLibrary,
 }
 impl Runtime {
+    #[cfg(test)]
+    pub(super) fn image_path(&self) -> std::path::PathBuf {
+        self.library.image_path().unwrap().to_owned()
+    }
     pub(super) async fn start(
         app: &Application,
         component: composition_host::InstalledComponent,

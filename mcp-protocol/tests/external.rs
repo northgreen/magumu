@@ -10,6 +10,8 @@ use tokio_util::sync::CancellationToken;
 mod model;
 #[path = "external/oauth.rs"]
 mod oauth;
+#[path = "external/settings.rs"]
+mod settings;
 
 #[test]
 #[ignore = "需先固定此宿主，再单独构建 MCP_MODULE_PATH 指定的 DLL"]
@@ -81,9 +83,8 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         .unwrap();
     let registry = Tools::in_application(app.clone()).with_capabilities(directory);
     tools::install(&app, registry.clone()).await.unwrap();
-    attachments::install(&app, AttachmentStore::new(root.path().join("attachments")))
-        .await
-        .unwrap();
+    let store = AttachmentStore::new(root.path().join("attachments"));
+    attachments::install(&app, store.clone()).await.unwrap();
     magumu_agent::network_audit::install(
         &app,
         magumu_agent::network_audit::Settings {
@@ -101,27 +102,9 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
         .object_async(&app.executor(), code.context())
         .await
         .unwrap();
-    let mut settings = serde_json::json!({"servers":{"local":{"enabled":false,"connection":{
-    "transport":"stdio","settings":{
-        "command":"python3", "args":["-B",
-            Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
-                .join("mcp/tests/fixtures/server.py").to_str().unwrap(),
-            root.path().join("marker").to_str().unwrap()],
-        "directory":root.path(), "environment":{},
-        "lifecycle":"initialize", "startup_ms":3000
-    }}}}});
-    settings["servers"]["http"] = serde_json::json!({"connection":{
-    "transport":"streamable_http", "settings":{
-        "endpoint":format!("http://127.0.0.1:{port}/mcp"),
-        "allow_private":true, "bearer_env":"USER",
-        "lifecycle":"initialize", "startup_ms":3000
-    }}});
-    settings["servers"]["oauth"] = oauth.settings();
-    settings["servers"]["model"] = settings["servers"]["local"].clone();
-    settings["servers"]["model"]["connection"]["settings"]["args"][2] =
-        serde_json::json!(root.path().join("model"));
+    let settings = settings::build(root.path(), &port, oauth.settings());
     let inputs = Inputs {
-        settings: Data::from_json(settings).unwrap(),
+        settings: Data::from_json(serde_json::to_value(settings).unwrap()).unwrap(),
         oauth_root: root.path().join("oauth").display().to_string(),
     };
     let prepared = app
@@ -205,6 +188,22 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
             .unwrap()
             .is_empty()
     );
+    client.open("image".into()).await.unwrap().unwrap();
+    let images = client.approve("image".into()).await.unwrap().unwrap();
+    let output = registry
+        .execute_content_checked(&images[0], context(), serde_json::json!({}), || {
+            Box::pin(async { Ok(()) })
+        })
+        .await
+        .unwrap();
+    let magumu_agent::ContentBlock::Image { image } = &output.content[0] else {
+        panic!("DLL返回的图片必须经过宿主AttachmentStore");
+    };
+    assert_eq!(
+        store.read(image).unwrap(),
+        std::fs::read(root.path().join("expected.png")).unwrap()
+    );
+    client.close("image".into()).await.unwrap().unwrap();
     oauth.exercise(&client, &registry, root.path()).await;
     client.open("http".into()).await.unwrap().unwrap();
     let http_specs = client.approve("http".into()).await.unwrap().unwrap();
