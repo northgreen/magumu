@@ -1,4 +1,7 @@
 //! ctx选择器只解析稳定消息身份；ordinal只返回展示，不能作为tag输入。
+#[cfg(test)]
+#[path = "context_selection_properties.rs"]
+mod property_tests;
 use crate::*;
 use magumu_knowledge::Error as KnowledgeError;
 use serde_json::Value;

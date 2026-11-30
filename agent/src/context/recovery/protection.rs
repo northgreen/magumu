@@ -1,4 +1,7 @@
 //! 一次重建的保护集合；只读取稳定来源，不以provider call_id或正文串组。
+#[cfg(test)]
+#[path = "protection_properties.rs"]
+mod properties;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
