@@ -51,6 +51,33 @@ impl Engine {
             ));
         }
         match command {
+            Command::StartTask {
+                agent,
+                title,
+                acceptance,
+                budget,
+                blocks,
+            } => {
+                let budget = budget.freeze(self.config.max_steps)?;
+                if !self.snapshot.agents.contains_key(&agent) {
+                    return Err(Error::Unknown("agent".into()));
+                }
+                crate::attachments::validate_blocks(&blocks)?;
+                self.resolve_agent_model(agent)?;
+                self.task_model_ready(agent, None)?;
+                let task = self.command(Command::CreateTask {
+                    title,
+                    acceptance,
+                    parent: None,
+                    dependencies: vec![],
+                })?;
+                let state = self.snapshot.tasks.get_mut(&task).unwrap();
+                state.budget = budget;
+                state.blocks = blocks;
+                self.assign(task, agent);
+                self.publish(EventKind::Changed);
+                Ok(task)
+            }
             Command::SendMessage {
                 agent,
                 text,
@@ -331,6 +358,9 @@ impl Engine {
                 self.snapshot.tasks.insert(
                     id,
                     Task {
+                        budget: TaskBudget::default().freeze(self.config.max_steps)?,
+                        usage: TaskUsage::default(),
+                        completion: None,
                         acceptance,
                         parent,
                         dependencies,

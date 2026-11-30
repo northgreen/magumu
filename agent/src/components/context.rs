@@ -84,8 +84,10 @@ pub struct Projected {
 }
 /// 一次显式摘要生成输入，不包含发布权限
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_compression", version = 2)]
+#[component_value(name = "agent.context_compression", version = 3)]
 pub struct Compression {
+    /// 当前真实 Run 的费用归属；独立维护调用为空。
+    pub audit: Option<crate::network_audit::Correlation>,
     /// 任务限定推理策略；只覆盖本次调用。
     pub thinking: Option<magumu_knowledge::Thinking>,
     /// Provider 最终请求输出上限
@@ -175,7 +177,7 @@ impl ContextService {
     ) -> composition_compat::Result<Result<Vec<Compartment>>> {
         let control = super::control::CancellationServiceClient::new(control.object, context)?;
         let cancel = tokio_util::sync::CancellationToken::new();
-        let model = task_model(&self.application, &input.model, input.thinking);
+        let model = task_model(&self.application, &input.model, input.thinking, None);
         let pending = generate_compartments(input.plan, input.builder, model, cancel.clone());
         tokio::pin!(pending);
         let result = tokio::select! {
@@ -227,7 +229,7 @@ impl ContextService {
     ) -> composition_compat::Result<Result<Option<Summary>>> {
         let control = super::control::CancellationServiceClient::new(control.object, context)?;
         let cancel = tokio_util::sync::CancellationToken::new();
-        let model = task_model(&self.application, &input.model, input.thinking);
+        let model = task_model(&self.application, &input.model, input.thinking, input.audit);
         let pending = input.builder.compress_with_limit(
             &input.session,
             model,
@@ -370,6 +372,7 @@ pub(crate) fn retry_task_model(error: &Error) -> bool {
 }
 
 struct TaskModelClient {
+    audit: Option<crate::network_audit::Correlation>,
     inner: std::rc::Rc<dyn Model>,
     thinking: Option<magumu_knowledge::Thinking>,
 }
@@ -381,6 +384,7 @@ impl Model for TaskModelClient {
         cancel: tokio_util::sync::CancellationToken,
     ) -> LocalFuture<Result<()>> {
         request.thinking = self.thinking.clone();
+        request.audit = self.audit.clone();
         self.inner.generate(request, events, cancel)
     }
     fn tokens(&self, text: &str) -> usize {
@@ -391,11 +395,13 @@ fn task_model(
     application: &Application,
     name: &str,
     thinking: Option<magumu_knowledge::Thinking>,
+    audit: Option<crate::network_audit::Correlation>,
 ) -> std::rc::Rc<dyn Model> {
     // 装饰受管客户端，仅修改任务策略；配额、取消、caller和owner保持原路径。
     std::rc::Rc::new(TaskModelClient {
         inner: super::model::client(application.clone(), name),
         thinking,
+        audit,
     })
 }
 async fn project_native(application: &Application, input: Projection) -> Result<Projected> {

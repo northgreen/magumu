@@ -3,6 +3,9 @@ use super::*;
 
 fn task(id: Id, state: TaskState) -> Task {
     Task {
+        budget: crate::TaskBudget::default().freeze(32).unwrap(),
+        usage: crate::TaskUsage::default(),
+        completion: None,
         acceptance: "scope".into(),
         parent: None,
         dependencies: vec![],

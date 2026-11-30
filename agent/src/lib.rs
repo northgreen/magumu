@@ -50,6 +50,11 @@ pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 pub mod json_order;
 mod runner;
 mod scheduler;
+mod task_budget;
+mod task_completion;
+pub use task_budget::{
+    TaskBudget, TaskBudgetDimension, TaskCompletion, TaskCompletionRejection, TaskUsage,
+};
 /// 自包含工具Schema的注册和调用边缘校验。
 pub mod schema;
 mod tools;
@@ -85,6 +90,12 @@ pub(crate) fn now_ms() -> u64 {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "detail")]
 pub enum Error {
+    /// 当前模型或完整外部后端没有宿主任务完成能力。
+    TaskCompletionUnavailable(String),
+    /// 显式任务硬预算已耗尽；保留准确维度。
+    TaskBudgetExceeded(TaskBudgetDimension),
+    /// 当前完成协议调用被拒绝。
+    TaskCompletionRejected(TaskCompletionRejection),
     /// 所选模型元数据或 Adapter 明确未声明此推理等级。
     ThinkingUnsupported {
         /// 实际模型身份。
@@ -245,6 +256,9 @@ impl Error {
     /// 诊断日志仅记录稳定类型，不序列化可能包含提示词或工具数据的错误正文
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::TaskCompletionUnavailable(_) => "TaskCompletionUnavailable",
+            Self::TaskBudgetExceeded(_) => "TaskBudgetExceeded",
+            Self::TaskCompletionRejected(_) => "TaskCompletionRejected",
             Self::ThinkingUnsupported { .. } => "ThinkingUnsupported",
             Self::Configuration(_) => "Configuration",
             Self::NoAvailableModel => "NoAvailableModel",

@@ -34,6 +34,28 @@ pub struct CoordinatorService {
 }
 #[component_interface(namespace = "agent", name = "coordinator", version = 5)]
 impl CoordinatorService {
+    /// 当前真实 Run 的费用准入；Task 默认及租约由 Actor 权威读取。
+    pub async fn admit_model(
+        &self,
+        run: Id,
+        input: u64,
+        output: Option<usize>,
+        retry: bool,
+    ) -> composition_compat::Result<Result<Option<usize>>> {
+        let (reply, receiver) = tokio::sync::oneshot::channel();
+        self.client
+            .tx
+            .send(crate::coordinator::Input::AdmitTaskModel {
+                run,
+                input,
+                output,
+                retry,
+                reply,
+            })
+            .await
+            .map_err(|_| composition_compat::Error::Closed)?;
+        Ok(receiver.await.unwrap_or(Err(Error::Interrupted)))
+    }
     /// 提交可信 command，内层保留 CAS/状态/权限及落盘失败，不重放副作用
     pub async fn command(&self, command: Command) -> composition_compat::Result<Result<Id>> {
         Ok(self.client.raw_command(command).await)

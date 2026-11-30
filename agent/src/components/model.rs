@@ -14,6 +14,9 @@ use tracing::Instrument;
 
 #[path = "model_batch.rs"]
 pub(crate) mod batching;
+#[path = "model_task_budget.rs"]
+mod task_budget;
+use task_budget::task_admission;
 
 #[cfg(test)]
 mod tests {
@@ -26,6 +29,7 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let observer = ModelObserver {
+            task_admission: None,
             retry_admission: None,
             root_cancel: cancel.clone(),
             cancel,
@@ -161,6 +165,7 @@ impl ModelService {
 }
 /// 单次生成的事件/取消能力；收尾显式撤销 Sender，不依赖语言 GC
 pub struct ModelObserver {
+    task_admission: Option<TaskAdmission>,
     retry_admission: Option<RetryAdmission>,
     root_cancel: CancellationToken,
     cancel: CancellationToken,
@@ -170,14 +175,21 @@ pub struct ModelObserver {
 impl ModelObserver {
     /// Provider 每次额外尝试前调用；用途所有者重新持久预留费用。
     /// 这属于控制能力，既不发布模型事件，也不清除首事件锁存。
-    pub fn admit_retry(&self) -> composition_compat::Result<Result<()>> {
+    pub async fn admit_retry(&self) -> composition_compat::Result<Result<()>> {
         if self.root_cancel.is_cancelled() || self.cancel.is_cancelled() {
             return Ok(Err(Error::Cancelled));
         }
-        Ok(self
+        let fee = self
             .retry_admission
             .as_ref()
-            .map_or(Ok(()), |admit| admit()))
+            .map_or(Ok(()), |admit| admit());
+        if fee.is_err() {
+            return Ok(fee);
+        }
+        Ok(match &self.task_admission {
+            Some(admit) => admit().await,
+            None => Ok(()),
+        })
     }
     /// 等待应用或当前请求取消，并传播到本地请求 token
     pub async fn cancelled(&self) -> composition_compat::Result<()> {
@@ -368,6 +380,7 @@ struct ServiceModel {
     interface: String,
 }
 pub(crate) type RetryAdmission = Rc<dyn Fn() -> Result<()>>;
+type TaskAdmission = Rc<dyn Fn() -> LocalFuture<Result<()>>>;
 /// 用途所有者保留费用权威；每个重试准入仍经该请求的 core 观察者能力。
 pub(crate) fn client_with_retry_admission(
     application: Application,
@@ -424,6 +437,7 @@ pub(crate) async fn with_provider_budget<T>(
     let sender = Rc::new(RefCell::new(None));
     let guard = CancelOnDrop(child.clone(), sender.clone());
     let observer = Rc::new(ModelObserver {
+        task_admission: None,
         retry_admission: None,
         root_cancel: application.cancellation(),
         cancel: child,
@@ -477,6 +491,8 @@ impl Model for ServiceModel {
         let interface = self.interface.clone();
         let retry_admission = self.retry_admission.clone();
         Box::pin(async move {
+            let mut request = request;
+            let task_admission = task_admission(&application, &mut request).await?;
             let root_cancel = application.cancellation();
             let dependencies = vec![interface.clone(), super::model_budget::INTERFACE.into()];
             let scope = tokio::select! {
@@ -491,6 +507,7 @@ impl Model for ServiceModel {
             let owner = scope.context();
             let event_sender = sender.clone();
             let observer = Rc::new(ModelObserver {
+                task_admission,
                 retry_admission,
                 root_cancel,
                 cancel: request_cancel,

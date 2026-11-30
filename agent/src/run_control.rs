@@ -157,6 +157,16 @@ impl Engine {
             .get(&agent)
             .and_then(|a| a.current)
             .ok_or_else(|| Error::InvalidTransition("agent has no active run".into()))?;
+        if self
+            .snapshot
+            .tasks
+            .get(&task)
+            .is_some_and(|task| task.completion.is_some())
+        {
+            return Err(Error::TaskCompletionRejected(
+                TaskCompletionRejection::AlreadyCompleted,
+            ));
+        }
         let run = *self
             .snapshot
             .execution(task)

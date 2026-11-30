@@ -10,6 +10,14 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum Input {
+    /// 每次真实生成的持久费用准入，回复只在 checkpoint 后交付。
+    AdmitTaskModel {
+        run: Id,
+        input: u64,
+        output: Option<usize>,
+        retry: bool,
+        reply: oneshot::Sender<Result<Option<usize>>>,
+    },
     /// 写盘任务回报提交结果，故障会停止新工作而不报告假成功
     Checkpoint {
         sequence: u64,
@@ -715,6 +723,16 @@ fn start_host_with_knowledge(
                 }
             };
             match input {
+                Input::AdmitTaskModel {
+                    run,
+                    input,
+                    output,
+                    retry,
+                    reply,
+                } => {
+                    let result = engine.admit_task_model(run, input, output, retry);
+                    engine.confirm(reply, result);
+                }
                 Input::PreparedLua(prepared) => {
                     let PreparedLua {
                         definition,
@@ -1017,6 +1035,7 @@ impl Engine {
             a.queue.retain(|id| *id != task);
         }
         let t = self.snapshot.tasks.get_mut(&task).unwrap();
+        t.completion = None;
         t.assigned = Some(agent);
         t.state = TaskState::Queued;
         t.revision += 1;
@@ -1030,6 +1049,16 @@ impl Engine {
             .push(task);
     }
     pub(crate) fn cancel(&mut self, id: Id, cascade: bool) -> Result<()> {
+        if self
+            .snapshot
+            .tasks
+            .get(&id)
+            .is_some_and(|task| task.completion.is_some())
+        {
+            return Err(Error::TaskCompletionRejected(
+                TaskCompletionRejection::AlreadyCompleted,
+            ));
+        }
         if cascade {
             let children = self
                 .snapshot

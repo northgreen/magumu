@@ -69,8 +69,11 @@ pub enum Purpose {
 
 /// 明确的逻辑关联；缺少来源时保留None，禁止从正文推导身份。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ComponentValue, PortableValue)]
-#[component_value(name = "network.audit_correlation", version = 1)]
+#[component_value(name = "network.audit_correlation", version = 2)]
 pub struct Correlation {
+    /// 当前会话轮次、显式任务或内部子主体。
+    #[serde(default)]
+    pub subject: Option<crate::ExecutionSubject>,
     /// 项目稳定身份。
     pub project: Option<String>,
     /// agent身份。

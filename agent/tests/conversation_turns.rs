@@ -41,8 +41,11 @@ async fn scenario(text: String, rounds: usize) {
     let _builtins = tools.builtins().unwrap();
     let path = root.path().join("journal.jsonl");
     let (journal, snapshot) = Journal::open(&path).unwrap();
+    let mut config = Config::demo();
+    // 固定两次生成的身份测试使用独立窗口，摘要另由上下文测试覆盖。
+    config.agent.context_limit = 1_000_000;
     let client = start(
-        Config::demo(),
+        config,
         BTreeMap::from([("test".into(), model)]),
         tools,
         journal,

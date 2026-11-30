@@ -5,6 +5,8 @@
 //! 路径中的反斜杠原样保存。
 mod lexer;
 mod parser;
+/// 当前 Agent 的显式任务预算与原样正文命令。
+pub mod task;
 mod text_edit;
 pub use lexer::{Quote, Token, tokenize};
 pub use parser::{Argument, ParameterContext, ParsedCommand};

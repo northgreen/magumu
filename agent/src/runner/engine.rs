@@ -9,6 +9,10 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum WorkerEvent {
+    AdmitTool {
+        run: Id,
+        reply: oneshot::Sender<Result<()>>,
+    },
     /// 完整Agent无模型生成时，仍由Actor冻结回调能力及来源修订。
     ExternalPrepare {
         run: Id,
@@ -160,6 +164,7 @@ pub(crate) enum Authorization {
     Special(Value),
 }
 pub(crate) struct Worker {
+    pub subject: ExecutionSubject,
     pub resource_project: String,
     pub resource_lease: u64,
     pub run: Id,
@@ -202,6 +207,7 @@ impl Engine {
         if matches!(
             event,
             WorkerEvent::Authorize { .. }
+                | WorkerEvent::AdmitTool { .. }
                 | WorkerEvent::ResourceQuestion { .. }
                 | WorkerEvent::Knowledge { .. }
                 | WorkerEvent::Prepare { .. }
@@ -215,6 +221,10 @@ impl Engine {
             return;
         }
         match event {
+            WorkerEvent::AdmitTool { run, reply } => {
+                let result = self.admit_task_tool(run);
+                self.confirm(reply, result);
+            }
             WorkerEvent::RemoteReport { run, report } => {
                 self.remote_report(run, report);
             }
@@ -559,6 +569,7 @@ impl Engine {
                     let now = crate::now_ms();
                     s.messages.extend(messages.into_iter().map(|mut message| {
                         message.recorded_at_ms = Some(now);
+                        message.run.get_or_insert(run);
                         message
                     }));
                     s.context_revision += 1;
@@ -779,6 +790,9 @@ impl Engine {
         let r = &self.snapshot.runs[&run];
         let a = self.snapshot.subject(r.agent).unwrap().clone();
         let model_name = model.as_deref().unwrap_or(&a.model);
+        if matches!(r.subject, ExecutionSubject::Task(_)) {
+            self.task_model_ready(a.id, Some(model_name))?;
+        }
         let request_index = r.requests.len();
         let thinking = thinking.unwrap_or_else(|| crate::thinking::effective(&self.snapshot, a.id));
         if let Some(thinking) = &thinking {
@@ -1090,7 +1104,16 @@ impl Engine {
                 .notices
                 .push(format!("Run {run} 已结束：{pending} 条插话保留为待发送"));
         }
-        let result = if control.cancel.is_cancelled() {
+        let completed = self.snapshot.runs.get(&run).is_some_and(|execution| {
+            self.snapshot
+                .tasks
+                .get(&execution.task)
+                .and_then(|task| task.completion.as_ref())
+                .is_some_and(|completion| {
+                    completion.run == run && completion.lease == execution.lease
+                })
+        });
+        let result = if control.cancel.is_cancelled() && !completed {
             Err(Error::Cancelled)
         } else {
             result

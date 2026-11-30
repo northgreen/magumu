@@ -57,6 +57,9 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
     snapshot.tasks.insert(
         2,
         Task {
+            budget: TaskBudget::default().freeze(32).unwrap(),
+            usage: TaskUsage::default(),
+            completion: None,
             acceptance: String::new(),
             parent: None,
             dependencies: vec![],

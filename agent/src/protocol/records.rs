@@ -8,6 +8,13 @@ use crate::components::adapter::{Capabilities, Descriptor, OpenRequest};
 use crate::model_catalog::{Metadata, Price, ResolvedMetadata};
 use crate::model_selection::ModelSelection;
 use crate::model_selection::failover::AttemptFailure;
+identity_field!(
+    TaskBudget,
+    TaskUsage,
+    TaskCompletion,
+    TaskBudgetDimension,
+    TaskCompletionRejection
+);
 wire_struct!(attempt_failure, AttemptFailure, "agent.provider_attempt_failure", {
     kind: String, status: Option<u16>, phase: Option<ModelTimeoutPhase>, timeout_ms: Option<u64>,
 });
@@ -45,6 +52,7 @@ wire_struct!(execution, Execution, "agent.execution", {
     handoff_ceilings: BTreeMap<Id, Role>,
 });
 wire_struct!(task, Task, "agent.task", version = 3, {
+    budget: TaskBudget, usage: TaskUsage, completion: Option<TaskCompletion>,
     execution: Execution, acceptance: String,
     parent: Option<Id>, dependencies: Vec<Id>,
 });

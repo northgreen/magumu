@@ -4,6 +4,15 @@ use std::fmt;
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::TaskCompletionUnavailable(model) => {
+                f.debug_tuple(self.kind()).field(model).finish()
+            }
+            Self::TaskBudgetExceeded(dimension) => {
+                f.debug_tuple(self.kind()).field(dimension).finish()
+            }
+            Self::TaskCompletionRejected(reason) => {
+                f.debug_tuple(self.kind()).field(reason).finish()
+            }
             Self::ThinkingUnsupported { model, level } => f
                 .debug_struct(self.kind())
                 .field("model", model)

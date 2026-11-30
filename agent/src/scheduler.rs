@@ -77,7 +77,14 @@ impl Engine {
         }
     }
     fn start_run(&mut self, agent: Id, task: Id) {
-        if let Err(error) = self.resolve_agent_model(agent) {
+        let ready = self.resolve_agent_model(agent).and_then(|()| {
+            if self.snapshot.tasks.contains_key(&task) {
+                self.task_model_ready(agent, None)
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = ready {
             let owner = self.snapshot.agents.get_mut(&agent).unwrap();
             owner.queue.retain(|id| *id != task);
             let task = self.snapshot.execution_mut(task).unwrap();
@@ -142,6 +149,7 @@ impl Engine {
             },
         );
         let worker = crate::runner::Worker {
+            subject,
             resource_project: self.snapshot.sessions[&a.session]
                 .recovery
                 .project
@@ -153,7 +161,13 @@ impl Engine {
             task,
             client: self.client.clone(),
             tools: self.tools.clone(),
-            max_steps: self.config.max_steps,
+            max_steps: self
+                .snapshot
+                .tasks
+                .get(&task)
+                .and_then(|task| task.budget.max_model_requests)
+                .and_then(|steps| usize::try_from(steps).ok())
+                .unwrap_or(self.config.max_steps),
             cancel,
             stop,
         };

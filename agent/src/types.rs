@@ -2,7 +2,7 @@
 //!
 //! Task 的 revision 防止过期管理命令，lease 防止旧 Run 继续执行
 //! Message 保存原始数据，Session 的摘要/恢复状态仅决定模型投影
-use crate::{Error, Role};
+use crate::{ContentBlock, Error, Role, TaskBudget, TaskCompletion, TaskUsage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -140,6 +140,14 @@ pub struct Execution {
 /// 可修订、可交接并要求人工验收的显式业务任务。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Task {
+    /// 创建时冻结的硬预算，交接和恢复沿用同一份。
+    pub budget: TaskBudget,
+    /// 已持久准入费用。
+    #[serde(default)]
+    pub usage: TaskUsage,
+    /// 本次租约接受的执行完成事实，人工验收保持独立。
+    #[serde(default)]
+    pub completion: Option<TaskCompletion>,
     /// 同一调度器消费的公共执行事实。
     #[serde(flatten)]
     pub execution: Execution,
@@ -679,6 +687,19 @@ pub struct Event {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum Command {
+    /// 在当前 Agent 创建并分配显式任务；预算在接受边缘冻结。
+    StartTask {
+        /// 执行者。
+        agent: Id,
+        /// 原样用户正文。
+        title: String,
+        /// 原样验收数据。
+        acceptance: String,
+        /// 用户选定预算。
+        budget: TaskBudget,
+        /// 显式用户附件。
+        blocks: Vec<ContentBlock>,
+    },
     /// 普通正文发送给 Agent/Session，经唯一调度链启动真实 Run。
     SendMessage {
         /// 接收 Agent。
@@ -960,6 +981,7 @@ pub enum Command {
 impl Command {
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            Self::StartTask { .. } => "StartTask",
             Self::SendMessage { .. } => "SendMessage",
             Self::ApproveCapability { .. } => "ApproveCapability",
             Self::RevokeCapability { .. } => "RevokeCapability",

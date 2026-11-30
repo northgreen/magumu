@@ -62,6 +62,15 @@ async fn await_candidate<T>(
     }
 }
 impl Worker {
+    fn audit(&self, session: &Session) -> crate::network_audit::Correlation {
+        let mut source = crate::network_audit::Correlation::project(&session.recovery.project.id);
+        source.agent = Some(self.agent.id);
+        source.task = matches!(self.subject, ExecutionSubject::Task(_)).then_some(self.task);
+        source.subject = Some(self.subject);
+        source.run = Some(self.run);
+        source.session = Some(session.id);
+        source
+    }
     pub(crate) async fn send(&self, event: WorkerEvent) -> Result<()> {
         self.client
             .tx
@@ -249,6 +258,7 @@ impl Worker {
         let mut first_error = None;
         for (model, builder, output_limit) in &prepared.summary_models {
             let input = crate::components::context::Compression {
+                audit: Some(self.audit(&prepared.session)),
                 thinking: prepared.summary_thinking.clone(),
                 output_limit: *output_limit,
                 session: prepared.session.clone(),
@@ -297,6 +307,7 @@ impl Worker {
         let summary = match summary {
             Ok(summary) => summary,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(error @ Error::TaskBudgetExceeded(_)) => return Err(error),
             Err(error) => {
                 tracing::warn!(
                     event = "compression_failed",
@@ -410,8 +421,19 @@ impl Worker {
             })
             .await?;
             if calls.is_empty() {
-                return Ok(());
+                if !matches!(self.subject, ExecutionSubject::Task(_)) {
+                    return Ok(());
+                }
+                self.send(WorkerEvent::Messages {
+                    run: self.run,
+                    messages: vec![Message::text("user", format!(
+                        "当前显式 Task {} 尚未提交执行完成协议。请继续处理任务与验收标准；完成后单独调用 task_complete。自然语言声明仅为正文。后续模型请求仍受持久预算约束。",
+                        self.task))],
+                }).await?;
+                continue;
             }
+            let mixed_completion =
+                calls.len() > 1 && calls.iter().any(|call| call.name == "task_complete");
             let parallel = calls.iter().all(|c| {
                 request.tools.iter().any(|s| {
                     s.name == c.name
@@ -422,22 +444,55 @@ impl Worker {
             let mut results = futures_util::stream::iter(calls.into_iter().map(|call| {
                 let tools = &request.tools;
                 async move {
-                    let result = self.tool(tools, call.clone()).await;
+                    let result = match self.admit_tool().await {
+                        Err(error) => Err(error),
+                        Ok(()) if mixed_completion && call.name == "task_complete" => Err(
+                            Error::TaskCompletionRejected(TaskCompletionRejection::MixedBatch),
+                        ),
+                        Ok(()) => self.tool(tools, call.clone()).await,
+                    };
                     (call, result)
                 }
             }))
             .buffered(if parallel { 4 } else { 1 });
             // Even cancellation emits one result for every committed tool call.
+            let mut quota_error = None;
+            let mut completed = false;
             while let Some((call, result)) = results.next().await {
+                if matches!(result, Err(Error::TaskBudgetExceeded(_))) {
+                    quota_error = result.as_ref().err().cloned();
+                }
+                completed |= call.name == "task_complete" && result.is_ok();
                 self.record_result(call, result).await?;
+            }
+            if let Some(error) = quota_error {
+                return Err(error);
+            }
+            if completed {
+                return Ok(());
             }
             if self.cancel.is_cancelled() || self.stop.is_cancelled() {
                 return Err(Error::Cancelled);
             }
         }
-        Err(Error::InvalidTransition(
-            "maximum model steps exceeded".into(),
-        ))
+        if matches!(self.subject, ExecutionSubject::Task(_)) {
+            Err(Error::TaskBudgetExceeded(
+                TaskBudgetDimension::ModelRequests,
+            ))
+        } else {
+            Err(Error::InvalidTransition(
+                "maximum model steps exceeded".into(),
+            ))
+        }
+    }
+    async fn admit_tool(&self) -> Result<()> {
+        let (reply, receiver) = oneshot::channel();
+        self.send(WorkerEvent::AdmitTool {
+            run: self.run,
+            reply,
+        })
+        .await?;
+        receiver.await.map_err(|_| Error::Interrupted)?
     }
     /// 转移只包住一次模型请求；工具循环位于此边界之外，历史工具永远不重跑。
     async fn generate_routed(&self, mut prepared: Prepared) -> Result<(Prepared, Generation)> {
@@ -524,13 +579,7 @@ impl Worker {
         request: ModelRequest,
     ) -> Result<(String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>)> {
         let mut request = request;
-        let mut source =
-            crate::network_audit::Correlation::project(&prepared.session.recovery.project.id);
-        source.agent = Some(self.agent.id);
-        source.task = Some(self.task);
-        source.run = Some(self.run);
-        source.session = Some(prepared.session.id);
-        request.audit = Some(source);
+        request.audit = Some(self.audit(&prepared.session));
         let (tx, mut rx) = mpsc::channel(32);
         let model =
             crate::components::model::client(self.client.application(), &prepared.model_name);

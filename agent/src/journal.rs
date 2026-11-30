@@ -275,6 +275,9 @@ mod tests {
         snapshot.tasks.insert(
             2,
             crate::Task {
+                budget: crate::TaskBudget::default().freeze(32).unwrap(),
+                usage: crate::TaskUsage::default(),
+                completion: None,
                 acceptance: "".into(),
                 parent: None,
                 dependencies: vec![],

@@ -11,6 +11,17 @@ use tokio::sync::oneshot;
 impl Engine {
     /// 等批准、等锁和异步准备之后均需复核，拒绝排队期间已撤权或已被替换的调用
     pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
+        if spec.name == "task_complete" {
+            self.check_task_completion(run)?;
+            if *spec != crate::task_completion::spec()
+                || !self.snapshot.runs[&run].tools.contains(spec)
+            {
+                return Err(Error::TaskCompletionRejected(
+                    TaskCompletionRejection::Stale,
+                ));
+            }
+            return Ok(());
+        }
         let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let a = self.snapshot.subject(r.agent).unwrap();
         let t = self.snapshot.execution(r.task).unwrap();
@@ -165,6 +176,14 @@ impl Engine {
             .clone();
         let role = &self.snapshot.roles[&a.role];
         match spec.name.as_str() {
+            "task_complete" => {
+                let summary = call.arguments["summary"]
+                    .as_str()
+                    .ok_or_else(|| Error::InvalidArguments("summary".into()))?;
+                return self
+                    .complete_task(run, summary.into())
+                    .map(Authorization::Special);
+            }
             "subagent" if !approved => {
                 return self.approval_interaction(run, spec, call);
             }

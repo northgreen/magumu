@@ -337,6 +337,9 @@ impl Engine {
         self.snapshot.tasks.insert(
             task,
             Task {
+                budget: TaskBudget::default().freeze(max_steps)?,
+                usage: TaskUsage::default(),
+                completion: None,
                 acceptance: "返回父 Run 的内部结果".into(),
                 parent: self
                     .snapshot
@@ -411,6 +414,7 @@ impl Engine {
         let (reply, answer) = oneshot::channel();
         self.child_answers.insert(run, reply);
         let worker = crate::runner::Worker {
+            subject: ExecutionSubject::Subagent(task),
             resource_project: project.id,
             resource_lease: 1,
             run,

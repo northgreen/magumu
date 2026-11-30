@@ -73,7 +73,7 @@ impl Engine {
         let mut all = catalog;
         all.extend(special_specs());
         let selection = self.capabilities.resolve(role)?;
-        Ok(selection
+        let mut tools = selection
             .tools
             .iter()
             .filter_map(|selected| all.iter().find(|spec| spec.name == selected.name))
@@ -92,7 +92,16 @@ impl Engine {
                     })
             })
             .cloned()
-            .collect())
+            .collect::<Vec<_>>();
+        if task.is_some_and(|task| {
+            matches!(
+                self.snapshot.execution_subject(task.id),
+                Some(ExecutionSubject::Task(_))
+            )
+        }) {
+            tools.push(crate::task_completion::spec());
+        }
+        Ok(tools)
     }
     /// 实时数据在尾部，预览不为尚未创建的Task/Run伪造数值身份。
     pub(super) fn context_runtime(
