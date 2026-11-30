@@ -5,7 +5,9 @@
 mod binding;
 mod compilation;
 pub use compilation::CompilationScope;
+mod document;
 mod documentation;
+pub use document::{DocumentError, ParsedDocument, Position};
 /// 跨语言Reader/Binder协议和本地宿主适配端口。
 pub mod protocol;
 

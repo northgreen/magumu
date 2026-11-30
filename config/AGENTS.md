@@ -1,6 +1,9 @@
 # 配置基础库
 
 包名composition_config，只依赖通用数据协议、Schema派生及标准校验器。
+document.rs 是用户配置唯一 JSONC 文本边界，生成 ParsedDocument 并记录原始
+JSON Pointer/UTF-8 字节/Unicode 行列；接受注释与尾随逗号，重复键先于合并拒绝。
+严格 JSON 的 HTTP、机器清单、ABI 等入口维持各自现有协议解析。
 不依赖host、agent或TUI，不创建Runtime，不读取文件、环境变量或远程引用。
 
 Schema是结构约束与字段说明的唯一来源。Rust从serde类型和文档注释生成；

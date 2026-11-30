@@ -114,10 +114,19 @@ impl CompiledDefinition {
     /// 校验实例，错误只包含指针和约束位置，不格式化原始值。
     pub fn validate(&self, value: &Value) -> Result<()> {
         if let Some(error) = self.validator.iter_errors(value).next() {
+            let mut pointer = error.instance_path().to_string();
+            // additionalProperties 的实例位置是父对象，文本诊断应指向实际未知键。
+            if let jsonschema::error::ValidationErrorKind::AdditionalProperties { unexpected } =
+                error.kind()
+                && let Some(key) = unexpected.first()
+            {
+                pointer.push('/');
+                pointer.push_str(&key.replace('~', "~0").replace('/', "~1"));
+            }
             return Err(Error::at(
                 ErrorKind::InvalidValue,
                 &self.id,
-                &error.instance_path().to_string(),
+                &pointer,
                 &error.schema_path().to_string(),
             ));
         }
