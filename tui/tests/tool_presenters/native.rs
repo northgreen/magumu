@@ -89,6 +89,7 @@ path="module.rs"
 composition_native={{path={:?}}}
 composition_compat={{path={:?}}}
 magumu_tool_presenter={{path={:?}}}
+magumu_syntax_engine={{path={:?}}}
 [profile.dev]
 debug=0
 incremental=false
@@ -96,7 +97,8 @@ incremental=false
         artifacts.package,
         root.join("compat-native"),
         root.join("compat"),
-        root.join("tool-presenter")
+        root.join("tool-presenter"),
+        root.join("syntax-engine"),
     );
     std::fs::write(directory.join("Cargo.toml"), manifest).unwrap();
     std::fs::write(directory.join("module.rs"), source).unwrap();

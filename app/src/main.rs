@@ -403,9 +403,17 @@ async fn run() -> Result<()> {
             (Journal::memory(), Snapshot::default())
         };
         let _registrations = tools.builtins()?;
-        mcp_runtime = Some(
-            magumu::mcp::install(&application, tools.clone(), configuration.mcp().await?).await?,
-        );
+        let mcp_settings = configuration.mcp().await?;
+        // 源码运行无需安装可选模块；显式服务器配置仍须完整验证官方来源。
+        let mcp_available = match magumu::distribution::Installation::current() {
+            Ok(_) => true,
+            Err(magumu::distribution::Error::NotInstalled(_)) => !mcp_settings.servers.is_empty(),
+            Err(error) => return Err(Error::Configuration(error.to_string())),
+        };
+        if mcp_available {
+            mcp_runtime =
+                Some(magumu::mcp::install(&application, tools.clone(), mcp_settings).await?);
+        }
         let default_role = config.default_role()?.name.clone();
         let default_workspace = workspace.clone();
         let manifests = config.components.clone();
@@ -583,12 +591,14 @@ async fn run() -> Result<()> {
                         )
                         .await?;
                         sources::commands::install(&setup_application, &parent).await?;
-                        magumu::mcp::commands::install(
-                            &setup_application,
-                            &parent,
-                            skill_client.clone(),
-                        )
-                        .await?;
+                        if mcp_available {
+                            magumu::mcp::commands::install(
+                                &setup_application,
+                                &parent,
+                                skill_client.clone(),
+                            )
+                            .await?;
+                        }
                         sources::prompts::commands::install(
                             &setup_application,
                             &parent,

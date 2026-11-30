@@ -3,6 +3,9 @@ use super::{fixture::Fixture, native};
 use composition_compat::{ComponentValue, Error, ExportObject, ObjectRef, Value};
 use composition_host::{ComponentAssembly, InstalledComponent, Scope};
 use composition_native::NativeLibrary;
+use magumu_syntax_engine::presenter::{
+    ToolPresenter as FullToolPresenter, ToolPresenterInputs as FullToolPresenterInputs,
+};
 use magumu_tui::components::{
     Document,
     tool_presenters::{
@@ -58,7 +61,7 @@ async fn install(fixture: &Fixture, library: &NativeLibrary, external: bool) -> 
         scope.close().await.unwrap();
         prepared
     } else {
-        ToolPresenter::prepare(ToolPresenterInputs {}).unwrap()
+        FullToolPresenter::prepare(FullToolPresenterInputs {}).unwrap()
     };
     assert!(prepared.dependencies().is_empty());
     assert_eq!(
@@ -146,7 +149,7 @@ async fn exercise(library: &NativeLibrary, external: bool) -> Vec<serde_json::Va
             execution.arguments = arguments;
             execution.output = Some(output);
             let input = request(execution, mode);
-            let expected = ToolPresenter::default()
+            let expected = FullToolPresenter::default()
                 .project(input.clone())
                 .await
                 .unwrap();

@@ -7,7 +7,9 @@
     "magumu_tool_presenter_module",
     "magumu_theme_module",
     "magumu_syntax_module",
-    "magumu_vcs_module"
+    "magumu_vcs_module",
+    "magumu_mcp_module",
+    "magumu_acp_module"
   ],
   "binaries": ["magumu", "magumu-diagram-worker"],
   "modules": [
@@ -29,6 +31,14 @@
     },
     {
       "name": "magumu_vcs_module", "role": "vcs",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+    },
+    {
+      "name": "magumu_mcp_module", "role": "mcp",
+      "interface": {"namespace": "composition", "name": "component_module", "major": 1}
+    },
+    {
+      "name": "magumu_acp_module", "role": "acp",
       "interface": {"namespace": "composition", "name": "component_module", "major": 1}
     }
   ],

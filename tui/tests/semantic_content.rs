@@ -12,13 +12,26 @@ use serde_json::json;
 use std::{collections::BTreeMap, rc::Rc};
 
 async fn frame(desktop: &DesktopSession) -> Buffer {
-    desktop
-        .dispatch(InputAction::Prepare {
-            width: 140,
-            height: 55,
-        })
-        .await
-        .unwrap();
+    let changes = desktop.subscribe();
+    // 正式组件可在await期间发布目录；按生产循环消费失效通知，
+    // 保留每轮Prepare自身的全部预算，只绘制已经收敛的候选。
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let before = *changes.borrow();
+            desktop
+                .dispatch(InputAction::Prepare {
+                    width: 140,
+                    height: 55,
+                })
+                .await
+                .unwrap();
+            if *changes.borrow() == before {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("真实内容准备必须在有界时间内收敛");
     let mut terminal = Terminal::new(TestBackend::new(140, 55)).unwrap();
     terminal.draw(|frame| desktop.draw(frame)).unwrap();
     terminal.backend().buffer().clone()
@@ -34,7 +47,15 @@ fn cell<'a>(cells: &'a Buffer, label: &str) -> &'a ratatui::buffer::Cell {
             }
         }
     }
-    panic!("未显示内置内容：{label}")
+    let visible = (0..cells.area.height)
+        .map(|y| {
+            (0..cells.area.width)
+                .map(|x| cells[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    panic!("未显示内置内容：{label}\n{visible}")
 }
 #[tokio::test]
 async fn theme_recolors_real_conversation_code_cards_and_tools_without_reprojection_or_layout() {
@@ -43,16 +64,25 @@ async fn theme_recolors_real_conversation_code_cards_and_tools_without_reproject
 
 async fn scenario() {
     let app = Application::new();
+    let dir = tempfile::tempdir().unwrap();
+    let tools = Tools::in_application(app.clone());
+    let _registrations = tools
+        .builtins_with_attachments(AttachmentStore::new(dir.path().join("attachments")))
+        .unwrap();
+    let read_spec = tools
+        .snapshot()
+        .into_iter()
+        .find(|spec| spec.name == "fs.read")
+        .unwrap();
     let client = start_in_application(
         app.clone(),
         Config::demo(),
         BTreeMap::from([("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
-        Tools::in_application(app.clone()),
+        tools,
         Journal::memory(),
         Snapshot::default(),
     )
     .unwrap();
-    let dir = tempfile::tempdir().unwrap();
     let agent = client
         .command(Command::CreateAgent {
             name: "semantic".into(),
@@ -62,10 +92,26 @@ async fn scenario() {
         })
         .await
         .unwrap();
+    app.install::<magumu_syntax_engine::Syntax>(magumu_syntax_engine::SyntaxInputs {})
+        .await
+        .unwrap();
+    app.install::<magumu_syntax_engine::presenter::ToolPresenter>(
+        magumu_syntax_engine::presenter::ToolPresenterInputs {},
+    )
+    .await
+    .unwrap();
     let desktop = DesktopSession::mount(&client, Bindings::default())
         .await
         .unwrap();
     let mut state = client.snapshot().await.unwrap();
+    assert!(
+        state
+            .catalog
+            .iter()
+            .any(|spec| { spec.name == read_spec.name && spec.generation == read_spec.generation }),
+        "真实Snapshot必须携带fs.read当前代次目录：{:?}",
+        state.catalog
+    );
     let session = state.agents[&agent].session;
     let mut assistant = Message::text(
         "assistant",
@@ -88,8 +134,8 @@ async fn scenario() {
         id: "semantic-call".into(),
         run: 900,
         agent,
-        tool_session: None,
-        tool_generation: 1,
+        tool_session: Some(app.instance_id().into()),
+        tool_generation: read_spec.generation,
         approval: None,
         name: "fs.read".into(),
         arguments: json!({"path":"sample.rs"}),
@@ -119,6 +165,9 @@ async fn scenario() {
     // 先使组件目录、内容与主题提供者观察进入稳定状态
     frame(&desktop).await;
     let inspected = desktop.inspect().await.unwrap();
+    for buffer in &inspected.buffers {
+        assert!(!buffer.text.contains("展示回退"), "{}", buffer.text);
+    }
     let buffer = inspected
         .buffers
         .iter()

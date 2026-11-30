@@ -1,6 +1,7 @@
 //! 官方语法实现；Tree-sitter 与全部 grammar 只进入外置模块。
 #![deny(missing_docs)]
 mod highlight;
+pub mod presenter;
 // 语义行构造保持同一来源，既不复制投影方法，也不引入 TUI。
 #[path = "../../tool-presenter/src/text.rs"]
 #[allow(dead_code)]

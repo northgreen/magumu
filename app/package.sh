@@ -45,7 +45,8 @@ print(int(sys.stdin.readlines()[-1].split()[3]))
         diagram-worker/src/lib.rs diagram-worker/src/main.rs \
         language-lua/src/lib.rs tool-presenter-module/src/lib.rs \
         theme-module/src/lib.rs syntax-engine/src/lib.rs syntax-module/src/lib.rs \
-        vcs-provider/src/lib.rs vcs-module/src/lib.rs
+        vcs-provider/src/lib.rs vcs-module/src/lib.rs \
+        mcp-module/src/lib.rs acp-module/src/lib.rs
     python3 -c "
 import json, subprocess, sys
 with open(\"app/distribution.json\") as stream:
