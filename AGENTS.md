@@ -91,4 +91,11 @@ AST结构规则位于rules/，正反例与诊断快照位于rule-tests/，配置
 
 用户文档及角色提示词文档统一使用中文，保留代码标识符、命令、配置字段名和必要的协议原文。文档应描述当前实现，不保存过程汇报
 
-应用与独立Keymap配置均为严格无版本JSON，拒绝根version及Provider.adapter_version。Provider按实际发布的Adapter名称唯一解析major，同名多major明确报歧义；组件目标、机器发布物、ABI与contract保留协议版本。providers定义连接策略和Model预算；样例与测试同步迁移。模型测试只用本地回环服务器，密钥只引用环境变量，日志默认位于项目之外的用户状态目录
+应用与独立Keymap配置使用无版本JSONC，支持行块注释和尾随逗号，严格拒绝
+重复键、未知字段、非法null、根version及Provider.adapter_version。
+统一文本边界位于composition_config::ParsedDocument；机器发布物/HTTP/ABI的
+JSON保持严格。标准config和keys均支持.jsonc/.json唯一候选，双文件报歧义。
+Provider按实际发布的Adapter名称唯一解析major，同名多major明确报歧义；
+组件目标、机器发布物、ABI与contract保留协议版本。providers定义连接策略和
+Model预算；样例与测试同步迁移。模型测试只用本地回环服务器，密钥只引用
+环境变量，日志默认位于项目之外的用户状态目录

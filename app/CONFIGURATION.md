@@ -1,6 +1,10 @@
 # 配置与项目指令
 
-应用采用严格无版本 JSON。本文描述 2026 年的当前格式；配置、会话状态和缓存是三个独立目录
+应用采用无版本 JSONC。本文描述 2026 年的当前格式；配置、会话状态和缓存是三个独立目录
+
+用户配置与 Keymap 接受 `//` 行注释、`/* ... */` 块注释及对象/数组的
+尾随逗号，字符串内的注释符号保持原文。字段类型、重复键及 null 规则保持严格。
+外部 HTTP、机器发布清单、Schema 产物、Journal 与 ABI 的 JSON 边界沿用严格 JSON
 
 根`theme`字段支持严格的`theme/color_mode/overrides`结构，详细字段见[主题指南](../tui/THEMES.md)。分层时同名高亮assignment整体替换，其他对象仍递归合并；来源按`/theme/overrides/groups/组名`显示胜出文件，颜色与链接由展示装配一次完整编译
 
@@ -25,17 +29,31 @@
 自动模式按以下顺序加载：
 
 1. 内置离线默认值
-2. 配置目录的 `config.json`
-3. 明确批准的项目根下 `.magumu/config.json`
+2. 配置目录的 `config.jsonc` 或 `config.json`
+3. 明确批准的项目根下 `.magumu/config.jsonc` 或 `.magumu/config.json`
 4. 本次 CLI 选项：工作区、Journal、日志和按键等
 
 项目配置和指令默认不读。`--trust-project` 明确批准当前工作树的项目来源，仅对本进程有效；项目 JSON 或 AGENTS.md 不能自行授予信任。Git linked worktree 与 jj workspace 各有独立边界，另一个工作树不会继承当前批准
 
 `--config FILE` 优先于 `MAGUMU_CONFIG`。任一显式选择存在时，它是唯一外部配置文件，不混入自动全局/项目配置。显式文件不存在或损坏直接失败；自动文件缺失可跳过，存在但损坏同样失败
 
+自动模式每层只选择一个候选；同目录同时出现 `config.jsonc` 与
+`config.json` 会明确报歧义。显式 `--config` 可以直接选择其中一个。
+两个扩展名使用同一 JSONC 解析边界，文件名扩展本身没有字段语义
+
+Keymap 自动选择平台配置目录的 `keys.jsonc` 或 `keys.json`，双文件同样报歧义。
+显式 `--keys FILE` 优先；自动来源缺失采用内置键位，现存损坏文件及显式文件
+缺失均使启动失败。项目目录没有隐式 Keymap 入口；项目文件须由可信用户用
+`--keys` 明确选择。相对 `--keys` 与 `--config` 路径均按启动目录解释
+
 对象递归合并，数组整体替换。例如后层 `roles` 会替换前层全部角色，`tools: []` 明确清空工具；`roles: []` 则违反至少一个角色的约束。省略表示继承；null 只允许在明确可空的字段，例如 `timeouts.read_idle_ms: null` 表示无限等待，不表示继承或删除
 
 全部 JSON 对象（包括开放 `options`）拒绝重复键。固定结构拒绝未知字段；开放 options/parameters 的键由对应 Adapter/Backend 解释。每层先做结构与版本校验，不允许后续覆盖掩盖未知字段或非法 null。最终执行角色、Provider、模型、工具白名单和预算等跨字段校验
+
+文本及 Schema 错误包含文件路径、JSON Pointer、原始行列与明确原因。
+行列从 1 起算，列按 Unicode 标量计数；字节偏移按 UTF-8 计数。
+CRLF 作为一次换行，注释和尾随逗号计入原始位置。编辑器 LSP 的列按
+UTF-16 计数，因此含补充平面字符的列值应按各自单位解读
 
 每份文件的 `components[].path` 与 `roles[].system_prompt_file` 先按该来源文件目录解析，再参与合并。CLI 相对路径仍相对启动目录，不因 `--workspace` 改变。自动来源的符号链接不能逃逸已批准根；提示词也受该根限制
 
@@ -213,7 +231,32 @@ check、schema与docs均为离线静态操作，环境凭据缺失仍可校验�
 ```
 
 这里只展示关联字段，不是完整可运行配置，其余字段参考 app/config.example.json。
-也可以用编辑器json.schemas关联，不修改配置文件。
+也可以用编辑器的关联设置：
+
+```json
+{
+  "files.associations": {
+    "**/magumu/config.json": "jsonc",
+    "**/magumu/config.jsonc": "jsonc",
+    "**/.magumu/config.json": "jsonc",
+    "**/.magumu/config.jsonc": "jsonc",
+    "**/magumu/keys.json": "jsonc",
+    "**/magumu/keys.jsonc": "jsonc"
+  },
+  "json.schemas": [
+    {
+      "fileMatch": ["**/magumu/config.json*", "**/.magumu/config.json*"],
+      "url": "./config.schema.json"
+    },
+    {
+      "fileMatch": ["**/magumu/keys.json*"],
+      "url": "./keymap.schema.json"
+    }
+  ]
+}
+```
+
+自定义文件名可通过 `$schema` 和编辑器语言模式 `jsonc` 明确关联。
 JSONLS据Schema显示属性补全、悬浮说明、默认值提示和静态诊断。
 
 $schema仅是编辑器元数据，运行时不会访问该URI或据此加载代码。
