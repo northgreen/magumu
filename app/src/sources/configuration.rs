@@ -2,7 +2,10 @@
 //!
 //! 每层依赖受信文件读取与 Config 校验；路径先按声明文件解析，再合并
 //! 只合并已出现的键；数组整体替换，null 保留给严格类型检查
-use super::{SourceError, SourceErrorKind, SourceResult, UserDirectories, files::read_text};
+use super::{
+    SourceError, SourceErrorKind, SourceResult, UserDirectories,
+    files::{read_raw_text, read_text},
+};
 use crate::configuration::discovery;
 use magumu_agent::Config;
 use serde_json::Value;
@@ -20,7 +23,7 @@ pub struct ConfigSelection {
     pub environment: Option<PathBuf>,
     /// 全局配置来源目录；不在加载过程中创建目录
     pub directories: UserDirectories,
-    /// 自动模式下寻找 .magumu/config.json 的项目根
+    /// 自动模式下寻找 .magumu/config.jsonc 或 config.json 的项目根
     pub project: PathBuf,
     /// 是否允许读取项目配置，由可信 CLI 决定
     pub project_trusted: bool,
@@ -50,6 +53,7 @@ pub struct ConfigSnapshot {
     pub sources: Vec<ConfigSource>,
     /// JSON Pointer 到胜出来源文件，值永不包含配置正文或密钥。
     pub winners: BTreeMap<String, PathBuf>,
+    documents: BTreeMap<PathBuf, composition_config::ParsedDocument>,
 }
 impl ConfigSnapshot {
     /// 返回无网络、无文件读取的内置演示配置及对应来源
@@ -68,6 +72,7 @@ impl ConfigSnapshot {
             document: value.clone(),
             config,
             winners,
+            documents: BTreeMap::new(),
             sources: vec![ConfigSource {
                 path: PathBuf::from("<builtin>"),
                 logical_path: PathBuf::from("<builtin>"),
@@ -99,14 +104,14 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
         merged = load_layer(path, base, &mut state, merge_policy)?;
     } else {
         apply_optional(
-            &selection.directories.config.join("config.json"),
+            &super::selection::standard(&selection.directories.config, "config")?,
             &selection.directories.config,
             &mut merged,
             &mut state,
             merge_policy,
         )?;
-        let path = selection.project.join(".magumu/config.json");
         if selection.project_trusted {
+            let path = super::selection::standard(&selection.project.join(".magumu"), "config")?;
             apply_optional(
                 &path,
                 &selection.project,
@@ -115,6 +120,7 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
                 merge_policy,
             )?;
         } else {
+            let path = selection.project.join(".magumu/config.jsonc");
             state.sources.push(ConfigSource {
                 logical_path: path.clone(),
                 path,
@@ -124,10 +130,12 @@ pub fn load_config(selection: &ConfigSelection) -> SourceResult<ConfigSnapshot> 
             });
         }
     }
-    validate_document(&merged, Path::new("effective-config"), true)?;
+    validate_document(&merged, true, &state)?;
     state.document = merged.clone();
-    state.config = decode(&merged, Path::new("effective-config"))?;
+    state.config = decode(&merged, &state)?;
     load_prompts(&mut state)?;
+    // 原始解析树只在启动校验期间用于诊断，冻结快照仅保留有效文档。
+    state.documents.clear();
     Ok(state)
 }
 fn apply_optional(
@@ -154,9 +162,9 @@ fn apply_optional(
     // 每层做结构检查，禁止覆盖掩盖未知字段或非法 null；跨字段约束在最终合成后检查。
     let mut candidate = merged.clone();
     policy.merge(&mut candidate, layer);
-    validate_document(&candidate, path, false)?;
+    validate_document(&candidate, false, state)?;
     let _: Config = serde_json::from_value(discovery::startup_document(&candidate))
-        .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))?;
+        .map_err(|_| source_failure(state, "", "typed configuration decode failed"))?;
     *merged = candidate;
     Ok(())
 }
@@ -166,30 +174,40 @@ fn load_layer(
     state: &mut ConfigSnapshot,
     policy: &composition_config::MergePolicy,
 ) -> SourceResult<Value> {
-    let (text, canonical) = read_text(path, root)?;
-    let mut layer = Config::parse_document(&text)
-        .map_err(|_| SourceError::new(SourceErrorKind::InvalidJson, path))?;
+    let (text, canonical) = read_raw_text(path, root)?;
+    let parsed = composition_config::ParsedDocument::parse(&text)
+        .map_err(|error| SourceError::document(SourceErrorKind::InvalidJson, path, error))?;
+    let mut layer = parsed.value().clone();
     if !layer.is_object() {
-        return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
-    }
-    if layer.get("version").is_some() {
-        return Err(SourceError::new(
-            SourceErrorKind::RemovedConfigVersion,
+        return Err(SourceError::document(
+            SourceErrorKind::InvalidConfig,
             path,
+            parsed.error("", "configuration must be an object"),
         ));
     }
-    if layer
+    if layer.get("version").is_some() {
+        return Err(SourceError::document(
+            SourceErrorKind::RemovedConfigVersion,
+            path,
+            parsed.error("/version", "请删除配置根字段 version"),
+        ));
+    }
+    if let Some(index) = layer
         .get("providers")
         .and_then(Value::as_array)
-        .is_some_and(|providers| {
+        .and_then(|providers| {
             providers
                 .iter()
-                .any(|provider| provider.get("adapter_version").is_some())
+                .position(|provider| provider.get("adapter_version").is_some())
         })
     {
-        return Err(SourceError::new(
+        return Err(SourceError::document(
             SourceErrorKind::RemovedAdapterVersion,
             path,
+            parsed.error(
+                &format!("/providers/{index}/adapter_version"),
+                "请删除Provider字段 adapter_version",
+            ),
         ));
     }
     // 仅供编辑器关联：运行时既不下载URI，也不把它解释成加载指令。
@@ -204,39 +222,73 @@ fn load_layer(
                 && !reference.chars().any(char::is_control)
         })
     {
-        return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
+        return Err(SourceError::document(
+            SourceErrorKind::InvalidConfig,
+            path,
+            parsed.error("/$schema", "schema reference must be a nonempty URI"),
+        ));
     }
     let base = canonical.parent().expect("file has parent");
     resolve_paths(&mut layer, base)?;
     record_winners(&layer, "", &canonical, &mut state.winners, policy);
     state.sources.push(ConfigSource {
-        path: canonical,
+        path: canonical.clone(),
         logical_path: path.into(),
         status: "loaded".into(),
         digest: digest(text.as_bytes()),
         trusted_root: root.into(),
     });
+    state.documents.insert(canonical, parsed);
     Ok(layer)
 }
-fn decode(value: &Value, path: &Path) -> SourceResult<Config> {
-    Config::parse(&discovery::startup_document(value).to_string())
-        .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
+fn decode(value: &Value, state: &ConfigSnapshot) -> SourceResult<Config> {
+    Config::from_document(discovery::startup_document(value))
+        .map_err(|_| source_failure(state, "", "typed configuration validation failed"))
 }
-fn validate_document(value: &Value, path: &Path, final_layer: bool) -> SourceResult<()> {
-    discovery::catalog(value)
-        .and_then(|catalog| {
-            if final_layer {
-                catalog.compile()
-            } else {
-                catalog.compile_layer()
+fn source_failure(state: &ConfigSnapshot, pointer: &str, reason: &str) -> SourceError {
+    if let Some(source) = state
+        .sources
+        .iter()
+        .rev()
+        .find(|source| source.status == "loaded")
+        && let Some(document) = state.documents.get(&source.path)
+    {
+        return SourceError::document(
+            SourceErrorKind::InvalidConfig,
+            &source.path,
+            document.error(pointer, reason),
+        );
+    }
+    SourceError::new(SourceErrorKind::InvalidConfig, Path::new("<builtin>"))
+}
+fn validate_document(value: &Value, final_layer: bool, state: &ConfigSnapshot) -> SourceResult<()> {
+    let catalog = discovery::catalog(value)
+        .map_err(|_| source_failure(state, "", "configuration discovery failed"))?;
+    let definition = if final_layer {
+        catalog.compile()
+    } else {
+        catalog.compile_layer()
+    }
+    .map_err(|_| source_failure(state, "", "schema compilation failed"))?;
+    definition.validate(value).map_err(|error| {
+        let mut pointer = error.pointer.as_str();
+        loop {
+            if let Some(source) = state.winners.get(pointer)
+                && let Some(document) = state.documents.get(source)
+            {
+                return SourceError::document(
+                    SourceErrorKind::InvalidConfig,
+                    source,
+                    document.error(&error.pointer, error.constraint),
+                );
             }
-        })
-        .and_then(|definition| {
-            definition
-                .validate(value)
-                .map_err(|error| magumu_agent::Error::Configuration(error.to_string()))
-        })
-        .map_err(|_| SourceError::new(SourceErrorKind::InvalidConfig, path))
+            let Some((parent, _)) = pointer.rsplit_once('/') else {
+                break;
+            };
+            pointer = parent;
+        }
+        source_failure(state, &error.pointer, &error.constraint)
+    })
 }
 
 fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {

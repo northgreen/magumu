@@ -54,17 +54,34 @@ pub struct SourceError {
     pub kind: SourceErrorKind,
     /// 失败来源或边界的路径
     pub path: PathBuf,
+    /// 配置文本错误的原位置及固定原因；文件系统错误为空。
+    pub diagnostic: Option<composition_config::DocumentError>,
 }
 impl SourceError {
     pub(super) fn new(kind: SourceErrorKind, path: &Path) -> Self {
         Self {
             kind,
             path: path.into(),
+            diagnostic: None,
+        }
+    }
+    pub(super) fn document(
+        kind: SourceErrorKind,
+        path: &Path,
+        diagnostic: composition_config::DocumentError,
+    ) -> Self {
+        Self {
+            kind,
+            path: path.into(),
+            diagnostic: Some(diagnostic),
         }
     }
 }
 impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(diagnostic) = &self.diagnostic {
+            return write!(f, "{}:{diagnostic}", self.path.display());
+        }
         match self.kind {
             SourceErrorKind::RemovedConfigVersion => {
                 return write!(f, "请删除配置根字段 version: {}", self.path.display());
@@ -98,14 +115,42 @@ fn io_error(path: &Path, error: std::io::Error) -> SourceError {
 /// `root` 是宿主已批准的边界。符号链接只能留在该边界内。
 /// 此合作式边界不声称抵御恶意进程同时改写目录的 TOCTOU 攻击。
 pub(super) fn read_text(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
-    let canonical = trusted_path(path, root)?;
-    let bytes = read_bounded(&canonical)?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| SourceError::new(SourceErrorKind::InvalidEncoding, path))?;
+    let (text, canonical) = read_raw_text(path, root)?;
     Ok((
         text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned(),
         canonical,
     ))
+}
+/// 配置保留 BOM 和全部原始换行，以便报告真实字节位置。
+pub(crate) fn read_explicit_configuration(path: &Path) -> SourceResult<String> {
+    let root = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    read_raw_text(path, root).map(|(text, _)| text)
+}
+/// 受信配置来源读取，保留原始文本坐标。
+pub(super) fn read_raw_text(path: &Path, root: &Path) -> SourceResult<(String, PathBuf)> {
+    let canonical = trusted_path(path, root)?;
+    let bytes = read_bounded(&canonical)?;
+    let text = String::from_utf8(bytes).map_err(|error| {
+        let offset = error.utf8_error().valid_up_to();
+        let prefix = std::str::from_utf8(&error.as_bytes()[..offset]).expect("valid prefix");
+        SourceError::document(
+            SourceErrorKind::InvalidEncoding,
+            path,
+            composition_config::DocumentError {
+                pointer: String::new(),
+                reason: "invalid UTF-8".into(),
+                position: composition_config::Position {
+                    offset,
+                    line: prefix.bytes().filter(|b| *b == b'\n').count() + 1,
+                    column: prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1,
+                },
+            },
+        )
+    })?;
+    Ok((text, canonical))
 }
 pub(super) fn trusted_path(path: &Path, root: &Path) -> SourceResult<PathBuf> {
     if path.to_str().is_none() || root.to_str().is_none() {

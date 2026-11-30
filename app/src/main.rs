@@ -84,7 +84,7 @@ async fn run() -> Result<()> {
     let mut workspace = std::env::current_dir()?;
     let mut journal_path = None;
     let mut memory = false;
-    let mut bindings = magumu_tui::Bindings::default();
+    let mut keys_path = None;
     let mut headless = false;
     let mut acp_stdio = false;
     let mut external_agent = None;
@@ -135,10 +135,10 @@ async fn run() -> Result<()> {
             }
             "--no-log" => no_log = true,
             "--keys" => {
-                bindings = configuration::parse_keymap(&std::fs::read_to_string(
+                keys_path = Some(PathBuf::from(
                     args.next()
                         .ok_or_else(|| Error::Configuration("--keys path".into()))?,
-                )?)?
+                ));
             }
             "--memory" => memory = true,
             "--config" => {
@@ -207,6 +207,7 @@ async fn run() -> Result<()> {
     }
     .validate()?;
     let directories = UserDirectories::discover()?;
+    let mut bindings = sources::load_keymap(keys_path.as_deref(), &directories)?;
     if model_command.is_none() && !memory && journal_path.is_none() {
         sources::migration::require_migration(&directories.state)?;
     }

@@ -7,12 +7,15 @@ mod configuration;
 pub mod context;
 pub(crate) mod files;
 mod instructions;
+mod keymap;
 /// 显式本地化资源的来源与可信文件读取。
 pub mod localization;
 /// 显式旧产品数据迁移，默认只预览。
 pub mod migration;
 pub mod model_prompts;
 mod paths;
+mod selection;
+pub use keymap::load_keymap;
 pub mod prompts;
 pub mod service;
 pub mod skills;

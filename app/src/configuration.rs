@@ -174,24 +174,21 @@ pub fn parse_keymap(text: &str) -> Result<magumu_tui::Bindings> {
 fn check_standalone(options: &Options) -> Result<()> {
     let id = options.component.as_deref().ok_or_else(usage)?;
     let path = options.configuration.as_deref().ok_or_else(usage)?;
-    let bytes = discovery::read_document(path)?;
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| Error::Configuration("配置不是 UTF-8".into()))?;
+    let text = sources::files::read_explicit_configuration(path)?;
     if id == "keymap" {
-        parse_keymap(text)
+        parse_keymap(&text)
             .map_err(|error| Error::Configuration(format!("{}: {error}", path.display())))?;
         println!("配置校验通过");
         return Ok(());
     }
-    let parsed = composition_config::ParsedDocument::parse(text)
+    let parsed = composition_config::ParsedDocument::parse(&text)
         .map_err(|error| Error::Configuration(format!("{}:{error}", path.display())))?;
-    let value = parsed.value().clone();
     Catalog::builtin()?
         .definition(id)
         .expect("standalone declaration")
         .compile()
         .map_err(configuration_error)?
-        .validate(&value)
+        .validate(parsed.value())
         .map_err(|error| {
             Error::Configuration(format!(
                 "{}:{}",
@@ -199,14 +196,16 @@ fn check_standalone(options: &Options) -> Result<()> {
                 parsed.error(&error.pointer, error.constraint)
             ))
         })?;
-    match id {
-        "startup" => {
-            serde_json::from_value::<LaunchSettings>(value)
-                .map_err(|_| Error::Configuration("启动设置无效".into()))?
-                .validate()?;
-        }
-        _ => unreachable!("standalone selected"),
-    }
+    parsed
+        .decode::<LaunchSettings>()
+        .map_err(|_| {
+            Error::Configuration(format!(
+                "{}:{}",
+                path.display(),
+                parsed.error("", "invalid startup settings")
+            ))
+        })?
+        .validate()?;
     println!("配置校验通过");
     Ok(())
 }
