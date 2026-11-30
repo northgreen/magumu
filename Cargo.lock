@@ -2119,6 +2119,7 @@ dependencies = [
  "magumu_mcp_protocol",
  "magumu_tool_presenter",
  "magumu_tui",
+ "proptest",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",

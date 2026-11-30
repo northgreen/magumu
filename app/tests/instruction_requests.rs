@@ -91,6 +91,37 @@ async fn completed(client: &Client, task: Id) -> Snapshot {
     .await
     .unwrap()
 }
+
+async fn install_prompt_host(
+    app: &Application,
+    global: &Path,
+    project: &Path,
+    store: InstructionStore,
+    config: &ConfigSnapshot,
+) {
+    sources::service::install(
+        app,
+        store,
+        sources::service::ConfigInventory {
+            sources: vec![],
+            winners: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let scope = ProjectScope::discover(project, project, true).unwrap();
+    let skills =
+        sources::skills::SkillCatalog::open(global.into(), scope.clone(), Default::default())
+            .unwrap();
+    sources::skills::service::install(app, skills)
+        .await
+        .unwrap();
+    let model_prompts =
+        sources::model_prompts::ModelPrompts::new(global.into(), scope, config).unwrap();
+    sources::context::install_with_runtime(app, Some(model_prompts), "en-US".into())
+        .await
+        .unwrap();
+}
 #[tokio::test(flavor = "current_thread")]
 async fn reload_changes_next_http_request_and_not_in_flight_request_record() {
     tokio::task::LocalSet::new()
@@ -142,7 +173,7 @@ async fn actual_requests(file_role: bool) {
         captured.send(read_request(&mut first).await).await.unwrap();
         wait.await.unwrap();
         respond(&mut first).await;
-        for _ in 0..5 {
+        for _ in 0..if file_role { 5 } else { 6 } {
             let (mut stream, _) = listener.accept().await.unwrap();
             captured
                 .send(read_request(&mut stream).await)
@@ -153,27 +184,8 @@ async fn actual_requests(file_role: bool) {
     });
     let app = Application::new();
     app.start().await.unwrap();
-    sources::service::install(
-        &app,
-        store.clone(),
-        sources::service::ConfigInventory {
-            sources: vec![],
-            winners: vec![],
-        },
-    )
-    .await
-    .unwrap();
-    let skills = sources::skills::SkillCatalog::open(
-        global.clone(),
-        ProjectScope::discover(&project, &project, true).unwrap(),
-        Default::default(),
-    )
-    .unwrap();
-    sources::skills::service::install(&app, skills)
-        .await
-        .unwrap();
-    sources::context::install(&app).await.unwrap();
     let mut config = Config::demo();
+    config.agent.runtime_time = Some(std::time::UNIX_EPOCH + Duration::from_secs(1_796_006_400));
     config.roles.truncate(1);
     config.roles[0].name = "custom-interactive".into();
     config.roles[0].system_prompt = "ROLE_SECTION".into();
@@ -186,7 +198,49 @@ async fn actual_requests(file_role: bool) {
         let config_file = temp.path().join("config.json");
         write(&config_file, &serde_json::to_string(&config).unwrap());
         config = Config::load(&config_file).unwrap();
+        config.agent.runtime_time =
+            Some(std::time::UNIX_EPOCH + Duration::from_secs(1_796_006_400));
     }
+    config.providers = serde_json::from_value(serde_json::json!([{
+        "name": "loopback",
+        "adapter": "openai-chat-completions",
+        "endpoint": endpoint,
+        "models": [{
+            "name": "main",
+            "model": "local-test",
+            "context_length": 128000,
+            "output_reserve": 1024
+        }]
+    }]))
+    .unwrap();
+    let mut mirror = config.providers[0].clone();
+    mirror.name = "mirror".into();
+    config.providers.push(mirror);
+    let expected_model_layer = if file_role {
+        let model_file = project.join("model-prompts/explicit.md");
+        write(&model_file, "EXPLICIT_MODEL_LAYER");
+        config.providers[0].models[0].prompt_file = Some(model_file);
+        let config_file = temp.path().join("model-override-config.json");
+        config.roles[0].system_prompt.clear();
+        write(&config_file, &serde_json::to_string(&config).unwrap());
+        config = Config::load(&config_file).unwrap();
+        config.agent.runtime_time =
+            Some(std::time::UNIX_EPOCH + Duration::from_secs(1_796_006_400));
+        "EXPLICIT_MODEL_LAYER"
+    } else {
+        "PROJECT_MODEL_LAYER"
+    };
+    let mut source_config = ConfigSnapshot::demo();
+    source_config.config = config.clone();
+    write(
+        &project.join(".magumu/model-prompts/local-test.md"),
+        "PROJECT_MODEL_LAYER",
+    );
+    write(
+        &global.join("model-prompts/local-test.md"),
+        "GLOBAL_MODEL_SHADOWED",
+    );
+    install_prompt_host(&app, &global, &project, store, &source_config).await;
     let restored_config = config.clone();
     let role = config.roles[0].name.clone();
     let model = HttpModel::new(&HttpModelSettings {
@@ -197,7 +251,11 @@ async fn actual_requests(file_role: bool) {
         timeouts: ModelTimeouts::default(),
     })
     .unwrap();
-    let models: Models = BTreeMap::from([("loopback".into(), Rc::new(model) as Rc<dyn Model>)]);
+    let model = Rc::new(model) as Rc<dyn Model>;
+    let models: Models = BTreeMap::from([
+        ("loopback/main".into(), model.clone()),
+        ("mirror/main".into(), model),
+    ]);
     let restored_models = models.clone();
     let tools = Tools::in_application(app.clone());
     let journal_path = temp.path().join("state/journal.jsonl");
@@ -208,7 +266,7 @@ async fn actual_requests(file_role: bool) {
         .command(Command::CreateAgent {
             name: "synthetic".into(),
             role: role.clone(),
-            model: "loopback".into(),
+            model: "loopback/main".into(),
             workspace: project.clone(),
         })
         .await
@@ -229,6 +287,29 @@ async fn actual_requests(file_role: bool) {
         .unwrap();
     let old_system = first["messages"][0]["content"].as_str().unwrap().to_owned();
     assert_eq!(&old_system, preview_system);
+    assert!(old_system.contains(expected_model_layer));
+    assert!(!old_system.contains("GLOBAL_MODEL_SHADOWED"));
+    let runtime = first["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(runtime.contains("en-US"));
+    assert!(runtime.contains("local-test"));
+    assert!(runtime.contains("loopback"));
+    assert!(runtime.contains("GMT"));
+    assert!(runtime.contains("Mon, 30 Nov 2026 02:40:00 GMT"));
+    assert!(runtime.contains(project.to_str().unwrap()));
+    assert!(!old_system.contains("GMT"));
+    let preview_runtime = &preview
+        .request
+        .as_ref()
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .content;
+    for field in ["en-US", "local-test", "loopback", "GMT"] {
+        assert!(preview_runtime.contains(field));
+    }
     assert!(old_system.contains("GLOBAL_SKILL_METADATA"));
     assert!(old_system.contains("PROJECT_SKILL_METADATA"));
     assert!(!old_system.contains("SKILL_PRIVATE_BODY"));
@@ -336,6 +417,48 @@ async fn actual_requests(file_role: bool) {
         provenance.digest
     );
     verify_recovery_adapter(&app, &project).await;
+    // 有效UI快照覆盖headless启动语言，下一次准备实时读取，稳定前缀沿用。
+    let desktop =
+        magumu_tui::components::DesktopSession::mount(&client, magumu_tui::Bindings::default())
+            .await
+            .unwrap();
+    let locale_scope = app
+        .scope_root(
+            "runtime.locale.test",
+            vec![magumu_tui::localization::CONTROL.into()],
+        )
+        .await
+        .unwrap();
+    let locale = magumu_tui::localization::LocaleControlClient::new(
+        locale_scope
+            .require(magumu_tui::localization::CONTROL)
+            .await
+            .unwrap(),
+        locale_scope.context(),
+    )
+    .unwrap();
+    for language in [magumu_i18n::Locale::English, magumu_i18n::Locale::Chinese] {
+        let status = locale.status().await.unwrap().unwrap();
+        locale
+            .select(status.revision, language)
+            .await
+            .unwrap()
+            .unwrap();
+        let preview = client
+            .inspect_context(ContextInspectionRequest { agent, draft: None })
+            .await
+            .unwrap();
+        let request = preview.request.unwrap();
+        assert_eq!(request.messages[0].content, new_system);
+        assert!(
+            request
+                .messages
+                .last()
+                .unwrap()
+                .content
+                .contains(language.as_str())
+        );
+    }
     // 同内容重载可以推进审计代次，但不能改变模型系统正文或M0/M1。
     let reloaded = sources.reload_instructions().await.unwrap().unwrap();
     assert!(reloaded.generation > 2);
@@ -353,6 +476,12 @@ async fn actual_requests(file_role: bool) {
     );
     let third_task = assign(&client, agent, "THIRD_DATA").await;
     let third = requests.recv().await.unwrap();
+    assert!(
+        third["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("zh-CN")
+    );
     assert_eq!(
         third["messages"][0]["content"].as_str().unwrap(),
         new_system
@@ -386,6 +515,35 @@ async fn actual_requests(file_role: bool) {
         old_system
     );
     let other = temp.path().join("other-worktree");
+    if !file_role {
+        client
+            .command(Command::ChangeModel {
+                agent,
+                model: "mirror/main".into(),
+            })
+            .await
+            .unwrap();
+        let task = assign(&client, agent, "MIRROR_DATA").await;
+        let mirrored = requests.recv().await.unwrap();
+        assert_eq!(
+            mirrored["messages"][0]["content"].as_str().unwrap(),
+            new_system
+        );
+        assert!(
+            mirrored["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains("mirror")
+        );
+        completed(&client, task).await;
+        client
+            .command(Command::ChangeModel {
+                agent,
+                model: "loopback/main".into(),
+            })
+            .await
+            .unwrap();
+    }
     verify_skill_revocation(&scope, &client, agent, &project, &mut requests).await;
     // 断言：另一工作树只收到全局规则，不继承已批准项目的正文或信任。
     fs::create_dir_all(other.join(".jj")).unwrap();
@@ -394,7 +552,7 @@ async fn actual_requests(file_role: bool) {
         .command(Command::CreateAgent {
             name: "other".into(),
             role,
-            model: "loopback".into(),
+            model: "loopback/main".into(),
             workspace: other,
         })
         .await
@@ -409,19 +567,45 @@ async fn actual_requests(file_role: bool) {
     assert!(other_system.contains("GLOBAL_SKILL_METADATA"));
     assert!(!other_system.contains("PROJECT_SKILL_METADATA"));
     assert!(!other_system.contains("OTHER_UNTRUSTED_PROJECT"));
+    assert!(other_system.contains(if file_role {
+        "EXPLICIT_MODEL_LAYER"
+    } else {
+        "GLOBAL_MODEL_SHADOWED"
+    }));
+    assert!(!other_system.contains("PROJECT_MODEL_LAYER"));
     completed(&client, fourth_task).await;
     // 回收：先关闭短 Scope，再等待应用组件和本地服务全部退出。
     scope.close().await.unwrap();
+    locale_scope.close().await.unwrap();
+    desktop.close().await.unwrap();
     app.shutdown().await.unwrap();
     let (journal, restored) = Journal::open(&journal_path).unwrap();
     assert_eq!(
         restored.runs[&old_run.id].requests[0].system_prompt,
         old_system
     );
-    let restored_client = start(
+    write(&global.join("AGENTS.md"), "GLOBAL_NEW");
+    write(&project.join("AGENTS.md"), "PROJECT_RULE");
+    let restored_store = InstructionStore::open(InstructionLoader {
+        global: global.clone(),
+        project: ProjectScope::discover(&project, &project, true).unwrap(),
+    })
+    .unwrap();
+    let restored_app = Application::new();
+    restored_app.start().await.unwrap();
+    install_prompt_host(
+        &restored_app,
+        &global,
+        &project,
+        restored_store,
+        &source_config,
+    )
+    .await;
+    let restored_client = start_in_application(
+        restored_app.clone(),
         restored_config,
         restored_models,
-        Tools::default(),
+        Tools::in_application(restored_app.clone()),
         journal,
         restored,
     )
@@ -431,12 +615,14 @@ async fn actual_requests(file_role: bool) {
     let restored_system = restored_request["messages"][0]["content"].as_str().unwrap();
     assert_eq!(restored_system.matches("# 公共运行规范").count(), 1);
     assert!(restored_system.contains("ROLE_SECTION"));
+    assert!(restored_system.contains(expected_model_layer));
     let restored_snapshot = completed(&restored_client, restored_task).await;
     assert_eq!(
         restored_snapshot.runs[&old_run.id].requests[0].system_prompt,
         old_system
     );
     restored_client.shutdown().await.unwrap();
+    restored_app.shutdown().await.unwrap();
     server.await.unwrap();
 }
 

@@ -104,6 +104,7 @@ async fn scenario(failover: bool) {
             if failover {
                 if attempt < 2 {
                     assert_eq!(body["model"], "gpt-4.1");
+                    assert_eq!(body["max_tokens"], 1024);
                     assert!(
                         body["messages"][0]["content"]
                             .as_str()
@@ -114,6 +115,7 @@ async fn scenario(failover: bool) {
                     continue;
                 }
                 assert_eq!(body["model"], "claude-sonnet-4-5");
+                assert_eq!(body["max_tokens"], 2048);
                 assert!(
                     body["messages"][0]["content"]
                         .as_str()
