@@ -108,12 +108,17 @@ proptest! {
 
     #[test]
     fn keymap_default_explicit_missing_ambiguity_and_bad_file(
-        comment in "[a-z中]{0,20}",
+        comment in "[a-z中]{0,20}", legacy in any::<bool>(),
     ) {
         let temp = tempfile::tempdir().unwrap();
         let choice = selection(temp.path());
-        let keys = choice.directories.config.join("keys.jsonc");
-        let plain = choice.directories.config.join("keys.json");
+        let (selected, alternate) = if legacy {
+            ("keys.json", "keys.jsonc")
+        } else {
+            ("keys.jsonc", "keys.json")
+        };
+        let keys = choice.directories.config.join(selected);
+        let plain = choice.directories.config.join(alternate);
         prop_assert!(load_keymap(None, &choice.directories).is_ok());
         prop_assert!(load_keymap(Some(&keys), &choice.directories).is_err());
         write(&keys, &format!("{{/*{comment}*/}}"));
@@ -125,7 +130,7 @@ proptest! {
         write(&keys, "{\"global\":null,}");
         let error = load_keymap(Some(&keys), &choice.directories).err().unwrap();
         let rendered = error.to_string();
-        prop_assert!(rendered.contains("keys.jsonc"));
+        prop_assert!(rendered.contains(selected));
         prop_assert!(rendered.contains("/global"));
     }
 
