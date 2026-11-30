@@ -549,9 +549,7 @@ impl Engine {
                     .roles
                     .get(&role)
                     .ok_or_else(|| Error::Unknown(format!("role:{role}")))?;
-                if expected.name != role
-                    || serde_json::to_value(current)? != serde_json::to_value(&expected)?
-                {
+                if expected.name != role || current != &expected {
                     return Err(Error::InvalidTransition(
                         "角色提示词修订冲突，原值保留".into(),
                     ));

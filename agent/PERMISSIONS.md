@@ -44,6 +44,8 @@ Policy 单写者刷新编译索引并唤醒待批准调用。批准唤醒、锁�
 
 角色没有 extends 配置。任务委派保存 authority 与 ceiling，恢复保留冻结规则，
 启动配置决定实时角色；JSON 旧角色缺少 permissions 时恢复为空数组。
+角色提示词编辑以完整 Role 字段做 CAS，工具/能力/规则顺序及权限位均参与比较。
+`system_prompt_file` 在 Role 配置校验边缘要求 UTF-8 路径
 
 ## 角色规则示例
 

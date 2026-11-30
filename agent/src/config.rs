@@ -101,6 +101,15 @@ impl Role {
     }
     /// 校验非空名称/提示词及唯一工具名，失败为 Configuration
     pub fn validate(&self) -> Result<()> {
+        if self
+            .system_prompt_file
+            .as_ref()
+            .is_some_and(|path| path.to_str().is_none())
+        {
+            return Err(Error::Configuration(
+                "role system_prompt_file must be UTF-8".into(),
+            ));
+        }
         if self.name.trim().is_empty()
             || self.name.chars().any(char::is_control)
             || (self.system_prompt.trim().is_empty() && self.system_prompt_file.is_none())
