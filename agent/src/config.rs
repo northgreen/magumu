@@ -10,6 +10,7 @@ mod declaration_tests;
 pub mod declarations;
 mod document;
 pub mod external;
+mod model_prompts;
 mod providers;
 pub(crate) mod retry;
 pub use retry::RetryRule;
@@ -312,6 +313,10 @@ impl Config {
             }
         }
         let mut config = Self::parse(&document.to_string())?;
+        config.agent.model_prompt_overrides = model_prompts::load(
+            &mut config.agent.providers,
+            path.parent().unwrap_or(Path::new(".")),
+        )?;
         for role in &mut config.roles {
             if let Some(file) = &role.system_prompt_file {
                 if !role.system_prompt.is_empty() {

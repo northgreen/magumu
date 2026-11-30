@@ -77,10 +77,14 @@ reload对全部已发现作用域成功后一次发布，错误保留旧版；�
 
 Draft的冻结来源复制与磁盘读取共用reserve总预算校验；全局APPEND也计入每作用域8MiB。初次scoped准备超限不缓存候选，reload任一作用域超限返回TooLarge并保留所有旧Rc、generation和digest，不截断指令
 
-`sources/context.rs`装饰完整agent.context/v4，复用原恢复、检索、Historian、计数与压缩取消。
-Projection.workspace来自Coordinator冻结Prepare。PromptInstructions v2按公共规范、
+`sources/context.rs`装饰完整agent.context/v5，复用原恢复、检索、Historian、计数与压缩取消。
+guidance与project共用decorate；前者服务外部完整Agent，后者服务实际生成和检视。
+Projection.workspace来自Coordinator冻结Prepare。PromptInstructions v3按公共规范、模型层、
 全局/项目、角色、APPEND、Skills分层组装；Projected与RequestRecord.instructions保留
 同一次冻结的来源清单。角色文件仅替换角色层，后台摘要保持专用提示词。
+`sources/model_prompts.rs`按远端ID选择可信项目、标准全局目录或内置层，
+显式prompt_file整层覆盖并以声明文件确定批准根。语言逐请求读取有效UI快照，
+headless使用启动配置；实时变化保持在尾部数据段。规则见MODEL_PROMPTS.md。
 
 默认按规范化工作区在标准state目录保存数据。--journal覆盖路径，--memory禁用磁盘持久化，两者互斥；配置变更需重启，/inspect instructions reload仅重载指令，不声称Provider或组件图已动态切换
 

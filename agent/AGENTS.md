@@ -8,7 +8,8 @@
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
   模型/Adapter接口为v5，模型观察者为v4，Error为v5；ModelRequest为v3，
-  Context为v4，Compression与HistorianWork为v2；工具执行/模型事件为v3，
+  Context为v5，Projection为v3，PromptInstructions为v3，
+  Compression与HistorianWork为v2；工具执行/模型事件为v3，
   Command为v6，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，
   Coordinator/Engine为v4。事件观察接口agent.events/v2只传序号和事件种类，
   保持原形。其余契约见PROTOCOL.md。
@@ -27,6 +28,10 @@
 - `config/declarations.rs::AgentSettings`是角色、Provider、调度、检索与Lua工具字段/默认/文档的唯一声明；`Config`仅flatten组合它和其他所有者段，Deref保留借用字段访问。移动字段须经`config.agent`。Schema从同一类型派生，程序内测试预算serde/schema均skip；Reader apply保留已注入预算
 - `agent/prompts/runtime.md`保存编译内嵌公共运行规范，所有交互角色共享同一正文。
   implementer/reviewer模板只描述职责；角色覆盖保留公共层，后台生成使用专用提示词。
+  `runtime-context.md`由`runtime_prompt.rs`单次扫描槽位生成尾部实时数据；
+  `PromptInstructions.model`按实际远端ID精确绑定稳定模型层。
+  Prepare与检视共用`context_system`，failover每次按目标重新绑定。
+  `runtime_time`仅供程序内固定时钟验收，磁盘配置保持原有字段边界。
   `default_role`精确引用现有角色，省略/null沿用roles首项；仅影响创建入口，
   恢复与显式角色保持原选择，模型由default_model独立选择。
 - `coordinator::Engine`及内部启动只接收AgentSettings；start/start_in_application是校验后拆开Config的便利入口，start_with_knowledge显式接收AgentSettings。知识后台使用KnowledgeSettings投影，不持有全局Config

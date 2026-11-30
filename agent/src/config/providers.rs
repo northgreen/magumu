@@ -55,6 +55,11 @@ pub struct ProviderConfig {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelConfig {
+    /// 显式替换模型专属层；相对声明配置文件解析。
+    /// 省略或 null 自动按真实远端 ID 选择，不改变公共运行规范。
+    #[serde(default)]
+    #[schemars(length(min = 1))]
+    pub prompt_file: Option<std::path::PathBuf>,
     /// 模型工具能力；显式 false 拒绝携带工具的请求。
     #[serde(default)]
     pub tools: Option<bool>,
@@ -230,6 +235,13 @@ impl ModelConfig {
     }
     /// 校验身份、输出/输入预算和参数对象，失败为 Configuration
     pub fn validate(&self) -> Result<()> {
+        if self
+            .prompt_file
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            return Err(Error::Configuration("prompt_file 须为非空文件路径".into()));
+        }
         if !crate::model_catalog::valid_model_name(&self.name) {
             return Err(Error::Configuration("name无效".into()));
         }

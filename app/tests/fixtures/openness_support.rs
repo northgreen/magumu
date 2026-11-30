@@ -183,7 +183,7 @@ pub async fn check_product_contracts() {
         .await
         .unwrap();
     let context = caller.context();
-    let source = context.require_object("agent.context/v4").await.unwrap();
+    let source = context.require_object("agent.context/v5").await.unwrap();
     let context_client =
         magumu_agent::components::context::ContextServiceClient::new(source, context.clone())
             .unwrap();

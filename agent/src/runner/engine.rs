@@ -12,7 +12,7 @@ pub(crate) enum WorkerEvent {
     /// 完整Agent无模型生成时，仍由Actor冻结回调能力及来源修订。
     ExternalPrepare {
         run: Id,
-        reply: oneshot::Sender<Result<Option<ToolSpec>>>,
+        reply: oneshot::Sender<Result<super::external::Preparation>>,
     },
     RemoteReport {
         run: Id,
@@ -802,8 +802,8 @@ impl Engine {
         selection
             .tools
             .retain(|selected| tools.iter().any(|spec| spec.name == selected.name));
-        let system = PromptInstructions::for_role(&role);
-        let live = self.context_runtime(&a, Some(task), Some(run), &tools);
+        let system = self.context_system(&a, model_name, &tools);
+        let live = self.context_runtime(&a, Some(task), Some(run));
         let mut session = self.snapshot.sessions[&a.session].clone();
         session.recovery.tool_selection = selection.clone();
         let builder = self.builder(model_name);

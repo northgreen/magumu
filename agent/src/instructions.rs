@@ -126,7 +126,6 @@ impl InstructionSnapshot {
     /// 实际请求按正文层序报告来源，同时保留来源服务的信任与缺失观测。
     pub fn inventory_for_prompt(&self, prompt: &crate::PromptInstructions) -> InstructionInventory {
         let mut inventory = prompt.inventory();
-        inventory.digest = self.digest.clone();
         for source in &mut inventory.sources {
             if let Some(original) = self.sources.iter().find(|item| item.path == source.path) {
                 *source = original.clone();

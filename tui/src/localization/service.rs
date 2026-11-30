@@ -88,7 +88,7 @@ impl LocaleService {
     }
 }
 
-/// 只改变派生界面语言，不修改系统提示词、业务会话或配置文件。
+/// 改变有效语言快照；宿主请求尾部可读取它，稳定system与原始历史保持原样。
 #[derive(Component)]
 pub struct LocaleControl {
     #[input]

@@ -1,4 +1,4 @@
-//! 本地化权威与绘制快照；语言变化只更新派生界面，不进入模型上下文。
+//! 本地化权威与绘制快照；宿主可查询有效语言用于后续请求的实时槽位。
 pub(crate) mod commands;
 mod presentation;
 #[cfg(test)]

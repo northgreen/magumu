@@ -56,6 +56,10 @@ where
 #[serde(deny_unknown_fields)]
 #[schemars(transform = declaration_shape)]
 pub struct RawModelDeclaration {
+    /// 显式模型层覆盖文件；省略或 null 使用自动选择。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub prompt_file: Option<std::path::PathBuf>,
     /// 可省略；默认使用model原始ID。null、空值和控制字符非法。
     /// 组合身份生成的core接口最多256字节，过长时须设置更短别名。
     #[serde(

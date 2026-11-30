@@ -62,9 +62,11 @@ async fn check_requests() {
         timeouts: ModelTimeouts::default(),
     })
     .unwrap();
+    let mut config = Config::demo();
+    config.agent.runtime_time = Some(std::time::UNIX_EPOCH);
     let client = start_in_application(
         app.clone(),
-        Config::demo(),
+        config,
         BTreeMap::from([("demo".into(), Rc::new(http) as Rc<dyn Model>)]),
         tools,
         Journal::memory(),

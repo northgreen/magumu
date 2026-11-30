@@ -3,7 +3,7 @@
 magumu 的界面语言默认是中文，支持 `zh-CN` 与 `en-US`
 
 在输入框提交 `/language en-US` 或 `/language zh-CN` 切换，
-`/language` 查询当前语言及资源修订。切换只作用于当前进程的显示快照，
+`/language` 查询当前语言及资源修订。切换更新当前进程的显示快照与后续交互请求的语言槽位，
 启动默认值由严格 JSON 配置决定：
 
 ```json
@@ -76,5 +76,6 @@ MAGUMU_BIN=/固定副本/magumu python3 app/tests/pty_locale_interaction.py
 ```
 
 `localization_requests` 经真实 Actor 冻结、受管模型组件和回环 HTTP，
-比较切语言前后整个实际请求，涵盖 system、工具、历史和显式 thinking。
+比较切语言前后的稳定 system、工具、历史和显式 thinking。
+宿主上下文装饰器将有效语言写入请求尾部 runtime 数据；headless采用启动配置。
 `localization_cache` 以 12,000 行代码历史计量正文投影、解析及高亮的零增量

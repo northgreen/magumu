@@ -32,6 +32,7 @@ mod inspection;
 pub mod instructions;
 mod journal;
 mod lua;
+pub mod runtime_prompt;
 pub use attachments::{AttachmentStore, ContentBlock, ImageRef, ToolOutput};
 mod model;
 pub use context_usage::{ContextUsage, ContextUsagePart, ContextUsageSegment};

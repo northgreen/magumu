@@ -21,6 +21,43 @@ pub(crate) struct InspectionSeed {
     pub durable: bool,
 }
 impl Engine {
+    /// 每次 Prepare 按实际目标绑定，超时转移不能沿用 agent 默认模型身份。
+    pub(super) fn context_system(
+        &self,
+        agent: &Agent,
+        model: &str,
+        tools: &[ToolSpec],
+    ) -> PromptInstructions {
+        let mut system = PromptInstructions::for_role(&self.snapshot.roles[&agent.role]);
+        let mut runtime = crate::runtime_prompt::RuntimePrompt::at(
+            self.config
+                .runtime_time
+                .unwrap_or_else(std::time::SystemTime::now),
+        );
+        runtime.workspace = agent.workspace.display().to_string();
+        runtime.tools = tools.iter().map(|tool| tool.name.clone()).collect();
+        if agent.backend.is_some() {
+            runtime.provider = agent.backend.clone().unwrap();
+        } else if let Some((provider, definition)) =
+            self.config.providers.iter().find_map(|provider| {
+                provider
+                    .models
+                    .iter()
+                    .find(|definition| provider.model_id(definition) == model)
+                    .map(|definition| (provider, definition))
+            })
+        {
+            runtime.provider = provider.name.clone();
+            runtime.model = Some(definition.model.clone());
+        } else {
+            runtime.provider = "本地组件".into();
+        }
+        system.bind_runtime(runtime);
+        if let Some(section) = self.config.model_prompt_overrides.get(model) {
+            system.model = vec![section.clone()];
+        }
+        system
+    }
     /// 普通生成与只读检视共用过滤规则，避免预览比真实请求多暴露工具。
     pub(super) fn context_tools(
         &self,
@@ -63,7 +100,6 @@ impl Engine {
         agent: &Agent,
         task: Option<&Task>,
         run: Option<Id>,
-        tools: &[ToolSpec],
     ) -> String {
         let mail = self
             .snapshot
@@ -89,16 +125,13 @@ impl Engine {
             })
             .unwrap_or_else(|| "Task/lease尚未创建；实际发送时确定".into());
         let run = run.map_or_else(|| "尚未创建，实际发送时确定".into(), |id| id.to_string());
-        format!(
-            "Agent {} role {}. {}\nWorkspace: {}\nAllowed tools: {:?}\nCurrent Run ID: {}\nIncoming messages:\n{}",
-            agent.name,
-            agent.role,
+        [
+            format!("Agent {} role {}", agent.name, agent.role),
             task,
-            agent.workspace.display(),
-            tools.iter().map(|tool| &tool.name).collect::<Vec<_>>(),
-            run,
-            mail,
-        )
+            format!("Current Run ID: {run}"),
+            format!("Incoming messages:\n{mail}"),
+        ]
+        .join("\n")
     }
     pub(crate) fn context_output_limit(&self, model: &str) -> Option<usize> {
         self.config
@@ -121,11 +154,6 @@ impl Engine {
             .agents
             .get(&id)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
-        let role = self
-            .snapshot
-            .roles
-            .get(&agent.role)
-            .ok_or_else(|| Error::Unknown("role".into()))?;
         let task = agent.current.and_then(|id| self.snapshot.tasks.get(&id));
         let run = task.and_then(|task| {
             self.snapshot
@@ -136,14 +164,14 @@ impl Engine {
                 .map(|run| run.id)
         });
         let tools = self.context_tools(agent, task, catalog)?;
-        let system = PromptInstructions::for_role(role);
+        let system = self.context_system(agent, &agent.model, &tools);
         let thinking = crate::thinking::effective(&self.snapshot, id);
         if let Some(thinking) = &thinking {
             self.validate_thinking(&agent.model, thinking)?;
         }
         Ok(InspectionSeed {
             thinking,
-            live: self.context_runtime(agent, task, run, &tools),
+            live: self.context_runtime(agent, task, run),
             tools,
             agent: agent.clone(),
             session: self.snapshot.sessions[&agent.session].clone(),

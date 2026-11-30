@@ -158,7 +158,9 @@ Provider的`timeouts`各阶段时限仍独立生效；用户取消仍会终止�
 
 无版本库时，以 agent.workspace 自身为边界。工具读取文件不会改变所有 agent 的活动目录；启动不会递归扫描子目录。应用适配器以各 agent.workspace 作为活动目录，额外活动目录可通过公开的结构化 `InstructionScope` 接口明确选择。新工作区只在第一次请求时发现自己的祖先链，随后使用冻结快照；已发现的全局规则沿用当前已发布版本
 
-system顺序固定为：宿主协议 → 全局/项目规则 → role section → APPEND section，统一经PromptInstructions组装。task/acceptance/mail/history留在user/data中，规则文本不替代实时权限校验。Projection.workspace来自同次协调器Prepare的结构化工作区，不额外克隆Snapshot；恢复投影、精确expand/search、Historian和压缩取消共用原生上下文服务。每个Journal RequestRecord.instructions保存同次冻结的generation、SHA-256 digest及来源，完整system也进入已有RequestRecord，正文因此可能随会话落盘。诊断日志和默认来源视图不显示正文
+system顺序固定为：宿主协议 → 模型专属层 → 全局/项目规则 → role section → APPEND section，统一经PromptInstructions组装。task/acceptance/mail/history留在user/data中，规则文本不替代实时权限校验。Projection.workspace来自同次协调器Prepare的结构化工作区，不额外克隆Snapshot；恢复投影、精确expand/search、Historian和压缩取消共用原生上下文服务。每个Journal RequestRecord.instructions保存同次冻结的generation、SHA-256 digest及来源，完整system也进入已有RequestRecord，正文因此可能随会话落盘。诊断日志和默认来源视图不显示正文
+
+模型层按实际远端ID精确选择，支持标准全局及可信项目model-prompts目录和模型声明的prompt_file覆盖。时间、工作区、工具描述指南、有效语言、model及Provider信息由统一模板写入尾部实时数据段。文件名编码、优先级、空值、来源路径与语言快照合同见[运行时提示词与模型层](MODEL_PROMPTS.md)
 
 显式 `/inspect instructions reload` 重新读取全部已发现作用域，全部成功后原子发布下一 generation。任一文件失败保留所有旧快照；新请求用新版，在途请求和旧 RequestRecord 不变。首次读取失败不发模型请求。没有后台 watcher；修改磁盘不会自动改变已有快照。修改 Provider/角色等配置仍需重启，不把指令重载宣传成整个组件图事务
 

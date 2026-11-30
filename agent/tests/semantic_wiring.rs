@@ -201,6 +201,7 @@ fn configuration(base: &str) -> Config {
         options: json!({}),
         discovery: None,
         models: vec![ModelConfig {
+            prompt_file: None,
             tools: None,
             thinking_levels: None,
             input_modalities: None,

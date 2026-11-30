@@ -316,8 +316,18 @@ async fn run() -> Result<()> {
         sources::skills::service::install(&application, skills).await?;
         let prompts = sources::prompts::Catalog::open(directories.config.clone(), project.clone())?;
         sources::prompts::service::install(&application, prompts).await?;
-        sources::context::install(&application).await?;
         let localization = configuration.localization().await?;
+        let model_prompts = sources::model_prompts::ModelPrompts::new(
+            directories.config.clone(),
+            project.clone(),
+            &loaded,
+        )?;
+        sources::context::install_with_runtime(
+            &application,
+            Some(model_prompts),
+            localization.language.as_str().into(),
+        )
+        .await?;
         let localized_resources = sources::localization::load(&loaded, &localization)?;
         let config = configuration.bootstrap(loaded.config).await?;
         config.validate()?;

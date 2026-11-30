@@ -14,14 +14,20 @@ pub struct InstructionSection {
     pub text: String,
 }
 
-/// 固定宿主→全局→浅到深项目→角色→APPEND；不会混入task/mail/history。
+/// 固定宿主→模型→全局→浅到深项目→角色→APPEND；task/mail/history独立存放。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ComponentValue)]
-#[component_value(name = "agent.prompt_instructions", version = 2)]
+#[component_value(name = "agent.prompt_instructions", version = 3)]
 pub struct PromptInstructions {
     /// 所有片段共同冻结的发布代次
     pub generation: u64,
     /// 最高优先级宿主协议
     pub host: Vec<InstructionSection>,
+    /// 按真实远端身份选择的稳定模型层。
+    #[serde(default)]
+    pub model: Vec<InstructionSection>,
+    /// 实时数据只进入请求尾部，排除在稳定正文和来源摘要之外。
+    #[serde(default)]
+    pub runtime: Option<crate::runtime_prompt::RuntimePrompt>,
     /// 用户全局规则
     pub global: Vec<InstructionSection>,
     /// 已按目录从浅到深排列的项目规则
@@ -58,6 +64,24 @@ impl PromptInstructions {
         prompt
     }
 
+    /// 用实际请求目标绑定稳定模型层及尾部元数据。
+    pub fn bind_runtime(&mut self, runtime: crate::runtime_prompt::RuntimePrompt) {
+        self.model = runtime
+            .model
+            .as_deref()
+            .and_then(crate::runtime_prompt::model_section)
+            .into_iter()
+            .collect();
+        self.runtime = Some(runtime);
+    }
+
+    /// 正常生成、检视和外部执行共用实时槽位渲染器。
+    pub fn render_runtime(&self, execution: &str) -> String {
+        self.runtime
+            .as_ref()
+            .map_or_else(|| execution.to_owned(), |runtime| runtime.render(execution))
+    }
+
     /// 公共层的来源观测；嵌入标识不是磁盘文件路径。
     pub fn host_inventory(&self) -> Vec<crate::instructions::InstructionSource> {
         self.section_inventory("runtime", &self.host)
@@ -65,8 +89,9 @@ impl PromptInstructions {
 
     /// 冻结来源清单与正文保持同一次组装，不包含代次字符串。
     pub fn inventory(&self) -> crate::instructions::InstructionInventory {
-        let sources: Vec<_> = [
+        let mut sources: Vec<_> = [
             ("runtime", &self.host),
+            ("model", &self.model),
             ("global", &self.global),
             ("project", &self.project),
             ("role", &self.role),
@@ -76,6 +101,17 @@ impl PromptInstructions {
         .into_iter()
         .flat_map(|(scope, sections)| self.section_inventory(scope, sections))
         .collect();
+        if self.runtime.is_some() {
+            let template = crate::runtime_prompt::TEMPLATE;
+            sources.push(crate::instructions::InstructionSource {
+                path: "embedded:agent/prompts/runtime-context.md".into(),
+                canonical_path: None,
+                scope: "runtime_data".into(),
+                status: "embedded".into(),
+                digest: crate::instructions::text_digest(template),
+                bytes: template.len() as u64,
+            });
+        }
         let identity = sources
             .iter()
             .map(|source| source.digest.as_str())
@@ -109,6 +145,7 @@ impl PromptInstructions {
     pub fn assemble(&self) -> String {
         [
             &self.host,
+            &self.model,
             &self.global,
             &self.project,
             &self.role,
@@ -126,6 +163,7 @@ impl PromptInstructions {
     pub fn sources(&self) -> Vec<(String, String)> {
         [
             &self.host,
+            &self.model,
             &self.global,
             &self.project,
             &self.role,

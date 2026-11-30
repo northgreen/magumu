@@ -7,6 +7,14 @@ use super::*;
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, remote = "Self")]
 pub struct AgentSettings {
+    /// 测试或嵌入宿主注入的固定时钟；磁盘配置无法设置。
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub runtime_time: Option<std::time::SystemTime>,
+    /// 宿主已读取的显式模型层；只在程序内传递，正文随配置来源冻结。
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub model_prompt_overrides: BTreeMap<String, crate::InstructionSection>,
     /// 普通 agent 的默认推理等级；省略或 null 沿用模型参数。
     /// 摘要和 Historian 使用各自 TaskModel 设置。
     #[serde(default)]
@@ -215,6 +223,8 @@ impl AgentSettings {
     /// 离线演示角色与同源默认限制；不配置远端 Provider。
     pub fn demo() -> Self {
         Self {
+            runtime_time: None,
+            model_prompt_overrides: BTreeMap::new(),
             external_agents: BTreeMap::new(),
             resources: Default::default(),
             summary: Default::default(),

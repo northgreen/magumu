@@ -1,0 +1,138 @@
+//! 模型专属层来源；Provider 只用于找到显式配置，自动文件名仅取远端 ID。
+use super::{files::read_text, *};
+use magumu_agent::{InstructionSection, instructions::InstructionSource};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug)]
+/// 宿主批准的自动目录与显式覆盖来源，正文不携带文件访问权。
+pub struct ModelPrompts {
+    global: PathBuf,
+    project: ProjectScope,
+    explicit: BTreeMap<String, (PathBuf, PathBuf)>,
+}
+
+/// 一次模型层选择，来源清单含被遮蔽、缺失与未信任候选。
+pub struct Selection {
+    /// 整层替换；未知模型可以为空。
+    pub section: Option<InstructionSection>,
+    /// 可直接用于只读检视及 RequestRecord 的元数据。
+    pub sources: Vec<InstructionSource>,
+}
+
+impl ModelPrompts {
+    /// 显式 prompt_file 的批准根由声明配置文件确定，禁止借用项目信任扩大边界。
+    pub fn new(
+        global: PathBuf,
+        project: ProjectScope,
+        config: &ConfigSnapshot,
+    ) -> SourceResult<Self> {
+        let mut explicit = BTreeMap::new();
+        let source = config
+            .winners
+            .get("/providers")
+            .and_then(|path| config.sources.iter().find(|source| &source.path == path));
+        for provider in &config.config.providers {
+            for model in &provider.models {
+                if let Some(file) = &model.prompt_file {
+                    let root = source
+                        .map(|source| source.trusted_root.clone())
+                        .unwrap_or_else(|| project.root.clone());
+                    // 启动时就验证显式文件，错误不能拖至首次付费请求。
+                    let _ = read_section(file, &root)?;
+                    explicit.insert(provider.model_id(model), (file.clone(), root));
+                }
+            }
+        }
+        Ok(Self {
+            global,
+            project,
+            explicit,
+        })
+    }
+
+    /// 顺序为显式覆盖→可信项目→全局→内置；选择只使用真实 model ID。
+    pub fn select(&self, workspace: &Path, alias: &str, model: &str) -> SourceResult<Selection> {
+        let mut sources = Vec::new();
+        if let Some((path, root)) = self.explicit.get(alias) {
+            let (section, source) = read_section(path, root)?;
+            sources.push(source);
+            return Ok(Selection {
+                section: Some(section),
+                sources,
+            });
+        }
+        let filename = magumu_agent::runtime_prompt::model_filename(model);
+        let scope = ProjectScope::discover(workspace, workspace, false)?;
+        let project_path = scope.root.join(".magumu/model-prompts").join(&filename);
+        let global_path = self.global.join("model-prompts").join(&filename);
+        let trusted = self.project.trusted && scope.root == self.project.root;
+        let mut selected = None;
+        for (path, root, allowed) in [
+            (&project_path, &scope.root, trusted),
+            (&global_path, &self.global, true),
+        ] {
+            let mut source = candidate(path, if allowed { "missing" } else { "untrusted" });
+            if allowed {
+                match read_section(path, root) {
+                    Ok((section, loaded)) => {
+                        source = loaded;
+                        if selected.is_none() {
+                            selected = Some(section);
+                        } else {
+                            source.status = "shadowed".into();
+                        }
+                    }
+                    Err(error) if error.kind == SourceErrorKind::Missing => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            sources.push(source);
+        }
+        if let Some(section) = magumu_agent::runtime_prompt::model_section(model) {
+            let mut source = candidate(Path::new(&section.source), "builtin");
+            source.digest = section.digest.clone();
+            source.bytes = section.text.len() as u64;
+            if selected.is_some() {
+                source.status = "shadowed".into();
+            } else {
+                selected = Some(section);
+            }
+            sources.push(source);
+        }
+        Ok(Selection {
+            section: selected,
+            sources,
+        })
+    }
+}
+
+fn candidate(path: &Path, status: &str) -> InstructionSource {
+    InstructionSource {
+        path: path.display().to_string(),
+        canonical_path: None,
+        scope: "model".into(),
+        status: status.into(),
+        digest: String::new(),
+        bytes: 0,
+    }
+}
+
+fn read_section(path: &Path, root: &Path) -> SourceResult<(InstructionSection, InstructionSource)> {
+    let (text, canonical) = read_text(path, root)?;
+    if text.trim().is_empty() {
+        return Err(SourceError::new(SourceErrorKind::InvalidConfig, path));
+    }
+    let mut source = candidate(path, "loaded");
+    source.canonical_path = Some(canonical.display().to_string());
+    source.digest = super::configuration::digest(text.as_bytes());
+    source.bytes = text.len() as u64;
+    let section = InstructionSection {
+        source: source.path.clone(),
+        digest: source.digest.clone(),
+        text,
+    };
+    Ok((section, source))
+}

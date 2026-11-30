@@ -240,6 +240,23 @@ fn validate_document(value: &Value, path: &Path, final_layer: bool) -> SourceRes
 }
 
 fn resolve_paths(layer: &mut Value, base: &Path) -> SourceResult<()> {
+    if let Some(providers) = layer.get_mut("providers").and_then(Value::as_array_mut) {
+        for provider in providers {
+            if let Some(models) = provider.get_mut("models").and_then(Value::as_array_mut) {
+                for model in models {
+                    if let Some(path) = model.get_mut("prompt_file")
+                        && let Some(text) = path.as_str()
+                        && Path::new(text).is_relative()
+                    {
+                        let resolved = base.join(text);
+                        *path = Value::from(resolved.to_str().ok_or_else(|| {
+                            SourceError::new(SourceErrorKind::InvalidEncoding, base)
+                        })?);
+                    }
+                }
+            }
+        }
+    }
     if let Some(paths) = layer
         .pointer_mut("/skills/paths")
         .and_then(Value::as_array_mut)

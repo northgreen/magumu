@@ -5,6 +5,14 @@ use crate::*;
 use composition_compat::{ExportObject, ObjectRef};
 use std::rc::Rc;
 
+/// Actor 冻结身份和规则，文件来源及语言在受管上下文服务中补齐。
+pub(crate) struct Preparation {
+    bridge: Option<ToolSpec>,
+    system: PromptInstructions,
+    live: String,
+    builder: ContextBuilder,
+}
+
 pub(super) async fn run(worker: &Worker) -> Result<()> {
     crate::capability::service::snapshot(&worker.client.application()).await?;
     let (reply, prepared) = tokio::sync::oneshot::channel();
@@ -14,11 +22,24 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
             reply,
         })
         .await?;
-    let bridge = prepared.await.map_err(|_| Error::Interrupted)??;
+    let prepared = prepared.await.map_err(|_| Error::Interrupted)??;
     let snapshot = worker.client.snapshot().await?;
     let task = &snapshot.tasks[&worker.task];
     let agent = &snapshot.agents[&worker.agent.id];
     let application = worker.client.application();
+    let guidance = crate::components::context::guidance(
+        &application,
+        crate::components::context::Projection {
+            workspace: agent.workspace.clone().into(),
+            session: snapshot.sessions[&agent.session].clone(),
+            builder: prepared.builder,
+            system: prepared.system,
+            live: prepared.live,
+            tools: prepared.bridge.iter().cloned().collect(),
+            model: agent.model.clone(),
+        },
+    )
+    .await?;
     let scope = application
         .scope("external-agent", vec![execution::INTERFACE.into()])
         .await
@@ -26,7 +47,7 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
     let cancel = worker.cancel.child_token();
     let finished = tokio_util::sync::CancellationToken::new();
     let observer = Rc::new(execution_observer::Observer {
-        bridge,
+        bridge: prepared.bridge,
         backend: agent.backend.clone().unwrap(),
         client: worker.client.clone(),
         run: worker.run,
@@ -50,11 +71,7 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
             .cloned()
             .collect(),
         blocks: task.blocks.clone(),
-        guidance: format!(
-            "宿主指导（用户层数据，权限仍由宿主执行）：\n{}\n{}",
-            include_str!("../../prompts/runtime.md"),
-            snapshot.roles[&agent.role].system_prompt,
-        ),
+        guidance,
     };
     let result = async {
         let object = scope.require(execution::INTERFACE).await.map_err(foreign)?;
@@ -85,7 +102,7 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
 
 impl crate::coordinator::Engine {
     /// 只冻结显式选中的bridge，不调用模型Prepare或分配第二个Run。
-    pub(super) fn prepare_external(&mut self, run: Id) -> Result<Option<ToolSpec>> {
+    pub(super) fn prepare_external(&mut self, run: Id) -> Result<Preparation> {
         let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let agent = &self.snapshot.agents[&execution.agent];
         let task = &self.snapshot.tasks[&execution.task];
@@ -104,6 +121,10 @@ impl crate::coordinator::Engine {
         let bridge = selection
             .contains("acp.bridge")
             .then(execution_observer::bridge_spec);
+        let tools: Vec<_> = bridge.iter().cloned().collect();
+        let system = self.context_system(agent, &agent.model, &tools);
+        let live = self.context_runtime(agent, Some(task), Some(run));
+        let builder = self.builder(&agent.model);
         let control = self.controls.get_mut(&run).unwrap();
         control.selection = selection;
         if let Some(spec) = &bridge {
@@ -112,7 +133,12 @@ impl crate::coordinator::Engine {
                 .insert(spec.name.clone(), spec.generation);
         }
         self.snapshot.runs.get_mut(&run).unwrap().tools = bridge.iter().cloned().collect();
-        Ok(bridge)
+        Ok(Preparation {
+            bridge,
+            system,
+            live,
+            builder,
+        })
     }
 }
 

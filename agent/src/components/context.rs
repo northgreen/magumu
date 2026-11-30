@@ -49,10 +49,10 @@ mod tests {
 }
 
 /// 上下文管线的固定接口身份
-pub const INTERFACE: &str = "agent.context/v4";
+pub const INTERFACE: &str = "agent.context/v5";
 /// 单次模型视图构造输入，由协调器冻结并授权
 #[derive(composition_compat::ComponentValue)]
-#[component_value(name = "agent.context_projection", version = 2)]
+#[component_value(name = "agent.context_projection", version = 3)]
 pub struct Projection {
     /// 协调器在 Prepare 时冻结的可信工作区；不能从 live 文本反推路径。
     pub workspace: crate::protocol::PathValue,
@@ -155,8 +155,17 @@ impl ContextService {
         Self { application }
     }
 }
-#[component_interface(namespace = "agent", name = "context", version = 4)]
+#[component_interface(namespace = "agent", name = "context", version = 5)]
 impl ContextService {
+    /// 外部执行复用同一分层正文与尾部数据，无需调用模型计数。
+    pub fn guidance(&self, input: Projection) -> composition_compat::Result<Result<String>> {
+        Ok(Ok([
+            input.system.assemble(),
+            input.system.render_runtime(&input.live),
+        ]
+        .join("\n\n")))
+    }
+
     /// 可替换生成器，费用准入在宿主；请求沿当前Run/维护job的受管作用域。
     pub async fn historian(
         &self,
@@ -395,7 +404,7 @@ async fn project_native(application: &Application, input: Projection) -> Result<
     let projected = input.builder.materialize_frozen(
         &input.session,
         &input.system.assemble(),
-        &input.live,
+        &input.system.render_runtime(&input.live),
         &input.tools,
         &DemoModel,
         &input.model,
@@ -430,6 +439,22 @@ pub(crate) async fn project(application: &Application, input: Projection) -> Res
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
         let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
         client.project(input).await.map_err(bridge)?
+    }
+    .await;
+    let cleanup = scope.close().await.map_err(bridge);
+    result.and_then(|output| cleanup.map(|_| output))
+}
+
+/// 外部完整 Agent 使用受管上下文服务，只取得指导正文而不调用生成。
+pub(crate) async fn guidance(application: &Application, input: Projection) -> Result<String> {
+    let scope = application
+        .scope("context.guidance", vec![INTERFACE.into()])
+        .await
+        .map_err(bridge)?;
+    let result = async {
+        let object = scope.require(INTERFACE).await.map_err(bridge)?;
+        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        client.guidance(input).await.map_err(bridge)?
     }
     .await;
     let cleanup = scope.close().await.map_err(bridge);

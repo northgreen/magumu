@@ -2,6 +2,36 @@
 use super::*;
 use serde_json::json;
 struct Counter(Rc<Cell<u32>>);
+
+/// 仅移除本需求明确允许改变的模型层和目标身份，其余线上消息逐字比较。
+fn portable_messages(body: &serde_json::Value) -> serde_json::Value {
+    let mut messages = body["messages"].clone();
+    for message in messages.as_array_mut().unwrap() {
+        let Some(content) = message["content"].as_str() else {
+            continue;
+        };
+        let mut content = content.to_owned();
+        for id in ["gpt-4.1", "claude-sonnet-4-5"] {
+            let section = runtime_prompt::model_section(id).unwrap();
+            content = content.replace(&section.text, "");
+        }
+        content = content
+            .lines()
+            .map(|line| {
+                if line.starts_with("实际远端模型 ID：") {
+                    "实际远端模型 ID：<target>"
+                } else if line.starts_with("本次 Provider 名称：") {
+                    "本次 Provider 名称：<target>"
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        message["content"] = content.into();
+    }
+    messages
+}
 impl Tool for Counter {
     fn execute(
         &self,
@@ -68,16 +98,39 @@ async fn scenario(failover: bool) {
             assert_eq!(results.len(), 1);
             assert!(results[0]["content"].as_str().unwrap().contains("count"));
             if let Some(previous) = &frozen {
-                assert_eq!(previous, &body["messages"]);
+                assert_eq!(previous, &portable_messages(&body));
             }
-            frozen = Some(body["messages"].clone());
+            frozen = Some(portable_messages(&body));
             if failover {
                 if attempt < 2 {
-                    assert_eq!(body["model"], "remote-fast");
+                    assert_eq!(body["model"], "gpt-4.1");
+                    assert!(
+                        body["messages"][0]["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains("[模型专属规则：gpt-4.1]")
+                    );
                     stalled.push(socket);
                     continue;
                 }
-                assert_eq!(body["model"], "remote-large");
+                assert_eq!(body["model"], "claude-sonnet-4-5");
+                assert!(
+                    body["messages"][0]["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("[模型专属规则：claude-sonnet-4-5]")
+                );
+                assert!(
+                    !body["messages"][0]["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("[模型专属规则：gpt-4.1]")
+                );
+                let runtime = body["messages"].as_array().unwrap().last().unwrap()["content"]
+                    .as_str()
+                    .unwrap();
+                assert!(runtime.contains("claude-sonnet-4-5"));
+                assert!(runtime.contains("backup"));
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SSE}",
                     SSE.len(),
@@ -133,6 +186,12 @@ async fn scenario(failover: bool) {
     ];
     let mut providers = vec![definition];
     if failover {
+        providers[0]
+            .models
+            .iter_mut()
+            .find(|model| model.name == "fast")
+            .unwrap()
+            .model = "gpt-4.1".into();
         providers[0].retry.rules.clear();
         providers[0].retry.max_attempts = 2;
         providers[0].retry.transport_errors = true;
@@ -140,6 +199,12 @@ async fn scenario(failover: bool) {
         providers[0].timeouts.response_headers_ms = Some(80);
         let mut backup = providers[0].clone();
         backup.name = "backup".into();
+        backup
+            .models
+            .iter_mut()
+            .find(|model| model.name == "large")
+            .unwrap()
+            .model = "claude-sonnet-4-5".into();
         backup.retry.failover.clear();
         providers.push(backup);
     }
@@ -147,6 +212,7 @@ async fn scenario(failover: bool) {
         .await
         .unwrap();
     let mut config = Config::demo();
+    config.agent.runtime_time = Some(std::time::UNIX_EPOCH);
     config.providers = providers;
     for role in &mut config.roles {
         role.tools = vec!["test.count".into()];

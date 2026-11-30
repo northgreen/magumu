@@ -298,6 +298,8 @@ fn frozen_instruction_sections_have_one_order_and_no_disk_reads() {
         role: vec![section("role")],
         append: vec![section("append")],
         skills: vec![section("skills")],
+        model: vec![],
+        runtime: None,
     };
     let frozen = input.clone();
     input.project[0].text = "new-generation".into();
