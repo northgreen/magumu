@@ -284,42 +284,4 @@ impl Ui {
         }
         Ok(())
     }
-    pub(crate) fn layout_command(&mut self, name: &str, argument: Option<&str>) -> Result<bool> {
-        match name {
-            "/vsplit" => {
-                self.split_focused(Axis::Horizontal)?;
-            }
-            "/split" => {
-                self.split_focused(Axis::Vertical)?;
-            }
-            "/float" => self.toggle_float()?,
-            "/close" => self.close_focused()?,
-            "/tabnew" => self.new_tab()?,
-            "/tabnext" => self.cycle_tab(1)?,
-            "/tabprev" => self.cycle_tab(-1)?,
-            "/window" => {
-                let id = argument
-                    .and_then(|n| n.parse().ok())
-                    .ok_or_else(|| Error::InvalidArguments("/window 窗口ID".into()))?;
-                self.focus_window(WindowId(id))?;
-            }
-            "/buffer" => {
-                let id = argument
-                    .and_then(|n| n.parse().ok())
-                    .ok_or_else(|| Error::InvalidArguments("/buffer BufferID".into()))?;
-                let window = self
-                    .desktop
-                    .focused()
-                    .ok_or_else(|| Error::InvalidTransition("没有焦点窗口".into()))?;
-                self.bind_window(window, BufferId(id))?;
-                self.sync_focus();
-            }
-            "/buffers" => {
-                self.open_detail(BufferKind::Buffers, false)?;
-            }
-            _ => return Ok(false),
-        }
-        self.message = "窗口操作已完成 · Ctrl+W 后接 v/s/w/c/f/t/n/p/i".into();
-        Ok(true)
-    }
 }

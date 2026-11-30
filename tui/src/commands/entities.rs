@@ -36,9 +36,7 @@ pub(crate) fn refresh(ui: &mut Ui) {
         target,
         ui.desktop.identity_cursor(),
     );
-    if pane.completion.source_key.as_ref() == Some(&key)
-        && !matches!(name.as_str(), "/window" | "/buffer")
-    {
+    if pane.completion.source_key.as_ref() == Some(&key) {
         return;
     }
     let mut values = vec![];

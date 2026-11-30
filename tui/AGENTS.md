@@ -45,6 +45,8 @@ localization::View将稳定Message/Arguments投影为界面文案；命令名、
 
 主视图使用 Alt+1～Alt+4，不绑定 F1～F4。Ctrl+W 是窗口操作前缀，v/s 分割、w 切焦点、c 关闭、f 浮动/平铺、t 创建 Tab、n/p 切 Tab、i 聚焦输入、m 打开模态收件箱。Ctrl+D 始终可退出，即使已进入窗口前缀或模态窗口
 
+布局由 Action/Keymap 操作，查询 `/buffers` 保留内容与窗口管理页。
+`/quit` 与退出键位共用 `ui.quit`，退出沿原运行时关闭链排空。
 Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一个 Buffer 可被不同 Tab 内多个 Window 展示。关闭视图不能删除 Buffer。平铺/浮动转换保持同一个 Window 和 Buffer 身份，Tab 不绑定 agent
 
 只有焦点编辑窗口能修改草稿或接受粘贴。只读窗口不能悄悄把文字写进隐藏的输入。全局动作先处理，随后遵循模态范围和当前焦点；鼠标从顶层向下命中，非焦点型候选浮窗可接收点击但不夺走键盘焦点。浮窗关闭后恢复有效旧焦点

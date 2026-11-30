@@ -261,13 +261,8 @@ async fn configured_modes_are_per_view_and_invalid_updates_keep_previous_binding
                 .iter()
                 .any(|buffer| buffer.text == "j")
         );
-        desktop
-            .dispatch(InputAction::Invoke {
-                action: "command:/window".into(),
-                args: serde_json::json!({"text":format!("/window {original}")}),
-            })
-            .await
-            .unwrap();
+        press(&desktop, &["Ctrl+w", "w"]).await;
+        assert_eq!(desktop.inspect().await.unwrap().focused, Some(original));
         press(&desktop, &["a"]).await;
         assert!(
             desktop

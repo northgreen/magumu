@@ -31,22 +31,10 @@ cargo run -p magumu -- --memory
 | i | 聚焦输入窗口；当前 Tab 没有输入窗口时打开输入浮窗 |
 | m | 打开模态收件箱，处理授权和提问 |
 
-也可在编辑窗口输入命令：
-
-```text
-/vsplit
-/split
-/float
-/close
-/tabnew
-/tabnext
-/tabprev
-/buffers
-/buffer 8
-/window 21
-```
-
-`/buffers` 列出已注册内容及窗口身份；`/buffer ID` 把指定内容放进当前窗口；`/window ID` 切焦点。若要并排看两个 agent，可先聚焦会话窗口并分割，再在其中一个窗口用 Alt+Up/Down 切 agent，另一个视图保留原内容
+窗口布局通过 Action 与 Keymap 操作，Ctrl+D 或 `/quit` 退出应用
+`/buffers` 打开内容与窗口管理页：Enter 聚焦窗口或打开内容，Delete 关闭窗口并保留内容
+若要并排看两个 agent，可先聚焦会话窗口并分割，再在其中一个窗口用
+Alt+Up/Down 切 agent，另一个视图保留原内容
 
 鼠标点击按从上到下的窗口层级定位焦点，滚轮操作指针下的视口。浮动窗口关闭后恢复有效的先前焦点。模态浮窗限制背景焦点和 Tab 切换，Esc 关闭后可继续其他工作；关闭授权视图不等于已经回答授权
 

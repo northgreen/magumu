@@ -868,7 +868,8 @@ impl Ui {
             self.keymap_help(rows.join("\n\n"))?;
             return Ok(None);
         }
-        if self.layout_command(name, words.clone().next())? {
+        if name == "/buffers" {
+            self.open_detail(crate::BufferKind::Buffers, false)?;
             return Ok(None);
         }
         self.auto_assign = !name.starts_with('/');
@@ -971,7 +972,11 @@ impl Ui {
                 return Ok(None);
             }
             "/quit" => {
-                self.quitting = true;
+                crate::actions::execute(
+                    self,
+                    "ui.quit",
+                    &serde_json::Value::Null,
+                )?;
                 return Ok(None);
             }
             "/agent" => {

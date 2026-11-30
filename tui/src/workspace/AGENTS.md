@@ -7,7 +7,7 @@ ActionRegistry和buffers模式键位。普通字符用于搜索，选择/搜索�
 
 - `mod.rs`：AppBuffer、BufferKind、默认 Tab/窗口装配、每个 agent 的会话/输入/候选 Buffer 身份、共享内容绑定
 - `focus.rs`：窗口焦点与业务选择同步、默认视图切换、agent 切换、编辑器操作缓存
-- `windows.rs`：窗口分割、浮动平铺转换、浮层和 Tab 创建、斜杠布局命令
+- `windows.rs`：供 Action 调用的窗口分割、浮动平铺转换、浮层和 Tab 创建
 - `input.rs`：共享文本修改的光标重定位、粘贴、鼠标及候选浮窗生命周期
 - `motion.rs`：Window/Buffer/Scroll私有目标与显示运动，单调时钟由宿主注入；
   数学状态机在../scroll_motion.rs，键位文件scroll设置由configuration/scroll.rs声明
@@ -20,6 +20,8 @@ ActionRegistry和buffers模式键位。普通字符用于搜索，选择/搜索�
 
 初始装配提供 Agents、Tasks、Inbox、Components 四个默认 Tab；新增 Tab 只引用当前 Buffer，并附加共享概览和状态窗口，不绑定某个 agent。布局当前为进程内界面状态，不写入业务 Journal，不暗示重启后恢复窗口排列
 
-布局命令不进入 agent Client；调度命令仍经业务协调器确认。窗口相关 tracing 事件只包含数值身份、形态和状态，不记录草稿、内容或命令参数
+布局操作通过 Action/Keymap 执行；查询 `/buffers` 打开管理页。
+调度命令仍经业务协调器确认。窗口相关 tracing 事件只包含数值身份、形态和状态，
+正文、草稿和命令参数留在业务层
 
 段落换行计数按Buffer revision/宽度/页选择缓存；可见窗口的段落单元格按Buffer身份、版本、几何和独立视口缓存，全部在prepare更新，render只读。resize/滚动重建画面，不重新调用未变化内容的提供者；隐藏窗口的画面缓存释放，草稿/业务内容保持不变

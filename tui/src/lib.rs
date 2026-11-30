@@ -673,6 +673,54 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn quit_command_completes_then_exits_through_action() {
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
+        assert!(ui.commands.iter().any(|entry| entry.name == "/quit"));
+        assert!(crate::commands::builtin_syntax("/quit").is_some());
+        assert!(ui.command("/quit unexpected".into()).is_err());
+        assert!(!ui.quitting);
+
+        ui.pane().editor.insert("/quit");
+        assert!(press(&mut ui, KeyCode::Tab).is_none());
+        assert_eq!(ui.pane().editor.text, "/quit ");
+        assert!(!ui.quitting);
+        assert!(press(&mut ui, KeyCode::Enter).is_none());
+        assert!(ui.quitting);
+        assert!(ui.snapshot.runs.is_empty());
+        assert!(ui.snapshot.tasks.is_empty());
+    }
+
+    #[test]
+    fn removed_layout_slashes_have_no_catalogue_or_execution_path() {
+        let removed = [
+            "/vsplit",
+            "/split",
+            "/float",
+            "/close",
+            "/tabnew",
+            "/tabnext",
+            "/tabprev",
+            "/buffer",
+            "/window",
+        ];
+        let mut ui = Ui::new(magumu_agent::Snapshot::default());
+        let windows = ui.desktop.windows().count();
+        let focused = ui.desktop.focused();
+        for name in removed {
+            assert!(!ui.commands.iter().any(|entry| entry.name == name));
+            assert!(crate::commands::builtin_syntax(name).is_none());
+            assert!(matches!(
+                ui.command(name.into()),
+                Err(magumu_agent::Error::InvalidArguments(message))
+                    if message == format!("unknown command {name}")
+            ));
+            assert_eq!(ui.desktop.windows().count(), windows);
+            assert_eq!(ui.desktop.focused(), focused);
+            assert!(!ui.quitting);
+            assert!(ui.snapshot.tasks.is_empty());
+        }
+    }
+    #[test]
     fn slash_candidates_select_without_executing_and_escape_restores_history() {
         let mut ui = Ui::new(magumu_agent::Snapshot::default());
         ui.pane().editor.insert("/task");
@@ -681,11 +729,18 @@ mod tests {
         assert_eq!(ui.pane().editor.text, "/taskdep ");
         assert!(!ui.quitting);
         ui.pane().editor.take();
-        ui.pane().editor.insert("/quit");
+        ui.pane().editor.insert("/help");
         assert!(press(&mut ui, KeyCode::Tab).is_none());
         assert!(!ui.quitting);
-        assert_eq!(ui.pane().editor.text, "/quit ");
+        assert_eq!(ui.pane().editor.text, "/help ");
         press(&mut ui, KeyCode::Enter);
+        assert!(!ui.quitting);
+        assert!(ui.message.contains("/help"));
+        key_action(
+            &mut ui,
+            crossterm::event::KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+        )
+        .unwrap();
         assert!(ui.quitting);
 
         let mut ui = Ui::new(magumu_agent::Snapshot::default());

@@ -166,8 +166,6 @@ pub(super) fn builtin(name: &str) -> S {
         "/worktree" => vec![path("目标路径", true)],
         "/role" | "/load" => vec![path("配置.json", false)],
         "/unload" => vec![entity("工具名称", E::Tool)],
-        "/buffer" => vec![entity("BufferID", E::Buffer)],
-        "/window" => vec![entity("WindowID", E::Window)],
         "/describe-key" => vec![raw("KEY")],
         "/keymap" => vec![literal("export").optional()],
         "/editor" => {
