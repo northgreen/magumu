@@ -575,39 +575,35 @@ async fn run() -> Result<()> {
                 let setup_application = application.clone();
                 let skill_client = client.clone();
                 let default_client = client.clone();
-                magumu_tui::run_with_deferred_setup(
-                    client.clone(),
-                    bindings,
-                    move |ui| {
-                        ui.configure_images(images)?;
-                        ui.configure_localization(localization.language, localized_resources)?;
-                        Ok(())
-                    },
-                    move |ui| async move {
-                        let started = std::time::Instant::now();
-                        let parent = ui.owner_context();
-                        manager.set_ui(parent.clone());
-                        manager.install_official_ui(&manifests).await?;
-                        record_ui_setup_stage("official_modules", started);
-                        manager
-                            .install_many(
-                                manifests
-                                    .into_iter()
-                                    .filter(ComponentConfig::is_ui)
-                                    .collect(),
-                            )
-                            .await?;
-                        manager.install_commands(&parent).await?;
-                        record_ui_setup_stage("component_commands", started);
-                        magumu::default_agent::install(
-                            &setup_application,
-                            &parent,
-                            default_client,
-                            default_role,
-                            default_workspace,
+                // 官方提供者与命令在首个业务输入前固定，避免首轮正文准备
+                // 与主题/语法/展示器发布竞争；所有代码仍经 Manager 装配。
+                magumu_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
+                    ui.configure_images(images)?;
+                    ui.configure_localization(localization.language, localized_resources)?;
+                    let started = std::time::Instant::now();
+                    let parent = ui.owner_context();
+                    manager.set_ui(parent.clone());
+                    manager.install_official_ui(&manifests).await?;
+                    record_ui_setup_stage("official_modules", started);
+                    manager
+                        .install_many(
+                            manifests
+                                .into_iter()
+                                .filter(ComponentConfig::is_ui)
+                                .collect(),
                         )
                         .await?;
-                        sources::commands::install(&setup_application, &parent).await?;
+                    manager.install_commands(&parent).await?;
+                    record_ui_setup_stage("component_commands", started);
+                    magumu::default_agent::install(
+                        &setup_application,
+                        &parent,
+                        default_client,
+                        default_role,
+                        default_workspace,
+                    )
+                    .await?;
+                    sources::commands::install(&setup_application, &parent).await?;
                         if mcp_available {
                             magumu::mcp::commands::install(
                                 &setup_application,
@@ -616,38 +612,29 @@ async fn run() -> Result<()> {
                             )
                             .await?;
                         }
-                        sources::prompts::commands::install(
-                            &setup_application,
-                            &parent,
-                            skill_client.clone(),
-                        )
+                    sources::prompts::commands::install(
+                        &setup_application,
+                        &parent,
+                        skill_client.clone(),
+                    )
+                    .await?;
+                    sources::skills::commands::install(&setup_application, &parent, skill_client)
                         .await?;
-                        sources::skills::commands::install(
-                            &setup_application,
-                            &parent,
-                            skill_client,
-                        )
+                    record_ui_setup_stage("input_commands", started);
+                    magumu::model_discovery::commands::install(
+                        &setup_application,
+                        &parent,
+                        discovery_providers,
+                        discovery_directory,
+                    )
+                    .await?;
+                    magumu::knowledge::commands::install(&setup_application, &parent, knowledge)
                         .await?;
-                        record_ui_setup_stage("input_commands", started);
-                        magumu::model_discovery::commands::install(
-                            &setup_application,
-                            &parent,
-                            discovery_providers,
-                            discovery_directory,
-                        )
-                        .await?;
-                        magumu::knowledge::commands::install(
-                            &setup_application,
-                            &parent,
-                            knowledge,
-                        )
-                        .await?;
-                        record_ui_setup_stage("model_commands", started);
-                        let result = presentation::configure(&ui, theme).await;
-                        record_ui_setup_stage("presentation", started);
-                        result
-                    },
-                )
+                    record_ui_setup_stage("model_commands", started);
+                    let result = presentation::configure(&ui, theme).await;
+                    record_ui_setup_stage("presentation", started);
+                    result
+                })
                 .await
             }
         }

@@ -106,3 +106,23 @@ opt-level = 3
 
 [profile.test.package.sha2]
 opt-level = 3
+
+# 首屏采样命中完整 Schema/契约校验与受管调度；仅优化这些 CPU 内核，
+# 保留所有检查、错误与 owner/回执顺序，并继续关闭 debug/incremental。
+[profile.dev.package.composition_compat]
+opt-level = 1
+
+[profile.test.package.composition_compat]
+opt-level = 1
+
+[profile.dev.package.composition_config]
+opt-level = 1
+
+[profile.test.package.composition_config]
+opt-level = 1
+
+[profile.dev.package.core]
+opt-level = 1
+
+[profile.test.package.core]
+opt-level = 1

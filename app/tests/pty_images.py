@@ -254,6 +254,8 @@ def main():
             config.write_text(
                 json.dumps(
                     {
+                        # 界面标题断言固定英文；工具原文与图片描述保持中文。
+                        "localization": {"language": "en-US"},
                         "images": {"protocol": os.environ.get(
                             "MAGUMU_IMAGE_PROTOCOL", "disabled")},
                         "roles": [

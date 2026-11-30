@@ -42,7 +42,8 @@ composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 
   失败清理在子进程中保留Faulted代码，退出后才删除测试映像
 - loader/mod.rs：可信库加载、版本检查、实例/代码租约、宿主回调调度与回执执行
 - 冻结映像的复制/摘要阶段只输出字节数和耗时，不输出路径或代码。
-  根 dev/test profile 只优化 sha2 压缩内核，摘要仍覆盖整个私有映像，
+  根 dev/test profile 定向优化 sha2 压缩及采样命中的校验/调度内核，
+  摘要仍覆盖整个私有映像，
   核对成功后才允许 dlopen；debug 符号和增量缓存保持关闭
 - loader/worker.rs：open_isolated为每模块建立专属执行线程，load/probe/create/step/Release/destroy均在该线程；宿主只交换拥有型ABI封包，能力表、caller、owner pins和undo仍在原LocalSet。HostCall回复后可推进其他请求，支持同实例重入
 - loader/codec.rs：动态Value/Wire转换，能力只解析已委托的实例内ID

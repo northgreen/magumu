@@ -33,6 +33,12 @@ tokio-util/compat必须显式列在dev-dependencies，避免依赖实现库的�
 
 `components/`提供同一Application中的可信模块清单与管理入口。模型/工具等非UI组件在任务前装配，UI组件在Desktop挂载后装配；headless跳过UI项。模块配置在agent/src/config/components.rs严格校验，路径相对声明文件；app.diagnostics/v2直接返回enabled/dropped/write_errors结构化计数，subscriber守卫仍覆盖整个应用关闭
 
+完整应用通过 `run_with_setup` 在首屏与业务输入前完成官方 UI 提供者、命令、
+图片预算、语言和主题装配；可选代码仍经 Manager/C ABI 加载。package.sh 在唯一
+构建锁内通过 cargo metadata 刷新当前工作区所有 target 根，构建与复制在同一锁内。
+`tui_startup_stage` 分开记录 Desktop、setup、Terminal、首帧及首输入，
+`official_startup_stage` 和 `native_image_stage` 仅记录阶段、身份、字节数与耗时
+
 `python3 app/tests/pty_components.py`先固定并启动app，再单独编译未知原生模型及面板，验证主请求链、命令、同路径重编译替换、卸载、宿主SHA256与终端恢复。模块fixture复用公开agent/TUI DTO和MessagePack ABI v2，不把模块实现链接到宿主；临时构建清单/目录会清理，复用根target且不开debug/incremental
 
 PTY组件测试在宿主进程退出后回收app_late_*包的库、depfile、deps和fingerprint，不清理共享依赖；固定宿主hash验收期间不得并行运行会重新链接app的cargo test/build
