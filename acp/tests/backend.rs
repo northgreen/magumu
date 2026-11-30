@@ -220,6 +220,10 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     let root = tempfile::tempdir().unwrap();
     let application = Application::new();
     application.start().await.unwrap();
+    let attachments = AttachmentStore::new(root.path().join("attachments"));
+    module_capabilities::attachments::install(&application, attachments.clone())
+        .await
+        .unwrap();
     let tools = Tools::in_application(application.clone());
     let mut config = Config::demo();
     if cancel {
@@ -299,8 +303,7 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
         image::DynamicImage::new_rgba8(1, 1)
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
-        let image = AttachmentStore::user()
-            .unwrap()
+        let image = attachments
             .import(&png.into_inner(), "官方SDK验收".into())
             .unwrap();
         vec![ContentBlock::Image { image }]

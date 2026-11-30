@@ -404,7 +404,7 @@ async fn run() -> Result<()> {
         };
         let _registrations = tools.builtins()?;
         let mcp_settings = configuration.mcp().await?;
-        // 源码运行无需安装可选模块；显式服务器配置仍须完整验证官方来源。
+        // 无安装目录且未配置服务器时，源码运行无需可选 MCP 实现。
         let mcp_available = match magumu::distribution::Installation::current() {
             Ok(_) => true,
             Err(magumu::distribution::Error::NotInstalled(_)) => !mcp_settings.servers.is_empty(),
@@ -604,14 +604,14 @@ async fn run() -> Result<()> {
                     )
                     .await?;
                     sources::commands::install(&setup_application, &parent).await?;
-                        if mcp_available {
-                            magumu::mcp::commands::install(
-                                &setup_application,
-                                &parent,
-                                skill_client.clone(),
-                            )
-                            .await?;
-                        }
+                    if mcp_available {
+                        magumu::mcp::commands::install(
+                            &setup_application,
+                            &parent,
+                            skill_client.clone(),
+                        )
+                        .await?;
+                    }
                     sources::prompts::commands::install(
                         &setup_application,
                         &parent,
@@ -642,6 +642,7 @@ async fn run() -> Result<()> {
         outcome.and(background.shutdown().await)
     }
     .await;
+    // MCP 的长请求先排空，再冻结 Application 的依赖图。
     let mcp_cleanup = match mcp_runtime {
         Some(runtime) => runtime.close().await,
         None => Ok(()),

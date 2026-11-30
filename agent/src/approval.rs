@@ -305,7 +305,7 @@ impl crate::coordinator::Engine {
             let Some(interaction) = self.snapshot.interactions.get(&id) else {
                 continue;
             };
-            let (run, agent) = (interaction.run, interaction.agent);
+            let run = interaction.run;
             if interaction.expired
                 || interaction.answer.is_some()
                 || self
@@ -339,7 +339,7 @@ impl crate::coordinator::Engine {
                 );
                 continue;
             }
-            if let Some(source) = self.automatic_source(agent, &spec.name, &call.arguments) {
+            if let Some(source) = self.automatic_permission_source(run, &spec, &call)? {
                 self.answer(id, "allow".into())?;
                 self.record_auto_grant(run, &call.id, &spec.name, source);
             }

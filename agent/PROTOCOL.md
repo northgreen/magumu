@@ -54,8 +54,14 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
 - `agent.module_tools/v1`提供真实工具登记、执行回调及精确代次撤销。
   initialize取得的`module_tool_session/v1`让注册跨短命管理调用存活，
   父组件清理撤销全部注册；直接register则归调用者作用域
-- `module_attachments/v1`只向宿主指定附件域导入图片，
-  复用原格式、像素、字节和总配额校验，没有任意目录或GC权限
+- `agent.module_attachments/v2`使用同一宿主指定附件域：
+  `import(bytes: Vec<u8>, source: String) -> Result<ImageRef>`保持原格式、
+  像素、字节和总配额校验；`read(image: ImageRef) -> Result<Bytes>`返回
+  typed bytes，复核常规文件、8MiB上限、引用大小、SHA-256及格式/尺寸。
+  方法外层保留组件调用Result，内层保留业务Error；缺失/损坏/伪造引用
+  返回InvalidArguments，IO错误保留类型。能力由core调用域明确授予可信
+  协议边缘，ImageRef仅为身份数据。没有目录枚举、任意路径或GC权限；
+  ACP仅读取真实Run显式用户图片，读取失败不会启动外部进程
 - `module_audit/v1`沿原审计权威记录关联、计数和终态；
   `module_candidates/v1`只登记候选，批准权与Journal确认留在原协调器
 - `module_coordinator/v1`只授予可信ACP provider；连接级session关闭

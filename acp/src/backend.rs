@@ -38,17 +38,7 @@ async fn execute(
     input: execution::Input,
     observer: ObjectRef<Observer>,
 ) -> Result<()> {
-    let store = magumu_agent::AttachmentStore::user()?;
-    let images = input
-        .blocks
-        .iter()
-        .filter_map(|block| match block {
-            magumu_agent::ContentBlock::Image { image } => {
-                Some(store.read(image).map(composition_compat::Bytes))
-            }
-            _ => None,
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let images = read_images(app, &context, &input.blocks).await?;
     let endpoint = crate::endpoint::Endpoint::spawn(app, config, &input).await?;
     let result = async {
         let transport = loaded.transport(endpoint.clone())?;
@@ -70,6 +60,37 @@ async fn execute(
     .await;
     let closed = endpoint.close().await;
     result.and(closed)
+}
+
+/// 仅从真实 Run 的显式图片引用读取，不另建存储或猜测用户目录。
+async fn read_images(
+    app: &Application,
+    context: &GuestContext,
+    blocks: &[magumu_agent::ContentBlock],
+) -> Result<Vec<composition_compat::Bytes>> {
+    use magumu_agent::module_capabilities::attachments::{Attachments, AttachmentsClient};
+    let name = Attachments::contract().interface.key();
+    let scope = app
+        .scope_in(context, "acp-image-read", vec![name.clone()])
+        .await
+        .map_err(foreign)?;
+    let result = async {
+        let client = AttachmentsClient::new(
+            scope.require(&name).await.map_err(foreign)?,
+            scope.context(),
+        )
+        .map_err(foreign)?;
+        let mut images = Vec::new();
+        for block in blocks {
+            if let magumu_agent::ContentBlock::Image { image } = block {
+                images.push(client.read(image.clone()).await.map_err(foreign)??);
+            }
+        }
+        Ok(images)
+    }
+    .await;
+    let closed = scope.close().await.map_err(foreign);
+    result.and_then(|images| closed.map(|()| images))
 }
 /// 只声明受信配置；外部进程与 SDK 在真实 Run 到达时才装配。
 pub async fn install(

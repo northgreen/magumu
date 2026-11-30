@@ -43,6 +43,7 @@ def run_case(flavor, mode):
                 }
             ],
             "theme": {"theme": flavor, "color_mode": mode},
+            "localization": {"language": "zh-CN"},
         }
         terminal = Terminal(root, config)
         evidence = {}
@@ -57,7 +58,7 @@ def run_case(flavor, mode):
             assert terminal.screen.buffer[52][26].data == "┴", terminal.visible()
             terminal.send("\x1b[20~")  # F9：命令面板，经全局Keymap路由
             terminal.until(
-                lambda: "COMMAND PALETTE" in terminal.visible(), "Palette浮窗"
+                lambda: "命令面板" in terminal.visible(), "Palette浮窗"
             )
             terminal.until(lambda: probe(terminal) != before, "浮窗暗化底层")
             shaded = probe(terminal)

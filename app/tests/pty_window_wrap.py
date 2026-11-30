@@ -139,6 +139,8 @@ def main():
             def visible():
                 return "\n".join(rows())
 
+            last_panes_error = []
+
             def until(check, label, timeout=10):
                 deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
@@ -146,7 +148,9 @@ def main():
                     if check():
                         return
                     assert process.poll() is None, (label, visible())
-                raise AssertionError((label, visible(), screen.overflows))
+                raise AssertionError(
+                    (label, last_panes_error, visible(), screen.overflows)
+                )
 
             def has_both():
                 return visible().count("WRAP_END") == 2
@@ -182,7 +186,8 @@ def main():
                 try:
                     assert_panes()
                     return True
-                except AssertionError:
+                except AssertionError as error:
+                    last_panes_error[:] = [str(error)]
                     return False
 
             try:

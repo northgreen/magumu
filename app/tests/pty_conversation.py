@@ -63,15 +63,15 @@ class Model(BaseHTTPRequestHandler):
         if not tools:
             definitions = request["tools"]
             planned = [
-                ("read-card", "读取UTF-8", {"path": "source.rs"}),
+                ("read-card", {"path", "start_line", "cursor"}, {"path": "source.rs"}),
                 (
                     "patch-card",
-                    "Replace exact",
+                    {"path", "expected", "replacement"},
                     {"path": "source.rs", "expected": OLD, "replacement": NEW},
                 ),
                 (
                     "exec-card",
-                    "Run an explicit",
+                    {"program", "args"},
                     {
                         "program": "sh",
                         "args": [
@@ -82,11 +82,11 @@ class Model(BaseHTTPRequestHandler):
                 ),
             ]
             calls = []
-            for index, (identity, prefix, args) in enumerate(planned):
+            for index, (identity, fields, args) in enumerate(planned):
                 name = next(
                     tool["function"]["name"]
                     for tool in definitions
-                    if tool["function"]["description"].startswith(prefix)
+                    if fields <= tool["function"]["parameters"].get("properties", {}).keys()
                 )
                 calls.append(
                     {
@@ -315,7 +315,7 @@ def main():
             until(
                 lambda: (
                     '"name": "fs.read"' in visible()
-                    and '"content": "fn OLD_VISIBLE' in visible()
+                    and '"text": "fn OLD_VISIBLE' in visible()
                 ),
                 "F5 complete original read result",
             )

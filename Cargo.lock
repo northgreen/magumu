@@ -2138,6 +2138,7 @@ name = "magumu_acp"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
+ "base64 0.22.1",
  "composition_compat",
  "composition_host",
  "composition_native",

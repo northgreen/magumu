@@ -121,9 +121,13 @@ impl Probe {
                     .map_err(foreign)?
                     .map_err(|_| magumu_agent::Error::NetworkAuditBeforeSend)?;
                 let image = attachments
-                    .import(png, "module-image".into())
+                    .import(png.clone(), "module-image".into())
                     .await
                     .map_err(foreign)??;
+                // 同一宿主 owner 跨 ABI 返回 typed Bytes，引用不会变成路径。
+                let read: composition_compat::Bytes =
+                    attachments.read(image.clone()).await.map_err(foreign)??;
+                assert_eq!(read.0, png);
                 audit
                     .finish(
                         id,

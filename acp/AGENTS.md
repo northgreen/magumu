@@ -23,6 +23,12 @@ Windows使用拥有复制句柄的有界IO工作线程；CancelSynchronousIo周�
 独立ModuleLocation::for_development只供明确选择文件的开发/测试宿主使用。
 普通install没有模块定位时保留目录声明，真实Run明确报Configuration错误
 每条连接隔离模块根和acp/v1的发布Realm，宿主附件等能力仍沿原全局目录解析。
+backend接线先核对module_attachments/v2完整契约，再复用既有附件owner；
+仅当共享域尚无provider时安装，保留MCP等组合者的附件配置和生命周期。
+执行只通过原Run子scope的AttachmentsClient读取input.blocks中的图片引用，
+返回typed Bytes并复用宿主的文件类型、大小、摘要和图片描述校验。
+读取子scope无论成功或失败都先关闭；校验失败不启动外部进程。
+禁止另建默认AttachmentStore读取或把裸存储跨ABI传递。
 同根同时加载的连接有各自所有权树；关闭一条连接不会撤销另一条连接的发布。
 加载不会建立第二Application/Actor/权限/Journal；每次调用必须排空协议、子域、
 组件和模块服务，再检查live_instances并释放映像。普通配置/schema发现不调用加载器

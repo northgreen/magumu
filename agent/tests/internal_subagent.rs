@@ -1,4 +1,8 @@
 //! 父 Run 内部子域经受管权限、模型、资源和 Journal 的回归。
+#[path = "internal_subagent/http_permissions.rs"]
+mod http_permissions;
+#[path = "internal_subagent/permissions.rs"]
+mod permissions;
 use composition_compat::ComponentValue;
 use magumu_agent::*;
 use serde_json::json;

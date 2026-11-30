@@ -12,6 +12,8 @@ mod codec;
 mod delegation_tests;
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod pending_tests;
 mod shared_calls;
 mod worker;
 use codec::{decode, encode};
@@ -65,6 +67,28 @@ struct Session {
 struct GuestLease {
     session: Rc<Session>,
     target: u64,
+}
+/// ABI v2 没有模块就绪通知；只对同一请求的连续 Pending 有界退避。
+/// worker 的 oneshot 仍负责每次真实 step 完成后的即时唤醒。
+struct PendingWait {
+    millis: u64,
+}
+impl PendingWait {
+    const MAX_MILLIS: u64 = 32;
+
+    fn new() -> Self {
+        Self { millis: 1 }
+    }
+
+    fn observe(&mut self, response: &Response) -> std::time::Duration {
+        if !matches!(response, Response::Pending {}) {
+            self.millis = 1;
+            return std::time::Duration::ZERO;
+        }
+        let delay = std::time::Duration::from_millis(self.millis);
+        self.millis = (self.millis * 2).min(Self::MAX_MILLIS);
+        delay
+    }
 }
 impl Drop for GuestLease {
     fn drop(&mut self) {
@@ -164,10 +188,14 @@ impl Session {
             _ => return Err(Error::Script("无效启动请求".into())),
         };
         let mut response = self.request(&request).await?;
+        let mut pending = PendingWait::new();
         loop {
+            // HostCall/Resume 表示真实进度；回调之后恢复短等待。
+            // 状态仅归本请求所有，长 pump 不拖慢新调用和清理。
+            let delay = pending.observe(&response);
             match response {
                 Response::Pending {} => {
-                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    tokio::time::sleep(delay).await;
                     response = self.request(&Request::Poll { request: id }).await?;
                 }
                 Response::HostCall {

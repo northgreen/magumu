@@ -49,10 +49,52 @@ fn edge(error: composition_compat::Error) -> Error {
     Error::Protocol(error.to_string())
 }
 fn oauth_root() -> Result<std::path::PathBuf> {
-    let home = std::env::var_os("HOME")
-        .ok_or_else(|| Error::Configuration("MCP OAuth缺少用户状态目录".into()))?;
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(home).join(".local/state"));
-    Ok(state.join("magumu/mcp/oauth"))
+    let directories = crate::sources::UserDirectories::discover()
+        .map_err(|error| Error::Configuration(error.to_string()))?;
+    Ok(oauth_root_in(&directories))
+}
+
+fn oauth_root_in(directories: &crate::sources::UserDirectories) -> std::path::PathBuf {
+    directories.state.join("mcp/oauth")
+}
+
+#[cfg(test)]
+mod paths_tests {
+    use super::*;
+    use crate::sources::{Platform, UserDirectories};
+
+    #[test]
+    fn oauth_uses_platform_state_without_requiring_home() {
+        let root = tempfile::tempdir().unwrap();
+        let cases = [
+            (
+                Platform::Unix,
+                vec![
+                    ("XDG_CONFIG_HOME", root.path().join("config")),
+                    ("XDG_STATE_HOME", root.path().join("state")),
+                    ("XDG_CACHE_HOME", root.path().join("cache")),
+                ],
+            ),
+            (
+                Platform::Windows,
+                vec![
+                    ("APPDATA", root.path().join("roaming")),
+                    ("LOCALAPPDATA", root.path().join("local")),
+                ],
+            ),
+        ];
+        for (platform, values) in cases {
+            let directories = UserDirectories::resolve(platform, |key| {
+                values
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, path)| path.as_os_str().to_owned())
+            })
+            .unwrap();
+            assert_eq!(
+                oauth_root_in(&directories),
+                directories.state.join("mcp/oauth"),
+            );
+        }
+    }
 }

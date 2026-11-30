@@ -107,24 +107,15 @@ impl Engine {
             self.audit_permission_failure(run, &spec, &call, &error);
             return Err(error);
         }
-        let agent = self.snapshot.runs[&run].agent;
-        let role = &self.snapshot.roles[&self.snapshot.subject(agent).unwrap().role];
-        let needs_confirmation =
-            matches!(spec.permission, Permission::Execute | Permission::Manage)
-                || (spec.permission == Permission::Write && role.confirm_write)
-                || matches!(
-                    spec.name.as_str(),
-                    "component.load"
-                        | "component.retire"
-                        | "agent.create"
-                        | "agent.delegate"
-                        | "agent.handoff"
-                );
+        let needs_confirmation = self.confirmation_required(run, &spec)?;
         let decision = self.permission_decision(run, &spec, &call, needs_confirmation)?;
         if let crate::permission::Decision::Deny(denial) = decision {
             return Err(Error::PermissionRejected(denial));
         }
         let policy_allowed = matches!(decision, crate::permission::Decision::Allow { .. });
+        // 任一祖先要求确认时，实际写入和特殊写工具均须等待同一批准门。
+        let needs_confirmation =
+            needs_confirmation || matches!(decision, crate::permission::Decision::Ask);
         if needs_confirmation && let crate::permission::Decision::Allow { source, rule } = &decision
         {
             self.record_auto_grant(
@@ -138,9 +129,11 @@ impl Engine {
                 },
             );
         }
-        let source = (needs_confirmation && !policy_allowed)
-            .then(|| self.automatic_source(agent, &spec.name, &call.arguments))
-            .flatten();
+        let source = if needs_confirmation && !policy_allowed {
+            self.automatic_permission_source(run, &spec, &call)?
+        } else {
+            None
+        };
         let was_auto = self.auto_grants.contains_key(&(run, call.id.clone()));
         if approved && was_auto && source.is_none() && !policy_allowed {
             return Err(crate::permission::PermissionDenied::error(
@@ -302,9 +295,7 @@ impl Engine {
                 return Ok(Authorization::Special(json!({"agent":id})));
             }
             "history.read" => return self.history(&a, &t, call.arguments),
-            "ctx_memory" | "ctx_note"
-                if !approved && spec.permission == Permission::Write && role.confirm_write =>
-            {
+            "ctx_memory" | "ctx_note" if !approved && needs_confirmation => {
                 return self.approval_interaction(run, spec, call);
             }
             "ctx_memory" | "ctx_note" => {
@@ -382,9 +373,7 @@ impl Engine {
         if !self.tools.available(&spec) {
             return Err(Error::ToolUnavailable(spec.name));
         }
-        let confirm = spec.permission == Permission::Execute
-            || spec.permission == Permission::Manage
-            || (spec.permission == Permission::Write && role.confirm_write);
+        let confirm = needs_confirmation;
         if !self
             .snapshot
             .tools

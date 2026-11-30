@@ -5,7 +5,9 @@
 入口export_async_module在库内专属线程创建Tokio reactor/LocalSet，跨ABI只传拥有型值。
 这里没有业务Application、Actor或Journal，所有任务通过宿主CoordinatorSession
 
-`lib.rs`的组件只装配共享调用表，图片导入依赖原module_attachments/v1。
+`lib.rs`的组件只装配共享调用表，图片导入依赖原module_attachments/v2。
+外部Run图片由宿主从同一受管owner读取为typed Bytes后传入；模块只在ACP边缘
+编码，不发现宿主附件目录或持有AttachmentStore。
 `io.rs`把SDK本地双工管道转为acp_transport/v1有界Bytes交换。
 同次ABI请求只有一个Host恢复槽；io、协调器及observer共用Lane，宿主调用必须短时。
 SDK回调经有界通道转交`bridge.rs`和`remote.rs`，禁止从spawn_local直接调用宿主。

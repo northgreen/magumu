@@ -4,7 +4,12 @@
 
 - `tools`：类型化 ToolCallback、Invocation、ToolOutput 与 ToolControl。真实执行走原 Schema/代次/锁/实时授权链；ToolControl 进度受原通道背压，完成会唤醒取消观察，迟到进度返回 Closed
 - `tool_session`：组件 initialize 中取得 ToolRegistry.open 的回执，后续动态注册跨短命管理 scope 存活；显式 revoke 只撤销精确代次，session.close/父组件清理撤销全部注册。登记先进入 session 再 await，防止并发关闭漏掉已接收注册。Ticket 按 Registration.generation 匹配，禁止并发同名替换偷换回执身份。ToolRegistry.register 便利入口仍归直接 caller scope
-- `attachments`：只提供宿主指定 AttachmentStore 的图片 import，无任意路径、读取目录或 GC 权限；字节/像素/格式和总配额复用原实现，磁盘写入移到宿主 blocking 任务
+- `attachments`：module_attachments/v2提供宿主指定AttachmentStore的图片
+  import和read(ImageRef)，没有任意路径、目录枚举或GC权限。core调用域授予
+  可信协议边缘能力；ACP只读取真实Run的显式用户图片引用。import保持原
+  字节/像素/格式和总配额校验；read返回typed Bytes，保留大小、SHA-256和
+  图片描述复核及原错误类型。磁盘读写位于宿主blocking任务，同一owner配置
+  和生命周期跨调用保持，裸存储留在宿主
 - `audit`：转交原 network.audit，begin 回执保留真实 caller，未 finish 时仍为 Interrupted；已知 Start/Progress/Correlation/Failure 保持类型。Meter 默认实例只是模块本地计数器，progress 返回计数快照，无宿主句柄
 - `audit_session`：initialize 通过 Audit.open 取得组件拥有的持久容器；每次
   begin 单独持有原 network.audit scope，finish 保存终态后立即关闭 scope。

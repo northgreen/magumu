@@ -87,6 +87,98 @@ impl PolicyMatcher {
     }
 }
 impl crate::coordinator::Engine {
+    /// 确认要求属于当前主体及任务上限，不能由子角色的免确认设置覆盖。
+    pub(crate) fn confirmation_required(&self, run: Id, spec: &ToolSpec) -> Result<bool> {
+        if matches!(
+            spec.permission,
+            crate::Permission::Execute | crate::Permission::Manage
+        ) || matches!(
+            spec.name.as_str(),
+            "component.load"
+                | "component.retire"
+                | "agent.create"
+                | "agent.delegate"
+                | "agent.handoff"
+        ) {
+            return Ok(true);
+        }
+        if spec.permission != crate::Permission::Write {
+            return Ok(false);
+        }
+        let owner = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        let subject = self.snapshot.subject(owner.agent).ok_or(Error::Cancelled)?;
+        if self.snapshot.roles[&subject.role].confirm_write {
+            return Ok(true);
+        }
+        let mut current = Some(owner.task);
+        while let Some(id) = current {
+            let task = self.snapshot.tasks.get(&id).ok_or(Error::Cancelled)?;
+            if task.ceiling.as_ref().is_some_and(|role| role.confirm_write) {
+                return Ok(true);
+            }
+            if let Some(agent) = task.assigned {
+                let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
+                if self.snapshot.roles[&subject.role].confirm_write {
+                    return Ok(true);
+                }
+            }
+            current = task.parent;
+        }
+        Ok(false)
+    }
+
+    /// 每个需要确认的域各自满足自动授权；子域 YOLO 不能代替祖先授权。
+    pub(crate) fn automatic_permission_source(
+        &self,
+        run: Id,
+        spec: &ToolSpec,
+        call: &ToolCall,
+    ) -> Result<Option<crate::ApprovalSource>> {
+        let root = &self
+            .snapshot
+            .subject(self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?.agent)
+            .ok_or(Error::Cancelled)?
+            .workspace;
+        let mut current = run;
+        let mut source = None;
+        loop {
+            let owner = self.snapshot.runs.get(&current).ok_or(Error::Cancelled)?;
+            let input = json!({
+                "arguments": call.arguments,
+                "workspace": root.to_str(),
+                "agent": owner.agent,
+                "task": owner.task,
+                "run": current,
+                "tool": spec.name,
+                "generation": spec.generation,
+                "permission": spec.permission,
+            });
+            match self.permission_matcher.decide(
+                owner.agent,
+                spec,
+                &input,
+                root,
+                self.snapshot.approval.revision,
+            )? {
+                Some(Decision::Deny(_)) => return Ok(None),
+                Some(Decision::Allow { .. }) => {}
+                _ if self.confirmation_required(current, spec)? => {
+                    let Some(grant) =
+                        self.automatic_source(owner.agent, &spec.name, &call.arguments)
+                    else {
+                        return Ok(None);
+                    };
+                    source.get_or_insert(grant);
+                }
+                _ => {}
+            }
+            let Some(domain) = self.snapshot.subagents.get(&current) else {
+                return Ok(source);
+            };
+            current = domain.parent_run;
+        }
+    }
+
     /// 仅解释当前调用主体的字段策略；复用正式匹配器，保持审计状态只读。
     pub(crate) fn explain_field_policy(
         &self,
@@ -173,11 +265,8 @@ impl crate::coordinator::Engine {
             Decision::Deny(denial) => Err(Error::PermissionRejected(denial)),
             Decision::Allow { .. } => Ok(()),
             Decision::Ask => {
-                let agent = self.snapshot.runs[&run].agent;
                 if self.auto_grants.contains_key(&(run, call.id.clone()))
-                    && self
-                        .automatic_source(agent, &spec.name, &call.arguments)
-                        .is_none()
+                    && self.automatic_permission_source(run, spec, call)?.is_none()
                 {
                     return Err(PermissionDenied::error(
                         DenialKind::Stale,
@@ -245,8 +334,9 @@ impl crate::coordinator::Engine {
         while let Some(domain) = self.snapshot.subagents.get(&current) {
             let parent = &self.snapshot.runs[&domain.parent_run];
             let (id, agent, task) = (parent.id, parent.agent, parent.task);
+            let parent_confirmation = self.confirmation_required(id, spec)?;
             let inherited =
-                self.review_permission((agent, task, id), &root, spec, call, needs_confirmation)?;
+                self.review_permission((agent, task, id), &root, spec, call, parent_confirmation)?;
             if matches!(inherited, Decision::Deny(_)) {
                 return Ok(inherited);
             }
