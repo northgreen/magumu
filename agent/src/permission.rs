@@ -1,9 +1,12 @@
 //! 统一权限规则：编译期校验，运行期只匹配类型化字段。
 //! 状态保存在原 ApprovalPolicy 检查点；硬能力检查先于本模块。
 pub mod commands;
+mod domains;
 mod matcher;
 mod policy;
 pub(crate) use policy::PolicyMatcher;
+#[cfg(test)]
+mod role_tests;
 #[cfg(test)]
 mod tests;
 use crate::{Id, Permission};
@@ -135,7 +138,7 @@ pub enum Condition {
     /// 任一字段命中。
     Any(Vec<Field>),
 }
-/// 可信用户或工具默认规则，精确tool匹配，不含通配隐式扩大。
+/// 可信用户、角色或工具默认规则，tool 使用精确名称。
 #[derive(
     Clone,
     Debug,
@@ -179,12 +182,14 @@ pub enum DenialKind {
 /// 拒绝来源只允许已定义作用域，避免任意文本混入审计。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ComponentValue, PortableValue)]
 #[serde(rename_all = "snake_case")]
-#[component_value(name = "agent.permission_denial_source", version = 1)]
+#[component_value(name = "agent.permission_denial_source", version = 2)]
 pub enum DenialSource {
     /// Agent状态规则。
     Agent,
     /// 工作区状态规则。
     Workspace,
+    /// 当前角色或冻结任务上限的字段规则。
+    Role,
     /// 用户启动配置。
     User,
     /// 工具默认规则。
@@ -204,6 +209,7 @@ impl DenialSource {
         match self {
             Self::Agent => "agent",
             Self::Workspace => "workspace",
+            Self::Role => "role",
             Self::User => "user",
             Self::Tool => "tool",
             Self::Hard => "hard",
@@ -218,6 +224,7 @@ impl From<&str> for DenialSource {
         match source {
             "agent" => Self::Agent,
             "workspace" => Self::Workspace,
+            "role" => Self::Role,
             "user" => Self::User,
             "tool" => Self::Tool,
             "human" => Self::Human,

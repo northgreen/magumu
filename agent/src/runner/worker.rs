@@ -143,6 +143,7 @@ impl Worker {
             run: self.run,
             revision: prepared.session.context_revision,
             binding_revision: prepared.binding_revision,
+            policy_revision: prepared.policy_revision,
             prompt: messages[0].content.clone(),
             tokens,
             knowledge_visible: crate::knowledge::visible_entries(&messages, &prepared.session),

@@ -85,7 +85,9 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
   以及ReplacePermissions和其他可信用户管理命令
 - `agent.snapshot/v4`携带动态能力批准和展示用tool_selections，
   保留默认模型来源和requested/resolved/reason选择记录
-- `agent.role/v2`保留tools并增加capabilities；角色声明保持原始组名
+- `agent.role/v3`保留tools/capabilities并携带独立permissions规则数组；
+  规则复用agent.permission_rule/v1，字段与正则语义见PERMISSIONS.md
+- `agent.permission_denial_source/v2`增加Role变体，序列化与审计标签为role
 - `agent.command/v6`包含CreateExternalAgent，完整外部执行主体与模型独立
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
@@ -113,6 +115,9 @@ Command v6 同时包含 SetThinking、Interject、StopCurrent、ClearSession 和
 SetSupervisor。Snapshot v4 同时保存 thinking、agent_thinking、run_sessions、
 subagents、supervisors 和 interjections，禁止按单功能裁剪固定字段。
 Coordinator/Engine v4 使用同一完整 DTO 闭包；Rust、Lua 与原生模块同步重编译。
+Role v3 和拒绝来源 v2 由完整 DTO 闭包传播到 Command、Snapshot、Task、Error；
+提供者与消费者从同一声明生成新指纹，旧 Role v2 身份明确拒绝。
+角色与规则在 Rust、Lua 和晚编译 C ABI fixture 中走真实组件调用验证。
 `agent.events/v2`只传Event的sequence/kind，保持原字段和版本。
 ProviderExhausted保存全部attempt分类、状态与阶段时限，ThinkingUnsupported
 保留目标模型和等级；两者属于Error v5的类型化业务错误。

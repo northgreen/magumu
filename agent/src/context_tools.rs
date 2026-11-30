@@ -152,7 +152,7 @@ impl crate::coordinator::Engine {
         };
         // 显式用户命令已包含人工意图，仍受字段拒绝和角色硬边界约束。
         if let crate::permission::Decision::Deny(denial) =
-            self.review_permission((id, task.id, run), &agent.workspace, &spec, &call, false)?
+            self.review_permission((id, task.id, run), &agent.workspace, &spec, &call)?
         {
             return Err(Error::PermissionRejected(denial));
         }

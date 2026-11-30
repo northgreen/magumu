@@ -10,5 +10,6 @@
   "write": false,
   "execute": false,
   "manage": false,
-  "confirm_write": true
+  "confirm_write": true,
+  "permissions": []
 }

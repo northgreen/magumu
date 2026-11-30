@@ -9,7 +9,7 @@
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
   模型/Adapter接口为v5，模型观察者为v4，Error为v5；ModelRequest为v3，
   Context为v4，Compression与HistorianWork为v2；工具执行/模型事件为v3，
-  Command为v6，Snapshot为v4，Role/Agent为v2，RequestRecord为v5，
+  Command为v6，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，
   Coordinator/Engine为v4。事件观察接口agent.events/v2只传序号和事件种类，
   保持原形。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
@@ -65,7 +65,9 @@
   ContextBuilt复核来源修订，后续请求仅在新可信批准后接收扩展。
   Role::allows显式要求Selection，不能把仅tools视作完整组选择。
   目录无Coordinator依赖，启动前可装配并经Tools::with_capabilities复用。
-- `permission/`与`components/policy.rs`：统一字段策略、脱敏审计与实际core权限组件，所有Read/Write/Execute/Manage及特殊管理分支均检查。agent→工作区状态→用户配置→工具默认，同范围拒绝优先；YOLO仅替代Ask。状态复用Snapshot.approval及Journal；控制门面permission_control只授予可信用户，命令声明/解析归组件，TUI只适配。细节见PERMISSIONS.md
+  Role.permissions 默认空表，独立约束已选择能力；UpdateRole 提升原权限修订，
+  父角色与冻结 ceiling 逐域求交，模型投影发布也复核同一权限修订。
+- `permission/`与`components/policy.rs`：统一字段策略、脱敏审计与实际core权限组件，所有Read/Write/Execute/Manage及特殊管理分支均检查。agent→工作区状态→role→用户配置→工具默认，同范围拒绝优先；YOLO仅替代Ask。父角色与冻结ceiling逐域求交。状态复用Snapshot.approval及Journal；控制门面permission_control只授予可信用户，命令声明/解析归组件，TUI只适配。细节见PERMISSIONS.md
 - `approval.rs`：保留YOLO和Legacy整份参数JSON正则的持久语义；新字段规则的拒绝先于旧自动批准。策略修订后唤醒有效批准等待，锁后与Lua准备后实时复核；Question保持人工回答
 - `command_syntax/`：命令所有者与UI共用的UTF-8词法、解析、用法和补全语法，保留现有ui.command.*协议身份；TUI重导出并保留界面集成测试
 - `model.rs`与`model/`：统一事件、Chat Completions与独立Responses传输；共用HTTP连接/超时，Responses以completed/incomplete/failed判终态，工具只在可信completed发布。ModelReplay有界保存独立summary与opaque项，绑定Adapter/Provider/endpoint/model域，Debug隐藏内容；Journal保留必要续写状态。正文投影不允许opaque项恢复被回收原文

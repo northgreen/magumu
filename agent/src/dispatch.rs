@@ -574,7 +574,9 @@ impl Engine {
                         "resolve prompt file before role update".into(),
                     ));
                 }
+                self.check_approval_revision()?;
                 self.snapshot.roles.insert(role.name.clone(), role);
+                self.refresh_approval_policy()?;
                 self.publish(EventKind::Changed);
                 Ok(0)
             }

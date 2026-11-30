@@ -147,8 +147,9 @@ wire_struct!(component_dependency, ComponentDependency, "agent.component_depende
     slot: String, provider: String, provider_id: String, epoch: u64,
 });
 wire_struct!(event, Event, "agent.event", { sequence: u64, kind: EventKind });
-wire_struct!(role, Role, "agent.role", version = 2, {
+wire_struct!(role, Role, "agent.role", version = 3, {
     capabilities: Vec<String>,
+    permissions: Vec<crate::permission::Rule>,
     name: String, system_prompt: String, system_prompt_file: Option<PathBuf>,
     tools: Vec<String>, write: bool, execute: bool, manage: bool, confirm_write: bool,
 });

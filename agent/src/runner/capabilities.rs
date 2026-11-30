@@ -97,6 +97,17 @@ impl Engine {
         let decision = self.explain_field_policy(agent.id, task.id, run, spec, arguments)?;
         let confirmation = matches!(spec.permission, Permission::Execute | Permission::Manage)
             || (spec.permission == Permission::Write && role.confirm_write);
+        let policy = match &decision {
+            Some(crate::permission::Decision::Deny(denied)) => json!({
+                "source": denied.source.label(), "rule": denied.rule,
+                "revision": denied.revision,
+            }),
+            Some(crate::permission::Decision::Allow { source, rule }) => json!({
+                "source": source, "rule": rule,
+                "revision": self.snapshot.approval.revision,
+            }),
+            _ => json!({"revision": self.snapshot.approval.revision}),
+        };
         let status = match decision {
             Some(crate::permission::Decision::Deny(_)) => "policy_denied",
             Some(crate::permission::Decision::Ask) => "confirmation_required",
@@ -106,7 +117,7 @@ impl Engine {
         };
         Ok(
             json!({"tool": name, "status": status, "generation": spec.generation,
-            "execution_authorized": false}),
+            "execution_authorized": false, "policy": policy}),
         )
     }
 }

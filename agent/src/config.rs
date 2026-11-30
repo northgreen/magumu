@@ -30,7 +30,7 @@ use std::{
 };
 
 /// 角色的系统提示词和精确工具白名单；提示词本身不能授予能力
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Role {
     /// 唯一角色键，非空白且不含控制字符，由 Role::validate 核对
@@ -51,6 +51,22 @@ pub struct Role {
     #[serde(default)]
     #[schemars(extend("examples" = [["builtin.read", "user.review"]]))]
     pub capabilities: Vec<String>,
+    /// 角色字段规则，默认空表；作用域位于 workspace 与 user 之间。
+    /// 规则约束已选择能力，并受权限位、父角色及任务上限约束。
+    #[serde(default)]
+    #[schemars(extend("examples" = [[{
+        "id": "protect-secrets",
+        "tool": "fs.read",
+        "effect": "conditional_deny",
+        "condition": {
+            "kind": "all",
+            "fields": [{
+                "path": ["arguments", "path"],
+                "test": {"op": "regex", "value": "[/]secrets[/]"}
+            }]
+        }
+    }]]))]
+    pub permissions: Vec<crate::permission::Rule>,
     /// 是否允许写工具
     #[serde(default)]
     pub write: bool,
@@ -93,6 +109,7 @@ impl Role {
                 "role name/prompt must not be empty".into(),
             ));
         }
+        crate::permission::CompiledRules::compile(&self.permissions)?;
         let mut unique = BTreeSet::new();
         if self.capabilities.iter().any(|name| {
             name.is_empty()

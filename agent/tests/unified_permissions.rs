@@ -1,4 +1,6 @@
 //! 真实组件入口验收：字段拒绝覆盖全部工具及特殊管理分支。
+#[path = "unified_permissions/role_recovery.rs"]
+mod role_recovery;
 use magumu_agent::{permission::*, *};
 use serde_json::{Value, json};
 use std::{

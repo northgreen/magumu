@@ -163,6 +163,11 @@ async fn ancestor_confirmations_and_yolo_are_intersected_over_real_http() {
         "parent-off",
         "deny",
         "condition",
+        "role-deny",
+        "role-condition",
+        "ceiling-rule",
+        "live-role-deny",
+        "waiting-role-deny",
     ] {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -215,6 +220,9 @@ async fn scenario(mode: &str) {
     let mut role = config.roles[0].clone();
     role.name = "writer".into();
     role.confirm_write = false;
+    if matches!(mode, "role-deny" | "role-condition" | "ceiling-rule") {
+        config.roles[0].permissions = vec![parent_rule(mode == "role-condition")];
+    }
     config.roles.push(role);
     let tools = Tools::in_application(app.clone());
     let _registrations = tools.builtins().unwrap();
@@ -242,8 +250,17 @@ async fn scenario(mode: &str) {
         })
         .await
         .unwrap();
-    let auto =
-        matches!(mode, "yolo" | "parent-off" | "deny" | "condition") || mode.starts_with("lock-");
+    let auto = matches!(
+        mode,
+        "yolo"
+            | "parent-off"
+            | "deny"
+            | "condition"
+            | "role-deny"
+            | "role-condition"
+            | "ceiling-rule"
+            | "live-role-deny"
+    ) || mode.starts_with("lock-");
     if auto {
         client
             .command(Command::SetYolo {
@@ -309,6 +326,15 @@ async fn scenario(mode: &str) {
         }
     }
     ready.notified().await;
+    if matches!(mode, "ceiling-rule" | "live-role-deny") {
+        let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+        role.permissions = if mode == "ceiling-rule" {
+            vec![]
+        } else {
+            vec![parent_rule(true)]
+        };
+        client.command(Command::UpdateRole(role)).await.unwrap();
+    }
     if matches!(mode, "ceiling" | "live-role") {
         let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
         role.confirm_write = mode == "live-role";
@@ -333,6 +359,11 @@ async fn scenario(mode: &str) {
                 role.write = false;
                 Command::UpdateRole(role)
             }
+            "lock-role-rule" => {
+                let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
+                role.permissions = vec![parent_rule(true)];
+                Command::UpdateRole(role)
+            }
             _ => Command::SetYolo {
                 scope: ApprovalScope::Agent(agent),
                 enabled: false,
@@ -343,7 +374,7 @@ async fn scenario(mode: &str) {
     }
     let asks = matches!(
         mode,
-        "ask" | "nested" | "ceiling" | "live-role" | "parent-off"
+        "ask" | "nested" | "ceiling" | "live-role" | "parent-off" | "waiting-role-deny"
     );
     if asks {
         let state = super::permissions::wait_for(&client, |s| {
@@ -358,7 +389,18 @@ async fn scenario(mode: &str) {
             .find(|i| i.answer.is_none())
             .expect(mode);
         assert_eq!(state.subagents.len(), if nested { 2 } else { 1 });
-        if mode == "parent-off" {
+        if mode == "waiting-role-deny" {
+            let revision = state.approval.revision;
+            let mut role = state.roles["implementer"].clone();
+            role.permissions = vec![parent_rule(true)];
+            client.command(Command::UpdateRole(role)).await.unwrap();
+            let state = client.snapshot().await.unwrap();
+            assert!(state.approval.revision > revision);
+            assert_eq!(
+                state.interactions[&pending.id].answer.as_deref(),
+                Some("deny")
+            );
+        } else if mode == "parent-off" {
             // 实时父级 YOLO 恢复可唤醒等待；子域工作区 YOLO 无法越过父 off。
             client
                 .command(Command::SetYolo {
@@ -377,7 +419,16 @@ async fn scenario(mode: &str) {
         TaskState::AwaitingReview,
         "{mode}"
     );
-    let denied = matches!(mode, "deny" | "condition") || mode.starts_with("lock-");
+    let denied = matches!(
+        mode,
+        "deny"
+            | "condition"
+            | "role-deny"
+            | "role-condition"
+            | "ceiling-rule"
+            | "live-role-deny"
+            | "waiting-role-deny"
+    ) || mode.starts_with("lock-");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         if denied { "before" } else { "after" },
@@ -418,7 +469,7 @@ async fn scenario(mode: &str) {
 async fn ancestor_revocation_after_workspace_lock_wait_over_real_http() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for mode in ["lock-yolo", "lock-deny", "lock-role"] {
+            for mode in ["lock-yolo", "lock-deny", "lock-role", "lock-role-rule"] {
                 scenario(mode).await;
             }
         })

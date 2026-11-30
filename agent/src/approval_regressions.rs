@@ -1,4 +1,6 @@
 //! 固定调度顺序复现权限预算与自动批准来源丢失，避免依赖运行时抢占。
+#[path = "approval_regressions/role_properties.rs"]
+mod role_properties;
 use crate::coordinator::{Control, Engine};
 use crate::permission::*;
 use crate::runner::{Authorization, WorkerEvent};

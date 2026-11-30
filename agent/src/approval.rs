@@ -316,7 +316,7 @@ impl crate::coordinator::Engine {
             {
                 continue;
             }
-            let decision = self.permission_decision(run, &spec, &call, true)?;
+            let decision = self.permission_decision(run, &spec, &call)?;
             if let crate::permission::Decision::Deny(denial) = decision {
                 if let Some(sender) = self.answers.remove(&id) {
                     self.confirm(sender, Err(Error::PermissionRejected(denial)));

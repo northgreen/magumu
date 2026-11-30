@@ -435,6 +435,9 @@ fn start_host_with_knowledge(
         }
     }
     for task in snapshot.tasks.values() {
+        if let Some(ceiling) = &task.ceiling {
+            ceiling.validate()?;
+        }
         if task
             .assigned
             .is_some_and(|id| snapshot.subject(id).is_none())

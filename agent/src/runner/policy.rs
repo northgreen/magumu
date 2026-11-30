@@ -108,7 +108,7 @@ impl Engine {
             return Err(error);
         }
         let needs_confirmation = self.confirmation_required(run, &spec)?;
-        let decision = self.permission_decision(run, &spec, &call, needs_confirmation)?;
+        let decision = self.permission_decision(run, &spec, &call)?;
         if let crate::permission::Decision::Deny(denial) = decision {
             return Err(Error::PermissionRejected(denial));
         }

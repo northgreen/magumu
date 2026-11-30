@@ -117,9 +117,10 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Record { type_name, fields } = &mut role else {
         panic!("role record")
     };
-    assert_eq!(type_name, "agent.role/v2");
+    assert_eq!(type_name, "agent.role/v3");
     assert!(fields.contains_key("capabilities"));
-    *type_name = "agent.role/v1".into();
+    assert!(fields.contains_key("permissions"));
+    *type_name = "agent.role/v2".into();
     assert!(Role::from_value(role).is_err());
 
     let command = Command::ApproveCapability {

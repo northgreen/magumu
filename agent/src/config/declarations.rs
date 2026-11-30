@@ -312,6 +312,7 @@ fn demo_roles() -> Vec<Role> {
     vec![
         Role {
             capabilities: vec![],
+            permissions: vec![],
             name: "implementer".into(),
             system_prompt: include_str!("../../prompts/implementer.md").into(),
             system_prompt_file: None,
@@ -323,6 +324,7 @@ fn demo_roles() -> Vec<Role> {
         },
         Role {
             capabilities: vec![],
+            permissions: vec![],
             name: "reviewer".into(),
             system_prompt: include_str!("../../prompts/reviewer.md").into(),
             system_prompt_file: None,

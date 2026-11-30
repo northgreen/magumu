@@ -1,0 +1,97 @@
+//! 生成实时父角色、子角色与冻结 ceiling 的交集，独立计算期望。
+use super::*;
+use proptest::prelude::*;
+
+fn generated_rules(effect: u8) -> Vec<Rule> {
+    match effect {
+        1 => vec![rule(Effect::Allow, None)],
+        2 => vec![rule(Effect::Deny, None)],
+        _ => vec![],
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+    #[test]
+    fn live_parent_child_and_frozen_ceiling_are_intersected(
+        effects in prop::array::uniform3(0_u8..3),
+        confirms in prop::array::uniform3(any::<bool>()),
+        yolo in any::<bool>(),
+        parent_metadata in any::<bool>(),
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(scenario(
+                effects, confirms, yolo, parent_metadata,
+            )));
+    }
+}
+
+async fn scenario(effects: [u8; 3], confirms: [bool; 3], yolo: bool, parent_metadata: bool) {
+    let [child, parent, frozen] = effects;
+    let root = tempfile::tempdir().unwrap();
+    let (mut engine, spec, _registrations) = fixture(root.path());
+    let mut parent_role = engine.snapshot.roles["implementer"].clone();
+    parent_role.name = "parent".into();
+    parent_role.permissions = generated_rules(parent);
+    parent_role.confirm_write = confirms[1];
+    if parent_metadata && let Some(rule) = parent_role.permissions.first_mut() {
+        rule.effect = if parent == 2 {
+            Effect::ConditionalDeny
+        } else {
+            Effect::ConditionalAllow
+        };
+        rule.condition = Some(Condition::All(vec![Field {
+            path: vec!["agent".into()],
+            normalize_path: false,
+            test: FieldTest::Eq(Scalar::Unsigned(5)),
+        }]));
+    }
+    engine
+        .snapshot
+        .roles
+        .insert("parent".into(), parent_role.clone());
+    let mut parent_agent = engine.snapshot.agents[&1].clone();
+    parent_agent.id = 5;
+    parent_agent.role = "parent".into();
+    engine.snapshot.agents.insert(5, parent_agent);
+    let mut parent_task = engine.snapshot.tasks[&2].clone();
+    parent_task.id = 6;
+    parent_task.assigned = Some(5);
+    engine.snapshot.tasks.insert(6, parent_task);
+    let role = engine.snapshot.roles.get_mut("implementer").unwrap();
+    role.permissions = generated_rules(child);
+    role.confirm_write = confirms[0];
+    parent_role.permissions = generated_rules(frozen);
+    parent_role.confirm_write = confirms[2];
+    let task = engine.snapshot.tasks.get_mut(&2).unwrap();
+    task.parent = Some(6);
+    task.ceiling = Some(parent_role);
+    engine.set_yolo(ApprovalScope::Workspace, yolo).unwrap();
+
+    let decision = engine
+        .permission_decision(3, &spec, &call("generated"))
+        .unwrap();
+    let denied = effects.contains(&2);
+    let asks = effects
+        .iter()
+        .zip(confirms)
+        .any(|(effect, confirm)| *effect == 0 && confirm);
+    assert_eq!(matches!(decision, Decision::Deny(_)), denied);
+    if !denied {
+        assert_eq!(matches!(decision, Decision::Ask), asks);
+    }
+    let automatic = engine
+        .automatic_permission_source(3, &spec, &call("generated"))
+        .unwrap();
+    if denied || (asks && !yolo) {
+        assert!(automatic.is_none());
+    }
+    if !denied && asks && yolo {
+        assert!(automatic.is_some());
+    }
+    engine.client.snapshot().await.unwrap();
+    engine.client.application().shutdown().await.unwrap();
+}

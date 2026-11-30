@@ -79,6 +79,7 @@ pub(crate) enum WorkerEvent {
         run: Id,
         revision: u64,
         binding_revision: u64,
+        policy_revision: u64,
         prompt: String,
         tokens: usize,
         knowledge_visible: Vec<magumu_knowledge::Entry>,
@@ -141,6 +142,7 @@ pub(crate) struct Prepared {
     pub(super) workspace: crate::protocol::PathValue,
     pub(super) instructions: Option<crate::instructions::InstructionInventory>,
     pub(super) binding_revision: u64,
+    pub(super) policy_revision: u64,
     pub(super) request: ModelRequest,
     pub(super) session: Session,
     pub(super) builder: ContextBuilder,
@@ -394,12 +396,19 @@ impl Engine {
                 run,
                 revision,
                 binding_revision,
+                policy_revision,
                 prompt,
                 tokens,
                 knowledge_visible,
                 reply,
             } => {
                 let result = (|| {
+                    if policy_revision != self.snapshot.approval.revision {
+                        return Err(Error::Conflict {
+                            expected: policy_revision,
+                            actual: self.snapshot.approval.revision,
+                        });
+                    }
                     let r = self.snapshot.runs.get(&run).ok_or(Error::Interrupted)?;
                     if r.tools != tools || self.controls[&run].selection != selection {
                         return Err(Error::Conflict {
@@ -877,6 +886,7 @@ impl Engine {
             workspace: a.workspace.clone().into(),
             instructions: None,
             binding_revision: a.revision,
+            policy_revision: self.snapshot.approval.revision,
             request: ModelRequest {
                 audit: None,
                 thinking,

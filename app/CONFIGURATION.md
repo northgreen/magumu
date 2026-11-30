@@ -39,6 +39,14 @@
 
 每份文件的 `components[].path` 与 `roles[].system_prompt_file` 先按该来源文件目录解析，再参与合并。CLI 相对路径仍相对启动目录，不因 `--workspace` 改变。自动来源的符号链接不能逃逸已批准根；提示词也受该根限制
 
+`roles[].tools` 与 `roles[].capabilities` 选择能力，独立的
+`roles[].permissions` 使用统一字段规则数组，缺省 `[]`，拒绝显式 `null`。
+作用域为 agent → workspace → role → user 根 permissions → tool 默认，
+同范围拒绝优先。write/execute/manage 和 confirm_write 保留能力边界及默认确认。
+父角色与 Task.ceiling 逐域求交，角色更新在原权限修订上实时生效。
+完整角色示例、字段和正则规则见 [权限说明](../agent/PERMISSIONS.md)。
+配置 Schema 从 Role 同一声明导出默认值与 permissions 示例，嵌套未知字段严格拒绝
+
 省略 `components[].backend_version` 时，宿主从同一配置中明确的 Backend
 发布身份或 `requires` 引用唯一解析消费方 major；多个候选明确报歧义。
 Backend/Adapter 目标的版本仍属于生产者协议身份，默认值来自对应工厂合同；

@@ -4,7 +4,8 @@
     "system_prompt": "先检索项目证据，再回答问题；来源不足时明确说明",
     "tools": ["ctx_search", "ctx_expand", "ctx_memory", "ctx_note"],
     "write": true,
-    "confirm_write": true
+    "confirm_write": true,
+    "permissions": []
   }],
   "providers": [{
     "name": "local",

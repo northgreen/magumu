@@ -14,7 +14,7 @@
 先检查角色精确白名单和 write/execute/manage 标志、父任务授权与 ceiling、
 任务 lease、取消、工具注册代次。工作区路径和执行锁沿原有受管工具入口检查
 
-策略按 agent 状态、工作区状态、用户配置、工具默认依次查找，采用第一个有
+策略按 agent 状态 → workspace 状态 → role → user 根配置 → tool 默认依次查找，采用第一个有
 结论的范围；同一范围命中的拒绝优先。条件未命中继续外层范围。缺少结论时，
 Read沿用默认允许，Write按角色confirm_write决定，Execute/Manage及现有特殊
 管理动作维持人工确认。所有默认允许也记录检查结果
@@ -22,6 +22,63 @@ Read沿用默认允许，Write按角色confirm_write决定，Execute/Manage及�
 YOLO和旧自动批准规则只替代人工确认，明确拒绝及硬边界始终先执行。普通人工
 批准仅适用于本次调用。等待批准、等待工作区锁、异步Lua准备结束后均复核实时
 权限；YOLO开启会唤醒已有批准等待，撤销自动授权会阻止排队中的副作用
+
+`Role.tools` 与 `Role.capabilities` 只选择候选能力。
+`Role.permissions` 是独立的字段规则数组，默认 `[]`，显式 `null` 被拒绝。
+角色规则使用本页相同的 Rule、字段 Matcher、正则预算及 Allow/Deny/Ask 流程，
+规则中的 allow 无法加入候选工具或越过 write/execute/manage 硬边界。
+confirm_write 保留写入的默认确认要求；YOLO 只满足产生的 Ask
+
+当前授权域先按上述五层求值。父任务的实时角色、内部子 agent 的父 Run 域和
+每份 `Task.ceiling` 各自求值，最终逐域求交：任一 Deny 拒绝调用，任一尚待
+确认的 Ask 保留确认要求。子角色 allow 或免确认默认值无法消除父域的拒绝
+和确认。冻结 ceiling 使用创建时的完整 Role.permissions 与确认位，单独匹配
+自身规则；无命中时沿冻结能力和确认要求，子域 agent/workspace 规则无法覆盖
+这份冻结上限。实时父角色后续放宽也保留已冻结的上限
+
+可信 `UpdateRole` 校验完整角色后提升原 `Snapshot.approval.revision`，复用原
+Policy 单写者刷新编译索引并唤醒待批准调用。批准唤醒、锁后、Lua 准备后重新
+准入；模型投影冻结同一权限修订，发布前修订变化时重建候选。审计与
+`/permission explain` 用 `source=role` 和原 rule ID 表示角色规则来源；
+`tools.capabilities` 的带参数解释包含 policy 来源、规则和修订
+
+角色没有 extends 配置。任务委派保存 authority 与 ceiling，恢复保留冻结规则，
+启动配置决定实时角色；JSON 旧角色缺少 permissions 时恢复为空数组。
+
+## 角色规则示例
+
+以下完整角色选择读取与补丁能力，并对规范路径中的 secrets 目录拒绝写入。
+规则条件先规范化文件路径；同一工具的其他路径按默认确认要求处理
+
+```json
+{
+  "name": "scoped-writer",
+  "system_prompt": "检查并修改获准的项目文件",
+  "tools": ["fs.read", "fs.patch"],
+  "capabilities": [],
+  "permissions": [{
+    "id": "protect-secrets",
+    "tool": "fs.patch",
+    "effect": "conditional_deny",
+    "condition": {
+      "kind": "all",
+      "fields": [{
+        "path": ["arguments", "path"],
+        "normalize_path": true,
+        "test": {"op": "regex", "value": "[/]secrets[/]"}
+      }]
+    }
+  }],
+  "write": true,
+  "execute": false,
+  "manage": false,
+  "confirm_write": true
+}
+```
+
+高优先级可信 agent/workspace allow 可覆盖当前实时角色的 deny，符合首命中范围
+合同。YOLO 处于字段规则之后，角色 deny 在 YOLO 下保持。冻结 ceiling 的拒绝
+独立保留；父域也分别接受自身范围规则检查
 
 ## 用户配置
 

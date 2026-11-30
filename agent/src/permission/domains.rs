@@ -1,0 +1,172 @@
+//! 实时角色、父任务与冻结 ceiling 共用原 Policy，逐域求交。
+use super::*;
+use crate::{Error, Result, Role, ToolSpec, coordinator::Engine};
+use std::borrow::Cow;
+use std::path::Path;
+
+/// 一个授权域；冻结上限只读取自身规则，保留原确认要求。
+struct Domain<'a> {
+    agent: Id,
+    role: &'a Role,
+    frozen: bool,
+    context: Option<(Id, Option<Id>)>,
+}
+
+impl Engine {
+    fn permission_domains(&self, agent: Id, task: Id) -> Result<Vec<Domain<'_>>> {
+        let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
+        let mut domains = vec![Domain {
+            agent,
+            role: &self.snapshot.roles[&subject.role],
+            frozen: false,
+            context: None,
+        }];
+        let mut current = Some(task);
+        while let Some(id) = current {
+            let task = self.snapshot.tasks.get(&id).ok_or(Error::Cancelled)?;
+            if let Some(role) = &task.ceiling {
+                // 委派时冻结的是父角色；自动确认也沿父任务主体查询。
+                let owner = task
+                    .parent
+                    .and_then(|id| self.snapshot.tasks.get(&id))
+                    .and_then(|task| task.assigned)
+                    .unwrap_or(agent);
+                domains.push(Domain {
+                    agent: owner,
+                    role,
+                    frozen: true,
+                    context: None,
+                });
+            }
+            if let Some(owner) = task.assigned.filter(|id| *id != agent) {
+                let subject = self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
+                domains.push(Domain {
+                    agent: owner,
+                    role: &self.snapshot.roles[&subject.role],
+                    frozen: false,
+                    context: Some((
+                        task.id,
+                        task.attempts
+                            .iter()
+                            .rev()
+                            .find(|run| {
+                                self.snapshot.runs.get(*run).is_some_and(|run| {
+                                    run.agent == owner && run.lease == task.lease
+                                })
+                            })
+                            .copied(),
+                    )),
+                });
+            }
+            current = task.parent;
+        }
+        Ok(domains)
+    }
+
+    /// 每个域分别回退到自身确认要求；子域 Allow 无法消除祖先 Ask。
+    pub(super) fn domain_decisions(
+        &self,
+        identity: (Id, Id),
+        spec: &ToolSpec,
+        input: &serde_json::Value,
+        root: &Path,
+    ) -> Result<Vec<(Id, Decision)>> {
+        let revision = self.snapshot.approval.revision;
+        self.permission_domains(identity.0, identity.1)?
+            .into_iter()
+            .map(|domain| {
+                let input = domain_input(&domain, input);
+                let decision = if domain.frozen {
+                    self.permission_matcher.role_decision(
+                        domain.role,
+                        spec,
+                        &input,
+                        root,
+                        revision,
+                    )?
+                } else {
+                    self.permission_matcher.decide(
+                        domain.agent,
+                        domain.role,
+                        spec,
+                        &input,
+                        root,
+                        revision,
+                    )?
+                };
+                let decision = decision.unwrap_or_else(|| {
+                    if requires_confirmation(domain.role, spec) {
+                        Decision::Ask
+                    } else {
+                        Decision::Allow {
+                            source: "default".into(),
+                            rule: None,
+                        }
+                    }
+                });
+                Ok((domain.agent, decision))
+            })
+            .collect()
+    }
+
+    pub(super) fn intersect_domain_decisions(
+        &self,
+        identity: (Id, Id),
+        spec: &ToolSpec,
+        input: &serde_json::Value,
+        root: &Path,
+    ) -> Result<Decision> {
+        let mut result = Decision::Allow {
+            source: "default".into(),
+            rule: None,
+        };
+        for (_, decision) in self.domain_decisions(identity, spec, input, root)? {
+            match decision {
+                Decision::Deny(_) => return Ok(decision),
+                Decision::Ask => result = Decision::Ask,
+                Decision::Allow { ref source, .. }
+                    if source != "default" && !matches!(result, Decision::Ask) =>
+                {
+                    result = decision;
+                }
+                _ => {}
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// 实时父域使用真实父主体身份；冻结规则继续检查实际子调用。
+fn domain_input<'a>(
+    domain: &Domain<'_>,
+    input: &'a serde_json::Value,
+) -> Cow<'a, serde_json::Value> {
+    let Some((task, run)) = domain.context else {
+        return Cow::Borrowed(input);
+    };
+    let mut input = input.clone();
+    input["agent"] = domain.agent.into();
+    input["task"] = task.into();
+    if let Some(run) = run {
+        input["run"] = run.into();
+    } else {
+        input
+            .as_object_mut()
+            .expect("trusted permission input")
+            .remove("run");
+    }
+    Cow::Owned(input)
+}
+
+fn requires_confirmation(role: &Role, spec: &ToolSpec) -> bool {
+    matches!(spec.permission, Permission::Execute | Permission::Manage)
+        || (spec.permission == Permission::Write && role.confirm_write)
+        || matches!(
+            spec.name.as_str(),
+            "component.load"
+                | "component.retire"
+                | "agent.create"
+                | "agent.delegate"
+                | "agent.handoff"
+        )
+}
