@@ -39,6 +39,16 @@ fn runtime_lease() -> Result<Option<magumu::distribution::RuntimeLease>> {
     magumu::distribution::RuntimeLease::current()
         .map_err(|error| Error::Configuration(error.to_string()))
 }
+
+fn record_ui_setup_stage(stage: &'static str, started: std::time::Instant) {
+    tracing::debug!(
+        event = "app_ui_setup_stage",
+        stage,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "应用界面扩展已就绪"
+    );
+}
+
 /// 装配前的配置错误直接返回；启动后的结果与 Application 关闭结果一起检查
 async fn run() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("migrate") {
@@ -537,55 +547,77 @@ async fn run() -> Result<()> {
                 let setup_application = application.clone();
                 let skill_client = client.clone();
                 let default_client = client.clone();
-                magumu_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
-                    let parent = ui.owner_context();
-                    manager.set_ui(parent.clone());
-                    manager.install_official_ui(&manifests).await?;
-                    manager
-                        .install_many(
-                            manifests
-                                .into_iter()
-                                .filter(ComponentConfig::is_ui)
-                                .collect(),
+                magumu_tui::run_with_deferred_setup(
+                    client.clone(),
+                    bindings,
+                    move |ui| {
+                        ui.configure_images(images)?;
+                        ui.configure_localization(localization.language, localized_resources)?;
+                        Ok(())
+                    },
+                    move |ui| async move {
+                        let started = std::time::Instant::now();
+                        let parent = ui.owner_context();
+                        manager.set_ui(parent.clone());
+                        manager.install_official_ui(&manifests).await?;
+                        record_ui_setup_stage("official_modules", started);
+                        manager
+                            .install_many(
+                                manifests
+                                    .into_iter()
+                                    .filter(ComponentConfig::is_ui)
+                                    .collect(),
+                            )
+                            .await?;
+                        manager.install_commands(&parent).await?;
+                        record_ui_setup_stage("component_commands", started);
+                        magumu::default_agent::install(
+                            &setup_application,
+                            &parent,
+                            default_client,
+                            default_role,
+                            default_workspace,
                         )
                         .await?;
-                    manager.install_commands(&parent).await?;
-                    magumu::default_agent::install(
-                        &setup_application,
-                        &parent,
-                        default_client,
-                        default_role,
-                        default_workspace,
-                    )
-                    .await?;
-                    sources::commands::install(&setup_application, &parent).await?;
-                    magumu::mcp::commands::install(
-                        &setup_application,
-                        &parent,
-                        skill_client.clone(),
-                    )
-                    .await?;
-                    sources::prompts::commands::install(
-                        &setup_application,
-                        &parent,
-                        skill_client.clone(),
-                    )
-                    .await?;
-                    sources::skills::commands::install(&setup_application, &parent, skill_client)
+                        sources::commands::install(&setup_application, &parent).await?;
+                        magumu::mcp::commands::install(
+                            &setup_application,
+                            &parent,
+                            skill_client.clone(),
+                        )
                         .await?;
-                    magumu::model_discovery::commands::install(
-                        &setup_application,
-                        &parent,
-                        discovery_providers,
-                        discovery_directory,
-                    )
-                    .await?;
-                    magumu::knowledge::commands::install(&setup_application, &parent, knowledge)
+                        sources::prompts::commands::install(
+                            &setup_application,
+                            &parent,
+                            skill_client.clone(),
+                        )
                         .await?;
-                    ui.configure_images(images)?;
-                    ui.configure_localization(localization.language, localized_resources)?;
-                    presentation::configure(&ui, theme).await
-                })
+                        sources::skills::commands::install(
+                            &setup_application,
+                            &parent,
+                            skill_client,
+                        )
+                        .await?;
+                        record_ui_setup_stage("input_commands", started);
+                        magumu::model_discovery::commands::install(
+                            &setup_application,
+                            &parent,
+                            discovery_providers,
+                            discovery_directory,
+                        )
+                        .await?;
+                        magumu::knowledge::commands::install(
+                            &setup_application,
+                            &parent,
+                            knowledge,
+                        )
+                        .await?;
+                        record_ui_setup_stage("model_commands", started);
+                        let result = presentation::configure(&ui, theme).await;
+                        record_ui_setup_stage("presentation", started);
+                        result
+                    },
+                )
                 .await
             }
         }

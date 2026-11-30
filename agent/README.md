@@ -2,7 +2,19 @@
 
 为 magumu 提供本地多 agent 执行、按角色限制的工具及任务调度
 
-运行时区分 agent 身份、对话会话、任务归属和执行尝试，与组合内核及嵌入式 LuaJIT 一同运行在 Tokio `LocalSet` 上
+运行时区分 agent 身份、对话会话、任务归属和执行尝试，
+与组合内核运行在 Tokio `LocalSet` 上。Lua 由可选语言组件提供。
+
+## 文档导航
+
+- [交互工作流](../app/WORKFLOW.md)：角色、模型、思考等级、故障转移、
+  插话、两级 Esc、内部子任务及 `/clear`。
+- [能力组](CAPABILITIES.md)与[工具权限](PERMISSIONS.md)：工具选择和实时授权。
+- [VCS 工作区](VCS.md)：Git/JJ 服务、隔离工作区及回收约束。
+- [上下文](CONTEXT.md)、[结构化协议](PROTOCOL.md)与
+  [应用配置](../app/CONFIGURATION.md)。
+- [动态组件](../app/components/README.md)与
+  [Lua 语言支持](../language-lua/README.md)。
 
 ## 运行
 
@@ -37,7 +49,10 @@ client.shutdown().await?;
 
 必须在 LocalSet 内创建运行时。客户端命令和订阅均有界；先订阅再读取初始快照，忽略序号不大于快照的事件。接收者落后时重新获取快照。只有一个协调器持有权威状态，UI 不自行决定任务完成
 
-组件扩展使用 [结构化协议](PROTOCOL.md)：模型、Adapter与工具执行接口为 v3，其余接口按自身固定主版本，直接传递有类型的请求、图片块、结果、事件和错误。用户配置根及Provider省略版本字段，Adapter按实际发布名称唯一解析major，歧义明确报错；Journal为JSONL
+组件扩展使用[结构化协议](PROTOCOL.md)，直接传递有类型的请求、图片块、
+结果、事件和错误。各接口契约以协议文档为准。
+用户配置使用严格无版本 JSON，Adapter 按实际发布名称唯一解析 major，
+歧义明确报错；Journal 使用 JSONL。
 
 ## agent、任务与执行
 

@@ -1,0 +1,275 @@
+# 交互工作流（2026）
+
+本指南说明当前 TUI 已接通的操作、配置入口与执行边界。
+先用一个小型只读任务确认模型、角色和工作区，再开启写入或并行任务。
+安装与 `make install` 入口见[项目说明](../README.md)；
+可选模块的构建与安装以各模块指南为准。
+
+## 角色、模型与思考等级
+
+角色决定职责、提示词、工具选择和权限；模型决定请求目标及预算。
+配置 `default_role` 引用已声明角色，省略或设为 `null` 时选角色首项。
+`default_model` 独立控制缺省模型选择。恢复的 agent 保持已有选择。
+
+```text
+/agent-default 助手
+/agent 审查员 reviewer
+/agent 实现员 implementer provider/main /绝对路径/工作区
+/model provider/main
+/model default
+/model default provider/main
+```
+
+名称、角色和模型可通过命令候选核对；示例中的 `provider/main`
+须换成实际目录中的模型名。`/agent-default` 使用启动配置的默认角色和
+启动工作区；`/agent` 显式选择角色，可选模型及工作区。
+`/model` 切换当前 agent 的模型；`/model default` 查询或设置后续选择的默认值，
+已有 agent 的模型保持原选择。缺省选择依次使用显式请求、当前默认、
+已发布目录首项；没有可用模型时返回 `NoAvailableModel`。
+
+```text
+/thinking
+/thinking high
+/thinking inherit
+/thinking default low
+/thinking default inherit
+```
+
+`/thinking` 查询当前 agent 的有效等级；单独设置等级覆盖该 agent，
+`inherit` 清除此覆盖。`default` 查询或设置普通 agent 的默认等级，
+`default inherit` 清除默认覆盖，交由模型参数默认行为处理。
+等级只接受 `off`、`minimal`、`low`、`medium`、`high`。
+模型须在 `thinking_levels` 中明确声明所选等级，否则返回
+`ThinkingUnsupported`。等级在逻辑请求开始时冻结；后台摘要、historian
+和知识维护使用各自的 TaskModel 策略。
+思考等级控制请求策略，私有推理内容的公开展示没有保证。
+
+### 超时故障转移
+
+Provider 的 `retry.failover` 按配置顺序列出完整模型名或 Provider 名称。
+Provider 目标按其模型声明顺序展开。启动校验拒绝未知或重复目标、
+空模型 Provider、循环及超过八次的转移链。
+
+仅在原 Provider 的全部实际 attempt 都以 `ModelTimeout` 阶段超时失败、
+且尚未发布任何消费者事件时进入转移。文本、工具、usage、replay 和结束事件
+都会关闭该窗口；HTTP 错误、普通传输错误、权限或费用拒绝及取消保留原语义。
+
+每个目标重新检查模型能力、thinking、输入预算与费用。
+转移只影响当前逻辑请求；工具执行后的下一轮仍从 agent 所选模型开始。
+历史工具调用与结果保持配对，原有副作用保留。异域 opaque 状态从请求副本中过滤，
+原始 Journal 保留。配置与失败链详见[运行控制](RUN_CONTROL.md)和
+[Provider 重试](PROVIDER_RETRY.md)。
+
+## 发送、插话与两级 Esc
+
+在输入框按 Enter 发送，Alt+Enter 换行。空闲时普通正文创建任务；
+当前 agent 正在执行时，普通正文进入有序插话队列。
+也可显式提交：
+
+```text
+/interject 请先核对现有测试，再继续修改
+```
+
+当前工具组结果全部配对后，下一次准备上下文时依次交付，每条交付一次。
+每个 agent 最多保留 128 条待发插话，每条为非空文字且至多 2 MiB。
+插话只接受文字，草稿图片附件保留到后续新任务提交。
+停止优先于插话；尚未交付的插话继续保留，供后续执行接收。
+
+运行级 Esc 使用两级停止：
+
+1. 首次温和停止：有活动工具组时先收尾，再停止；仅生成模型回复时取消生成。
+2. 同一 Run 在升级窗口内连续再按 Esc，升级为工具取消。
+
+默认升级窗口为 800 ms；其他动作或 Run 更换会打断连续升级。
+模态窗口、补全、Visual、Hydra 和快捷键前缀先处理自身的 Esc。
+先确认这些局部状态已退出，再观察 Run 停止通知。
+第二级仍等待真实调用排空；同步 C 等无法抢占的调用持有代码租约直到返回。
+取消会保留已有部分回复和工具结果，已发生的外部副作用须另行检查。
+
+## 内部子任务与全局 agents
+
+`/agent` 创建可单独选择、分配任务和长期保留的全局 agent。
+模型工具 `subagent` 创建当前父 Run 拥有的临时执行域：
+独立主体、Session、Task、Run 和上下文，结果返回父调用，
+全局 agents 目录保持原样。通过以下命令查看内部域与排空状态：
+
+```text
+/subagents
+```
+
+工具参数要求显式给出 `role`、`model`、`tools`、`prompt`，
+可选 `max_steps` 只能沿父级收紧。角色须允许 `subagent`，调用仍经过管理权限。
+子工具须同时属于父 Run 冻结工具集及所选角色，
+并继续受父字段权限、实时授权、模型费用和工作区写锁约束。
+`agent.create`、`agent.delegate`、`agent.handoff` 禁止作为子工具传入；
+可信主管身份也禁止内部 `subagent`。
+
+配置 `subagents` 默认累计任务数 32、并发数 4、深度 4；
+字段分别是 `max_tasks`、`max_concurrent`、`max_depth`。
+它们还受宿主全局和单模型执行限额约束。
+父 Run 结束或取消须等子调用真实排空；恢复只保留历史事实，任务执行由显式操作启动。
+权限与能力选择详见[能力组](../agent/CAPABILITIES.md)及
+[工具权限](../agent/PERMISSIONS.md)。
+
+## 清理当前会话
+
+```text
+/clear
+```
+
+仅在当前 agent 没有活动任务、排队任务且真实 Run 已排空时执行；
+条件未满足返回 `InvalidTransition`。它切换到新的 Session，
+重建会话物化状态与缓存身份，清理旧插话并取消旧会话的 historian 工作。
+
+保留项目包括：
+
+- agent 身份、角色、模型、thinking 和权限；
+- 长期项目知识；
+- 当前草稿与草稿附件；
+- 旧 Session 原文、工具结果及 Run 与会话的绑定，供授权查询。
+
+`/clear` 只切换会话，历史与附件原件继续留存。
+要重建当前会话投影，可查看[上下文指南](../agent/CONTEXT.md)中的
+`/ctx-flush` 与 `/rebuild`。
+
+## 富文本 Keymap 与 which-key
+
+```text
+/keymap
+/keymap export
+/describe-key Ctrl+w v
+/which-key off
+/which-key on
+```
+
+`/keymap` 打开可搜索的富文本目录。直接输入筛选，↑↓选择，Enter 切换详情，
+Backspace 删除搜索字，Esc 从详情返回列表或关闭目录。
+目录显示来源、作用域及有效、遮蔽、未激活、已解绑、不可用状态；
+`/keymap export` 查看合并定义，`/describe-key` 解释序列且保持动作未执行。
+
+which-key 在合法前缀或 Hydra 出现后延迟显示下一键，默认开启、等待 400 ms，
+最大 48 列、12 行。右下角浮层保持输入焦点；关闭提示仍保留原按键匹配行为。
+`/which-key` 无参数或使用 `toggle` 切换当前进程的提示开关。
+
+用 `--keys PATH` 加载独立严格 JSON。以下为完整的偏好覆盖示例：
+
+```json
+{
+  "stop_escalation_ms": 800,
+  "which_key": {
+    "enabled": true,
+    "delay_ms": 400,
+    "width": 48,
+    "height": 12
+  }
+}
+```
+
+`stop_escalation_ms` 接受 1..10000；`delay_ms` 接受 0..60000，
+0 表示立即显示；`width` 接受 16..240，`height` 接受 5..80。
+动作可按全局、模式、Buffer 局部绑定及 Hydra 配置。
+默认 Ctrl+W 前缀用于窗口操作，Ctrl+W Space 进入持续窗口 Hydra；
+退出、取消入口须保留。完整字段、匹配优先级、Vim 编辑与窗口操作见
+[Keymap 指南](../tui/KEYMAP.md)。
+
+## 外部编辑器与预设
+
+```text
+/editor
+/editor draft
+/editor role reviewer
+```
+
+前两个命令编辑当前可编辑草稿；角色入口编辑指定角色的提示词正文。
+保存草稿后回到输入框，确认内容再发送。角色保存通过实时比较提交，
+只更新运行时角色正文，角色文件仍由用户维护；共享该角色的后续请求使用新正文。
+
+应用根配置可指定编辑器：
+
+```json
+{
+  "external_editor": {
+    "argv": ["nvim"]
+  }
+}
+```
+
+这是配置片段，合入现有应用配置使用。选择优先级为：
+
+1. 非空 `external_editor.argv`；
+2. 非空 `VISUAL`；
+3. 非空 `EDITOR`；
+4. PATH 发现：Unix 依次查找 nvim、vim、vi、nano，Windows 查找 notepad.exe。
+
+程序与参数直接执行，临时正文路径作为最后一个参数；shell 表达式保留字面值。
+需要等待 GUI 编辑器退出时，请在 `argv` 中配置其等待参数。
+启动前退出 raw mode、备用屏幕、鼠标及括号粘贴捕获，编辑结束恢复终端。
+这段时间终端交给编辑器，后台任务仍可能推进业务状态。
+
+提交前核对原 Window、Buffer、revision 和原始草稿；角色额外比较完整原角色。
+并发改动或原窗口绑定变化返回 `InvalidTransition` 并保留当前值。
+编辑结果只接受至多 2 MiB 的常规 UTF-8 文件。
+进程或结果失败区分 `Io`、`Exit`、`Cancelled`、`InvalidFile`、`TooLarge`、
+`InvalidUtf8`、`Restore`；发生失败后先检查提示与草稿再重试。
+
+预设是可复用的用户消息模板，存放于全局 `presets/` 或可信项目
+`.magumu/presets/`；角色提示词文件独立管理。
+
+```text
+/prompt list
+/prompt show review
+/prompt reload
+/prompt use review -- "agent/src" "权限与清理"
+/prompt:review "agent/src" "权限与清理"
+```
+
+`/prompt use` 和别名展开后直接走用户任务提交入口。
+需要先审阅、修改再发送时，将准备好的正文放入草稿，再使用 `/editor draft`。
+修改磁盘预设模板后用 `/prompt reload` 刷新目录；`/editor role` 只修改角色层。
+参数、文件格式、冲突与代次规则统一见[提示词预设](PROMPT_PRESETS.md)。
+
+## 工作区、VCS 状态与语言
+
+右下高亮状态段显示当前 agent 工作区的 Git/JJ 状态：
+短提交 ID、可用的 JJ change ID，以及表示有修改的 `*`。
+查询中、查询失败、无仓库和未提交各有独立提示。
+后台约每秒采样，切换 agent 后按对应路径读取状态；绘制只消费缓存快照。
+
+```text
+/worktree /绝对路径/新工作区
+```
+
+目标须由实际 VCS 服务创建，再在 `/agent` 中选择该路径。
+已有文件保持原样；任务完成后的审查、提交与合并由用户显式执行。
+提供者、授权与回收边界见[VCS 指南](../agent/VCS.md)。
+
+```text
+/language
+/language en-US
+/language zh-CN
+```
+
+语言切换只改变当前进程的界面显示：模型 system、工具正文、历史、角色提示词、
+预设模板和原始诊断保持原文，按键匹配及命令语法保持原样。
+启动语言由 `localization.language` 配置，资源覆盖与回退见
+[界面语言](LOCALIZATION.md)。
+
+## 配置校验与可选能力
+
+应用与独立 Keymap 使用严格 JSON；未知字段、重复键、错误类型及非法范围
+在加载时拒绝。字段与中文说明以同一配置声明导出的 Schema 为准：
+
+```sh
+magumu config schema --out /tmp/magumu-config.schema.json
+magumu config schema --component keymap --out /tmp/magumu-keys.schema.json
+magumu config check --config /绝对路径/config.json
+magumu config check --component keymap --config /绝对路径/keys.json
+```
+
+静态校验成功后，用当前 TUI 的候选、通知与请求结果确认运行时能力。
+配置分层、Schema 关联及重载范围见[配置指南](CONFIGURATION.md)。
+
+可选模块的可用性取决于实际安装与装配，扩展工具还须经过角色及权限选择。
+组件加载、替换与退役见[动态组件](components/README.md)，
+Lua 工具的运行支持见[Lua 语言组件](../language-lua/README.md)。
+MCP/ACP 外置模块的安装与配置由其专门指南维护，本页聚焦宿主已接通的交互入口。

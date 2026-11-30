@@ -2,6 +2,19 @@
 
 本地多 agent 运行时与全屏调度台
 
+## 使用导航
+
+- [交互工作流](WORKFLOW.md)：角色、模型与思考等级、插话、两级 Esc、
+  内部子任务、清理会话、Keymap、外部编辑器和预设。
+- [配置与 Schema](CONFIGURATION.md)：严格 JSON、分层与来源校验。
+- [VCS 工作区](../agent/VCS.md)：Git/JJ 提供者、授权与回收边界。
+- [能力组](../agent/CAPABILITIES.md)与[工具权限](../agent/PERMISSIONS.md)。
+- [提示词预设](PROMPT_PRESETS.md)与[界面语言](LOCALIZATION.md)。
+- [动态组件](components/README.md)与[Lua 语言支持](../language-lua/README.md)。
+
+安装及 `make install` 入口见[项目说明](../README.md)。
+可选协议模块的安装细节由对应模块指南维护。
+
 界面默认中文，提交 `/language en-US` 切换英文，`/language zh-CN` 切回。
 消息覆盖、交互显示范围和模型原文边界见[界面语言](LOCALIZATION.md)
 
@@ -131,7 +144,9 @@ timeouts可省略，默认值如上，单位毫秒。connect_ms限制DNS/TCP/TLS
 
 每一项都可单独设为null，表示该项无限等待；要取消全部HTTP等待时限，使用`"timeouts":{"connect_ms":null,"response_headers_ms":null,"read_idle_ms":null}`。省略字段沿用默认值，null与省略不同；0、负数、小数、未知字段和无效超大时限会被拒绝。无限等待仍可主动取消，其他业务预算保持独立。修改模型配置后重启程序生效
 
-内置API type实现OpenAI兼容Chat Completions SSE和可选Bearer鉴权。其他协议通过Adapter组件接入；内置组件没有实现Responses、Anthropic Messages、Gemini原生格式或非流式JSON
+内置 Adapter 支持 OpenAI 兼容 Chat Completions 和 Responses 流式接口；
+其他协议通过 Adapter 组件接入。准确名称、参数及输出预算见
+[Provider 指南](PROVIDERS.md)。
 
 授权写入和命令工具前，先以小型只读任务验证供应商的工具调用及流式兼容性。自动测试使用本地模拟 HTTP 服务器，不请求付费服务
 
@@ -147,7 +162,10 @@ cargo run -p magumu -- --memory --headless --prompt "检查当前工作区"
 
 全局与可信项目的自动分层、标准系统目录、AGENTS.md/APPEND_SYSTEM.md、来源查询与原子指令重载见[配置与项目指令](CONFIGURATION.md)
 
-配置仅接受严格版本2 JSON，不支持旧根models/context_limit/output_reserve。未知字段、重复角色/Provider/模型或工具、缺失提示词、非法限额及不支持的Schema关键字均报错；模型预算在Provider内的Model定义中指定
+配置使用严格无版本 JSON；模型预算在 Provider 内的 Model 定义中指定。
+未知字段、重复键、重复角色/Provider/模型或工具、缺失提示词和非法限额均报错。
+字段类型、默认值及约束以[配置 Schema](CONFIGURATION.md#schema与编辑器文档)
+为准。
 
 根`tool_retention`按精确工具名配置最近保留调用数，例如`{"fs.read":2,"ctx_expand":1}`。
 省略为空表，值只接受`0..1024`整数；Prepare与Historian共用策略，整批工具弧保护，

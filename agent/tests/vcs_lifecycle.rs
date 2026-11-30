@@ -2,6 +2,8 @@
 use magumu_agent::{Application, Error, vcs};
 use std::{os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
 use tokio_util::sync::CancellationToken;
+#[path = "fixtures/vcs_provider.rs"]
+mod vcs_provider;
 
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -97,7 +99,7 @@ async fn child_scenario(mode: &str) {
     git(&root, &["commit", "-m", "baseline"]);
     let application = Application::new();
     application.start().await.unwrap();
-    vcs::install(&application).await.unwrap();
+    vcs_provider::install(&application).await;
     let client = vcs::Client::new(application.clone());
     let cancel = CancellationToken::new();
     let destination = temp.path().join("cancel child");

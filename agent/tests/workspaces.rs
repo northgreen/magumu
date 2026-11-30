@@ -1,5 +1,7 @@
 use magumu_agent::{Application, create_worktree, vcs};
 use std::{path::Path, process::Command};
+#[path = "fixtures/vcs_provider.rs"]
+mod vcs_provider;
 
 fn git(root: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -38,7 +40,7 @@ async fn real_git_worktrees_are_isolated_without_resetting_original_changes() {
             let checkout = temp.path().join("checkout with spaces");
             let app = Application::new();
             app.start().await.unwrap();
-            vcs::install(&app).await.unwrap();
+            vcs_provider::install(&app).await;
             create_worktree(&app, &repo, &checkout).await.unwrap();
             assert_eq!(
                 std::fs::read_to_string(repo.join("file")).unwrap(),
@@ -85,7 +87,7 @@ async fn real_jujutsu_workspace_creation_uses_jj_when_present() {
             let checkout = temp.path().join("checkout");
             let app = Application::new();
             app.start().await.unwrap();
-            vcs::install(&app).await.unwrap();
+            vcs_provider::install(&app).await;
             create_worktree(&app, &repo, &checkout).await.unwrap();
             assert!(checkout.join(".jj").is_dir());
             let status = vcs::Client::new(app.clone())
@@ -114,6 +116,7 @@ async fn coordinator_workspace_command_uses_the_same_directory_and_ownership_led
             git(&root, &["commit", "-m", "baseline"]);
             let application = Application::new();
             application.start().await.unwrap();
+            vcs_provider::install(&application).await;
             let client = magumu_agent::start_in_application(
                 application.clone(),
                 Config::demo(),

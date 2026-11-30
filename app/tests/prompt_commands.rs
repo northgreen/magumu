@@ -32,8 +32,8 @@ async fn managed_alias_completion_real_user_request_and_stale_generation() {
         let project = temporary.path().join("project");
         fs::create_dir_all(&project).unwrap();
         let global = temporary.path().join("global");
-        fs::create_dir_all(global.join("prompts")).unwrap();
-        let path = global.join("prompts/review.md");
+        fs::create_dir_all(global.join("presets")).unwrap();
+        let path = global.join("presets/review.md");
         fs::write(&path,"---\nname: review\ndescription: review metadata\nparameters:\n  - name: topic\n    default: example\n---\nREVIEW {{topic}} {{{{literal}}}} $(literal)").unwrap();
         let catalog = Catalog::open(global,ProjectScope::discover(&project,&project,false).unwrap()).unwrap();
         let app = Application::new(); app.start().await.unwrap();

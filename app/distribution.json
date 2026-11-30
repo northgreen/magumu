@@ -42,6 +42,7 @@
     {"source": "app/config.example.json", "destination": "config.example.json"},
     {"source": "app/roles", "destination": "roles"},
     {"source": "agent/prompts", "destination": "prompts"},
+    {"source": "app/presets", "destination": "presets"},
     {"source": "app/components", "destination": "components"},
     {"source": "app/tools", "destination": "tools"},
     {"source": "theme-module/resources", "destination": "themes/catppuccin"},

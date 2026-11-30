@@ -43,9 +43,12 @@ impl Fixture {
         std::fs::create_dir(&directory).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let extra = if business {
+            // grammar 只链接到晚编译的展示模块；未知宿主仍只依赖通用 ABI。
             format!(
-                "magumu_tool_presenter={{path={:?}}}\n",
-                root.join("tool-presenter")
+                "magumu_tool_presenter={{path={:?}}}\n\
+                 magumu_syntax_engine={{path={:?}}}\n",
+                root.join("tool-presenter"),
+                root.join("syntax-engine"),
             )
         } else {
             String::new()

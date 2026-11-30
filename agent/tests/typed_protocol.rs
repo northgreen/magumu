@@ -48,38 +48,35 @@ fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
 #[test]
 fn changed_contracts_publish_explicit_versions_and_named_fields() {
     let contracts = [
-        components::model::contract("protocol"),
-        components::model::ModelObserver::contract(),
-        components::tool::contract(&ToolSpec {
-            default_policy: None,
-            name: "test.protocol".into(),
-            description: "协议验证".into(),
-            input: serde_json::json!({"type": "object"}),
-            output: serde_json::json!({"type": "object"}),
-            generation: 17,
-            permission: Permission::Read,
-            parallel: true,
-        }),
-        components::tool::observer_contract(),
-        components::adapter::contract("openai-chat-completions", 5),
-        components::adapter::client_contract(),
-        components::catalog::contract(),
-        components::context::contract(),
-        components::coordinator::contract(),
-        components::journal::contract(),
-        components::policy::contract(),
-        components::workspace::contract(),
+        (components::model::contract("protocol"), 5),
+        (components::model::ModelObserver::contract(), 4),
+        (
+            components::tool::contract(&ToolSpec {
+                default_policy: None,
+                name: "test.protocol".into(),
+                description: "协议验证".into(),
+                input: serde_json::json!({"type": "object"}),
+                output: serde_json::json!({"type": "object"}),
+                generation: 17,
+                permission: Permission::Read,
+                parallel: true,
+            }),
+            3,
+        ),
+        (components::tool::observer_contract(), 2),
+        (
+            components::adapter::contract("openai-chat-completions", 5),
+            5,
+        ),
+        (components::adapter::client_contract(), 5),
+        (components::catalog::contract(), 2),
+        (components::context::contract(), 4),
+        (components::coordinator::contract(), 4),
+        (components::journal::contract(), 2),
+        (components::policy::contract(), 3),
+        (components::workspace::contract(), 3),
     ];
-    for (index, contract) in contracts.into_iter().enumerate() {
-        let expected = if matches!(index, 0 | 4 | 5) {
-            5
-        } else if matches!(index, 1 | 7 | 8) {
-            4
-        } else if matches!(index, 2 | 10) {
-            3
-        } else {
-            2
-        };
+    for (contract, expected) in contracts {
         assert_eq!(
             contract.interface.major,
             expected,

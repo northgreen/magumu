@@ -71,7 +71,7 @@ struct Published {
     global: Snapshot,
 }
 impl Catalog {
-    /// 扫描 global/prompts 及可信项目目录；无效元数据或越界来源返回错误。
+    /// 扫描 global/presets 及可信项目目录；无效元数据或越界来源返回错误。
     pub fn open(global: PathBuf, project: ProjectScope) -> SourceResult<Self> {
         let empty = || Snapshot {
             generation: 0,
@@ -133,10 +133,11 @@ impl Catalog {
         current.global.generation = generation;
     }
     fn roots(&self, trusted: bool) -> Vec<(PathBuf, PathBuf)> {
-        let mut roots = vec![(self.global.join("prompts"), self.global.clone())];
+        // 角色模板已使用 prompts；独立目录避免将 system_prompt_file 误作预设。
+        let mut roots = vec![(self.global.join("presets"), self.global.clone())];
         if trusted {
             roots.push((
-                self.project.root.join(".magumu/prompts"),
+                self.project.root.join(".magumu/presets"),
                 self.project.root.clone(),
             ));
         }

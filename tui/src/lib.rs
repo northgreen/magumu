@@ -66,6 +66,16 @@ fn restore() {
         crossterm::cursor::Show
     );
 }
+// 区分装配、应用扩展与终端就绪耗时，诊断中只保存阶段名和时长。
+fn startup_stage(stage: &'static str, started: std::time::Instant) {
+    tracing::debug!(
+        event = "tui_startup_stage",
+        stage,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "界面启动阶段完成"
+    );
+}
+
 /// 启动默认键位TUI；恢复终端并回收UI资源，退出请求交Application所有者收尾
 pub async fn run(client: Client) -> Result<()> {
     run_with_bindings(client, Bindings::default()).await
@@ -83,6 +93,39 @@ where
     F: FnOnce(components::DesktopSession) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
+    run_with_setup_mode(client, bindings, |_| Ok(()), setup, false).await
+}
+
+/// 在界面可收键后装配可选 UI 扩展；失败仍终止本次界面并恢复终端。
+/// initialize 同步冻结图片预算与本地化等终端输入，在创建 Terminal 前完成。
+/// 必要配置、权限和业务服务必须在调用前就绪；初始化不得承担安全准入。
+/// 用户退出时先丢弃初始化 future，再关闭其可能使用的 Desktop 与组件根。
+pub async fn run_with_deferred_setup<I, F, Fut>(
+    client: Client,
+    bindings: Bindings,
+    initialize: I,
+    setup: F,
+) -> Result<()>
+where
+    I: FnOnce(&components::DesktopSession) -> Result<()>,
+    F: FnOnce(components::DesktopSession) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    run_with_setup_mode(client, bindings, initialize, setup, true).await
+}
+
+async fn run_with_setup_mode<I, F, Fut>(
+    client: Client,
+    bindings: Bindings,
+    initialize: I,
+    setup: F,
+    deferred: bool,
+) -> Result<()>
+where
+    I: FnOnce(&components::DesktopSession) -> Result<()>,
+    F: FnOnce(components::DesktopSession) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
     tracing::info!(event = "tui_started", "启动全屏终端");
     if !std::io::stdin().is_terminal() || !stdout().is_terminal() {
         return Err(Error::Configuration(
@@ -94,11 +137,23 @@ where
         restore();
         previous(info);
     }));
+    let started = std::time::Instant::now();
     let ui = components::DesktopSession::mount(&client, bindings).await?;
-    setup(ui.clone()).await?;
+    // 终端图像能力/预算等不可变输入须在创建 Terminal 时冻结。
+    initialize(&ui)?;
+    startup_stage("desktop", started);
+    let mut setup = Box::pin(setup(ui.clone()));
+    let mut setup_complete = false;
+    if !deferred {
+        setup.as_mut().await?;
+        setup_complete = true;
+        startup_stage("setup", started);
+    }
     let bridge = components::AgentBridge::mount(&ui, &client).await?;
+    startup_stage("bridge", started);
     let mut events = bridge.subscribe();
     let terminal = components::TerminalClient::mount(&ui).await?;
+    startup_stage("terminal", started);
     let mut graphics = terminal.subscribe();
     let mut changes = ui.subscribe();
     let mut viewport_changes = ui.subscribe_viewport();
@@ -124,6 +179,13 @@ where
     let mut quitting = false;
     while !quitting {
         tokio::select! {
+            result = setup.as_mut(), if !setup_complete => {
+                result?;
+                setup_complete = true;
+                startup_stage("setup", started);
+                dirty = true;
+                needs_prepare = true;
+            }
             _ = graphics.changed() => {
                 dirty = true;
             }
@@ -372,6 +434,8 @@ where
             needs_prepare = true;
         }
     }
+    // 初始化可能持有 Factory/Scope；关闭依赖前先释放其在途责任。
+    drop(setup);
     preparing.abort_all();
     while preparing.join_next().await.is_some() {}
     syncing.abort_all();

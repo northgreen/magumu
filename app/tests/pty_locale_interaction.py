@@ -28,7 +28,7 @@ class Integrated(Terminal):
             "p.write_text('EDITOR_LITERAL $(touch marker)',encoding='utf-8')\n"
         )
         document["external_editor"] = {"argv": [sys.executable, str(editor)]}
-        presets = self.directory / "config/magumu/prompts"
+        presets = self.directory / "config/magumu/presets"
         presets.mkdir(parents=True)
         (presets / "fixture.md").write_text(
             "---\nname: fixture\ndescription: PRESET_METADATA\n---\n"

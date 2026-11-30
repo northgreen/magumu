@@ -31,7 +31,7 @@ def main():
         binary = str(frozen)
         project = root / "project"
         project.mkdir()
-        presets = project / ".magumu/prompts"
+        presets = project / ".magumu/presets"
         presets.mkdir(parents=True)
         (presets / "review.md").write_text(
             "---\nname: review\ndescription: 本地审阅模板\nparameters:\n  - name: target\n    description: 审阅对象\n---\n审阅 {{target}}；{{{{literal}}}}\n"

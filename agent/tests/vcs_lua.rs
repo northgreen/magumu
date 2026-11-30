@@ -4,6 +4,8 @@ use composition_compat::{
 use composition_core::View;
 use magumu_agent::{Application, protocol::PathValue, vcs};
 use std::{collections::BTreeMap, process::Command};
+#[path = "fixtures/vcs_provider.rs"]
+mod vcs_provider;
 
 #[tokio::test]
 async fn lua_uses_the_same_typed_repository_handle_and_readonly_permissions() {
@@ -11,7 +13,7 @@ async fn lua_uses_the_same_typed_repository_handle_and_readonly_permissions() {
         .run_until(async {
             let application = Application::new();
             application.start().await.unwrap();
-            vcs::install(&application).await.unwrap();
+            vcs_provider::install(&application).await;
             let mut types = BTreeMap::new();
             let path = PathValue::shape(&mut types);
             let output = vcs::Result::<vcs::Status>::shape(&mut types);

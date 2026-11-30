@@ -2166,6 +2166,7 @@ dependencies = [
  "image",
  "jsonschema",
  "magumu_knowledge",
+ "magumu_vcs_provider",
  "nix 0.30.1",
  "proptest",
  "regex",

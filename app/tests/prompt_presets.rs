@@ -13,19 +13,19 @@ fn metadata_trust_conflicts_reload_and_literal_substitution() {
     let global = temporary.path().join("global");
     let project = temporary.path().join("project");
     fs::create_dir_all(project.join(".git")).unwrap();
-    let path = global.join("prompts/review.md");
+    let path = global.join("presets/review.md");
     put(
         &path,
         "review",
         "PRIVATE {{topic}} {{style}} {{{{literal}}}} $(id)",
     );
     put(
-        &project.join(".magumu/prompts/duplicate.md"),
+        &project.join(".magumu/presets/duplicate.md"),
         "review",
         "SHADOW",
     );
     put(
-        &project.join(".magumu/prompts/local.md"),
+        &project.join(".magumu/presets/local.md"),
         "local",
         "PROJECT {{topic}}",
     );
@@ -105,7 +105,7 @@ fn template_grammar_and_metadata_fail_explicitly() {
     let temporary = tempfile::tempdir().unwrap();
     let project = temporary.path().join("project");
     fs::create_dir_all(&project).unwrap();
-    let path = temporary.path().join("global/prompts/bad.md");
+    let path = temporary.path().join("global/presets/bad.md");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     for header in [
         "name: a\nname: b\ndescription: duplicate",
@@ -123,6 +123,36 @@ fn template_grammar_and_metadata_fail_explicitly() {
         );
     }
 }
+
+#[test]
+fn role_prompt_files_are_not_discovered_as_slash_presets() {
+    let temporary = tempfile::tempdir().unwrap();
+    let global = temporary.path().join("global");
+    let project = temporary.path().join("project");
+    fs::create_dir_all(global.join("prompts")).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        global.join("prompts/implementer.md"),
+        "角色正文，无预设元数据",
+    )
+    .unwrap();
+    let path = global.join("presets/review.md");
+    put(&path, "review", "{{topic}}");
+    let catalog = Catalog::open(
+        global,
+        ProjectScope::discover(&project, &project, false).unwrap(),
+    )
+    .unwrap();
+    let snapshot = catalog.snapshot();
+    assert_eq!(snapshot.prompts.len(), 1);
+    assert_eq!(snapshot.prompts[0].name, "review");
+    assert_eq!(
+        catalog
+            .expand_for(&project, "review", snapshot.generation, "目标")
+            .unwrap(),
+        "目标"
+    );
+}
 #[cfg(unix)]
 #[test]
 fn shared_skill_discovery_rejects_links_outside_trusted_root() {
@@ -132,8 +162,8 @@ fn shared_skill_discovery_rejects_links_outside_trusted_root() {
     let global = temporary.path().join("global");
     let other = temporary.path().join("outside.md");
     put(&other, "escaped", "private");
-    fs::create_dir_all(global.join("prompts")).unwrap();
-    std::os::unix::fs::symlink(&other, global.join("prompts/link.md")).unwrap();
+    fs::create_dir_all(global.join("presets")).unwrap();
+    std::os::unix::fs::symlink(&other, global.join("presets/link.md")).unwrap();
     assert!(
         Catalog::open(
             global,
