@@ -148,7 +148,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Record { type_name, fields } = &mut snapshot else {
         panic!("snapshot record")
     };
-    assert_eq!(type_name, "agent.snapshot/v4");
+    assert_eq!(type_name, "agent.snapshot/v5");
     assert!(fields.contains_key("capability_grants"));
     assert!(fields.contains_key("tool_selections"));
     *type_name = "agent.snapshot/v2".into();
@@ -213,7 +213,7 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
 fn combined_control_contract_keeps_every_models_and_runtime_field() {
     let contract = components::coordinator::contract();
     assert_eq!(contract.interface.key(), "agent.coordinator/v5");
-    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v4"] else {
+    let Shape::Record(snapshot) = &contract.types["agent.snapshot/v5"] else {
         panic!("snapshot record");
     };
     for field in [
@@ -352,6 +352,7 @@ async fn native_tool_rejects_non_json_data_before_any_business_effect() {
             )
             .unwrap();
             let input = components::tool::Invocation {
+                subject: ExecutionSubject::Task(2),
                 agent: 1,
                 task: 2,
                 run: 3,

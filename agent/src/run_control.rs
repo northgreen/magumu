@@ -113,9 +113,18 @@ impl Engine {
     }
 
     pub(crate) fn interject(&mut self, agent: Id, text: String) -> Result<Id> {
-        if text.trim().is_empty() || text.len() > 2_097_152 {
+        self.interject_content(agent, text, vec![])
+    }
+    fn interject_content(
+        &mut self,
+        agent: Id,
+        text: String,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<Id> {
+        if (text.trim().is_empty() && blocks.is_empty()) || text.len() > 2_097_152 {
             return Err(Error::InvalidArguments("插话需要 1..2MiB 用户正文".into()));
         }
+        crate::attachments::validate_blocks(&blocks)?;
         let owner = self
             .snapshot
             .agents
@@ -139,6 +148,7 @@ impl Engine {
             .filter(|run| self.controls.contains_key(run));
         let id = self.id();
         self.snapshot.interjections.push(Interjection {
+            blocks,
             id,
             agent,
             session,
@@ -253,6 +263,7 @@ impl Engine {
                 continue;
             }
             let mut message = Message::text("user", item.text.clone());
+            message.blocks = item.blocks.clone();
             message.run = Some(run);
             message.recorded_at_ms = Some(crate::now_ms());
             state.messages.push(message);

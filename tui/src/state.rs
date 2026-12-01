@@ -1099,37 +1099,15 @@ impl Ui {
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
             },
-            "/task" => Command::CreateTask {
-                title: text
-                    .strip_prefix("/task")
-                    .unwrap_or("")
-                    .trim()
-                    .split('|')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .into(),
-                acceptance: text
-                    .split_once('|')
-                    .map(|(_, v)| v.trim().to_owned())
-                    .unwrap_or_else(|| "User acceptance required".into()),
-                parent: None,
-                dependencies: vec![],
-            },
+            "/task" => magumu_agent::command_syntax::task::command(
+                &text,
+                self.agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?
+                    .id,
+                vec![],
+            )?,
             _ if name.starts_with('/') => {
                 return Err(Error::InvalidArguments(format!("unknown command {name}")));
-            }
-            _ if self.agent().is_some_and(|agent| agent.current.is_some()) => {
-                if !self.pane().attachments.is_empty() {
-                    return Err(Error::InvalidTransition(
-                        "插话仅接受文字；草稿附件保留，Run 结束后可随新任务提交".into(),
-                    ));
-                }
-                self.auto_assign = false;
-                Command::Interject {
-                    agent: self.agent().unwrap().id,
-                    text: self.attach_files(text)?,
-                }
             }
             _ => Command::SendMessage {
                 agent: self
@@ -1157,6 +1135,32 @@ impl Ui {
     /// 两条用户消息入口共享显式图片附件及清理路径。
     fn with_user_attachments(&mut self, command: Command) -> Result<Command> {
         let command = match command {
+            Command::StartTask {
+                agent,
+                title,
+                acceptance,
+                budget,
+                mut blocks,
+            } => {
+                blocks.extend(
+                    self.pane()
+                        .attachments
+                        .iter()
+                        .cloned()
+                        .map(|image| ContentBlock::Image { image }),
+                );
+                magumu_agent::attachments::validate_blocks(&blocks)?;
+                self.pane().cancel_attachment_read();
+                self.pane().attachments.clear();
+                self.auto_assign = false;
+                Command::StartTask {
+                    agent,
+                    title,
+                    acceptance,
+                    budget,
+                    blocks,
+                }
+            }
             Command::SendMessage {
                 agent,
                 text,

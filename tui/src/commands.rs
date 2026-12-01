@@ -61,7 +61,7 @@ commands![
     ("/describe-key", "解释按键，不执行动作"),
     ("/buffers", "查看 Buffer 和 Window 身份"),
     ("/agent", "创建 agent"),
-    ("/task", "创建未分配任务"),
+    ("/task", "按预算交给当前 agent 执行显式任务"),
     ("/taskdep", "创建依赖任务"),
     ("/assign", "分配任务"),
     ("/pause", "请求暂停任务"),

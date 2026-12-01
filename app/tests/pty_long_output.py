@@ -170,13 +170,13 @@ def main():
                 os.write(master, "分析文档\r".encode())
                 until(
                     lambda: any(
-                        t["state"] in ("AwaitingReview", "Failed")
-                        for t in snapshot().get("tasks", {}).values()
+                        t["state"] in ("Completed", "Failed")
+                        for t in snapshot().get("turns", {}).values()
                     )
                 )
                 s = snapshot()
                 assert (
-                    next(iter(s["tasks"].values()))["state"] == "AwaitingReview"
+                    next(iter(s["tasks"].values()))["state"] == "Completed"
                 ), s.get("notices")
                 assert OBSERVED["projected"], "长工具结果未执行预算投影"
                 assert len(s["tools"]) == 4 and all(

@@ -234,14 +234,14 @@ def main():
             assert any(t["name"] == "process.exec" and t["state"] == "running"
                        for t in snapshot().get("tools", [])), "资源通知须在工具仍运行时可见"
             assert not any(
-                t["state"] == "AwaitingReview"
-                for t in snapshot().get("tasks", {}).values()
+                t["state"] == "Completed"
+                for t in snapshot().get("turns", {}).values()
             )
             approve("resource.extend")
             until(
                 lambda: any(
-                    t["state"] == "AwaitingReview"
-                    for t in snapshot().get("tasks", {}).values()
+                    t["state"] == "Completed"
+                    for t in snapshot().get("turns", {}).values()
                 )
             )
             assert len(REQUESTS) == 5

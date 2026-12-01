@@ -19,9 +19,11 @@ use tokio_util::sync::CancellationToken;
 /// 单次工具执行的不可变身份、可信根和调用级控制能力
 #[derive(Clone)]
 pub struct ToolContext {
+    /// 当前真实会话轮次、显式 Task 或内部子域。
+    pub subject: crate::ExecutionSubject,
     /// 执行 Agent ID
     pub agent: Id,
-    /// 执行 Task ID
+    /// 执行记录索引；是否为业务 Task 由 subject 判定。
     pub task: Id,
     /// 精确 Run ID，不使用 Agent.current 代替
     pub run: Id,

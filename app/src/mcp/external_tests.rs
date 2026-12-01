@@ -120,6 +120,7 @@ async fn contents(tools: &Tools, client: &McpServiceClient, root: &Path) {
             .execute_content_checked(
                 &specs[0],
                 magumu_agent::ToolContext {
+                    subject: magumu_agent::ExecutionSubject::Task(22),
                     agent: 11,
                     task: 22,
                     run: 33,

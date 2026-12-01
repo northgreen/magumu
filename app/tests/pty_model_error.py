@@ -211,7 +211,7 @@ def main(truncated=False):
                 until(
                     lambda: any(
                         t["state"] == "Failed"
-                        for t in snapshot().get("tasks", {}).values()
+                        for t in snapshot().get("turns", {}).values()
                     )
                 )
                 until(
@@ -266,8 +266,8 @@ def main(truncated=False):
                 os.write(master, "再试\r".encode())
                 until(
                     lambda: any(
-                        t["state"] == "AwaitingReview"
-                        for t in snapshot().get("tasks", {}).values()
+                        t["state"] == "Completed"
+                        for t in snapshot().get("turns", {}).values()
                     )
                 )
                 until(lambda: "模型已连接".encode() in visible())

@@ -183,22 +183,35 @@ pub enum ExecutionSubject {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConversationTurn {
     /// 同一调度器消费的执行事实。
+    #[serde(flatten)]
     pub execution: Execution,
     /// 接受消息时冻结的会话代次。
     pub session: Id,
 }
 impl Snapshot {
+    /// 跨主体的只读执行索引；业务 Task 清单仍保持独立。
+    pub fn executions(&self) -> impl DoubleEndedIterator<Item = &Execution> {
+        self.tasks
+            .values()
+            .map(|task| &task.execution)
+            .chain(self.turns.values().map(|turn| &turn.execution))
+            .chain(self.internal_executions.values())
+    }
     /// 统一解析租约与运行事实，普通会话无需构造 Task。
     pub fn execution(&self, id: Id) -> Option<&Execution> {
         self.tasks
             .get(&id)
             .map(|task| &task.execution)
+            .or_else(|| self.internal_executions.get(&id))
             .or_else(|| self.turns.get(&id).map(|turn| &turn.execution))
     }
     /// 单写者更新执行事实。
     pub(crate) fn execution_mut(&mut self, id: Id) -> Option<&mut Execution> {
         if let Some(task) = self.tasks.get_mut(&id) {
             return Some(&mut task.execution);
+        }
+        if let Some(execution) = self.internal_executions.get_mut(&id) {
+            return Some(execution);
         }
         self.turns.get_mut(&id).map(|turn| &mut turn.execution)
     }
@@ -207,13 +220,12 @@ impl Snapshot {
         if self.turns.contains_key(&id) {
             return Some(ExecutionSubject::ConversationTurn(id));
         }
-        self.tasks.contains_key(&id).then(|| {
-            if self.subagents.values().any(|domain| domain.task == id) {
-                ExecutionSubject::Subagent(id)
-            } else {
-                ExecutionSubject::Task(id)
-            }
-        })
+        if self.internal_executions.contains_key(&id) {
+            return Some(ExecutionSubject::Subagent(id));
+        }
+        self.tasks
+            .contains_key(&id)
+            .then_some(ExecutionSubject::Task(id))
     }
 }
 /// 模型请求的工具调用；供应商 ID 只用于本轮配对
@@ -469,6 +481,9 @@ pub struct Mail {
 /// 用户插话的持久交付记录；run 为空且 delivered 为假表示待发送。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Interjection {
+    /// 显式用户附件，交付时沿当前真实 Run 配对。
+    #[serde(default)]
+    pub blocks: Vec<ContentBlock>,
     /// 有序接受身份。
     pub id: Id,
     /// 接收主体。
@@ -523,6 +538,9 @@ pub struct ToolExecution {
 /// 业务恢复快照；组件诊断只代表当前进程，Journal 不持久化临时组件身份
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    /// 内部子域的执行记录，与用户显式业务 Task 目录分离。
+    #[serde(default)]
+    pub internal_executions: BTreeMap<Id, Execution>,
     /// 普通会话轮次，独立于显式业务 Task 目录。
     #[serde(default)]
     pub turns: BTreeMap<Id, ConversationTurn>,

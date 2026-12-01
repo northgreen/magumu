@@ -52,6 +52,8 @@ mod runner;
 mod scheduler;
 mod task_budget;
 mod task_completion;
+#[cfg(test)]
+mod task_completion_tests;
 pub use task_budget::{
     TaskBudget, TaskBudgetDimension, TaskCompletion, TaskCompletionRejection, TaskUsage,
 };

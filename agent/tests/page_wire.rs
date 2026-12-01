@@ -51,6 +51,7 @@ async fn lua_page() {
         .execute(
             &tools.snapshot()[0],
             ToolContext {
+                subject: magumu_agent::ExecutionSubject::Task(2),
                 agent: 1,
                 task: 2,
                 run: 3,

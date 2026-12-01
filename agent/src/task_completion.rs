@@ -1,7 +1,7 @@
 //! 当前显式任务的完成协议；真实 caller 由 Actor 的 Run/lease 记录确定。
 use crate::coordinator::Engine;
 use crate::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
 pub(crate) fn spec() -> ToolSpec {
     ToolSpec {
@@ -93,9 +93,21 @@ impl Engine {
     }
 
     /// Authorize 的既有确认队列保证回执晚于此完成事实的检查点。
-    pub(crate) fn complete_task(&mut self, run: Id, summary: String) -> Result<Value> {
+    pub(crate) fn complete_task(
+        &mut self,
+        agent: Id,
+        task: Id,
+        run: Id,
+        lease: u64,
+        summary: String,
+    ) -> Result<TaskCompletion> {
         self.check_task_completion(run)?;
         let execution = &self.snapshot.runs[&run];
+        if execution.agent != agent || execution.task != task || execution.lease != lease {
+            return Err(Error::TaskCompletionRejected(
+                TaskCompletionRejection::Stale,
+            ));
+        }
         let task = self
             .snapshot
             .tasks
@@ -107,11 +119,9 @@ impl Engine {
             lease: execution.lease,
             summary,
         });
-        task.state = TaskState::AwaitingReview;
+        // 完成事实先持久确认；Worker 排空结果、Scope 与子域后才开放人工验收。
         task.revision += 1;
-        let value = json!({"task": task.id, "run": run,
-            "lease": task.lease, "state": "AwaitingReview",
-            "review": "执行完成，等待可信用户验收"});
+        let value = task.completion.clone().unwrap();
         self.publish(EventKind::Changed);
         Ok(value)
     }

@@ -123,7 +123,8 @@ wire_struct!(tool_execution, ToolExecution, "agent.tool_execution", {
     error: Option<Error>, progress: String, started_ms: u64, finished_ms: Option<u64>,
 });
 identity_field!(crate::capability::Grant);
-wire_struct!(interjection, Interjection, "agent.interjection", {
+wire_struct!(interjection, Interjection, "agent.interjection", version = 2, {
+    blocks: Vec<ContentBlock>,
     id: Id, agent: Id, session: Id, run: Option<Id>, delivered: bool,
     text: String,
 });
@@ -133,6 +134,7 @@ wire_struct!(subagent_domain, Domain, "agent.subagent_domain", {
     max_steps: usize,
 });
 wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 5, {
+    internal_executions: BTreeMap<Id, Execution>,
     turns: BTreeMap<Id, ConversationTurn>,
     thinking: Option<magumu_knowledge::Thinking>,
     agent_thinking: BTreeMap<Id, magumu_knowledge::Thinking>,

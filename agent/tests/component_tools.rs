@@ -52,6 +52,7 @@ async fn existing_lua_service_is_a_tool_without_a_language_specific_tool_binding
             let current = tools.snapshot().remove(0);
             let (tx, mut rx) = mpsc::channel(8);
             let context = ToolContext {
+                subject: magumu_agent::ExecutionSubject::Task(2),
                 agent: 1,
                 task: 2,
                 run: 3,
@@ -109,6 +110,7 @@ async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes() 
             let current = tools.snapshot().remove(0);
             let (tx, _rx) = mpsc::channel(8);
             let context = ToolContext {
+                subject: magumu_agent::ExecutionSubject::Task(2),
                 agent: 1,
                 task: 2,
                 run: 3,
@@ -159,6 +161,7 @@ async fn tool_provider_is_real_and_registration_revocation_rejects_old_scopes() 
                 tokio::task::yield_now().await;
             }
             let args = components::tool::Invocation {
+                subject: ExecutionSubject::Task(2),
                 agent: 1,
                 task: 2,
                 run: 3,

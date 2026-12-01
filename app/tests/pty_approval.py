@@ -203,7 +203,7 @@ def main(mode="manual"):
                 until(
                     lambda: any(
                         t["state"] == "AwaitingInput"
-                        for t in snapshot().get("tasks", {}).values()
+                        for t in snapshot().get("turns", {}).values()
                     )
                 )
                 assert not (
@@ -219,8 +219,8 @@ def main(mode="manual"):
                     os.write(master, b"y")
             until(
                 lambda: any(
-                    t["state"] == "AwaitingReview"
-                    for t in snapshot().get("tasks", {}).values()
+                    t["state"] == "Completed"
+                    for t in snapshot().get("turns", {}).values()
                 )
             )
             if mode in ("deny", "deny_wake", "config_deny"):

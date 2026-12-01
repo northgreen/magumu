@@ -86,6 +86,12 @@ impl Journal {
                 turn.execution.revision += 1;
             }
         }
+        for execution in snapshot.internal_executions.values_mut() {
+            if !execution.state.terminal() {
+                execution.state = TaskState::Interrupted;
+                execution.revision += 1;
+            }
+        }
         for run in snapshot.runs.values_mut() {
             if !matches!(
                 run.state,

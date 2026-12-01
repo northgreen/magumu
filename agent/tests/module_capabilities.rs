@@ -159,6 +159,7 @@ async fn exercise(library: Option<&NativeLibrary>, explicit_revoke: bool, persis
         .execute_content_checked(
             &spec,
             ToolContext {
+                subject: magumu_agent::ExecutionSubject::Task(22),
                 agent: 11,
                 task: 22,
                 run: 33,
@@ -193,6 +194,7 @@ async fn exercise(library: Option<&NativeLibrary>, explicit_revoke: bool, persis
     let running_registry = registry.clone();
     let running_spec = spec.clone();
     let context = ToolContext {
+        subject: magumu_agent::ExecutionSubject::Task(22),
         agent: 11,
         task: 22,
         run: 34,

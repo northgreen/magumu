@@ -76,6 +76,7 @@ async fn isolated_finite_c_call_does_not_busy_poll_the_host_thread() {
             let call = tools.execute(
                 &catalog[0],
                 ToolContext {
+                    subject: magumu_agent::ExecutionSubject::Task(2),
                     agent: 1,
                     task: 2,
                     run: 3,
@@ -163,6 +164,7 @@ async fn lua_tools_register_at_runtime_and_call_resources_are_reclaimed() {
                     .execute(
                         &old,
                         ToolContext {
+                            subject: magumu_agent::ExecutionSubject::Task(2),
                             agent: 1,
                             task: 2,
                             run: 3,
@@ -215,6 +217,7 @@ async fn lua_infinite_loop_is_interrupted_without_blocking_the_runtime_forever()
                 .execute(
                     &tools.snapshot()[0],
                     ToolContext {
+                        subject: magumu_agent::ExecutionSubject::Task(2),
                         agent: 1,
                         task: 2,
                         run: 3,

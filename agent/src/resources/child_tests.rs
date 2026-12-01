@@ -24,7 +24,7 @@ async fn short_children_accumulate_terminal_cpu_without_periodic_sampling() {
         let mut previous = 0;
         for _ in 0..2 {
             let (progress, _receiver) = tokio::sync::mpsc::channel(16);
-            let context = ToolContext { agent: 1, task: 1, run: 1,
+            let context = ToolContext { subject: crate::ExecutionSubject::Task(1), agent: 1, task: 1, run: 1,
                 workspace: temporary.path().into(), cancel: Default::default(), progress };
             tools.execute(&spec, context, json!({
                 "program": "python3",

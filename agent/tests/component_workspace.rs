@@ -78,6 +78,7 @@ async fn separate_tool_directories_share_one_canonical_workspace_lock_authority(
             let root = tempfile::tempdir().unwrap();
             let (progress, _rx) = mpsc::channel(4);
             let context = ToolContext {
+                subject: magumu_agent::ExecutionSubject::Task(2),
                 agent: 1,
                 task: 2,
                 run: 3,

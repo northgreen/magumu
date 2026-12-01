@@ -815,6 +815,25 @@ impl Worker {
         if self.cancel.is_cancelled() || self.stop.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        if spec.name == "task_complete" {
+            let summary = call.arguments["summary"]
+                .as_str()
+                .ok_or_else(|| Error::InvalidArguments("summary".into()))?;
+            let receipt = crate::components::task_completion::complete(
+                &self.client.application(),
+                self.client.clone(),
+                self.agent.id,
+                self.task,
+                self.run,
+                self.lease,
+                summary.into(),
+            )
+            .await?;
+            return Ok(serde_json::json!({"task": self.task, "run": receipt.run,
+                "lease": receipt.lease, "state": "CompletionRecorded",
+                "review": "完成事实已确认，执行排空后开放人工验收"})
+            .into());
+        }
         let resource_permit = crate::resources::admission::prepare(self, &spec, &call).await?;
         let (tx, mut rx) = mpsc::channel(16);
         let (client, run, call_id) = (self.client.clone(), self.run, call.id.clone());
@@ -837,6 +856,7 @@ impl Worker {
             .execute_content_checked(
                 &spec,
                 ToolContext {
+                    subject: self.subject,
                     agent: self.agent.id,
                     task: self.task,
                     run: self.run,

@@ -98,6 +98,7 @@ async fn arguments_and_output_are_both_checked() {
                     .execute(
                         &tools.snapshot()[0],
                         ToolContext {
+                            subject: ExecutionSubject::Task(1),
                             agent: 1,
                             task: 1,
                             run: 1,
@@ -121,6 +122,7 @@ async fn arguments_and_output_are_both_checked() {
                 .execute(
                     &other.snapshot()[0],
                     ToolContext {
+                        subject: ExecutionSubject::Task(1),
                         agent: 1,
                         task: 1,
                         run: 1,

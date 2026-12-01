@@ -132,6 +132,7 @@ async fn exercise(library: &NativeLibrary, deny: bool) {
     let approved = client.approve("local".into()).await.unwrap().unwrap();
     let spec = &approved[0];
     let context = || ToolContext {
+        subject: magumu_agent::ExecutionSubject::Task(22),
         agent: 11,
         task: 22,
         run: 33,

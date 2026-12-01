@@ -260,6 +260,7 @@ impl Tool for RemoteTool {
             let finished = CancellationToken::new();
             let _finish = Finish(finished.clone());
             let input = crate::components::tool::Invocation {
+                subject: context.subject,
                 agent: context.agent,
                 task: context.task,
                 run: context.run,

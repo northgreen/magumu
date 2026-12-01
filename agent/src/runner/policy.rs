@@ -38,6 +38,13 @@ impl Engine {
                 .runs
                 .get(&domain.parent_run)
                 .ok_or(Error::Cancelled)?;
+            // 父 Run 的冻结工具只证明原准入，当前 hardcap 随角色撤权实时收窄。
+            if !self.task_allows(parent.task, &spec.name, &spec.permission) {
+                return Err(crate::permission::PermissionDenied::error(
+                    crate::permission::DenialKind::HardBoundary,
+                    self.snapshot.approval.revision,
+                ));
+            }
             if !parent.tools.iter().any(|tool| {
                 tool.name == spec.name
                     && tool.generation == spec.generation
@@ -177,12 +184,8 @@ impl Engine {
         let role = &self.snapshot.roles[&a.role];
         match spec.name.as_str() {
             "task_complete" => {
-                let summary = call.arguments["summary"]
-                    .as_str()
-                    .ok_or_else(|| Error::InvalidArguments("summary".into()))?;
-                return self
-                    .complete_task(run, summary.into())
-                    .map(Authorization::Special);
+                // 公共授权 API 只授权，完成提交由 Worker 私有 Scope 能力执行。
+                return Ok(Authorization::Allowed);
             }
             "subagent" if !approved => {
                 return self.approval_interaction(run, spec, call);

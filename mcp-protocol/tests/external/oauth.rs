@@ -72,6 +72,7 @@ impl Peer {
         let specs = client.approve("oauth".into()).await.unwrap().unwrap();
         assert_eq!(specs.len(), 1);
         let context = ToolContext {
+            subject: magumu_agent::ExecutionSubject::Task(22),
             agent: 11,
             task: 22,
             run: 33,

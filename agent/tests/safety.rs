@@ -18,6 +18,7 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
             std::fs::write(dir.path().join("a"), "original").unwrap();
             let (tx, _) = tokio::sync::mpsc::channel(4);
             let ctx = ToolContext {
+                subject: magumu_agent::ExecutionSubject::Task(1),
                 agent: 1,
                 task: 1,
                 run: 1,
@@ -74,6 +75,7 @@ async fn exact_patch_conflicts_and_cancelled_processes_finish_before_returning()
                         tools.execute(
                             &spec,
                             ToolContext {
+                                subject: magumu_agent::ExecutionSubject::Task(1),
                                 agent: 1,
                                 task: 1,
                                 run: 2,

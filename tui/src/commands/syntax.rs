@@ -23,6 +23,9 @@ fn route(arguments: Vec<A>) -> Route {
 }
 /// 所有默认提供者的声明；未知命令必须自行提供语法
 pub(super) fn builtin(name: &str) -> S {
+    if name == "/task" {
+        return magumu_agent::command_syntax::task::syntax();
+    }
     let arguments = match name {
         "/interject" => vec![raw("用户正文")],
         "/ctx" => vec![
@@ -162,7 +165,6 @@ pub(super) fn builtin(name: &str) -> S {
         ],
         "/send" => vec![entity("agentID", E::Agent), raw("消息文本")],
         "/stop" | "/start" => vec![entity("agentID", E::Agent)],
-        "/task" => vec![raw("任务文本|验收条件")],
         "/worktree" => vec![path("目标路径", true)],
         "/role" | "/load" => vec![path("配置.json", false)],
         "/unload" => vec![entity("工具名称", E::Tool)],

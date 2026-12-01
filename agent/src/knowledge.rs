@@ -278,12 +278,7 @@ impl KnowledgeRuntime {
             .into_iter()
             .collect();
         let mut active = BTreeMap::new();
-        for task in snapshot
-            .tasks
-            .values()
-            .map(|task| &task.execution)
-            .chain(snapshot.turns.values().map(|turn| &turn.execution))
-        {
+        for task in snapshot.executions() {
             if let Some(agent) = task.assigned {
                 active
                     .entry(agent)
@@ -296,12 +291,7 @@ impl KnowledgeRuntime {
                 active.insert(agent.id, task);
             }
         }
-        for task in snapshot
-            .tasks
-            .values()
-            .map(|task| &task.execution)
-            .chain(snapshot.turns.values().map(|turn| &turn.execution))
-        {
+        for task in snapshot.executions() {
             let Some(agent) = task.assigned.and_then(|id| snapshot.subject(id)) else {
                 continue;
             };

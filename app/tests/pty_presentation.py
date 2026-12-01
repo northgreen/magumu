@@ -259,8 +259,8 @@ def main():
                 )
                 terminal.until(
                     lambda: any(
-                        task["state"] == "AwaitingReview"
-                        for task in terminal.snapshot().get("tasks", {}).values()
+                        task["state"] == "Completed"
+                        for task in terminal.snapshot().get("turns", {}).values()
                     ),
                     "实际任务完成",
                 )

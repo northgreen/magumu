@@ -97,8 +97,8 @@ mod tests {
         fn zero_negative_and_duplicate_budgets_are_rejected(limit in 1u64..1000) {
             for value in ["0".to_owned(), "-1".to_owned(),
                 format!("{limit} --max-tool-calls {limit}")] {
-                prop_assert!(command(&format!("/task --max-tool-calls {value} -- body"),
-                    17, vec![]).is_err());
+                let input = format!("/task --max-tool-calls {value} -- body");
+                prop_assert!(command(&input, 17, vec![]).is_err());
             }
         }
     }

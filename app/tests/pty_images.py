@@ -332,8 +332,8 @@ def main():
             terminal.wait(lambda: Model.calls == expected_calls, "真实模型图片请求")
             terminal.wait(
                 lambda: any(
-                    task["state"] == "AwaitingReview"
-                    for task in snapshot(journal).get("tasks", {}).values()
+                    task["state"] == "Completed"
+                    for task in snapshot(journal).get("turns", {}).values()
                 ),
                 "正常完成",
             )

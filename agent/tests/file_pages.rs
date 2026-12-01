@@ -31,6 +31,7 @@ impl Harness {
             .find(|spec| spec.name == name)
             .unwrap();
         let context = ToolContext {
+            subject: magumu_agent::ExecutionSubject::Task(2),
             agent: 1,
             task: 2,
             run: 3,

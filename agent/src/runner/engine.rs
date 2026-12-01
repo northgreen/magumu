@@ -164,6 +164,7 @@ pub(crate) enum Authorization {
     Special(Value),
 }
 pub(crate) struct Worker {
+    pub lease: u64,
     pub subject: ExecutionSubject,
     pub resource_project: String,
     pub resource_lease: u64,

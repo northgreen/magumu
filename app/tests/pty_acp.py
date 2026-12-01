@@ -120,7 +120,7 @@ def run(cancel=False):
             if cancel:
                 until(
                     lambda: any(task["state"] == "AwaitingInput"
-                                for task in snapshot().get("tasks", {}).values()),
+                                for task in snapshot().get("turns", {}).values()),
                     "real permission pending",
                 )
                 os.write(master, b"\x1b")
@@ -128,11 +128,11 @@ def run(cancel=False):
                 while time.monotonic() < deadline:
                     pump()
                 os.write(master, b"\x1b")
-            expected = "Cancelled" if cancel else "AwaitingReview"
+            expected = "Cancelled" if cancel else "Completed"
             until(
                 lambda: any(
                     task["state"] == expected
-                    for task in snapshot().get("tasks", {}).values()
+                    for task in snapshot().get("turns", {}).values()
                 ),
                 "real task",
             )

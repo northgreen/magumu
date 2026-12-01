@@ -10,6 +10,15 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) enum Input {
+    /// 只由 Worker 私有 Scope 导出的完成对象发送绑定身份。
+    CompleteTask {
+        agent: Id,
+        task: Id,
+        run: Id,
+        lease: u64,
+        summary: String,
+        reply: oneshot::Sender<Result<TaskCompletion>>,
+    },
     /// 每次真实生成的持久费用准入，回复只在 checkpoint 后交付。
     AdmitTaskModel {
         run: Id,
@@ -723,6 +732,17 @@ fn start_host_with_knowledge(
                 }
             };
             match input {
+                Input::CompleteTask {
+                    agent,
+                    task,
+                    run,
+                    lease,
+                    summary,
+                    reply,
+                } => {
+                    let result = engine.complete_task(agent, task, run, lease, summary);
+                    engine.confirm(reply, result);
+                }
                 Input::AdmitTaskModel {
                     run,
                     input,
@@ -953,7 +973,19 @@ impl Engine {
                     return false;
                 }
             }
-            current = self.snapshot.tasks.get(&id).and_then(|task| task.parent);
+            current = self
+                .snapshot
+                .tasks
+                .get(&id)
+                .and_then(|task| task.parent)
+                .or_else(|| {
+                    self.snapshot
+                        .subagents
+                        .values()
+                        .find(|domain| domain.task == id)
+                        .and_then(|domain| self.snapshot.runs.get(&domain.parent_run))
+                        .map(|run| run.task)
+                });
         }
         true
     }

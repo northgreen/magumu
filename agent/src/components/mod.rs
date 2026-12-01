@@ -16,5 +16,6 @@ pub mod path_catalog;
 pub mod policy;
 pub mod provider_budget;
 pub mod providers;
+pub(crate) mod task_completion;
 pub mod tool;
 pub mod workspace;

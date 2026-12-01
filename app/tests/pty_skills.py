@@ -216,10 +216,10 @@ def main():
             wait(lambda: len(REQUESTS) == count, f"HTTP {count}")
             wait(
                 lambda: all(
-                    t["state"] == "AwaitingReview"
-                    for t in snapshot().get("tasks", {}).values()
+                    t["state"] == "Completed"
+                    for t in snapshot().get("turns", {}).values()
                 ),
-                "AwaitingReview",
+                "Completed",
             )
             pump(0.2)
 

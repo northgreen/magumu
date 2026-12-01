@@ -21,8 +21,10 @@ pub(crate) struct BoundTool {
 }
 /// 授权后跨组件传递的一次调用，不由参数 JSON 反推运行身份
 #[derive(composition_compat::ComponentValue, composition_compat::PortableValue)]
-#[component_value(name = "agent.tool_invocation", version = 1)]
+#[component_value(name = "agent.tool_invocation", version = 2)]
 pub struct Invocation {
+    /// 真实执行主体，普通会话不是业务 Task。
+    pub subject: crate::ExecutionSubject,
     /// 执行 Agent ID
     pub agent: Id,
     /// 执行 Task ID
@@ -38,7 +40,7 @@ fn identity(name: &str) -> InterfaceId {
     InterfaceId {
         namespace: "agent".into(),
         name: name.into(),
-        major: 3,
+        major: 4,
     }
 }
 /// 将精确工具名和 generation 绑定到固定执行 Shape，旧代次不能绑定同名新实现
@@ -58,7 +60,7 @@ pub fn observer_contract() -> Contract {
 struct ToolService {
     implementation: Rc<dyn Tool>,
 }
-#[component_interface(namespace = "agent", name = "tool_template", version = 3)]
+#[component_interface(namespace = "agent", name = "tool_template", version = 4)]
 impl ToolService {
     pub async fn execute(
         &self,
@@ -185,6 +187,7 @@ async fn execute_native(
     let (tx, mut progress) = mpsc::channel(16);
     let cancel = CancellationToken::new();
     let tool_context = ToolContext {
+        subject: input.subject,
         agent: input.agent,
         task: input.task,
         run: input.run,
@@ -321,6 +324,7 @@ where
     .export(&bound.application.executor(), scope.context())
     .map_err(bridge)?;
     let input = Invocation {
+        subject: context.subject,
         agent: context.agent,
         task: context.task,
         run: context.run,
@@ -334,7 +338,7 @@ where
                 .interface
                 .strip_prefix("agent.")
                 .unwrap()
-                .strip_suffix("/v3")
+                .strip_suffix("/v4")
                 .unwrap(),
         );
         let client =

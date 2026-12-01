@@ -99,13 +99,10 @@ impl Snapshot {
                     .runs
                     .get(id)
                     .is_some_and(|run| run.task == domain.task && run.agent == domain.agent.id)
-                && self.tasks.get(&domain.task).is_some_and(|task| {
-                    task.assigned == Some(domain.agent.id)
-                        && self.runs.get(&domain.parent_run).is_some_and(|parent| {
-                            task.parent
-                                == self.tasks.contains_key(&parent.task).then_some(parent.task)
-                        })
-                });
+                && self
+                    .internal_executions
+                    .get(&domain.task)
+                    .is_some_and(|task| task.assigned == Some(domain.agent.id));
             if !valid {
                 return Err(Error::Configuration(
                     "内部子域恢复身份或父级绑定无效".into(),
@@ -141,7 +138,6 @@ impl Snapshot {
 
 /// 已在 Actor 边界解析且通过父级准入的内部执行候选。
 struct Candidate {
-    parent: Run,
     owner: Agent,
     role: Role,
     model: String,
@@ -269,7 +265,6 @@ impl Engine {
             .ok_or_else(|| Error::InvalidArguments("子任务需要 1..2MiB 正文".into()))?
             .to_owned();
         Ok(Candidate {
-            parent,
             owner,
             role,
             model,
@@ -286,7 +281,6 @@ impl Engine {
         candidate: Candidate,
     ) -> Result<crate::runner::Authorization> {
         let Candidate {
-            parent,
             owner,
             role,
             model,
@@ -334,34 +328,22 @@ impl Engine {
             enabled: false,
             backend: None,
         };
-        self.snapshot.tasks.insert(
+        self.snapshot.internal_executions.insert(
             task,
-            Task {
-                budget: TaskBudget::default().freeze(max_steps)?,
-                usage: TaskUsage::default(),
-                completion: None,
-                acceptance: "返回父 Run 的内部结果".into(),
-                parent: self
-                    .snapshot
-                    .tasks
-                    .contains_key(&parent.task)
-                    .then_some(parent.task),
-                dependencies: vec![],
-                execution: Execution {
-                    id: task,
-                    title: prompt,
-                    assigned: Some(agent),
-                    state: TaskState::Running,
-                    revision: 0,
-                    lease: 1,
-                    attempts: vec![run],
-                    result: None,
-                    error: None,
-                    authority: Some(tools),
-                    ceiling: Some(parent_role),
-                    handoff_ceilings: Default::default(),
-                    blocks: vec![],
-                },
+            Execution {
+                id: task,
+                title: prompt,
+                assigned: Some(agent),
+                state: TaskState::Running,
+                revision: 0,
+                lease: 1,
+                attempts: vec![run],
+                result: None,
+                error: None,
+                authority: Some(tools),
+                ceiling: Some(parent_role),
+                handoff_ceilings: Default::default(),
+                blocks: vec![],
             },
         );
         self.snapshot.runs.insert(
@@ -414,6 +396,7 @@ impl Engine {
         let (reply, answer) = oneshot::channel();
         self.child_answers.insert(run, reply);
         let worker = crate::runner::Worker {
+            lease: 1,
             subject: ExecutionSubject::Subagent(task),
             resource_project: project.id,
             resource_lease: 1,

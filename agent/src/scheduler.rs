@@ -149,6 +149,7 @@ impl Engine {
             },
         );
         let worker = crate::runner::Worker {
+            lease,
             subject,
             resource_project: self.snapshot.sessions[&a.session]
                 .recovery
