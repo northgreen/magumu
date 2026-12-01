@@ -1,7 +1,8 @@
 //! 高亮声明属于内容组件；样式赋值属于独立主题控制能力。二者不共享写入接口
 use crate::scene::highlight::{Declaration, ResolvedTheme, Theme};
 use composition_compat::{
-    Contract, Error, ExportObject, GuestContext, Result, TypedEffect, component_interface,
+    Contract, Error, ExportObject, GuestContext, Result, TypedEffect,
+    component_interface,
 };
 use composition_core::BindingId;
 use composition_host::Application;
@@ -16,7 +17,9 @@ mod failure;
 mod management;
 pub use failure::ThemeFailure;
 mod configuration;
+mod registry;
 mod source;
+use registry::RegisteredTheme;
 pub use management::{GroupDiagnostic, ThemeSettings, ThemeStatus};
 pub use management::{MANAGEMENT, ThemeManager, ThemeManagerClient};
 /// 内容组件可持有的高亮用途声明接口
@@ -84,8 +87,10 @@ mod contract_tests {
             vec![Vec::<Declaration>::shape(&mut declarations.types)];
         declarations.methods.get_mut("snapshot").unwrap().output =
             HighlightsSnapshot::shape(&mut declarations.types);
-        theme.methods.get_mut("snapshot").unwrap().output = ThemeSnapshot::shape(&mut theme.types);
-        colors.methods.get_mut("replace").unwrap().arguments[1] = Theme::shape(&mut colors.types);
+        theme.methods.get_mut("snapshot").unwrap().output =
+            ThemeSnapshot::shape(&mut theme.types);
+        colors.methods.get_mut("replace").unwrap().arguments[1] =
+            Theme::shape(&mut colors.types);
         assert_eq!(
             highlights_contract().fingerprint().unwrap(),
             declarations.fingerprint().unwrap()
@@ -161,6 +166,7 @@ struct State {
     source: Option<BindingId>,
     next: u64,
     declarations: BTreeMap<(BindingId, u64), Vec<Declaration>>,
+    registered: BTreeMap<String, RegisteredTheme>,
     theme: Theme,
     resolved: Arc<ResolvedTheme>,
     settings: ThemeSettings,
@@ -385,7 +391,7 @@ pub async fn install(
 }
 #[derive(composition_host::Component)]
 #[component(
-    contracts=vec![theme_contract(), control_contract(), ThemeManager::contract()],
+    contracts=theme_contracts(),
     exports=export_theme
 )]
 struct ThemeAssembly {
@@ -393,6 +399,14 @@ struct ThemeAssembly {
     appearance: Appearance,
     #[input]
     application: Application,
+}
+fn theme_contracts() -> Vec<Contract> {
+    vec![
+        theme_contract(),
+        control_contract(),
+        ThemeManager::contract(),
+        super::theme_catalog::ThemeRegistry::contract(),
+    ]
 }
 fn export_theme(
     instance: Rc<ThemeAssembly>,
@@ -412,6 +426,10 @@ fn export_theme(
         application: instance.application.clone(),
         owner: owner.clone(),
     })
+    .export(&executor, owner.clone())?;
+    let registry = Rc::new(super::theme_catalog::ThemeRegistry::new(
+        instance.appearance.clone(),
+    ))
     .export(&executor, owner)?;
-    Ok(vec![read, write, manager])
+    Ok(vec![read, write, manager, registry])
 }
