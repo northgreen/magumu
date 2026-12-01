@@ -25,7 +25,7 @@ ProviderConfig/v4的api_key接直接字符串或argv对象，与api_key_env互�
 失败允许后续重取，成功缓存重启清空；直接值本身仍由用户写入源配置。
 受信命令argv最多128项、stdout最多16KiB，timeout_ms默认10000，
 合法范围1..300000；取消先唤醒局部token并等待命令回收，再排空Scope。
-Error/v7携带CredentialFailure固定分类，Authorization头标记sensitive，
+Error/v8携带CredentialFailure与Lsp固定分类，Authorization头标记sensitive，
 已登记值在错误、诊断与审计出口按最长优先脱敏。
 秘密表256项/1MiB、来源表256项/2MiB；满额返回RegistryFull，保留旧值，
 已有来源及重复秘密继续复用；长期运行达到上限须重启。

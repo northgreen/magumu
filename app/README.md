@@ -12,7 +12,7 @@
 - [提示词预设](PROMPT_PRESETS.md)与[界面语言](LOCALIZATION.md)。
 - [动态组件](components/README.md)与[Lua 语言支持](../language-lua/README.md)。
 
-安装及 `make install` 入口见[项目说明](../README.md)。
+安装及 `make install` 入口见[项目说明](../README.org)。
 可选协议模块的安装细节由对应模块指南维护。
 
 界面默认中文，提交 `/language en-US` 切换英文，`/language zh-CN` 切回。
@@ -64,7 +64,12 @@ cargo run -p magumu -- --memory
 
 此命令打开调度台；无模型时保留配置引导，生成返回 `NoAvailableModel`。接入方式见[模型目录](MODELS.md)，`--memory` 仅表示使用内存历史
 
-使用 `/agent 审查员 reviewer` 创建第二个 agent；Alt+2 查看和分配任务，Alt+3 处理提问和授权，Alt+1 返回 agent 视图，Alt+4 查看运行时，F9 查看命令。默认不绑定 F1～F4
+使用`/agent 审查员 reviewer`创建第二个agent；Alt+2查看任务，Alt+3处理授权，
+Alt+1返回agent视图，Alt+4查看运行时，Alt+x/F9打开全局Action面板。
+Browse下冒号也可进入；Tab补全、Enter执行。默认保留F1～F4空闲。
+`/task 目标|验收标准`创建显式任务；`/inputs`查看忙时FIFO待发项，
+`/withdraw`撤回最新项；活动主Run中`/btw 问题`创建只读快照支线。
+`/quit`沿正常关闭链退出。完整操作见[工作流](WORKFLOW.md)。
 
 模型超时故障转移、`/thinking`、插话、Esc、内部子任务及 `/clear` 的
 行为与配置见[模型与运行控制](RUN_CONTROL.md)

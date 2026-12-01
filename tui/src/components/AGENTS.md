@@ -9,7 +9,7 @@
 - desktop.rs/input.rs/control.rs：InputAction/InputReply、布局快照、定向命令直接传DTO；events.rs将Crossterm事件映射为具名字段/枚举，不暴露位标记布局
 - input_data.rs：保留原生KeyEvent/MouseEvent调用体验，在组件边界转换协议；Editor工作区沿用agent无损PathValue
 - bridge.rs：Command/Snapshot/Event直接转交agent客户端；受管订阅先注册清理后发布，关闭UI不关闭agent，清理关闭流、等待泵并回收Scope
-- action_registry.rs/action_dispatch.rs：独立ui.actions/v2；Descriptor和Invocation含明确字段，动作实现归提供者，动态args保持无能力数据树并逐调用校验Schema。DispatchTarget捕获Window/Buffer/owner/handler及命令generation；准备、租约后复核、执行、返回校验、提交分开，不能把await后的检查挪到前面。可信本地操作不RPC；扩展后台任务同视图非重入，queued与真实core调用busy分别回收。action_dispatch/file_completion.rs固定原编辑文本、光标及Buffer revision，迟到补全不覆盖新草稿
+- action_registry.rs/action_dispatch.rs：独立ui.actions/v3；Descriptor/v3携带name与scope，handler仍为v2。动作实现归提供者，动态args保持无能力数据树并逐调用校验Schema。DispatchTarget捕获Window/Buffer/owner/handler及命令generation；准备、租约后复核、执行、返回校验、提交分开，不能把await后的检查挪到前面。可信本地操作不RPC；扩展后台任务同视图非重入，queued与真实core调用busy分别回收。action_dispatch/file_completion.rs固定原编辑文本、光标及Buffer revision，迟到补全不覆盖新草稿
 - command_registry.rs/builtin_commands.rs：ui.commands/v3与受限ui.command_control/v3；SlashCommand.syntax生成usage，注册原子绑定handler/可选argument_completer/v1。公共回调只允许Notice；Completer只返回语义值和源revision，宿主决定单token范围/引用，不调用handler。公开注册不能声明宿主路径源。权限命令从agent.permission_control取得业务含义，描述和解析同源，仍经Journal写盘确认
 - control/inspection.rs：/inspect context在Actor外调用私有检视能力，
   等待时不持Ui借用，返回复核原Window/Buffer/revision/agent。
@@ -33,6 +33,13 @@
 ui_draft.rs为每个Publication创建一次私有Desktop草稿，Buffer/Surface/Window和局部键位统一经Access路由；提交前的候选更新不通知可见Prepare，旧消费者始终读写原Ui。同owner重复attach复用草稿Buffer与临时浮窗集合。cutover的LocalSet同步参与者复核窗口/焦点/视口/身份分配游标、键位generation及每个获授Buffer的revision/owner，再一次导入几何与选定扩展Buffer，发布后句柄自动转回原Ui。saved_views与completion_views按候选相对基线的逐键差量导入（含删除），保留live无关缓存更新；同键两侧改成不同结果时在任何导入前以TargetChanged拒绝。只在候选初始化复制，不在每次按键复制；导入立即释放复制正文。未授予的业务Buffer、用户配置、持久历史和Snapshot不从候选导入。冲突或初始化失败仅丢弃草稿，旧undo不能删除新画面；文件/网络等外部初始化副作用仍不宣称可回滚
 
 ## 权限与生命周期
+
+Action面板从global范围候选执行，参数分隔符为“ :: ”；失败统一进入气泡通知，
+沿提醒revision核销嵌套错误。通知的前台/后台分支保留同一业务身份，Linux
+notify-send/gdbus子进程受管，服务缺席须有可观察反馈。
+Window显式buffer tabs的隐藏项参与引用检查；最后终端引用释放或组件退役时，
+宿主经core等待会话与进程树回收。Publication导入须迁移staged关闭通知，
+保证发布后的普通窗口关闭仍触发同一回收路径。
 
 desktop_service/image_import.rs提供独立ui.image_import/v1，同Desktop的authority
 facade和候选发布屏障装配。present只处理编码字节和调用者已经attach的Buffer键，

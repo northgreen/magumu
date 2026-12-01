@@ -60,7 +60,22 @@ Buffer 保存内容，Window 保存独立视口、滚动、选择和光标；一
 
 只有焦点编辑窗口能修改草稿或接受粘贴。只读窗口不能悄悄把文字写进隐藏的输入。全局动作先处理，随后遵循模态范围和当前焦点；鼠标从顶层向下命中，非焦点型候选浮窗可接收点击但不夺走键盘焦点。浮窗关闭后恢复有效旧焦点
 
-斜杠候选覆盖命令词及语法声明的当前参数，命令名Tab/Enter只填入；参数默认无主动选择，普通Enter提交，↑↓主动选择后Enter只填入。Esc关闭且保留草稿。UTF-8范围含原始引号，行中替换保留参数外字节。RawTail不解释选项或反斜杠；普通prompt的@路径共用范围/候选机制。状态按Window/Buffer保存，候选为非模态锚定浮窗。F9使用同一目录和自己的筛选文本
+斜杠候选覆盖命令词及语法声明的当前参数，命令名Tab/Enter只填入；参数默认无主动选择，普通Enter提交，↑↓主动选择后Enter只填入。Esc关闭且保留草稿。UTF-8范围含原始引号，行中替换保留参数外字节。RawTail不解释选项或反斜杠；普通prompt的@路径共用范围/候选机制。状态按Window/Buffer保存，候选为非模态锚定浮窗。
+
+Alt+x/F9及Browse冒号打开独立Action面板，以ui.actions/v3的name/id/description
+模糊筛选global动作，输入Action ID :: JSON，Tab补全、Enter执行、Esc恢复焦点。
+面板查询保存在独立Buffer，以无边框阴影浮层展示，原agent草稿保持原文。
+Descriptor为v3，handler方法仍为v2；参数和执行失败统一进入消息气泡，
+嵌套失败沿提醒revision核销一次。前台/后台消息与授权均走同一通知入口；
+Linux受管notify-send/gdbus缺服务时须提供可观察反馈。
+
+鼠标按下仅记录待选锚点，单击及零位移拖动保持Browse，首次有效移动才进入Visual。
+Window显式buffer tabs通过Alt+Left/Right切换，位置与选择按内容归Window保存；
+隐藏引用也须参与删除检查，保存/恢复均清除dragging。
+embedded_terminal按terminal配置经共享Application/core装配，默认关闭。
+Alt+t打开，Ctrl+]/Ctrl+5释放输入，Alt+Enter捕获，Alt+Delete关闭进程；
+Ctrl+c捕获时交给内部程序，Alt+x保留全局面板。
+关闭最后引用、窗口发布后的关闭及组件退役均须await真实PTY/core回收。
 
 ## 绘制与运行时
 

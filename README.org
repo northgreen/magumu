@@ -35,11 +35,17 @@ cargo run -p magumu -- --config app/config.example.json --memory \
 - 运行时注册可信 Lua 工具，解释器留在原工作线程
 
 Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看运行时，
-F9 查看命令。默认不绑定 F1～F4。在输入框直接输入任务即可交给当前 agent；
-使用 ~/agent 审查员 reviewer~ 添加只读审查 agent。Ctrl+D 关闭运行时并恢复终端。
+Alt+x/F9打开全局Action面板，Browse下也可按冒号。默认不绑定F1～F4。
+输入框Enter发送，忙时按FIFO交付插话；~/inputs~查看，~/withdraw~撤回最新项。
+~/task 目标|验收标准~创建显式任务，活动主Run中~/btw 问题~创建只读支线。
+使用 ~/agent 审查员 reviewer~ 添加只读审查agent。~/quit~或Ctrl+D关闭运行时并恢复终端。
 
 界面采用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，独立滚动和光标；
 窗口支持横纵分割、平铺与浮动转换，Tab 可自由组合内容。
+
+Alt+Left/Right切当前窗口显式buffer页签，视口和选择位置分别保留。
+可选交互终端以 ~terminal.enabled~ 开启，Alt+t打开，Ctrl+]释放输入捕获，
+Alt+Enter重新捕获，Alt+Delete结束进程；详情见[[file:tui/KEYMAP.md][按键指南]]。
 
 按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、
 n/p 切换 Tab、i 回到输入。关闭视图不删除 Buffer，具体操作见
@@ -72,6 +78,29 @@ app 无需重编译；配置与运行时操作见
 [[file:knowledge/README.md][项目知识指南]]。
 
 * 配置与编辑器文档
+
+项目来源在装配前选择仅本次批准、记住当前worktree或保持受限。
+目录身份与来源变化会要求重新审查；运行期变化沿受管关闭链退出。
+~--review-project~重新审查，~--restrict-project~撤销并保持受限。
+角色默认继承内置Object根，可用extends与merge/replace声明覆盖；
+LSP、凭据来源和只读btw开关见[[file:app/CONFIGURATION.md][配置指南]]。
+
+* 本地调试装配
+
+~scripts/dev-run~按发行清单临时装配应用，退出后回收装配目录：
+
+#+begin_src sh
+scripts/dev-run --list
+scripts/dev-run --all -- --memory
+scripts/dev-run --component mcp --profile dev -- --config app/config.example.json
+scripts/dev-run --all --no-build --profile release -- --memory
+#+end_src
+
+~--component~可重复，名称或role以~--list~输出为准；~--all~选择全部发行扩展。
+~--no-build~要求相应profile构件已存在，缺失明确报错；双横线后的参数原样透传。
+脚本使用唯一共享target与构建锁，装配扩展仅提供能力，具体远程服务仍按配置启用。
+
+* 配置Schema
 
 组件发布的 JSON Schema 同时提供字段约束和中文说明；导出与检查全程在本地完成。
 

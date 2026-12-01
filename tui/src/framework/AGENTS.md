@@ -16,6 +16,11 @@ Backdrop::Dim与modal互相独立；多层遮罩只在最高启用层下合成�
 
 Buffer 保存内容和版本，不保存窗口几何。Window 引用 Buffer，保存视口、光标、选择、边框、标题和最小尺寸。Tab 管理平铺树、浮动栈及焦点。关闭 Window/Tab 释放视图，不删除 Buffer；仍有引用时 remove_buffer 返回 BufferInUse
 
+Window可显式声明buffer_tabs，按首次出现稳定去重；逐内容视口、光标与选择
+归该Window保存。切换清除拖动捕获，合法选区可恢复；隐藏页签也计入Buffer引用。
+关闭最后引用时发布宿主可排空的通知；staged转live须迁移关闭通知所有权，
+让终端宿主能够await真实会话回收。框架只报告视图事实，进程生命周期由宿主负责。
+
 优先通过 update_buffer 更新共享内容并取得所有展示它的失效窗口。buffer_mut 是底层可变访问，不自动提供内容变更通知。布局只能通过验证过的 set_layout 和生命周期方法修改，不返回可变拓扑引用
 
 平铺节点恰好包含本 Tab 的每个平铺 Window 一次。分割保留 Buffer、初始视口和装饰，后续视口独立。resize 在可用尺寸内分配；空间不足时允许零尺寸叶，不越界或 panic

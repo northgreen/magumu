@@ -1,7 +1,7 @@
 # 动作、模式与按键
 
 键盘、斜杠命令和命令面板使用同一条动作派发链。
-ActionRegistry（`ui.actions/v2`）管理动作描述与外部处理器；
+ActionRegistry（`ui.actions/v3`）管理动作描述与外部处理器；
 KeymapService（`ui.keymaps/v2`）保存规则目录并发布Config。
 两者是独立core组件，使用同一个Application；用户配置文件使用严格字段
 校验的无版本JSONC，旧根version与扁平键映射明确拒绝
@@ -16,7 +16,10 @@ Desktop保存焦点、每个Window的活动Mode、未完成序列和Hydra状态�
 
 `src/commands.rs` 的内置名称和说明以及 `src/commands/syntax.rs` 的语法由内置提供者注册到 `ui.commands/v3`；usage由语法生成，执行复用同一UTF-8词法范围。动态命令也进入同一目录。目录生成的 generation 标识一次注册，和公开接口版本、Action version 分开
 
-斜杠候选、F9命令面板、命令shortcut共享这些描述。候选和面板只填入命令词，Enter提交后转为 `command:/名称`；shortcut直接触发该动作。Keymap负责输入到动作的映射，Action派发负责固定Window/Buffer和异步调度，命令目录负责按原generation调用处理器，Coordinator确认业务提交
+斜杠候选与命令shortcut共享命令描述；候选只填入命令词，提交后转为
+`command:/名称`，shortcut直接触发该动作。独立Action面板使用动作目录，
+Enter直接执行所选Action。Keymap负责输入映射，Action派发固定Window/Buffer
+并异步调度，命令目录按原generation调用处理器，Coordinator确认业务提交。
 
 描述、快捷键和普通回调返回的文本都不授予业务权限。公共命令只能返回Notice，受限 `ui.command_control/v3` 注册的内置处理器才可返回Builtin业务操作。回调返回后再次检查注册代次；业务结果入队前复核原Window/Buffer/agent。内置窗口命令允许主动切焦点，没有业务结果时不会误判为迟到提交
 
@@ -32,10 +35,35 @@ Buffer规则还可指定minor_modes数组，按列出的顺序在Buffer局部绑
 - `browse`：↑↓或j/k移动/滚动，PageUp/Down翻页，i返回输入
 - `tasks`：继承browse，a验收、p暂停、r恢复、x取消
 - `inbox`：继承browse，y批准、n拒绝
-- `palette`：搜索、选择命令；Enter填入命令词，不直接执行
+- `palette`：筛选全局Action，Tab补全ID及参数分隔符，Enter执行
 - `candidates`：上下选择、Tab/Enter仅补全、Esc关闭提示；只在存在合法斜杠候选时临时激活
 
 Alt+1～4切默认视图，Alt+↑↓切agent；F5～8打开工具、差异、摘要、提示词，F9打开命令面板，F1～4默认空闲。Ctrl+c先清空草稿，否则取消当前视图的外部动作或agent执行；Ctrl+d退出应用
+
+Alt+x、F9或Browse下的`:`打开独立全局Action面板。面板显示中文可读名、
+稳定ID、用途和scope，按名称/ID/用途模糊匹配；仅列出global动作。
+有参数时输入`Action ID :: JSON`，ID取面板中实际可见的动作，JSON须符合该动作
+参数Schema。分隔符两侧各保留一个空格。
+Tab补全，Enter执行，Esc恢复原焦点；筛选文本归独立Buffer，agent草稿保持原文。
+面板为无边框阴影浮层；参数或执行失败进入统一右上消息气泡。
+
+Alt+Left/Right切换当前Window显式声明的buffer tabs。它与Ctrl+w n/p切换
+桌面Tab区分；视口、光标和选择位置归Window，并按内容保存/恢复。
+单击及零位移拖动保持Browse，首次有效拖动才进入Visual。
+
+### 交互终端与通知
+
+`terminal.enabled=true`后Alt+t打开受管终端。捕获输入时Ctrl+c交给内部程序；
+Ctrl+]或旧终端的Ctrl+5释放捕获，随后Alt+Delete结束终端进程，
+Alt+x打开全局Action面板；Alt+Enter重新捕获。
+默认Ctrl+d仍退出宿主；修改宿主退出键后可把Ctrl+d用于客体EOF。
+普通编辑模式下Alt+Enter继续换行。
+关闭最后一个终端引用或退役组件时等待进程树和core作用域回收。
+终端配置见[配置指南](../app/CONFIGURATION.md#可选终端lsp与只读支线)。
+
+前台及后台消息、授权与动作失败统一显示右上气泡；流式内容按Run和阶段合并。
+Linux桌面通知使用受管notify-send及gdbus关闭路径，缺少工具或通知服务时
+在界面保留可观察状态，TUI内提示继续作为操作反馈。
 
 ### 窗口序列与Hydra
 
@@ -179,10 +207,11 @@ unknown可选exit_consume（默认退出并消费当前键）或exit_and_reproce
 
 ## 跨语言扩展
 
-扩展获授ui.actions/v2后注册自己的命名空间Action，直接提交Descriptor。Lua调用示例：
+扩展获授ui.actions/v3后注册自己的命名空间Action，直接提交Descriptor。
+目录与Descriptor为v3，handler接口沿实际宏保持v2。Lua调用示例：
 
 ```lua
-local registry = ctx:require('ui.actions/v2')
+local registry = ctx:require('ui.actions/v3')
 local handler = ctx:object(ctx:describe('ui.action_handler/v2'), {
     invoke = function(args)
         local request = args[1]
@@ -190,8 +219,10 @@ local handler = ctx:object(ctx:describe('ui.action_handler/v2'), {
         return '操作完成'
     end,
 })
-local descriptor = ctx:record('ui.action.descriptor/v2', {
+local descriptor = ctx:record('ui.action.descriptor/v3', {
     id = 'example.inspect',
+    name = '查看内容',
+    scope = 'global',
     description = '查看当前内容',
     version = ctx:integer('1', false),
     parameters = ctx:variant('ui.schema.shape/v2', 'Dynamic', {}),

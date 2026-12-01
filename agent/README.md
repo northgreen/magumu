@@ -57,9 +57,11 @@ Adapter 按实际发布名称唯一解析 major，歧义明确报错；Journal �
 
 ## agent、任务与执行
 
-- 角色定义职责提示词与工具选择，`Role.permissions` 默认空表，独立约束已选能力
+- 角色默认继承内置Object根，extends指定父级，merge/replace控制增量或完整覆盖；
+  permissions按Rule.id合成，最终禁用项及父ceiling继续约束工具
 - agent 实例选择角色、模型、规范化工作区及独立会话
-- 普通正文经 `SendMessage` 创建 `ConversationTurn`，忙碌时独立排队
+- 普通正文经SendMessage在空闲时创建ConversationTurn，忙时按FIFO插话；
+  主Run结束后剩余输入按原稳定ID转普通轮次，可按ID修改或撤回待发项
 - 任务包含目标、验收说明、可选父任务与依赖、执行者、修订号和执行权租约
 - Run 记录一次尝试、模型请求的提示词和工具快照、文本、用量及终态结果
 

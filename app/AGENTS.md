@@ -1,5 +1,12 @@
 # 应用装配
 
+信任门在项目来源装配前提供仅本次、记住当前worktree、保持受限三选择。
+批准绑定目录身份及来源摘要；运行期来源变化或持久批准撤销沿关闭链安全退出。
+--review-project重新审查，--restrict-project撤销并保持受限；LSP、凭据argv及
+项目组件的可执行来源须纳入同一来源审批边界。用户语义见CONFIGURATION.md。
+scripts/dev-run按发行清单临时装配，--all选择扩展能力，远程服务由配置启用；
+透传参数位于--后，使用共享target与构建锁，退出回收装配目录。
+
 Windows双产物打包入口`package.ps1`使用命名Mutex，路径按参数原样传递；Unix入口`package.sh`在有flock时使用共享文件锁，macOS缺flock时使用有界等待目录锁。两入口均须复制同版应用/worker/示例配置，不下载浏览器。worker平台实现及实测边界见`tui/MERMAID.md`
 
 `package.ps1`的相对Destination按调用目录解析，CARGO_TARGET_DIR按Cargo仓库根解析；两个exe和config.example.json直接写入安装根。`python3 app/tests/package_paths.py`以实际PowerShell和假cargo验证dev/release、相对/绝对路径、空格及元字符，不冒充Windows可执行程序运行验收
@@ -141,6 +148,6 @@ PTY屏幕断言依赖app/tests/requirements.txt中的pyte，通过VT屏幕模型
 拼行限制；宽字边界仍由Screen.draw逐次检查。流式回看测试按12次滚轮的
 36行目标等待终态，再核对追加内容前后锚点，不能用固定延时假定动画结束。
 
-`python3 app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v2和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见tui/KEYMAP.md
+`python3 app/tests/pty_keymap.py`验证严格新版--keys、独立视图Mode、窗口Hydra连续操作和Esc、Bracketed paste及describe-key不执行。pty_components.py还在固定宿主运行后独立编译模块，经ui.actions/v3和Buffer.keymap注册原生动作/F2，核对实际画面和安全退役。完整按键规则见tui/KEYMAP.md
 
 `config_sources.rs`/`instruction_sources.rs`/`source_cli.rs`只用合成目录或隔离HOME/XDG。`instruction_requests.rs`捕获本地HTTP实际system、在途重载、RequestRecord保留及多worktree信任边界。`python3 app/tests/pty_sources.py`验证真实来源命令、候选接受/派发、重载失败保旧、正文不显示和终端恢复，不创建模型任务

@@ -59,7 +59,7 @@ magumu --config /用户配置.json --workspace /可信项目 --external-agent ex
 ```
 
 `--external-agent`显式创建完整执行主体；也可由可信Client提交
-`CreateExternalAgent`。普通 TUI 正文创建 ConversationTurn，忙碌时独立排队；
+`CreateExternalAgent`。普通TUI正文在空闲时创建ConversationTurn，忙时进入FIFO插话；
 文字和带 remote_reported 标记的
 工具卡片沿原界面显示。远端文字保留在原会话，Journal恢复不会自动重放Prompt
 

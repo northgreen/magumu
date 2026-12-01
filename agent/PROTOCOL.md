@@ -3,9 +3,9 @@
 组件内部传递`ComponentValue`，固定结构由显式wire DTO映射导出。
 配置、HTTP/SSE、Journal JSONL及授权正则匹配的原参数JSON保持各自边界。
 
-普通消息使用 `Command::SendMessage { agent, text, blocks }`；返回独立会话轮次
-ID；忙碌时独立排队，仅 Interject 向当前 Run 交付插话。
-`agent.command/v7`、`agent.snapshot/v5`、`agent.run/v2` 与
+普通消息使用`Command::SendMessage { agent, text, blocks }`；空闲时创建会话轮次，
+活动Run期间进入FIFO插话。Run结束后剩余项保留稳定ID按序转普通轮次。
+`agent.command/v8`、`agent.snapshot/v5`、`agent.run/v2` 与
 `agent.task/v3` 显式携带新字段；`agent.execution/v1` 保存共享执行事实，
 `agent.conversation_turn/v1` 保存会话代次，`agent.execution_subject/v1`
 区分 ConversationTurn、Task、Subagent。轮次具有真实 Run、租约和 Journal，
@@ -119,14 +119,15 @@ Question等待用户正文。注册复核取消、lease、代次，并在Journal
 DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺失字段和错误身份直接拒绝。
 稳定身份由protocol/字段清单声明，不能使用Rust模块路径充当身份。
 
-- `agent.command/v7`包含精确候选批准ApproveCapability、撤销RevokeCapability，
+- `agent.command/v8`包含精确候选批准ApproveCapability、撤销RevokeCapability，
   以及ReplacePermissions和其他可信用户管理命令
 - `agent.snapshot/v5`携带动态能力批准和展示用tool_selections，
   保留默认模型来源和requested/resolved/reason选择记录
-- `agent.role/v3`保留tools/capabilities并携带独立permissions规则数组；
+- `agent.role/v4`保留tools/capabilities/permissions，并携带最终排除的
+  disabled_tools与disabled_capabilities；RawRole的extends及mode由配置边界解析；
   规则复用agent.permission_rule/v1，字段与正则语义见PERMISSIONS.md
 - `agent.permission_denial_source/v2`增加Role变体，序列化与审计标签为role
-- `agent.command/v7`包含CreateExternalAgent和RegisterProvider的模型层路径，完整外部执行主体与模型独立
+- `agent.command/v8`包含CreateExternalAgent和RegisterProvider的模型层路径，完整外部执行主体与模型独立
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
@@ -158,17 +159,27 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
   MissingEnvironment、InvalidValue、Spawn、Exit、OutputLimit、Timeout、Read
 - `agent.model_usage/v2`的input包含缓存，output包含reasoning；各细项为可空绝对快照
 
-Command v7 同时包含 SendMessage、StartTask、SetThinking、Interject、StopCurrent、
+Command v8 同时包含 SendMessage、StartTask、SetThinking、Interject、StopCurrent、
 ClearSession 和 SetSupervisor。Snapshot v5 同时保存 turns、internal_executions、
 thinking、agent_thinking、run_sessions、subagents、supervisors 和 interjections，
 禁止按单功能裁剪固定字段。
 Coordinator/Engine v5 使用同一完整 DTO 闭包；Rust、Lua 与原生模块同步重编译。
-Role v3 和拒绝来源 v2 由完整 DTO 闭包传播到 Command、Snapshot、Task、Error；
-提供者与消费者从同一声明生成新指纹，旧 Role v2 身份明确拒绝。
+Role v4和拒绝来源v2由完整DTO闭包传播到Command、Snapshot、Task、Error；
+提供者与消费者从同一声明生成新指纹，旧Role身份明确拒绝。
 角色与规则在 Rust、Lua 和晚编译 C ABI fixture 中走真实组件调用验证。
 `agent.events/v2`只传Event的sequence/kind，保持原字段和版本。
 ProviderExhausted保存全部attempt分类、状态与阶段时限，ThinkingUnsupported
 保留目标模型和等级；两者属于Error v8的类型化业务错误。
+
+Command v8新增StartBtw { agent, text }、WithdrawInput { agent, id }与
+UpdateInput { agent, id, text, blocks }，撤回id可空，空值选最新待发项。
+`agent.interjection/v3`保存withdrawn，`agent.subagent_domain/v3`保存
+read_only与parent_sources。Actor统一裁决FIFO交付、LIFO默认撤回及指定ID编辑，
+已交付或已撤回项返回InvalidTransition，终态转移先核销后排入普通轮次。
+btw拥有独立快照与只读ceiling，父来源与实时权限继续复核；父Run结束、取消或
+权限修订触发回收。根btw.enabled默认true，false时StartBtw返回ToolUnavailable。
+Lsp错误保留Spawn/Protocol/Crashed/Shutdown/Timeout/Retired/Remote/
+Unsupported/Encoding/Uri/Document/Limit分类，取消保持Error::Cancelled。
 
 旧DTO须同步重编译，Journal缺失新增可选字段按空值恢复。
 Message.recorded_at_ms为宿主接受原始消息时的UTC毫秒；构造器与投影保持未知。

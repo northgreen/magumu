@@ -14,7 +14,7 @@
 | `ui.window/v3` | viewport返回Viewport；float、set_viewport、split分别接FloatPlacement、Viewport、WindowSplit；options/set_options读写WindowOptions |
 | `ui.surface/v2` | commit接Batch，返回新树revision |
 | `ui.image_import/v1` | present接自有Buffer键、expected revision、编码bytes和来源标签；返回新revision与agent.image_ref |
-| `ui.actions/v2` | register接Descriptor；snapshot返回描述列表 |
+| `ui.actions/v3` | register接Descriptor v3；snapshot返回描述列表 |
 | `ui.action_handler/v2` | invoke接Invocation，返回有界提示文本 |
 | `ui.commands/v3` | register/register_completed原子登记SlashCommand.syntax、handler与可选Completer；complete只返回当前参数的值；snapshot返回命令列表 |
 | `ui.command_control/v3` | 注册可信命令及自有Completer，execute接Invocation并返回Result<Execution, AgentError> |
@@ -41,6 +41,13 @@
 这些内部接口版本与无版本用户配置、动作公开version、ABI_VERSION各自独立。
 
 ## DTO与开放数据
+
+`ui.action.descriptor/v3`增加面向用户的name与scope（global/window/agent），
+稳定id、公开version和参数Shape继续校验。`ui.action_handler/v2`的invoke
+输入仍为原Invocation；返回有界提示文本。目录版本与handler方法版本独立演进。
+全局Action面板只筛选global范围，Action失败进入统一通知。
+Window的显式buffer tabs与逐内容视口归原Window管理；隐藏页签也计入Buffer引用，
+切换保存合法选择并清除拖动捕获，关闭最后一个终端引用由宿主等待会话回收。
 
 `ui.window.options/v1`含必填bool字段border/title/separator和
 `ui.window.backdrop/v1`枚举None/Dim。options/set_options仅操作原Window，

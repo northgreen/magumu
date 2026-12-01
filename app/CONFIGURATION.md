@@ -61,7 +61,17 @@
 3. 明确批准的项目根下 `.magumu/config.jsonc` 或 `.magumu/config.json`
 4. 本次 CLI 选项：工作区、Journal、日志和按键等
 
-项目配置和指令默认不读。`--trust-project` 明确批准当前工作树的项目来源，仅对本进程有效；项目 JSON 或 AGENTS.md 不能自行授予信任。Git linked worktree 与 jj workspace 各有独立边界，另一个工作树不会继承当前批准
+项目来源在装配前接受信任审查，可选择“仅本次”“记住当前worktree”或
+“保持受限”。批准绑定当前工作树、目录身份及来源摘要；Git linked worktree与
+jj workspace各有独立边界。来源新增、修改、删除或目录身份变化均需重新审查。
+受限状态跳过项目来源，项目JSON与AGENTS文件本身没有授予信任的权限。
+
+`--trust-project`显式批准本次项目来源；`--review-project`要求重新审查；
+`--restrict-project`撤销当前工作树的持久批准并保持受限，
+与`--trust-project`互斥。界面持续显示信任状态；运行期间检测到来源变化或
+持久批准撤销后，应用沿受管关闭链安全退出，重启后重新审查。
+来源审查包括项目配置、指令及其可执行引用；凭据命令与LSP等执行能力须来自
+用户明确批准的来源。记忆批准保存在用户状态目录，其他工作树保持原批准状态。
 
 `--config FILE` 优先于 `MAGUMU_CONFIG`。任一显式选择存在时，它是唯一外部配置文件，不混入自动全局/项目配置。显式文件不存在或损坏直接失败；自动文件缺失可跳过，存在但损坏同样失败
 
@@ -86,7 +96,8 @@ UTF-16 计数，因此含补充平面字符的列值应按各自单位解读
 每份文件的 `components[].path` 与 `roles[].system_prompt_file` 先按该来源文件目录解析，再参与合并。CLI 相对路径仍相对启动目录，不因 `--workspace` 改变。自动来源的符号链接不能逃逸已批准根；提示词也受该根限制
 
 `roles[].tools` 与 `roles[].capabilities` 选择能力，独立的
-`roles[].permissions` 使用统一字段规则数组，缺省 `[]`，拒绝显式 `null`。
+`roles[].permissions`使用统一字段规则数组，省略沿角色继承，显式`[]`清空，
+`null`拒绝；同Rule.id覆盖对应规则。
 作用域为 agent → workspace → role → user 根 permissions → tool 默认，
 同范围拒绝优先。write/execute/manage 和 confirm_write 保留能力边界及默认确认。
 父角色与 Task.ceiling 逐域求交，角色更新在原权限修订上实时生效。
@@ -134,6 +145,36 @@ Provider的`api_key_env`与`api_key`互斥。前者为环境变量名，后者�
 
 ## 默认角色与内置提示词
 
+### 根角色与继承
+
+`Object`是内置基础根的保留名称，提供协调、历史/目录检索、上下文及资源工具。
+用户角色省略`extends`时继承Object，也可指定已声明父角色。
+`mode`默认`merge`：工具和能力组按名称合成，权限按`Rule.id`替换同项，
+其余声明保留。`mode: "replace"`从空白能力开始构建完整角色。
+显式`false`关闭对应布尔能力，显式空数组清空对应集合，省略字段继续继承；
+未知字段及显式null拒绝。`disabled_tools`与`disabled_capabilities`
+在最终展开后移除工具及整组工具，组失活时仍保留排除约束。
+父Run和全局ceiling继续收紧实际权限。
+
+```json
+{"roles":[
+  {"name":"reader","mode":"replace","tools":["fs.read"],"execute":false},
+  {"name":"reviewer","extends":"reader","write":false,"tools":["fs.list"]}
+]}
+```
+
+角色最多256个、继承最多16层；循环、缺父级与保留名称冲突在配置边界拒绝。
+根配置分层仍以整个roles数组替换上一层，角色图随后按上述规则解析。
+保存保留RawRole稀疏声明与来源链。程序化直接修改`AgentSettings.roles`后，
+调用`sync_role_declarations()`立即重算后代；修改后的有效角色转为replace声明，
+其余角色保留原稀疏来源。
+
+运行期`UpdateRole`按声明图重算后代，子级同项覆盖保留，角色顺序维持原值；
+权限刷新失败时整组回滚。提示词更新只覆盖提示词来源，其他继承关系保留。
+后续工具调用读取当前有效权限，继续受全局及父Run上限约束。
+
+### 默认选择
+
 `default_role`引用`roles[].name`的精确名称，例如`"default_role": "reviewer"`。
 省略或显式`null`时沿用`roles`首项。未知名称、空字符串和类型错误在启动前
 拒绝；名称存在性的校验基于分层后的完整角色数组。
@@ -156,6 +197,43 @@ Provider的`api_key_env`与`api_key`互斥。前者为环境变量名，后者�
 完整生效system可在`/inspect context`及请求记录中检视；配置来源命令显示
 `/roles`及`/default_role`的来源。固定模板内容保持稳定缓存前缀，宿主协议、
 项目规则、角色、APPEND与技能目录仍按现有层次装配。
+
+## 可选终端、LSP与只读支线
+
+`terminal`显式启用受管交互终端，默认关闭：
+
+```json
+{"terminal":{"enabled":true,"argv":["/bin/sh"],"scrollback":1000,"max_sessions":4}}
+```
+
+`argv`为程序及独立参数，省略时使用SHELL或`/bin/sh`；scrollback默认2000、
+最多10000行，max_sessions默认4、范围1..16。启用即授予本地进程执行能力，来源须可信。
+Alt+t打开，Ctrl+]（旧终端事件也可能为Ctrl+5）释放输入捕获，Alt+Enter重新捕获，
+释放捕获后Alt+Delete结束进程。终端内Ctrl+c发送给内部程序，默认Ctrl+d
+继续退出宿主；最后一个视图引用关闭或组件
+退役时等待会话回收。快捷键与输入边界见[按键指南](../tui/KEYMAP.md)。
+
+`lsp.servers`为空时保持零工具、零服务器进程；按需启动显式服务器：
+
+```json
+{"lsp":{"servers":[{"name":"c","workspace":"/absolute/project",
+  "language":"c","program":"/usr/bin/clangd","args":[],"timeout_ms":10000}]}}
+```
+
+workspace为绝对根，调用时精确核对规范根；服务器程序来自可信配置。
+项目保持受限时暂缓LSP装配，其他已授权功能继续使用；原配置保留，
+重新启动并批准项目后恢复按需启动路径。
+角色须选择`lsp.diagnostics`、`lsp.definition`、`lsp.references`、`lsp.hover`、
+`lsp.symbols`中的工具，并具备相应Execute权限。参数server/path必填，
+definition/references/hover另需零基UTF-16的line/character。
+工具以落盘UTF-8文件为准，按调用同步didOpen/didChange，结果含版本与SHA-256；
+返回位置再次核对工作区，完成时重验磁盘摘要。优先pull诊断，否则等待同版本push；
+缺版本及旧版本push被丢弃。取消/超时经core作用域退役并回收连接，后续可重建。
+
+根`btw`为`{"enabled":true}`时允许显式`/btw`，默认true；设为false后创建返回
+`ToolUnavailable`，保持零支线请求。它由core协调器承载，配置修改需重启；
+启用本身只开放入口，支线由用户显式创建。生命周期与只读约束见
+[运行控制](RUN_CONTROL.md#btw只读支线)。
 
 ## 摘要与维护模型
 
@@ -267,9 +345,10 @@ schema和docs省略--out时输出到标准输出；文档目录中的文件为co
 check失败返回非零状态，不进入TUI。
 
 check、schema与docs均为离线静态操作，环境凭据缺失仍可校验和导出。
-`api_key_env`的格式约束和停用说明来自Provider字段声明；
-静态成功与运行时可用性分开。运行时缺少声明凭据只停用对应Provider，
-全部停用仍可进入UI；恢复入口及当前进程环境限制见[Provider指南](PROVIDERS.md#停用可用模型与凭据恢复)。
+`api_key_env`格式由Provider字段声明校验，目录与计数保持离线。
+凭据在实际HTTP请求时获取；失败返回明确的`Credential`分类，UI继续可用。
+命令来源修复后可重试，环境变量及成功缓存的进程边界见
+[Provider指南](PROVIDERS.md#凭据来源与首次请求)。
 
 配置文件根部可以添加本地关联：
 

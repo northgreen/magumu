@@ -10,7 +10,7 @@
   模型接口为v6，Adapter为v8，模型观察者为v4，Error为v8；ModelRequest为v3，
   Context为v5，Projection为v3，PromptInstructions为v3，
   Compression与HistorianWork为v2；工具执行/模型事件为v3，
-  Command为v7，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，
+  Command为v8，Snapshot为v5，Role为v4、Agent为v2，RequestRecord为v5，
   ModelConfig为v4、Provider/OpenRequest为v4，Coordinator/Engine为v5。
   DiscoveryRequest与api.discovery_<hex>为v2，Description/Candidates保持v1。
   事件观察接口agent.events/v2只传序号和事件种类，
@@ -164,8 +164,8 @@ max_steps省略默认Some(32)，null为None无限循环；Worker按可选剩余�
 执行且保持取消边界。新任务默认请求预算继承该值，已有持久预算保持原值；
 子域省略/null继承父上限，显式正整数只能收紧，协议携带可选上限。
 
-普通正文通过 `Command::SendMessage` 创建 `ConversationTurn`，由原 Scheduler
-消费 Agent 队列并启动 Worker。`Snapshot.turns` 独立保存轮次事实，`tasks`
+普通正文通过Command::SendMessage在空闲时创建ConversationTurn，活动Run中进入
+FIFO插话；原Scheduler消费Agent队列启动Worker。Snapshot.turns独立保存轮次事实，tasks
 只由显式任务入口创建。`Execution` 是两种主体共用的输入、归属和租约记录；
 `Run.subject` 明确区分 ConversationTurn、Task 和内部 Subagent。
 普通轮次自然结束为 Completed，显式任务继续保留 AwaitingReview 人工验收层。
@@ -189,6 +189,26 @@ max_steps省略默认Some(32)，null为None无限循环；Worker按可选剩余�
 Lua工具是可信纯转换，只持有显式输入输出接口，不自动获得文件或网络API。Backend须支持宿主要求的200万指令/2秒/16MiB/危险全局移除/no_stdout；子脚本继承策略。工具prepare在Coordinator外等待，PreparedLua提交前复核取消、Run lease、实时角色与工具代次；注册确认仍等待Journal。后台准备使用独立Pending授权结果，不得混为用户批准或直接阻塞协调器
 
 ## 验证
+
+input_queue由Actor裁决FIFO交付、默认LIFO撤回及稳定ID编辑；主Run终态先核销
+待发插话，再保留原ID按序转普通轮次。正文及附件完整保留，禁止重复转移。
+/task接受省略--的正文，预算仅解析前置选项，空正文/空验收标准拒绝。
+btw是core协调器承载的内置可选能力，根btw.enabled默认true，关闭后显式创建
+返回ToolUnavailable且零支线请求。创建要求活动主Run，快照与主上下文独立；
+读取准入核验宿主内置实现与注册代次，btw.parent仅绑定父会话状态/反馈。
+来源墓碑、权限修订及父取消沿真实core作用域传播，父Run结束等待支线回收。
+
+config/roles将RawRole解析到有效Role，Object为保留根，省略extends继承它。
+merge按工具/组名称及Rule.id合成；replace从空白开始，false与空集合显式覆盖，
+最终disabled_tools/disabled_capabilities在展开后移除，父ceiling继续求交。
+保留稀疏声明与来源链；直接编辑AgentSettings.roles后调用sync_role_declarations
+重算后代，变更角色转replace声明。角色图最多256项/16层，环与缺父级拒绝。
+
+lsp仅由可信配置装配，经原Tools/core逐次授权，空servers保持零工具/进程。
+以落盘UTF-8为准，位置零基UTF-16，结果URI和完成时磁盘摘要都须复核。
+优先pull，否则只接同文档版本push；取消/超时退役回收连接，旧排队调用获锁后
+重验retired。fs.read定位在阻塞池整段扫描，缓存仅保存16文件×128行首坐标，
+按文件身份/长度/mtime/ctime失效，逐次路径授权和读取后路径复核继续执行。
 
 恢复投影只改变模型视图：允许旧用户正文经显式操作退出视图，用户原文仍永久保存在Journal检查点。Prepare和摘要发布等原文检查点确认后重建，不能以stamp成功宣称净省token；刚恢复保护只在完整响应后消费。回收不删除工具弧，原文身份不以正文/call_id/ordinal猜测。SourceRef按默认worktree域生成，宿主可预设显式ProjectIdentity；跨项目知识共享不由该域自动授予
 

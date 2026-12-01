@@ -101,7 +101,14 @@ AST结构规则位于rules/，正反例与诊断快照位于rule-tests/，配置
 JSON保持严格。标准config和keys均支持.jsonc/.json唯一候选，双文件报歧义。
 Provider按实际发布的Adapter名称唯一解析major，同名多major明确报歧义；
 组件目标、机器发布物、ABI与contract保留协议版本。providers定义连接策略和
-Model预算；样例与测试同步迁移。模型测试只用本地回环服务器，密钥只引用
-环境变量，日志默认位于项目之外的用户状态目录
+Model预算；样例与测试同步迁移。模型测试只用本地回环服务器及隔离临时凭据。
+凭据支持环境引用、用户直接值和可信argv来源；运行期获取值仅驻留有界内存。
+日志默认位于项目之外的用户状态目录。
+
+项目来源装配前经三选择信任审查，记忆批准绑定worktree身份及来源摘要；
+变化或撤销沿正常关闭链退出后重审。scripts/dev-run按发行清单和共享target
+选择临时装配组件，--all仅装配发行扩展，具体远程服务继续按配置启用。
+交互、角色和工具不变量见app/WORKFLOW.md、app/CONFIGURATION.md、
+agent/AGENTS.md及tui/AGENTS.md；协议版本以源码宏与对应PROTOCOL文档为准。
 
 agent的目的是为了让agent一直跑下去而不是处处设置障碍
