@@ -600,34 +600,16 @@ impl Engine {
                 if prompt.len() > 2 * 1024 * 1024 {
                     return Err(Error::InvalidArguments("角色提示词超过2MiB".into()));
                 }
-                let mut updated = current.clone();
-                updated.system_prompt = prompt;
-                updated.system_prompt_file = None;
-                self.snapshot.roles.insert(role, updated);
-                self.publish(EventKind::Changed);
-                Ok(0)
+                self.update_role_prompt(&role, prompt)
             }
             Command::UpdateRole(role) => {
                 role.validate()?;
-                self.capabilities.resolve(&role)?;
                 if role.system_prompt.trim().is_empty() {
                     return Err(Error::Configuration(
                         "resolve prompt file before role update".into(),
                     ));
                 }
-                self.check_approval_revision()?;
-                let name = role.name.clone();
-                let previous = self.snapshot.roles.insert(name.clone(), role);
-                if let Err(error) = self.refresh_approval_policy() {
-                    if let Some(previous) = previous {
-                        self.snapshot.roles.insert(name, previous);
-                    } else {
-                        self.snapshot.roles.remove(&name);
-                    }
-                    return Err(error);
-                }
-                self.publish(EventKind::Changed);
-                Ok(0)
+                self.update_inherited_role(role)
             }
             Command::ChangeModel { agent, model } => {
                 if self

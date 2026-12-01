@@ -54,6 +54,7 @@ pub mod protocol;
 pub use model_timeouts::{ModelTimeoutPhase, ModelTimeouts};
 pub mod json_order;
 mod runner;
+mod role_updates;
 mod scheduler;
 mod task_budget;
 mod task_completion;

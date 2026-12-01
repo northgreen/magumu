@@ -47,6 +47,26 @@ impl RoleDeclarations {
         resolve(&raw)?;
         Ok(document)
     }
+
+    fn resolve_document(document: Value, loaded: &[Role]) -> Result<Self> {
+        let raw: Vec<RawRole> = serde_json::from_value(document.clone())
+            .map_err(|error| Error::Configuration(error.to_string()))?;
+        let mut roles: Vec<Role> = resolve(&raw)?.into_iter().map(|role| role.role).collect();
+        for role in &mut roles {
+            if let Some(path) = &role.system_prompt_file
+                && let Some(source) = loaded.iter().find(|source| {
+                    source.system_prompt_file.as_ref() == Some(path)
+                        && !source.system_prompt.is_empty()
+                })
+            {
+                role.system_prompt.clone_from(&source.system_prompt);
+            }
+        }
+        Ok(Self::capture(
+            document.as_array().expect("角色声明数组").clone(),
+            roles,
+        ))
+    }
 }
 
 fn complete(role: &Role) -> Result<Value> {
@@ -67,11 +87,44 @@ impl super::super::declarations::AgentSettings {
     /// 保存自动采用同一规则；执行前调用本方法可立即刷新内存后代。
     pub fn sync_role_declarations(&mut self) -> Result<()> {
         let document = self.role_declarations.document(&self.roles)?;
-        let raw: Vec<RawRole> = serde_json::from_value(document.clone())
-            .map_err(|error| Error::Configuration(error.to_string()))?;
-        let roles = resolve(&raw)?.into_iter().map(|role| role.role).collect();
-        let declarations = document.as_array().expect("角色声明数组").clone();
-        self.role_declarations = RoleDeclarations::capture(declarations, roles);
+        self.role_declarations = RoleDeclarations::resolve_document(document, &self.roles)?;
+        self.roles = self.role_declarations.resolved.clone();
+        Ok(())
+    }
+
+    /// 完整更新目标节点；后代继续按各自稀疏声明继承。
+    pub(crate) fn replace_role(&mut self, role: Role) -> Result<()> {
+        let mut document = self.role_declarations.document(&self.roles)?;
+        let values = document.as_array_mut().expect("角色声明数组");
+        let mut declaration = complete(&role)?;
+        if let Some(value) = values.iter_mut().find(|value| value["name"] == role.name) {
+            if let Some(parent) = value.get("extends") {
+                declaration["extends"] = parent.clone();
+            }
+            *value = declaration;
+        } else {
+            values.push(declaration);
+        }
+        let mut loaded = self.roles.clone();
+        loaded.insert(0, role);
+        self.role_declarations = RoleDeclarations::resolve_document(document, &loaded)?;
+        self.roles = self.role_declarations.resolved.clone();
+        Ok(())
+    }
+
+    /// 提示词更新仅覆盖提示词来源，保留工具及权限的继承方式。
+    pub(crate) fn patch_role_prompt(&mut self, name: &str, prompt: String) -> Result<()> {
+        let mut document = self.role_declarations.document(&self.roles)?;
+        let value = document
+            .as_array_mut()
+            .expect("角色声明数组")
+            .iter_mut()
+            .find(|value| value["name"] == name)
+            .ok_or_else(|| Error::Unknown(format!("role:{name}")))?;
+        let object = value.as_object_mut().expect("角色声明对象");
+        object.remove("system_prompt_file");
+        object.insert("system_prompt".into(), prompt.into());
+        self.role_declarations = RoleDeclarations::resolve_document(document, &self.roles)?;
         self.roles = self.role_declarations.resolved.clone();
         Ok(())
     }
