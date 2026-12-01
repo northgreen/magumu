@@ -1,4 +1,4 @@
-//! v2 公开客户端的实际调用；固定字段、业务错误与桥接拒绝分别验收
+//! 类型化公开客户端的实际调用；固定字段、业务错误与桥接拒绝分别验收。
 use composition_compat::{ComponentValue, ExportObject, Shape, Value};
 use magumu_agent::*;
 use std::{collections::BTreeMap, rc::Rc};
@@ -61,7 +61,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
                 permission: Permission::Read,
                 parallel: true,
             }),
-            3,
+            4,
         ),
         (components::tool::observer_contract(), 2),
         (
@@ -121,7 +121,17 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Shape::Record(task_fields) = &task_types["agent.task/v3"] else {
         panic!("task record")
     };
-    assert!(task_fields.contains_key("handoff_ceilings"));
+    assert_eq!(
+        task_fields["execution"],
+        Shape::Ref("agent.execution/v1".into()),
+    );
+    let Shape::Record(execution_fields) = &task_types["agent.execution/v1"] else {
+        panic!("公共执行事实必须由命名记录描述")
+    };
+    assert!(execution_fields.contains_key("handoff_ceilings"));
+    for field in ["budget", "usage", "completion"] {
+        assert!(task_fields.contains_key(field), "{field}");
+    }
     let mut role = Config::demo().roles[0].clone().into_value().unwrap();
     let Value::Record { type_name, fields } = &mut role else {
         panic!("role record")

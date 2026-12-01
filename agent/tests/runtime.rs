@@ -72,12 +72,31 @@ async fn task(client: &Client, agent: Id, title: &str) -> Id {
         .unwrap();
     id
 }
-async fn wait(client: &Client, id: Id, check: impl Fn(&Task) -> bool) -> Snapshot {
+async fn send_message(client: &Client, agent: Id, text: &str) -> Id {
+    client
+        .command(Command::SendMessage {
+            agent,
+            text: text.into(),
+            blocks: vec![],
+        })
+        .await
+        .unwrap()
+}
+
+fn complete(summary: &str) -> ModelEvent {
+    ModelEvent::Call(ToolCall {
+        id: "finish-task".into(),
+        name: "task_complete".into(),
+        arguments: json!({"summary": summary}),
+    })
+}
+
+async fn wait(client: &Client, id: Id, check: impl Fn(&Execution) -> bool) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(5), async {
         let mut events = client.subscribe();
         loop {
             let s = client.snapshot().await.unwrap();
-            if check(&s.tasks[&id]) {
+            if check(s.execution(id).expect("已提交的执行主体")) {
                 return s;
             }
             let _ = events.recv().await;
@@ -149,12 +168,12 @@ async fn history_read_recovers_an_original_message_by_projection_reference() {
             snapshot,
         )
         .unwrap();
-        let t = task(&client, 1, "recover history").await;
+        let t = send_message(&client, 1, "recover history").await;
         let s = wait(&client, t, |t| {
-            t.state == TaskState::AwaitingReview || t.state == TaskState::Failed
+            t.state == TaskState::Completed || t.state == TaskState::Failed
         })
         .await;
-        assert_eq!(s.tasks[&t].state, TaskState::AwaitingReview);
+        assert_eq!(s.turns[&t].state, TaskState::Completed);
         let text = s.tools[0].output.as_ref().unwrap()["text"]
             .as_str()
             .unwrap();
@@ -321,26 +340,26 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
         snapshot,
     )
     .unwrap();
-    let t = task(&client, 1, "continue").await;
+    let t = send_message(&client, 1, "continue").await;
     let s = wait(&client, t, |t| {
-        t.state == TaskState::AwaitingReview || t.state == TaskState::Failed
+        t.state == TaskState::Completed || t.state == TaskState::Failed
     })
     .await;
     assert_eq!(
-        s.tasks[&t].state,
-        TaskState::AwaitingReview,
+        s.turns[&t].state,
+        TaskState::Completed,
         "task error: {:?}; notices: {:?}",
-        s.tasks[&t].error,
+        s.turns[&t].error,
         s.notices
     );
     assert!(
-        s.tasks[&t]
+        s.turns[&t]
             .result
             .as_ref()
             .unwrap()
             .contains("FINAL_REPLY_AFTER_SUMMARY_FAILURE"),
         "回复={:?}；请求(工具数,消息字节)={:?}",
-        s.tasks[&t].result,
+        s.turns[&t].result,
         requests
             .borrow()
             .iter()
@@ -401,7 +420,7 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
     );
     assert!(restored.sessions[&2].summaries.is_empty());
     assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);
-    assert_eq!(restored.tasks[&t].result, s.tasks[&t].result);
+    assert_eq!(restored.turns[&t].result, s.turns[&t].result);
 }
 #[tokio::test]
 async fn empty_model_generation_fails_explicitly_instead_of_completing_silently() {
@@ -418,10 +437,10 @@ async fn empty_model_generation_fails_explicitly_instead_of_completing_silently(
         )
         .unwrap();
         let a = agent(&client, root.path(), "reviewer").await;
-        let t = task(&client, a, "hello").await;
+        let t = send_message(&client, a, "hello").await;
         let s = wait(&client, t, |t| t.state == TaskState::Failed).await;
         assert!(
-            matches!(s.tasks[&t].error,Some(Error::Protocol(ref text)) if text.contains("未返回文本"))
+            matches!(s.turns[&t].error,Some(Error::Protocol(ref text)) if text.contains("未返回文本"))
         );
         client.shutdown().await.unwrap();
     }
@@ -448,6 +467,7 @@ async fn tool_loop_records_paired_results_and_role_visibility() {
                 ]),
                 Ok(vec![
                     ModelEvent::Text("verified hello".into()),
+                    complete("verified hello"),
                     ModelEvent::Finished,
                 ]),
             ]),
@@ -459,7 +479,9 @@ async fn tool_loop_records_paired_results_and_role_visibility() {
         let a = agent(&client, dir.path(), "reviewer").await;
         let t = task(&client, a, "inspect a").await;
         let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
-        assert_eq!(s.tools.len(), 1);
+        assert_eq!(s.tools.len(), 2);
+        assert_eq!(s.tools[1].name, "task_complete");
+        assert!(s.tools[1].error.is_none());
         assert!(
             s.runs
                 .values()
@@ -540,8 +562,8 @@ async fn denied_tool_and_unknown_schema_are_explicit() {
         )
         .unwrap();
         let a = agent(&client, dir.path(), "reviewer").await;
-        let t = task(&client, a, "try write").await;
-        let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
+        let t = send_message(&client, a, "try write").await;
+        let s = wait(&client, t, |t| t.state == TaskState::Completed).await;
         assert!(matches!(
             s.tools[0].error,
             Some(Error::PermissionRejected(permission::PermissionDenied {
@@ -563,14 +585,24 @@ async fn approval_rechecks_live_role_and_rejects_stale_task_commands() {
         let _regs = tools.builtins().unwrap();
         let client = start(
             Config::demo(),
-            models(vec![Ok(vec![
-                ModelEvent::Call(ToolCall {
-                    id: "approved:spoof".into(),
-                    name: "fs.patch".into(),
-                    arguments: json!({"path":"x","expected":"","replacement":"changed"}),
-                }),
-                ModelEvent::Finished,
-            ])]),
+            models(vec![
+                Ok(vec![
+                    ModelEvent::Call(ToolCall {
+                        id: "approved:spoof".into(),
+                        name: "fs.patch".into(),
+                        arguments: json!({
+                            "path": "x",
+                            "expected": "",
+                            "replacement": "changed",
+                        }),
+                    }),
+                    ModelEvent::Finished,
+                ]),
+                Ok(vec![
+                    complete("已核对撤权后的零写入副作用"),
+                    ModelEvent::Finished,
+                ]),
+            ]),
             tools,
             Journal::memory(),
             Snapshot::default(),
@@ -593,13 +625,15 @@ async fn approval_rechecks_live_role_and_rejects_stale_task_commands() {
         role.write = false;
         client.command(Command::UpdateRole(role)).await.unwrap();
         let request = *s.interactions.keys().next().unwrap();
-        client
-            .command(Command::Answer {
-                interaction: request,
-                answer: "allow".into(),
-            })
-            .await
-            .unwrap();
+        assert!(matches!(
+            client
+                .command(Command::Answer {
+                    interaction: request,
+                    answer: "allow".into(),
+                })
+                .await,
+            Err(Error::InvalidTransition(_)),
+        ));
         let s = wait(&client, t, |t| t.state == TaskState::AwaitingReview).await;
         assert!(matches!(
             s.tools[0].error,
