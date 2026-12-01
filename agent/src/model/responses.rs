@@ -95,6 +95,23 @@ async fn drain_frames(
     Ok(false)
 }
 impl Model for ResponsesModel {
+    fn token_input(&self, input: &TokenInput) -> Result<token_estimate::Input> {
+        if matches!(input, TokenInput::Text(_)) {
+            return token_estimate::Input::portable(input);
+        }
+        let (messages, tools, complete) = token_estimate::parts(input);
+        self.0.check_images(messages)?;
+        let mut values = Vec::new();
+        for message in messages {
+            self.message(message, &mut values, false)?;
+        }
+        Ok(token_estimate::Input::encoded(
+            values,
+            token_estimate::tool_values(tools),
+            crate::attachments::image_tokens(messages),
+            complete,
+        ))
+    }
     fn generate(
         &self,
         request: ModelRequest,

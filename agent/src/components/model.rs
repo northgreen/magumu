@@ -4,8 +4,8 @@
 //! 调用完成后显式撤销发送权，不能等待脚本GC关闭通道，否则Worker会一直等待流结束
 use crate::*;
 use composition_compat::{
-    Contract, ExportObject, GuestContext, InterfaceId, Object, ObjectRef, TypedEffect,
-    component_interface,
+    Contract, ExportObject, GuestContext, InterfaceId, Object, ObjectRef,
+    TypedEffect, component_interface,
 };
 use std::{cell::RefCell, rc::Rc};
 use tokio::sync::mpsc;
@@ -14,6 +14,8 @@ use tracing::Instrument;
 
 #[path = "model_batch.rs"]
 pub(crate) mod batching;
+#[path = "model_calibration.rs"]
+mod calibration;
 #[path = "model_task_budget.rs"]
 mod task_budget;
 use task_budget::task_admission;
@@ -74,7 +76,9 @@ mod tests {
             observer_contract().fingerprint().unwrap(),
             observer.fingerprint().unwrap()
         );
-        for (alias, name) in [("demo", "model_64656d6f"), ("p/m", "model_702f6d")] {
+        for (alias, name) in
+            [("demo", "model_64656d6f"), ("p/m", "model_702f6d")]
+        {
             let previous = Contract {
                 interface: InterfaceId {
                     namespace: "agent".into(),
@@ -86,7 +90,10 @@ mod tests {
                     (
                         "generate".into(),
                         Method {
-                            arguments: vec![Shape::String, Shape::Object(observer_id.clone())],
+                            arguments: vec![
+                                Shape::String,
+                                Shape::Object(observer_id.clone()),
+                            ],
                             output: Shape::String,
                         },
                     ),
@@ -117,7 +124,7 @@ pub fn interface(alias: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    format!("agent.model_{encoded}/v5")
+    format!("agent.model_{encoded}/v6")
 }
 /// 将模型 alias 绑定到统一 generate/tokens Shape，不暴露原生模型引用
 pub fn contract(alias: &str) -> Contract {
@@ -129,29 +136,33 @@ fn identity_for_key(key: &str) -> InterfaceId {
         name: key
             .strip_prefix("agent.")
             .unwrap()
-            .strip_suffix("/v5")
+            .strip_suffix("/v6")
             .unwrap()
             .into(),
-        major: 5,
+        major: 6,
     }
 }
 pub(crate) struct ModelService {
     implementation: Rc<dyn Model>,
+    calibration: Rc<RefCell<calibration::Calibration>>,
 }
 impl ModelService {
     pub(crate) fn new(implementation: Rc<dyn Model>) -> Self {
-        Self { implementation }
+        Self {
+            implementation,
+            calibration: Rc::default(),
+        }
     }
 }
-#[component_interface(namespace = "agent", name = "model_template", version = 5)]
+#[component_interface(
+    namespace = "agent",
+    name = "model_template",
+    version = 6
+)]
 impl ModelService {
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
-        let images = match &input {
-            TokenInput::Messages(messages) => crate::attachments::image_tokens(messages),
-            _ => 0,
-        };
-        let text = input.tokenizer_text().map_err(foreign)?;
-        Ok(self.implementation.tokens(&text).saturating_add(images) as u64)
+        let input = self.implementation.token_input(&input).map_err(foreign)?;
+        Ok(self.calibration.borrow().estimate(&input) as u64)
     }
     pub async fn generate(
         &self,
@@ -159,8 +170,16 @@ impl ModelService {
         request: ModelRequest,
         observer: ObjectRef<ModelObserver>,
     ) -> composition_compat::Result<TypedEffect<Result<()>>> {
-        let observer = ModelObserverClient::new(observer.object, context.clone())?;
-        generate_observed(self.implementation.clone(), context, observer, request).await
+        let observer =
+            ModelObserverClient::new(observer.object, context.clone())?;
+        generate_observed(
+            self.implementation.clone(),
+            self.calibration.clone(),
+            context,
+            observer,
+            request,
+        )
+        .await
     }
 }
 /// 单次生成的事件/取消能力；收尾显式撤销 Sender，不依赖语言 GC
@@ -171,7 +190,11 @@ pub struct ModelObserver {
     cancel: CancellationToken,
     events: Rc<RefCell<Option<mpsc::Sender<ModelEvent>>>>,
 }
-#[component_interface(namespace = "agent", name = "model_observer", version = 4)]
+#[component_interface(
+    namespace = "agent",
+    name = "model_observer",
+    version = 4
+)]
 impl ModelObserver {
     /// Provider 每次额外尝试前调用；用途所有者重新持久预留费用。
     /// 这属于控制能力，既不发布模型事件，也不清除首事件锁存。
@@ -202,7 +225,10 @@ impl ModelObserver {
     /// 向有界事件通道发布已接受的event；发送权撤销为Closed。
     ///
     /// await 前克隆发送端并释放 RefCell 借用，避免背压阻塞收尾撤销
-    pub async fn push(&self, event: ModelEvent) -> composition_compat::Result<Result<()>> {
+    pub async fn push(
+        &self,
+        event: ModelEvent,
+    ) -> composition_compat::Result<Result<()>> {
         let events = self
             .events
             .borrow()
@@ -238,12 +264,17 @@ fn foreign(error: Error) -> composition_compat::Error {
 }
 
 /// 装配原生实现；返回的Models只包含组件客户端，不暴露实现Rc
-pub async fn install(application: &Application, models: Models) -> Result<Models> {
+pub async fn install(
+    application: &Application,
+    models: Models,
+) -> Result<Models> {
     let mut clients = Models::new();
     for (alias, implementation) in models {
         super::model_directory::declare(application, &alias).await?;
         let descriptor = contract(&alias);
-        if let Ok(previous) = application.interfaces().describe(&interface(&alias)) {
+        if let Ok(previous) =
+            application.interfaces().describe(&interface(&alias))
+        {
             if previous.fingerprint().map_err(bridge)?
                 != descriptor.fingerprint().map_err(bridge)?
             {
@@ -296,7 +327,7 @@ pub(crate) fn export(
             "模型方法结构".into(),
         ));
     }
-    Rc::new(ModelService { implementation }).export_owned(
+    Rc::new(ModelService::new(implementation)).export_owned(
         executor,
         owner.core_owner(),
         descriptor.interface,
@@ -306,10 +337,18 @@ pub(crate) fn export(
 /// 生成任务保留原调用上下文和日志span；取消只发信号，仍等待任务实际退出
 async fn generate_observed(
     implementation: Rc<dyn Model>,
+    calibration: Rc<RefCell<calibration::Calibration>>,
     context: composition_compat::GuestContext,
     observer: ModelObserverClient,
     request: ModelRequest,
 ) -> composition_compat::Result<TypedEffect<Result<()>>> {
+    let frozen = implementation
+        .token_input(&TokenInput::Request {
+            messages: request.messages.clone(),
+            tools: request.tools.clone(),
+        })
+        .map_err(foreign)?;
+    let mut sample = calibration::Sample::default();
     let cancel = CancellationToken::new();
     let (sender, mut events) = mpsc::channel(32);
     let task = tokio::task::spawn_local(
@@ -343,6 +382,7 @@ async fn generate_observed(
         let Some(event) = event else {
             break;
         };
+        sample.event(&event);
         let result = observer.push(event).await;
         if !matches!(result, Ok(Ok(()))) {
             forwarding_error = Some(result);
@@ -364,6 +404,10 @@ async fn generate_observed(
             undo: None,
         });
     }
+    if result.is_err() || cancellation_seen {
+        sample.failed();
+    }
+    calibration.borrow_mut().observe(frozen, sample);
     Ok(TypedEffect::read(result))
 }
 /// 同一契约可由Lua或原生动态模块提供，此客户端不依赖实现语言
@@ -399,14 +443,25 @@ pub(crate) async fn count(
     input: TokenInput,
 ) -> Result<usize> {
     let name = interface(alias);
+    count_interface(application, &name, input).await
+}
+async fn count_interface(
+    application: &Application,
+    name: &str,
+    input: TokenInput,
+) -> Result<usize> {
     let scope = application
-        .scope("model.count", vec![name.clone()])
+        .scope("model.count", vec![name.to_owned()])
         .await
         .map_err(bridge)?;
     let result = async {
-        let object = scope.require(&name).await.map_err(bridge)?;
-        let client = ModelServiceClient::new_at(object, scope.context(), identity_for_key(&name))
-            .map_err(bridge)?;
+        let object = scope.require(name).await.map_err(bridge)?;
+        let client = ModelServiceClient::new_at(
+            object,
+            scope.context(),
+            identity_for_key(name),
+        )
+        .map_err(bridge)?;
         let value = client.tokens(input).await.map_err(bridge)?;
         usize::try_from(value).map_err(|_| Error::ContextBudgetExceeded)
     }
@@ -450,8 +505,11 @@ pub(crate) async fn with_provider_budget<T>(
             .require(super::model_budget::INTERFACE)
             .await
             .map_err(bridge)?;
-        let model_budget =
-            super::model_budget::ModelBudgetClient::new(object, scope.context()).map_err(bridge)?;
+        let model_budget = super::model_budget::ModelBudgetClient::new(
+            object,
+            scope.context(),
+        )
+        .map_err(bridge)?;
         model_budget
             .acquire(
                 model.into(),
@@ -459,7 +517,9 @@ pub(crate) async fn with_provider_budget<T>(
             )
             .await
             .map_err(bridge)??;
-        let budget = super::providers::acquire_budget(application, provider, observer).await?;
+        let budget =
+            super::providers::acquire_budget(application, provider, observer)
+                .await?;
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),
@@ -481,6 +541,13 @@ impl Drop for CancelOnDrop {
     }
 }
 impl Model for ServiceModel {
+    fn estimate(&self, input: TokenInput) -> LocalFuture<Result<usize>> {
+        let application = self.application.clone();
+        let interface = self.interface.clone();
+        Box::pin(async move {
+            count_interface(&application, &interface, input).await
+        })
+    }
     fn generate(
         &self,
         request: ModelRequest,
@@ -492,9 +559,11 @@ impl Model for ServiceModel {
         let retry_admission = self.retry_admission.clone();
         Box::pin(async move {
             let mut request = request;
-            let task_admission = task_admission(&application, &mut request).await?;
+            let task_admission =
+                task_admission(&application, &interface, &mut request).await?;
             let root_cancel = application.cancellation();
-            let dependencies = vec![interface.clone(), super::model_budget::INTERFACE.into()];
+            let dependencies =
+                vec![interface.clone(), super::model_budget::INTERFACE.into()];
             let scope = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(Error::Cancelled),
@@ -520,8 +589,11 @@ impl Model for ServiceModel {
                     .require(super::model_budget::INTERFACE)
                     .await
                     .map_err(bridge)?;
-                let budget = super::model_budget::ModelBudgetClient::new(budget, scope.context())
-                    .map_err(bridge)?;
+                let budget = super::model_budget::ModelBudgetClient::new(
+                    budget,
+                    scope.context(),
+                )
+                .map_err(bridge)?;
                 let result = budget
                     .acquire(
                         interface.clone(),

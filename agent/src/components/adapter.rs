@@ -1,8 +1,8 @@
 //! 开放API type契约；Provider选择组件，不在宿主按协议名分支
 use crate::*;
 use composition_compat::{
-    Contract, ExportObject, GuestContext, InterfaceId, LocalExecutor, Object, ObjectRef,
-    TypedEffect, component_interface,
+    Contract, ExportObject, GuestContext, InterfaceId, LocalExecutor, Object,
+    ObjectRef, TypedEffect, component_interface,
 };
 use std::{collections::BTreeMap, rc::Rc};
 /// 内置 Chat Completions API type 名称
@@ -11,7 +11,7 @@ pub const OPENAI: &str = "openai-chat-completions";
 pub const RESPONSES: &str = "openai-responses";
 /// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
 /// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
-pub const ADAPTER_PROTOCOL_MAJOR: u32 = 6;
+pub const ADAPTER_PROTOCOL_MAJOR: u32 = 7;
 /// 内置 Adapter 的唯一登记项，供运行时和离线目录共同使用。
 /// 第三方工厂通过公开契约登记，无须加入此表。
 pub struct BuiltinAdapter {
@@ -64,7 +64,7 @@ pub fn client_contract() -> Contract {
 pub struct ApiModelService {
     model: super::model::ModelService,
 }
-#[component_interface(namespace = "api", name = "model_client", version = 5)]
+#[component_interface(namespace = "api", name = "model_client", version = 6)]
 impl ApiModelService {
     /// 转交同一模型的结构化输入计数，不发起生成
     pub fn tokens(&self, input: TokenInput) -> composition_compat::Result<u64> {
@@ -98,7 +98,11 @@ struct ConnectionKey {
     response_headers_ms: Option<u64>,
     read_idle_ms: Option<u64>,
 }
-#[component_interface(namespace = "api", name = "adapter_template", version = 6)]
+#[component_interface(
+    namespace = "api",
+    name = "adapter_template",
+    version = 7
+)]
 impl AdapterFactory {
     /// 返回能力及严格参数 Schema，不进行网络访问
     pub fn describe(&self) -> composition_compat::Result<Descriptor> {
@@ -132,7 +136,8 @@ impl AdapterFactory {
     }
     fn open_model(&self, request: OpenRequest) -> Result<Rc<dyn Model>> {
         validate(&self.descriptor(), &request.provider)?;
-        let cache = crate::PromptCacheConfig::from_options(&request.provider.options)?;
+        let cache =
+            crate::PromptCacheConfig::from_options(&request.provider.options)?;
         let images = request
             .model
             .input_modalities
@@ -155,7 +160,9 @@ impl AdapterFactory {
         };
         let mut pools = self.pools.borrow_mut();
         let model = match pools.entry(key) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::btree_map::Entry::Occupied(entry) => {
+                entry.get().clone()
+            }
             std::collections::btree_map::Entry::Vacant(entry) => entry
                 .insert(HttpModel::new(&settings)?.with_network_audit(
                     crate::network_audit::Client::new(self.application.clone()),
@@ -314,7 +321,10 @@ fn openai_parameters_schema() -> serde_json::Value {
 /// 按 descriptor 校验 provider 的认证、options 和各模型 parameters
 ///
 /// 不发请求；无能力或未知参数为 Configuration/参数校验错误
-pub fn validate(descriptor: &Descriptor, provider: &ProviderConfig) -> Result<()> {
+pub fn validate(
+    descriptor: &Descriptor,
+    provider: &ProviderConfig,
+) -> Result<()> {
     descriptor.validate()?;
     if matches!(provider.adapter.as_str(), OPENAI | RESPONSES) {
         let url = reqwest::Url::parse(&provider.endpoint)
@@ -328,13 +338,16 @@ pub fn validate(descriptor: &Descriptor, provider: &ProviderConfig) -> Result<()
             return Err(Error::Configuration("invalid model URL".into()));
         }
     }
-    if provider.api_key_env.is_some() && descriptor.capabilities.authentication.is_empty() {
+    if provider.api_key_env.is_some()
+        && descriptor.capabilities.authentication.is_empty()
+    {
         return Err(Error::Configuration("Adapter未声明凭据接入能力".into()));
     }
     configuration_schema("adapter.options", &descriptor.options)?
         .validate(&provider.options)
         .map_err(configuration_error)?;
-    let parameters = configuration_schema("adapter.parameters", &descriptor.parameters)?;
+    let parameters =
+        configuration_schema("adapter.parameters", &descriptor.parameters)?;
     for model in &provider.models {
         parameters
             .validate(&model.parameters)
@@ -347,17 +360,19 @@ impl Descriptor {
     pub fn validate(&self) -> Result<()> {
         if !self.capabilities.input.iter().any(|kind| kind == "text")
             || self.capabilities.authentication.iter().any(|scheme| {
-                scheme.is_empty() || scheme.len() > 64 || scheme.chars().any(char::is_control)
+                scheme.is_empty()
+                    || scheme.len() > 64
+                    || scheme.chars().any(char::is_control)
             })
         {
             return Err(Error::Configuration(
                 "Adapter能力描述无效或不支持文本消息".into(),
             ));
         }
-        if [&self.options, &self.parameters]
-            .iter()
-            .any(|schema| schema["type"] != "object" || schema["additionalProperties"] != false)
-        {
+        if [&self.options, &self.parameters].iter().any(|schema| {
+            schema["type"] != "object"
+                || schema["additionalProperties"] != false
+        }) {
             return Err(Error::Configuration(
                 "Adapter选项和参数Schema须为拒绝未知字段的object".into(),
             ));
@@ -382,7 +397,11 @@ fn configuration_error(error: composition_config::Error) -> Error {
 ///
 /// 装配失败为 Protocol，所有资源归该应用所有权树
 pub async fn install_builtin(application: &Application) -> Result<()> {
-    install_builtin_with_attachments(application, crate::AttachmentStore::user()?).await
+    install_builtin_with_attachments(
+        application,
+        crate::AttachmentStore::user()?,
+    )
+    .await
 }
 /// 注入宿主管理的附件根；不使用进程环境作为测试图片的隔离边界
 pub async fn install_builtin_with_attachments(
@@ -452,7 +471,10 @@ fn export_builtin_adapter(
     )?;
     Ok(vec![factory, discovery])
 }
-pub(crate) async fn describe(context: &GuestContext, object: &Object) -> Result<Descriptor> {
+pub(crate) async fn describe(
+    context: &GuestContext,
+    object: &Object,
+) -> Result<Descriptor> {
     let client = AdapterFactoryClient::new_at(
         object.clone(),
         context.clone(),

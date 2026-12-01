@@ -5,7 +5,7 @@ impl ResponsesModel {
         self.0.check_images(&request.messages)?;
         let mut input = Vec::new();
         for message in &request.messages {
-            self.message(message, &mut input)?;
+            self.message(message, &mut input, true)?;
         }
         let mut body = json!({
             "model": self.0.model,
@@ -55,7 +55,12 @@ impl ResponsesModel {
         body.as_object_mut().unwrap().remove("stream_options");
         Ok(body)
     }
-    fn content(&self, message: &Message, structured: bool) -> Result<Value> {
+    fn content(
+        &self,
+        message: &Message,
+        structured: bool,
+        payload: bool,
+    ) -> Result<Value> {
         if !structured && message.blocks.is_empty() {
             return Ok(json!(message.content));
         }
@@ -72,18 +77,26 @@ impl ResponsesModel {
                 }),
                 crate::ContentBlock::Image { image } => {
                     if !matches!(message.role.as_str(), "user" | "tool") {
-                        return Err(Error::Protocol("附件只允许user/tool消息".into()));
+                        return Err(Error::Protocol(
+                            "附件只允许user/tool消息".into(),
+                        ));
                     }
                     json!({
                         "type": "input_image", "detail": "auto",
-                        "image_url": self.0.image_url(image)?
+                        "image_url": if payload { self.0.image_url(image)? }
+                            else { image.digest.clone() }
                     })
                 }
             });
         }
         Ok(Value::Array(parts))
     }
-    fn message(&self, message: &Message, input: &mut Vec<Value>) -> Result<()> {
+    pub(super) fn message(
+        &self,
+        message: &Message,
+        input: &mut Vec<Value>,
+        payload: bool,
+    ) -> Result<()> {
         if let Some(replay) = &message.replay {
             replay.validate(&self.domain())?;
             input.extend(replay.projected_items(&message.content));
@@ -93,14 +106,14 @@ impl ResponsesModel {
             input.push(json!({
                 "type": "function_call_output",
                 "call_id": message.call_id,
-                "output": self.content(message, false)?,
+                "output": self.content(message, false, payload)?,
             }));
             return Ok(());
         }
         if !message.content.is_empty() || !message.blocks.is_empty() {
             input.push(json!({
                 "role": message.role,
-                "content": self.content(message, true)?,
+                "content": self.content(message, true, payload)?,
             }));
         }
         for call in &message.calls {

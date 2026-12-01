@@ -2,7 +2,7 @@
 -- 每次generate先检查Text的业务Result，再显式发送Finished作为流终态
 return function(ctx)
     -- ModelRequest/v3的thinking是显式Option；None沿用模型自己的策略
-    return ctx:object(ctx:describe('agent.model_64656d6f/v5'), {
+    return ctx:object(ctx:describe('agent.model_64656d6f/v6'), {
         tokens = function(args)
             local input = args[1]
             local size = input.case == 'Text' and #input.value.text or 1024

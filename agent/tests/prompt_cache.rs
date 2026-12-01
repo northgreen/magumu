@@ -15,7 +15,8 @@ async fn read_request(socket: &mut TcpStream) -> Value {
         let count = socket.read(&mut block).await.unwrap();
         assert!(count > 0, "请求必须完整发送");
         bytes.extend_from_slice(&block[..count]);
-        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") else {
+        let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n")
+        else {
             continue;
         };
         let length: usize = String::from_utf8_lossy(&bytes[..end])
@@ -27,7 +28,8 @@ async fn read_request(socket: &mut TcpStream) -> Value {
             })
             .unwrap();
         if bytes.len() >= end + 4 + length {
-            return serde_json::from_slice(&bytes[end + 4..end + 4 + length]).unwrap();
+            return serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                .unwrap();
         }
     }
 }
@@ -119,10 +121,36 @@ async fn provider_scenario() {
         assert_eq!(reported[0].cache_read, Some(60));
         assert_eq!(reported[0].cache_write, Some(10));
         assert_eq!(reported[0].input, 100);
+        let name = components::model::interface("local/test");
+        let scope = app
+            .scope("calibration.acceptance", vec![name.clone()])
+            .await
+            .unwrap();
+        let object = scope.require(&name).await.unwrap();
+        let mut identity = components::model::contract("local/test").interface;
+        identity.major = 6;
+        let counter = components::model::ModelServiceClient::new_at(
+            object,
+            scope.context(),
+            identity,
+        )
+        .unwrap();
+        let counted = counter
+            .tokens(TokenInput::Request {
+                messages: vec![Message::text("user", "question")],
+                tools: vec![],
+            })
+            .await
+            .unwrap();
+        assert_eq!(counted, 100, "真实 HTTP usage 锚点包含缓存输入一次");
+        scope.close().await.unwrap();
     }
     let requests = server.await.unwrap();
     for request in &requests {
-        assert_eq!(request["prompt_cache_key"], requests[0]["prompt_cache_key"]);
+        assert_eq!(
+            request["prompt_cache_key"],
+            requests[0]["prompt_cache_key"]
+        );
         assert_eq!(request["prompt_cache_retention"], "24h");
         assert_eq!(request["stream_options"]["include_usage"], true);
         assert_eq!(request["messages"][0]["content"], "question");
@@ -177,8 +205,15 @@ async fn run_turn(client: &Client, agent: u64) -> Snapshot {
         loop {
             let state = client.snapshot().await.unwrap();
             let execution = &state.turns[&turn].execution;
-            assert_ne!(execution.state, TaskState::Failed, "{:?}", execution.error);
-            if execution.state == TaskState::Completed && state.agents[&agent].current.is_none() {
+            assert_ne!(
+                execution.state,
+                TaskState::Failed,
+                "{:?}",
+                execution.error
+            );
+            if execution.state == TaskState::Completed
+                && state.agents[&agent].current.is_none()
+            {
                 return state;
             }
             tokio::task::yield_now().await;
@@ -230,7 +265,10 @@ async fn recovery_scenario() {
         assert_eq!(run.input_tokens, 100, "重复usage不能使总量翻倍");
         assert_eq!(run.output_tokens, 4, "推理分项不能额外累加到输出");
         assert_eq!(run.requests[0].usage.as_ref().unwrap().reasoning, Some(2));
-        assert_eq!(run.requests[0].usage.as_ref().unwrap().cache_read, Some(60));
+        assert_eq!(
+            run.requests[0].usage.as_ref().unwrap().cache_read,
+            Some(60)
+        );
     }
     client.shutdown().await.unwrap();
     let (journal, snapshot) = Journal::open(&path).unwrap();
@@ -238,7 +276,9 @@ async fn recovery_scenario() {
         snapshot.runs.values().next().unwrap().requests[0].usage,
         state.runs.values().next().unwrap().requests[0].usage
     );
-    let client = start(Config::demo(), models, Tools::default(), journal, snapshot).unwrap();
+    let client =
+        start(Config::demo(), models, Tools::default(), journal, snapshot)
+            .unwrap();
     run_turn(&client, agent).await;
     assert_eq!(keys.borrow()[0], keys.borrow()[2], "恢复不能生成新的缓存键");
     {

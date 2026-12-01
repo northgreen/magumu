@@ -90,7 +90,8 @@ pub async fn generate_compartments(
     let range = available_range(&plan.session, plan.end)
         .map_err(|error| Error::Protocol(format!("{error:?}")))?;
     let sources = &plan.session.messages[range.clone()];
-    let chunks = source_chunks(sources, range.start, builder.budget()?, model.as_ref())?;
+    let chunks =
+        source_chunks(sources, range.start, usize::MAX, model.as_ref())?;
     if chunks.len() != 1 {
         return Err(Error::ContextBudgetExceeded);
     }
@@ -156,7 +157,13 @@ async fn generate_layer(
         tools: vec![],
         output_limit: Some(budget),
     };
-    if model.tokens(&serde_json::to_string(&request.messages)?) > input_budget {
+    let tokens = model
+        .estimate(crate::TokenInput::Request {
+            messages: request.messages.clone(),
+            tools: request.tools.clone(),
+        })
+        .await?;
+    if tokens > input_budget {
         return Err(Error::ContextBudgetExceeded);
     }
     collect_layer(model, request, budget, cancel).await
@@ -169,7 +176,8 @@ async fn collect_layer(
     cancel: CancellationToken,
 ) -> Result<String> {
     let (tx, mut rx) = mpsc::channel(32);
-    let task = tokio::task::spawn_local(model.generate(request, tx, cancel.clone()));
+    let task =
+        tokio::task::spawn_local(model.generate(request, tx, cancel.clone()));
     let mut guard = LayerGuard { task, cancel };
     let mut text = String::new();
     let mut finished = false;
@@ -194,7 +202,9 @@ async fn collect_layer(
             }
             ModelEvent::Finished => finished = true,
             ModelEvent::Call(_) => {
-                return Err(Error::Protocol("Historian attempted tool use".into()));
+                return Err(Error::Protocol(
+                    "Historian attempted tool use".into(),
+                ));
             }
             _ => {}
         }

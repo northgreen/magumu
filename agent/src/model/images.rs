@@ -38,7 +38,17 @@ impl HttpModel {
         }
         Ok(())
     }
-    pub(super) fn chat_messages(&self, messages: &[Message]) -> Result<Vec<Value>> {
+    pub(super) fn chat_messages(
+        &self,
+        messages: &[Message],
+    ) -> Result<Vec<Value>> {
+        self.encode_chat_messages(messages, true)
+    }
+    pub(super) fn encode_chat_messages(
+        &self,
+        messages: &[Message],
+        payload: bool,
+    ) -> Result<Vec<Value>> {
         self.check_images(messages)?;
         let mut result = Vec::new();
         let mut tool_images = Vec::new();
@@ -47,13 +57,16 @@ impl HttpModel {
                 result.append(&mut tool_images);
             }
             if message.replay.is_some() {
-                return Err(Error::Protocol("Chat不能重放其他API的opaque状态".into()));
+                return Err(Error::Protocol(
+                    "Chat不能重放其他API的opaque状态".into(),
+                ));
             }
             let mut value = json!({
                 "role": message.role, "content": message.content
             });
             if !message.calls.is_empty() {
-                value["tool_calls"] = Value::Array(message.calls.iter().map(chat_call).collect());
+                value["tool_calls"] =
+                    Value::Array(message.calls.iter().map(chat_call).collect());
             }
             if let Some(id) = &message.call_id {
                 value["tool_call_id"] = json!(id);
@@ -72,7 +85,8 @@ impl HttpModel {
                     }),
                     ContentBlock::Image { image } => json!({
                         "type": "image_url", "image_url": {
-                            "url": self.image_url(image)?, "detail": "auto"
+                            "url": if payload { self.image_url(image)? }
+                                else { image.digest.clone() }, "detail": "auto"
                         }
                     }),
                 });

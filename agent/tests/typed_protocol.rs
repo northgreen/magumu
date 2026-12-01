@@ -40,7 +40,8 @@ fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
     let restored: RequestRecord = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(serde_json::to_value(restored).unwrap(), json);
     // 显式修改使用写时复制，既有审计事实保持原Schema与代次。
-    std::sync::Arc::make_mut(&mut copy.tools)[0].input = serde_json::json!({"type": "null"});
+    std::sync::Arc::make_mut(&mut copy.tools)[0].input =
+        serde_json::json!({"type": "null"});
     assert_eq!(record.tools[0].input["type"], "object");
     assert_eq!(record.tools[0].generation, 17);
 }
@@ -48,7 +49,7 @@ fn request_audit_shares_frozen_tools_and_preserves_full_wire_and_journal() {
 #[test]
 fn changed_contracts_publish_explicit_versions_and_named_fields() {
     let contracts = [
-        (components::model::contract("protocol"), 5),
+        (components::model::contract("protocol"), 6),
         (components::model::ModelObserver::contract(), 4),
         (
             components::tool::contract(&ToolSpec {
@@ -65,10 +66,10 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         ),
         (components::tool::observer_contract(), 2),
         (
-            components::adapter::contract("openai-chat-completions", 6),
-            6,
+            components::adapter::contract("openai-chat-completions", 7),
+            7,
         ),
-        (components::adapter::client_contract(), 5),
+        (components::adapter::client_contract(), 6),
         (components::catalog::contract(), 2),
         (components::context::contract(), 5),
         (components::coordinator::contract(), 5),
@@ -85,8 +86,8 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
         );
         contract.validate().unwrap();
     }
-    let adapter = components::adapter::contract("openai-chat-completions", 6);
-    assert_eq!(adapter.interface.major, 6);
+    let adapter = components::adapter::contract("openai-chat-completions", 7);
+    assert_eq!(adapter.interface.major, 7);
     adapter.validate().unwrap();
     let model = components::model::contract("protocol");
     assert_eq!(
@@ -95,7 +96,7 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
     );
     assert_eq!(
         model.methods["tokens"].arguments[0],
-        Shape::Ref("agent.token_input/v1".into())
+        Shape::Ref("agent.token_input/v2".into())
     );
     let Shape::Record(fields) = &model.types["agent.tool_call/v1"] else {
         panic!("固定字段")
@@ -112,7 +113,8 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
 }
 
 #[test]
-fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugins() {
+fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugins()
+ {
     let mut task_types = BTreeMap::new();
     assert_eq!(
         Task::shape(&mut task_types),
@@ -125,7 +127,8 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
         task_fields["execution"],
         Shape::Ref("agent.execution/v1".into()),
     );
-    let Shape::Record(execution_fields) = &task_types["agent.execution/v1"] else {
+    let Shape::Record(execution_fields) = &task_types["agent.execution/v1"]
+    else {
         panic!("公共执行事实必须由命名记录描述")
     };
     assert!(execution_fields.contains_key("handoff_ceilings"));
@@ -375,7 +378,9 @@ async fn native_tool_rejects_non_json_data_before_any_business_effect() {
                 .call(&object, "execute", vec![input, Value::Object(observer)])
                 .await
                 .unwrap();
-            let result = <Result<ToolOutput> as ComponentValue>::from_value(output).unwrap();
+            let result =
+                <Result<ToolOutput> as ComponentValue>::from_value(output)
+                    .unwrap();
             assert!(matches!(result, Err(Error::InvalidArguments(_))));
             assert!(checked.get());
             assert_eq!(count.get(), 0);
@@ -387,12 +392,16 @@ async fn native_tool_rejects_non_json_data_before_any_business_effect() {
 }
 
 #[tokio::test]
-async fn generated_coordinator_and_event_clients_keep_typed_errors_and_receipts() {
+async fn generated_coordinator_and_event_clients_keep_typed_errors_and_receipts()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             // 准备：普通协调器与公开 v2 客户端共享同一权威。
             let application = Application::new();
-            let models = BTreeMap::from([("test".into(), Rc::new(DemoModel) as Rc<dyn Model>)]);
+            let models = BTreeMap::from([(
+                "test".into(),
+                Rc::new(DemoModel) as Rc<dyn Model>,
+            )]);
             let client = start_in_application(
                 application.clone(),
                 Config::demo(),
@@ -414,11 +423,12 @@ async fn generated_coordinator_and_event_clients_keep_typed_errors_and_receipts(
                 .require(components::coordinator::INTERFACE)
                 .await
                 .unwrap();
-            let service = components::coordinator::CoordinatorServiceClient::new(
-                object.clone(),
-                scope.context(),
-            )
-            .unwrap();
+            let service =
+                components::coordinator::CoordinatorServiceClient::new(
+                    object.clone(),
+                    scope.context(),
+                )
+                .unwrap();
             let subscription = service.subscribe().await.unwrap();
             let events = components::coordinator::EventStreamClient::new(
                 subscription.object.clone(),
@@ -465,7 +475,10 @@ async fn generated_coordinator_and_event_clients_keep_typed_errors_and_receipts(
                     .is_err()
             );
             events.close().await.unwrap();
-            assert_eq!(events.next().await.unwrap().unwrap_err(), Error::Cancelled);
+            assert_eq!(
+                events.next().await.unwrap().unwrap_err(),
+                Error::Cancelled
+            );
 
             // 回收：订阅回执随调用 Scope 释放，不依赖脚本 GC。
             drop(events);
@@ -487,7 +500,8 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             components::adapter::install_builtin(&application)
                 .await
                 .unwrap();
-            let name = components::adapter::interface(components::adapter::OPENAI, 6);
+            let version = components::adapter::ADAPTER_PROTOCOL_MAJOR;
+            let name = components::adapter::interface(components::adapter::OPENAI, version);
             let scope = application
                 .scope("test.adapter-error", vec![name.clone()])
                 .await
@@ -496,7 +510,7 @@ async fn adapter_returns_configuration_error_inside_the_business_result() {
             let factory = components::adapter::AdapterFactoryClient::new_at(
                 object,
                 scope.context(),
-                components::adapter::contract(components::adapter::OPENAI, 6).interface,
+                components::adapter::contract(components::adapter::OPENAI, version).interface,
             )
             .unwrap();
             let provider: ProviderConfig = serde_json::from_value(serde_json::json!({

@@ -7,7 +7,7 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型接口为v5，Adapter为v6，模型观察者为v4，Error为v5；ModelRequest为v3，
+  模型接口为v6，Adapter为v7，模型观察者为v4，Error为v5；ModelRequest为v3，
   Context为v5，Projection为v3，PromptInstructions为v3，
   Compression与HistorianWork为v2；工具执行/模型事件为v3，
   Command为v7，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，
@@ -84,6 +84,12 @@
 - `approval.rs`：保留YOLO和Legacy整份参数JSON正则的持久语义；新字段规则的拒绝先于旧自动批准。策略修订后唤醒有效批准等待，锁后与Lua准备后实时复核；Question保持人工回答
 - `command_syntax/`：命令所有者与UI共用的UTF-8词法、解析、用法和补全语法，保留现有ui.command.*协议身份；TUI重导出并保留界面集成测试
 - `model.rs`与`model/`：统一事件、Chat Completions与独立Responses传输；共用HTTP连接/超时，Responses以completed/incomplete/failed判终态，工具只在可信completed发布。ModelReplay有界保存独立summary与opaque项，绑定Adapter/Provider/endpoint/model域，Debug隐藏内容；Journal保留必要续写状态。正文投影不允许opaque项恢复被回收原文
+- `model/token_estimate.rs`以实际发送字段计数：ASCII/4、中文UTF-8字节/4.5、
+  其余Unicode标量×1.5，累计整数权重后取整，每消息另计3；图片独立预算。
+  `components/model_calibration.rs`由ModelService代次拥有运行期有界校准，
+  成功终态的input/base首样本直用，后续EMA权重0.2；缓存分项已包含在input。
+  校准按工具及模态域隔离，兼容前缀使用实际input加校准增量。
+  物化格式v2使旧Session重建当前计数，历史usage与费用预留保持原事实。
 - `attachments.rs`与`clipboard.rs`：ImageRef/ContentBlock/ToolOutput类型化附件；默认用户状态根，可由宿主注入。HTTP边缘才base64，静态PNG/JPEG/WebP解码受字节/尺寸/像素/分配约束，256MiB/4096项存储上限。显式GC要求调用方提供全部历史与草稿引用；缺失/损坏明确失败，不自动删未加载历史。Linux剪贴板先查询MIME并有界回收子进程，macOS以Swift/AppKit、Windows以PowerShell STA/Forms显式读取PNG；两者未实机验证
 - ModelConfig.input_modalities未知时只允许文字；内置Adapter支持图片不等于模型支持，目录分支的ResolvedModel须将有效模态传至OpenRequest.model。CreateTaskWithContent只接受显式用户附件，Scheduler将块保留到用户消息，read的ToolOutput经Worker写入tool消息再传下一轮；图片按瓦片保守计入预算
 - ModelConfig.output_limit省略/null默认模型max_output_tokens，能力也未声明时才不发max_tokens；output_reserve独立计算输入预算，默认已声明模型最大输出或4096。ModelEvent.End(ModelFinish)保存reason(stop/length/tool_use/content_filter/error/aborted)和有限长raw_reason，经Worker写入Run.requests[].finish与Message.finish，历史恢复与UI保留原因；日志只固定分类。异常结束保留部分正文、不执行工具、不保存截断摘要。旧Finished与仅[DONE]端点按有无工具推断正常原因，raw_reason为空

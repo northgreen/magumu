@@ -18,6 +18,7 @@ use tracing::Instrument;
 mod images;
 mod replay;
 mod responses;
+pub(crate) mod token_estimate;
 mod transport;
 pub use replay::ModelReplay;
 pub(crate) use replay::replay_domain;
@@ -35,15 +36,11 @@ pub enum TokenInput {
     Messages(Vec<Message>),
     /// 工具定义计数
     Tools(Vec<ToolSpec>),
-}
-impl TokenInput {
-    pub(crate) fn tokenizer_text(self) -> Result<String> {
-        Ok(match self {
-            Self::Text(text) => text,
-            Self::Messages(messages) => serde_json::to_string(&messages)?,
-            Self::Tools(tools) => serde_json::to_string(&tools)?,
-        })
-    }
+    /// 同一冻结请求，供校准前缀与费用准入共用。
+    Request {
+        messages: Vec<Message>,
+        tools: Vec<ToolSpec>,
+    },
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 /// 已构造的请求输入；调用方在Provider层解析模型默认值，适配器只编码最终输出上限
@@ -124,7 +121,9 @@ impl ModelFinish {
             _ => Some(Error::ModelIncomplete {
                 reason: match self.reason {
                     StopReason::Length => "length：达到输出长度上限",
-                    StopReason::ContentFilter => "content_filter：服务端内容过滤",
+                    StopReason::ContentFilter => {
+                        "content_filter：服务端内容过滤"
+                    }
                     _ => "error：供应商异常结束",
                 }
                 .into(),
@@ -143,9 +142,31 @@ pub trait Model {
         events: mpsc::Sender<ModelEvent>,
         cancel: CancellationToken,
     ) -> LocalFuture<Result<()>>;
-    /// 默认以 UTF-8 字节保守计数；适配器可以提供更准确的 tokenizer
+    /// 固定 Unicode 标量公式；资源字节限制由各自边界保留。
     fn tokens(&self, text: &str) -> usize {
-        text.len()
+        token_estimate::text_tokens(text)
+    }
+    /// 冻结实际输入字段；宿主元数据与图片载荷排除在文本之外。
+    fn token_input(&self, input: &TokenInput) -> Result<token_estimate::Input> {
+        token_estimate::Input::portable(input)
+    }
+    /// 同步物化与摘要分片使用同一结构化基础公式。
+    fn input_tokens(
+        &self,
+        messages: &[Message],
+        tools: &[ToolSpec],
+    ) -> Result<usize> {
+        Ok(self
+            .token_input(&TokenInput::Request {
+                messages: messages.to_vec(),
+                tools: tools.to_vec(),
+            })?
+            .base)
+    }
+    /// 生产客户端可沿 core 异步查询校准值；纯本地模型沿用同步基础。
+    fn estimate(&self, input: TokenInput) -> LocalFuture<Result<usize>> {
+        let result = self.token_input(&input).map(|input| input.base);
+        Box::pin(async move { result })
     }
 }
 /// 纯本地演示模型，不访问网络或真实配置
@@ -163,10 +184,14 @@ impl Model for DemoModel {
                 .messages
                 .iter()
                 .rev()
-                .find(|message| !message.content.starts_with("Runtime context ("))
+                .find(|message| {
+                    !message.content.starts_with("Runtime context (")
+                })
                 .cloned()
                 .unwrap_or_else(|| Message::text("user", ""));
-            if last.role == "user" && request.tools.iter().any(|t| t.name == "fs.list") {
+            if last.role == "user"
+                && request.tools.iter().any(|t| t.name == "fs.list")
+            {
                 events
                     .send(ModelEvent::Call(ToolCall {
                         id: "demo-list".into(),
@@ -217,11 +242,9 @@ impl Model for ScriptedModel {
         events: mpsc::Sender<ModelEvent>,
         cancel: CancellationToken,
     ) -> LocalFuture<Result<()>> {
-        let next = self
-            .0
-            .borrow_mut()
-            .pop_front()
-            .unwrap_or_else(|| Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]));
+        let next = self.0.borrow_mut().pop_front().unwrap_or_else(|| {
+            Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished])
+        });
         Box::pin(async move {
             for event in next? {
                 tokio::select! {
@@ -271,17 +294,22 @@ impl HttpModel {
             .as_ref()
             .map(|name| {
                 std::env::var(name).map_err(|_| {
-                    Error::Configuration(format!("missing environment variable {name}"))
+                    Error::Configuration(format!(
+                        "missing environment variable {name}"
+                    ))
                 })
             })
             .transpose()?;
         // reqwest默认无总超时；连接和后续读取不共用绝对截止时间
         // 自动跳转会在一次审计attempt内产生额外HTTP；路由改变须显式处理。
-        let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        let mut builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none());
         if let Some(timeout) = config.timeouts.connect_ms {
-            builder = builder.connect_timeout(std::time::Duration::from_millis(timeout));
+            builder = builder
+                .connect_timeout(std::time::Duration::from_millis(timeout));
         }
-        let client = builder.build().map_err(|e| Error::Model(e.to_string()))?;
+        let client =
+            builder.build().map_err(|e| Error::Model(e.to_string()))?;
         Ok(Self {
             audit: None,
             images: false,
@@ -298,6 +326,18 @@ impl HttpModel {
     }
 }
 impl Model for HttpModel {
+    fn token_input(&self, input: &TokenInput) -> Result<token_estimate::Input> {
+        if matches!(input, TokenInput::Text(_)) {
+            return token_estimate::Input::portable(input);
+        }
+        let (messages, tools, complete) = token_estimate::parts(input);
+        Ok(token_estimate::Input::encoded(
+            self.encode_chat_messages(messages, false)?,
+            token_estimate::tool_values(tools),
+            crate::attachments::image_tokens(messages),
+            complete,
+        ))
+    }
     fn generate(
         &self,
         request: ModelRequest,
@@ -305,8 +345,10 @@ impl Model for HttpModel {
         cancel: CancellationToken,
     ) -> LocalFuture<Result<()>> {
         let this = self.clone();
-        static REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let request_id = REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static REQUEST_ID: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let request_id =
+            REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let model = self.model.chars().take(128).collect::<String>();
         let span = tracing::info_span!(
             "model_request",
@@ -381,7 +423,10 @@ impl Model for HttpModel {
 }
 impl HttpModel {
     /// 受管宿主注入同一Application的审计客户端；连接池身份保持原样。
-    pub fn with_network_audit(mut self, audit: crate::network_audit::Client) -> Self {
+    pub fn with_network_audit(
+        mut self,
+        audit: crate::network_audit::Client,
+    ) -> Self {
         self.audit = Some(audit);
         self
     }
@@ -391,16 +436,26 @@ impl HttpModel {
         self
     }
     /// 宿主可注入独立附件根，测试不访问用户附件
-    pub fn with_attachment_store(mut self, store: crate::AttachmentStore) -> Self {
+    pub fn with_attachment_store(
+        mut self,
+        store: crate::AttachmentStore,
+    ) -> Self {
         self.attachments = Some(store);
         self
     }
     /// 配置 Adapter 的缓存兼容能力，不改变连接池或生成参数。
-    pub fn with_prompt_cache(mut self, cache: crate::PromptCacheConfig) -> Self {
+    pub fn with_prompt_cache(
+        mut self,
+        cache: crate::PromptCacheConfig,
+    ) -> Self {
         self.cache = cache;
         self
     }
-    pub(crate) fn for_model(mut self, model: String, parameters: serde_json::Value) -> Self {
+    pub(crate) fn for_model(
+        mut self,
+        model: String,
+        parameters: serde_json::Value,
+    ) -> Self {
         self.model = model;
         self.parameters = parameters;
         self
@@ -413,7 +468,8 @@ impl HttpModel {
     ) -> Result<()> {
         let mut diagnostics = crate::model_diagnostics::StreamLog::new();
         let messages = self.chat_messages(&request.messages)?;
-        let mut body = json!({"model":self.model,"messages":messages,"stream":true});
+        let mut body =
+            json!({"model":self.model,"messages":messages,"stream":true});
         if let Some(limit) = request.output_limit {
             body["max_tokens"] = json!(limit);
         }
@@ -495,7 +551,9 @@ impl HttpModel {
                 })?;
                 let data = frame
                     .lines()
-                    .filter_map(|s| s.strip_prefix("data:").map(str::trim_start))
+                    .filter_map(|s| {
+                        s.strip_prefix("data:").map(str::trim_start)
+                    })
                     .collect::<Vec<_>>()
                     .join("\n");
                 if data == "[DONE]" {
@@ -507,9 +565,11 @@ impl HttpModel {
                 }
                 if !data.is_empty() {
                     meter.frame(data.as_bytes()).await;
-                    parser.frame(&data, &events).await.inspect_err(|error| {
-                        diagnostics.protocol("frame_payload", error.kind());
-                    })?;
+                    parser.frame(&data, &events).await.inspect_err(
+                        |error| {
+                            diagnostics.protocol("frame_payload", error.kind());
+                        },
+                    )?;
                 }
             }
         }
@@ -538,7 +598,8 @@ impl HttpModel {
                                 .duration_since(std::time::SystemTime::now())
                                 .unwrap_or_default()
                                 .as_millis()
-                                .min(u64::MAX as u128) as u64
+                                .min(u64::MAX as u128)
+                                as u64
                         })
                     })
             });
@@ -575,7 +636,8 @@ impl HttpModel {
         meter
             .json(crate::network_audit::Direction::Response, &body)
             .await;
-        let (code, message) = crate::retry_failure::http_detail(&body, self.key.as_deref());
+        let (code, message) =
+            crate::retry_failure::http_detail(&body, self.key.as_deref());
         Error::ModelHttp {
             status,
             code: code.map(String::into_boxed_str),
@@ -600,9 +662,13 @@ struct SseParser {
     finish: Option<ModelFinish>,
 }
 impl SseParser {
-    async fn frame(&mut self, data: &str, events: &mpsc::Sender<ModelEvent>) -> Result<()> {
-        let value: Value =
-            serde_json::from_str(data).map_err(|e| Error::Protocol(e.to_string()))?;
+    async fn frame(
+        &mut self,
+        data: &str,
+        events: &mpsc::Sender<ModelEvent>,
+    ) -> Result<()> {
+        let value: Value = serde_json::from_str(data)
+            .map_err(|e| Error::Protocol(e.to_string()))?;
         if let Some(error) = value.get("error") {
             return Err(Error::Model(
                 error
@@ -661,9 +727,9 @@ impl SseParser {
         }
         if let Some(calls) = delta["tool_calls"].as_array() {
             for call in calls {
-                let index = call["index"]
-                    .as_u64()
-                    .ok_or_else(|| Error::Protocol("missing tool index".into()))?;
+                let index = call["index"].as_u64().ok_or_else(|| {
+                    Error::Protocol("missing tool index".into())
+                })?;
                 let entry = self.calls.entry(index).or_default();
                 if let Some(id) = call["id"].as_str() {
                     entry.0.push_str(id);
@@ -675,13 +741,18 @@ impl SseParser {
                     entry.2.push_str(args);
                 }
                 if entry.2.len() > 1_048_576 {
-                    return Err(Error::Protocol("tool arguments exceed 1MiB".into()));
+                    return Err(Error::Protocol(
+                        "tool arguments exceed 1MiB".into(),
+                    ));
                 }
             }
         }
         Ok(())
     }
-    async fn finish(&mut self, events: &mpsc::Sender<ModelEvent>) -> Result<()> {
+    async fn finish(
+        &mut self,
+        events: &mpsc::Sender<ModelEvent>,
+    ) -> Result<()> {
         if self.finished {
             return Err(Error::Protocol("duplicate stream finish".into()));
         }
@@ -708,8 +779,9 @@ impl SseParser {
             if id.is_empty() || name.is_empty() {
                 return Err(Error::Protocol("incomplete tool call".into()));
             }
-            let arguments = serde_json::from_str(&args)
-                .map_err(|e| Error::Protocol(format!("invalid tool JSON: {e}")))?;
+            let arguments = serde_json::from_str(&args).map_err(|e| {
+                Error::Protocol(format!("invalid tool JSON: {e}"))
+            })?;
             events
                 .send(ModelEvent::Call(ToolCall {
                     id,
@@ -740,7 +812,8 @@ pub type Models = BTreeMap<String, Rc<dyn Model>>;
 mod error_tests {
     use super::*;
     #[tokio::test]
-    async fn provider_finish_reasons_are_normalized_and_preserve_raw_identity() {
+    async fn provider_finish_reasons_are_normalized_and_preserve_raw_identity()
+    {
         for (raw, reason) in [
             ("stop", StopReason::Stop),
             ("end", StopReason::Stop),
@@ -755,7 +828,8 @@ mod error_tests {
             let (tx, mut rx) = mpsc::channel(8);
             parser
                 .frame(
-                    &json!({"choices":[{"delta":{},"finish_reason":raw}]}).to_string(),
+                    &json!({"choices":[{"delta":{},"finish_reason":raw}]})
+                        .to_string(),
                     &tx,
                 )
                 .await

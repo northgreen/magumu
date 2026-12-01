@@ -46,10 +46,10 @@ Task 在付费生成前返回 `TaskCompletionUnavailable`；外部完成通道�
 
 | 接口 | 方法输入 | 输出 |
 |---|---|---|
-| `agent.model_<别名十六进制>/v5` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
-| 同上、`api.model_client/v5` | `tokens(TokenInput)` | `u64` |
+| `agent.model_<别名十六进制>/v6` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
+| 同上、`api.model_client/v6` | `tokens(TokenInput)` | `u64` |
 | `agent.model_observer/v4` | `push(ModelEvent)`、`admit_retry()`、`cancelled()` | `Result<(), Error>`、`Result<(), Error>`、`()` |
-| `api.adapter_<API type十六进制>/v6` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
+| `api.adapter_<API type十六进制>/v7` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
 | `agent.tool_<工具名十六进制>_<代次>/v3` | `execute(Invocation, ToolObserver)` | `Result<ToolOutput, Error>` |
 | `agent.tool_observer/v2` | `authorize()`、`progress(String)`、`cancelled()` | `Result<(), Error>`、`()`、`()` |
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
@@ -67,7 +67,7 @@ Task 在付费生成前返回 `TaskCompletionUnavailable`；外部完成通道�
 
 生成、目录注册、配额、锁和订阅在提供者侧保留`TypedEffect`。
 客户端返回解码业务值，资源回执归调用作用域；输出解码失败也必须保留逆操作。
-`api.model_client/v5`的generate与普通模型同形。
+`api.model_client/v6`的generate与普通模型同形。
 
 动态Adapter通过`contract(name, version)`声明主版本；内置工厂及Provider与
 ComponentTarget::Adapter的缺省版本为6。语言Backend和未改Shape的
@@ -209,7 +209,9 @@ HTTP与RetryFailure的Debug隐藏消息及code；详细边界见[重试规则](.
 Map无法伪造Record/Variant/Object/Handle。原生JSON工具遇不可表示Bytes明确失败。
 
 名义枚举载荷使用有含义字段名：ModelEvent::Text为text，Call为call，End为finish。
-TokenInput区分Text、Messages、Tools，模型计数接口拒绝消息列表JSON文本。
+TokenInput v2区分Text、Messages、Tools及完整Request；Request包含消息与
+工具，使最终投影和任务准入沿同一服务计算校准后的完整输入。
+模型计数接口拒绝消息列表JSON文本。
 快照中BTreeMap使用类型化(key,value)列表，拒绝重复键并保持精确u64键。
 
 ## 路径
@@ -241,7 +243,7 @@ return ctx:variant('Result', 'ok', nil)
 
 Option显式使用some/none，禁止用nil省略必需字段。
 精确无符号整数使用ctx:integer(text,false)；空List保留标记，空Map保持Map。
-Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_client/v5。
+Adapter.describe返回adapter_descriptor/v1，open返回Result.ok中的model_client/v6。
 纯转换工具IO为tool.input/v2和tool.output/v2，仅传Data且未获其他服务权限。
 观察者和回答对象归原调用者作用域，完成后显式唤醒取消等待并撤销发送权。
 

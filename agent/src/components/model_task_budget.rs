@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 pub(super) async fn task_admission(
     application: &Application,
+    model: &str,
     request: &mut ModelRequest,
 ) -> Result<Option<TaskAdmission>> {
     let Some(run) = request.audit.as_ref().and_then(|audit| audit.run) else {
@@ -20,13 +21,17 @@ pub(super) async fn task_admission(
     {
         return Ok(None);
     }
-    // 与默认 Model tokenizer 的 UTF-8 保守计数相同，图片另计瓦片预算。
-    let messages = TokenInput::Messages(request.messages.clone()).tokenizer_text()?;
-    let tools = TokenInput::Tools(request.tools.clone()).tokenizer_text()?;
-    let input = (messages.len() as u64)
-        .saturating_add(tools.len() as u64)
-        .saturating_add(crate::attachments::image_tokens(&request.messages) as u64);
-    let output = admit(application, run, input, request.output_limit, false).await?;
+    let input = super::count_interface(
+        application,
+        model,
+        TokenInput::Request {
+            messages: request.messages.clone(),
+            tools: request.tools.clone(),
+        },
+    )
+    .await? as u64;
+    let output =
+        admit(application, run, input, request.output_limit, false).await?;
     request.output_limit = output;
     let application = application.clone();
     Ok(Some(Rc::new(move || {
@@ -54,8 +59,11 @@ async fn admit(
     let result = async {
         let object = scope.require(interface).await.map_err(bridge)?;
         let client =
-            crate::components::coordinator::CoordinatorServiceClient::new(object, scope.context())
-                .map_err(bridge)?;
+            crate::components::coordinator::CoordinatorServiceClient::new(
+                object,
+                scope.context(),
+            )
+            .map_err(bridge)?;
         client
             .admit_model(run, input, output, retry)
             .await

@@ -2,15 +2,18 @@ use composition_compat::{Definition, Loader};
 use magumu_agent::*;
 use tokio_util::sync::CancellationToken;
 #[tokio::test]
-async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters() {
+async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters()
+ {
     tokio::task::LocalSet::new().run_until(scenario()).await;
 
     async fn scenario() {
         let app = Application::new();
         app.start().await.unwrap();
         components::adapter::install_builtin(&app).await.unwrap();
-        let contract =
-            components::adapter::contract("lua-api", components::adapter::ADAPTER_PROTOCOL_MAJOR);
+        let contract = components::adapter::contract(
+            "lua-api",
+            components::adapter::ADAPTER_PROTOCOL_MAJOR,
+        );
         let interface = contract.interface.key();
         app.interfaces().declare_contract(contract).unwrap();
         let source = format!(
@@ -34,7 +37,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         open=function(args)
           local config=args[1]
           assert(config.model.model~='broken','invalid model configuration')
-          local model=ctx:object(ctx:describe('api.model_client/v5'),{{
+          local model=ctx:object(ctx:describe('api.model_client/v6'),{{
         tokens=function(args)return ctx:integer('1',false)end,
         generate=function(args)
           local request=args[1]
@@ -88,9 +91,12 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         };
         let first = make("first", "remote-a");
         let second = make("second", "remote-b");
-        let models = components::providers::install(&app, &[first.clone(), second.clone()])
-            .await
-            .unwrap();
+        let models = components::providers::install(
+            &app,
+            &[first.clone(), second.clone()],
+        )
+        .await
+        .unwrap();
         let mut config = Config::demo();
         config.providers = vec![first.clone(), second];
         for role in &mut config.roles {
@@ -128,7 +134,9 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
                 )
                 .await
                 .unwrap();
-            assert!(matches!(rx.recv().await,Some(ModelEvent::Text(text))if text==expected));
+            assert!(
+                matches!(rx.recv().await,Some(ModelEvent::Text(text))if text==expected)
+            );
         }
         let mut invalid = first.clone();
         invalid.name = "invalid".into();
@@ -214,7 +222,8 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {
                 let snapshot = client.snapshot().await.unwrap();
-                if snapshot.turns[&task].execution.state == TaskState::Completed {
+                if snapshot.turns[&task].execution.state == TaskState::Completed
+                {
                     assert!(
                         snapshot
                             .runs

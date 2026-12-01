@@ -118,6 +118,6 @@ records [
     Send { from: Id, to: Id, task: Option<Id>, reply_to: Option<Id>, text: String },
     ChangeModel { agent: Id, model: String }, Compress { agent: Id },
 ]);
-wire_enum!(token_input, TokenInput, "agent.token_input",
+wire_enum!(token_input, TokenInput, "agent.token_input", version = 2,
     units [], tuples [Text(text: String), Messages(messages: Vec<Message>), Tools(tools: Vec<ToolSpec>)],
-    records []);
+    records [Request { messages: Vec<Message>, tools: Vec<ToolSpec> }]);

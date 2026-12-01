@@ -20,7 +20,8 @@ async fn setup() -> (Application, Client, Rc<Manager>) {
 }
 
 #[tokio::test]
-async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replaying_any_task() {
+async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replaying_any_task()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;
@@ -41,7 +42,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
             std::fs::write(&manifest, config.to_string()).unwrap();
             manager.load_file(&manifest).await.unwrap();
             let previous = application
-                .provider("agent.model_64656d6f/v5")
+                .provider("agent.model_64656d6f/v6")
                 .await
                 .unwrap()
                 .unwrap();
@@ -55,7 +56,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
 
             // 候选失败不触碰旧工厂，身份、代次及仍可调用的实现完全保留
             let restored = application
-                .provider("agent.model_64656d6f/v5")
+                .provider("agent.model_64656d6f/v6")
                 .await
                 .unwrap()
                 .unwrap();
@@ -89,7 +90,7 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
             assert_eq!(module.id, format!("{:?}", restored.fiber));
             assert_eq!(module.epoch, Some(restored.epoch));
             assert_eq!(module.state, inventory::ModuleState::Active);
-            assert_eq!(module.interface, "agent.model_64656d6f/v5");
+            assert_eq!(module.interface, "agent.model_64656d6f/v6");
             assert_eq!(module.native_instances, 0);
             application.shutdown().await.unwrap();
             assert_eq!(application.executor().live_endpoints(), 0);
@@ -98,7 +99,8 @@ async fn failed_reload_keeps_previous_identity_epoch_and_service_without_replayi
 }
 
 #[tokio::test]
-async fn missing_grant_and_unknown_contract_failure_do_not_destroy_other_modules() {
+async fn missing_grant_and_unknown_contract_failure_do_not_destroy_other_modules()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (application, client, manager) = setup().await;
@@ -118,7 +120,9 @@ async fn missing_grant_and_unknown_contract_failure_do_not_destroy_other_modules
                 "path": "private.lua",
                 "target": {"kind": "service", "interface": "test.blocked/v1"}
             });
-            let config = ComponentConfig::parse(&manifest.to_string(), directory.path()).unwrap();
+            let config =
+                ComponentConfig::parse(&manifest.to_string(), directory.path())
+                    .unwrap();
             assert!(manager.load(config, None).await.is_err());
 
             // 拒绝候选不能破坏已有服务，也不能留下成功注册或新任务

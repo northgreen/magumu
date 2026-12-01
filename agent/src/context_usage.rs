@@ -1,4 +1,4 @@
-//! 同一次冻结请求的用量归因；总量沿用投影预算，分项按结构字节权重估算。
+//! 同一次冻结请求的用量归因；总量沿用校准预算，分项按固定公式权重估算。
 //!
 //! tokenizer的跨消息合并和供应商封包成本无法从独立分项准确拆出，因此分项
 //! 明确标为估算，按最大余数法分配总量；合计始终等于预算采用的输入计数。
@@ -52,7 +52,7 @@ pub enum ContextUsagePart {
 pub struct ContextUsageSegment {
     /// 该部分的语义来源。
     pub part: ContextUsagePart,
-    /// 从已测总量按字节权重分配，不是供应商分别报告的实际token。
+    /// 从已测总量按公式权重分配，供应商事实保存在独立 usage。
     pub tokens: usize,
 }
 /// 冻结请求的预算视图；供应商usage仍通过独立ModelUsage保存。
@@ -68,8 +68,7 @@ pub struct ContextUsageSegment {
 )]
 #[component_value(name = "agent.context_usage", version = 1)]
 pub struct ContextUsage {
-    /// 本次预算采用的完整输入计数，包含工具；是宿主保守值与模型计数
-    /// 的较大值，不是供应商账单或精确tokenizer统计。
+    /// 本次预算采用的完整输入估算，包含工具及独立图片成本。
     pub input: usize,
     /// 模型声明的总窗口。
     pub capacity: usize,
@@ -121,25 +120,11 @@ impl ContextUsage {
             } else {
                 4
             };
-            // 包含role和配对ID等结构成本，不把工具参数算成工具定义。
-            weights[slot] += message.content.len() as u128 + message.role.len() as u128 + 8;
-            weights[slot] += message.call_id.as_ref().map_or(0, |id| id.len()) as u128;
-            for call in &message.calls {
-                weights[slot] += (call.id.len() + call.name.len()) as u128;
-                weights[slot] += json_weight(&call.arguments);
-            }
-            for block in &message.blocks {
-                if let crate::ContentBlock::Text { text } = block {
-                    weights[slot] += text.len() as u128;
-                }
-            }
-            if let Some(replay) = &message.replay {
-                weights[slot] += replay.items.iter().map(json_weight).sum::<u128>();
-            }
+            let text = crate::model::token_estimate::message_weight(message);
+            weights[slot] += text as u128;
         }
         for tool in &request.tools {
-            weights[1] +=
-                (tool.name.len() + tool.description.len() + 8) as u128 + json_weight(&tool.input);
+            weights[1] += crate::model::token_estimate::tool_weight(tool) as u128;
         }
         // 图片先保留与硬预算相同的瓦片成本，其余总量再按文字结构归因。
         let images = request
@@ -170,22 +155,6 @@ impl ContextUsage {
                     tokens: images,
                 }])
                 .collect(),
-        }
-    }
-}
-/// 不构造JSON字符串或复制大Schema；只统计结构权重。
-fn json_weight(value: &serde_json::Value) -> u128 {
-    match value {
-        serde_json::Value::Null => 4,
-        serde_json::Value::Bool(_) => 5,
-        serde_json::Value::Number(value) => value.to_string().len() as u128,
-        serde_json::Value::String(value) => value.len() as u128 + 2,
-        serde_json::Value::Array(values) => 2 + values.iter().map(json_weight).sum::<u128>(),
-        serde_json::Value::Object(values) => {
-            2 + values
-                .iter()
-                .map(|(key, value)| key.len() as u128 + 3 + json_weight(value))
-                .sum::<u128>()
         }
     }
 }

@@ -561,7 +561,7 @@ def main():
                 script.write_text(
                     """return function(ctx)
                     local count = 0
-                    return ctx:object(ctx:describe('agent.model_64656d6f/v5'), {
+                    return ctx:object(ctx:describe('agent.model_64656d6f/v6'), {
                         tokens = function() return ctx:integer('1024', false) end,
                         generate = function(args)
                             count = count + 1

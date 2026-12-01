@@ -210,7 +210,8 @@ API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约�
 model_parameters_schema，让离线JSONLS也能查看专属字段。
 两者必须成对提供，并与实际describe结果完全一致；发布前预检拒绝不一致的候选。
 详见[配置注册与导出](CONFIGURATION.md)
-- open(OpenRequest) → `Result<api.model_client/v5对象, Error>`：请求含provider和model字段；只创建受管客户端，不执行生成
+- open(OpenRequest) → `Result<api.model_client/v6对象, Error>`：
+  请求含provider和model字段；只创建受管客户端，不执行生成
 - 客户端generate(ModelRequest, observer) → `Result<(), Error>`，保留业务错误分支及完整字段
 - 客户端tokens(TokenInput) → u64：输入为Text、Messages或Tools；不能计算时使用保守估算，不伪称精确tokenizer
 - observer的push(ModelEvent) → `Result<(), Error>`发布事件，cancelled()等待取消；admit_retry()为额外尝试执行用途侧费用准入，保持非事件控制能力。请求结束必须释放事件发送权，不依赖Lua GC

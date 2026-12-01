@@ -2,8 +2,12 @@ use magumu_agent::*;
 
 #[test]
 fn assembly_validates_exports_across_empty_ownership_ancestors() {
-    use composition_compat::assembly::{AssemblyDefinition, AssemblyFactory, AssemblyInstance};
-    use composition_compat::{Contract, Data, InterfaceId, Method, Shape, Value as Wire, language};
+    use composition_compat::assembly::{
+        AssemblyDefinition, AssemblyFactory, AssemblyInstance,
+    };
+    use composition_compat::{
+        Contract, Data, InterfaceId, Method, Shape, Value as Wire, language,
+    };
     use std::collections::BTreeMap;
     let mut root = AssemblyDefinition {
         name: "root".into(),
@@ -85,15 +89,18 @@ fn language_dependencies_participate_in_startup_cycle_checks_without_becoming_bu
     ]);
     assert!(Config::parse(&config.to_string()).is_err());
     let mut input = manifest();
-    input["requires"] = json!([composition_compat::language::identity("lua", 1).key()]);
+    input["requires"] =
+        json!([composition_compat::language::identity("lua", 1).key()]);
     assert!(
         parse(input).is_err(),
         "普通模块不能获得语言工厂的宿主管理能力"
     );
 }
 #[test]
-fn adapter_factories_cannot_be_replaced_as_generic_services_or_granted_to_arbitrary_modules() {
-    let interface = components::adapter::interface("openai-chat-completions", 1);
+fn adapter_factories_cannot_be_replaced_as_generic_services_or_granted_to_arbitrary_modules()
+ {
+    let interface =
+        components::adapter::interface("openai-chat-completions", 1);
     let mut input = manifest();
     input["target"] = json!({"kind":"service","interface":interface});
     assert!(parse(input.clone()).is_err());
@@ -106,7 +113,8 @@ fn adapter_factories_cannot_be_replaced_as_generic_services_or_granted_to_arbitr
 }
 use serde_json::{Value, json};
 #[test]
-fn context_inspection_is_a_private_capability_not_an_ordinary_extension_grant() {
+fn context_inspection_is_a_private_capability_not_an_ordinary_extension_grant()
+{
     let mut input = manifest();
     input["requires"] = json!([components::inspection::INTERFACE]);
     assert!(parse(input).is_err());
@@ -130,8 +138,11 @@ fn network_audit_requires_explicit_privileged_profile() {
         } else {
             input["requires"] = json!([magumu_agent::network_audit::INTERFACE]);
         }
-        let config =
-            ComponentConfig::parse(&input.to_string(), std::path::Path::new("/config")).unwrap();
+        let config = ComponentConfig::parse(
+            &input.to_string(),
+            std::path::Path::new("/config"),
+        )
+        .unwrap();
         assert!(config.validate().is_err(), "普通扩展不能读取或伪造全局审计");
         assert!(config.validate_for_profile(true).is_ok());
     }
@@ -146,7 +157,10 @@ fn manifest() -> Value {
     })
 }
 fn parse(value: Value) -> Result<ComponentConfig> {
-    let config = ComponentConfig::parse(&value.to_string(), std::path::Path::new("/config"))?;
+    let config = ComponentConfig::parse(
+        &value.to_string(),
+        std::path::Path::new("/config"),
+    )?;
     // 清单语法与宿主授权分开校验；本组断言覆盖未批准的普通profile。
     config.validate()?;
     Ok(config)
@@ -159,8 +173,11 @@ fn privileged_manifests_require_explicit_host_profile_after_parsing() {
         "interface": "agent.policy/v1"
     });
     input["requires"] = json!(["agent.coordinator/v5"]);
-    let config =
-        ComponentConfig::parse(&input.to_string(), std::path::Path::new("/config")).unwrap();
+    let config = ComponentConfig::parse(
+        &input.to_string(),
+        std::path::Path::new("/config"),
+    )
+    .unwrap();
     assert!(config.validate().is_err());
     assert!(config.validate_for_profile(true).is_ok());
 }
@@ -168,7 +185,7 @@ fn privileged_manifests_require_explicit_host_profile_after_parsing() {
 fn strict_component_fields_and_capabilities_are_validated_before_loading() {
     let parsed = parse(manifest()).unwrap();
     assert_eq!(parsed.path, std::path::Path::new("/config/module.lua"));
-    assert_eq!(parsed.interface(), "agent.model_64656d6f/v5");
+    assert_eq!(parsed.interface(), "agent.model_64656d6f/v6");
     let mut custom = manifest();
     custom["backend"] = json!("python");
     assert!(
@@ -186,7 +203,7 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
         json!({"requires":["ui.desktop/v1"]}),
         json!({"requires":["test.x/v01"]}),
         json!({"requires":["test.x/v1","test.x/v1"]}),
-        json!({"requires":["agent.model_64656d6f/v5"]}),
+        json!({"requires":["agent.model_64656d6f/v6"]}),
         json!({"entry":"generate"}),
         json!({"target":{"kind":"model","alias":"","oops":true}}),
     ] {
@@ -205,15 +222,18 @@ fn strict_component_fields_and_capabilities_are_validated_before_loading() {
         "app.components/v1",
     ] {
         let mut input = manifest();
-        input["target"] = json!({"kind":"service","interface":interface,"ui":true});
+        input["target"] =
+            json!({"kind":"service","interface":interface,"ui":true});
         assert!(parse(input).is_err(), "{interface}");
     }
     let mut input = manifest();
-    input["target"] = json!({"kind":"service","interface":"late.panel/v1","ui":true});
+    input["target"] =
+        json!({"kind":"service","interface":"late.panel/v1","ui":true});
     input["requires"] = json!(["agent.model_64656d6f/v1"]);
     assert!(parse(input).is_err());
     let mut input = manifest();
-    input["target"] = json!({"kind":"service","interface":"late.display/v1","ui":true});
+    input["target"] =
+        json!({"kind":"service","interface":"late.display/v1","ui":true});
     input["requires"] = json!([
         "ui.tool_presenters/v1",
         "ui.tool_binding_66732e6c697374_1/v1"

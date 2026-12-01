@@ -24,12 +24,19 @@ fn fixture() -> (ContextBuilder, Session) {
     synchronize(&mut session).unwrap();
     (builder, session)
 }
-fn prepare(builder: &ContextBuilder, session: &Session, live: &str) -> MaterializedProjection {
+fn prepare(
+    builder: &ContextBuilder,
+    session: &Session,
+    live: &str,
+) -> MaterializedProjection {
     builder
         .materialize(session, "可信规则", live, &[], &crate::DemoModel, "test")
         .unwrap()
 }
-fn commit(session: &mut Session, candidate: MaterializedProjection) -> Vec<Message> {
+fn commit(
+    session: &mut Session,
+    candidate: MaterializedProjection,
+) -> Vec<Message> {
     session.recovery.materialization_epoch = candidate.materialization.epoch;
     session.recovery.materialized = Some(candidate.materialization);
     candidate.messages
@@ -141,7 +148,14 @@ fn model_rules_budget_idle_and_explicit_rebuild_do_not_reuse_old_epoch() {
     let next = prepare(&builder, &session, "Run 1");
     commit(&mut session, next);
     let rules = builder
-        .materialize(&session, "新规则", "Run 2", &[], &crate::DemoModel, "test")
+        .materialize(
+            &session,
+            "新规则",
+            "Run 2",
+            &[],
+            &crate::DemoModel,
+            "test",
+        )
         .unwrap();
     assert_eq!(
         rules.materialization.reason,
@@ -213,18 +227,16 @@ fn source_revision_changes_tools_prefix_even_when_tool_specs_are_identical() {
         stable.materialization.reason,
         MaterializationReason::PrefixReplay
     );
-    session
-        .recovery
-        .tool_selection
-        .tools
-        .push(crate::capability::ResolvedTool {
+    session.recovery.tool_selection.tools.push(
+        crate::capability::ResolvedTool {
             name: "fs.read".into(),
             sources: vec![vec![crate::capability::Source {
                 instance: 17,
                 name: "mcp.server".into(),
                 revision: 17,
             }]],
-        });
+        },
+    );
     let changed = prepare(&builder, &session, "Run 3");
     assert_eq!(
         changed.materialization.reason,
@@ -260,11 +272,13 @@ fn renderer_upgrade_and_corrupted_cached_system_rebuild_from_trusted_rules() {
 }
 
 #[test]
-fn invalid_cached_coordinates_rebuild_without_indexing_outside_original_history() {
+fn invalid_cached_coordinates_rebuild_without_indexing_outside_original_history()
+ {
     let (builder, mut session) = fixture();
     let next = prepare(&builder, &session, "Run 1");
     commit(&mut session, next);
-    session.recovery.materialized.as_mut().unwrap().entries[0].ordinal = usize::MAX;
+    session.recovery.materialized.as_mut().unwrap().entries[0].ordinal =
+        usize::MAX;
     let next = prepare(&builder, &session, "Run 2");
     assert_eq!(
         next.materialization.reason,
@@ -278,7 +292,8 @@ fn invalid_cached_coordinates_rebuild_without_indexing_outside_original_history(
 }
 
 #[test]
-fn exhausted_materialization_epoch_is_an_explicit_error_not_a_reused_identity() {
+fn exhausted_materialization_epoch_is_an_explicit_error_not_a_reused_identity()
+{
     let (builder, mut session) = fixture();
     session.recovery.materialization_epoch = u64::MAX;
     assert!(matches!(
@@ -339,9 +354,11 @@ fn large_new_tail_cannot_bypass_hard_budget_by_replaying_a_cached_prefix() {
     let (builder, mut session) = fixture();
     let next = prepare(&builder, &session, "Run 1");
     commit(&mut session, next);
-    session
-        .messages
-        .push(Message::text("user", "巨大新消息".repeat(20_000)));
+    let budget = builder.budget().unwrap();
+    // 按当前公式构造必然超出窗口的输入，避免依赖旧字节计数。
+    let oversized = "x".repeat(budget.saturating_add(1) * 4);
+    assert!(crate::DemoModel.tokens(&oversized) > budget);
+    session.messages.push(Message::text("user", oversized));
     synchronize(&mut session).unwrap();
     assert!(matches!(
         builder.materialize(
@@ -392,5 +409,76 @@ proptest::proptest! {
         assert!(replay.messages.iter().any(|message| {
             message.content == session.messages[2].content
         }));
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(8))]
+    #[test]
+    fn journal_restore_recounts_projection_and_preserves_request_facts(
+        size in 20usize..1000, old_input in 10000usize..100000,
+    ) {
+        use crate::{ContextUsage, Journal, Run, RunState, Snapshot};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("recount.jsonl");
+        let (builder, mut session) = fixture();
+        session.messages.push(Message::text("user", "中文😀".repeat(size)));
+        synchronize(&mut session).unwrap();
+        let candidate = prepare(&builder, &session, "Run 1");
+        commit(&mut session, candidate);
+        let cache = session.recovery.materialized.as_mut().unwrap();
+        cache.format_version = 1;
+        cache.folded_tokens = old_input;
+        session.context_tokens = old_input;
+        let raw = serde_json::to_value(&session.messages).unwrap();
+        let request = crate::RequestRecord {
+            thinking: None, parent_request: None, failure: None,
+            selection: Default::default(),
+            context_usage: Some(ContextUsage {
+                input: old_input, capacity: builder.limit,
+                output_reserve: builder.output_reserve,
+                input_budget: builder.budget().unwrap(), estimated_parts: true,
+                segments: vec![],
+            }),
+            usage: Some(crate::ModelUsage {
+                input: old_input as u64, output: 7, cache_read: Some(8),
+                cache_write: Some(9), reasoning: Some(2),
+            }),
+            instructions: None, finish: None, model: "test".into(),
+            system_prompt: "可信规则".into(), tools: vec![].into(),
+            context_revision: 0, runtime_context: "Run 1".into(),
+        };
+        let audit = serde_json::to_value(&request).unwrap();
+        let mut snapshot = Snapshot::default();
+        snapshot.sessions.insert(session.id, session);
+        snapshot.runs.insert(1, Run {
+            id: 1, agent: 1, task: 1, subject: crate::ExecutionSubject::Task(1),
+            lease: 1, state: RunState::Completed, prompt: String::new(),
+            tools: vec![], text: String::new(), error: None, steps: 1,
+            input_tokens: old_input as u64, output_tokens: 7,
+            requests: vec![request],
+        });
+        let (mut journal, _) = Journal::open(&path).unwrap();
+        journal.append(&snapshot).unwrap();
+        drop(journal);
+        let (_journal, restored) = Journal::open(&path).unwrap();
+        let restored_session = &restored.sessions[&7];
+        let recounted = prepare(&builder, restored_session, "Run 2");
+        proptest::prop_assert_eq!(recounted.materialization.reason,
+            MaterializationReason::RendererChanged);
+        proptest::prop_assert_eq!(recounted.materialization.format_version, 2);
+        proptest::prop_assert_eq!(recounted.tokens,
+            crate::DemoModel.input_tokens(&recounted.messages, &[]).unwrap());
+        proptest::prop_assert_eq!(serde_json::to_value(
+            &restored_session.messages).unwrap(), raw);
+        proptest::prop_assert_eq!(serde_json::to_value(
+            &restored.runs[&1].requests[0]).unwrap(), audit);
+        // 新服务只持运行期校准状态，旧 Journal 的账单不能成为新样本。
+        let service = crate::components::model::ModelService::new(
+            std::rc::Rc::new(crate::DemoModel));
+        let cold = service.tokens(crate::TokenInput::Request {
+            messages: recounted.messages.clone(), tools: vec![],
+        }).unwrap();
+        proptest::prop_assert_eq!(cold as usize, recounted.tokens);
     }
 }

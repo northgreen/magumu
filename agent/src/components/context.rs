@@ -1,7 +1,9 @@
 //! 受管上下文服务：已授权不可变输入进入，投影/恢复/摘要结果返回协调器提交
 //! 生成沿共享模型配额和取消作用域，服务不自行打开其他会话或后台定时器
 use crate::*;
-use composition_compat::{Contract, ExportObject, GuestContext, ObjectRef, component_interface};
+use composition_compat::{
+    Contract, ExportObject, GuestContext, ObjectRef, component_interface,
+};
 
 #[cfg(test)]
 mod tests {
@@ -160,7 +162,10 @@ impl ContextService {
 #[component_interface(namespace = "agent", name = "context", version = 5)]
 impl ContextService {
     /// 外部执行复用同一分层正文与尾部数据，无需调用模型计数。
-    pub fn guidance(&self, input: Projection) -> composition_compat::Result<Result<String>> {
+    pub fn guidance(
+        &self,
+        input: Projection,
+    ) -> composition_compat::Result<Result<String>> {
         Ok(Ok([
             input.system.assemble(),
             input.system.render_runtime(&input.live),
@@ -175,10 +180,19 @@ impl ContextService {
         input: HistorianWork,
         control: ObjectRef<super::control::CancellationService>,
     ) -> composition_compat::Result<Result<Vec<Compartment>>> {
-        let control = super::control::CancellationServiceClient::new(control.object, context)?;
+        let control = super::control::CancellationServiceClient::new(
+            control.object,
+            context,
+        )?;
         let cancel = tokio_util::sync::CancellationToken::new();
-        let model = task_model(&self.application, &input.model, input.thinking, None);
-        let pending = generate_compartments(input.plan, input.builder, model, cancel.clone());
+        let model =
+            task_model(&self.application, &input.model, input.thinking, None);
+        let pending = generate_compartments(
+            input.plan,
+            input.builder,
+            model,
+            cancel.clone(),
+        );
         tokio::pin!(pending);
         let result = tokio::select! {
             result = &mut pending => result,
@@ -204,11 +218,15 @@ impl ContextService {
     }
 
     /// 本地检索已退出投影且仍有效的来源，不自行扩张会话权限
-    pub fn search(&self, input: HistorySearch) -> composition_compat::Result<Vec<HistoryHit>> {
-        Ok(input
-            .session
-            .recovery
-            .search(&input.session.messages, &input.query, input.limit))
+    pub fn search(
+        &self,
+        input: HistorySearch,
+    ) -> composition_compat::Result<Vec<HistoryHit>> {
+        Ok(input.session.recovery.search(
+            &input.session.messages,
+            &input.query,
+            input.limit,
+        ))
     }
 
     /// 构造硬预算内的模型投影，含真实模型计数；不修改原文或提交快照
@@ -227,9 +245,17 @@ impl ContextService {
         input: Compression,
         control: ObjectRef<super::control::CancellationService>,
     ) -> composition_compat::Result<Result<Option<Summary>>> {
-        let control = super::control::CancellationServiceClient::new(control.object, context)?;
+        let control = super::control::CancellationServiceClient::new(
+            control.object,
+            context,
+        )?;
         let cancel = tokio_util::sync::CancellationToken::new();
-        let model = task_model(&self.application, &input.model, input.thinking, input.audit);
+        let model = task_model(
+            &self.application,
+            &input.model,
+            input.thinking,
+            input.audit,
+        );
         let pending = input.builder.compress_with_limit(
             &input.session,
             model,
@@ -249,7 +275,9 @@ impl ContextService {
 }
 pub(crate) async fn install(application: &Application) -> Result<()> {
     if let Ok(previous) = application.interfaces().describe(INTERFACE) {
-        if previous.fingerprint().map_err(bridge)? != contract().fingerprint().map_err(bridge)? {
+        if previous.fingerprint().map_err(bridge)?
+            != contract().fingerprint().map_err(bridge)?
+        {
             return Err(Error::Configuration("上下文契约不匹配".into()));
         }
         return Ok(());
@@ -271,11 +299,15 @@ pub(crate) async fn compress(
         .scope("context.compression", vec![INTERFACE.into()])
         .await
         .map_err(bridge)?;
-    let (control, guard) =
-        super::control::export(&application.executor(), scope.context(), &cancel)?;
+    let (control, guard) = super::control::export(
+        &application.executor(),
+        scope.context(),
+        &cancel,
+    )?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = ContextServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         let control = ObjectRef::new(control).map_err(bridge)?;
         client.compress(input, control).await.map_err(bridge)?
     }
@@ -294,11 +326,15 @@ pub async fn historian(
         .scope("context.historian", vec![INTERFACE.into()])
         .await
         .map_err(bridge)?;
-    let (control, guard) =
-        super::control::export(&application.executor(), scope.context(), &cancel)?;
+    let (control, guard) = super::control::export(
+        &application.executor(),
+        scope.context(),
+        &cancel,
+    )?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = ContextServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         client
             .historian(input, ObjectRef::new(control).map_err(bridge)?)
             .await
@@ -377,6 +413,9 @@ struct TaskModelClient {
     thinking: Option<magumu_knowledge::Thinking>,
 }
 impl Model for TaskModelClient {
+    fn estimate(&self, input: TokenInput) -> LocalFuture<Result<usize>> {
+        self.inner.estimate(input)
+    }
     fn generate(
         &self,
         mut request: ModelRequest,
@@ -404,46 +443,26 @@ fn task_model(
         audit,
     })
 }
-async fn project_native(application: &Application, input: Projection) -> Result<Projected> {
-    // 保留UTF-8字节保守预算；提供者计数更大时采用实际值，不能放松硬预算
-    let instructions = input.system.inventory();
-    let projected = input.builder.materialize_frozen(
-        &input.session,
-        &input.system.assemble(),
-        &input.system.render_runtime(&input.live),
-        &input.tools,
-        &DemoModel,
-        &input.model,
-    )?;
-    let messages = projected.messages;
-    let measured = super::model::count(
-        application,
-        &input.model,
-        TokenInput::Messages(messages.clone()),
-    )
-    .await?
-    .saturating_add(
-        super::model::count(application, &input.model, TokenInput::Tools(input.tools)).await?,
-    );
-    let tokens = projected.tokens.max(measured);
-    if tokens > input.builder.budget()? {
-        return Err(Error::ContextBudgetExceeded);
-    }
-    Ok(Projected {
-        materialization: Some(projected.materialization),
-        messages,
-        tokens,
-        instructions: Some(instructions),
-    })
+async fn project_native(
+    application: &Application,
+    input: Projection,
+) -> Result<Projected> {
+    native_projection::project(application, input).await
 }
-pub(crate) async fn project(application: &Application, input: Projection) -> Result<Projected> {
+#[path = "context_projection.rs"]
+mod native_projection;
+pub(crate) async fn project(
+    application: &Application,
+    input: Projection,
+) -> Result<Projected> {
     let scope = application
         .scope("context.projection", vec![INTERFACE.into()])
         .await
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = ContextServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         client.project(input).await.map_err(bridge)?
     }
     .await;
@@ -452,14 +471,18 @@ pub(crate) async fn project(application: &Application, input: Projection) -> Res
 }
 
 /// 外部完整 Agent 使用受管上下文服务，只取得指导正文而不调用生成。
-pub(crate) async fn guidance(application: &Application, input: Projection) -> Result<String> {
+pub(crate) async fn guidance(
+    application: &Application,
+    input: Projection,
+) -> Result<String> {
     let scope = application
         .scope("context.guidance", vec![INTERFACE.into()])
         .await
         .map_err(bridge)?;
     let result = async {
         let object = scope.require(INTERFACE).await.map_err(bridge)?;
-        let client = ContextServiceClient::new(object, scope.context()).map_err(bridge)?;
+        let client = ContextServiceClient::new(object, scope.context())
+            .map_err(bridge)?;
         client.guidance(input).await.map_err(bridge)?
     }
     .await;

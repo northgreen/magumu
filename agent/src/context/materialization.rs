@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 mod build;
 #[cfg(test)]
 mod tests;
-const FORMAT_VERSION: u32 = 1;
+// 固定公式 3.2（中文 UTF-8 / 4.5）使旧字节预算缓存重新物化。
+const FORMAT_VERSION: u32 = 2;
 
 /// 可观察的物化决策；固定枚举也保证扩展不能通过诊断原因写入任意正文。
 #[derive(
@@ -87,12 +88,16 @@ impl MaterializationReason {
 /// 没有实际请求活动达到此时长后，允许集中重建前缀；不启动定时请求。
 pub const MATERIALIZATION_IDLE_MS: u64 = 300_000;
 /// 无待发布增量时使用固定内容，不能附上逐次变化的时间或计数。
-pub const HISTORY_SINCE_EMPTY: &str =
-    "<session-history-since>(no new content since last materialization)</session-history-since>";
+pub const HISTORY_SINCE_EMPTY: &str = "<session-history-since>(no new content since last materialization)</session-history-since>";
 
 /// 稳定原文坐标；仅真正发生预算缩减的消息保留额外投影，避免复制全部历史。
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.frozen_projection_entry", version = 1)]
 pub struct FrozenProjectionEntry {
@@ -103,7 +108,12 @@ pub struct FrozenProjectionEntry {
 }
 /// 已物化的会话前缀，不包含实时运行数据，也不代替原始历史。
 #[derive(
-    Clone, Debug, Serialize, Deserialize, ComponentValue, composition_compat::PortableValue,
+    Clone,
+    Debug,
+    Serialize,
+    Deserialize,
+    ComponentValue,
+    composition_compat::PortableValue,
 )]
 #[component_value(name = "agent.context_materialization", version = 2)]
 pub struct ContextMaterialization {
@@ -158,7 +168,8 @@ pub struct ContextMaterialization {
 impl ContextMaterialization {
     /// 空闲到期或时钟回退需要新物化，不以定时器主动调用模型。
     pub fn expired(&self, now: u64) -> bool {
-        now < self.last_used_ms || now.saturating_sub(self.last_used_ms) >= MATERIALIZATION_IDLE_MS
+        now < self.last_used_ms
+            || now.saturating_sub(self.last_used_ms) >= MATERIALIZATION_IDLE_MS
     }
 }
 /// 异步投影返回的纯候选，提交责任由Coordinator持有。
@@ -191,11 +202,13 @@ fn sources_digest(session: &Session, count: usize) -> Result<u64> {
         // 直接使用ContextBuilder的调用方可能没有来源目录，仍严格检查原文。
         return fingerprint(&session.messages[..count]);
     }
-    Ok(session.recovery.sources[..count]
-        .iter()
-        .fold(0xcbf29ce484222325, |hash, source| {
-            (hash ^ source.reference.digest ^ source.reference.message).wrapping_mul(0x100000001b3)
-        }))
+    Ok(session.recovery.sources[..count].iter().fold(
+        0xcbf29ce484222325,
+        |hash, source| {
+            (hash ^ source.reference.digest ^ source.reference.message)
+                .wrapping_mul(0x100000001b3)
+        },
+    ))
 }
 fn visibility_digest(session: &Session) -> Result<u64> {
     fingerprint(&(
@@ -218,34 +231,45 @@ fn projected_source(
     expose: bool,
     hidden: &BTreeSet<u64>,
 ) -> Message {
-    session
-        .recovery
-        .project_message(index, &session.messages[index], expose, hidden)
+    session.recovery.project_message(
+        index,
+        &session.messages[index],
+        expose,
+        hidden,
+    )
 }
-fn count_tokens(messages: &[Message], tools: &[ToolSpec], model: &dyn Model) -> Result<usize> {
-    Ok(model
-        .tokens(&serde_json::to_string(messages)?)
-        .saturating_add(model.tokens(&serde_json::to_string(tools)?)))
+fn count_tokens(
+    messages: &[Message],
+    tools: &[ToolSpec],
+    model: &dyn Model,
+) -> Result<usize> {
+    model.input_tokens(messages, tools)
 }
 
 impl ContextBuilder {
     /// 默认生成和只读检视共用回收机会；判断本身不修改会话。
-    pub(crate) fn reclaim_opportunity(&self, session: &Session) -> Result<bool> {
-        let appended_bytes = session.recovery.materialized.as_ref().map_or(0, |cached| {
-            session
-                .messages
-                .iter()
-                .skip(cached.source_count)
-                .fold(0usize, |total, message| {
-                    let calls = message.calls.iter().fold(0usize, |bytes, call| {
-                        bytes.saturating_add(call.arguments.to_string().len())
-                    });
-                    total
-                        .saturating_add(message.content.len())
-                        .saturating_add(calls)
-                        .saturating_add(256)
-                })
-        });
+    pub(crate) fn reclaim_opportunity(
+        &self,
+        session: &Session,
+    ) -> Result<bool> {
+        let appended_bytes =
+            session.recovery.materialized.as_ref().map_or(0, |cached| {
+                session.messages.iter().skip(cached.source_count).fold(
+                    0usize,
+                    |total, message| {
+                        let calls =
+                            message.calls.iter().fold(0usize, |bytes, call| {
+                                bytes.saturating_add(
+                                    call.arguments.to_string().len(),
+                                )
+                            });
+                        total
+                            .saturating_add(message.content.len())
+                            .saturating_add(calls)
+                            .saturating_add(256)
+                    },
+                )
+            });
         Ok(session
             .recovery
             .materialized
@@ -270,7 +294,9 @@ impl ContextBuilder {
         model_name: &str,
     ) -> Result<MaterializedProjection> {
         let system = PromptInstructions::interactive(system).assemble();
-        self.materialize_frozen(session, &system, live, tools, model, model_name)
+        self.materialize_frozen(
+            session, &system, live, tools, model, model_name,
+        )
     }
 
     /// 接收在受管上下文边界冻结的完整分层规则，避免再次添加公共规范。
@@ -293,7 +319,8 @@ impl ContextBuilder {
             model_name,
             now,
         };
-        let reason = self.rebuild_reason(session, system, tools, model_name, now)?;
+        let reason =
+            self.rebuild_reason(session, system, tools, model_name, now)?;
         if let Some(reason) = reason {
             return self.fold(&input, reason);
         }
@@ -301,7 +328,8 @@ impl ContextBuilder {
         let mut materialization = cached.clone();
         materialization.reason = MaterializationReason::PrefixReplay;
         let mut history = self.replay_history(session, tools, cached);
-        let summary_changed = summaries_digest(session)? != cached.summaries_digest;
+        let summary_changed =
+            summaries_digest(session)? != cached.summaries_digest;
         if summary_changed {
             // 新摘要在一次发布边界刷新M1；普通轮次直接重放其已保存内容。
             let (projected, _, indices) =
@@ -312,8 +340,10 @@ impl ContextBuilder {
             );
             materialization.summaries_digest = summaries_digest(session)?;
             materialization.summaries_count = session.summaries.len();
-            materialization.compartments_count = session.recovery.compartments.len();
-            materialization.entries = build::freeze_entries(session, tools, &projected, &indices);
+            materialization.compartments_count =
+                session.recovery.compartments.len();
+            materialization.entries =
+                build::freeze_entries(session, tools, &projected, &indices);
             history = projected
                 .into_iter()
                 .zip(indices)
@@ -344,24 +374,24 @@ impl ContextBuilder {
         if summary_changed
             && (updates > 40
                 || delta > self.budget()? / 5
-                || (baseline_tokens >= 500 && delta > baseline_tokens * 15 / 100))
+                || (baseline_tokens >= 500
+                    && delta > baseline_tokens * 15 / 100))
         {
             return self.fold(&input, MaterializationReason::DeltaFold);
         }
         materialization.source_count = session.messages.len();
-        materialization.source_digest = sources_digest(session, session.messages.len())?;
+        materialization.source_digest =
+            sources_digest(session, session.messages.len())?;
         if !summary_changed {
             // 新消息只增加坐标，不复制已经冻结的历史正文。
-            materialization
-                .entries
-                .extend(
-                    (cached.source_count..session.messages.len()).map(|ordinal| {
-                        FrozenProjectionEntry {
-                            ordinal,
-                            projected: None,
-                        }
-                    }),
-                );
+            materialization.entries.extend(
+                (cached.source_count..session.messages.len()).map(|ordinal| {
+                    FrozenProjectionEntry {
+                        ordinal,
+                        projected: None,
+                    }
+                }),
+            );
         }
         materialization.last_used_ms = now;
         Ok(MaterializedProjection {
@@ -396,13 +426,15 @@ impl ContextBuilder {
         } else if cached.system_digest != fingerprint(&system)? {
             Some(SystemChanged)
         } else if cached.tools_digest != fingerprint(&tools)?
-            || cached.selection_digest != fingerprint(&session.recovery.tool_selection)?
+            || cached.selection_digest
+                != fingerprint(&session.recovery.tool_selection)?
         {
             Some(ToolsChanged)
         } else if cached.budget != self.budget()? {
             Some(BudgetChanged)
         } else if cached.source_count > session.messages.len()
-            || cached.source_digest != sources_digest(session, cached.source_count)?
+            || cached.source_digest
+                != sources_digest(session, cached.source_count)?
         {
             Some(SourceChanged)
         } else if cached.visibility_digest != visibility_digest(session)? {
@@ -441,20 +473,18 @@ impl ContextBuilder {
         let hidden = session.recovery.hidden_messages();
         let expose = expose_sources(tools);
         let mut output = Vec::with_capacity(
-            cached.entries.len() + session.messages.len().saturating_sub(cached.source_count),
+            cached.entries.len()
+                + session.messages.len().saturating_sub(cached.source_count),
         );
         for entry in &cached.entries {
-            output.push(
-                entry
-                    .projected
-                    .clone()
-                    .unwrap_or_else(|| projected_source(session, entry.ordinal, expose, &hidden)),
-            );
+            output.push(entry.projected.clone().unwrap_or_else(|| {
+                projected_source(session, entry.ordinal, expose, &hidden)
+            }));
         }
-        output.extend(
-            (cached.source_count..session.messages.len())
-                .map(|index| projected_source(session, index, expose, &hidden)),
-        );
+        output
+            .extend((cached.source_count..session.messages.len()).map(
+                |index| projected_source(session, index, expose, &hidden),
+            ));
         output
     }
 }
