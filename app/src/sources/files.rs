@@ -142,11 +142,7 @@ pub(super) fn read_raw_text(path: &Path, root: &Path) -> SourceResult<(String, P
             composition_config::DocumentError {
                 pointer: String::new(),
                 reason: "invalid UTF-8".into(),
-                position: composition_config::Position {
-                    offset,
-                    line: prefix.bytes().filter(|b| *b == b'\n').count() + 1,
-                    column: prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1,
-                },
+                position: composition_config::Position::after(prefix),
             },
         )
     })?;

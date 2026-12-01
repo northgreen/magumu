@@ -27,13 +27,14 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(16))]
     #[test]
     fn invalid_utf8_reports_original_file_and_byte_position(
-        comment in "[a-z中😀]{0,30}",
+        comment in "[a-z中😀]{0,30}", style in 0..3usize,
     ) {
         let temp = tempfile::tempdir().unwrap();
         let choice = selection(temp.path());
         let path = choice.directories.config.join("config.jsonc");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let prefix = format!("//{comment}\r\n");
+        let newline = ["\n", "\r\n", "\r"][style];
+        let prefix = format!("//{comment}{newline}");
         let mut bytes = prefix.as_bytes().to_vec();
         bytes.push(0xff);
         fs::write(&path, &bytes).unwrap();
