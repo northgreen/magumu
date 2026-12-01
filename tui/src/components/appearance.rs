@@ -1,8 +1,7 @@
 //! 高亮声明属于内容组件；样式赋值属于独立主题控制能力。二者不共享写入接口
 use crate::scene::highlight::{Declaration, ResolvedTheme, Theme};
 use composition_compat::{
-    Contract, Error, ExportObject, GuestContext, Result, TypedEffect,
-    component_interface,
+    Contract, Error, ExportObject, GuestContext, Result, TypedEffect, component_interface,
 };
 use composition_core::BindingId;
 use composition_host::Application;
@@ -19,9 +18,9 @@ pub use failure::ThemeFailure;
 mod configuration;
 mod registry;
 mod source;
-use registry::RegisteredTheme;
 pub use management::{GroupDiagnostic, ThemeSettings, ThemeStatus};
 pub use management::{MANAGEMENT, ThemeManager, ThemeManagerClient};
+use registry::RegisteredTheme;
 /// 内容组件可持有的高亮用途声明接口
 pub const HIGHLIGHTS: &str = "ui.highlights/v2";
 /// 只读主题快照接口
@@ -87,10 +86,8 @@ mod contract_tests {
             vec![Vec::<Declaration>::shape(&mut declarations.types)];
         declarations.methods.get_mut("snapshot").unwrap().output =
             HighlightsSnapshot::shape(&mut declarations.types);
-        theme.methods.get_mut("snapshot").unwrap().output =
-            ThemeSnapshot::shape(&mut theme.types);
-        colors.methods.get_mut("replace").unwrap().arguments[1] =
-            Theme::shape(&mut colors.types);
+        theme.methods.get_mut("snapshot").unwrap().output = ThemeSnapshot::shape(&mut theme.types);
+        colors.methods.get_mut("replace").unwrap().arguments[1] = Theme::shape(&mut colors.types);
         assert_eq!(
             highlights_contract().fingerprint().unwrap(),
             declarations.fingerprint().unwrap()

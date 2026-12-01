@@ -15,9 +15,9 @@ impl Appearance {
     ) -> Result<TypedEffect<()>> {
         if name.is_empty()
             || name.len() > 128
-            || !name.chars().all(|ch| {
-                ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.')
-            })
+            || !name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
         {
             return Err(foreign("主题名称须为128字节内的字母、数字或-_."));
         }
@@ -41,10 +41,9 @@ impl Appearance {
             }
             state.next = state.next.checked_add(1).ok_or(Error::Closed)?;
             let token = state.next;
-            state.registered.insert(
-                name.clone(),
-                RegisteredTheme { token, definition },
-            );
+            state
+                .registered
+                .insert(name.clone(), RegisteredTheme { token, definition });
             token
         };
         self.notify();
@@ -52,9 +51,7 @@ impl Appearance {
         Ok(TypedEffect::new(
             (),
             Box::new(move |_| {
-                Box::pin(async move {
-                    appearance.unregister_theme(&name, token).await
-                })
+                Box::pin(async move { appearance.unregister_theme(&name, token).await })
             }),
         ))
     }
@@ -63,9 +60,7 @@ impl Appearance {
         loop {
             let expected = {
                 let mut state = self.state.borrow_mut();
-                if state.registered.get(name).map(|entry| entry.token)
-                    != Some(token)
-                {
+                if state.registered.get(name).map(|entry| entry.token) != Some(token) {
                     return Ok(());
                 }
                 if state.settings.theme != name {
@@ -77,11 +72,8 @@ impl Appearance {
                 state.resolved.revision
             };
             let settings = ThemeSettings::default();
-            let base = super::super::theme_provider::builtin_theme("mocha")
-                .map_err(foreign)?;
-            let (theme, resolved) = self
-                .compile_candidate(expected, base, &settings)
-                .await?;
+            let base = super::super::theme_provider::builtin_theme("mocha").map_err(foreign)?;
+            let (theme, resolved) = self.compile_candidate(expected, base, &settings).await?;
             let mut state = self.state.borrow_mut();
             // 编译期间发生选择时重新观察，避免覆盖较新的用户提交
             if state.resolved.revision != expected {
