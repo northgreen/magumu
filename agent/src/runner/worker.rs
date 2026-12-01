@@ -3,17 +3,60 @@
 //! Worker不直接修改业务状态；上下文提交检查revision，工具执行检查实时授权与lease。
 //! 取消后仍须收尾已接受的调用，不能因丢弃future而假定外部副作用没有发生
 use super::{Prepared, Worker, WorkerEvent};
-use crate::components::context::retry_task_model;
+use crate::components::context::{compress, retry_task_model};
 use crate::components::policy::Decision as Authorization;
 use crate::coordinator::Input;
 use crate::*;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
 type Generation = (String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>);
 
+/// 单个摘要候选的最长生成时间；超时只结束该候选，显式回退仍可继续。
+const COMPRESSION_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 等待一个摘要候选；超时只取消该候选并等待其清理，父取消仍向上传播。
+async fn await_candidate<T>(
+    work: impl std::future::Future<Output = Result<T>>,
+    cancel: &tokio_util::sync::CancellationToken,
+    candidate_cancel: &tokio_util::sync::CancellationToken,
+    timeout: Duration,
+) -> Result<T> {
+    tokio::pin!(work);
+    let completed = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => None,
+        result = &mut work => Some(result),
+        _ = tokio::time::sleep(timeout) => None,
+    };
+    if let Some(result) = completed {
+        return result;
+    }
+    // 超时或父取消都要等待已接受调用真实排空，不能只丢弃future。
+    candidate_cancel.cancel();
+    let late = work.await;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    match late {
+        Ok(value) => Ok(value),
+        Err(error @ Error::PartialEffects(_)) => Err(error),
+        Err(_) => {
+            tracing::warn!(
+                event = "compression_attempt_timeout",
+                timeout_secs = timeout.as_secs(),
+                "摘要候选超时"
+            );
+            Err(Error::Model(format!(
+                "上下文压缩超过{}秒",
+                timeout.as_secs()
+            )))
+        }
+    }
+}
 impl Worker {
     pub(crate) async fn send(&self, event: WorkerEvent) -> Result<()> {
         self.client
@@ -181,6 +224,23 @@ impl Worker {
             .map_err(|error| Error::Protocol(error.to_string()));
         result.and(cleanup)
     }
+    /// 单个候选的取消只结束本次摘要调用，不取消整个Run或后续候选。
+    async fn compress_candidate(
+        &self,
+        input: crate::components::context::Compression,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<Option<Summary>> {
+        let candidate_cancel = cancel.child_token();
+        let application = self.client.application();
+        let work = compress(&application, input, candidate_cancel.clone());
+        await_candidate(
+            work,
+            &cancel,
+            &candidate_cancel,
+            COMPRESSION_ATTEMPT_TIMEOUT,
+        )
+        .await
+    }
     async fn compress_routed(
         &self,
         prepared: &Prepared,
@@ -195,13 +255,7 @@ impl Worker {
                 builder: builder.clone(),
                 model: model.clone(),
             };
-            match crate::components::context::compress(
-                &self.client.application(),
-                input,
-                cancel.clone(),
-            )
-            .await
-            {
+            match self.compress_candidate(input, cancel.clone()).await {
                 Ok(value) => return Ok(value),
                 Err(error) if retry_task_model(&error) => {
                     first_error.get_or_insert(error);
@@ -229,15 +283,9 @@ impl Worker {
         })
         .await?;
         let compression_cancel = self.cancel.child_token();
-        let summary = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            self.compress_routed(&prepared, compression_cancel.clone()),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            compression_cancel.cancel();
-            Err(Error::Model("上下文压缩超过30秒".into()))
-        });
+        let summary = self
+            .compress_routed(&prepared, compression_cancel.clone())
+            .await;
         self.send(WorkerEvent::Phase {
             run: self.run,
             state: RunState::Generating,
@@ -858,6 +906,41 @@ mod answer_tests {
         assert!(matches!(
             prepared_output(Answer::Approval { allowed: true }),
             Err(Error::Protocol(_))
+        ));
+    }
+}
+
+#[cfg(test)]
+mod compression_timeout_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn timed_out_candidate_is_cancelled_and_retryable() {
+        let parent = tokio_util::sync::CancellationToken::new();
+        let child = parent.child_token();
+        let work = async {
+            child.cancelled().await;
+            Err(Error::Cancelled)
+        };
+        let error = await_candidate(work, &parent, &child, Duration::from_millis(10))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Model(_)));
+        assert!(retry_task_model(&error));
+    }
+
+    #[tokio::test]
+    async fn parent_cancellation_wins_over_timeout() {
+        let parent = tokio_util::sync::CancellationToken::new();
+        let child = parent.child_token();
+        parent.cancel();
+        let work = async {
+            child.cancelled().await;
+            Err(Error::Cancelled)
+        };
+        assert!(matches!(
+            await_candidate(work, &parent, &child, Duration::from_secs(30)).await,
+            Err(Error::Cancelled)
         ));
     }
 }

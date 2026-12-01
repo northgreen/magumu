@@ -50,8 +50,9 @@
 - 工具进度只发布进入既有有界展示前缀的增量；前缀饱和后的空变化不制造
   新事件或Snapshot恢复。完整stdout及工具终态仍由原ToolResult路径提交。
 - summary与显式historian使用AgentSettings的独立TaskModel路由；所有候选
-  使用各自模型预算和同一受管客户端。仅生成失败进入显式fallback，取消、授权、
-  预算与协议错误保留类型；完整原文及原错误进入既有Journal路径
+  使用各自模型预算和同一受管客户端。前台摘要每个候选单独等待30秒，超时按
+  生成失败进入显式fallback；取消、授权、预算与协议错误保留类型；完整原文
+  及原错误进入既有Journal路径
 - `runner/engine.rs`：执行事实、请求快照、上下文准备、摘要提交和终态转换
 - `runner/policy.rs`：实时权限和归属检查、授权提问、委派上限及历史访问
 - `capability/`：独立agent.capabilities/v1组件、显式成员及唯一有界展开器。
