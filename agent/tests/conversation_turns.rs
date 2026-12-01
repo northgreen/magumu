@@ -13,12 +13,23 @@ proptest! {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all().build().unwrap();
         runtime.block_on(tokio::task::LocalSet::new().run_until(
-            scenario(text, rounds),
+            scenario(text, rounds, false),
+        ));
+    }
+
+    #[test]
+    fn inherited_role_reads_real_content_and_recovers(
+        text in "[a-zA-Z一-龥][a-zA-Z0-9 一-龥]{0,96}",
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap();
+        runtime.block_on(tokio::task::LocalSet::new().run_until(
+            scenario(format!("text: {text}"), 1, true),
         ));
     }
 }
 
-async fn scenario(text: String, rounds: usize) {
+async fn scenario(text: String, rounds: usize, inherited: bool) {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("evidence"), &text).unwrap();
     let mut script = VecDeque::new();
@@ -42,6 +53,20 @@ async fn scenario(text: String, rounds: usize) {
     let path = root.path().join("journal.jsonl");
     let (journal, snapshot) = Journal::open(&path).unwrap();
     let mut config = Config::demo();
+    if inherited {
+        config = Config::parse(
+            &serde_json::json!({
+                "providers": [],
+                "roles": [
+                    {"name": "base", "tools": ["fs.read", "fs.patch"]},
+                    {"name": "implementer", "extends": "base",
+                        "disabled_tools": ["fs.patch"]}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
     // 固定两次生成的身份测试使用独立窗口，摘要另由上下文测试覆盖。
     config.agent.context_limit = 1_000_000;
     let client = start(

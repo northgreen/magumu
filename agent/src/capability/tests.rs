@@ -1,5 +1,31 @@
 //! 选择图、撤权、候选发布及恢复的独立确定性回归。
 use super::*;
+use proptest::prelude::*;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+    #[test]
+    fn disabled_group_survives_inactive_state_and_filters_direct_tools(
+        name in "user[.][a-z]{1,12}",
+    ) {
+        let directory = Directory::new(&[definition(
+            &name, vec![Member::Tool("fs.read".into())],
+        )]).unwrap();
+        let mut role = role(&[], &["fs.read", "fs.list"]);
+        role.disabled_capabilities.push(name.clone());
+        for active in [true, false] {
+            {
+                let mut state = directory.0.borrow_mut();
+                let entry = state.entries.get_mut(&name).unwrap();
+                entry.approved = active;
+                entry.live = active;
+            }
+            let selection = directory.resolve(&role).unwrap();
+            prop_assert!(!selection.contains("fs.read"));
+            prop_assert!(selection.contains("fs.list"));
+        }
+    }
+}
 
 fn definition(name: &str, members: Vec<Member>) -> Definition {
     Definition {

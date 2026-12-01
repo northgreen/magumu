@@ -30,12 +30,32 @@ pub(super) fn resolve(
 ) -> Result<Selection> {
     expand(entries, tools, groups, true)
 }
-pub(super) fn resolve_live(
+pub(super) fn resolve_role(
     entries: &BTreeMap<String, Entry>,
-    tools: &[String],
-    groups: &[String],
+    role: &Role,
+    strict: bool,
 ) -> Result<Selection> {
-    expand(entries, tools, groups, false)
+    let mut selection = expand(entries, &role.tools, &role.capabilities, strict)?;
+    if role.disabled_tools.is_empty() && role.disabled_capabilities.is_empty() {
+        return Ok(selection);
+    }
+    // 禁组按声明内容过滤；撤权后仍须阻止直接选中的同名工具。
+    let mut exclusions = entries.clone();
+    for entry in exclusions.values_mut() {
+        entry.approved = true;
+        entry.live = true;
+        entry.pending = false;
+    }
+    let excluded = expand(
+        &exclusions,
+        &role.disabled_tools,
+        &role.disabled_capabilities,
+        true,
+    )?;
+    selection
+        .tools
+        .retain(|tool| !excluded.contains(&tool.name));
+    Ok(selection)
 }
 fn expand(
     entries: &BTreeMap<String, Entry>,

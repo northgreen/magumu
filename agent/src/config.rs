@@ -13,6 +13,8 @@ pub mod external;
 mod model_prompts;
 mod providers;
 pub(crate) mod retry;
+/// 角色声明、继承解析及来源检视。
+pub mod roles;
 pub use retry::RetryRule;
 pub mod retrieval;
 mod schema;
@@ -48,6 +50,12 @@ pub struct Role {
     #[schemars(transform = schema::role_tools)]
     #[serde(default)]
     pub tools: Vec<String>,
+    /// 最终展开后移除的精确工具名；历史缺省为空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_tools: Vec<String>,
+    /// 禁用组展开出的全部工具，含其他来源选中的同名工具。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_capabilities: Vec<String>,
     /// 精确能力名；与 tools 有序合并，工具选择仍受权限位和任务上限裁剪。
     #[serde(default)]
     #[schemars(extend("examples" = [["builtin.read", "user.review"]]))]
@@ -120,20 +128,23 @@ impl Role {
             ));
         }
         crate::permission::CompiledRules::compile(&self.permissions)?;
-        let mut unique = BTreeSet::new();
-        if self.capabilities.iter().any(|name| {
-            name.is_empty()
-                || name.trim() != name
-                || name.chars().any(char::is_control)
-                || !unique.insert(name)
-        }) {
-            return Err(Error::Configuration(
-                "empty or duplicate role capability".into(),
-            ));
-        }
-        unique.clear();
-        if self.tools.iter().any(|t| t.is_empty() || !unique.insert(t)) {
-            return Err(Error::Configuration("empty or duplicate role tool".into()));
+        for names in [
+            &self.capabilities,
+            &self.disabled_capabilities,
+            &self.tools,
+            &self.disabled_tools,
+        ] {
+            let mut unique = BTreeSet::new();
+            if names.iter().any(|name| {
+                name.is_empty()
+                    || name.trim() != name
+                    || name.chars().any(char::is_control)
+                    || !unique.insert(name)
+            }) {
+                return Err(Error::Configuration(
+                    "invalid or duplicate role selection".into(),
+                ));
+            }
         }
         Ok(())
     }

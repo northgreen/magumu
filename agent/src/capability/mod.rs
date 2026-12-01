@@ -274,7 +274,7 @@ impl Directory {
     }
     /// tools 先于 capabilities；深度优先、稳定去重并保存每条来源链。
     pub fn resolve(&self, role: &Role) -> Result<Selection> {
-        resolver::resolve_live(&self.0.borrow().entries, &role.tools, &role.capabilities)
+        resolver::resolve_role(&self.0.borrow().entries, role, false)
     }
     /// 可信发布精确候选版本；批准前完整校验，失败保留原状态。
     /// 此 Rust 句柄只由宿主保存，普通扩展协议没有 approve 方法。
@@ -397,11 +397,7 @@ pub fn validate_config(
         }
     }
     for role in roles {
-        resolver::resolve(
-            &directory.0.borrow().entries,
-            &role.tools,
-            &role.capabilities,
-        )?;
+        resolver::resolve_role(&directory.0.borrow().entries, role, true)?;
     }
     Ok(())
 }

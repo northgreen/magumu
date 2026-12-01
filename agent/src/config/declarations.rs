@@ -46,6 +46,8 @@ pub struct AgentSettings {
     pub historian: magumu_knowledge::TaskModel,
     /// 启动角色；最终合成必须至少一个，权限仍由 Role::validate 检查。
     #[schemars(length(min = 1))]
+    #[schemars(with = "Vec<super::roles::RawRole>")]
+    #[serde(serialize_with = "super::roles::serialize_resolved")]
     pub roles: Vec<Role>,
     /// 用户工具组：显式 tool/capability 成员，拒绝未知引用、环和深度超限。
     /// 配置来自可信宿主，初始组已获批准；动态组件只可提交待批准候选。
@@ -267,6 +269,7 @@ impl<'de> serde::Deserialize<'de> for AgentSettings {
     ) -> std::result::Result<Self, D::Error> {
         use serde::de::Error as _;
         let mut document = super::document::deserialize(deserializer)?;
+        super::roles::resolve_document(&mut document).map_err(D::Error::custom)?;
         let metadata =
             crate::model_catalog::resolve_document(&mut document).map_err(D::Error::custom)?;
         let mut settings = Self::deserialize(document).map_err(D::Error::custom)?;
@@ -321,6 +324,8 @@ fn demo_roles() -> Vec<Role> {
     ]);
     vec![
         Role {
+            disabled_tools: vec![],
+            disabled_capabilities: vec![],
             capabilities: vec![],
             permissions: vec![],
             name: "implementer".into(),
@@ -333,6 +338,8 @@ fn demo_roles() -> Vec<Role> {
             confirm_write: true,
         },
         Role {
+            disabled_tools: vec![],
+            disabled_capabilities: vec![],
             capabilities: vec![],
             permissions: vec![],
             name: "reviewer".into(),

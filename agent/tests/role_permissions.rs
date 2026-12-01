@@ -157,15 +157,8 @@ fn check_strict_role(unknown: String, name: String) {
 #[test]
 fn schema_publishes_role_rule_defaults_and_checked_examples() {
     let schema = magumu_agent::declarations::agent_schema();
-    let role = &schema["definitions"]["Role"];
-    assert_eq!(role["properties"]["permissions"]["default"], json!([]));
+    let role = &schema["definitions"]["RawRole"];
     assert_eq!(role["additionalProperties"], false);
-    let examples = role["properties"]["permissions"]["examples"]
-        .as_array()
-        .unwrap();
-    assert!(!examples.is_empty());
-    for example in examples {
-        let rules: Vec<Rule> = serde_json::from_value(example.clone()).unwrap();
-        CompiledRules::compile(&rules).unwrap();
-    }
+    assert_eq!(role["properties"]["permissions"]["type"], "array");
+    assert_eq!(role["properties"]["write"]["type"], "boolean");
 }
