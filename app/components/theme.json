@@ -4,5 +4,5 @@
   "backend_version": 2,
   "path": "theme.lua",
   "target": {"kind": "service", "interface": "ui.theme_provider/v2", "ui": true},
-  "requires": []
+  "requires": ["ui.theme_registry/v1"]
 }

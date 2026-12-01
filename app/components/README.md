@@ -24,7 +24,12 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 `tool-presenter.json`提供初始fs.read代次的只读屏幕展示，支持Compact/Detail，不重新读取文件；卸载后回退到内置行号/高亮。它通过 `ui.tool_binding_66732e72656164_1/v2` 获得签发的只读绑定，不获得工具execute。已替换该工具时，需按真实ToolSpec同步修改清单和脚本中的generation。完整契约见[工具展示接口](../../tui/TOOL_PRESENTERS.md)
 
-`scene.json`使用保留式节点创建自定义布局，只声明高亮组；`theme.json`独立提供配色数据，两者可以分别加载/卸载。主题接口为 `ui.theme_provider/v2.snapshot() -> Theme`，直接返回名义Record，无requires，不持有主题控制入口。主机在配色提供者变更时编译并提交主题，错误保留上一份有效配色；完整协议见[Surface显示树](../../tui/SCENE.md)
+`scene.json` 使用保留式节点创建布局并声明高亮组。
+`theme.json` 独立提供配色，激活时通过已声明的
+`ui.theme_registry/v1` 注册 `example-theme`，配色使用名义 Record。
+加载后用 `/theme select example-theme` 显式选择；卸载会撤销该注册，
+选中的主题退役时回到 Mocha。两者的内容与配色可分别管理，
+完整协议见 [Surface 显示树](../../tui/SCENE.md)。
 
 也可以把清单对象放进应用配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":3}`声明内部工厂协议，由Provider按名称选择，完整示例见[Provider指南](../PROVIDERS.md)
 
