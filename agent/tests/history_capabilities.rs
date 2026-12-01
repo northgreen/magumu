@@ -93,42 +93,33 @@ async fn exercise_seed(
         initial,
     )
     .unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "专项验收".into(),
-            acceptance: "证据".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent: 1,
-            revision: 0,
+            text: "专项验收\n证据".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
-    let snapshot = wait(&client, task).await;
+    let snapshot = wait(&client, turn).await;
     client.shutdown().await.unwrap();
     snapshot
 }
 
-async fn wait(client: &Client, task: Id) -> Snapshot {
+async fn wait(client: &Client, turn: Id) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {
             let snapshot = client.snapshot().await.unwrap();
             if matches!(
-                snapshot.tasks[&task].state,
-                TaskState::AwaitingReview | TaskState::Failed
+                snapshot.turns[&turn].execution.state,
+                TaskState::Completed | TaskState::Failed
             ) {
                 assert_eq!(
-                    snapshot.tasks[&task].state,
-                    TaskState::AwaitingReview,
+                    snapshot.turns[&turn].execution.state,
+                    TaskState::Completed,
                     "{:?}",
-                    snapshot.tasks[&task].error
+                    snapshot.turns[&turn].execution.error
                 );
                 return snapshot;
             }
@@ -323,9 +314,9 @@ fn orphan_audit(snapshot: &mut Snapshot, foreign: bool) {
         Run {
             id: 19,
             agent: owner,
-            // CreateTask 的真实 ID；同 Task 关系不能替代消息来源证据。
+            // SendMessage 的真实轮次 ID；同主体关系仍须消息来源证据。
             task: 3,
-            subject: ExecutionSubject::Task(3),
+            subject: ExecutionSubject::ConversationTurn(3),
             lease: 0,
             state: RunState::Completed,
             prompt: String::new(),

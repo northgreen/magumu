@@ -118,21 +118,12 @@ fn providers(endpoint: &str, failover: bool) -> Vec<ProviderConfig> {
         .collect()
 }
 
-async fn run_task(client: &Client, agent: Id, label: &str) -> Snapshot {
-    let task = client
-        .command(Command::CreateTask {
-            title: label.into(),
-            acceptance: "local Responses".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+async fn run_turn(client: &Client, agent: Id, label: &str) -> Snapshot {
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: format!("{label}\nlocal Responses"),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -142,10 +133,10 @@ async fn run_task(client: &Client, agent: Id, label: &str) -> Snapshot {
             let snapshot = client.snapshot().await.unwrap();
             if snapshot.agents[&agent].current.is_none() {
                 assert_eq!(
-                    snapshot.tasks[&task].state,
-                    TaskState::AwaitingReview,
+                    snapshot.turns[&turn].execution.state,
+                    TaskState::Completed,
                     "{:?}",
-                    snapshot.tasks[&task].error
+                    snapshot.turns[&turn].execution.error
                 );
                 return snapshot;
             }
@@ -224,7 +215,7 @@ async fn scenario(failover: bool) {
         })
         .await
         .unwrap();
-    let first = run_task(&client, agent, "first").await;
+    let first = run_turn(&client, agent, "first").await;
     let session = first.agents[&agent].session;
     let original = first.sessions[&session]
         .messages
@@ -240,7 +231,7 @@ async fn scenario(failover: bool) {
             .await
             .unwrap();
     }
-    let state = run_task(&client, agent, "second").await;
+    let state = run_turn(&client, agent, "second").await;
     assert_eq!(state.agents.len(), 1);
     assert_eq!(
         state.agents[&agent].model,

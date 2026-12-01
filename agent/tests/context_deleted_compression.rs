@@ -75,19 +75,19 @@ fn seed(root: &std::path::Path) -> Snapshot {
     snapshot
 }
 
-async fn wait_for(client: &Client, task: Option<Id>) -> Snapshot {
+async fn wait_for(client: &Client, turn: Option<Id>) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut events = client.subscribe();
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if let Some(task) = task {
+            if let Some(turn) = turn {
                 assert_ne!(
-                    snapshot.tasks[&task].state,
+                    snapshot.turns[&turn].execution.state,
                     TaskState::Failed,
                     "{:?}",
-                    snapshot.tasks[&task].error
+                    snapshot.turns[&turn].execution.error
                 );
-                if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+                if snapshot.turns[&turn].execution.state == TaskState::Completed {
                     return snapshot;
                 }
             } else if !snapshot.sessions[&2].recovery.compartments.is_empty() {
@@ -119,31 +119,22 @@ async fn exercise(explicit: bool) {
     config.context_limit = 33000;
     config.output_reserve = 2000;
     let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
-    let task = if explicit {
+    let turn = if explicit {
         client
             .command(Command::Compress { agent: 1 })
             .await
             .unwrap();
         None
     } else {
-        let task = client
-            .command(Command::CreateTask {
-                title: "compress".into(),
-                acceptance: "capture".into(),
-                parent: None,
-                dependencies: vec![],
-            })
-            .await
-            .unwrap();
-        client
-            .command(Command::Assign {
-                task,
+        let turn = client
+            .command(Command::SendMessage {
                 agent: 1,
-                revision: 0,
+                text: "compress\ncapture".into(),
+                blocks: vec![],
             })
             .await
             .unwrap();
-        Some(task)
+        Some(turn)
     };
     // 即使发布失败也先检查实际输入，不能用最终错误掩盖正文已发出。
     let result = tokio::time::timeout(Duration::from_secs(10), async {
@@ -162,7 +153,7 @@ async fn exercise(explicit: bool) {
             .contains("DELETED_COMPRESSION_SECRET")),
         "deleted body was sent to model before publication"
     );
-    let result = wait_for(&client, task).await;
+    let result = wait_for(&client, turn).await;
     tokio::time::timeout(Duration::from_secs(5), server)
         .await
         .unwrap_or_else(|_| {
@@ -381,24 +372,15 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
                 snapshot,
             )
             .unwrap();
-            let task = client
-                .command(Command::CreateTask {
-                    title: "prefix budget".into(),
-                    acceptance: "keep sources".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+            let turn = client
+                .command(Command::SendMessage {
                     agent: 1,
-                    revision: 0,
+                    text: "prefix budget\nkeep sources".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
-            let finished = wait_for(&client, Some(task)).await;
+            let finished = wait_for(&client, Some(turn)).await;
             assert_eq!(requests.borrow().len(), 3);
             tokio::time::timeout(Duration::from_secs(5), server)
                 .await
@@ -406,7 +388,7 @@ async fn summary_prefix_history_obeys_budget_and_preserves_absolute_sources() {
                 .unwrap();
             assert_eq!(finished.sessions[&2].summaries.len(), 1);
             let published = &finished.sessions[&2].summaries[0];
-            // Worker 追加任务 user 消息后，闭合后缀末端随之推进一条。
+            // Worker 追加轮次 user 消息后，闭合后缀末端随之推进一条。
             assert_eq!((published.start, published.end), (4, 12));
             let captured = requests.borrow().clone();
             assert_eq!(captured.len(), 3);

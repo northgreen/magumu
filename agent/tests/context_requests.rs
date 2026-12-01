@@ -76,21 +76,12 @@ fn config() -> Config {
     config
 }
 
-async fn run_task(client: &Client) -> Snapshot {
-    let task = client
-        .command(Command::CreateTask {
-            title: "合成回收验证".into(),
-            acceptance: "真实模型请求".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+async fn run_turn(client: &Client) -> Snapshot {
+    let turn = client
+        .command(Command::SendMessage {
             agent: 1,
-            revision: 0,
+            text: "合成回收验证\n真实模型请求".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -98,14 +89,14 @@ async fn run_task(client: &Client) -> Snapshot {
         let mut events = client.subscribe();
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+            if snapshot.turns[&turn].execution.state == TaskState::Completed {
                 return snapshot;
             }
             assert_ne!(
-                snapshot.tasks[&task].state,
+                snapshot.turns[&turn].execution.state,
                 TaskState::Failed,
                 "{:?}",
-                snapshot.tasks[&task].error
+                snapshot.turns[&turn].execution.error
             );
             events.recv().await.unwrap();
         }
@@ -247,7 +238,7 @@ async fn deleted_source_is_absent_from_public_search_and_local_tool_without_know
                 snapshot,
             )
             .unwrap();
-            let result = run_task(&client).await;
+            let result = run_turn(&client).await;
             {
                 let requests = requests.borrow();
                 assert!(
@@ -317,7 +308,7 @@ async fn local_expand_and_reduce_report_typed_deleted_source_without_knowledge()
                 snapshot,
             )
             .unwrap();
-            let snapshot = run_task(&client).await;
+            let snapshot = run_turn(&client).await;
             assert_eq!(snapshot.tools.len(), 2);
             for tool in &snapshot.tools {
                 assert_eq!(
@@ -343,7 +334,7 @@ async fn stamp_waits_for_idle_boundary_and_restart_expands_without_replay() {
                 vec![ModelEvent::Text("回收已观察".into()), ModelEvent::Finished],
             ]);
             let client = start(config(), models, Tools::default(), journal, snapshot).unwrap();
-            let snapshot = run_task(&client).await;
+            let snapshot = run_turn(&client).await;
             assert!(
                 requests.borrow()[0]
                     .messages
@@ -385,7 +376,7 @@ async fn stamp_waits_for_idle_boundary_and_restart_expands_without_replay() {
                 .unwrap()
                 .last_used_ms = 0;
             let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
-            let snapshot = run_task(&client).await;
+            let snapshot = run_turn(&client).await;
             assert!(
                 !requests.borrow()[0]
                     .messages
@@ -475,7 +466,7 @@ async fn loopback_projection_scenario() {
         seed(root.path(), empty),
     )
     .unwrap();
-    let first = run_task(&client).await;
+    let first = run_turn(&client).await;
     assert!(matches!(
         first.sessions[&2].recovery.operations[0].status,
         ProjectionStatus::Pending
@@ -492,7 +483,7 @@ async fn loopback_projection_scenario() {
         .unwrap()
         .last_used_ms = 0;
     let client = start(config(), models, Tools::default(), journal, recovered).unwrap();
-    let snapshot = run_task(&client).await;
+    let snapshot = run_turn(&client).await;
     let requests = server.await.unwrap();
     let records = snapshot
         .runs

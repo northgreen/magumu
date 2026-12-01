@@ -130,20 +130,11 @@ async fn scenario() {
     let path = root.path().join("journal.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
     let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "continue".into(),
-            acceptance: "observe fallback publication".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent: 1,
-            revision: 0,
+            text: "continue\nobserve fallback publication".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -152,8 +143,8 @@ async fn scenario() {
         loop {
             let snapshot = client.snapshot().await.unwrap();
             if matches!(
-                snapshot.tasks[&task].state,
-                TaskState::AwaitingReview | TaskState::Failed
+                snapshot.turns[&turn].execution.state,
+                TaskState::Completed | TaskState::Failed
             ) {
                 break snapshot;
             }
@@ -163,10 +154,10 @@ async fn scenario() {
     .await
     .unwrap();
     assert_eq!(
-        snapshot.tasks[&task].state,
-        TaskState::AwaitingReview,
+        snapshot.turns[&turn].execution.state,
+        TaskState::Completed,
         "{:?}",
-        snapshot.tasks[&task].error
+        snapshot.turns[&turn].execution.error
     );
     assert_eq!(
         trace.borrow().as_slice(),

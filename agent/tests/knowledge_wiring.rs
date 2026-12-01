@@ -187,39 +187,29 @@ fn seed(root: &Path) -> Snapshot {
     snapshot.sessions.insert(2, session);
     snapshot
 }
-async fn assign(client: &Client) -> Id {
-    let task = client
-        .command(Command::CreateTask {
-            title: "验证知识接线".into(),
-            acceptance: "可观测真实HTTP".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
+async fn send_turn(client: &Client) -> Id {
     client
-        .command(Command::Assign {
-            task,
+        .command(Command::SendMessage {
             agent: 1,
-            revision: 0,
+            text: "验证知识接线\n可观测真实HTTP".into(),
+            blocks: vec![],
         })
         .await
-        .unwrap();
-    task
+        .unwrap()
 }
-async fn complete(client: &Client, task: Id) -> Snapshot {
+async fn complete(client: &Client, turn: Id) -> Snapshot {
     // 多轮真实HTTP、Journal持久化及组件Scope清理共用整场超时。
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut events = client.subscribe();
         loop {
             let snapshot = client.snapshot().await.unwrap();
             assert_ne!(
-                snapshot.tasks[&task].state,
+                snapshot.turns[&turn].execution.state,
                 TaskState::Failed,
                 "{:?}",
-                snapshot.tasks[&task].error
+                snapshot.turns[&turn].execution.error
             );
-            if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+            if snapshot.turns[&turn].execution.state == TaskState::Completed {
                 return snapshot;
             }
             events.recv().await.unwrap();
@@ -271,7 +261,7 @@ async fn pending_knowledge_write_rechecks_live_role_before_mutation() {
                 let mut configuration = config();
                 configuration.roles[0].confirm_write = true;
                 let client = boot(configuration, &url, knowledge, journal, seed(root.path())).await;
-                let task = assign(&client).await;
+                let task = send_turn(&client).await;
                 // 等真实人工批准进入队列，然后在批准前撤去写权限。
                 let interaction = tokio::time::timeout(std::time::Duration::from_secs(10), async {
                     let mut events = client.subscribe();
@@ -311,7 +301,7 @@ async fn pending_knowledge_write_rechecks_live_role_before_mutation() {
                         )
                 }));
                 // 读取仍可执行，实际SQLite中没有被批准等待竞态偷写的条目。
-                let task = assign(&client).await;
+                let task = send_turn(&client).await;
                 let result = complete(&client, task).await;
                 let read = result
                     .tools
@@ -388,7 +378,7 @@ async fn production_visibility(first_get: bool) {
             .await;
             let (journal, _) = Journal::open(&journal_path).unwrap();
             let client = boot(config(), &url, knowledge.clone(), journal, snapshot).await;
-            let task = assign(&client).await;
+            let task = send_turn(&client).await;
             complete(&client, task).await;
             server.await.unwrap();
             client.shutdown().await.unwrap();
@@ -499,7 +489,7 @@ async fn production_visibility(first_get: bool) {
                 snapshot,
             )
             .await;
-            let task = assign(&client).await;
+            let task = send_turn(&client).await;
             let snapshot = complete(&client, task).await;
             server.await.unwrap();
             // 回收前的真实模型请求保留六个完整结果；回收后只读最新搜索结果。
@@ -600,7 +590,7 @@ async fn knowledge_after_idle(
     ])
     .await;
     let client = boot(configuration, &url, knowledge, journal, snapshot).await;
-    let task = assign(&client).await;
+    let task = send_turn(&client).await;
     let snapshot = complete(&client, task).await;
     server.await.unwrap();
     let last = requests.borrow().last().unwrap()["messages"]
@@ -673,7 +663,7 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         .await;
         let (journal, _) = Journal::open(&journal_path).unwrap();
         let client = boot(config(), &url, knowledge.clone(), journal, snapshot).await;
-        let task = assign(&client).await;
+        let task = send_turn(&client).await;
         let snapshot = complete(&client, task).await;
         assert_eq!(snapshot.tools.len(), 2);
         for tool in &snapshot.tools {
@@ -767,12 +757,12 @@ async fn sqlite_tools_cross_session_restart_exact_pages_revocation_and_forgettin
         // 默认reviewer白名单可读取知识，写入仍由实时action权限拒绝。
         let readonly = config();
         let client = boot(readonly, &url, knowledge.clone(), journal, recovered).await;
-        let task = assign(&client).await;
+        let task = send_turn(&client).await;
         let snapshot = complete(&client, task).await;
         let results = snapshot
             .tools
             .iter()
-            .filter(|tool| Some(&tool.run) == snapshot.tasks[&task].attempts.last())
+            .filter(|tool| Some(&tool.run) == snapshot.execution(task).unwrap().attempts.last())
             .filter_map(|tool| tool.output.as_ref())
             .collect::<Vec<_>>();
         assert!(

@@ -118,7 +118,7 @@ async fn observe_retention(historian: bool, keep_a: bool) {
         // 在下一次Prepare前检查发布状态，防止Prepare掩盖Historian漏接线。
         assert_retention(&published.sessions[&2], keep_a, "historian_publication");
     }
-    let snapshot = run_task(&client).await;
+    let snapshot = run_turn(&client).await;
     let requests = tokio::time::timeout(std::time::Duration::from_secs(10), server)
         .await
         .unwrap()
@@ -263,7 +263,7 @@ async fn ctx_reduce_http_defers_until_idle_then_keeps_policy_results_and_journal
             models.clone(),
             Tools::default(), journal, seeded,
         ).unwrap();
-        let deferred = run_task(&client).await;
+        let deferred = run_turn(&client).await;
         assert!(deferred.sessions[&2].recovery.operations.iter().all(|operation| {
             matches!(operation.status, ProjectionStatus::Pending)
         }));
@@ -272,7 +272,7 @@ async fn ctx_reduce_http_defers_until_idle_then_keeps_policy_results_and_journal
         reopened.sessions.get_mut(&2).unwrap().recovery.materialized
             .as_mut().unwrap().last_used_ms = 0;
         let client = start(settings, models, Tools::default(), journal, reopened).unwrap();
-        let snapshot = run_task(&client).await;
+        let snapshot = run_turn(&client).await;
         let requests = tokio::time::timeout(
             std::time::Duration::from_secs(10), server,
         ).await.unwrap().unwrap();

@@ -85,17 +85,17 @@ async fn assign(client: &Client, agent: Id) -> Id {
         .unwrap();
     task
 }
-async fn completed(client: &Client, task: Id) -> Snapshot {
+async fn completed(client: &Client, turn: Id) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let state = client.snapshot().await.unwrap();
             assert_ne!(
-                state.tasks[&task].state,
+                state.turns[&turn].execution.state,
                 TaskState::Failed,
                 "{:?}",
-                state.tasks[&task].error
+                state.turns[&turn].execution.error
             );
-            if state.tasks[&task].state == TaskState::AwaitingReview {
+            if state.turns[&turn].execution.state == TaskState::Completed {
                 return state;
             }
             tokio::task::yield_now().await;
@@ -313,8 +313,15 @@ async fn reclamation_scenario() {
         snapshot,
     )
     .unwrap();
-    let task = assign(&client, 1).await;
-    let mut snapshot = completed(&client, task).await;
+    let turn = client
+        .command(Command::SendMessage {
+            agent: 1,
+            text: "inspect task\nno replay".into(),
+            blocks: vec![],
+        })
+        .await
+        .unwrap();
+    let mut snapshot = completed(&client, turn).await;
     client.shutdown().await.unwrap();
     let session = snapshot.sessions.get_mut(&2).unwrap();
     synchronize(session).unwrap();

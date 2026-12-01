@@ -163,20 +163,11 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
                 })
                 .await
                 .unwrap();
-            let task = client
-                .command(Command::CreateTask {
-                    title: "定点读取后续写".into(),
-                    acceptance: "精确补丁".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+            let turn = client
+                .command(Command::SendMessage {
                     agent,
-                    revision: 0,
+                    text: "定点读取后续写\n精确补丁".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -184,8 +175,8 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
                 loop {
                     let snapshot = client.snapshot().await.unwrap();
                     if matches!(
-                        snapshot.tasks[&task].state,
-                        TaskState::AwaitingReview | TaskState::Failed
+                        snapshot.turns[&turn].execution.state,
+                        TaskState::Completed | TaskState::Failed
                     ) {
                         break snapshot;
                     }
@@ -195,10 +186,10 @@ async fn real_model_http_continuation_rebuilds_original_before_exact_patch() {
             .await
             .unwrap();
             assert_eq!(
-                snapshot.tasks[&task].state,
-                TaskState::AwaitingReview,
+                snapshot.turns[&turn].execution.state,
+                TaskState::Completed,
                 "{:?}",
-                snapshot.tasks[&task].error
+                snapshot.turns[&turn].execution.error
             );
             let pages = server.await.unwrap();
             assert!(pages >= 6, "实际HTTP经过多页续读");
