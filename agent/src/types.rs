@@ -484,6 +484,9 @@ pub struct Mail {
 /// 用户插话的持久交付记录；run 为空且 delivered 为假表示待发送。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Interjection {
+    /// Actor 已接受撤回；保留正文供命令确认后的编辑器恢复。
+    #[serde(default)]
+    pub withdrawn: bool,
     /// 显式用户附件，交付时沿当前真实 Run 配对。
     #[serde(default)]
     pub blocks: Vec<ContentBlock>,
@@ -803,6 +806,31 @@ pub enum Command {
         /// 用户原文。
         text: String,
     },
+    /// 原子撤回待发输入；省略 ID 时选择最后接受的一项。
+    WithdrawInput {
+        /// 输入所属主体。
+        agent: Id,
+        /// 稳定输入身份。
+        id: Option<Id>,
+    },
+    /// 启动绑定活动主 Run 的只读隔离旁路。
+    StartBtw {
+        /// 主主体身份。
+        agent: Id,
+        /// 旁路问题。
+        text: String,
+    },
+    /// 按稳定 ID 原子修改尚未交付的输入。
+    UpdateInput {
+        /// 输入所属主体。
+        agent: Id,
+        /// 稳定输入身份。
+        id: Id,
+        /// 完整替换正文。
+        text: String,
+        /// 完整替换附件。
+        blocks: Vec<ContentBlock>,
+    },
     /// 温和停止；force 为真时升级取消工具并等待真实排空。
     StopCurrent {
         /// 目标主体。
@@ -1016,6 +1044,9 @@ impl Command {
             Self::ClearSession { .. } => "ClearSession",
             Self::SetSupervisor { .. } => "SetSupervisor",
             Self::Interject { .. } => "Interject",
+            Self::WithdrawInput { .. } => "WithdrawInput",
+            Self::StartBtw { .. } => "StartBtw",
+            Self::UpdateInput { .. } => "UpdateInput",
             Self::StopCurrent { .. } => "StopCurrent",
             Self::CancelCurrent { .. } => "CancelCurrent",
             Self::CreateWorkspace { .. } => "CreateWorkspace",

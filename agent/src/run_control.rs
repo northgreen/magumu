@@ -10,6 +10,29 @@ impl Engine {
         text: String,
         blocks: Vec<ContentBlock>,
     ) -> Result<Id> {
+        if self.active_input_run(agent).is_some() {
+            return self.interject_content(agent, text, blocks);
+        }
+        self.queue_message(agent, text, blocks)
+    }
+
+    /// 将普通消息加入调度 FIFO；终态降级走同一入口。
+    pub(crate) fn queue_message(
+        &mut self,
+        agent: Id,
+        text: String,
+        blocks: Vec<ContentBlock>,
+    ) -> Result<Id> {
+        self.queue_message_with_id(agent, text, blocks, None)
+    }
+
+    pub(crate) fn queue_message_with_id(
+        &mut self,
+        agent: Id,
+        text: String,
+        blocks: Vec<ContentBlock>,
+        accepted: Option<Id>,
+    ) -> Result<Id> {
         if text.trim().is_empty() && blocks.is_empty() {
             return Err(Error::InvalidArguments("消息内容为空".into()));
         }
@@ -23,7 +46,7 @@ impl Engine {
             .get(&agent)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
         let session = owner.session;
-        let id = self.id();
+        let id = accepted.unwrap_or_else(|| self.id());
         self.snapshot.turns.insert(
             id,
             ConversationTurn {
@@ -114,6 +137,9 @@ impl Engine {
     }
 
     pub(crate) fn interject(&mut self, agent: Id, text: String) -> Result<Id> {
+        if self.active_input_run(agent).is_none() {
+            return self.queue_message(agent, text, vec![]);
+        }
         self.interject_content(agent, text, vec![])
     }
     fn interject_content(
@@ -135,7 +161,7 @@ impl Engine {
             .snapshot
             .interjections
             .iter()
-            .filter(|item| item.agent == agent && !item.delivered)
+            .filter(|item| item.agent == agent && !item.delivered && !item.withdrawn)
             .count()
             >= 128
         {
@@ -149,6 +175,7 @@ impl Engine {
             .filter(|run| self.controls.contains_key(run));
         let id = self.id();
         self.snapshot.interjections.push(Interjection {
+            withdrawn: false,
             blocks,
             id,
             agent,
@@ -260,7 +287,9 @@ impl Engine {
         let session = self.snapshot.subject(execution.agent).unwrap().session;
         let state = self.snapshot.sessions.get_mut(&session).unwrap();
         for item in &mut self.snapshot.interjections {
-            if item.run != Some(run) || item.session != session || item.delivered {
+            if item.run != Some(run) || item.session != session
+                || item.delivered || item.withdrawn
+            {
                 continue;
             }
             let mut message = Message::text("user", item.text.clone());

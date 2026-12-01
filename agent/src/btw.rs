@@ -1,0 +1,127 @@
+//! btw 的执行硬边界与绑定父会话的状态/反馈工具。
+use crate::coordinator::Engine;
+use crate::*;
+use serde_json::json;
+
+/// 只接收已核验的内置读取路径，扩展声明 Read 无法获得旁路能力。
+pub(crate) fn verified_read(spec: &ToolSpec) -> bool {
+    spec.permission == Permission::Read
+        && matches!(
+            spec.name.as_str(),
+            "fs.read"
+                | "fs.list"
+                | "fs.search"
+                | "history.read"
+                | "history.search"
+                | "tools.list"
+                | "tools.capabilities"
+        )
+}
+
+pub(crate) fn feedback_spec() -> ToolSpec {
+    ToolSpec {
+        name: "btw.parent".into(),
+        description: "查询绑定主会话的当前状态与后续消息；可附带反馈正文。目标由宿主固定。".into(),
+        input: json!({
+            "type": "object", "properties": {
+                "feedback": {"type": "string", "maxLength": 8192}
+            }, "additionalProperties": false
+        }),
+        output: json!({"type": "object"}),
+        generation: 0,
+        permission: Permission::Read,
+        parallel: false,
+        default_policy: None,
+    }
+}
+
+impl Engine {
+    pub(crate) fn check_btw_tool(&self, run: Id, spec: &ToolSpec) -> Result<()> {
+        let Some(domain) = self
+            .snapshot
+            .subagents
+            .get(&run)
+            .filter(|domain| domain.read_only)
+        else {
+            return Ok(());
+        };
+        if !verified_read(spec) && *spec != feedback_spec() {
+            return Err(Error::PermissionDenied("btw 仅授予核验读取工具".into()));
+        }
+        let parent = self
+            .controls
+            .get(&domain.parent_run)
+            .ok_or(Error::Cancelled)?;
+        let child = self.controls.get(&run).ok_or(Error::Cancelled)?;
+        if parent.cancel.is_cancelled()
+            || parent.stop.is_cancelled()
+            || child.cancel.is_cancelled()
+            || child.stop.is_cancelled()
+        {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn btw_parent(
+        &mut self,
+        run: Id,
+        call: &ToolCall,
+    ) -> Result<crate::runner::Authorization> {
+        let domain = self
+            .snapshot
+            .subagents
+            .get(&run)
+            .filter(|domain| domain.read_only)
+            .ok_or_else(|| Error::PermissionDenied("btw.parent 仅属于隔离旁路".into()))?;
+        let parent = &self.snapshot.runs[&domain.parent_run];
+        let owner = self.snapshot.subject(parent.agent).unwrap();
+        let (agent, session, child) = (owner.id, owner.session, domain.agent.id);
+        let state = format!("{:?}", parent.state);
+        let messages = self.snapshot.sessions[&session]
+            .messages
+            .iter()
+            .rev()
+            .take(8)
+            .map(|message| {
+                json!({
+                    "role": message.role,
+                    "text": message.content.chars().take(1024).collect::<String>(),
+                })
+            })
+            .collect::<Vec<_>>();
+        if let Some(text) = call.arguments["feedback"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+        {
+            let id = self.id();
+            self.snapshot.mail.push(Mail {
+                id,
+                from: child,
+                to: agent,
+                task: None,
+                reply_to: None,
+                text: format!("btw Run {run} 反馈：{text}"),
+            });
+            self.publish(EventKind::Changed);
+        }
+        Ok(crate::runner::Authorization::Special(json!({
+            "agent": agent, "session": session,
+            "state": state, "recent_messages_newest_first": messages,
+        })))
+    }
+
+    /// 任一授权修订均回收旁路，后续可按新权限重新创建。
+    pub(crate) fn cancel_btw_on_policy_change(&self) {
+        for domain in self
+            .snapshot
+            .subagents
+            .values()
+            .filter(|domain| domain.read_only && !domain.drained)
+        {
+            if let Some(control) = self.controls.get(&domain.run) {
+                control.cancel.cancel();
+            }
+        }
+    }
+}

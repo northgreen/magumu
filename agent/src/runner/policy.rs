@@ -11,6 +11,13 @@ use tokio::sync::oneshot;
 impl Engine {
     /// 等批准、等锁和异步准备之后均需复核，拒绝排队期间已撤权或已被替换的调用
     pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
+        self.check_btw_tool(run, spec)?;
+        if *spec == crate::btw::feedback_spec()
+            && self.snapshot.subagents.get(&run)
+                .is_some_and(|domain| domain.read_only)
+        {
+            return Ok(());
+        }
         if spec.name == "task_complete" {
             self.check_task_completion(run)?;
             if *spec != crate::task_completion::spec()
@@ -118,6 +125,13 @@ impl Engine {
             spec.permission = Permission::Write;
         }
         crate::schema::validate(&spec.input, &call.arguments)?;
+        if spec.name == "btw.parent" {
+            self.check_btw_tool(run, &spec)?;
+            if spec != crate::btw::feedback_spec() {
+                return Err(Error::PermissionDenied("btw 工具代次无效".into()));
+            }
+            return self.btw_parent(run, &call);
+        }
         if let Err(error) = self
             .check_tool_authority(run, &spec)
             .and_then(|()| self.check_permission_path(run, &spec, &call))

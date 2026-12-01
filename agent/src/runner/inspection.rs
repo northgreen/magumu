@@ -101,6 +101,12 @@ impl Engine {
         }) {
             tools.push(crate::task_completion::spec());
         }
+        if self.snapshot.subagents.values().any(|domain| {
+            domain.agent.id == agent.id && domain.read_only
+        }) {
+            tools.retain(crate::btw::verified_read);
+            tools.push(crate::btw::feedback_spec());
+        }
         Ok(tools)
     }
     /// 实时数据在尾部，预览不为尚未创建的Task/Run伪造数值身份。
@@ -145,8 +151,16 @@ impl Engine {
                     .unwrap_or_else(|| "普通会话；执行身份将在发送时确定".into())
             });
         let run = run.map_or_else(|| "尚未创建，实际发送时确定".into(), |id| id.to_string());
+        let identity = self.snapshot.subagents.values()
+            .find(|domain| domain.agent.id == agent.id && domain.read_only)
+            .map(|domain| format!(
+                "你是 btw 只读旁路；父 Run {}。创建时上下文已冻结；\
+                 通过 btw.parent 查询后续及反馈，主线独立继续执行。",
+                domain.parent_run,
+            )).unwrap_or_default();
         [
             format!("Agent {} role {}", agent.name, agent.role),
+            identity,
             task,
             format!("Current Run ID: {run}"),
             format!("Incoming messages:\n{mail}"),

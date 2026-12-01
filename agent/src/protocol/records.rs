@@ -123,13 +123,15 @@ wire_struct!(tool_execution, ToolExecution, "agent.tool_execution", {
     error: Option<Error>, progress: String, started_ms: u64, finished_ms: Option<u64>,
 });
 identity_field!(crate::capability::Grant);
-wire_struct!(interjection, Interjection, "agent.interjection", version = 2, {
+wire_struct!(interjection, Interjection, "agent.interjection", version = 3, {
+    withdrawn: bool,
     blocks: Vec<ContentBlock>,
     id: Id, agent: Id, session: Id, run: Option<Id>, delivered: bool,
     text: String,
 });
 use crate::subagent::Domain;
-wire_struct!(subagent_domain, Domain, "agent.subagent_domain", {
+wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 2, {
+    read_only: bool,
     parent_run: Id, run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
     max_steps: Option<usize>,
 });

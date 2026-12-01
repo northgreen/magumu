@@ -4,7 +4,7 @@ use crate::{Command, ContentBlock, Error, Id, TaskBudget};
 
 /// 当前 Agent 的显式任务命令语法；`--` 后按原始字节保存。
 pub fn syntax() -> CommandSyntax {
-    let options = [
+    let options: Vec<_> = [
         "max-model-requests",
         "max-input-tokens",
         "max-output-tokens",
@@ -30,6 +30,12 @@ pub fn syntax() -> CommandSyntax {
                 ArgumentSpec::required("delimiter", ArgumentKind::Literal("--".into())),
                 ArgumentSpec::required("body", ArgumentKind::RawTail { attachments: false }),
             ],
+            options: options.clone(),
+            placement: OptionPlacement::Prefix,
+        }, Route {
+            arguments: vec![ArgumentSpec::required(
+                "body", ArgumentKind::RawTail { attachments: false },
+            )],
             options,
             placement: OptionPlacement::Prefix,
         }],
@@ -79,6 +85,29 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     proptest! {
+        #[test]
+        fn implicit_body_and_budget_share_completion(
+            body in "[a-z一-龥][a-z一-龥 ]{0,40}",
+            limit in 1u64..1000,
+        ) {
+            for prefix in ["/task".to_owned(),
+                format!("/task --max-tool-calls {limit}")] {
+                let text = format!("{prefix} {body}");
+                let Command::StartTask { title, budget, .. } =
+                    command(&text, 17, vec![]).unwrap()
+                    else { unreachable!() };
+                prop_assert_eq!(title, body.clone());
+                prop_assert_eq!(budget.max_tool_calls,
+                    prefix.contains("--").then_some(limit));
+            }
+            let text = "/task --max-tool";
+            let context = syntax().locate(text, text.len()).unwrap();
+            prop_assert!(context.kinds.contains(&ArgumentKind::Literal(
+                "--max-tool-calls".into(),
+            )));
+            prop_assert!(command("/task", 17, vec![]).is_err());
+            prop_assert!(command("/task -- ", 17, vec![]).is_err());
+        }
         #[test]
         fn raw_tail_preserves_spaces_flags_quotes_and_unicode(
             body in "[a-z一-龥][a-z一-龥 \\\"\\\\-]{0,120}",

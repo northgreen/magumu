@@ -295,6 +295,7 @@ impl crate::coordinator::Engine {
         let approval_matcher =
             ApprovalMatcher::compile(&self.snapshot.approval, &self.snapshot.agents)?;
         self.snapshot.approval.revision = revision;
+        self.cancel_btw_on_policy_change();
         self.permission_matcher = permission_matcher;
         self.approval_matcher = approval_matcher;
         self.publish(EventKind::Changed);

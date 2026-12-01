@@ -47,6 +47,9 @@ impl Settings {
 /// 可检视而非全局可调度的内部执行域；恢复只保留事实。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Domain {
+    /// btw 只读上限由执行层永久收紧。
+    #[serde(default)]
+    pub read_only: bool,
     /// 当前域的模型轮次数上限；子域只能收紧。
     pub max_steps: Option<usize>,
     /// 拥有该域的精确父 Run。
@@ -138,7 +141,7 @@ impl Snapshot {
 }
 
 /// 已在 Actor 边界解析且通过父级准入的内部执行候选。
-struct Candidate {
+pub(crate) struct Candidate {
     owner: Agent,
     role: Role,
     model: String,
@@ -146,6 +149,7 @@ struct Candidate {
     prompt: String,
     depth: usize,
     max_steps: Option<usize>,
+    read_only: bool,
 }
 
 impl Engine {
@@ -155,7 +159,7 @@ impl Engine {
         call: &ToolCall,
     ) -> Result<crate::runner::Authorization> {
         let candidate = self.prepare_subagent(parent_run, call)?;
-        self.spawn_subagent(parent_run, candidate)
+        self.spawn_subagent(parent_run, candidate).map(|(_, answer)| answer)
     }
 
     fn prepare_subagent(&self, parent_run: Id, call: &ToolCall) -> Result<Candidate> {
@@ -268,6 +272,7 @@ impl Engine {
             .ok_or_else(|| Error::InvalidArguments("子任务需要 1..2MiB 正文".into()))?
             .to_owned();
         Ok(Candidate {
+            read_only: false,
             owner,
             role,
             model,
@@ -282,7 +287,7 @@ impl Engine {
         &mut self,
         parent_run: Id,
         candidate: Candidate,
-    ) -> Result<crate::runner::Authorization> {
+    ) -> Result<(Id, crate::runner::Authorization)> {
         let Candidate {
             owner,
             role,
@@ -291,8 +296,16 @@ impl Engine {
             prompt,
             depth,
             max_steps,
+            read_only,
         } = candidate;
-        let parent_role = self.snapshot.roles[&owner.role].clone();
+        let mut parent_role = self.snapshot.roles[&owner.role].clone();
+        if read_only {
+            parent_role.tools = tools.clone();
+            parent_role.capabilities.clear();
+            parent_role.write = false;
+            parent_role.execute = false;
+            parent_role.manage = false;
+        }
         let session = self.id();
         let agent = self.id();
         let task = self.id();
@@ -304,23 +317,33 @@ impl Engine {
             .recovery
             .project
             .clone();
-        self.snapshot.sessions.insert(
-            session,
-            Session {
+        let mut messages = if read_only {
+            self.snapshot.sessions[&owner.session].messages.clone()
+        } else {
+            vec![]
+        };
+        messages.push(message);
+        let mut snapshot_session = Session {
                 id: session,
                 recovery: RecoveryState {
                     project: project.clone(),
                     ..Default::default()
                 },
-                messages: vec![message],
+                messages,
                 summaries: vec![],
                 context_tokens: 0,
                 context_revision: 1,
-            },
-        );
+            };
+        if read_only {
+            let parent = &self.snapshot.sessions[&owner.session];
+            snapshot_session.summaries = parent.summaries.clone();
+            snapshot_session.recovery = parent.recovery.clone();
+            snapshot_session.context_revision = parent.context_revision + 1;
+        }
+        self.snapshot.sessions.insert(session, snapshot_session);
         let child = Agent {
             id: agent,
-            name: format!("subagent:{run}"),
+            name: format!("{}:{run}", if read_only { "btw" } else { "subagent" }),
             role: role.name.clone(),
             model,
             workspace: owner.workspace.clone(),
@@ -372,6 +395,7 @@ impl Engine {
         self.snapshot.subagents.insert(
             run,
             Domain {
+                read_only,
                 max_steps,
                 parent_run,
                 run,
@@ -428,7 +452,31 @@ impl Engine {
             }
         });
         self.publish(EventKind::Changed);
-        Ok(crate::runner::Authorization::Pending(answer))
+        Ok((run, crate::runner::Authorization::Pending(answer)))
+    }
+
+    /// 可信用户入口：异步只读旁路，沿现有子域准入及父取消链启动。
+    pub(crate) fn start_btw(&mut self, agent: Id, prompt: String) -> Result<Id> {
+        let parent = self.active_input_run(agent).ok_or_else(|| {
+            Error::InvalidTransition("btw 需要活动主 Run".into())
+        })?;
+        let owner = &self.snapshot.agents[&agent];
+        let tools = self.snapshot.runs[&parent].tools.iter()
+            .filter(|spec| crate::btw::verified_read(spec))
+            .map(|spec| spec.name.clone()).collect::<Vec<_>>();
+        let call = ToolCall {
+            id: "trusted-btw".into(),
+            name: "subagent".into(),
+            arguments: json!({
+                "role": owner.role, "model": owner.model,
+                "tools": tools, "prompt": prompt,
+            }),
+        };
+        let mut candidate = self.prepare_subagent(parent, &call)?;
+        candidate.read_only = true;
+        let (run, _) = self.spawn_subagent(parent, candidate)?;
+        self.child_answers.remove(&run);
+        Ok(run)
     }
 
     fn subagent_root(&self, mut run: Id) -> Id {

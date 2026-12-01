@@ -28,6 +28,16 @@ pub(super) fn builtin(name: &str) -> S {
     }
     let arguments = match name {
         "/interject" => vec![raw("用户正文")],
+        "/btw" => vec![raw("旁路问题")],
+        "/withdraw" => vec![A::required("ID", K::Integer {
+            min: 1, max: u64::MAX,
+        }).optional()],
+        "/inputs" => vec![A::required("ID", K::Integer {
+            min: 1, max: u64::MAX,
+        }).optional()],
+        "/input-edit" => vec![A::required("ID", K::Integer {
+            min: 1, max: u64::MAX,
+        }), raw("用户正文")],
         "/ctx" => vec![
             values("操作", &["memory", "note", "search", "expand", "reduce"]),
             raw("JSON参数"),

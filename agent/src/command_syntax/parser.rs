@@ -177,10 +177,10 @@ impl State {
     fn options(&self, route: &Route) -> Vec<ArgumentSpec> {
         if self.pending.is_some()
             || !self.options_allowed(route)
-            || route
+            || (route.placement != OptionPlacement::Prefix && route
                 .arguments
                 .get(self.position)
-                .is_some_and(|arg| arg.kind.raw())
+                .is_some_and(|arg| arg.kind.raw()))
         {
             return vec![];
         }
@@ -221,10 +221,19 @@ fn walk(route: &Route, text: &str, tokens: &[Token], complete: bool) -> Result<S
             consume(&mut state, &spec, token, text, complete)?;
             continue;
         }
-        // RawTail wins over --option and quote parsing, including malformed quotes.
+        // 前置选项只在正文开始前解析；正文仍保留原始引号和后续选项。
         if let Some(spec) = route.arguments.get(state.position)
             && spec.kind.raw()
+            && !(route.placement == OptionPlacement::Prefix
+                && state.options_allowed(route)
+                && route.options.iter().any(|o| o.name == token.value))
         {
+            if route.placement == OptionPlacement::Prefix
+                && state.options_allowed(route)
+                && token.value.starts_with("--")
+            {
+                return Err(());
+            }
             consume(&mut state, spec, token, text, complete)?;
             state.position += 1;
             continue;

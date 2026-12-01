@@ -53,7 +53,7 @@ pub(super) fn build(ui: &Ui, agent: Id) -> Vec<NativeBlock> {
         .snapshot
         .interjections
         .iter()
-        .filter(|item| item.agent == agent.id && !item.delivered)
+        .filter(|item| item.agent == agent.id && !item.delivered && !item.withdrawn)
     {
         blocks.push(text(styled_text(&format!(
             "插话 #{} · {}：{}",

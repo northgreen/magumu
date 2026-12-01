@@ -80,7 +80,7 @@ records [
 wire_enum!(file_failure, FileFailure, "agent.file_failure",
 units [InvalidPath, OutsideWorkspace, Missing, Permission, NotRegular],
 tuples [], records []);
-wire_enum!(command, Command, "agent.command", version = 7,
+wire_enum!(command, Command, "agent.command", version = 8,
 units [], tuples [RegisterProvider(provider: Box<ProviderConfig>),
     LoadLua(definition: LuaToolDefinition), UpdateRole(role: Role),
     SetDefaultModel(model: String)],
@@ -99,6 +99,9 @@ records [
     ClearApprovalRules { scope: ApprovalScope },
     RebuildContext { agent: Id }, FlushContext { agent: Id }, CancelCurrent { agent: Id },
     ClearSession { agent: Id }, Interject { agent: Id, text: String },
+    WithdrawInput { agent: Id, id: Option<Id> },
+    StartBtw { agent: Id, text: String },
+    UpdateInput { agent: Id, id: Id, text: String, blocks: Vec<ContentBlock> },
     StopCurrent { agent: Id, force: bool },
     SetSupervisor { agent: Id, enabled: bool },
     CreateWorkspace { root: PathBuf, destination: PathBuf },

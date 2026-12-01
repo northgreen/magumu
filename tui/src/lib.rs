@@ -32,6 +32,7 @@ pub use bindings::Bindings;
 mod render;
 mod scroll_motion;
 mod state;
+mod input_queue;
 mod thinking;
 mod workspace;
 pub use commands::SlashCommand;
@@ -288,7 +289,14 @@ where
             },
             Some(result) = replies.recv() => {
                 let notice = match result {
-                    Ok(id) => format!("Confirmed #{id}"),
+                    Ok((id, withdrawn)) => {
+                        if withdrawn {
+                            let snapshot = bridge.snapshot().await?;
+                            input_queue::restore(&mut ui.state().borrow_mut(),
+                                &snapshot, id)?;
+                        }
+                        format!("Confirmed #{id}")
+                    },
                     Err(error) => {
                         ui.notify_action_failure("agent.command", &error);
                         error.to_string()
@@ -458,7 +466,7 @@ fn display_needs_refresh(
 fn queue_command(
     pending: &mut tokio::task::JoinSet<()>,
     bridge: &components::AgentBridge,
-    completed: &tokio::sync::mpsc::Sender<Result<magumu_agent::Id>>,
+    completed: &tokio::sync::mpsc::Sender<Result<(magumu_agent::Id, bool)>>,
     command: Command,
     agent: Option<magumu_agent::Id>,
 ) {
@@ -466,7 +474,9 @@ fn queue_command(
     let completed = completed.clone();
     while pending.try_join_next().is_some() {}
     pending.spawn_local(async move {
-        let result = submit(&bridge, command, agent).await;
+        let withdrawn = matches!(command, Command::WithdrawInput { .. });
+        let result = submit(&bridge, command, agent).await
+            .map(|id| (id, withdrawn));
         let _ = completed.send(result).await;
     });
 }

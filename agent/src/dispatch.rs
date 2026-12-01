@@ -96,6 +96,11 @@ impl Engine {
             }
             Command::ClearSession { agent } => self.clear_session(agent),
             Command::Interject { agent, text } => self.interject(agent, text),
+            Command::WithdrawInput { agent, id } => self.withdraw_input(agent, id),
+            Command::StartBtw { agent, text } => self.start_btw(agent, text),
+            Command::UpdateInput { agent, id, text, blocks } => {
+                self.update_input(agent, id, text, blocks)
+            }
             Command::StopCurrent { agent, force } => self.stop_current(agent, force),
             Command::ApproveCapability { name, revision } => {
                 let grant = self.capabilities.grant(&name, revision)?;

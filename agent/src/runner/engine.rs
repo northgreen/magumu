@@ -1093,18 +1093,7 @@ impl Engine {
         let Some(control) = self.controls.remove(&run) else {
             return;
         };
-        let mut pending = 0;
-        for item in &mut self.snapshot.interjections {
-            if item.run == Some(run) && !item.delivered {
-                item.run = None;
-                pending += 1;
-            }
-        }
-        if pending > 0 {
-            self.snapshot
-                .notices
-                .push(format!("Run {run} 已结束：{pending} 条插话保留为待发送"));
-        }
+        self.settle_inputs(run);
         let completed = self.snapshot.runs.get(&run).is_some_and(|execution| {
             self.snapshot
                 .tasks

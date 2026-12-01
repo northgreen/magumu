@@ -951,6 +951,17 @@ impl Ui {
             self.keymap_help(rows.join("\n\n"))?;
             return Ok(None);
         }
+        if name == "/inputs" {
+            let agent = self.agent()
+                .ok_or_else(|| Error::Unknown("agent".into()))?.id;
+            let id = words.next().map(|id| id.parse::<Id>())
+                .transpose().map_err(|_| {
+                    Error::InvalidArguments("输入 ID 须为正整数".into())
+                })?;
+            let detail = crate::input_queue::describe(&self.snapshot, agent, id);
+            self.keymap_help(detail)?;
+            return Ok(None);
+        }
         if name == "/buffers" {
             self.open_detail(crate::BufferKind::Buffers, false)?;
             return Ok(None);
@@ -974,6 +985,23 @@ impl Ui {
                     .ok_or_else(|| Error::Unknown("agent".into()))?
                     .id,
                 text: raw_after(&text, &tokens, 1),
+            },
+            "/btw" => Command::StartBtw {
+                agent: self.agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?.id,
+                text: raw_after(&text, &tokens, 1),
+            },
+            "/withdraw" => Command::WithdrawInput {
+                agent: self.agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?.id,
+                id: words.next().map(|id| parse(Some(id))).transpose()?,
+            },
+            "/input-edit" => Command::UpdateInput {
+                agent: self.agent()
+                    .ok_or_else(|| Error::Unknown("agent".into()))?.id,
+                id: parse(words.next())?,
+                text: raw_after(&text, &tokens, 2),
+                blocks: vec![],
             },
             "/rebuild" => Command::RebuildContext {
                 agent: self
@@ -1233,6 +1261,15 @@ impl Ui {
     /// 两条用户消息入口共享显式图片附件及清理路径。
     fn with_user_attachments(&mut self, command: Command) -> Result<Command> {
         let command = match command {
+            Command::UpdateInput { agent, id, text, mut blocks } => {
+                blocks.extend(self.pane().attachments.iter().cloned()
+                    .map(|image| ContentBlock::Image { image }));
+                magumu_agent::attachments::validate_blocks(&blocks)?;
+                self.pane().cancel_attachment_read();
+                self.pane().attachments.clear();
+                self.auto_assign = false;
+                Command::UpdateInput { agent, id, text, blocks }
+            }
             Command::StartTask {
                 agent,
                 title,
