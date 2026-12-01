@@ -1,8 +1,15 @@
 //! 输入查询与 Actor 确认后的恢复；始终定位输入所属 Agent 的 Buffer。
 use crate::Ui;
 use magumu_agent::{ContentBlock, Error, Id, Result, Snapshot, TaskState};
+#[cfg(test)]
+#[path = "input_queue_tests.rs"]
+mod tests;
 
-pub(crate) fn describe(snapshot: &Snapshot, agent: Id, id: Option<Id>) -> String {
+pub(crate) fn describe(
+    snapshot: &Snapshot,
+    agent: Id,
+    id: Option<Id>,
+) -> String {
     let mut rows = vec!["输入队列 · 稳定 ID / 状态 / 附件数 / 正文".into()];
     for item in snapshot
         .interjections
@@ -24,7 +31,8 @@ pub(crate) fn describe(snapshot: &Snapshot, agent: Id, id: Option<Id>) -> String
         ));
     }
     for turn in snapshot.turns.values().filter(|turn| {
-        turn.execution.assigned == Some(agent) && id.is_none_or(|id| id == turn.execution.id)
+        turn.execution.assigned == Some(agent)
+            && id.is_none_or(|id| id == turn.execution.id)
     }) {
         let input = &turn.execution;
         rows.push(format!(
@@ -67,7 +75,9 @@ pub(crate) fn restore(ui: &mut Ui, snapshot: &Snapshot, id: Id) -> Result<()> {
         .desktop
         .buffer_mut(buffer)
         .and_then(|buffer| buffer.content.pane.as_mut())
-        .ok_or_else(|| Error::InvalidTransition("原输入 Buffer 已失效".into()))?;
+        .ok_or_else(|| {
+            Error::InvalidTransition("原输入 Buffer 已失效".into())
+        })?;
     let mut draft = text.clone();
     if !pane.editor.text.is_empty() {
         draft.push('\n');

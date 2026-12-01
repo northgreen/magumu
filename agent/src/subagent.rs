@@ -50,6 +50,9 @@ pub struct Domain {
     /// btw 只读上限由执行层永久收紧。
     #[serde(default)]
     pub read_only: bool,
+    /// btw 创建时冻结的父来源；与子会话同 ordinal 对应。
+    #[serde(default)]
+    pub parent_sources: Vec<SourceRef>,
     /// 当前域的模型轮次数上限；子域只能收紧。
     pub max_steps: Option<usize>,
     /// 拥有该域的精确父 Run。
@@ -111,6 +114,9 @@ impl Snapshot {
                 return Err(Error::Configuration(
                     "内部子域恢复身份或父级绑定无效".into(),
                 ));
+            }
+            if domain.read_only {
+                crate::btw_snapshot::validate_mapping(self, domain)?;
             }
             let mut seen = std::collections::BTreeSet::new();
             let mut current = *id;
@@ -337,7 +343,7 @@ impl Engine {
         if read_only {
             let parent = &self.snapshot.sessions[&owner.session];
             snapshot_session.summaries = parent.summaries.clone();
-            snapshot_session.recovery = parent.recovery.clone();
+            snapshot_session.recovery = crate::btw_snapshot::fork_recovery(parent, session)?;
             snapshot_session.context_revision = parent.context_revision + 1;
         }
         self.snapshot.sessions.insert(session, snapshot_session);
@@ -396,6 +402,10 @@ impl Engine {
             run,
             Domain {
                 read_only,
+                parent_sources: if read_only {
+                    self.snapshot.sessions[&owner.session].recovery.sources
+                        .iter().map(|entry| entry.reference.clone()).collect()
+                } else { vec![] },
                 max_steps,
                 parent_run,
                 run,
@@ -460,9 +470,13 @@ impl Engine {
         let parent = self.active_input_run(agent).ok_or_else(|| {
             Error::InvalidTransition("btw 需要活动主 Run".into())
         })?;
+        let session = self.snapshot.agents[&agent].session;
+        let state = self.snapshot.sessions.get_mut(&session).unwrap();
+        state.recovery.synchronize(session, &state.messages)
+            .map_err(|error| Error::Protocol(format!("btw snapshot: {error:?}")))?;
         let owner = &self.snapshot.agents[&agent];
         let tools = self.snapshot.runs[&parent].tools.iter()
-            .filter(|spec| crate::btw::verified_read(spec))
+            .filter(|spec| self.verified_btw_read(spec))
             .map(|spec| spec.name.clone()).collect::<Vec<_>>();
         let call = ToolCall {
             id: "trusted-btw".into(),

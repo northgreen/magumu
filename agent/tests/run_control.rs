@@ -76,7 +76,9 @@ async fn idle_with_deadline(client: &Client, agent: Id, deadline: Duration) -> S
         let mut events = client.subscribe();
         loop {
             let state = client.snapshot().await.unwrap();
-            if state.agents[&agent].current.is_none() {
+            if state.agents[&agent].current.is_none()
+                && state.agents[&agent].queue.is_empty()
+            {
                 return state;
             }
             events.recv().await.unwrap();
@@ -190,14 +192,20 @@ async fn tools_scenario(stop: bool, force: bool) {
         2
     );
     if stop {
-        assert_eq!(requests.borrow().len(), 1);
+        assert_eq!(requests.borrow().len(), 3);
         assert_eq!(snapshot.turns[&task].execution.state, TaskState::Cancelled);
         assert!(
             snapshot
                 .interjections
                 .iter()
-                .all(|q| q.run.is_none() && !q.delivered)
+                .all(|q| q.delivered && snapshot.turns.contains_key(&q.id))
         );
+        let ordinary = session.messages.iter()
+            .filter(|message| message.role == "user")
+            .map(|message| message.content.as_str()).collect::<Vec<_>>();
+        assert_eq!(ordinary,
+            ["original", "first-interjection", "second-interjection"]);
+        assert_eq!(snapshot.turns.len(), 3);
     } else {
         assert_eq!(snapshot.turns[&task].execution.state, TaskState::Completed);
         let requests = requests.borrow();
@@ -243,21 +251,26 @@ async fn tools_scenario(stop: bool, force: bool) {
 #[tokio::test]
 async fn interjections_follow_complete_parallel_group_once() {
     tokio::task::LocalSet::new()
-        .run_until(tools_scenario(false, false))
+        .run_until(bounded_tools_scenario(false, false))
         .await;
 }
 #[tokio::test]
-async fn gentle_stop_drains_group_and_preserves_pending_interjections() {
+async fn gentle_stop_drains_group_and_transfers_pending_inputs_once() {
     tokio::task::LocalSet::new()
-        .run_until(tools_scenario(true, false))
+        .run_until(bounded_tools_scenario(true, false))
         .await;
 }
 
 #[tokio::test]
 async fn escalation_cancels_active_tools_and_still_pairs_every_call() {
     tokio::task::LocalSet::new()
-        .run_until(tools_scenario(true, true))
+        .run_until(bounded_tools_scenario(true, true))
         .await;
+}
+
+async fn bounded_tools_scenario(stop: bool, force: bool) {
+    tokio::time::timeout(Duration::from_secs(20), tools_scenario(stop, force))
+        .await.expect("运行控制场景须在 20 秒内回收");
 }
 
 #[tokio::test]

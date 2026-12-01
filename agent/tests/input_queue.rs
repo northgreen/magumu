@@ -5,13 +5,15 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 struct Delayed {
+    tool_boundary: bool,
     entered: Rc<tokio::sync::Notify>,
     release: Rc<tokio::sync::Notify>,
     requests: Rc<RefCell<Vec<ModelRequest>>>,
 }
 impl Model for Delayed {
     fn generate(
-        &self, request: ModelRequest,
+        &self,
+        request: ModelRequest,
         events: tokio::sync::mpsc::Sender<ModelEvent>,
         cancel: CancellationToken,
     ) -> LocalFuture<Result<()>> {
@@ -19,6 +21,7 @@ impl Model for Delayed {
         self.requests.borrow_mut().push(request);
         let entered = self.entered.clone();
         let release = self.release.clone();
+        let tool_boundary = self.tool_boundary;
         Box::pin(async move {
             if first {
                 entered.notify_one();
@@ -27,9 +30,23 @@ impl Model for Delayed {
                     _ = cancel.cancelled() => return Err(Error::Cancelled),
                 }
             }
-            events.send(ModelEvent::Text("完成".into())).await
+            if first && tool_boundary {
+                events
+                    .send(ModelEvent::Call(ToolCall {
+                        id: "read-boundary".into(),
+                        name: "fs.list".into(),
+                        arguments: serde_json::json!({"path": "."}),
+                    }))
+                    .await
+                    .map_err(|_| Error::Cancelled)?;
+            }
+            events
+                .send(ModelEvent::Text("完成".into()))
+                .await
                 .map_err(|_| Error::Cancelled)?;
-            events.send(ModelEvent::Finished).await
+            events
+                .send(ModelEvent::Finished)
+                .await
                 .map_err(|_| Error::Cancelled)
         })
     }
@@ -44,12 +61,17 @@ proptest! {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all().build().unwrap();
         runtime.block_on(tokio::task::LocalSet::new().run_until(
-            scenario(prefix, count),
+            async {
+                tokio::time::timeout(Duration::from_secs(20), async {
+                    scenario(prefix.clone(), count, false).await;
+                    scenario(prefix, count, true).await;
+                }).await.expect("输入场景须在 20 秒内排空");
+            },
         ));
     }
 }
 
-async fn scenario(prefix: String, count: usize) {
+async fn scenario(prefix: String, count: usize, tool_boundary: bool) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("journal.jsonl");
     let (journal, snapshot) = Journal::open(&path).unwrap();
@@ -57,38 +79,92 @@ async fn scenario(prefix: String, count: usize) {
     let release = Rc::new(tokio::sync::Notify::new());
     let requests = Rc::new(RefCell::new(vec![]));
     let model: Rc<dyn Model> = Rc::new(Delayed {
-        entered: entered.clone(), release: release.clone(),
+        tool_boundary,
+        entered: entered.clone(),
+        release: release.clone(),
         requests: requests.clone(),
     });
     let mut config = Config::demo();
     config.agent.context_limit = 1_000_000;
-    let client = start(config, BTreeMap::from([("test".into(), model)]),
-        Tools::default(), journal, snapshot).unwrap();
-    let agent = client.command(Command::CreateAgent {
-        name: "输入验证".into(), role: "implementer".into(),
-        model: "test".into(), workspace: root.path().into(),
-    }).await.unwrap();
+    let tools = Tools::default();
+    let _builtins = tools
+        .builtins_with_attachments(AttachmentStore::new(
+            root.path().join("attachments"),
+        ))
+        .unwrap();
+    let client = start(
+        config,
+        BTreeMap::from([("test".into(), model)]),
+        tools,
+        journal,
+        snapshot,
+    )
+    .unwrap();
+    let agent = client
+        .command(Command::CreateAgent {
+            name: "输入验证".into(),
+            role: "implementer".into(),
+            model: "test".into(),
+            workspace: root.path().into(),
+        })
+        .await
+        .unwrap();
     let send = |text: String| Command::SendMessage {
-        agent, text, blocks: vec![],
+        agent,
+        text,
+        blocks: vec![ContentBlock::Text {
+            text: format!("{prefix}附件"),
+        }],
     };
     client.command(send(format!("{prefix}主线"))).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), entered.notified())
-        .await.unwrap();
+        .await
+        .unwrap();
     let mut ids = vec![];
     for index in 0..count {
-        ids.push(client.command(send(format!("{prefix}{index}")))
-            .await.unwrap());
+        ids.push(
+            client
+                .command(send(format!("{prefix}{index}")))
+                .await
+                .unwrap(),
+        );
     }
-    let last = client.command(Command::WithdrawInput {
-        agent, id: None,
-    }).await.unwrap();
+    let last = client
+        .command(Command::WithdrawInput { agent, id: None })
+        .await
+        .unwrap();
     assert_eq!(last, *ids.last().unwrap());
-    assert!(client.command(Command::WithdrawInput {
-        agent, id: Some(last),
-    }).await.is_err());
-    client.command(Command::UpdateInput {
-        agent, id: ids[0], text: format!("{prefix}修改"), blocks: vec![],
-    }).await.unwrap();
+    let withdrawn = client.snapshot().await.unwrap();
+    let withdrawn = withdrawn
+        .interjections
+        .iter()
+        .find(|item| item.id == last)
+        .unwrap();
+    assert_eq!(withdrawn.text, format!("{prefix}{}", count - 1));
+    assert_eq!(
+        withdrawn.blocks,
+        vec![ContentBlock::Text {
+            text: format!("{prefix}附件"),
+        }]
+    );
+    assert!(
+        client
+            .command(Command::WithdrawInput {
+                agent,
+                id: Some(last),
+            })
+            .await
+            .is_err()
+    );
+    client
+        .command(Command::UpdateInput {
+            agent,
+            id: ids[0],
+            text: format!("{prefix}修改"),
+            blocks: vec![],
+        })
+        .await
+        .unwrap();
     let frozen = client.snapshot().await.unwrap();
     assert_eq!(frozen.interjections.len(), count);
     assert_eq!(frozen.turns.len(), 1);
@@ -99,24 +175,55 @@ async fn scenario(prefix: String, count: usize) {
             let snapshot = client.snapshot().await.unwrap();
             if snapshot.agents[&agent].current.is_none()
                 && snapshot.agents[&agent].queue.is_empty()
-            { break snapshot; }
+            {
+                break snapshot;
+            }
             events.recv().await.unwrap();
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let session = snapshot.agents[&agent].session;
-    let users = snapshot.sessions[&session].messages.iter()
+    let users = snapshot.sessions[&session]
+        .messages
+        .iter()
         .filter(|message| message.role == "user")
-        .map(|message| message.content.clone()).collect::<Vec<_>>();
+        .map(|message| message.content.clone())
+        .collect::<Vec<_>>();
     let mut expected = vec![format!("{prefix}主线"), format!("{prefix}修改")];
     expected.extend((1..count - 1).map(|index| format!("{prefix}{index}")));
     assert_eq!(users, expected);
-    assert_eq!(snapshot.turns.len(), count);
-    assert!(client.command(Command::UpdateInput {
-        agent, id: ids[0], text: prefix, blocks: vec![],
-    }).await.is_err());
+    let turn_count = if tool_boundary { 1 } else { count };
+    assert_eq!(snapshot.turns.len(), turn_count);
+    if tool_boundary {
+        let tool = snapshot
+            .tools
+            .iter()
+            .find(|tool| tool.name == "fs.list")
+            .unwrap();
+        assert!(tool.error.is_none());
+        assert!(tool.output.as_ref().unwrap()["entries"].is_array());
+    }
+    assert!(
+        client
+            .command(Command::UpdateInput {
+                agent,
+                id: ids[0],
+                text: prefix,
+                blocks: vec![],
+            })
+            .await
+            .is_err()
+    );
     client.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&path).unwrap();
-    assert_eq!(recovered.turns.len(), count);
-    assert_eq!(recovered.interjections.iter()
-        .filter(|item| item.withdrawn).count(), 1);
+    assert_eq!(recovered.turns.len(), turn_count);
+    assert_eq!(
+        recovered
+            .interjections
+            .iter()
+            .filter(|item| item.withdrawn)
+            .count(),
+        1
+    );
 }

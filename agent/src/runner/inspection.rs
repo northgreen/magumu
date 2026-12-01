@@ -104,7 +104,7 @@ impl Engine {
         if self.snapshot.subagents.values().any(|domain| {
             domain.agent.id == agent.id && domain.read_only
         }) {
-            tools.retain(crate::btw::verified_read);
+            tools.retain(|spec| self.verified_btw_read(spec));
             tools.push(crate::btw::feedback_spec());
         }
         Ok(tools)

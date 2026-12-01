@@ -130,7 +130,9 @@ wire_struct!(interjection, Interjection, "agent.interjection", version = 3, {
     text: String,
 });
 use crate::subagent::Domain;
-wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 2, {
+identity_field!(SourceRef);
+wire_struct!(subagent_domain, Domain, "agent.subagent_domain", version = 3, {
+    parent_sources: Vec<SourceRef>,
     read_only: bool,
     parent_run: Id, run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
     max_steps: Option<usize>,

@@ -52,6 +52,7 @@ pub trait Tool {
     }
 }
 struct Entry {
+    verified_read: bool,
     spec: ToolSpec,
     implementation: Option<Rc<dyn Tool>>,
     component: Rc<tokio::sync::Mutex<Option<composition_host::Service>>>,
@@ -264,6 +265,7 @@ impl Tools {
         registry.entries.insert(
             name.clone(),
             Entry {
+                verified_read: false,
                 spec,
                 implementation: Some(Rc::new(implementation)),
                 component: Rc::new(tokio::sync::Mutex::new(None)),
@@ -430,7 +432,7 @@ impl Tools {
                 Permission::Execute,
             ),
         ] {
-            registrations.push(self.register(
+            let registration = self.register(
                 ToolSpec {
                     default_policy: None,
                     name: name.into(),
@@ -442,9 +444,20 @@ impl Tools {
                     parallel: name != "fs.patch" && name != "process.exec",
                 },
                 Builtin(name, store.clone(), self.application.clone(), Rc::default()),
-            )?);
+            )?;
+            if let Some(entry) = self.registry.borrow_mut().entries.get_mut(name) {
+                entry.verified_read = entry.spec.permission == Permission::Read;
+            }
+            registrations.push(registration);
         }
         Ok(registrations)
+    }
+
+    /// 核验当前注册代次来自宿主内置读取实现，扩展同名声明无此标记。
+    pub(crate) fn verified_read(&self, spec: &ToolSpec) -> bool {
+        self.registry.borrow().entries.get(&spec.name).is_some_and(|entry| {
+            entry.verified_read && entry.spec == *spec
+        })
     }
 }
 pub(crate) fn validate_spec(spec: &ToolSpec) -> Result<()> {

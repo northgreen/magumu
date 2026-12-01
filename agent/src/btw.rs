@@ -4,14 +4,11 @@ use crate::*;
 use serde_json::json;
 
 /// 只接收已核验的内置读取路径，扩展声明 Read 无法获得旁路能力。
-pub(crate) fn verified_read(spec: &ToolSpec) -> bool {
+fn special_read(spec: &ToolSpec) -> bool {
     spec.permission == Permission::Read
         && matches!(
             spec.name.as_str(),
-            "fs.read"
-                | "fs.list"
-                | "fs.search"
-                | "history.read"
+            "history.read"
                 | "history.search"
                 | "tools.list"
                 | "tools.capabilities"
@@ -36,7 +33,16 @@ pub(crate) fn feedback_spec() -> ToolSpec {
 }
 
 impl Engine {
-    pub(crate) fn check_btw_tool(&self, run: Id, spec: &ToolSpec) -> Result<()> {
+    pub(crate) fn verified_btw_read(&self, spec: &ToolSpec) -> bool {
+        self.tools.verified_read(spec)
+            || (spec.generation == 0 && special_read(spec))
+    }
+    pub(crate) fn check_btw_tool(
+        &self,
+        run: Id,
+        spec: &ToolSpec,
+    ) -> Result<()> {
+        self.check_btw_sources(run)?;
         let Some(domain) = self
             .snapshot
             .subagents
@@ -45,8 +51,10 @@ impl Engine {
         else {
             return Ok(());
         };
-        if !verified_read(spec) && *spec != feedback_spec() {
-            return Err(Error::PermissionDenied("btw 仅授予核验读取工具".into()));
+        if !self.verified_btw_read(spec) && *spec != feedback_spec() {
+            return Err(Error::PermissionDenied(
+                "btw 仅授予核验读取工具".into(),
+            ));
         }
         let parent = self
             .controls
@@ -73,23 +81,15 @@ impl Engine {
             .subagents
             .get(&run)
             .filter(|domain| domain.read_only)
-            .ok_or_else(|| Error::PermissionDenied("btw.parent 仅属于隔离旁路".into()))?;
+            .ok_or_else(|| {
+                Error::PermissionDenied("btw.parent 仅属于隔离旁路".into())
+            })?;
         let parent = &self.snapshot.runs[&domain.parent_run];
         let owner = self.snapshot.subject(parent.agent).unwrap();
-        let (agent, session, child) = (owner.id, owner.session, domain.agent.id);
+        let (agent, session, child) =
+            (owner.id, owner.session, domain.agent.id);
         let state = format!("{:?}", parent.state);
-        let messages = self.snapshot.sessions[&session]
-            .messages
-            .iter()
-            .rev()
-            .take(8)
-            .map(|message| {
-                json!({
-                    "role": message.role,
-                    "text": message.content.chars().take(1024).collect::<String>(),
-                })
-            })
-            .collect::<Vec<_>>();
+        let messages = self.btw_recent_messages(session)?;
         if let Some(text) = call.arguments["feedback"]
             .as_str()
             .filter(|text| !text.trim().is_empty())

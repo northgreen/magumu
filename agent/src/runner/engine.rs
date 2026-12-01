@@ -414,6 +414,7 @@ impl Engine {
                 reply,
             } => {
                 let result = (|| {
+                    self.check_btw_sources(run)?;
                     if policy_revision != self.snapshot.approval.revision {
                         return Err(Error::Conflict {
                             expected: policy_revision,
@@ -1005,6 +1006,7 @@ impl Engine {
     }
     /// 只有已确认原文才可进入回收重建；Prepare在提交泵排空前会延后。
     fn prepare_recovery(&mut self, run: Id) -> Result<()> {
+        self.refresh_btw_sources(run)?;
         let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         if self.snapshot.execution(execution.task).unwrap().lease != execution.lease
             || self
