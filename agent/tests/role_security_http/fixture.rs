@@ -62,29 +62,32 @@ async fn serve(
         let model = request["model"].as_str().unwrap().to_owned();
         let count = counts.entry(model.clone()).or_default();
         let output = if *count == 0 && model == "source" && flow == "handoff" {
-            call("agent.handoff", json!({"agent": target}))
+            vec![call("agent.handoff", json!({"agent": target}))]
         } else if *count == 0 && flow == "handoff" {
-            call("fs.read", json!({"path": "secret"}))
+            vec![call("fs.read", json!({"path": "secret"}))]
         } else if *count == 0 {
-            call(
+            vec![call(
                 "process.exec",
                 json!({
                     "program": "/bin/sh",
                     "args": ["-c", "printf effect > sentinel"],
                 }),
-            )
+            )]
         } else {
-            json!({
-                "type": "message",
-                "id": "done",
-                "role": "assistant",
-                "status": "completed",
-                "content": [{
-                    "type": "output_text",
-                    "text": "done",
-                    "annotations": [],
-                }],
-            })
+            vec![
+                json!({
+                    "type": "message",
+                    "id": "done",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "done",
+                        "annotations": [],
+                    }],
+                }),
+                call("task_complete", json!({"summary": "done"})),
+            ]
         };
         *count += 1;
         observed.borrow_mut().push(request);
@@ -92,7 +95,7 @@ async fn serve(
             "type": "response.completed",
             "response": {
                 "status": "completed",
-                "output": [output],
+                "output": output,
             },
         });
         let body = format!("data: {event}\r\n\r\n");
@@ -288,6 +291,10 @@ pub(super) async fn scenario(flow: &'static str) {
         "before"
     );
     client.shutdown().await.unwrap();
+    stop.cancel();
+    server.await.unwrap();
+    // Journal 的存储 owner 由 Application 持有，根关闭后才释放文件锁。
+    app.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&journal_path).unwrap();
     if flow == "handoff" {
         assert_eq!(
@@ -305,9 +312,6 @@ pub(super) async fn scenario(flow: &'static str) {
                 .all(|interaction| interaction.answer.is_some())
         );
     }
-    stop.cancel();
-    server.await.unwrap();
-    app.shutdown().await.unwrap();
 }
 
 async fn create_agent(client: &Client, root: &std::path::Path, role: &str, model: &str) -> Id {

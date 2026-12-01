@@ -277,9 +277,30 @@ async fn review_live_parent_write_revoke_reaches_internal_child() {
                 })
                 .await
                 .unwrap();
-            tokio::time::timeout(Duration::from_secs(10), entered.notified())
+            if tokio::time::timeout(Duration::from_secs(10), entered.notified())
                 .await
-                .unwrap();
+                .is_err()
+            {
+                let snapshot = client.snapshot().await.unwrap();
+                panic!(
+                    "未到达子模型屏障：turns={:?} runs={:?} tools={:?}",
+                    snapshot
+                        .turns
+                        .iter()
+                        .map(|(id, turn)| { (id, &turn.execution.state, &turn.execution.error) })
+                        .collect::<Vec<_>>(),
+                    snapshot
+                        .runs
+                        .values()
+                        .map(|run| { (run.id, &run.state, &run.error) })
+                        .collect::<Vec<_>>(),
+                    snapshot
+                        .tools
+                        .iter()
+                        .map(|tool| { (&tool.name, &tool.state, &tool.error) })
+                        .collect::<Vec<_>>(),
+                );
+            }
             let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
             role.write = false;
             client.command(Command::UpdateRole(role)).await.unwrap();

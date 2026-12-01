@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf};
 
+mod role_ceilings;
+
 /// 协调器分配的业务 ID；具体类型由所在 Agent/Session/Task/Run 字段决定
 pub type Id = u64;
 /// 任务调度和验收状态，不等同于单次 Run 的执行阶段
@@ -134,7 +136,7 @@ pub struct Execution {
     #[serde(default)]
     pub ceiling: Option<Role>,
     /// 模型交接保留的独立角色域，以来源 Run 定址，恢复后继续求交。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "role_ceilings::deserialize")]
     pub handoff_ceilings: BTreeMap<Id, Role>,
 }
 /// 可修订、可交接并要求人工验收的显式业务任务。
