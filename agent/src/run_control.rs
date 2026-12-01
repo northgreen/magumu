@@ -41,6 +41,7 @@ impl Engine {
                     error: None,
                     authority: None,
                     ceiling: None,
+                    handoff_ceilings: Default::default(),
                 },
             },
         );

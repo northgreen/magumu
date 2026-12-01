@@ -123,7 +123,7 @@ impl crate::coordinator::Engine {
             .then(execution_observer::bridge_spec);
         let tools: Vec<_> = bridge.iter().cloned().collect();
         let system = self.context_system(agent, &agent.model, &tools);
-        let live = self.context_runtime(agent, Some(task), Some(run));
+        let live = self.context_runtime(agent, self.snapshot.tasks.get(&execution.task), Some(run));
         let builder = self.builder(&agent.model);
         let control = self.controls.get_mut(&run).unwrap();
         control.selection = selection;
