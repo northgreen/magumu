@@ -1,4 +1,4 @@
-//! 应用主题配置的严格磁盘边界；实际颜色解析、链接和降色由TUI唯一权威完成。
+//! 应用主题配置的严格磁盘边界；名称可用性由运行时注册表校验
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -6,32 +6,23 @@ use std::collections::BTreeMap;
 const MAX_PALETTE: usize = 256;
 const MAX_GROUPS: usize = 4096;
 
-/// 配置与实际内置提供者共享名称集合，不维护第二张选择列表。
-pub const BUILTIN_THEMES: &[&str] = &["mocha", "latte", "frappe", "macchiato", "legacy"];
-
 /// 严格主题选择及覆盖输入；颜色解析和降色由 TUI 服务完成
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeConfig {
-    /// provider 或内置主题名
-    #[schemars(schema_with = "theme_schema")]
+    /// 已注册的主题名称；运行时校验实际可用性
+    #[schemars(length(min = 1, max = 128), pattern = "^[A-Za-z0-9_.-]+$")]
     pub theme: String,
     /// 色板和命名样式覆盖
     pub overrides: ThemeOverrides,
     /// 终端颜色能力策略
     pub color_mode: ThemeColorMode,
 }
-fn theme_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    let names = std::iter::once("provider")
-        .chain(BUILTIN_THEMES.iter().copied())
-        .collect::<Vec<_>>();
-    schemars::json_schema!({ "type": "string", "enum": names })
-}
 
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            theme: "provider".into(),
+            theme: "mocha".into(),
             overrides: ThemeOverrides::default(),
             color_mode: ThemeColorMode::Auto,
         }
@@ -39,10 +30,17 @@ impl Default for ThemeConfig {
 }
 impl ThemeConfig {
     pub(super) fn validate(&self) -> crate::Result<()> {
-        if self.theme != "provider" && !BUILTIN_THEMES.contains(&self.theme.as_str()) {
-            return Err(crate::Error::Configuration("未知主题名称".into()));
+        if self.theme.is_empty()
+            || self.theme.len() > 128
+            || !self.theme.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || b"_.-".contains(&byte)
+            })
+        {
+            return Err(crate::Error::Configuration("主题名称格式非法".into()));
         }
-        if self.overrides.palette.len() > MAX_PALETTE || self.overrides.groups.len() > MAX_GROUPS {
+        if self.overrides.palette.len() > MAX_PALETTE
+            || self.overrides.groups.len() > MAX_GROUPS
+        {
             return Err(crate::Error::Configuration("主题覆盖数量超限".into()));
         }
         Ok(())
