@@ -110,7 +110,7 @@ fn retry_rules_keep_structured_codes_and_reject_previous_nominal_errors() {
     let Value::Variant { type_name, .. } = &mut value else {
         panic!("错误须使用名义Variant");
     };
-    assert_eq!(type_name, "agent.error/v6");
+    assert_eq!(type_name, "agent.error/v8");
     *type_name = "agent.error/v3".into();
     assert!(Error::from_value(value).is_err());
 }

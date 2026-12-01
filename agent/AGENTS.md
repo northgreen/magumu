@@ -7,7 +7,7 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型接口为v6，Adapter为v8，模型观察者为v4，Error为v7；ModelRequest为v3，
+  模型接口为v6，Adapter为v8，模型观察者为v4，Error为v8；ModelRequest为v3，
   Context为v5，Projection为v3，PromptInstructions为v3，
   Compression与HistorianWork为v2；工具执行/模型事件为v3，
   Command为v7，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，

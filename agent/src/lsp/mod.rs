@@ -1,4 +1,6 @@
 //! 面向 agent 的落盘文件 LSP 工具；所有执行复用宿主 Tools/core。
+#[cfg(test)]
+mod followup_tests;
 mod session;
 mod settings;
 #[cfg(test)]
@@ -59,9 +61,11 @@ impl Runtime {
     /// 撤销工具并排空服务器。关闭后现存工具引用收到 Retired。
     pub async fn close(mut self) -> Result<()> {
         self.registrations.clear();
-        let mut result = Ok(());
         for server in &self.servers {
             server.retired.set(true);
+        }
+        let mut result = Ok(());
+        for server in &self.servers {
             let mut session = server.session.lock().await;
             if let Some(mut current) = session.take()
                 && let Err(error) = current.transport.close().await
@@ -191,6 +195,10 @@ impl Tool for LspTool {
                 _ = context.cancel.cancelled() => return Err(Error::Cancelled),
                 guard = server.session.lock() => guard,
             };
+            // close 与排队调用共享同一锁；旧引用获锁后须再次核对退役。
+            if server.retired.get() {
+                return Err(fail(Failure::Retired));
+            }
             let pending = async {
                 if session.is_none() {
                     *session = Some(

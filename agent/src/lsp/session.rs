@@ -15,6 +15,11 @@ pub(super) struct Session {
     pub capabilities: Value,
     documents: BTreeMap<String, Document>,
     diagnostics: BTreeMap<String, (i32, Value)>,
+    pull: BTreeMap<String, PullReport>,
+}
+struct PullReport {
+    result_id: String,
+    items: Value,
 }
 impl Session {
     pub async fn connect(
@@ -28,6 +33,7 @@ impl Session {
             capabilities: Value::Null,
             documents: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
+            pull: BTreeMap::new(),
         };
         let result = session
             .query(
@@ -198,19 +204,7 @@ impl Session {
         if self.capabilities["diagnosticProvider"].is_object()
             || self.capabilities["diagnosticProvider"] == true
         {
-            let result = self
-                .query(
-                    "textDocument/diagnostic",
-                    json!({
-                        "textDocument":{"uri":uri}
-                    }),
-                )
-                .await?;
-            return result
-                .get("items")
-                .filter(|items| items.is_array())
-                .cloned()
-                .ok_or_else(|| fail(Failure::Protocol));
+            return self.pull_diagnostics(uri).await;
         }
         loop {
             if let Some((received, items)) = self.diagnostics.get(uri)
@@ -221,6 +215,45 @@ impl Session {
             let message = self.transport.read().await?;
             self.notification(message).await?;
         }
+    }
+    async fn pull_diagnostics(&mut self, uri: &str) -> Result<Value> {
+        let mut params = json!({"textDocument":{"uri":uri}});
+        if let Some(previous) = self.pull.get(uri) {
+            params["previousResultId"] = json!(previous.result_id);
+        }
+        if let Some(identifier) = self.capabilities["diagnosticProvider"]["identifier"].as_str() {
+            params["identifier"] = json!(identifier);
+        }
+        let report = self.query("textDocument/diagnostic", params).await?;
+        let items = match report["kind"].as_str() {
+            Some("full") => report
+                .get("items")
+                .filter(|items| items.is_array())
+                .cloned()
+                .ok_or_else(|| fail(Failure::Protocol))?,
+            Some("unchanged") => self
+                .pull
+                .get(uri)
+                .map(|previous| previous.items.clone())
+                .ok_or_else(|| fail(Failure::Protocol))?,
+            _ => return Err(fail(Failure::Protocol)),
+        };
+        match report.get("resultId") {
+            Some(Value::String(result_id)) => {
+                self.pull.insert(
+                    uri.into(),
+                    PullReport {
+                        result_id: result_id.clone(),
+                        items: items.clone(),
+                    },
+                );
+            }
+            None if report["kind"] == "full" => {
+                self.pull.remove(uri);
+            }
+            _ => return Err(fail(Failure::Protocol)),
+        }
+        Ok(items)
     }
 }
 pub(super) async fn disk(path: &Path) -> Result<String> {

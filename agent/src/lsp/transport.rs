@@ -128,9 +128,10 @@ impl Transport {
                 );
             }
         }
-        let length = length
-            .filter(|n| *n <= LIMIT)
-            .ok_or_else(|| fail(Failure::Limit))?;
+        let length = length.ok_or_else(|| fail(Failure::Protocol))?;
+        if length > LIMIT {
+            return Err(fail(Failure::Limit));
+        }
         let mut bytes = vec![0; length];
         self.output
             .read_exact(&mut bytes)

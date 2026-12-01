@@ -130,7 +130,7 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
-- `agent.error/v7`包含Credential(reason: CredentialFailure)及PermissionRejected的脱敏类型化权限分类、
+- `agent.error/v8`包含Credential与Lsp的类型化失败，以及PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
   SourceChanged携带expected/actual；显式任务错误包含TaskBudgetExceeded、
   TaskCompletionRejected与TaskCompletionUnavailable，分别携带dimension、reason与model。
@@ -168,7 +168,7 @@ Role v3 和拒绝来源 v2 由完整 DTO 闭包传播到 Command、Snapshot、Ta
 角色与规则在 Rust、Lua 和晚编译 C ABI fixture 中走真实组件调用验证。
 `agent.events/v2`只传Event的sequence/kind，保持原字段和版本。
 ProviderExhausted保存全部attempt分类、状态与阶段时限，ThinkingUnsupported
-保留目标模型和等级；两者属于Error v7的类型化业务错误。
+保留目标模型和等级；两者属于Error v8的类型化业务错误。
 
 旧DTO须同步重编译，Journal缺失新增可选字段按空值恢复。
 Message.recorded_at_ms为宿主接受原始消息时的UTC毫秒；构造器与投影保持未知。
