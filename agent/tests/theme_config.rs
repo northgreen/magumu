@@ -1,4 +1,4 @@
-//! 严格version2根配置的主题字段，不绕过统一重复键检查。
+//! 无版本根配置的主题字段与统一重复键检查。
 use magumu_agent::Config;
 use serde_json::json;
 
@@ -12,7 +12,7 @@ fn root_theme_rejects_unknown_null_modes_and_assignment_fields() {
     for theme in [
         json!(null),
         json!({"unknown":true}),
-        json!({"theme":"unknown"}),
+        json!({"theme":"invalid name"}),
         json!({"color_mode":"rgb"}),
         json!({"color_mode":256}),
         json!({"color_mode":null}),
@@ -35,6 +35,8 @@ fn root_theme_rejects_unknown_null_modes_and_assignment_fields() {
     for mode in ["auto", "truecolor", "256", "16", "mono"] {
         assert!(Config::parse(&document(json!({"color_mode":mode}))).is_ok());
     }
+    // 扩展名称由实际运行时注册表解析，配置层只约束名称格式。
+    assert!(Config::parse(&document(json!({"theme":"custom-theme"}))).is_ok());
 }
 #[test]
 fn root_theme_duplicate_keys_are_not_erased_by_deserialization() {

@@ -3,8 +3,8 @@ use super::theme_style as style;
 use crate::scene::highlight::{Assignment, Effect, Theme};
 use std::collections::BTreeMap;
 
-/// 配置合同的固定名称；Mocha 之外的实现由外置目录提供。
-pub const BUILTINS: &[&str] = magumu_agent::theme::BUILTIN_THEMES;
+/// 旧只读目录的官方名称；实际选择范围由运行时注册表决定。
+pub const BUILTINS: &[&str] = &["mocha", "latte", "frappe", "macchiato", "legacy"];
 
 /// 读取宿主最小 Mocha；其他合法名称返回明确的外置模块要求。
 pub fn builtin_theme(name: &str) -> magumu_agent::Result<Theme> {
