@@ -66,7 +66,10 @@ proptest! {
         let quoted = quote_value(&path).unwrap();
         let syntax = syntax(OptionPlacement::Suffix, false, false);
         let input = format!("/probe {quoted} --read");
-        let cursor = "/probe ".len() + quoted.len() - 1;
+        let mut cursor = "/probe ".len() + quoted.len() - 1;
+        while !input.is_char_boundary(cursor) {
+            cursor -= 1;
+        }
         let context = syntax.locate(&input, cursor).unwrap();
         prop_assert_eq!(&context.id, "path");
         let replacement = format!("other/{replacement}");
@@ -89,6 +92,7 @@ proptest! {
     ) {
         let syntax = CommandSyntax::sequence(vec![
             ArgumentSpec::required("path", ArgumentKind::Text),
+            ArgumentSpec::required("delimiter", ArgumentKind::Literal("--".into())),
             ArgumentSpec::required("tail", ArgumentKind::RawTail { attachments: false }).optional(),
         ]);
         let input = format!("/probe folder --{separator}{body}");

@@ -79,7 +79,8 @@ proptest! {
         let actual: Vec<_> = result.sources.iter().map(|source| source.message).collect();
         let expected: Vec<_> = (first..=last).map(|index| base + index as u64 * gap).collect();
         prop_assert_eq!(actual, expected);
-        prop_assert!(Selection::parse(&session, &json!({"message": first + 1})).is_err());
+        let ordinal = json!({"message": first + 1});
+        prop_assert!(Selection::parse(&session, &ordinal).is_err());
         prop_assert_eq!(serde_json::to_value(&session).unwrap(), before);
     }
 }

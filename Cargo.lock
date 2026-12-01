@@ -505,6 +505,7 @@ version = "0.1.0"
 dependencies = [
  "composition_compat_macros",
  "core",
+ "proptest",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -2257,6 +2258,7 @@ dependencies = [
  "composition_compat",
  "composition_host",
  "futures-util",
+ "proptest",
  "rusqlite",
  "schemars 1.2.3",
  "serde",
