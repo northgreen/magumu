@@ -187,6 +187,7 @@ async fn exercise() {
         endpoint,
         model: "local".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();

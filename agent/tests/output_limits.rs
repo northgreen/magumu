@@ -227,6 +227,7 @@ async fn truncated_tool_arguments_are_never_published_as_executable_calls() {
         model: "test".into(),
         endpoint: format!("http://{address}"),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();

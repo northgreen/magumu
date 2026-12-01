@@ -269,14 +269,14 @@ pub struct HttpModel {
     client: reqwest::Client,
     endpoint: String,
     model: String,
-    key: Option<String>,
+    key: crate::credentials::Credentials,
     timeouts: crate::ModelTimeouts,
     parameters: serde_json::Value,
 }
 impl HttpModel {
-    /// 根据连接配置创建客户端，不发请求；只从 api_key_env 解析凭据
+    /// 根据连接配置创建客户端；凭据获取延迟至真实发送入口。
     ///
-    /// 无效地址/超时或缺失环境变量为 Configuration，HTTP 客户端构建失败为 Model
+    /// 无效地址/超时/来源声明为 Configuration，获取失败为 Credential。
     pub fn new(config: &crate::HttpModelSettings) -> Result<Self> {
         config.timeouts.validate()?;
         let url = reqwest::Url::parse(&config.endpoint)
@@ -289,17 +289,9 @@ impl HttpModel {
         {
             return Err(Error::Configuration("invalid model URL".into()));
         }
-        let key = config
-            .api_key_env
-            .as_ref()
-            .map(|name| {
-                std::env::var(name).map_err(|_| {
-                    Error::Configuration(format!(
-                        "missing environment variable {name}"
-                    ))
-                })
-            })
-            .transpose()?;
+        let key = crate::credentials::Credentials::new(
+            config.api_key_env.clone(), config.api_key.clone(),
+        )?;
         // reqwest默认无总超时；连接和后续读取不共用绝对截止时间
         // 自动跳转会在一次审计attempt内产生额外HTTP；路由改变须显式处理。
         let mut builder = reqwest::Client::builder()
@@ -373,10 +365,7 @@ impl Model for HttpModel {
                         crate::network_audit::Purpose::Chat,
                         &this.endpoint,
                         |meter| async {
-                            tokio::select! {
-                                _ = cancel.cancelled() => Err(Error::Cancelled),
-                                result = this.stream(request, events, meter) => result,
-                            }
+                            this.stream(request, events, meter, &cancel).await
                         },
                     ),
                 )
@@ -465,6 +454,7 @@ impl HttpModel {
         request: ModelRequest,
         events: mpsc::Sender<ModelEvent>,
         meter: crate::network_audit::Meter,
+        cancel: &CancellationToken,
     ) -> Result<()> {
         let mut diagnostics = crate::model_diagnostics::StreamLog::new();
         let messages = self.chat_messages(&request.messages)?;
@@ -504,7 +494,21 @@ impl HttpModel {
             &self.provider,
             request.cache_key.as_deref(),
         )?;
-        let response = self.post(&body, &mut diagnostics, &meter).await?;
+        let response = self.post(&body, &mut diagnostics, &meter, cancel).await?;
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(Error::Cancelled),
+            result = self.read_chat(response, request, events, meter, diagnostics) => result,
+        }
+    }
+    async fn read_chat(
+        &self,
+        response: reqwest::Response,
+        request: ModelRequest,
+        events: mpsc::Sender<ModelEvent>,
+        meter: crate::network_audit::Meter,
+        mut diagnostics: crate::model_diagnostics::StreamLog,
+    ) -> Result<()> {
         let mut stream = response.bytes_stream();
         let mut buffer = Vec::new();
         let mut parser = SseParser {
@@ -637,7 +641,7 @@ impl HttpModel {
             .json(crate::network_audit::Direction::Response, &body)
             .await;
         let (code, message) =
-            crate::retry_failure::http_detail(&body, self.key.as_deref());
+            crate::retry_failure::http_detail(&body, None);
         Error::ModelHttp {
             status,
             code: code.map(String::into_boxed_str),
@@ -880,7 +884,9 @@ mod error_tests {
                     client: reqwest::Client::new(),
                     endpoint: format!("http://{address}"),
                     model: "test".into(),
-                    key: Some("test-only-credential".into()),
+                    key: crate::credentials::Credentials::new(None, Some(
+                        crate::credentials::CredentialSource::Literal("test-only-credential".into())
+                    )).unwrap(),
                 };
                 let (tx, _) = mpsc::channel(1);
                 let error = model

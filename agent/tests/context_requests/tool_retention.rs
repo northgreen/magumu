@@ -98,6 +98,7 @@ async fn observe_retention(historian: bool, keep_a: bool) {
         endpoint: format!("http://{address}/v1/chat/completions"),
         model: "local-retention-fixture".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();
@@ -255,6 +256,7 @@ async fn ctx_reduce_http_defers_until_idle_then_keeps_policy_results_and_journal
             endpoint: format!("http://{address}/v1/chat/completions"),
             model: "local-magumu-request-fixture".into(),
             api_key_env: None,
+            api_key: None,
             timeouts: Default::default(),
         }).unwrap();
         let models = BTreeMap::from([("test".into(), Rc::new(http) as Rc<dyn Model>)]);

@@ -7,6 +7,7 @@ fn model() -> ResponsesModel {
         endpoint: "http://127.0.0.1:1/v1/responses".into(),
         model: "vision".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap()

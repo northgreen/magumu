@@ -177,9 +177,12 @@ wire_struct!(lua_tool, LuaToolDefinition, "agent.lua_tool_definition", {
     output: serde_json::Value, source: String,
 });
 identity_field!(crate::discovery::DiscoverySettings);
-wire_struct!(provider, ProviderConfig, "agent.provider_config", version = 3, {
+identity_field!(crate::credentials::CredentialSource);
+identity_field!(crate::credentials::CredentialFailure);
+wire_struct!(provider, ProviderConfig, "agent.provider_config", version = 4, {
     name: String, adapter: String, adapter_version: u32, endpoint: String,
     api_key_env: Option<String>, timeouts: ModelTimeouts, retry: RetryPolicy,
+    api_key: Option<crate::credentials::CredentialSource>,
     max_concurrent: usize, options: serde_json::Value,
     discovery: Option<crate::discovery::DiscoverySettings>, models: Vec<ModelConfig>,
 });
@@ -227,7 +230,7 @@ wire_struct!(model_finish, ModelFinish, "agent.model_finish", {
 wire_struct!(context_builder, ContextBuilder, "agent.context_builder", {
     limit: usize, output_reserve: usize, margin: usize,
 });
-wire_struct!(open_request, OpenRequest, "agent.adapter_open", version = 3, {
+wire_struct!(open_request, OpenRequest, "agent.adapter_open", version = 4, {
     provider: ProviderConfig, model: ModelConfig,
 });
 wire_struct!(descriptor, Descriptor, "agent.adapter_descriptor", {

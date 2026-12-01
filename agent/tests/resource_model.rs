@@ -141,6 +141,7 @@ async fn scenario() {
             endpoint: format!("http://{address}/test"),
             model: "test".into(),
             api_key_env: None,
+            api_key: None,
             timeouts: Default::default(),
         })
         .unwrap(),

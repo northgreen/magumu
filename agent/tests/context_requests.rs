@@ -452,6 +452,7 @@ async fn loopback_projection_scenario() {
         endpoint: format!("http://{address}/v1/chat/completions"),
         model: "local-fixture".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();

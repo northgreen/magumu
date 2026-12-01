@@ -180,6 +180,7 @@ async fn boot(root: &std::path::Path, url: &str) -> (Client, Vec<Message>, std::
                 endpoint: url.into(),
                 model: name.into(),
                 api_key_env: None,
+                api_key: None,
                 timeouts: Default::default(),
             })
             .unwrap();
@@ -469,6 +470,7 @@ async fn responses_thinking_is_encoded_as_reasoning_effort_over_real_http() {
                 endpoint: url,
                 model: "local".into(),
                 api_key_env: None,
+                api_key: None,
                 timeouts: Default::default(),
             })
             .unwrap();

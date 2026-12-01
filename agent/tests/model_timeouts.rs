@@ -34,6 +34,7 @@ fn model(address: std::net::SocketAddr, timeouts: ModelTimeouts, tls: bool) -> H
         endpoint: format!("{}://{address}/test", if tls { "https" } else { "http" }),
         model: "test".into(),
         api_key_env: None,
+        api_key: None,
         timeouts,
     })
     .unwrap()
@@ -212,6 +213,7 @@ async fn null_deadlines_allow_delayed_headers_and_body_but_still_obey_user_cance
         endpoint: format!("http://{address}/test"),
         model: "test".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: unlimited,
     })
     .unwrap();

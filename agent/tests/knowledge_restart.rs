@@ -62,6 +62,7 @@ async fn start(root: &std::path::Path, url: &str) -> (Client, KnowledgeRuntime, 
         endpoint: url.into(),
         model: "local".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();

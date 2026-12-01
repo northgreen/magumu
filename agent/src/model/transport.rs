@@ -6,13 +6,34 @@ impl HttpModel {
         body: &Value,
         diagnostics: &mut crate::model_diagnostics::StreamLog,
         meter: &crate::network_audit::Meter,
+        cancel: &CancellationToken,
+    ) -> Result<reqwest::Response> {
+        // 获取期间由凭据执行器处理取消并等待真实子进程回收。
+        let key = self.key.get(cancel).await?;
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(Error::Cancelled),
+            result = self.send(body, diagnostics, meter, key) => result,
+        }
+    }
+    async fn send(
+        &self,
+        body: &Value,
+        diagnostics: &mut crate::model_diagnostics::StreamLog,
+        meter: &crate::network_audit::Meter,
+        key: Option<String>,
     ) -> Result<reqwest::Response> {
         meter
             .value(crate::network_audit::Direction::Request, body)
             .await;
         let mut http = self.client.post(&self.endpoint).json(body);
-        if let Some(key) = &self.key {
-            http = http.bearer_auth(key);
+        if let Some(key) = key {
+            let mut header = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
+                .map_err(|_| {
+                    Error::Credential(crate::credentials::CredentialFailure::InvalidValue)
+                })?;
+            header.set_sensitive(true);
+            http = http.header(reqwest::header::AUTHORIZATION, header);
         }
         meter.sending(&http);
         let result = crate::model_timeouts::wait(

@@ -168,6 +168,7 @@ async fn boot_with_config(
                     alias.clone()
                 },
                 api_key_env: None,
+                api_key: None,
                 timeouts: Default::default(),
             })
             .unwrap();

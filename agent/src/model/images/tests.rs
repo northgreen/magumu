@@ -16,6 +16,7 @@ fn model(store: crate::AttachmentStore) -> HttpModel {
         name: "local".into(),
         model: "vision".into(),
         api_key_env: None,
+        api_key: None,
         endpoint: "http://127.0.0.1:1/responses".into(),
         timeouts: Default::default(),
     })

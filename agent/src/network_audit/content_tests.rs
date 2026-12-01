@@ -65,6 +65,7 @@ async fn real_sse_cross_chunk_secrets_are_projected_after_complete_json_and_expo
         let audit = Client::new(application.clone());
         let model = HttpModel::new(&HttpModelSettings { endpoint,
             name: "local".into(), model: "local".into(), api_key_env: None,
+            api_key: None,
             timeouts: crate::ModelTimeouts::default() }).unwrap()
             .with_network_audit(audit.clone());
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);

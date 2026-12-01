@@ -62,6 +62,7 @@ async fn provider_rejections_keep_status_and_bounded_actionable_details() {
                     model: "wrong-name".into(),
                     endpoint: format!("http://{address}/v1/chat/completions"),
                     api_key_env: None,
+                    api_key: None,
                     timeouts: Default::default(),
                 })
                 .unwrap();

@@ -258,6 +258,7 @@ async fn http_capture(count: usize) -> (Rc<dyn Model>, HttpRequests, tokio::task
         endpoint: format!("http://{address}/v1/chat/completions"),
         model: "local-fixture".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();

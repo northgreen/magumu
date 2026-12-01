@@ -1,24 +1,17 @@
-//! Provider 凭据就绪边界；状态只包含变量名，永远不携带凭据值。
+//! Provider 装配状态；实际凭据获取归真实发送入口。
 use crate::ProviderConfig;
 
-/// 当前进程环境中的凭据就绪性；未要求认证的 Provider 始终就绪。
+/// 纯配置装配状态；来源获取错误在生成请求中以 Credential 返回。
 #[derive(Clone, Debug, PartialEq, Eq, composition_compat::ComponentValue)]
 #[component_value(name = "agent.provider_readiness", version = 1)]
 pub enum Readiness {
     /// 可进行装配，尚未代表网络请求成功。
     Ready,
-    /// 声明的变量缺失、非 Unicode、为空或仅包含空白。
+    /// 兼容已有状态契约；惰性来源在装配时统一发布 Ready。
     MissingCredential(String),
 }
 
-/// 只读取当前进程环境；此函数永远不会执行 shell 或创建传输客户端。
-pub fn readiness(provider: &ProviderConfig) -> Readiness {
-    let Some(name) = &provider.api_key_env else {
-        return Readiness::Ready;
-    };
-    if std::env::var(name).is_ok_and(|value| !value.trim().is_empty()) {
-        Readiness::Ready
-    } else {
-        Readiness::MissingCredential(name.clone())
-    }
+/// 仅返回装配状态，来源由首次实际发送获取。
+pub fn readiness(_provider: &ProviderConfig) -> Readiness {
+    Readiness::Ready
 }

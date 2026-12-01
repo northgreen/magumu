@@ -11,7 +11,7 @@ pub const OPENAI: &str = "openai-chat-completions";
 pub const RESPONSES: &str = "openai-responses";
 /// Adapter 工厂的组件接口 major，与配置文件根 version 独立演进。
 /// 默认选择和内置安装共用此值；自定义 Adapter 仍可显式选择其他 major。
-pub const ADAPTER_PROTOCOL_MAJOR: u32 = 7;
+pub const ADAPTER_PROTOCOL_MAJOR: u32 = 8;
 /// 内置 Adapter 的唯一登记项，供运行时和离线目录共同使用。
 /// 第三方工厂通过公开契约登记，无须加入此表。
 pub struct BuiltinAdapter {
@@ -94,6 +94,7 @@ struct ConnectionKey {
     name: String,
     endpoint: String,
     api_key_env: Option<String>,
+    api_key: Option<crate::credentials::CredentialSource>,
     connect_ms: Option<u64>,
     response_headers_ms: Option<u64>,
     read_idle_ms: Option<u64>,
@@ -101,7 +102,7 @@ struct ConnectionKey {
 #[component_interface(
     namespace = "api",
     name = "adapter_template",
-    version = 7
+    version = 8
 )]
 impl AdapterFactory {
     /// 返回能力及严格参数 Schema，不进行网络访问
@@ -147,6 +148,7 @@ impl AdapterFactory {
             name: request.provider.name,
             endpoint: request.provider.endpoint,
             api_key_env: request.provider.api_key_env,
+            api_key: request.provider.api_key,
             timeouts: request.provider.timeouts,
             model: String::new(),
         };
@@ -154,6 +156,7 @@ impl AdapterFactory {
             name: settings.name.clone(),
             endpoint: settings.endpoint.clone(),
             api_key_env: settings.api_key_env.clone(),
+            api_key: settings.api_key.clone(),
             connect_ms: settings.timeouts.connect_ms,
             response_headers_ms: settings.timeouts.response_headers_ms,
             read_idle_ms: settings.timeouts.read_idle_ms,
@@ -338,7 +341,7 @@ pub fn validate(
             return Err(Error::Configuration("invalid model URL".into()));
         }
     }
-    if provider.api_key_env.is_some()
+    if (provider.api_key_env.is_some() || provider.api_key.is_some())
         && descriptor.capabilities.authentication.is_empty()
     {
         return Err(Error::Configuration("Adapter未声明凭据接入能力".into()));

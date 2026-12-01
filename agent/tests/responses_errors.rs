@@ -13,6 +13,7 @@ async fn open() -> (ResponsesModel, tokio::net::TcpListener) {
         name: "local".into(),
         model: "test".into(),
         api_key_env: None,
+        api_key: None,
         endpoint: format!("http://{}/responses", listener.local_addr().unwrap()),
         timeouts: Default::default(),
     })

@@ -92,6 +92,8 @@ pub(crate) fn now_ms() -> u64 {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", content = "detail")]
 pub enum Error {
+    /// 凭据获取失败；固定分类隔离 argv、stdout、stderr 和密钥。
+    Credential(credentials::CredentialFailure),
     /// 当前模型或完整外部后端没有宿主任务完成能力。
     TaskCompletionUnavailable(String),
     /// 显式任务硬预算已耗尽；保留准确维度。
@@ -258,6 +260,7 @@ impl Error {
     /// 诊断日志仅记录稳定类型，不序列化可能包含提示词或工具数据的错误正文
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Credential(_) => "Credential",
             Self::TaskCompletionUnavailable(_) => "TaskCompletionUnavailable",
             Self::TaskBudgetExceeded(_) => "TaskBudgetExceeded",
             Self::TaskCompletionRejected(_) => "TaskCompletionRejected",
@@ -305,6 +308,7 @@ impl From<serde_json::Error> for Error {
     }
 }
 pub mod knowledge;
+pub mod credentials;
 pub mod model_catalog;
 /// 资源额度、共享监测与受管模型工具。
 pub mod resources;

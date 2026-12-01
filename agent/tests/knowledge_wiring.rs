@@ -122,6 +122,7 @@ fn http(endpoint: &str) -> Models {
         endpoint: endpoint.into(),
         model: "local".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();

@@ -1,0 +1,222 @@
+//! 进程内凭据来源与首次发送获取；成功值仅驻留内存。
+use crate::{Error, Result};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::{
+    fmt,
+    sync::{Arc, OnceLock, RwLock},
+};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+/// 直接值或显式 argv 命令；环境变量沿 api_key_env 声明。
+#[derive(
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[serde(untagged)]
+#[component_value(name = "agent.credential_source", version = 1)]
+pub enum CredentialSource {
+    /// 用户在配置中显式填写的 Bearer 值。
+    Literal(String),
+    /// 无隐式 shell 的有界命令。
+    Command(CredentialCommand),
+}
+impl fmt::Debug for CredentialSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Literal(_) => "Literal([REDACTED])",
+            Self::Command(_) => "Command([REDACTED])",
+        })
+    }
+}
+/// 命令输出仅接受一个 UTF-8 Bearer 值，允许末尾 CR/LF。
+#[derive(
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[serde(deny_unknown_fields)]
+#[component_value(name = "agent.credential_command", version = 1)]
+pub struct CredentialCommand {
+    /// 首项为程序路径，其余为独立参数，最多 128 项。
+    #[schemars(length(min = 1, max = 128))]
+    pub argv: Vec<String>,
+    /// 整个命令及输出管道的时限，1..=300000 毫秒。
+    #[serde(default = "command_timeout")]
+    #[schemars(range(min = 1, max = 300000))]
+    pub timeout_ms: u64,
+}
+impl fmt::Debug for CredentialCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CredentialCommand")
+            .field("argv", &"[REDACTED]")
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
+}
+fn command_timeout() -> u64 {
+    10000
+}
+
+/// 与运行时来源校验保持一致的配置 Schema。
+pub fn source_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "anyOf": [
+            {"type": "null"},
+            {"type": "string", "minLength": 1, "maxLength": 16384,
+             "pattern": "^[!-~]+$"},
+            {"type": "object", "additionalProperties": false,
+             "required": ["argv"], "properties": {
+                "argv": {"type": "array", "minItems": 1, "maxItems": 128,
+                    "prefixItems": [{"type": "string", "pattern": "\\S",
+                        "not": {"pattern": "\\u0000"}}],
+                    "items": {"type": "string", "not": {"pattern": "\\u0000"}}},
+                "timeout_ms": {"type": "integer", "minimum": 1,
+                    "maximum": 300000, "default": 10000}
+             }}
+        ]
+    })
+}
+
+/// 固定分类确保外部程序的 stdout/stderr/argv 留在私有内存。
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    composition_compat::ComponentValue,
+    composition_compat::PortableValue,
+)]
+#[component_value(name = "agent.credential_failure", version = 1)]
+pub enum CredentialFailure {
+    MissingEnvironment,
+    InvalidValue,
+    Spawn,
+    Exit,
+    OutputLimit,
+    Timeout,
+    Read,
+}
+fn failure(reason: CredentialFailure) -> Error {
+    Error::Credential(reason)
+}
+
+/// 静态校验只消费来源声明；获取发生于真实发送路径。
+pub fn validate(env: Option<&str>, source: Option<&CredentialSource>) -> Result<()> {
+    if env.is_some() && source.is_some() {
+        return Err(Error::Configuration("api_key 与 api_key_env 互斥".into()));
+    }
+    if env.is_some_and(|name| {
+        name.is_empty() || name.contains(['=', '\0']) || name.chars().any(char::is_whitespace)
+    }) {
+        return Err(Error::Configuration("api_key_env 名称无效".into()));
+    }
+    match source {
+        Some(CredentialSource::Literal(value)) if !valid_value(value) => Err(Error::Configuration(
+            "api_key 须为有效的非空 Bearer 值".into(),
+        )),
+        Some(CredentialSource::Command(command))
+            if command.argv.is_empty()
+                || command.argv.len() > 128
+                || command.argv[0].trim().is_empty()
+                || command.argv.iter().any(|arg| arg.contains('\0'))
+                || !(1..=300000).contains(&command.timeout_ms) =>
+        {
+            Err(Error::Configuration(
+                "api_key 命令 argv 或 timeout_ms 无效".into(),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+fn valid_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 16384
+        && value.bytes().all(|byte| (33..=126).contains(&byte))
+}
+fn secrets() -> &'static RwLock<Vec<String>> {
+    static SECRETS: OnceLock<RwLock<Vec<String>>> = OnceLock::new();
+    SECRETS.get_or_init(|| RwLock::new(Vec::new()))
+}
+fn register(value: &str) {
+    let mut values = secrets().write().unwrap_or_else(|e| e.into_inner());
+    if !values.iter().any(|known| known == value) {
+        values.push(value.to_owned());
+    }
+}
+/// 最终输出边缘的凭据脱敏；缓存跨请求共享且从未序列化。
+pub fn redact(text: &str) -> String {
+    let values = secrets().read().unwrap_or_else(|e| e.into_inner());
+    let mut ordered = values.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    ordered
+        .into_iter()
+        .fold(text.to_owned(), |text, key| text.replace(key, "[REDACTED]"))
+}
+
+/// 配置代次持有的成功缓存；克隆连接共享同一互斥获取状态。
+#[derive(Clone)]
+pub(crate) struct Credentials {
+    env: Option<String>,
+    source: Option<CredentialSource>,
+    value: Arc<Mutex<Option<Option<String>>>>,
+}
+impl Credentials {
+    pub(crate) fn new(env: Option<String>, source: Option<CredentialSource>) -> Result<Self> {
+        validate(env.as_deref(), source.as_ref())?;
+        Ok(Self {
+            env,
+            source,
+            value: Arc::new(Mutex::new(None)),
+        })
+    }
+    pub(crate) async fn get(&self, cancel: &CancellationToken) -> Result<Option<String>> {
+        let mut cached = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Error::Cancelled),
+            guard = self.value.lock() => guard,
+        };
+        if let Some(value) = cached.as_ref() {
+            return Ok(value.clone());
+        }
+        let value = match (&self.env, &self.source) {
+            (Some(name), _) => Some(
+                std::env::var(name).map_err(|_| failure(CredentialFailure::MissingEnvironment))?,
+            ),
+            (_, Some(CredentialSource::Literal(value))) => Some(value.clone()),
+            (_, Some(CredentialSource::Command(command))) => {
+                Some(command::acquire(command, cancel).await?)
+            }
+            _ => None,
+        };
+        if let Some(value) = &value {
+            if !valid_value(value) {
+                return Err(failure(CredentialFailure::InvalidValue));
+            }
+            register(value);
+        }
+        *cached = Some(value.clone());
+        Ok(value)
+    }
+}
+mod command;
+#[cfg(test)]
+mod tests;

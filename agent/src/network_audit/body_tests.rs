@@ -89,6 +89,7 @@ async fn explicit_body_mode_preserves_normal_text_and_complete_tool_arguments() 
         let audit = Client::new(app.clone());
         let model = HttpModel::new(&HttpModelSettings { endpoint,
             name: "local".into(), model: "ordinary-model".into(), api_key_env: None,
+            api_key: None,
             timeouts: crate::ModelTimeouts::default() }).unwrap()
             .with_network_audit(audit.clone());
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);

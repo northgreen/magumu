@@ -129,44 +129,37 @@ impl Logging {
             .map(|c| c.dropped_lines())
             .unwrap_or(0)
     }
-    /// 将配置引用的已存在非空环境密钥登记到最终写入器脱敏表
+    /// 返回共享的运行期脱敏表。
     pub fn secret_registry(&self) -> magumu_agent::network_audit::SecretRegistry {
         self.secrets.clone()
     }
-    /// 将配置引用的已存在非空环境密钥登记到最终写入器脱敏表
-    /// 不记录环境变量值；写锁中毒返回 Configuration，缺失变量留给 Provider 校验
+    /// 将配置直接值登记到最终写入器；动态来源在真实发送时登记。
     pub fn protect_model_credentials(&self, config: &magumu_agent::Config) -> Result<()> {
         let mut secrets = self
             .secrets
             .write()
             .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
         for model in &config.providers {
-            if let Some(key) = model
-                .api_key_env
-                .as_ref()
-                .and_then(|name| std::env::var(name).ok())
-                .filter(|key| !key.is_empty())
-                && !secrets.contains(&key)
+            if let Some(magumu_agent::credentials::CredentialSource::Literal(key)) = &model.api_key
+                && !secrets.contains(key)
             {
-                secrets.push(key);
+                secrets.push(key.clone());
             }
         }
         Ok(())
     }
     /// 返回动态 provider-load 使用的登记回调，必须在装配 Provider 前调用
-    /// 缺失凭据交由 Provider 停用判定；脱敏写锁失败仍阻止传输创建。
+    /// 只登记直接值；外部命令和环境来源保持惰性。
     pub fn credential_protector(&self) -> crate::components::CredentialProtector {
         let secrets = self.secrets.clone();
         std::rc::Rc::new(move |provider| {
-            if let Some(name) = &provider.api_key_env
-                && let Ok(key) = std::env::var(name)
-                && !key.trim().is_empty()
+            if let Some(magumu_agent::credentials::CredentialSource::Literal(key)) = &provider.api_key
             {
                 let mut secrets = secrets
                     .write()
                     .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
-                if !secrets.contains(&key) {
-                    secrets.push(key);
+                if !secrets.contains(key) {
+                    secrets.push(key.clone());
                 }
             }
             Ok(())
@@ -304,6 +297,7 @@ fn repair_tail(file: &mut File) -> io::Result<u64> {
 fn redact(value: &mut serde_json::Value, secrets: &[String]) {
     match value {
         serde_json::Value::String(text) => {
+            *text = magumu_agent::credentials::redact(text);
             for secret in secrets {
                 *text = text.replace(secret, "[REDACTED]");
             }

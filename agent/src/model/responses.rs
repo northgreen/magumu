@@ -35,10 +35,25 @@ impl ResponsesModel {
         request: ModelRequest,
         events: mpsc::Sender<ModelEvent>,
         meter: crate::network_audit::Meter,
+        cancel: &CancellationToken,
     ) -> Result<()> {
         let body = self.body(&request)?;
         let mut log = crate::model_diagnostics::StreamLog::new();
-        let response = self.0.post(&body, &mut log, &meter).await?;
+        let response = self.0.post(&body, &mut log, &meter, cancel).await?;
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(Error::Cancelled),
+            result = self.read_response(response, request, events, meter, log) => result,
+        }
+    }
+    async fn read_response(
+        &self,
+        response: reqwest::Response,
+        request: ModelRequest,
+        events: mpsc::Sender<ModelEvent>,
+        meter: crate::network_audit::Meter,
+        mut log: crate::model_diagnostics::StreamLog,
+    ) -> Result<()> {
         let mut stream = response.bytes_stream();
         let mut parser = Parser::new(&request.tools, self.domain());
         let mut buffer = Vec::new();
@@ -128,10 +143,7 @@ impl Model for ResponsesModel {
                     crate::network_audit::Purpose::Responses,
                     &this.0.endpoint,
                     |meter| async {
-                        tokio::select! {
-                            _ = cancel.cancelled() => Err(Error::Cancelled),
-                            result = this.stream(request, events, meter) => result,
-                        }
+                        this.stream(request, events, meter, &cancel).await
                     },
                 ),
             )

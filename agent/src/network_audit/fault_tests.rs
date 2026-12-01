@@ -98,6 +98,7 @@ async fn real_http_timeout_and_cancel_preserve_terminal_phase_and_close_socket()
             };
             let model = HttpModel::new(&HttpModelSettings { endpoint,
                 name: "local".into(), model: "local".into(), api_key_env: None,
+                api_key: None,
                 timeouts }).unwrap().with_network_audit(Client::new(app.clone()));
             let (tx, _rx) = tokio::sync::mpsc::channel(16);
             let result = model.generate(ModelRequest { audit: None, thinking: None,

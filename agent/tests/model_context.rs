@@ -355,6 +355,7 @@ async fn http_stream_reassembles_fragmented_utf8_and_tool_arguments() {
             endpoint: format!("http://{address}/v1/chat/completions"),
             model: "fake".into(),
             api_key_env: None,
+            api_key: None,
             timeouts: Default::default(),
         })
         .unwrap();
@@ -411,6 +412,7 @@ async fn http_cancellation_does_not_wait_for_remote_completion() {
             endpoint: format!("http://{address}/v1/chat/completions"),
             model: "fake".into(),
             api_key_env: None,
+            api_key: None,
         })
         .unwrap();
         let (tx, _) = tokio::sync::mpsc::channel(4);

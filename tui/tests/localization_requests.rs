@@ -59,6 +59,7 @@ async fn check_requests() {
         endpoint,
         model: "fixture".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: ModelTimeouts::default(),
     })
     .unwrap();

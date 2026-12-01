@@ -195,6 +195,7 @@ fn configuration(base: &str) -> Config {
         adapter_version: components::adapter::ADAPTER_PROTOCOL_MAJOR,
         endpoint: format!("{base}/chat"),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
         retry: Default::default(),
         max_concurrent: 1,

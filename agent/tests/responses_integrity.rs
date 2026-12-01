@@ -73,6 +73,7 @@ async fn generate(frames: Vec<Value>) -> (magumu_agent::Result<()>, Vec<ModelEve
         endpoint: format!("http://{address}/v1/responses"),
         model: "test".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: Default::default(),
     })
     .unwrap();

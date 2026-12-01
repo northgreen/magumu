@@ -53,6 +53,7 @@ async fn actual_chat_http_matches_one_complete_audit_record() {
         let model = HttpModel::new(&HttpModelSettings {
             endpoint, name: "local".into(), model: "local".into(),
             api_key_env: None, timeouts: crate::ModelTimeouts::default(),
+            api_key: None,
         }).unwrap().with_network_audit(Client::new(application.clone()));
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
         model.generate(request(), tx, CancellationToken::new()).await.unwrap();

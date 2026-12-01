@@ -84,6 +84,7 @@ pub(crate) fn http_detail(body: &[u8], key: Option<&str>) -> (Option<String>, St
         .and_then(|v| v.error.as_ref()?.code.as_str())
         .filter(|v| valid_code(v))
         .filter(|v| key.is_none_or(|key| key.is_empty() || !v.contains(key)))
+        .filter(|v| crate::credentials::redact(v) == *v)
         .map(str::to_owned);
     let detail = parsed.as_ref().and_then(|v| {
         v.error
@@ -96,7 +97,7 @@ pub(crate) fn http_detail(body: &[u8], key: Option<&str>) -> (Option<String>, St
         Some(key) => detail.replace(key, "[REDACTED]"),
         None => detail.to_owned(),
     };
-    let message = redacted
+    let message = crate::credentials::redact(&redacted)
         .chars()
         .filter(|v| !v.is_control())
         .take(2048)

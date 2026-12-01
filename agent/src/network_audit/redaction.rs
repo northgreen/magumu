@@ -210,7 +210,7 @@ fn text(value: &str, secrets: &[String]) -> String {
     if value.contains("data:image/") || value.contains("data:audio/") {
         return "[EXCLUDED MEDIA]".into();
     }
-    let mut output = value.to_owned();
+    let mut output = crate::credentials::redact(value);
     // 长凭据优先，避免短前缀替换后残留同一凭据的后缀。
     let mut ordered: Vec<_> = secrets.iter().filter(|v| !v.is_empty()).collect();
     ordered.sort_by_key(|v| std::cmp::Reverse(v.len()));

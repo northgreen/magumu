@@ -38,6 +38,7 @@ async fn required_unavailable_store_never_connects_to_real_http_listener() {
                 name: "local".into(),
                 model: "local".into(),
                 api_key_env: None,
+                api_key: None,
                 timeouts: crate::ModelTimeouts::default(),
             })
             .unwrap()
@@ -78,6 +79,7 @@ async fn redirect_is_one_rejected_attempt_without_unrecorded_followup_http() {
         });
         let model = HttpModel::new(&HttpModelSettings { endpoint,
             name: "local".into(), model: "local".into(), api_key_env: None,
+            api_key: None,
             timeouts: crate::ModelTimeouts::default(),
         }).unwrap().with_network_audit(Client::new(app.clone()));
         let (tx, _rx) = tokio::sync::mpsc::channel(8);

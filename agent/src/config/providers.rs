@@ -22,13 +22,16 @@ pub struct ProviderConfig {
     /// Adapter 解释的连接地址，不得全为空白，由 ProviderConfig::validate 核对
     #[schemars(length(min = 1))]
     pub endpoint: String,
-    /// 凭据环境变量名，不保存明文密钥。声明后，变量缺失、为空或仅空白时
-    /// 只停用此 Provider，保留配置供查看及显式重载；省略则允许无鉴权服务。
-    /// 静态配置校验和 Schema 导出无需环境凭据；重载仅读当前进程环境。
-    /// 重载只恢复停用实例；活跃客户端冻结原凭据，更新密钥须重启进程。
+    /// 凭据环境变量名；首次真实请求读取，成功值仅在当前进程复用。
+    /// 与 api_key 互斥；查询、计数及装配保持纯检查。
     #[serde(default)]
     #[schemars(schema_with = "credential_environment_schema")]
     pub api_key_env: Option<String>,
+    /// 明文直接值或 {"argv":["program","arg"],"timeout_ms":10000}。
+    /// 命令 stdout 最多 16KiB，去掉末尾 CR/LF 后校验 Bearer 值。
+    #[serde(default)]
+    #[schemars(schema_with = "crate::credentials::source_schema")]
+    pub api_key: Option<crate::credentials::CredentialSource>,
     /// 分阶段超时
     #[serde(default)]
     pub timeouts: ModelTimeouts,
@@ -187,6 +190,13 @@ fn retry_statuses(schema: &mut schemars::Schema) {
 
 /// 只有显式启用发现才允许尚未配置正式模型；Schema 与运行时保持一致。
 fn provider_models_schema(schema: &mut schemars::Schema) {
+    schema.insert("not".into(), serde_json::json!({
+        "required": ["api_key", "api_key_env"],
+        "properties": {
+            "api_key": {"not": {"type": "null"}},
+            "api_key_env": {"not": {"type": "null"}}
+        }
+    }));
     schema.insert(
         "anyOf".into(),
         serde_json::json!([
@@ -273,6 +283,9 @@ impl ProviderConfig {
     /// 校验连接、超时、重试、并发和模型唯一性，不发网络请求
     pub fn validate(&self) -> Result<()> {
         self.timeouts.validate()?;
+        crate::credentials::validate(
+            self.api_key_env.as_deref(), self.api_key.as_ref(),
+        )?;
         if let Some(settings) = &self.discovery {
             settings.validate()?;
         }

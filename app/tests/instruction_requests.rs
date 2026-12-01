@@ -180,6 +180,7 @@ async fn default_request() {
         endpoint,
         model: "gpt-4.1".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: ModelTimeouts::default(),
     })
     .unwrap();
@@ -370,6 +371,7 @@ async fn actual_requests(file_role: bool) {
         endpoint,
         model: "local-test".into(),
         api_key_env: None,
+        api_key: None,
         timeouts: ModelTimeouts::default(),
     })
     .unwrap();

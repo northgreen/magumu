@@ -249,7 +249,7 @@ impl LuaToolDefinition {
         }
     }
 }
-/// 内置 HTTP 适配器连接输入，不包含明文 API key
+/// 内置 HTTP 适配器连接输入；运行期凭据缓存由传输独立持有。
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HttpModelSettings {
@@ -264,6 +264,9 @@ pub struct HttpModelSettings {
     pub model: String,
     /// 凭据环境变量名，None 不发送 Bearer 凭据
     pub api_key_env: Option<String>,
+    /// 直接凭据或受管 argv 命令；与环境变量引用互斥。
+    #[serde(default)]
+    pub api_key: Option<crate::credentials::CredentialSource>,
 }
 impl Config {
     /// 显式配置及提示词文件最多读取 2MiB
