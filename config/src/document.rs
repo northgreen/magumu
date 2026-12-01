@@ -13,6 +13,38 @@ pub struct Position {
     /// 一基 Unicode 列号。
     pub column: usize,
 }
+impl Position {
+    /// 从有效 UTF-8 前缀计算末尾坐标；CR、LF、CRLF 使用同一换行规则。
+    pub fn after(prefix: &str) -> Self {
+        let (offset, line, column, _) = advance(prefix, prefix.len(), (0, 1, 1, false));
+        Self {
+            offset,
+            line,
+            column,
+        }
+    }
+}
+
+/// 解析游标与文件解码错误共用坐标计算，正常解析仅扫描新增前缀。
+fn advance(
+    text: &str,
+    at: usize,
+    cursor: (usize, usize, usize, bool),
+) -> (usize, usize, usize, bool) {
+    let (offset, mut line, mut column, mut carriage) = cursor;
+    for character in text[offset..at].chars() {
+        if matches!(character, '\n' | '\r') {
+            if character == '\r' || !carriage {
+                line += 1;
+            }
+            column = 1;
+        } else {
+            column += 1;
+        }
+        carriage = character == '\r';
+    }
+    (at, line, column, carriage)
+}
 
 /// 文本边界的明确错误，不包含配置值。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,19 +133,9 @@ struct Parser<'a> {
 impl Parser<'_> {
     fn position(&self) -> Position {
         // 游标只向前，位置总计扫描每个字符一次。
-        let (offset, mut line, mut column, mut carriage) = self.cursor.get();
-        for character in self.text[offset..self.at].chars() {
-            if matches!(character, '\n' | '\r') {
-                if character == '\r' || !carriage {
-                    line += 1;
-                }
-                column = 1;
-            } else {
-                column += 1;
-            }
-            carriage = character == '\r';
-        }
-        self.cursor.set((self.at, line, column, carriage));
+        let cursor = advance(self.text, self.at, self.cursor.get());
+        self.cursor.set(cursor);
+        let (_, line, column, _) = cursor;
         Position {
             offset: self.at,
             line,
@@ -180,8 +202,25 @@ impl Parser<'_> {
             self.at += 1;
             match byte {
                 b'"' => {
-                    return serde_json::from_str(&self.text[start..self.at])
-                        .map_err(|_| self.error(pointer, "invalid string escape"));
+                    let fragment = &self.text[start..self.at];
+                    return serde_json::from_str(fragment).map_err(|error| {
+                        // serde_json 的列按字节计数；先定位局部字节，再映射原文。
+                        let preceding: usize = fragment
+                            .split_inclusive('\n')
+                            .take(error.line().saturating_sub(1))
+                            .map(str::len)
+                            .sum();
+                        let local = (preceding + error.column()).saturating_sub(1);
+                        let mut offset = start + local.min(fragment.len());
+                        while !self.text.is_char_boundary(offset) {
+                            offset -= 1;
+                        }
+                        DocumentError {
+                            pointer: pointer.into(),
+                            position: Position::after(&self.text[..offset]),
+                            reason: "invalid string escape".into(),
+                        }
+                    });
                 }
                 b'\\' => {
                     if self.byte().is_some() {

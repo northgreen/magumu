@@ -123,6 +123,21 @@ impl CompiledDefinition {
                 pointer.push('/');
                 pointer.push_str(&key.replace('~', "~0").replace('/', "~1"));
             }
+            // jsonschema 0.63 的无属性对象优化将 additionalProperties:false
+            // 表达为父对象上的 FalseSchema；使用实际对象恢复未知键身份。
+            if matches!(
+                error.kind(),
+                jsonschema::error::ValidationErrorKind::FalseSchema
+            ) && error
+                .schema_path()
+                .to_string()
+                .ends_with("/additionalProperties")
+                && let Some(object) = value.pointer(&pointer).and_then(Value::as_object)
+                && let Some(key) = object.keys().next()
+            {
+                pointer.push('/');
+                pointer.push_str(&key.replace('~', "~0").replace('/', "~1"));
+            }
             return Err(Error::at(
                 ErrorKind::InvalidValue,
                 &self.id,
