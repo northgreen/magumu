@@ -482,9 +482,17 @@ async fn run() -> Result<()> {
             (Journal::memory(), Snapshot::default())
         };
         let _registrations = tools.builtins()?;
-        lsp_runtime = Some(magumu_agent::lsp::install(
-            &application, &tools, config.lsp.clone(), trust_project,
-        )?);
+        if trust_project {
+            lsp_runtime = Some(magumu_agent::lsp::install(
+                &application, &tools, config.lsp.clone(), true,
+            )?);
+        } else if !config.lsp.servers.is_empty() {
+            tracing::info!(
+                event = "lsp_waiting_for_project_trust",
+                servers = config.lsp.servers.len(),
+                "LSP待项目信任批准；服务器装配已暂缓"
+            );
+        }
         let mcp_settings = configuration.mcp().await?;
         // 可选实现按发布清单启用；显式服务器配置仍要求对应构件。
         let mcp_available = match magumu::distribution::Installation::current() {
