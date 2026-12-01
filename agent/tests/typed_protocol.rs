@@ -153,7 +153,7 @@ fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugi
     let Value::Variant { type_name, .. } = &mut command else {
         panic!("command variant")
     };
-    assert_eq!(type_name, "agent.command/v7");
+    assert_eq!(type_name, "agent.command/v8");
     *type_name = "agent.command/v4".into();
     assert!(Command::from_value(command).is_err());
 
@@ -215,7 +215,7 @@ fn runtime_control_commands_roundtrip_with_explicit_new_wire_identity() {
         let expected = serde_json::to_value(&command).unwrap();
         let wire = command.into_value().unwrap();
         assert!(
-            matches!(&wire, Value::Variant { type_name, .. } if type_name == "agent.command/v7")
+            matches!(&wire, Value::Variant { type_name, .. } if type_name == "agent.command/v8")
         );
         let actual = Command::from_value(wire).unwrap();
         assert_eq!(serde_json::to_value(actual).unwrap(), expected);
@@ -239,7 +239,7 @@ fn combined_control_contract_keeps_every_models_and_runtime_field() {
     ] {
         assert!(snapshot.contains_key(field), "{field}");
     }
-    let Shape::Variant(command) = &contract.types["agent.command/v7"] else {
+    let Shape::Variant(command) = &contract.types["agent.command/v8"] else {
         panic!("command variant");
     };
     for variant in [

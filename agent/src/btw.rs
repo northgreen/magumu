@@ -3,6 +3,22 @@ use crate::coordinator::Engine;
 use crate::*;
 use serde_json::json;
 
+/// core协调器承载的可选支线能力；修改启动配置后生效。
+#[derive(
+    Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(default, deny_unknown_fields)]
+#[schemars(rename = "BtwSettings")]
+pub struct Settings {
+    /// 启用显式/btw入口；关闭时拒绝创建支线且没有后台模型请求。
+    pub enabled: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 /// 只接收已核验的内置读取路径，扩展声明 Read 无法获得旁路能力。
 fn special_read(spec: &ToolSpec) -> bool {
     spec.permission == Permission::Read

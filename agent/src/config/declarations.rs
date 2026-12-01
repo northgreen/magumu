@@ -75,13 +75,16 @@ pub struct AgentSettings {
     /// 只按第一个斜杠分隔，目标缺失产生回退，语法错误拒绝。
     /// 运行时默认仅影响之后的选择，不修改已有 agent 或用户文件。
     #[serde(default)]
-    #[schemars(schema_with = "crate::model_catalog::optional_reference_schema")]
+    #[schemars(
+        schema_with = "crate::model_catalog::optional_reference_schema"
+    )]
     #[schemars(extend("examples" = ["proxy/main", "proxy/org/model-id"]))]
     pub default_model: Option<String>,
     /// 已解析能力和逐字段来源；程序内冻结数据，不接受磁盘输入。
     #[serde(skip)]
     #[schemars(skip)]
-    pub model_metadata: BTreeMap<String, crate::model_catalog::ResolvedMetadata>,
+    pub model_metadata:
+        BTreeMap<String, crate::model_catalog::ResolvedMetadata>,
     /// 同时运行的 agent 数量，正整数；修改需要重启。
     #[serde(default = "parallel")]
     #[schemars(range(min = 1))]
@@ -97,6 +100,9 @@ pub struct AgentSettings {
     /// 内部子 Run 并发与嵌套限制，复用父级权限及核心预算服务。
     #[serde(default)]
     pub subagents: crate::subagent::Settings,
+    /// 可选只读支线能力，默认允许显式创建，关闭时不创建任何支线资源。
+    #[serde(default)]
+    pub btw: crate::btw::Settings,
     /// 精确工具名到保留调用数；不扩大硬预算，修改需要重启。
     #[serde(default)]
     #[schemars(transform = schema::retention)]
@@ -132,7 +138,10 @@ impl AgentSettings {
     pub fn validate(&self) -> Result<()> {
         compression_timeout::validate(self.compression_timeout_ms)?;
         for (name, agent) in &self.external_agents {
-            if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            if name.is_empty()
+                || name.len() > 128
+                || name.chars().any(char::is_control)
+            {
                 return Err(Error::Configuration("外部Agent名称无效".into()));
             }
             agent.validate()?;
@@ -164,8 +173,11 @@ impl AgentSettings {
         }
         providers::validate(&self.providers)?;
         if let Some(reference) = &self.default_model {
-            crate::model_catalog::split_reference(reference)
-                .map_err(|error| Error::Configuration(format!("/default_model: {error}")))?;
+            crate::model_catalog::split_reference(reference).map_err(
+                |error| {
+                    Error::Configuration(format!("/default_model: {error}"))
+                },
+            )?;
         }
         self.retrieval.validate(&self.providers)?;
         self.validate_tools()
@@ -179,7 +191,9 @@ impl AgentSettings {
             None => self.roles.first(),
         };
         role.ok_or_else(|| {
-            Error::Configuration("/default_role: expected an existing role name".into())
+            Error::Configuration(
+                "/default_role: expected an existing role name".into(),
+            )
         })
     }
 
@@ -192,7 +206,9 @@ impl AgentSettings {
             }
         }
         if self.roles.is_empty() {
-            return Err(Error::Configuration("at least one role is required".into()));
+            return Err(Error::Configuration(
+                "at least one role is required".into(),
+            ));
         }
         Ok(())
     }
@@ -215,7 +231,9 @@ impl AgentSettings {
         }
         let mut names = BTreeSet::new();
         for tool in &self.lua_tools {
-            if tool.source.len() > MAX_LUA_SOURCE_BYTES || !names.insert(&tool.name) {
+            if tool.source.len() > MAX_LUA_SOURCE_BYTES
+                || !names.insert(&tool.name)
+            {
                 return Err(Error::Configuration(
                     "duplicate Lua tool or source exceeds 128KiB".into(),
                 ));
@@ -229,6 +247,7 @@ impl AgentSettings {
     /// 离线演示角色与同源默认限制；不配置远端 Provider。
     pub fn demo() -> Self {
         Self {
+            btw: crate::btw::Settings::default(),
             runtime_time: None,
             model_prompt_overrides: BTreeMap::new(),
             external_agents: BTreeMap::new(),
@@ -266,8 +285,8 @@ impl serde::Serialize for AgentSettings {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::Error as _;
-        let mut document =
-            Self::serialize(self, serde_json::value::Serializer).map_err(S::Error::custom)?;
+        let mut document = Self::serialize(self, serde_json::value::Serializer)
+            .map_err(S::Error::custom)?;
         document["roles"] = self
             .role_declarations
             .document(&self.roles)
@@ -281,11 +300,12 @@ impl<'de> serde::Deserialize<'de> for AgentSettings {
     ) -> std::result::Result<Self, D::Error> {
         use serde::de::Error as _;
         let mut document = super::document::deserialize(deserializer)?;
-        let role_declarations =
-            super::roles::resolve_document(&mut document).map_err(D::Error::custom)?;
-        let metadata =
-            crate::model_catalog::resolve_document(&mut document).map_err(D::Error::custom)?;
-        let mut settings = Self::deserialize(document).map_err(D::Error::custom)?;
+        let role_declarations = super::roles::resolve_document(&mut document)
+            .map_err(D::Error::custom)?;
+        let metadata = crate::model_catalog::resolve_document(&mut document)
+            .map_err(D::Error::custom)?;
+        let mut settings =
+            Self::deserialize(document).map_err(D::Error::custom)?;
         settings.model_metadata = metadata;
         settings.role_declarations = role_declarations;
         Ok(settings)
