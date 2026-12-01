@@ -1,6 +1,6 @@
 //! 主题组件向宿主注册配色，注册回执随调用组件退役撤销
 use crate::scene::highlight::Theme;
-use composition_compat::{GuestContext, Result, TypedEffect, component_interface};
+use composition_compat::{Result, component_interface, portable::CallEffect};
 use std::rc::Rc;
 
 /// 旧目录的精确接口身份，供已有组件契约兼容
@@ -41,16 +41,10 @@ impl ThemeRegistry {
     }
 }
 // 注册入口由宿主实现，使用真实调用者租约及受管撤销回执。
-#[component_interface(namespace = "ui", name = "theme_registry", version = 1)]
+#[component_interface(namespace = "ui", name = "theme_registry", version = 1, portable)]
 impl ThemeRegistry {
     /// 验证调用者及配色，返回撤销本次注册的受管回执
-    pub async fn register(
-        &self,
-        caller: GuestContext,
-        name: String,
-        theme: Theme,
-    ) -> Result<TypedEffect<()>> {
-        let _lease = caller.core_owner().pin_live().await?;
+    pub async fn register(&self, name: String, theme: Theme) -> Result<CallEffect<()>> {
         self.appearance.register_theme(name, theme).await
     }
 

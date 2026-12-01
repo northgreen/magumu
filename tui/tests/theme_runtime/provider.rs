@@ -27,6 +27,7 @@ async fn check_provider() {
     fixture.history().await;
     let appearance = fixture.desktop.appearance().unwrap();
     let mut settings = appearance.snapshot().settings;
+    settings.theme = "provider".into();
     settings.color_mode = ColorMode::Truecolor;
     appearance
         .configure(appearance.theme().revision, settings)

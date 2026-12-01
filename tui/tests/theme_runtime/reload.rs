@@ -54,6 +54,10 @@ async fn check_reload() {
         .unwrap();
     let appearance = fixture.desktop.appearance().unwrap();
     appearance
+        .select(appearance.theme().revision, "provider")
+        .await
+        .unwrap();
+    appearance
         .reload(&fixture.app, &fixture.desktop.owner_context())
         .await
         .unwrap();

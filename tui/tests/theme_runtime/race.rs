@@ -63,6 +63,10 @@ async fn check_race(modern: bool) {
     let appearance = appearance::install(&app, &root.context(), changes)
         .await
         .unwrap();
+    appearance
+        .select(appearance.theme().revision, "provider")
+        .await
+        .unwrap();
     let source = Rc::new(RefCell::new(ProviderSnapshot {
         revision: 1,
         theme: theme_provider::builtin_theme("mocha").unwrap(),

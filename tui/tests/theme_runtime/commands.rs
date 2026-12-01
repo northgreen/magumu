@@ -140,6 +140,71 @@ async fn check_registered_theme() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn official_module_registers_and_retires_all_owned_themes() {
+    let _serial = super::fixture::SERIAL.lock().await;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use magumu_theme_module::{OfficialThemes, OfficialThemesInputs};
+            let app = composition_host::Application::new();
+            app.start().await.unwrap();
+            let owner = app.scope_root("official.theme.test", vec![]).await.unwrap();
+            let (changes, _) = tokio::sync::watch::channel(0);
+            let appearance =
+                magumu_tui::components::appearance::install(&app, &owner.context(), changes)
+                    .await
+                    .unwrap();
+            assert_eq!(appearance.list(), vec!["mocha"]);
+            let module = app
+                .install_in::<OfficialThemes>(&owner.context(), OfficialThemesInputs {})
+                .await
+                .unwrap();
+            assert_eq!(
+                appearance.list(),
+                vec!["mocha", "frappe", "latte", "legacy", "macchiato"]
+            );
+            for name in ["latte", "frappe", "macchiato", "legacy"] {
+                appearance
+                    .select(appearance.theme().revision, name)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    appearance.snapshot().theme,
+                    magumu_theme_module::theme(name).unwrap()
+                );
+            }
+            module.retire().await.unwrap();
+            assert_eq!(appearance.list(), vec!["mocha"]);
+            assert_eq!(appearance.snapshot().settings.theme, "mocha");
+            let module = app
+                .install_in::<OfficialThemes>(&owner.context(), OfficialThemesInputs {})
+                .await
+                .unwrap();
+            assert_eq!(appearance.list().len(), 5);
+            module.retire().await.unwrap();
+            owner.close().await.unwrap();
+            app.shutdown().await.unwrap();
+            assert_eq!(app.executor().live_endpoints(), 0);
+        })
+        .await;
+}
+
+#[test]
+fn official_module_declares_the_host_registry() {
+    use composition_compat::{ExportObject, portable::assembly::PortableAssembly};
+    use magumu_theme_module::{OfficialThemes, OfficialThemesInputs};
+    use magumu_tui::components::theme_catalog::{INPUTS, ThemeRegistry};
+    let prepared = OfficialThemes::prepare_portable(OfficialThemesInputs {}).unwrap();
+    let definition = prepared.definition();
+    assert_eq!(definition.requires.len(), 1);
+    assert_eq!(
+        definition.requires[0].fingerprint().unwrap(),
+        ThemeRegistry::contract().fingerprint().unwrap()
+    );
+    assert!(definition.types.contains_key(INPUTS));
+    definition.validate(prepared.inputs()).unwrap();
+}
+
 async fn submit(fixture: &Fixture, text: &str) {
     fixture
         .desktop

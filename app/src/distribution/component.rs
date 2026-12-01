@@ -66,10 +66,24 @@ async fn verify_theme_factory(artifact: &ModuleArtifact) -> Result<(), Error> {
 fn check_component_export(definition: &AssemblyDefinition, module: &str) -> Result<(), Error> {
     use composition_compat::ExportObject;
     use magumu_tui::components::theme_catalog::ThemeCatalog;
-    if !definition.requires.is_empty() || !definition.children.is_empty() {
+    let expected_requires = if module == "magumu_theme_module" {
+        vec![magumu_tui::components::theme_catalog::ThemeRegistry::contract()]
+    } else {
+        vec![]
+    };
+    let fingerprints = |contracts: &[composition_compat::Contract]| {
+        contracts
+            .iter()
+            .map(|contract| contract.fingerprint())
+            .collect::<composition_compat::Result<Vec<_>>>()
+    };
+    if fingerprints(&definition.requires).map_err(Error::Abi)?
+        != fingerprints(&expected_requires).map_err(Error::Abi)?
+        || !definition.children.is_empty()
+    {
         return Err(probe_failure(
             "magumu_theme_module",
-            "纯主题工厂包含额外依赖或子组件",
+            "官方工厂依赖或子组件与声明不符",
         ));
     }
     let expected = match module {
@@ -120,6 +134,12 @@ async fn mount_theme(
     definition: &AssemblyDefinition,
     name: &str,
 ) -> Result<(), Error> {
+    if name == "magumu_theme_module" {
+        let (changes, _) = tokio::sync::watch::channel(0);
+        magumu_tui::components::appearance::install(application, &owner.context(), changes)
+            .await
+            .map_err(Error::Abi)?;
+    }
     let object = library
         .object_async(&application.executor(), owner.context())
         .await

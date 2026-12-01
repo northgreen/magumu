@@ -83,30 +83,32 @@ impl Appearance {
     }
 
     fn known_theme(&self, name: &str) -> bool {
-        name == "mocha" || self.state.borrow().registered.contains_key(name)
+        matches!(name, "mocha" | "provider") || self.state.borrow().registered.contains_key(name)
     }
 
     /// 验证名称和注册代次；失败保留完整旧状态
-    pub async fn configure(
-        &self,
-        expected: u64,
-        settings: ThemeSettings,
-    ) -> Result<u64> {
+    pub async fn configure(&self, expected: u64, settings: ThemeSettings) -> Result<u64> {
         let (base, token) = if settings.theme == "mocha" {
-            (theme_provider::builtin_theme("mocha").map_err(foreign)?, None)
+            (
+                theme_provider::builtin_theme("mocha").map_err(foreign)?,
+                None,
+            )
+        } else if settings.theme == "provider" {
+            (self.state.borrow().provider_theme.clone(), None)
         } else {
             let state = self.state.borrow();
-            let entry = state.registered.get(&settings.theme).ok_or_else(|| {
-                foreign(format!("未知主题：{}", settings.theme))
-            })?;
+            let entry = state
+                .registered
+                .get(&settings.theme)
+                .ok_or_else(|| foreign(format!("未知主题：{}", settings.theme)))?;
             (entry.definition.clone(), Some(entry.token))
         };
-        let (theme, resolved) = self
-            .compile_candidate(expected, base, &settings)
-            .await?;
+        let (theme, resolved) = self.compile_candidate(expected, base, &settings).await?;
         // 编译期间退役或重注册的主题不能发布旧配色
         let mut state = self.state.borrow_mut();
-        let actual_token = state.registered.get(&settings.theme)
+        let actual_token = state
+            .registered
+            .get(&settings.theme)
             .map(|entry| entry.token);
         if token != actual_token {
             return Err(foreign(format!("主题注册已变化：{}", settings.theme)));
@@ -118,11 +120,24 @@ impl Appearance {
         let revision = resolved.revision;
         state.theme = theme;
         state.resolved = resolved;
+        let provider = settings.theme == "provider";
+        let source_changed = state.settings.theme != settings.theme;
         state.settings = settings;
-        state.applied_source = None;
-        state.applied_provider_revision = None;
+        if !provider {
+            state.applied_source = None;
+            state.applied_provider_revision = None;
+        }
+        if provider && source_changed {
+            state.source = None;
+            state.provider_revision = None;
+            state.suppressed_source = None;
+            state.versioned_source = false;
+        }
         state.source_error = None;
         drop(state);
+        if source_changed {
+            self.source_changed();
+        }
         self.notify();
         Ok(revision)
     }
@@ -135,11 +150,7 @@ impl Appearance {
     }
 
     /// 重新编译当前注册定义；旧控制接口的provider模式保持原刷新语义
-    pub async fn reload(
-        &self,
-        application: &Application,
-        parent: &GuestContext,
-    ) -> Result<u64> {
+    pub async fn reload(&self, application: &Application, parent: &GuestContext) -> Result<u64> {
         let settings = self.state.borrow().settings.clone();
         if settings.theme != "provider" {
             return self.configure(self.theme().revision, settings).await;

@@ -1,5 +1,6 @@
 //! 主题定义按注册回执持有；退役当前主题时原子切回内置默认配色
 use super::*;
+use composition_compat::portable::CallEffect;
 
 pub(super) struct RegisteredTheme {
     pub token: u64,
@@ -12,7 +13,7 @@ impl Appearance {
         &self,
         name: String,
         definition: Theme,
-    ) -> Result<TypedEffect<()>> {
+    ) -> Result<CallEffect<()>> {
         if name.is_empty()
             || name.len() > 128
             || !name
@@ -48,7 +49,7 @@ impl Appearance {
         };
         self.notify();
         let appearance = self.clone();
-        Ok(TypedEffect::new(
+        Ok(CallEffect::new(
             (),
             Box::new(move |_| {
                 Box::pin(async move { appearance.unregister_theme(&name, token).await })

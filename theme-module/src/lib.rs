@@ -3,6 +3,8 @@
 //! 完整色表及旧主题仅链接进此独立动态库；不创建 Application 或读取用户目录。
 #![deny(missing_docs)]
 mod legacy;
+use composition_compat::portable::{CallContext, CallEffect};
+use magumu_tui::components::theme_catalog::ThemeRegistryClient;
 use magumu_tui::{
     components::theme_provider::{builtin_theme, theme_from_palette},
     scene::highlight::Theme,
@@ -10,9 +12,28 @@ use magumu_tui::{
 use std::collections::BTreeMap;
 
 /// 与稳定 ComponentModule 工厂共用声明的官方只读主题组件。
-#[derive(Default, composition_compat::Component)]
-#[component(portable, input_name = "ui.official_themes.inputs")]
-pub struct OfficialThemes {}
+#[derive(composition_compat::Component)]
+#[component(portable, initialize = initialize, input_name = "ui.official_themes.inputs")]
+pub struct OfficialThemes {
+    #[inject]
+    registry: ThemeRegistryClient,
+}
+
+async fn initialize(
+    instance: OfficialThemes,
+    context: CallContext,
+) -> composition_compat::Result<CallEffect<OfficialThemes>> {
+    for name in ["latte", "frappe", "macchiato", "legacy"] {
+        let definition =
+            theme(name).map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+        instance
+            .registry
+            .in_context(context.clone())
+            .register(name.into(), definition)
+            .await?;
+    }
+    Ok(CallEffect::read(instance))
+}
 
 #[composition_compat::component_interface(
     namespace = "ui",
