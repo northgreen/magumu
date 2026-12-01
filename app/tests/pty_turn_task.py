@@ -53,7 +53,8 @@ def scripted_model(mode):
                 errors.append(repr(error))
 
         def respond(self):
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            length = int(self.headers["Content-Length"])
+            request = json.loads(self.rfile.read(length))
             requests.append(request)
             index = len(requests)
             if mode == "complete" and index == 2:
@@ -77,7 +78,8 @@ def scripted_model(mode):
             else:
                 delta, finish = {"content": REPLY}, "stop"
             event = {"choices": [{"delta": delta, "finish_reason": finish}]}
-            body = ("data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n").encode()
+            frame = "data: " + json.dumps(event)
+            body = (frame + "\n\ndata: [DONE]\n\n").encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Content-Length", str(len(body)))
@@ -142,7 +144,8 @@ def configuration(root, port):
                 "adapter": "openai-chat-completions",
                 "endpoint": f"http://127.0.0.1:{port}/generate",
                 "models": [
-                    {"name": "test", "model": "scripted", "context_length": 131072}
+                    {"name": "test", "model": "scripted",
+                     "context_length": 131072}
                 ],
             }
         ],
@@ -151,7 +154,8 @@ def configuration(root, port):
     path.parent.mkdir(parents=True)
     text = json.dumps(value, ensure_ascii=False, indent=2)
     path.write_text(
-        "// isolated 2026 PTY fixture\n" + text[:-2] + ",\n}\n", encoding="utf-8"
+        "// isolated 2026 PTY fixture\n" + text[:-2] + ",\n}\n",
+        encoding="utf-8",
     )
     return path
 
@@ -199,7 +203,8 @@ class Terminal:
         self.original = termios.tcgetattr(self.slave)
         try:
             fcntl.ioctl(
-                self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 140, 0, 0)
+                self.slave, termios.TIOCSWINSZ,
+                struct.pack("HHHH", 45, 140, 0, 0)
             )
             self.process = subprocess.Popen(
                 [
@@ -238,7 +243,8 @@ class Terminal:
 
     def visible(self):
         return "\n".join(
-            "".join(self.screen.buffer[y][x].data for x in range(self.screen.columns))
+            "".join(self.screen.buffer[y][x].data
+                    for x in range(self.screen.columns))
             for y in range(self.screen.lines)
         )
 
@@ -299,7 +305,8 @@ class Terminal:
 def ordinary(terminal, requests, release):
     terminal.send("ordinary conversation probe\r")
     terminal.until(
-        lambda: len(requests) == 1 and terminal.idle() and REPLY in terminal.visible(),
+        lambda: len(requests) == 1 and terminal.idle()
+        and REPLY in terminal.visible(),
         "ordinary reply settled",
     )
     terminal.settled(requests, 1)
@@ -354,7 +361,8 @@ def explicit(terminal, requests, release):
     )
     terminal.send(f"/accept {completed['id']}\r")
     terminal.until(
-        lambda: task(terminal)["state"] == "Completed", "independent trusted acceptance"
+        lambda: task(terminal)["state"] == "Completed",
+        "independent trusted acceptance"
     )
     assert task(terminal)["completion"] == completed["completion"]
     assert task(terminal)["usage"] == completed["usage"]
@@ -394,14 +402,17 @@ def main():
             environment = isolated_environment(root)
             with scripted_model(mode) as (port, requests, errors, release):
                 path = configuration(root, port)
-                cli(binary, root, environment, "config", "check", "--config", str(path))
-                schema = json.loads(cli(binary, root, environment, "config", "schema"))
+                cli(binary, root, environment, "config", "check",
+                    "--config", str(path))
+                exported = cli(binary, root, environment, "config", "schema")
+                schema = json.loads(exported)
                 role_permissions_schema(schema)
                 assert not requests, "configuration CLI issued model HTTP"
                 terminal = Terminal(binary, root, environment)
                 try:
                     terminal.until(
-                        lambda: "MAGUMU" in terminal.visible(), "default JSONC startup"
+                        lambda: "MAGUMU" in terminal.visible(),
+                        "default JSONC startup"
                     )
                     verify(terminal, requests, release)
                     count = len(requests)
