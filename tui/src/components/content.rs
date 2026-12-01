@@ -341,7 +341,7 @@ pub enum ReadReply {
     /// 有限消息原文
     Messages(Vec<magumu_agent::Message>),
     /// 单个Run快照
-    Run(magumu_agent::Run),
+    Run(Box<magumu_agent::Run>),
 }
 impl Default for Read {
     fn default() -> Self {
@@ -561,7 +561,7 @@ fn read(state: &Ui, request: Read) -> Result<ReadReply> {
                         .ok_or_else(|| Error::InvalidArguments("run需要id".into()))?,
                 )
                 .ok_or_else(|| Error::Unknown("run".into()))?;
-            Ok(ReadReply::Run(run.clone()))
+            Ok(ReadReply::Run(Box::new(run.clone())))
         }
     }
 }

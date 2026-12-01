@@ -9,7 +9,7 @@ enum Reply {
     Tasks(Vec<magumu_agent::Task>),
     Inbox(Vec<magumu_agent::Interaction>),
     Messages(Vec<magumu_agent::Message>),
-    Run(magumu_agent::Run),
+    Run(Box<magumu_agent::Run>),
 }
 impl ComponentValue for ReadReply {
     fn shape(types: &mut BTreeMap<String, Shape>) -> Shape {
