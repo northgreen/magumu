@@ -6,6 +6,47 @@ use std::fs;
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
     #[test]
+    fn unrelated_options_path_stays_outside_review(name in "[a-z]{2,20}") {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("repo");
+        fs::create_dir_all(root.join(".magumu")).unwrap();
+        let external = temporary.path().join(name);
+        fs::write(&external, "unrelated").unwrap();
+        let document = serde_json::json!({
+            "providers": [{"options": {"path": external}, "models": []}],
+            "components": [{"options": {"path": external}}],
+        });
+        fs::write(root.join(".magumu/config.json"), document.to_string()).unwrap();
+        let project = ProjectScope::discover(&root, &root, false).unwrap();
+        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        prop_assert!(!review.changes.iter().any(|entry| entry.contains(external.to_str().unwrap())));
+        fs::write(external, "changed unrelated").unwrap();
+        prop_assert!(review.verify(&project).is_ok());
+    }
+    #[test]
+    fn revoked_lease_cannot_resurrect_record(name in "[a-z]{2,20}") {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join(name);
+        fs::create_dir_all(&root).unwrap();
+        let project = ProjectScope::discover(&root, &root, false).unwrap();
+        let state = temporary.path().join("state");
+        Review::inspect(&project, &state).unwrap().remember(&project).unwrap();
+        let mut first = Review::inspect(&project, &state).unwrap();
+        first.bind_persistent(true);
+        let once = Review::inspect(&project, &state).unwrap();
+        let revoker = Review::inspect(&project, &state).unwrap();
+        revoker.revoke().unwrap();
+        prop_assert!(first.verify(&project).is_err());
+        prop_assert!(first.remember(&project).is_err());
+        prop_assert!(once.verify(&project).is_ok());
+        prop_assert!(!Review::inspect(&project, &state).unwrap().remembered);
+
+        let mut pending = Review::inspect(&project, &state).unwrap();
+        pending.bind_persistent(true);
+        revoker.revoke().unwrap();
+        prop_assert!(pending.remember(&project).is_err());
+    }
+    #[test]
     fn approval_binds_identity_and_incremental_sources(
         content in "[a-zA-Z0-9]{1,100}", added in "[a-z]{1,40}"
     ) {

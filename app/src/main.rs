@@ -220,7 +220,7 @@ async fn run() -> Result<()> {
         sources::migration::require_migration(&directories.config)?;
     }
     let mut project = ProjectScope::discover(&workspace, &workspace, false)?;
-    let review = sources::trust::Review::inspect(&project, &directories.state)?;
+    let mut review = sources::trust::Review::inspect(&project, &directories.state)?;
     if restrict_project && trust_project {
         return Err(Error::Configuration(
             "--restrict-project 与 --trust-project 互斥".into(),
@@ -247,6 +247,7 @@ async fn run() -> Result<()> {
         )?
     };
     trust_project = decision != magumu_tui::project_trust::Decision::Restricted;
+    review.bind_persistent(decision == magumu_tui::project_trust::Decision::Remember);
     if review_project && !trust_project {
         review.revoke()?;
     }
@@ -485,9 +486,14 @@ async fn run() -> Result<()> {
             &application, &tools, config.lsp.clone(), trust_project,
         )?);
         let mcp_settings = configuration.mcp().await?;
-        // 无安装目录且未配置服务器时，源码运行无需可选 MCP 实现。
+        // 可选实现按发布清单启用；显式服务器配置仍要求对应构件。
         let mcp_available = match magumu::distribution::Installation::current() {
-            Ok(_) => true,
+            Ok(installation) => {
+                !mcp_settings.servers.is_empty()
+                    || installation
+                        .module_names()
+                        .any(|name| name == "magumu_mcp_module")
+            }
             Err(magumu::distribution::Error::NotInstalled(_)) => !mcp_settings.servers.is_empty(),
             Err(error) => return Err(Error::Configuration(error.to_string())),
         };

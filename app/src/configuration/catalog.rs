@@ -27,7 +27,8 @@ pub struct Catalog {
 impl Catalog {
     /// 从各所有者构造内置集合，不从中央 Config 派生字段权威。
     pub fn builtin() -> Result<Self> {
-        static BUILTIN: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        static BUILTIN: std::sync::OnceLock<Catalog> =
+            std::sync::OnceLock::new();
         if let Some(catalog) = BUILTIN.get() {
             return Ok(catalog.clone());
         }
@@ -37,7 +38,8 @@ impl Catalog {
         Ok(catalog)
     }
     fn build_builtin() -> Result<Self> {
-        let envelope = Definition::typed::<Envelope>("application").map_err(configuration_error)?;
+        let envelope = Definition::typed::<Envelope>("application")
+            .map_err(configuration_error)?;
         let root = json!({
             "$schema": composition_config::DRAFT,
             "description": "应用配置；各字段由所属组件发布，修改需要重启。",
@@ -54,8 +56,15 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
-            Definition::typed::<magumu_tui::embedded_terminal::Settings>("terminal")
+            Definition::typed::<magumu_agent::lsp::Settings>("lsp")
                 .map_err(configuration_error)?,
+            Some("lsp"),
+        )?;
+        catalog.mount(
+            Definition::typed::<magumu_tui::embedded_terminal::Settings>(
+                "terminal",
+            )
+            .map_err(configuration_error)?,
             Some("terminal"),
         )?;
         catalog.mount(
@@ -69,13 +78,18 @@ impl Catalog {
             Some("localization"),
         )?;
         catalog.mount(
-            Definition::typed::<magumu_tui::external_editor::Settings>("external_editor")
-                .map_err(configuration_error)?,
+            Definition::typed::<magumu_tui::external_editor::Settings>(
+                "external_editor",
+            )
+            .map_err(configuration_error)?,
             Some("external_editor"),
         )?;
         catalog.mount(
-            Definition::new("images", magumu_tui::configuration::images_schema())
-                .map_err(configuration_error)?,
+            Definition::new(
+                "images",
+                magumu_tui::configuration::images_schema(),
+            )
+            .map_err(configuration_error)?,
             Some("images"),
         )?;
         catalog.mount(
@@ -89,8 +103,11 @@ impl Catalog {
             Some("skills"),
         )?;
         catalog.mount(
-            Definition::new("agent", magumu_agent::declarations::agent_schema())
-                .map_err(configuration_error)?,
+            Definition::new(
+                "agent",
+                magumu_agent::declarations::agent_schema(),
+            )
+            .map_err(configuration_error)?,
             None,
         )?;
         catalog.mount(
@@ -99,18 +116,26 @@ impl Catalog {
             Some("theme"),
         )?;
         catalog.mount(
-            Definition::new("clipboard", magumu_tui::configuration::clipboard_schema())
-                .map_err(configuration_error)?,
+            Definition::new(
+                "clipboard",
+                magumu_tui::configuration::clipboard_schema(),
+            )
+            .map_err(configuration_error)?,
             Some("clipboard"),
         )?;
         catalog.mount(
-            Definition::new("knowledge", magumu_knowledge::configuration::schema())
-                .map_err(configuration_error)?,
+            Definition::new(
+                "knowledge",
+                magumu_knowledge::configuration::schema(),
+            )
+            .map_err(configuration_error)?,
             Some("knowledge"),
         )?;
         catalog.mount(
-            Definition::typed::<magumu_agent::network_audit::Settings>("network_audit")
-                .map_err(configuration_error)?,
+            Definition::typed::<magumu_agent::network_audit::Settings>(
+                "network_audit",
+            )
+            .map_err(configuration_error)?,
             Some("network_audit"),
         )?;
         catalog.root["properties"]["$schema"] = json!({
@@ -120,11 +145,15 @@ impl Catalog {
             "description": "编辑器关联；运行时不访问此 URI。"
         });
         catalog.standalone(
-            Definition::new("keymap", magumu_tui::configuration::keymap_schema())
-                .map_err(configuration_error)?,
+            Definition::new(
+                "keymap",
+                magumu_tui::configuration::keymap_schema(),
+            )
+            .map_err(configuration_error)?,
         )?;
         catalog.standalone(
-            Definition::typed::<super::LaunchSettings>("startup").map_err(configuration_error)?,
+            Definition::typed::<super::LaunchSettings>("startup")
+                .map_err(configuration_error)?,
         )?;
         for builtin in magumu_agent::components::adapter::builtin_registry() {
             let descriptor = (builtin.descriptor)();
@@ -138,7 +167,11 @@ impl Catalog {
         Ok(catalog)
     }
 
-    fn mount(&mut self, definition: Definition, field: Option<&str>) -> Result<()> {
+    fn mount(
+        &mut self,
+        definition: Definition,
+        field: Option<&str>,
+    ) -> Result<()> {
         let compiled = definition.compile().map_err(configuration_error)?;
         let schema = compiled.schema();
         let id = definition.id.clone();
@@ -149,12 +182,14 @@ impl Catalog {
         if let Some(field) = field {
             self.root["properties"][field] = json!({"$ref": prefix});
         } else {
-            for field in schema["properties"].as_object().into_iter().flatten() {
+            for field in schema["properties"].as_object().into_iter().flatten()
+            {
                 self.root["properties"][field.0] = json!({
                     "$ref": format!("{prefix}/properties/{}", escape(field.0))
                 });
                 if let Some(description) = field.1.get("description") {
-                    self.root["properties"][field.0]["description"] = description.clone();
+                    self.root["properties"][field.0]["description"] =
+                        description.clone();
                 }
             }
             if let Some(required) = schema["required"].as_array() {
@@ -187,7 +222,8 @@ impl Catalog {
 
     /// 离线嵌入模型及角色候选；模型缺失可回退，角色须精确引用现有名称。
     pub fn model_candidates(&mut self, document: &Value) -> Result<()> {
-        let definition = self.definitions.get("agent").expect("agent declaration");
+        let definition =
+            self.definitions.get("agent").expect("agent declaration");
         let mut schema = definition
             .schema
             .clone()
@@ -195,7 +231,8 @@ impl Catalog {
             .expect("Schema is JSON");
         super::model_schema::annotate(&mut schema, document)?;
         super::role_schema::annotate(&mut schema, document);
-        let definition = Definition::new("agent", schema.clone()).map_err(configuration_error)?;
+        let definition = Definition::new("agent", schema.clone())
+            .map_err(configuration_error)?;
         relocate(&mut schema, "#/definitions/agent");
         self.root["definitions"]["agent"] = schema;
         self.definitions.insert("agent".into(), definition);
@@ -267,7 +304,8 @@ impl Catalog {
             .filter_map(|id| id.strip_prefix("component."))
             .collect();
         if !names.is_empty() {
-            let items = &mut root["definitions"]["application"]["definitions"]["ComponentConfig"];
+            let items = &mut root["definitions"]["application"]["definitions"]
+                ["ComponentConfig"];
             items["allOf"].as_array_mut().unwrap().push(json!({
                 "if": {"required": ["settings"]},
                 "then": {
@@ -300,15 +338,23 @@ impl Catalog {
                 "Adapter引用存在多个major，服务名称须唯一：{api}"
             )));
         }
-        let options = Definition::new(format!("adapter.{api}.v{version}.options"), options)
-            .map_err(configuration_error)?;
-        let parameters =
-            Definition::new(format!("adapter.{api}.v{version}.parameters"), parameters)
-                .map_err(configuration_error)?;
+        let options = Definition::new(
+            format!("adapter.{api}.v{version}.options"),
+            options,
+        )
+        .map_err(configuration_error)?;
+        let parameters = Definition::new(
+            format!("adapter.{api}.v{version}.parameters"),
+            parameters,
+        )
+        .map_err(configuration_error)?;
         for definition in [&options, &parameters] {
             let compiled = definition.compile().map_err(configuration_error)?;
             let mut embedded = compiled.schema().clone();
-            relocate(&mut embedded, &format!("#/definitions/{}", definition.id));
+            relocate(
+                &mut embedded,
+                &format!("#/definitions/{}", definition.id),
+            );
             self.root["definitions"][&definition.id] = embedded;
             self.definitions
                 .insert(definition.id.clone(), definition.clone());
@@ -324,7 +370,9 @@ impl Catalog {
         config: &ComponentConfig,
         definition: &Definition,
     ) -> Result<()> {
-        let magumu_agent::ComponentTarget::Backend { language, version } = &config.target else {
+        let magumu_agent::ComponentTarget::Backend { language, version } =
+            &config.target
+        else {
             unreachable!("checked backend declaration");
         };
         self.standalone(definition.clone())?;
@@ -361,7 +409,8 @@ impl Catalog {
                 }
             }
         });
-        let items = &mut self.root["definitions"]["application"]["definitions"]["ComponentConfig"];
+        let items = &mut self.root["definitions"]["application"]["definitions"]
+            ["ComponentConfig"];
         items
             .as_object_mut()
             .unwrap()
@@ -381,7 +430,8 @@ impl Catalog {
                 "组件配置声明名称冲突".into(),
             ));
         }
-        let definition = Definition::new(&id, schema).map_err(configuration_error)?;
+        let definition =
+            Definition::new(&id, schema).map_err(configuration_error)?;
         definition.compile().map_err(configuration_error)?;
         let mut embedded = definition
             .schema
@@ -408,7 +458,8 @@ impl Catalog {
                 }
             }
         });
-        let items = &mut self.root["definitions"]["application"]["definitions"]["ComponentConfig"];
+        let items = &mut self.root["definitions"]["application"]["definitions"]
+            ["ComponentConfig"];
         items["properties"]["settings"] = json!({
             "description": "组件专属设置，仅由匹配代码摘要的发布物声明。"
         });

@@ -64,11 +64,11 @@ def build(options, distribution, selected, target):
     command = ["cargo", "build", "--profile", options.profile]
     for package in packages:
         command += ["-p", package]
-    guard = Path(os.environ.get(
-        "MAGUMU_BUILD_GUARD", "/tmp/magumu-goal/build-guard-final.py"
-    ))
-    if guard.is_file():
-        command = ["rtk", "proxy", "python3", str(guard)] + command
+    guard = os.environ.get("MAGUMU_BUILD_GUARD")
+    if guard:
+        if not Path(guard).is_file():
+            raise ValueError("MAGUMU_BUILD_GUARD 指定文件缺失")
+        command = [sys.executable, guard] + command
     else:
         lock = os.environ.get("MAGUMU_BUILD_LOCK", str(
             target.parent.parent / ".magumu-workspaces/build.lock"
@@ -80,10 +80,20 @@ def build(options, distribution, selected, target):
 
 
 def run(stage, application_args):
-    """信号转给独立进程组，关闭后等待整组回收再删除临时装配。"""
+    """同一控制会话内移交前台进程组，退出时恢复前台并回收装配。"""
     child = subprocess.Popen([str(stage / "magumu"), *application_args],
-                             start_new_session=True)
+                             process_group=0)
     previous = {}
+    foreground = None
+    if sys.stdin.isatty():
+        foreground = os.tcgetpgrp(sys.stdin.fileno())
+
+    def focus(group):
+        handler = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+        try:
+            os.tcsetpgrp(sys.stdin.fileno(), group)
+        finally:
+            signal.signal(signal.SIGTTOU, handler)
 
     def forward(number, _frame):
         try:
@@ -92,6 +102,9 @@ def run(stage, application_args):
             pass
 
     try:
+        if foreground is not None:
+            focus(child.pid)
+            os.killpg(child.pid, signal.SIGCONT)
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[number] = signal.signal(number, forward)
         return child.wait()
@@ -101,6 +114,8 @@ def run(stage, application_args):
         except ProcessLookupError:
             pass
         child.wait()
+        if foreground is not None:
+            focus(foreground)
         for number, handler in previous.items():
             signal.signal(number, handler)
 

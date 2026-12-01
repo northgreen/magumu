@@ -23,7 +23,7 @@ BINARY = Path(os.environ.get("MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
 
 
 def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
-           mutate=False):
+           mutate=False, revoke=False):
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 110, 0, 0))
@@ -65,8 +65,15 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
         else:
             # 等待业务终端接管，避免 Ctrl+D 落在终端交接间隙。
             until("MAGUMU " + expected)
-            if mutate:
-                (root / ".magumu/runtime-change.json").write_text('{}')
+            if mutate or revoke:
+                if revoke:
+                    revoker = subprocess.run([
+                        str(binary), "--workspace", str(root), "--restrict-project",
+                        "--config-sources", "--memory", "--no-log",
+                    ], env=env, capture_output=True, timeout=8, check=False)
+                    assert revoker.returncode == 0, revoker.stderr
+                else:
+                    (root / ".magumu/runtime-change.json").write_text('{}')
                 child.wait(timeout=15)
                 assert child.returncode != 0, output[-3000:]
             else:
@@ -108,6 +115,9 @@ def main():
         assert records[0].stat().st_mode & 0o077 == 0
         output = launch(binary, root, env, expected="项目：已审查 worktree")
         assert "项目信任审查".encode() not in output
+        launch(binary, root, env, expected="项目：已审查 worktree", revoke=True)
+        assert not records[0].exists(), "旧进程复活了已撤销批准"
+        launch(binary, root, env, "2", "项目：已审查 worktree")
         (root / ".magumu/new.json").write_text("{}")
         output = launch(binary, root, env, "3")
         assert b"new.json" in output
@@ -121,7 +131,7 @@ def main():
         launch(binary, root, env, "1", "项目：仅本次信任", mutate=True)
         print(
             "PASS: 3 choices / restart / incremental review / revocation / "
-            "failed assembly / live invalidation / visible status / "
+            "failed assembly / live invalidation / two-process revocation / visible status / "
             "terminal restoration; zero model requests"
         )
 

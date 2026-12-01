@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
 pub struct InstalledConfiguration {
+    lsp: ConfigRef<magumu_agent::lsp::Settings>,
     terminal: ConfigRef<magumu_tui::embedded_terminal::Settings>,
     external_editor: ConfigRef<magumu_tui::external_editor::Settings>,
     _scope: Scope,
@@ -28,7 +29,9 @@ pub struct InstalledConfiguration {
     documents: ConfigRef<magumu_document_reader::Settings>,
 }
 impl InstalledConfiguration {
-    pub async fn terminal(&self) -> Result<magumu_tui::embedded_terminal::Settings> {
+    pub async fn terminal(
+        &self,
+    ) -> Result<magumu_tui::embedded_terminal::Settings> {
         let settings = self.terminal.read().await.map_err(bridge)?.value;
         settings.validate()?;
         Ok(settings)
@@ -41,17 +44,23 @@ impl InstalledConfiguration {
     pub async fn localization(&self) -> Result<magumu_i18n::Settings> {
         Ok(self.localization.read().await.map_err(bridge)?.value)
     }
-    pub async fn external_editor(&self) -> Result<magumu_tui::external_editor::Settings> {
+    pub async fn external_editor(
+        &self,
+    ) -> Result<magumu_tui::external_editor::Settings> {
         let settings = self.external_editor.read().await.map_err(bridge)?.value;
         settings.validate()?;
         Ok(settings)
     }
     /// 读取TUI剪贴板所有者的显式写入策略。
-    pub async fn clipboard(&self) -> Result<magumu_tui::configuration::ClipboardSettings> {
+    pub async fn clipboard(
+        &self,
+    ) -> Result<magumu_tui::configuration::ClipboardSettings> {
         Ok(self.clipboard.read().await.map_err(bridge)?.value)
     }
     /// 从图片所有者Reader读取严格显示配置。
-    pub async fn images(&self) -> Result<magumu_tui::configuration::ImageSettings> {
+    pub async fn images(
+        &self,
+    ) -> Result<magumu_tui::configuration::ImageSettings> {
         Ok(self.images.read().await.map_err(bridge)?.value)
     }
     /// 读取MCP组件自带Schema约束的独立配置段。
@@ -80,7 +89,9 @@ impl InstalledConfiguration {
         config.agent.model_metadata = loaded_metadata;
         config.theme = self.theme.read().await.map_err(bridge)?.value;
         config.knowledge = self.knowledge.read().await.map_err(bridge)?.value;
-        config.network_audit = self.network_audit.read().await.map_err(bridge)?.value;
+        config.network_audit =
+            self.network_audit.read().await.map_err(bridge)?.value;
+        config.lsp = self.lsp.read().await.map_err(bridge)?.value;
         // 提示词正文由来源加载器按可信根加载，不能被未展开的文件引用覆盖。
         for role in &mut config.roles {
             if role.system_prompt_file.is_some() {
@@ -88,9 +99,14 @@ impl InstalledConfiguration {
                     .iter()
                     .find(|loaded| {
                         loaded.name == role.name
-                            && loaded.system_prompt_file == role.system_prompt_file
+                            && loaded.system_prompt_file
+                                == role.system_prompt_file
                     })
-                    .ok_or_else(|| Error::Configuration("提示词来源与配置 Reader 不一致".into()))?;
+                    .ok_or_else(|| {
+                        Error::Configuration(
+                            "提示词来源与配置 Reader 不一致".into(),
+                        )
+                    })?;
                 role.system_prompt.clone_from(&loaded.system_prompt);
             }
         }
@@ -99,7 +115,10 @@ impl InstalledConfiguration {
 }
 
 /// 为内置声明安装服务；仅在启动使用，配置值不写入公开目录。
-pub async fn install(app: &Application, document: &Json) -> Result<InstalledConfiguration> {
+pub async fn install(
+    app: &Application,
+    document: &Json,
+) -> Result<InstalledConfiguration> {
     configuration::install(app).await.map_err(bridge)?;
     let scope = app
         .scope_root("configuration.application", vec![CONTROL.into()])
@@ -108,6 +127,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let control = controller(&scope).await?;
     let catalog = Catalog::builtin()?;
     for id in [
+        "lsp",
         "terminal",
         "external_editor",
         "agent",
@@ -121,50 +141,58 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
         "mcp",
         "network_audit",
     ] {
-        let definition = catalog.definition(id).expect("builtin declaration").clone();
+        let definition =
+            catalog.definition(id).expect("builtin declaration").clone();
         let value = if id == "agent" {
             agent_value(document, &definition)?
         } else {
             match document.get(id) {
                 Some(value) => value.clone(),
-                None if id == "theme" => {
-                    serde_json::to_value(magumu_agent::theme::ThemeConfig::default())?
-                }
-                None if id == "external_editor" => {
-                    serde_json::to_value(magumu_tui::external_editor::Settings::default())?
-                }
-                None if id == "skills" => {
-                    serde_json::to_value(crate::sources::skills::Settings::default())?
-                }
-                None if id == "documents" => {
-                    serde_json::to_value(magumu_document_reader::Settings::default())?
-                }
-                None if id == "clipboard" => {
-                    serde_json::to_value(magumu_tui::configuration::ClipboardSettings::default())?
-                }
-                None if id == "images" => {
-                    serde_json::to_value(magumu_tui::configuration::ImageSettings::default())?
-                }
-                None if id == "terminal" => {
-                    serde_json::to_value(magumu_tui::embedded_terminal::Settings::default())?
+                None if id == "theme" => serde_json::to_value(
+                    magumu_agent::theme::ThemeConfig::default(),
+                )?,
+                None if id == "external_editor" => serde_json::to_value(
+                    magumu_tui::external_editor::Settings::default(),
+                )?,
+                None if id == "skills" => serde_json::to_value(
+                    crate::sources::skills::Settings::default(),
+                )?,
+                None if id == "documents" => serde_json::to_value(
+                    magumu_document_reader::Settings::default(),
+                )?,
+                None if id == "clipboard" => serde_json::to_value(
+                    magumu_tui::configuration::ClipboardSettings::default(),
+                )?,
+                None if id == "images" => serde_json::to_value(
+                    magumu_tui::configuration::ImageSettings::default(),
+                )?,
+                None if id == "terminal" => serde_json::to_value(
+                    magumu_tui::embedded_terminal::Settings::default(),
+                )?,
+                None if id == "lsp" => {
+                    serde_json::to_value(magumu_agent::lsp::Settings::default())?
                 }
                 None if id == "localization" => {
                     serde_json::to_value(magumu_i18n::Settings::default())?
                 }
-                None if id == "mcp" => {
-                    serde_json::to_value(magumu_mcp_protocol::Settings::default())?
-                }
-                None if id == "network_audit" => {
-                    serde_json::to_value(magumu_agent::network_audit::Settings::default())?
-                }
-                None => serde_json::to_value(magumu_knowledge::MaintenanceConfig::default())?,
+                None if id == "mcp" => serde_json::to_value(
+                    magumu_mcp_protocol::Settings::default(),
+                )?,
+                None if id == "network_audit" => serde_json::to_value(
+                    magumu_agent::network_audit::Settings::default(),
+                )?,
+                None => serde_json::to_value(
+                    magumu_knowledge::MaintenanceConfig::default(),
+                )?,
             }
         };
         control
             .register(definition, Data::from_json(value).map_err(bridge)?)
             .await
             .map_err(bridge)?
-            .map_err(|error| Error::Configuration(format!("内置配置{id}注册失败：{error}")))?;
+            .map_err(|error| {
+                Error::Configuration(format!("内置配置{id}注册失败：{error}"))
+            })?;
     }
     let agent = resolve(&control, &scope, "agent").await?;
     let theme = resolve(&control, &scope, "theme").await?;
@@ -178,6 +206,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let mcp = resolve(&control, &scope, "mcp").await?;
     let network_audit = resolve(&control, &scope, "network_audit").await?;
     Ok(InstalledConfiguration {
+        lsp: resolve(&control, &scope, "lsp").await?,
         terminal: resolve(&control, &scope, "terminal").await?,
         external_editor,
         _scope: scope,
@@ -220,7 +249,8 @@ pub async fn grant(
 ) -> Result<(Scope, Object)> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let generation = NEXT.fetch_add(1, Ordering::Relaxed);
-    candidate.definition.id = format!("{}.{}", candidate.definition.id, generation);
+    candidate.definition.id =
+        format!("{}.{}", candidate.definition.id, generation);
     let scope = app
         .scope_view("configuration.candidate", vec![CONTROL.into()], view)
         .await
@@ -258,7 +288,10 @@ async fn controller(scope: &Scope) -> Result<ConfigurationControlClient> {
     )
     .map_err(bridge)
 }
-fn agent_value(document: &Json, definition: &composition_config::Definition) -> Result<Json> {
+fn agent_value(
+    document: &Json,
+    definition: &composition_config::Definition,
+) -> Result<Json> {
     let schema = definition
         .schema
         .clone()
@@ -273,16 +306,29 @@ fn agent_value(document: &Json, definition: &composition_config::Definition) -> 
     let mut value = Json::Object(value);
     let metadata = magumu_agent::model_catalog::resolve_document(&mut value)?;
     // Reader保存物化能力，不在每次read重新读取外部目录。
-    if let Some(providers) = value.get_mut("providers").and_then(Json::as_array_mut) {
+    if let Some(providers) =
+        value.get_mut("providers").and_then(Json::as_array_mut)
+    {
         for provider in providers {
             let name = provider["name"].as_str().unwrap_or("").to_owned();
-            if let Some(models) = provider.get_mut("models").and_then(Json::as_array_mut) {
+            if let Some(models) =
+                provider.get_mut("models").and_then(Json::as_array_mut)
+            {
                 for model in models {
-                    let alias = format!("{}/{}", name, model["name"].as_str().unwrap_or(""));
+                    let alias = format!(
+                        "{}/{}",
+                        name,
+                        model["name"].as_str().unwrap_or("")
+                    );
                     if let Some(metadata) = metadata.get(&alias) {
                         let fields = serde_json::to_value(&metadata.metadata)?;
-                        for (key, field) in fields.as_object().expect("metadata object") {
-                            if !matches!(key.as_str(), "context_length" | "max_output_tokens") {
+                        for (key, field) in
+                            fields.as_object().expect("metadata object")
+                        {
+                            if !matches!(
+                                key.as_str(),
+                                "context_length" | "max_output_tokens"
+                            ) {
                                 model[key] = field.clone();
                             }
                         }
