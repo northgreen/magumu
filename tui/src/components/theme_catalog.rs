@@ -59,27 +59,3 @@ impl ThemeRegistry {
         Ok(self.appearance.list())
     }
 }
-
-/// 用原调用域读取扩展主题，返回前排空短作用域和模块代码租约。
-pub(crate) async fn resolve(
-    application: &composition_host::Application,
-    parent: &GuestContext,
-    name: &str,
-) -> Result<Theme> {
-    let scope = application
-        .scope_in(parent, "ui.theme.catalog", vec![INTERFACE.into()])
-        .await?;
-    let result = async {
-        let object = scope.require(INTERFACE).await?;
-        let client = ThemeCatalogClient::new(object, scope.context())?;
-        client
-            .theme(name.into())
-            .await?
-            .map_err(|error| composition_compat::Error::Script(error.to_string()))
-    }
-    .await;
-    let closed = scope.close().await;
-    let theme = result?;
-    closed?;
-    Ok(theme)
-}
