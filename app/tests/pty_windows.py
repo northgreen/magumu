@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pty
 import pyte
+import re
 import select
 import signal
 import struct
@@ -100,6 +101,15 @@ def main():
         def window_key(key):
             send("\x17" + key)
 
+        def settle():
+            """接收候选异步投影，并让终端独立识别 Esc。"""
+            deadline = time.monotonic() + 0.2
+            while time.monotonic() < deadline:
+                if select.select([master], [], [], 0.02)[0]:
+                    chunk = os.read(master, 65536)
+                    output.extend(chunk)
+                    stream.feed(chunk)
+
         try:
             until(lambda: b"MAGUMU" in output, "initial frame")
             removed = [
@@ -119,15 +129,15 @@ def main():
                     b"\x1b[200~" + command.encode() + b"\x1b[201~",
                 )
                 until(lambda: command.encode() in visible(), command)
+                settle()
+                # 精确词只在草稿中出现；合法 /buffers 可继续匹配 /buffer 前缀。
+                exact = re.escape(command.encode()) + rb"(?![A-Za-z_-])"
+                assert len(re.findall(exact, visible())) == 1, (
+                    command, visible().decode()
+                )
                 # /buffer 可匹配合法的 /buffers；Esc 保留原文后明确提交。
                 send("\x1b")
-                # 给终端独立解析 Esc，避免相邻 Enter 被识别为 Alt+Enter。
-                deadline = time.monotonic() + 0.1
-                while time.monotonic() < deadline:
-                    if select.select([master], [], [], 0.02)[0]:
-                        chunk = os.read(master, 65536)
-                        output.extend(chunk)
-                        stream.feed(chunk)
+                settle()
                 send("\r")
                 error = f"命令不存在或已卸载：{command}".encode()
                 until(lambda: error in visible(), "removed slash rejected")
@@ -267,7 +277,9 @@ def main():
                 "shared draft" not in (logs / "diagnostic.jsonl").read_text()
             ), "editor content leaked into diagnostics"
             print(
-                "PTY PASS: shared buffer split -> float/close -> independent tab -> modal focus -> resize -> clean shutdown"
+                "PTY PASS: 11 removed slashes rejected, zero exact VT candidates; "
+                "Ctrl+w s/c/v, shared buffer, float, Tab, mouse, modal, resize; "
+                "zero Task/Run, one Agent, terminal restored"
             )
         finally:
             if process.poll() is None:
