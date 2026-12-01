@@ -26,15 +26,10 @@ impl HttpModel {
         meter
             .value(crate::network_audit::Direction::Request, body)
             .await;
-        let mut http = self.client.post(&self.endpoint).json(body);
-        if let Some(key) = key {
-            let mut header = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
-                .map_err(|_| {
-                    Error::Credential(crate::credentials::CredentialFailure::InvalidValue)
-                })?;
-            header.set_sensitive(true);
-            http = http.header(reqwest::header::AUTHORIZATION, header);
-        }
+        let http = crate::credentials::http::authorize(
+            self.client.post(&self.endpoint).json(body),
+            key.as_deref(),
+        )?;
         meter.sending(&http);
         let result = crate::model_timeouts::wait(
             self.timeouts.response_headers_ms,

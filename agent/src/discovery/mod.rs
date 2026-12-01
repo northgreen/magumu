@@ -118,6 +118,7 @@ impl Candidates {
             if model.id.trim().is_empty()
                 || model.id.len() > 256
                 || model.id.chars().any(char::is_control)
+                || crate::credentials::redact(&model.id) != model.id
                 || !ids.insert(&model.id)
                 || bytes > settings.max_bytes as usize
             {

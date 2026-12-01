@@ -35,11 +35,10 @@ impl SemanticProvider {
                 crate::network_audit::Purpose::Embedding,
                 &endpoint,
                 |meter| async move {
-                    tokio::select! {
-                        biased;
-                        _ = control.wait() => Err(Error::Cancelled),
-                        result = self.embed_http(input, &meter) => result,
-                    }
+                    crate::credentials::http::controlled(&control, |cancel| async move {
+                        self.embed_http(input, &meter, &cancel).await
+                    })
+                    .await
                 },
             )
             .await)
@@ -60,18 +59,22 @@ impl SemanticProvider {
                 crate::network_audit::Purpose::Rerank,
                 &endpoint,
                 |meter| async move {
-                    tokio::select! {
-                        biased;
-                        _ = control.wait() => Err(Error::Cancelled),
-                        result = self.rerank_http(input, &meter) => result,
-                    }
+                    crate::credentials::http::controlled(&control, |cancel| async move {
+                        self.rerank_http(input, &meter, &cancel).await
+                    })
+                    .await
                 },
             )
             .await)
     }
 }
 impl SemanticProvider {
-    fn connection(&self, name: &str, endpoint: &str) -> Result<reqwest::RequestBuilder> {
+    async fn connection(
+        &self,
+        name: &str,
+        endpoint: &str,
+        cancel: &CancellationToken,
+    ) -> Result<reqwest::RequestBuilder> {
         let provider = self
             .providers
             .iter()
@@ -90,18 +93,20 @@ impl SemanticProvider {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| Error::Protocol("语义HTTP客户端".into()))?;
-        let mut request = client.post(endpoint);
-        if let Some(variable) = &provider.api_key_env {
-            let secret = std::env::var(variable)
-                .map_err(|_| Error::Configuration("语义Provider凭据环境变量缺失".into()))?;
-            request = request.bearer_auth(secret);
-        }
-        Ok(request)
+        let credentials = crate::credentials::Credentials::shared(
+            &provider.name,
+            &provider.endpoint,
+            provider.api_key_env.clone(),
+            provider.api_key.clone(),
+        )?;
+        let key = credentials.get(cancel).await?;
+        crate::credentials::http::authorize(client.post(endpoint), key.as_deref())
     }
     async fn embed_http(
         &self,
         input: EmbedRequest,
         meter: &crate::network_audit::Meter,
+        cancel: &CancellationToken,
     ) -> Result<EmbedReply> {
         #[derive(Deserialize)]
         struct Item {
@@ -119,14 +124,16 @@ impl SemanticProvider {
             usage: Usage,
         }
         let request = self
-            .connection(&input.provider, &input.endpoint)?
+            .connection(&input.provider, &input.endpoint, cancel)
+            .await?
             .json(&serde_json::json!({
                 "model": input.model,
                 "input": input.text,
                 "dimensions": input.dimensions,
                 "encoding_format": "float",
             }));
-        let response: Response = bounded_response(request, meter).await?;
+        let response: Response =
+            crate::credentials::http::cancelled(cancel, bounded_response(request, meter)).await?;
         let [item]: [Item; 1] = response
             .data
             .try_into()
@@ -145,6 +152,7 @@ impl SemanticProvider {
         &self,
         input: RerankRequest,
         meter: &crate::network_audit::Meter,
+        cancel: &CancellationToken,
     ) -> Result<RerankReply> {
         #[derive(Deserialize)]
         struct Item {
@@ -161,14 +169,16 @@ impl SemanticProvider {
         }
         // 明确的rerank端点，不向Chat Completions伪装排序请求。
         let request = self
-            .connection(&input.provider, &input.endpoint)?
+            .connection(&input.provider, &input.endpoint, cancel)
+            .await?
             .json(&serde_json::json!({
                 "model": input.model,
                 "query": input.query,
                 "documents": input.documents,
                 "return_documents": false,
             }));
-        let response: Response = bounded_response(request, meter).await?;
+        let response: Response =
+            crate::credentials::http::cancelled(cancel, bounded_response(request, meter)).await?;
         Ok(RerankReply {
             model: input.model,
             generation: input.generation,

@@ -8,14 +8,20 @@ use composition_compat::{
 };
 use std::rc::Rc;
 
-/// 单次发现的授权连接输入，不接受明文凭据或生成地址。
+/// 单次发现的授权连接输入；来源只在真实HTTP请求获取。
 #[derive(Clone, ComponentValue)]
-#[component_value(name = "agent.discovery_request", version = 1)]
+#[component_value(name = "agent.discovery_request", version = 2)]
 pub struct Request {
+    /// Provider稳定身份，与生成及语义请求共享进程内凭据。
+    pub provider: String,
+    /// Provider连接地址，仅作缓存隔离，实际请求沿settings.endpoint。
+    pub provider_endpoint: String,
     /// 用户显式配置的发现设置。
     pub settings: DiscoverySettings,
     /// 当前 Provider 的凭据引用，仅在 HTTP 边界读取。
     pub api_key_env: Option<String>,
+    /// 直接值或受管argv命令；与环境引用互斥。
+    pub api_key: Option<crate::credentials::CredentialSource>,
     /// 与当前 Provider 相同的阶段时限。
     pub timeouts: ModelTimeouts,
 }
@@ -24,7 +30,7 @@ pub struct Request {
 pub struct Discovery {
     audit: crate::network_audit::Client,
 }
-#[component_interface(namespace = "api", name = "discovery_template", version = 1)]
+#[component_interface(namespace = "api", name = "discovery_template", version = 2)]
 impl Discovery {
     /// 声明认证和分页方式；不联网。未知 Adapter 可实现同一协议。
     pub fn describe(&self) -> composition_compat::Result<Description> {
@@ -66,7 +72,7 @@ pub fn contract(api_type: &str) -> Contract {
     Discovery::contract_at(InterfaceId {
         namespace: "api".into(),
         name,
-        major: 1,
+        major: 2,
     })
 }
 /// 在 Adapter 自己的 owner 下导出共享 OpenAI models 实现。

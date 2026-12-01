@@ -43,8 +43,11 @@ pub async fn refresh(
         provider,
         &scope,
         protocol::Request {
+            provider: provider.name.clone(),
+            provider_endpoint: provider.endpoint.clone(),
             settings,
             api_key_env: provider.api_key_env.clone(),
+            api_key: provider.api_key.clone(),
             timeouts: provider.timeouts.clone(),
         },
         identity,

@@ -289,7 +289,8 @@ impl HttpModel {
         {
             return Err(Error::Configuration("invalid model URL".into()));
         }
-        let key = crate::credentials::Credentials::new(
+        let key = crate::credentials::Credentials::shared(
+            &config.name, &config.endpoint,
             config.api_key_env.clone(), config.api_key.clone(),
         )?;
         // reqwest默认无总超时；连接和后续读取不共用绝对截止时间

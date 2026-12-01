@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, RwLock},
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -107,6 +107,8 @@ pub fn source_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 )]
 #[component_value(name = "agent.credential_failure", version = 1)]
 pub enum CredentialFailure {
+    /// 进程凭据/来源登记预算耗尽；保留旧值以保护迟到日志。
+    RegistryFull,
     MissingEnvironment,
     InvalidValue,
     Spawn,
@@ -152,27 +154,22 @@ fn valid_value(value: &str) -> bool {
         && value.len() <= 16384
         && value.bytes().all(|byte| (33..=126).contains(&byte))
 }
-fn secrets() -> &'static RwLock<Vec<String>> {
-    static SECRETS: OnceLock<RwLock<Vec<String>>> = OnceLock::new();
-    SECRETS.get_or_init(|| RwLock::new(Vec::new()))
-}
-fn register(value: &str) {
-    let mut values = secrets().write().unwrap_or_else(|e| e.into_inner());
-    if !values.iter().any(|known| known == value) {
-        values.push(value.to_owned());
-    }
-}
 /// 最终输出边缘的凭据脱敏；缓存跨请求共享且从未序列化。
 pub fn redact(text: &str) -> String {
-    let values = secrets().read().unwrap_or_else(|e| e.into_inner());
-    let mut ordered = values.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|value| std::cmp::Reverse(value.len()));
-    ordered
-        .into_iter()
-        .fold(text.to_owned(), |text, key| text.replace(key, "[REDACTED]"))
+    registry::redact(text)
 }
 
-/// 配置代次持有的成功缓存；克隆连接共享同一互斥获取状态。
+/// 保护用户显式填写的直接值；环境及命令声明保持纯检查。
+/// 使用同一固定登记预算，超限时保留旧值并返回RegistryFull。
+pub fn protect_source(source: Option<&CredentialSource>) -> Result<()> {
+    validate(None, source)?;
+    if let Some(CredentialSource::Literal(value)) = source {
+        registry::register(value)?;
+    }
+    Ok(())
+}
+
+/// Provider连接及完整来源绑定的进程缓存；克隆共享互斥获取状态。
 #[derive(Clone)]
 pub(crate) struct Credentials {
     env: Option<String>,
@@ -180,6 +177,14 @@ pub(crate) struct Credentials {
     value: Arc<Mutex<Option<Option<String>>>>,
 }
 impl Credentials {
+    pub(crate) fn shared(
+        provider: &str,
+        endpoint: &str,
+        env: Option<String>,
+        source: Option<CredentialSource>,
+    ) -> Result<Self> {
+        registry::shared(provider, endpoint, env, source)
+    }
     pub(crate) fn new(env: Option<String>, source: Option<CredentialSource>) -> Result<Self> {
         validate(env.as_deref(), source.as_ref())?;
         Ok(Self {
@@ -211,12 +216,18 @@ impl Credentials {
             if !valid_value(value) {
                 return Err(failure(CredentialFailure::InvalidValue));
             }
-            register(value);
+            registry::register(value)?;
         }
         *cached = Some(value.clone());
         Ok(value)
     }
 }
+#[cfg(test)]
+mod cancellation_tests;
 mod command;
+#[cfg(test)]
+mod followup_tests;
+pub(crate) mod http;
+mod registry;
 #[cfg(test)]
 mod tests;

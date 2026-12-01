@@ -135,34 +135,16 @@ impl Logging {
     }
     /// 将配置直接值登记到最终写入器；动态来源在真实发送时登记。
     pub fn protect_model_credentials(&self, config: &magumu_agent::Config) -> Result<()> {
-        let mut secrets = self
-            .secrets
-            .write()
-            .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
         for model in &config.providers {
-            if let Some(magumu_agent::credentials::CredentialSource::Literal(key)) = &model.api_key
-                && !secrets.contains(key)
-            {
-                secrets.push(key.clone());
-            }
+            magumu_agent::credentials::protect_source(model.api_key.as_ref())?;
         }
         Ok(())
     }
     /// 返回动态 provider-load 使用的登记回调，必须在装配 Provider 前调用
     /// 只登记直接值；外部命令和环境来源保持惰性。
     pub fn credential_protector(&self) -> crate::components::CredentialProtector {
-        let secrets = self.secrets.clone();
         std::rc::Rc::new(move |provider| {
-            if let Some(magumu_agent::credentials::CredentialSource::Literal(key)) = &provider.api_key
-            {
-                let mut secrets = secrets
-                    .write()
-                    .map_err(|_| Error::Configuration("日志脱敏状态不可用".into()))?;
-                if !secrets.contains(key) {
-                    secrets.push(key.clone());
-                }
-            }
-            Ok(())
+            magumu_agent::credentials::protect_source(provider.api_key.as_ref())
         })
     }
 }

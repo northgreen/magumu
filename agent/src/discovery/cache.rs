@@ -35,6 +35,7 @@ pub fn source(provider: &ProviderConfig) -> String {
     for field in [
         provider.name.as_str(),
         provider.adapter.as_str(),
+        provider.endpoint.as_str(),
         provider
             .discovery
             .as_ref()
@@ -45,6 +46,10 @@ pub fn source(provider: &ProviderConfig) -> String {
         digest.update((field.len() as u64).to_le_bytes());
         digest.update(field.as_bytes());
     }
+    // 只摘要用户配置的来源声明；实际获取值始终留在进程缓存。
+    let declaration =
+        serde_json::to_vec(&provider.api_key).expect("credential source declaration serializes");
+    digest.update(declaration);
     format!("{:x}", digest.finalize())
 }
 /// 返回来源隔离文件路径；Provider 名不参与路径拼接。

@@ -5,17 +5,20 @@ use tokio::{
     net::TcpListener,
 };
 
-fn key(root: &tempfile::TempDir) -> String {
+pub(super) fn key(root: &tempfile::TempDir) -> String {
     format!(
         "credential-{}",
         root.path().file_name().unwrap().to_string_lossy()
     )
 }
-fn source(root: &tempfile::TempDir, value: &str) -> CredentialSource {
+pub(super) fn source(root: &tempfile::TempDir, value: &str) -> CredentialSource {
+    source_at(root.path(), value)
+}
+pub(super) fn source_at(root: &std::path::Path, value: &str) -> CredentialSource {
     CredentialSource::Command(CredentialCommand {
         argv: vec!["python3".into(), "-c".into(),
             "import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); p.write_text(p.read_text()+'x' if p.exists() else 'x'); time.sleep(.03); print(sys.argv[2])".into(),
-            root.path().join("count").to_string_lossy().into_owned(), value.into()],
+            root.join("count").to_string_lossy().into_owned(), value.into()],
         timeout_ms: 3000,
     })
 }
@@ -180,7 +183,7 @@ fn credentials_strict_config_schema_and_debug() {
     }
 }
 
-async fn server(
+pub(super) async fn server(
     value: String,
     responses: bool,
     count: usize,
@@ -215,22 +218,23 @@ async fn server(
     });
     (format!("http://{address}/test"), server)
 }
-async fn generate(model: &dyn Model) {
+pub(super) async fn generate(model: &dyn Model) {
     let (events, mut receiver) = tokio::sync::mpsc::channel(16);
-    model
-        .generate(
-            ModelRequest {
-                audit: None,
-                thinking: None,
-                cache_key: None,
-                messages: vec![crate::Message::text("user", "hello")],
-                tools: vec![],
-                output_limit: None,
-            },
-            events,
-            CancellationToken::new(),
-        )
+    let work = model.generate(
+        ModelRequest {
+            audit: None,
+            thinking: None,
+            cache_key: None,
+            messages: vec![crate::Message::text("user", "hello")],
+            tools: vec![],
+            output_limit: None,
+        },
+        events,
+        CancellationToken::new(),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), work)
         .await
+        .unwrap()
         .unwrap();
     assert!(receiver.recv().await.is_some());
 }
@@ -270,7 +274,7 @@ async fn credentials_http_chat_responses_lazy_reuse_and_reopen() {
         generate(&*open()).await;
         assert_eq!(
             std::fs::read_to_string(root.path().join("count")).unwrap(),
-            "xx"
+            "x"
         );
         task.await.unwrap();
     }

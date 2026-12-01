@@ -55,15 +55,29 @@ pub(crate) async fn discover_audited(
     audit: Option<&crate::network_audit::Client>,
     cancel: Option<&crate::components::control::CancellationServiceClient>,
 ) -> Result<Candidates> {
+    if let Some(control) = cancel {
+        return crate::credentials::http::controlled(control, |cancel| async move {
+            discover_with_cancel(request, audit, &cancel).await
+        })
+        .await;
+    }
+    discover_with_cancel(request, audit, &tokio_util::sync::CancellationToken::new()).await
+}
+async fn discover_with_cancel(
+    request: Request,
+    audit: Option<&crate::network_audit::Client>,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<Candidates> {
     request.settings.validate()?;
     request.timeouts.validate()?;
     let first = endpoint(&request.settings.endpoint)?;
     let client = client(&request)?;
-    let key = request
-        .api_key_env
-        .as_ref()
-        .map(|name| std::env::var(name).map_err(|_| invalid("发现凭据引用不可用")))
-        .transpose()?;
+    let credentials = crate::credentials::Credentials::shared(
+        &request.provider,
+        &request.provider_endpoint,
+        request.api_key_env.clone(),
+        request.api_key.clone(),
+    )?;
     let mut traversal = Traversal::default();
     let mut next = Some(first.clone());
     while let Some(url) = next.take() {
@@ -80,23 +94,16 @@ pub(crate) async fn discover_audited(
             |meter| {
                 let client = &client;
                 let request = &request;
-                let key = key.as_deref();
+                let credentials = &credentials;
                 let url = url.clone();
                 let total = &mut traversal.bytes;
                 async move {
+                    let key = credentials.get(cancel).await?;
                     let operation = async {
-                        let response = send(client, url, key, request, &meter).await?;
+                        let response = send(client, url, key.as_deref(), request, &meter).await?;
                         read_page(response, request, total, &meter).await
                     };
-                    if let Some(cancel) = cancel {
-                        tokio::select! {
-                            biased;
-                            _ = cancel.wait() => Err(Error::Cancelled),
-                            result = operation => result,
-                        }
-                    } else {
-                        operation.await
-                    }
+                    crate::credentials::http::cancelled(cancel, operation).await
                 }
             },
         )
@@ -146,10 +153,7 @@ async fn send(
     request: &Request,
     meter: &crate::network_audit::Meter,
 ) -> Result<Response> {
-    let mut builder = client.get(url);
-    if let Some(key) = key {
-        builder = builder.bearer_auth(key);
-    }
+    let builder = crate::credentials::http::authorize(client.get(url), key)?;
     meter.sending(&builder);
     let response = crate::model_timeouts::wait(
         request.timeouts.response_headers_ms,
