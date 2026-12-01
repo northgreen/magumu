@@ -50,9 +50,15 @@ fn configured_prompt_files_and_keys_execute_the_offline_headless_pipeline() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["state"], "AwaitingReview");
-    assert!(result["result"].as_str().unwrap().contains("proof.txt"));
+    let turn: magumu_agent::ConversationTurn = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
+    assert!(
+        turn.execution
+            .result
+            .as_deref()
+            .unwrap()
+            .contains("proof.txt")
+    );
     assert!(!output.stdout.contains(&27));
 }
 #[test]
@@ -128,8 +134,11 @@ fn strict_configured_lua_model_runs_headless_without_loading_ui_or_touching_the_
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["state"], "AwaitingReview");
-    assert_eq!(result["result"], "Lua组件模型已完成请求");
+    let turn: magumu_agent::ConversationTurn = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
+    assert_eq!(
+        turn.execution.result.as_deref(),
+        Some("Lua组件模型已完成请求")
+    );
     assert!(!output.stdout.contains(&27));
 }

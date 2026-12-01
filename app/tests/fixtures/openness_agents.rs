@@ -49,7 +49,7 @@ pub struct Agents {
     active: Rc<Cell<u64>>,
     cancelled: Rc<Cell<u64>>,
     release: CancellationToken,
-    tasks: Vec<Id>,
+    turns: Vec<Id>,
 }
 impl Agents {
     pub async fn start(app: &composition_host::Application, workspace: &Path) -> Self {
@@ -72,7 +72,7 @@ impl Agents {
             Snapshot::default(),
         )
         .unwrap();
-        let mut tasks = Vec::new();
+        let mut turns = Vec::new();
         for index in 0..4 {
             let agent = client
                 .command(Command::CreateAgent {
@@ -83,24 +83,15 @@ impl Agents {
                 })
                 .await
                 .unwrap();
-            let task = client
-                .command(Command::CreateTask {
-                    title: format!("local-soak-{index}"),
-                    acceptance: "不重放并清理".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+            let turn = client
+                .command(Command::SendMessage {
                     agent,
-                    revision: 0,
+                    text: format!("local-soak-{index}"),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
-            tasks.push(task);
+            turns.push(turn);
         }
         tokio::time::timeout(Duration::from_secs(10), async {
             while active.get() != 4 {
@@ -114,19 +105,16 @@ impl Agents {
             active,
             cancelled,
             release,
-            tasks,
+            turns,
         }
     }
     pub async fn finish(self) {
         assert_eq!(self.active.get(), 4, "并发检索结束前四个真实Run仍在生成");
         let snapshot = self.client.snapshot().await.unwrap();
-        let task = self.tasks[0];
+        let turn = self.turns[0];
+        let agent = snapshot.turns[&turn].execution.assigned.unwrap();
         self.client
-            .command(Command::Cancel {
-                task,
-                revision: snapshot.tasks[&task].revision,
-                cascade: false,
-            })
+            .command(Command::CancelCurrent { agent })
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -140,10 +128,10 @@ impl Agents {
         let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let snapshot = self.client.snapshot().await.unwrap();
-                if self.tasks.iter().all(|task| {
+                if self.turns.iter().all(|turn| {
                     matches!(
-                        snapshot.tasks[task].state,
-                        TaskState::Cancelled | TaskState::AwaitingReview
+                        snapshot.turns[turn].execution.state,
+                        TaskState::Cancelled | TaskState::Completed
                     )
                 }) {
                     break snapshot;
@@ -153,6 +141,15 @@ impl Agents {
         })
         .await
         .unwrap();
+        assert!(snapshot.tasks.is_empty());
+        assert_eq!(snapshot.turns.len(), 4);
+        assert_eq!(snapshot.turns[&turn].execution.state, TaskState::Cancelled);
+        for id in &self.turns {
+            assert_eq!(
+                snapshot.execution_subject(*id),
+                Some(ExecutionSubject::ConversationTurn(*id))
+            );
+        }
         assert_eq!(snapshot.runs.len(), 4, "任何维护或检索都不能重放Run");
         assert_eq!(
             snapshot

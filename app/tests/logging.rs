@@ -51,11 +51,12 @@ fn headless_logs_are_structured_flushed_and_exclude_business_payloads() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stderr.is_empty());
-    let task: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(task["state"], "AwaitingReview");
+    let turn: magumu_agent::ConversationTurn = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(turn.execution.state, magumu_agent::TaskState::Completed);
     assert!(
-        task["result"]
-            .as_str()
+        turn.execution
+            .result
+            .as_deref()
             .unwrap()
             .contains("TOOL_RESULT_SENTINEL")
     );

@@ -21,7 +21,8 @@ fn module_source(variable: &str, name: &str) -> PathBuf {
         source.is_file(),
         "官方测试模块 {name} 缺失：{}（覆盖变量 {variable}）；\
          请在工作区根运行 cargo build -p magumu_acp_module \
-         -p magumu_mcp_module -p magumu_vcs_module",
+         -p magumu_mcp_module -p magumu_vcs_module \
+         -p magumu_document_formats_module",
         source.display()
     );
     source
@@ -99,6 +100,11 @@ pub fn stage(binary: &Path) -> tempfile::TempDir {
         ("MAGUMU_ACP_TEST_MODULE", "magumu_acp_module", "acp"),
         ("MAGUMU_ACP_TEST_VCS_MODULE", "magumu_vcs_module", "vcs"),
         ("MAGUMU_ACP_TEST_MCP_MODULE", "magumu_mcp_module", "mcp"),
+        (
+            "MAGUMU_ACP_TEST_DOCUMENT_MODULE",
+            "magumu_document_formats_module",
+            "document-reader",
+        ),
     ] {
         stage_module(root, &mut manifest, variable, name, role);
     }

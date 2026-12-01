@@ -143,27 +143,24 @@ async fn check_migration() {
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "single actual Run".into(),
-            acceptance: "once".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "single actual Run".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
     let before = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+            let execution = &snapshot.turns[&turn].execution;
+            assert!(
+                !matches!(execution.state, TaskState::Failed | TaskState::Interrupted),
+                "migration turn failed: {:?}",
+                execution.error
+            );
+            if execution.state == TaskState::Completed {
                 break snapshot;
             }
             tokio::task::yield_now().await;
@@ -172,6 +169,11 @@ async fn check_migration() {
     .await
     .unwrap();
     assert_eq!(calls.get(), 1);
+    assert!(before.tasks.is_empty());
+    assert_eq!(
+        before.execution_subject(turn),
+        Some(magumu_agent::ExecutionSubject::ConversationTurn(turn))
+    );
     let engine = app
         .provider("agent.coordinator_engine/v5")
         .await

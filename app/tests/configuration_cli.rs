@@ -74,12 +74,19 @@ fn default_role_schema_and_check_use_existing_roles_before_startup() {
     assert!(field["description"].as_str().unwrap().contains("首次创建"));
     assert_eq!(field["examples"], json!(["implementer", "reviewer"]));
     for invalid in [json!("missing"), json!(""), json!(9)] {
+        let constraint = if invalid.is_string() {
+            "/enum"
+        } else {
+            "/type"
+        };
         value["default_role"] = invalid;
         std::fs::write(&path, value.to_string()).unwrap();
         let output = run(root, &["config", "check", "--config", "roles.json"]);
         assert!(!output.status.success());
         let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("InvalidConfig"), "{error}");
+        assert!(error.contains("Configuration"), "{error}");
+        assert!(error.contains("/default_role"), "{error}");
+        assert!(error.contains(constraint), "{error}");
     }
     assert!(!root.join("state").exists());
     assert!(!root.join("home").exists());

@@ -23,25 +23,16 @@ async fn portable_scene_and_independent_theme_examples_use_the_same_surface_cont
                 .text
                 .clone();
             assert!(text.contains("左侧") && text.contains("右侧"));
-            manager.load_file(&base.join("theme.json")).await.unwrap();
             let appearance = desktop.appearance().unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(3), async {
-                loop {
-                    desktop
-                        .dispatch(magumu_tui::components::InputAction::Prepare {
-                            width: 120,
-                            height: 40,
-                        })
-                        .await
-                        .unwrap();
-                    if appearance.theme().assigned("example.panel.title") {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
+            let before = appearance.snapshot();
+            manager.load_file(&base.join("theme.json")).await.unwrap();
+            assert!(appearance.list().contains(&"example-theme".into()));
+            assert_eq!(appearance.snapshot().revision, before.revision);
+            appearance
+                .select(before.revision, "example-theme")
+                .await
+                .unwrap();
+            assert!(appearance.theme().assigned("example.panel.title"));
             let after = desktop.inspect().await.unwrap();
             assert!(after.buffers.iter().any(|buffer| buffer.text == text));
             assert!(
@@ -59,9 +50,12 @@ async fn portable_scene_and_independent_theme_examples_use_the_same_surface_cont
                     .any(|buffer| buffer.text == text && buffer.offline)
             );
             manager.unload("example-theme").await.unwrap();
+            assert!(!appearance.list().contains(&"example-theme".into()));
+            assert_eq!(appearance.snapshot().settings.theme, "mocha");
             desktop.close().await.unwrap();
             client.shutdown().await.unwrap();
             application.shutdown().await.unwrap();
+            assert_eq!(application.executor().live_endpoints(), 0);
         })
         .await
 }
@@ -313,7 +307,7 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
         .run_until(async {
             let (application, client, manager) = setup().await;
             let directory = tempfile::tempdir().unwrap();
-            client
+            let agent = client
                 .command(Command::CreateAgent {
                     name: "components".into(),
                     role: "reviewer".into(),
@@ -324,28 +318,11 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
                 .unwrap();
             let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("components");
             manager.load_file(&base.join("model.json")).await.unwrap();
-            let task = client
-                .command(Command::CreateTask {
-                    title: "module".into(),
-                    acceptance: "actual request".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            let agent = *client
-                .snapshot()
-                .await
-                .unwrap()
-                .agents
-                .keys()
-                .next()
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+            let turn = client
+                .command(Command::SendMessage {
                     agent,
-                    revision: 0,
+                    text: "module actual request".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -354,13 +331,18 @@ async fn module_model_is_used_and_ui_can_publish_unknown_contract_and_live_comma
                     let snapshot = client.snapshot().await.unwrap();
                     assert!(
                         !matches!(
-                            snapshot.tasks[&task].state,
+                            snapshot.turns[&turn].execution.state,
                             TaskState::Failed | TaskState::Interrupted
                         ),
-                        "任务失败：{:?}",
-                        snapshot.tasks[&task]
+                        "轮次失败：{:?}",
+                        snapshot.turns[&turn]
                     );
-                    if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+                    if snapshot.turns[&turn].execution.state == TaskState::Completed {
+                        assert!(snapshot.tasks.is_empty());
+                        assert_eq!(
+                            snapshot.execution_subject(turn),
+                            Some(magumu_agent::ExecutionSubject::ConversationTurn(turn))
+                        );
                         assert!(
                             snapshot
                                 .runs
