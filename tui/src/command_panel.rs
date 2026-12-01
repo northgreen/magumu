@@ -5,6 +5,10 @@ use magumu_agent::{Error, Result};
 pub(crate) fn action_name(id: &str) -> String {
     match id {
         "ui.quit" => "退出应用",
+        "ui.terminal.open" => "打开交互终端",
+        "ui.terminal.close" => "结束终端及内部进程",
+        "ui.terminal.enter" => "捕获终端输入",
+        "ui.terminal.escape" => "释放终端输入",
         "ui.mouse.toggle" => "切换鼠标捕获",
         "ui.command.panel" | "ui.detail.palette" => "打开命令面板",
         "ui.window.vsplit" => "左右分屏",
@@ -23,7 +27,79 @@ pub(crate) fn action_name(id: &str) -> String {
         "ui.view.runtime" => "查看组件运行时",
         "ui.focus_editor" => "聚焦输入草稿",
         "ui.which_key.toggle" => "切换快捷键提示",
-        _ => return id.replace('.', " "),
+        "ui.cancel" => "取消当前操作",
+        "ui.escape" => "关闭当前浮层或模式",
+        "ui.agent.previous" => "切换到上一个 agent",
+        "ui.agent.next" => "切换到下一个 agent",
+        "ui.detail.tools" | "ui.tool.details" => "查看工具调用详情",
+        "ui.detail.diff" => "查看文件差异",
+        "ui.detail.summary" => "查看上下文摘要",
+        "ui.detail.prompt" => "查看实际请求提示词",
+        "ui.detail.modal_inbox" => "打开授权与提问收件箱",
+        "ui.scroll" => "滚动当前窗口",
+        "ui.scroll.page_up" => "向上翻页",
+        "ui.scroll.page_down" => "向下翻页",
+        "ui.select.up" => "选择上一项",
+        "ui.select.down" => "选择下一项",
+        "ui.command.start" => "输入斜杠命令",
+        "keymap.insert" => "筛选快捷键",
+        "keymap.backspace" => "删除快捷键筛选字符",
+        "keymap.details" => "查看快捷键详情",
+        "keymap.back" => "返回快捷键列表",
+        "output.visual" => "进入文本选择模式",
+        "output.lines" => "进入整行选择模式",
+        "output.left" => "选择位置左移",
+        "output.right" => "选择位置右移",
+        "output.up" => "选择位置上移",
+        "output.down" => "选择位置下移",
+        "output.home" => "移动到选择行首",
+        "output.end" => "移动到选择行尾",
+        "output.copy" => "复制选中的输出",
+        "output.source" => "切换输出源码展示",
+        "output.clear" => "结束输出选择",
+        "agent.task.accept" => "验收任务结果",
+        "agent.task.pause" => "暂停任务",
+        "agent.task.resume" => "恢复任务",
+        "agent.task.cancel" => "取消任务",
+        "agent.approval.allow" => "允许授权请求",
+        "agent.approval.deny" => "拒绝授权请求",
+        "candidate.up" => "选择上一个补全候选",
+        "candidate.down" => "选择下一个补全候选",
+        "candidate.accept" => "填入补全候选",
+        "candidate.submit" => "提交候选或当前输入",
+        "candidate.dismiss" => "关闭补全候选",
+        "edit.insert" => "输入文本",
+        "edit.vim" => "执行 Vim 编辑动作",
+        "edit.copy" => "复制草稿文本",
+        "edit.paste" => "粘贴文本",
+        "edit.submit" => "发送当前草稿",
+        "edit.paste_image" => "粘贴图片附件",
+        "edit.external" => "用外部编辑器修改草稿",
+        "role.external" => "用外部编辑器修改角色提示词",
+        "edit.remove_image" => "移除末张图片附件",
+        "edit.newline" => "插入换行",
+        "edit.backspace" => "删除前一个字符",
+        "edit.delete" => "删除后一个字符",
+        "edit.left" => "光标左移",
+        "edit.right" => "光标右移",
+        "edit.home" => "光标移至行首",
+        "edit.end" => "光标移至行尾",
+        "edit.up" => "光标上移",
+        "edit.down" => "光标下移",
+        "edit.history.previous" => "取回上一条输入历史",
+        "edit.history.next" => "取回下一条输入历史",
+        "edit.complete" => "补全当前输入",
+        "palette.insert" => "筛选全局动作",
+        "palette.backspace" => "删除动作筛选字符",
+        "palette.up" => "选择上一个全局动作",
+        "palette.down" => "选择下一个全局动作",
+        "palette.submit" => "执行选中的全局动作",
+        "palette.complete" => "补全动作与参数",
+        "buffers.insert" => "筛选内容与窗口",
+        "buffers.backspace" => "删除内容筛选字符",
+        "buffers.open" => "打开内容或聚焦窗口",
+        "buffers.close" => "关闭选中窗口",
+        _ => return format!("执行动作：{id}"),
     }
     .into()
 }
@@ -165,6 +241,14 @@ pub(crate) fn is_panel(ui: &Ui) -> bool {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn every_builtin_action_has_a_specific_readable_name() {
+        for action in crate::actions::descriptors() {
+            assert!(!action.name.starts_with("执行动作："), "{}", action.id);
+            assert_ne!(action.name, action.id);
+        }
+    }
 
     proptest::proptest! {
         #![proptest_config(proptest::test_runner::Config::with_cases(8))]
