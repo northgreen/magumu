@@ -1,9 +1,9 @@
-//! 配置、命令和provider共同使用的唯一权威；异步编译完成后只作一次CAS发布
+//! 配置与命令共用注册表；异步编译完成后校验注册代次并原子发布
 use super::*;
 use crate::components::theme_provider;
 use crate::scene::highlight::ColorMode;
 
-/// `provider` 跟随扩展，否则为内置名称。覆盖同名assignment整体替换，不作局部混合
+/// 主题名称、覆盖和终端颜色模式
 #[derive(
     Clone,
     Debug,
@@ -16,7 +16,7 @@ use crate::scene::highlight::ColorMode;
 #[component_value(name = "ui.theme.settings", version = 1)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeSettings {
-    /// provider 或配置合同中声明的主题名称。
+    /// 当前注册表中的主题名称
     pub theme: String,
     /// 用户调色板及组赋值覆盖，同名assignment整体替换
     pub overrides: Theme,
@@ -26,7 +26,7 @@ pub struct ThemeSettings {
 impl Default for ThemeSettings {
     fn default() -> Self {
         Self {
-            theme: "provider".into(),
+            theme: "mocha".into(),
             overrides: Theme::default(),
             color_mode: ColorMode::Auto,
         }
@@ -35,7 +35,7 @@ impl Default for ThemeSettings {
 
 #[derive(Clone, Debug, composition_compat::ComponentValue)]
 #[component_value(name = "ui.theme.status", version = 1)]
-/// 区分最后有效来源与最近失败尝试的主题状态；错误不清空有效主题
+/// 区分最后有效来源与最近失败尝试的主题状态；错误保留有效主题
 pub struct ThemeStatus {
     /// 最后有效提交版本
     pub revision: u64,
@@ -74,55 +74,81 @@ pub struct GroupDiagnostic {
 }
 
 impl Appearance {
-    /// 返回 provider 与固定可选名称；扩展实现由受管主题目录提供。
+    /// 返回当前注册的主题名称及内置默认主题
     pub fn list(&self) -> Vec<String> {
-        std::iter::once("provider")
-            .chain(theme_provider::BUILTINS.iter().copied())
-            .map(str::to_owned)
+        let state = self.state.borrow();
+        std::iter::once("mocha".to_owned())
+            .chain(state.registered.keys().cloned())
             .collect()
     }
 
-    /// 宿主配置入口；验证失败或期间另一次提交发生，保留整份旧状态
-    pub async fn configure(&self, expected: u64, settings: ThemeSettings) -> Result<u64> {
-        let base = if settings.theme == "provider" {
-            self.state.borrow().provider_theme.clone()
-        } else if settings.theme != "mocha" {
-            crate::components::theme_catalog::resolve(
-                &self.application,
-                &self.owner,
-                &settings.theme,
-            )
-            .await?
+    fn known_theme(&self, name: &str) -> bool {
+        name == "mocha" || self.state.borrow().registered.contains_key(name)
+    }
+
+    /// 验证名称和注册代次；失败保留完整旧状态
+    pub async fn configure(
+        &self,
+        expected: u64,
+        settings: ThemeSettings,
+    ) -> Result<u64> {
+        let (base, token) = if settings.theme == "mocha" {
+            (theme_provider::builtin_theme("mocha").map_err(foreign)?, None)
         } else {
-            theme_provider::builtin_theme(&settings.theme).map_err(foreign)?
+            let state = self.state.borrow();
+            let entry = state.registered.get(&settings.theme).ok_or_else(|| {
+                foreign(format!("未知主题：{}", settings.theme))
+            })?;
+            (entry.definition.clone(), Some(entry.token))
         };
-        let (theme, resolved) = self.compile_candidate(expected, base, &settings).await?;
-        let revision = self.commit_theme(expected, theme, resolved)?;
-        self.state.borrow_mut().settings = settings;
-        if self.state.borrow().settings.theme == "provider" {
-            self.state.borrow_mut().source = None;
-            self.state.borrow_mut().suppressed_source = None;
-            self.state.borrow_mut().versioned_source = false;
-            self.source_changed();
+        let (theme, resolved) = self
+            .compile_candidate(expected, base, &settings)
+            .await?;
+        // 编译期间退役或重注册的主题不能发布旧配色
+        let mut state = self.state.borrow_mut();
+        let actual_token = state.registered.get(&settings.theme)
+            .map(|entry| entry.token);
+        if token != actual_token {
+            return Err(foreign(format!("主题注册已变化：{}", settings.theme)));
         }
+        let actual = state.resolved.revision;
+        if expected != actual {
+            return Err(Error::RevisionConflict { expected, actual });
+        }
+        let revision = resolved.revision;
+        state.theme = theme;
+        state.resolved = resolved;
+        state.settings = settings;
+        state.applied_source = None;
+        state.applied_provider_revision = None;
+        state.source_error = None;
+        drop(state);
+        self.notify();
         Ok(revision)
     }
 
-    /// 保留覆盖和颜色模式，仅按expected切换主题名，失败保持整份旧状态
+    /// 保留覆盖和颜色模式，仅按expected切换主题名
     pub async fn select(&self, expected: u64, name: &str) -> Result<u64> {
         let mut settings = self.state.borrow().settings.clone();
         settings.theme = name.into();
         self.configure(expected, settings).await
     }
 
-    /// 显式重载允许旧v2提供者内部更新，不依赖提供者身份改变
-    pub async fn reload(&self, application: &Application, parent: &GuestContext) -> Result<u64> {
+    /// 重新编译当前注册定义；旧控制接口的provider模式保持原刷新语义
+    pub async fn reload(
+        &self,
+        application: &Application,
+        parent: &GuestContext,
+    ) -> Result<u64> {
+        let settings = self.state.borrow().settings.clone();
+        if settings.theme != "provider" {
+            return self.configure(self.theme().revision, settings).await;
+        }
         self.source_changed();
         self.state.borrow_mut().provider_revision = None;
         self.state.borrow_mut().source = None;
         self.state.borrow_mut().suppressed_source = None;
         self.state.borrow_mut().versioned_source = false;
-        // 显式reload必须等待自己的快照，不把后台同身份在途读取当成已完成。
         self.refresh_source_with(application, parent, true).await?;
         Ok(self.theme().revision)
     }
@@ -149,7 +175,7 @@ impl Appearance {
 /// 受限v3管理接口，具有与v2控制面相同的授权要求
 pub const MANAGEMENT: &str = "ui.theme_control/v3";
 
-/// 结构化业务错误的主题管理门面；与v2及宿主配置共用Appearance
+/// 与宿主配置共用Appearance的结构化主题管理门面
 pub struct ThemeManager {
     pub(super) appearance: Appearance,
     pub(super) application: Application,
@@ -158,7 +184,7 @@ pub struct ThemeManager {
 
 #[component_interface(namespace = "ui", name = "theme_control", version = 3)]
 impl ThemeManager {
-    /// 返回当前可选择名称，不调用提供者
+    /// 返回当前可选择名称
     pub fn list(&self) -> Result<Vec<String>> {
         Ok(self.appearance.list())
     }
@@ -166,15 +192,13 @@ impl ThemeManager {
     pub fn snapshot(&self) -> Result<ThemeStatus> {
         Ok(self.appearance.snapshot())
     }
-    /// 原子设置完整候选；内层ThemeFailure保存未知主题、校验和revision错误
-    ///
-    /// 外层Result保留组件调用边界；异步编译失败不发布部分设置
+    /// 原子设置完整候选，外层Result保留组件调用边界
     pub async fn configure(
         &self,
         expected: u64,
         settings: ThemeSettings,
     ) -> Result<std::result::Result<u64, ThemeFailure>> {
-        if !known_theme(&settings.theme) {
+        if !self.appearance.known_theme(&settings.theme) {
             return Ok(Err(ThemeFailure::UnknownTheme {
                 name: settings.theme,
             }));
@@ -185,13 +209,13 @@ impl ThemeManager {
             .await
             .map_err(Into::into))
     }
-    /// 保留覆盖和颜色模式并切换主题，返回新版本或结构化ThemeFailure
+    /// 保留覆盖和颜色模式并切换主题
     pub async fn select(
         &self,
         expected: u64,
         name: String,
     ) -> Result<std::result::Result<u64, ThemeFailure>> {
-        if !known_theme(&name) {
+        if !self.appearance.known_theme(&name) {
             return Ok(Err(ThemeFailure::UnknownTheme { name }));
         }
         Ok(self
@@ -200,7 +224,7 @@ impl ThemeManager {
             .await
             .map_err(Into::into))
     }
-    /// 等待本次真实来源快照；失败为Provider，保留旧画面而不假称重载成功
+    /// 重新读取当前定义，失败保留旧画面
     pub async fn reload(&self) -> Result<std::result::Result<u64, ThemeFailure>> {
         Ok(self
             .appearance
@@ -210,10 +234,6 @@ impl ThemeManager {
                 message: error.to_string(),
             }))
     }
-}
-
-fn known_theme(name: &str) -> bool {
-    name == "provider" || theme_provider::BUILTINS.contains(&name)
 }
 
 fn diagnostics(state: &State) -> Vec<GroupDiagnostic> {
