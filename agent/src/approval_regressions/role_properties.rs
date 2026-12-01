@@ -168,7 +168,7 @@ async fn internal_ceiling_scenario(parent_yolo: bool, child_yolo: bool, parent_c
     engine.snapshot.subagents.insert(
         7,
         crate::subagent::Domain {
-            max_steps: 4,
+            max_steps: Some(4),
             parent_run: 3,
             run: 7,
             task: 6,
