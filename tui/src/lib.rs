@@ -20,6 +20,8 @@ pub mod keymap;
 mod keymap_browser;
 mod keys;
 pub mod localization;
+/// 统一提醒与平台投递状态。
+pub mod notifications;
 mod vim;
 mod which_key;
 pub use keys::key_action;
@@ -286,7 +288,10 @@ where
             Some(result) = replies.recv() => {
                 let notice = match result {
                     Ok(id) => format!("Confirmed #{id}"),
-                    Err(error) => error.to_string(),
+                    Err(error) => {
+                        ui.notify_action_failure("agent.command", &error);
+                        error.to_string()
+                    }
                 };
                 ui.dispatch(components::InputAction::Notice(notice)).await?;
                 refresh = true;
@@ -294,9 +299,11 @@ where
                 unknown_ticket = unknown_ticket.wrapping_add(1);
                 dirty = true;
             }
-            _ = heartbeat.tick(), if ui.running() => {
-                dirty = true;
-                needs_prepare = true;
+            _ = heartbeat.tick() => {
+                if ui.poll_notifications() || ui.running() {
+                    dirty = true;
+                    needs_prepare = true;
+                }
             },
             _ = tick.tick(), if dirty || needs_prepare || needs_viewport || refresh
                 || !deltas.is_empty() || ui.input_timer_active()

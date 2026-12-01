@@ -41,6 +41,7 @@ impl Pane {
 }
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
+    pub(crate) notifications: crate::notifications::Notifications,
     pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) vcs_status: crate::components::vcs_status::Cache,
     pub(crate) stop_press: Option<(Id, std::time::Instant)>,
@@ -518,6 +519,7 @@ impl Ui {
         };
         Self {
             viewport_changes: tokio::sync::watch::channel(0).0,
+            notifications: Default::default(),
             stop_press: None,
             localization: None,
             locale_revision: 1,
@@ -641,6 +643,7 @@ impl Ui {
     }
     /// 应用完整权威快照并失效派生投影；同sequence仍允许正文被权威替换
     pub fn update(&mut self, snapshot: Snapshot) {
+        self.notifications.snapshot(&self.snapshot, &snapshot);
         crate::render::content::reconcile_history(self, &snapshot);
         self.content_generation = self.content_generation.wrapping_add(1);
         let focused = self.agent().map(|a| a.id);

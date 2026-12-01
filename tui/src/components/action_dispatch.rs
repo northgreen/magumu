@@ -26,7 +26,8 @@ impl DispatchTarget {
         let entry = entries.get(super::action_registry::reference(action).0);
         Self {
             window,
-            buffer: window.and_then(|id| ui.desktop.window(id).map(|view| view.buffer)),
+            buffer: window
+                .and_then(|id| ui.desktop.window(id).map(|view| view.buffer)),
             action_owner: entry.map(|entry| entry.owner.identity()),
             handler: entry.map(|entry| entry.handler.identity()),
             command_generation: command_generation(ui, action),
@@ -168,7 +169,8 @@ impl QueuedAction {
         let _queued = queued;
         let valid = {
             let ui = state.borrow();
-            target.as_ref().is_none_or(|target| target.valid(&ui)) && expected.valid(&ui, &action)
+            target.as_ref().is_none_or(|target| target.valid(&ui))
+                && expected.valid(&ui, &action)
         };
         let result = if valid {
             invoke_with_target(&app, &root, &state, &action, args, target).await
@@ -178,7 +180,12 @@ impl QueuedAction {
         let result = result.and_then(|response| {
             validate_queued_reply(&state.borrow(), &action, &expected, response)
         });
-        commit_result(&mut state.borrow_mut(), result, input_generation);
+        commit_result(
+            &mut state.borrow_mut(),
+            &action,
+            result,
+            input_generation,
+        );
         super::desktop::touch(&changes);
     }
 }
@@ -190,7 +197,9 @@ fn validate_queued_reply(
     response: InputReply,
 ) -> Result<InputReply> {
     // 本地窗口命令可主动切焦点；有业务结果时仍须在入队前复核。
-    if (response.command.is_some() || response.quitting) && !expected.valid(ui, action) {
+    if (response.command.is_some() || response.quitting)
+        && !expected.valid(ui, action)
+    {
         return Err(Error::InvalidTransition(
             "动作目标已改变，结果未提交".into(),
         ));
@@ -198,7 +207,12 @@ fn validate_queued_reply(
     Ok(response)
 }
 
-fn commit_result(ui: &mut crate::Ui, result: Result<InputReply>, input_generation: u64) {
+fn commit_result(
+    ui: &mut crate::Ui,
+    action: &str,
+    result: Result<InputReply>,
+    input_generation: u64,
+) {
     match result {
         Ok(response) if response.command.is_some() || response.quitting => {
             if ui.pending_actions.len() < 64 {
@@ -213,7 +227,7 @@ fn commit_result(ui: &mut crate::Ui, result: Result<InputReply>, input_generatio
             if ui.input_state.generation() == input_generation {
                 ui.input_state.cancel();
             }
-            crate::command_panel::notify_action_failure(ui, &error);
+            ui.notify_action_failure(action, &error);
         }
     }
 }
@@ -242,7 +256,13 @@ async fn invoke_with_target(
     }
     if matches!(action, "output.copy" | "output.source") {
         crate::actions::validate(action, &args)?;
-        crate::workspace::selection::copy(app, root, state, action == "output.source").await?;
+        crate::workspace::selection::copy(
+            app,
+            root,
+            state,
+            action == "output.source",
+        )
+        .await?;
         return Ok(reply(&state.borrow(), None));
     }
     if let Some(text) = action.strip_prefix("command:") {
@@ -273,7 +293,16 @@ async fn invoke_with_target(
         .get(action)
         .cloned();
     if let Some(entry) = entry {
-        return invoke_registered(app, root, state, (action, version), args, target, entry).await;
+        return invoke_registered(
+            app,
+            root,
+            state,
+            (action, version),
+            args,
+            target,
+            entry,
+        )
+        .await;
     }
     invoke_builtin(app, root, state, action, version, args).await
 }
@@ -308,7 +337,8 @@ async fn invoke_registered(
     // pin_live和建Scope均可能让出调度权，真正调用前复核节点与注册身份。
     let valid = {
         let ui = state.borrow();
-        target.as_ref().is_none_or(|target| target.valid(&ui)) && expected.valid(&ui, action)
+        target.as_ref().is_none_or(|target| target.valid(&ui))
+            && expected.valid(&ui, action)
     };
     if !valid {
         scope
@@ -318,8 +348,10 @@ async fn invoke_registered(
         return Err(Error::InvalidTransition("动作目标在执行前已改变".into()));
     }
     let result = async {
-        let handler =
-            super::action_registry::RegisteredActionClient::new(entry.handler, scope.context())?;
+        let handler = super::action_registry::RegisteredActionClient::new(
+            entry.handler,
+            scope.context(),
+        )?;
         handler.invoke(request).await
     }
     .await;
@@ -349,9 +381,13 @@ fn prepare_registered(
             .and_then(|id| ui.desktop.window(id))
             .and_then(|window| ui.desktop.buffer(window.buffer));
         if ui.desktop.modal().is_some()
-            && focused.is_none_or(|buffer| buffer.content.provider != Some(entry.owner.identity()))
+            && focused.is_none_or(|buffer| {
+                buffer.content.provider != Some(entry.owner.identity())
+            })
         {
-            return Err(Error::InvalidTransition("模态范围不允许此扩展动作".into()));
+            return Err(Error::InvalidTransition(
+                "模态范围不允许此扩展动作".into(),
+            ));
         }
     }
     if entry.descriptor.version != version {
@@ -417,11 +453,18 @@ async fn invoke_builtin(
     if action == "edit.paste_image" {
         return paste_image(app, state).await;
     }
-    let result = crate::actions::execute(&mut state.borrow_mut(), action, &args);
+    let result =
+        crate::actions::execute(&mut state.borrow_mut(), action, &args);
     match result {
-        Ok(crate::actions::Outcome::Done(command)) => Ok(reply(&state.borrow(), command)),
-        Ok(crate::actions::Outcome::Submit(text)) => execute_text(app, root, state, text).await,
-        Ok(crate::actions::Outcome::Complete) => Ok(reply(&state.borrow(), None)),
+        Ok(crate::actions::Outcome::Done(command)) => {
+            Ok(reply(&state.borrow(), command))
+        }
+        Ok(crate::actions::Outcome::Submit(text)) => {
+            execute_text(app, root, state, text).await
+        }
+        Ok(crate::actions::Outcome::Complete) => {
+            Ok(reply(&state.borrow(), None))
+        }
         Ok(crate::actions::Outcome::AcceptCandidate) => {
             super::argument_completion::accept(app, root, state).await?;
             Ok(reply(&state.borrow(), None))
@@ -433,20 +476,25 @@ async fn invoke_builtin(
     }
 }
 /// 剪贴板读取不持有Ui借用，回到原窗口/Buffer才提交草稿
-async fn paste_image(app: &Application, state: &Rc<RefCell<crate::Ui>>) -> Result<InputReply> {
+async fn paste_image(
+    app: &Application,
+    state: &Rc<RefCell<crate::Ui>>,
+) -> Result<InputReply> {
     let (target, cancel) = {
         let mut ui = state.borrow_mut();
         if !ui.focused_editable() {
             return Err(Error::InvalidTransition("当前Buffer不可编辑".into()));
         }
-        if ui.pane().attachments.len() >= magumu_agent::attachments::MAX_IMAGES {
+        if ui.pane().attachments.len() >= magumu_agent::attachments::MAX_IMAGES
+        {
             return Err(Error::InvalidArguments("附件草稿最多8张".into()));
         }
         let cancel = ui.pane().attachment_cancel.child_token();
         (DispatchTarget::capture(&ui, "edit.paste_image"), cancel)
     };
     let backend = magumu_agent::clipboard::ClipboardBackend::detect()?;
-    let paste = backend.paste(magumu_agent::AttachmentStore::user()?, cancel.clone());
+    let paste =
+        backend.paste(magumu_agent::AttachmentStore::user()?, cancel.clone());
     tokio::pin!(paste);
     let root_cancel = app.cancellation();
     let image = tokio::select! {

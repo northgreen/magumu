@@ -381,6 +381,7 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
         }
         render_window(frame, ui, placement.window, placement.area);
     }
+    ui.render_notifications(frame);
 }
 
 fn refresh_buffers(ui: &mut Ui) {

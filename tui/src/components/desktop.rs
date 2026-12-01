@@ -433,6 +433,19 @@ impl DesktopSession {
         } = &mut *state;
         keymaps.expire(input_state) || hint_changed
     }
+    pub(crate) fn poll_notifications(&self) -> bool {
+        self.state.borrow_mut().poll_notifications()
+    }
+    /// 将宿主命令失败投影到统一提醒，原错误仍由调用者返回。
+    pub fn notify_action_failure(&self, action: &str, error: &magumu_agent::Error) {
+        self.state.borrow_mut().notify_action_failure(action, error);
+        self.state
+            .borrow()
+            .viewport_changes
+            .send_modify(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
+    }
     /// 当前已应用业务快照/增量的sequence
     pub fn sequence(&self) -> u64 {
         self.state.borrow().snapshot.sequence
@@ -471,6 +484,8 @@ impl DesktopSession {
     }
     /// 依次关闭服务Scope和UI根Scope，排空其受管资源；不关闭共享agent运行时
     pub async fn close(self) -> Result<()> {
+        let notifications = std::mem::take(&mut self.state.borrow_mut().notifications);
+        notifications.shutdown().await;
         super::argument_completion::drain(&self.state).await?;
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;
@@ -488,7 +503,7 @@ impl DesktopSession {
 pub(super) fn touch(changes: &tokio::sync::watch::Sender<u64>) {
     changes.send_modify(|revision| *revision = revision.saturating_add(1));
 }
-pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
+pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
     let mut command = None;
     match action {
         InputAction::Key(key) => command = key_action(ui, key)?,
@@ -517,6 +532,8 @@ pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
             }
         }
         InputAction::Mouse(event) => match event.kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if ui.notification_click(event.column, event.row) => {}
             _ if event
                 .modifiers
                 .contains(crossterm::event::KeyModifiers::SHIFT) => {}
@@ -529,6 +546,7 @@ pub(super) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
         InputAction::Snapshot(snapshot) => ui.update(*snapshot),
         InputAction::TextDeltas(events) => super::stream_events::apply(ui, events)?,
         InputAction::Prepare { width, height } => {
+            ui.poll_notifications();
             crate::render::prepare(ui, Rect::new(0, 0, width, height))
         }
         InputAction::Notice(message) => ui.message = message,

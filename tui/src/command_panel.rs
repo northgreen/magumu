@@ -51,7 +51,10 @@ pub(crate) fn candidates(ui: &Ui, query: &str) -> Vec<Descriptor> {
     actions.retain(|action| {
         action.scope == "global"
             && fuzzy_match(
-                &format!("{} {} {}", action.id, action.name, action.description),
+                &format!(
+                    "{} {} {}",
+                    action.id, action.name, action.description
+                ),
                 query,
             )
     });
@@ -71,8 +74,11 @@ pub(crate) fn selected(ui: &mut Ui) -> Result<(String, serde_json::Value)> {
         .get(view.viewport.selection)
         .ok_or_else(|| Error::InvalidArguments("没有匹配的全局动作".into()))?;
     let args = match query.split_once(" :: ") {
-        Some((_, text)) if !text.trim().is_empty() => serde_json::from_str(text)
-            .map_err(|error| Error::InvalidArguments(format!("Action参数JSON：{error}")))?,
+        Some((_, text)) if !text.trim().is_empty() => {
+            serde_json::from_str(text).map_err(|error| {
+                Error::InvalidArguments(format!("Action参数JSON：{error}"))
+            })?
+        }
         _ => serde_json::Value::Null,
     };
     let id = if action.version == 1 {
@@ -86,10 +92,14 @@ pub(crate) fn selected(ui: &mut Ui) -> Result<(String, serde_json::Value)> {
 
 /// 通知适配入口；宿主的界面变更事件发布此消息。
 pub(crate) fn notify_action_failure(ui: &mut Ui, error: &Error) {
-    ui.message = format!("动作失败 [{}]：{error}", error.kind());
+    ui.notify_action_failure("command_panel", error);
 }
 
-pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Result<()> {
+pub(crate) fn action(
+    ui: &mut Ui,
+    action: &str,
+    args: &serde_json::Value,
+) -> Result<()> {
     let window = ui
         .desktop
         .focused()
@@ -119,11 +129,12 @@ pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Res
         "palette.complete" => {
             let items = candidates(ui, query);
             if let Some(item) = items.get(view.viewport.selection) {
-                let suffix = if item.parameters == composition_compat::Shape::Null {
-                    ""
-                } else {
-                    " :: "
-                };
+                let suffix =
+                    if item.parameters == composition_compat::Shape::Null {
+                        ""
+                    } else {
+                        " :: "
+                    };
                 ui.desktop.buffer_mut(buffer).unwrap().content.query =
                     format!("{}{suffix}", item.id);
                 ui.desktop.viewport_mut(window).unwrap().selection = 0;
@@ -132,15 +143,14 @@ pub(crate) fn action(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Res
         "palette.up" | "palette.down" if count > 0 => {
             let view = ui.desktop.viewport_mut(window).unwrap();
             let delta = if action.ends_with("up") { -1 } else { 1 };
-            view.selection = (view.selection as isize + delta).rem_euclid(count as isize) as usize;
+            view.selection = (view.selection as isize + delta)
+                .rem_euclid(count as isize)
+                as usize;
         }
         "palette.up" | "palette.down" => {}
         "palette.submit" => {
             let (id, args) = selected(ui)?;
-            if let Err(error) = crate::actions::execute(ui, &id, &args) {
-                notify_action_failure(ui, &error);
-                return Err(error);
-            }
+            crate::actions::execute(ui, &id, &args)?;
         }
         _ => return Err(Error::Unknown(action.into())),
     }
@@ -185,16 +195,30 @@ mod tests {
     fn g4_window_command_panel_escape_and_invalid_parameters() {
         let mut ui = Ui::new(Default::default());
         let original = ui.desktop.focused();
-        crate::actions::execute(&mut ui, "ui.command.panel", &serde_json::Value::Null).unwrap();
+        crate::actions::execute(
+            &mut ui,
+            "ui.command.panel",
+            &serde_json::Value::Null,
+        )
+        .unwrap();
         let panel = ui.desktop.focused().unwrap();
         assert!(!ui.desktop.window(panel).unwrap().options.border);
         let buffer = ui.desktop.window(panel).unwrap().buffer;
-        ui.desktop.buffer_mut(buffer).unwrap().content.query = "ui.mouse.toggle :: {".into();
+        ui.desktop.buffer_mut(buffer).unwrap().content.query =
+            "ui.mouse.toggle :: {".into();
         assert!(matches!(selected(&mut ui), Err(Error::InvalidArguments(_))));
         assert_eq!(ui.desktop.focused(), Some(panel));
-        crate::key_action(&mut ui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)).unwrap();
+        crate::key_action(
+            &mut ui,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        )
+        .unwrap();
         assert!(ui.message.contains("动作失败"));
-        crate::key_action(&mut ui, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)).unwrap();
+        crate::key_action(
+            &mut ui,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        )
+        .unwrap();
         assert_eq!(ui.desktop.focused(), original);
     }
 

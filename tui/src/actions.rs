@@ -8,7 +8,8 @@ pub(crate) enum Outcome {
     Complete,
     AcceptCandidate,
 }
-pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descriptor> {
+pub(crate) fn descriptors()
+-> Vec<crate::components::action_registry::Descriptor> {
     // 动作清单由提供者声明，不从任何键位定义反推
     [
         "ui.quit",
@@ -129,24 +130,28 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         .into(),
         version: 1,
         parameters: if id == "ui.tool.details" {
-            composition_compat::Shape::Record(std::collections::BTreeMap::from([
-                (
-                    "run".into(),
+            composition_compat::Shape::Record(std::collections::BTreeMap::from(
+                [
+                    (
+                        "run".into(),
+                        composition_compat::Shape::Integer {
+                            signed: false,
+                            bits: 64,
+                        },
+                    ),
+                    ("call".into(), composition_compat::Shape::String),
+                ],
+            ))
+        } else if id == "ui.scroll" {
+            composition_compat::Shape::Record(std::collections::BTreeMap::from(
+                [(
+                    "lines".into(),
                     composition_compat::Shape::Integer {
-                        signed: false,
+                        signed: true,
                         bits: 64,
                     },
-                ),
-                ("call".into(), composition_compat::Shape::String),
-            ]))
-        } else if id == "ui.scroll" {
-            composition_compat::Shape::Record(std::collections::BTreeMap::from([(
-                "lines".into(),
-                composition_compat::Shape::Integer {
-                    signed: true,
-                    bits: 64,
-                },
-            )]))
+                )],
+            ))
         } else if id.starts_with("ui.") && id != "ui.window.split" {
             composition_compat::Shape::Null
         } else {
@@ -156,13 +161,22 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
     })
     .collect()
 }
-pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
+pub(crate) fn execute(
+    ui: &mut Ui,
+    id: &str,
+    args: &serde_json::Value,
+) -> Result<Outcome> {
     validate(id, args)?;
-    if (id.starts_with("agent.task.") && ui.focused_kind() != Some(BufferKind::Tasks))
-        || (id.starts_with("agent.approval.") && ui.focused_kind() != Some(BufferKind::Inbox))
-        || (id.starts_with("candidate.") && ui.focused_kind() != Some(BufferKind::Editor))
-        || (id.starts_with("palette.") && ui.focused_kind() != Some(BufferKind::Palette))
-        || (id.starts_with("buffers.") && ui.focused_kind() != Some(BufferKind::Buffers))
+    if (id.starts_with("agent.task.")
+        && ui.focused_kind() != Some(BufferKind::Tasks))
+        || (id.starts_with("agent.approval.")
+            && ui.focused_kind() != Some(BufferKind::Inbox))
+        || (id.starts_with("candidate.")
+            && ui.focused_kind() != Some(BufferKind::Editor))
+        || (id.starts_with("palette.")
+            && ui.focused_kind() != Some(BufferKind::Palette))
+        || (id.starts_with("buffers.")
+            && ui.focused_kind() != Some(BufferKind::Buffers))
     {
         return Err(Error::InvalidTransition(format!(
             "动作与焦点Buffer不符：{id}"
@@ -175,14 +189,18 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
         ui.pane().undo.split();
     }
     let movement = id == "edit.vim" && !crate::vim::changes_text(ui, args);
-    let before = if movement || matches!(id, "ui.command.start" | "palette.submit") {
-        None
-    } else {
-        ui.edit_before()
-    };
+    let before =
+        if movement || matches!(id, "ui.command.start" | "palette.submit") {
+            None
+        } else {
+            ui.edit_before()
+        };
+    let notification_revision = ui.failure_notification_revision();
     let result = run(ui, id, args);
     if let Err(error) = &result {
-        crate::command_panel::notify_action_failure(ui, error);
+        if ui.failure_notification_revision() == notification_revision {
+            crate::command_panel::notify_action_failure(ui, error);
+        }
         tracing::warn!(
             event = "tui_action_rejected",
             error_kind = error.kind(),
@@ -190,14 +208,17 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
             "界面动作被拒绝"
         );
     }
-    if crate::vim::enabled(ui) && matches!(id, "candidate.accept" | "candidate.submit") {
+    if crate::vim::enabled(ui)
+        && matches!(id, "candidate.accept" | "candidate.submit")
+    {
         crate::vim::completion::applied(ui, &before);
     }
     ui.edit_after(before);
     if movement {
         crate::vim::moved(ui);
     }
-    if crate::vim::enabled(ui) && (id.starts_with("candidate.") || id.starts_with("edit.history."))
+    if crate::vim::enabled(ui)
+        && (id.starts_with("candidate.") || id.starts_with("edit.history."))
     {
         ui.pane().undo.split();
     }
@@ -219,13 +240,14 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
                     .is_some_and(|key| crate::keymap::parse_key(key).is_ok())
         }),
         "ui.tool.details" => tool_reference(args).is_ok(),
-        "edit.insert" | "palette.insert" | "buffers.insert" | "keymap.insert" => {
-            args.as_object().is_some_and(|args| {
-                args.len() == 1 && args.get("text").is_some_and(|text| text.is_string())
-            })
-        }
+        "edit.insert" | "palette.insert" | "buffers.insert"
+        | "keymap.insert" => args.as_object().is_some_and(|args| {
+            args.len() == 1
+                && args.get("text").is_some_and(|text| text.is_string())
+        }),
         "ui.scroll" => args.as_object().is_some_and(|args| {
-            args.len() == 1 && args.get("lines").and_then(|lines| lines.as_i64()).is_some()
+            args.len() == 1
+                && args.get("lines").and_then(|lines| lines.as_i64()).is_some()
         }),
         "role.external" => args.as_object().is_some_and(|args| {
             args.len() == 1
@@ -244,7 +266,10 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
                         )
                 })
         }
-        _ => args.is_null() || args.as_object().is_some_and(|args| args.is_empty()),
+        _ => {
+            args.is_null()
+                || args.as_object().is_some_and(|args| args.is_empty())
+        }
     };
     if valid {
         Ok(())
@@ -254,7 +279,9 @@ pub(crate) fn validate(id: &str, args: &serde_json::Value) -> Result<()> {
         )))
     }
 }
-fn tool_reference(args: &serde_json::Value) -> Result<crate::components::document::ToolRef> {
+fn tool_reference(
+    args: &serde_json::Value,
+) -> Result<crate::components::document::ToolRef> {
     let invalid = || Error::InvalidArguments("工具详情需要run/call".into());
     let fields = args.as_object().ok_or_else(invalid)?;
     let run = fields
@@ -295,7 +322,8 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 ui.pane().cancel_attachment_read();
             }
             if ui.focused_editable()
-                && (!ui.pane().editor.text.is_empty() || !ui.pane().attachments.is_empty())
+                && (!ui.pane().editor.text.is_empty()
+                    || !ui.pane().attachments.is_empty())
             {
                 ui.pane().cancel_attachment_read();
                 ui.pane().attachments.clear();
@@ -314,7 +342,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 .desktop
                 .focused()
                 .and_then(|id| ui.desktop.window(id))
-                .is_some_and(|window| matches!(window.mode, framework::WindowMode::Floating(_)))
+                .is_some_and(|window| {
+                    matches!(window.mode, framework::WindowMode::Floating(_))
+                })
             {
                 ui.close_focused()?;
                 ui.stop_press = None;
@@ -331,9 +361,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 let window = std::time::Duration::from_millis(
                     ui.keymaps.config.stop_escalation_ms.unwrap_or(800),
                 );
-                let force = ui
-                    .stop_press
-                    .is_some_and(|(owner, at)| owner == run && now.duration_since(at) <= window);
+                let force = ui.stop_press.is_some_and(|(owner, at)| {
+                    owner == run && now.duration_since(at) <= window
+                });
                 ui.stop_press = Some((run, now));
                 ui.message = if force {
                     "升级取消：等待已接受工具真实排空".into()
@@ -350,7 +380,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         "ui.window.split" => {
             ui.split_focused(
-                if args.get("axis").and_then(|value| value.as_str()) == Some("horizontal") {
+                if args.get("axis").and_then(|value| value.as_str())
+                    == Some("horizontal")
+                {
                     framework::Axis::Horizontal
                 } else {
                     framework::Axis::Vertical
@@ -375,7 +407,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.view.runtime" => ui.select_view(View::Components)?,
         "ui.agent.previous" | "ui.agent.next" => {
             if ui.desktop.modal().is_some() {
-                return Err(Error::InvalidTransition("请先关闭模态窗口".into()));
+                return Err(Error::InvalidTransition(
+                    "请先关闭模态窗口".into(),
+                ));
             }
             ui.navigate_agent(if id.ends_with("previous") { -1 } else { 1 });
         }
@@ -386,7 +420,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                     && source.id == reference.call
                     && Some(source.agent) == ui.focused_agent()
             }) {
-                return Err(Error::InvalidArguments("该工具调用不属于当前agent".into()));
+                return Err(Error::InvalidArguments(
+                    "该工具调用不属于当前agent".into(),
+                ));
             }
             ui.open_detail_for(BufferKind::Tools, false, Some(reference))?;
         }
@@ -413,25 +449,35 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.scroll" => ui.scroll_focused(
             args.get("lines")
                 .and_then(|v| v.as_i64())
-                .ok_or_else(|| Error::InvalidArguments("scroll.lines必须为整数".into()))?
+                .ok_or_else(|| {
+                    Error::InvalidArguments("scroll.lines必须为整数".into())
+                })?
                 .clamp(-10000, 10000) as i32,
         ),
         "ui.select.up" | "ui.select.down" => {
             let direction = if id.ends_with("up") { -1 } else { 1 };
             match ui.focused_kind() {
                 Some(BufferKind::Agents) => ui.navigate_agent(direction),
-                Some(BufferKind::Tasks | BufferKind::Inbox) => ui.navigate(direction),
+                Some(BufferKind::Tasks | BufferKind::Inbox) => {
+                    ui.navigate(direction)
+                }
                 Some(BufferKind::Extension | BufferKind::Buffers) => {
                     if let Some(window) = ui.desktop.focused() {
                         let buffer = ui
                             .desktop
                             .buffer(ui.desktop.window(window).unwrap().buffer)
                             .unwrap();
-                        let len = buffer.content.items.len().max(buffer.content.pages.len());
+                        let len = buffer
+                            .content
+                            .items
+                            .len()
+                            .max(buffer.content.pages.len());
                         if len > 0 {
                             let view = ui.desktop.viewport_mut(window).unwrap();
-                            view.selection =
-                                view.selection.saturating_add_signed(direction).min(len - 1);
+                            view.selection = view
+                                .selection
+                                .saturating_add_signed(direction)
+                                .min(len - 1);
                         } else {
                             ui.scroll_focused(direction as i32);
                         }
@@ -444,7 +490,8 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
             ui.focus_editor()?;
             ui.insert_text("/");
         }
-        "agent.task.accept" | "agent.task.pause" | "agent.task.resume" | "agent.task.cancel" => {
+        "agent.task.accept" | "agent.task.pause" | "agent.task.resume"
+        | "agent.task.cancel" => {
             if let Some(task) = ui.task() {
                 let (task, revision) = (task.id, task.revision);
                 command = Some(match id {
@@ -508,9 +555,13 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "edit.insert" => {
             if ui.focused_editable() {
                 ui.pane().editor.insert(
-                    args.get("text")
-                        .and_then(|v| v.as_str())
-                        .ok_or_else(|| Error::InvalidArguments("insert.text必须是字符串".into()))?,
+                    args.get("text").and_then(|v| v.as_str()).ok_or_else(
+                        || {
+                            Error::InvalidArguments(
+                                "insert.text必须是字符串".into(),
+                            )
+                        },
+                    )?,
                 );
             }
         }
@@ -524,21 +575,25 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         "edit.remove_image" => {
             if !ui.focused_editable() {
-                return Err(Error::InvalidTransition("当前Buffer不可编辑".into()));
+                return Err(Error::InvalidTransition(
+                    "当前Buffer不可编辑".into(),
+                ));
             }
             ui.pane().cancel_attachment_read();
             ui.pane().attachments.pop();
             ui.message = format!("附件草稿：{}张", ui.pane().attachments.len());
         }
         "edit.paste_image" => {
-            return Err(Error::InvalidTransition("图片粘贴需要异步输入服务".into()));
+            return Err(Error::InvalidTransition(
+                "图片粘贴需要异步输入服务".into(),
+            ));
         }
         "edit.external" => ui.request_external_editor(None)?,
         "role.external" => {
-            let role = args
-                .get("role")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| Error::InvalidArguments("role.external.role".into()))?;
+            let role =
+                args.get("role").and_then(|v| v.as_str()).ok_or_else(|| {
+                    Error::InvalidArguments("role.external.role".into())
+                })?;
             ui.request_external_editor(Some(role))?;
         }
         "edit.newline" => {
@@ -549,7 +604,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "edit.complete" => return Ok(Outcome::Complete),
         id if id.starts_with("edit.") => {
             if !ui.focused_editable() {
-                return Err(Error::InvalidTransition("当前Buffer不可编辑".into()));
+                return Err(Error::InvalidTransition(
+                    "当前Buffer不可编辑".into(),
+                ));
             }
             let editor = &mut ui.pane().editor;
             match id {
@@ -581,7 +638,9 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         id if id.starts_with("palette.") => {
             crate::command_panel::action(ui, id, args)?;
         }
-        id if id.starts_with("buffers.") => crate::workspace::buffers::action(ui, id, args)?,
+        id if id.starts_with("buffers.") => {
+            crate::workspace::buffers::action(ui, id, args)?
+        }
         _ => return Err(Error::Unknown(format!("未知动作：{id}"))),
     }
     Ok(Outcome::Done(command))
