@@ -104,7 +104,7 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `knowledge.maintenance_config/v3`携带task_models；`knowledge.job_request/v2`
   携带thinking；`knowledge.task_model/v1`与`knowledge.task_models/v1`描述路由
 - 模型事件v3包含UsageDetails及Replay，事件与取消协议保持原版本
-- `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v2支持附件
+- `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v3支持附件和交接权限域
 - `agent.request_record/v5`保存usage、context_usage、冻结指令来源、工具选择来源链，
   以及thinking、parent_request和完整failure链
 - `agent.model_config/v3`携带已解析身份、预算、input_modalities、tools和

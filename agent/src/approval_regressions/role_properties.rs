@@ -10,35 +10,9 @@ fn generated_rules(effect: u8) -> Vec<Rule> {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
-    #[test]
-    fn live_parent_child_and_frozen_ceiling_are_intersected(
-        effects in prop::array::uniform3(0_u8..3),
-        confirms in prop::array::uniform3(any::<bool>()),
-        yolo in any::<bool>(),
-        parent_metadata in any::<bool>(),
-    ) {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(tokio::task::LocalSet::new().run_until(scenario(
-                effects, confirms, yolo, parent_metadata,
-            )));
-    }
-}
-
-async fn scenario(effects: [u8; 3], confirms: [bool; 3], yolo: bool, parent_metadata: bool) {
-    let [child, parent, frozen] = effects;
-    let root = tempfile::tempdir().unwrap();
-    let (mut engine, spec, _registrations) = fixture(root.path());
-    let mut parent_role = engine.snapshot.roles["implementer"].clone();
-    parent_role.name = "parent".into();
-    parent_role.permissions = generated_rules(parent);
-    parent_role.confirm_write = confirms[1];
-    if parent_metadata && let Some(rule) = parent_role.permissions.first_mut() {
-        rule.effect = if parent == 2 {
+fn bind_agent(rules: &mut [Rule], effect: u8, enabled: bool) {
+    if enabled && let Some(rule) = rules.first_mut() {
+        rule.effect = if effect == 2 {
             Effect::ConditionalDeny
         } else {
             Effect::ConditionalAllow
@@ -49,6 +23,43 @@ async fn scenario(effects: [u8; 3], confirms: [bool; 3], yolo: bool, parent_meta
             test: FieldTest::Eq(Scalar::Unsigned(5)),
         }]));
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+    #[test]
+    fn live_parent_child_and_frozen_ceiling_are_intersected(
+        effects in prop::array::uniform3(0_u8..3),
+        confirms in prop::array::uniform3(any::<bool>()),
+        yolo in any::<bool>(),
+        parent_metadata in any::<bool>(),
+        handoff in any::<bool>(),
+    ) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(tokio::task::LocalSet::new().run_until(scenario(
+                effects, confirms, yolo, parent_metadata, handoff,
+            )));
+    }
+}
+
+async fn scenario(
+    effects: [u8; 3],
+    confirms: [bool; 3],
+    yolo: bool,
+    parent_metadata: bool,
+    handoff: bool,
+) {
+    let [child, parent, frozen] = effects;
+    let root = tempfile::tempdir().unwrap();
+    let (mut engine, spec, _registrations) = fixture(root.path());
+    let mut parent_role = engine.snapshot.roles["implementer"].clone();
+    parent_role.name = "parent".into();
+    parent_role.permissions = generated_rules(parent);
+    parent_role.confirm_write = confirms[1];
+    bind_agent(&mut parent_role.permissions, parent, parent_metadata);
     engine
         .snapshot
         .roles
@@ -66,9 +77,22 @@ async fn scenario(effects: [u8; 3], confirms: [bool; 3], yolo: bool, parent_meta
     role.confirm_write = confirms[0];
     parent_role.permissions = generated_rules(frozen);
     parent_role.confirm_write = confirms[2];
+    bind_agent(
+        &mut parent_role.permissions,
+        frozen,
+        handoff && parent_metadata,
+    );
+    let mut source_run = engine.snapshot.runs[&3].clone();
+    source_run.id = 17;
+    source_run.agent = 5;
+    engine.snapshot.runs.insert(17, source_run);
     let task = engine.snapshot.tasks.get_mut(&2).unwrap();
-    task.parent = Some(6);
-    task.ceiling = Some(parent_role);
+    if handoff {
+        task.handoff_ceilings.insert(17, parent_role);
+    } else {
+        task.parent = Some(6);
+        task.ceiling = Some(parent_role);
+    }
     engine.set_yolo(ApprovalScope::Workspace, yolo).unwrap();
 
     let decision = engine

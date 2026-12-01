@@ -71,6 +71,7 @@ fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
             error: None,
             authority: None,
             ceiling: None,
+            handoff_ceilings: Default::default(),
             blocks: vec![],
         },
     );

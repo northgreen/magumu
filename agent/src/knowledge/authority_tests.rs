@@ -18,6 +18,7 @@ fn task(id: Id, state: TaskState) -> Task {
         error: None,
         authority: None,
         ceiling: None,
+        handoff_ceilings: Default::default(),
     }
 }
 

@@ -238,6 +238,7 @@ mod run_control_tests {
                 error: None,
                 authority: None,
                 ceiling: None,
+                handoff_ceilings: Default::default(),
                 blocks: vec![],
             },
         );

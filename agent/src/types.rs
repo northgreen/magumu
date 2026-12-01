@@ -138,6 +138,9 @@ pub struct Task {
     /// 委派时冻结的角色能力上限，不能被后续提权绕过
     #[serde(default)]
     pub ceiling: Option<Role>,
+    /// 模型交接保留的独立角色域，以来源 Run 定址，恢复后继续求交。
+    #[serde(default)]
+    pub handoff_ceilings: BTreeMap<Id, Role>,
 }
 /// 模型请求的工具调用；供应商 ID 只用于本轮配对
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

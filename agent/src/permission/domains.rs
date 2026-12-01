@@ -24,6 +24,24 @@ impl Engine {
         let mut current = Some(task);
         while let Some(id) = current {
             let task = self.snapshot.tasks.get(&id).ok_or(Error::Cancelled)?;
+            for (run, role) in &task.handoff_ceilings {
+                let owner = self.snapshot.runs.get(run).ok_or(Error::Cancelled)?.agent;
+                domains.push(Domain {
+                    agent: owner,
+                    role,
+                    frozen: true,
+                    context: Some((task.id, Some(*run))),
+                });
+                if owner != agent {
+                    let subject = self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
+                    domains.push(Domain {
+                        agent: owner,
+                        role: &self.snapshot.roles[&subject.role],
+                        frozen: false,
+                        context: Some((task.id, Some(*run))),
+                    });
+                }
+            }
             if let Some(role) = &task.ceiling {
                 // 委派时冻结的是父角色；自动确认也沿父任务主体查询。
                 let owner = task
@@ -136,7 +154,7 @@ impl Engine {
     }
 }
 
-/// 实时父域使用真实父主体身份；冻结规则继续检查实际子调用。
+/// 父域和交接域使用来源主体身份；委派 ceiling 检查实际子调用。
 fn domain_input<'a>(
     domain: &Domain<'_>,
     input: &'a serde_json::Value,

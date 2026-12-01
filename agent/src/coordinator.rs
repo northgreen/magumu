@@ -435,6 +435,12 @@ fn start_host_with_knowledge(
         }
     }
     for task in snapshot.tasks.values() {
+        for (run, role) in &task.handoff_ceilings {
+            role.validate()?;
+            if snapshot.runs.get(run).is_none_or(|run| run.task != task.id) {
+                return Err(Error::Configuration("交接权限域缺少来源Run".into()));
+            }
+        }
         if let Some(ceiling) = &task.ceiling {
             ceiling.validate()?;
         }
@@ -903,6 +909,18 @@ impl Engine {
                 || t.ceiling
                     .as_ref()
                     .is_some_and(|r| !self.role_allows(r, name, permission))
+                || t.handoff_ceilings
+                    .values()
+                    .any(|role| !self.role_allows(role, name, permission))
+                || t.handoff_ceilings.keys().any(|run| {
+                    self.snapshot
+                        .runs
+                        .get(run)
+                        .and_then(|run| self.snapshot.subject(run.agent))
+                        .is_none_or(|subject| {
+                            !self.role_allows(&self.snapshot.roles[&subject.role], name, permission)
+                        })
+                })
             {
                 return false;
             }

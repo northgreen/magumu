@@ -1,12 +1,13 @@
 //! 固定宿主之后编译的 Role v3 回声模块，共用公开 DTO。
 use composition_compat::{ComponentValue, Contract, InterfaceId, Method};
-use magumu_agent::{Error, Role};
+use magumu_agent::{Error, Role, Task};
 use std::collections::BTreeMap;
 
 pub fn contract() -> Contract {
     let mut types = BTreeMap::new();
     let shape = Role::shape(&mut types);
     let error = Error::shape(&mut types);
+    let task = Task::shape(&mut types);
     Contract {
         interface: InterfaceId {
             namespace: "test".into(),
@@ -15,6 +16,13 @@ pub fn contract() -> Contract {
         },
         types,
         methods: BTreeMap::from([
+            (
+                "task".into(),
+                Method {
+                    arguments: vec![task.clone()],
+                    output: task,
+                },
+            ),
             (
                 "echo".into(),
                 Method {
@@ -52,6 +60,12 @@ fn invoke(
             let error = Error::from_wire(arguments.remove(0))?;
             return Ok(composition_native::sdk::NativeEffect::read(
                 error.into_wire()?,
+            ));
+        }
+        if method == "task" {
+            let task = Task::from_wire(arguments.remove(0))?;
+            return Ok(composition_native::sdk::NativeEffect::read(
+                task.into_wire()?,
             ));
         }
         if method != "echo" {

@@ -351,6 +351,7 @@ impl Engine {
                 error: None,
                 authority: Some(tools),
                 ceiling: Some(parent_role),
+                handoff_ceilings: Default::default(),
                 blocks: vec![],
             },
         );

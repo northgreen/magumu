@@ -113,6 +113,15 @@ fn changed_contracts_publish_explicit_versions_and_named_fields() {
 
 #[test]
 fn capability_dtos_reject_previous_wire_identity_and_expose_no_approval_to_plugins() {
+    let mut task_types = BTreeMap::new();
+    assert_eq!(
+        Task::shape(&mut task_types),
+        Shape::Ref("agent.task/v3".into())
+    );
+    let Shape::Record(task_fields) = &task_types["agent.task/v3"] else {
+        panic!("task record")
+    };
+    assert!(task_fields.contains_key("handoff_ceilings"));
     let mut role = Config::demo().roles[0].clone().into_value().unwrap();
     let Value::Record { type_name, fields } = &mut role else {
         panic!("role record")

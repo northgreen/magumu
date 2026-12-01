@@ -201,11 +201,32 @@ impl Engine {
                         self.snapshot.approval.revision,
                     ));
                 }
-                self.command_internal(Command::Handoff {
+                let mut ceiling = role.clone();
+                ceiling.tools = self.capabilities.resolve(role)?.names();
+                ceiling.capabilities.clear();
+                // 在交接发布前冻结来源域；命令的前置校验失败时恢复原值。
+                let previous = self
+                    .snapshot
+                    .tasks
+                    .get_mut(&t.id)
+                    .unwrap()
+                    .handoff_ceilings
+                    .insert(run, ceiling);
+                let result = self.command_internal(Command::Handoff {
                     task: t.id,
                     agent: target,
                     revision: t.revision,
-                })?;
+                });
+                if result.is_err() {
+                    let ceilings =
+                        &mut self.snapshot.tasks.get_mut(&t.id).unwrap().handoff_ceilings;
+                    if let Some(previous) = previous {
+                        ceilings.insert(run, previous);
+                    } else {
+                        ceilings.remove(&run);
+                    }
+                }
+                result?;
                 return Ok(Authorization::Special(json!({"handoff_requested":target})));
             }
             "component.load" => {

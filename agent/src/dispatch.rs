@@ -341,6 +341,7 @@ impl Engine {
                         error: None,
                         authority,
                         ceiling,
+                        handoff_ceilings: Default::default(),
                     },
                 );
                 self.publish(EventKind::Changed);

@@ -37,12 +37,13 @@ wire_struct!(agent, Agent, "agent.agent", version = 2, {
     id: Id, name: String, role: String, model: String, workspace: PathBuf,
     session: Id, current: Option<Id>, queue: Vec<Id>, revision: u64, enabled: bool,
 });
-wire_struct!(task, Task, "agent.task", version = 2, {
+wire_struct!(task, Task, "agent.task", version = 3, {
     blocks: Vec<ContentBlock>,
     id: Id, title: String, acceptance: String, assigned: Option<Id>,
     parent: Option<Id>, dependencies: Vec<Id>, state: TaskState, revision: u64,
     lease: u64, attempts: Vec<Id>, result: Option<String>, error: Option<Error>,
     authority: Option<Vec<String>>, ceiling: Option<Role>,
+    handoff_ceilings: BTreeMap<Id, Role>,
 });
 wire_struct!(tool_call, ToolCall, "agent.tool_call", {
     id: String, name: String, arguments: serde_json::Value,

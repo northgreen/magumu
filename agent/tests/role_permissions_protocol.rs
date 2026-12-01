@@ -1,6 +1,6 @@
 //! Role v3 在 Rust、真实 Lua 和晚编译 C ABI 模块保持同形。
 use composition_compat::{ComponentValue, Definition, Loader};
-use magumu_agent::{Application, Config, Role};
+use magumu_agent::{Application, Config, Role, Task, TaskState};
 use serde_json::json;
 use std::path::Path;
 #[path = "../../compat-native/tests/dynamic/fixture.rs"]
@@ -24,6 +24,7 @@ async fn role_rules_roundtrip_through_real_lua() {
                 r#"return function(ctx)
             local service = ctx:object(ctx:describe('{interface}'), {{
                 echo = function(args) return args[1] end,
+                task = function(args) return args[1] end,
                 error = function(args) return args[1] end
             }})
             ctx:provide('{interface}', function() return service end)
@@ -143,5 +144,31 @@ async fn exercise(app: &Application) {
         .await
         .unwrap();
     assert_eq!(magumu_agent::Error::from_value(output).unwrap(), error);
+    let task = Task {
+        id: 19,
+        blocks: vec![],
+        title: "冻结交接域".into(),
+        acceptance: "恢复后保留来源拒绝".into(),
+        assigned: Some(2),
+        parent: None,
+        dependencies: vec![],
+        state: TaskState::Running,
+        revision: 4,
+        lease: 2,
+        attempts: vec![11],
+        result: None,
+        error: None,
+        authority: None,
+        ceiling: Some(role.clone()),
+        handoff_ceilings: [(11, role)].into(),
+    };
+    let output = scope
+        .call(&object, "task", vec![task.clone().into_value().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(Task::from_value(output).unwrap()).unwrap(),
+        serde_json::to_value(task).unwrap()
+    );
     scope.close().await.unwrap();
 }

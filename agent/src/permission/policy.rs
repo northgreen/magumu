@@ -146,6 +146,13 @@ impl crate::coordinator::Engine {
             if task.ceiling.as_ref().is_some_and(|role| role.confirm_write) {
                 return Ok(true);
             }
+            if task
+                .handoff_ceilings
+                .values()
+                .any(|role| role.confirm_write)
+            {
+                return Ok(true);
+            }
             if let Some(agent) = task.assigned {
                 let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
                 if self.snapshot.roles[&subject.role].confirm_write {

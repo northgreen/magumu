@@ -635,6 +635,7 @@ async fn journal_recovers_unfinished_runs_without_replaying_tools() {
             error: None,
             authority: None,
             ceiling: None,
+            handoff_ceilings: Default::default(),
         },
     );
     journal.append(&snapshot).unwrap();
