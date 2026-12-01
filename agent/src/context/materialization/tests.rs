@@ -355,27 +355,42 @@ fn large_new_tail_cannot_bypass_hard_budget_by_replaying_a_cached_prefix() {
         Err(Error::ContextBudgetExceeded)
     ));
 }
-#[test]
-fn persisted_cache_replays_without_duplicating_raw_history() {
-    let (builder, mut session) = fixture();
-    session
-        .messages
-        .push(Message::text("user", "正文".repeat(5000)));
-    synchronize(&mut session).unwrap();
-    let next = prepare(&builder, &session, "Run 1");
-    let bytes = serde_json::to_vec(&next.materialization).unwrap();
-    assert!(bytes.len() < session.messages[2].content.len() / 5);
-    commit(&mut session, next);
-    let restored: Session = serde_json::from_slice(&serde_json::to_vec(&session).unwrap()).unwrap();
-    let replay = prepare(&builder, &restored, "Run 2");
-    assert_eq!(
-        replay.materialization.reason,
-        MaterializationReason::PrefixReplay
-    );
-    assert!(
-        replay
-            .messages
-            .iter()
-            .any(|message| message.content == session.messages[2].content)
-    );
+proptest::proptest! {
+    #[test]
+    fn persisted_cache_replays_without_duplicating_raw_history(
+        repetitions in 6000usize..11000,
+    ) {
+        let (builder, mut session) = fixture();
+        // 缓存包含固定系统规范；复制生成的原文仍会违反五分之一上限。
+        session.messages.push(Message::text(
+            "user",
+            "正文".repeat(repetitions),
+        ));
+        synchronize(&mut session).unwrap();
+        let next = prepare(&builder, &session, "Run 1");
+        let bytes = serde_json::to_vec(&next.materialization).unwrap();
+        assert!(next.materialization.entries.iter().all(|entry| {
+            entry.projected.is_none()
+        }));
+        assert!(
+            bytes.len() < session.messages[2].content.len() / 5,
+            "cache={} raw={} m0={} m1={}",
+            bytes.len(),
+            session.messages[2].content.len(),
+            next.materialization.m0.len(),
+            next.materialization.m1.len(),
+        );
+        commit(&mut session, next);
+        let restored: Session = serde_json::from_slice(
+            &serde_json::to_vec(&session).unwrap(),
+        ).unwrap();
+        let replay = prepare(&builder, &restored, "Run 2");
+        assert_eq!(
+            replay.materialization.reason,
+            MaterializationReason::PrefixReplay,
+        );
+        assert!(replay.messages.iter().any(|message| {
+            message.content == session.messages[2].content
+        }));
+    }
 }
