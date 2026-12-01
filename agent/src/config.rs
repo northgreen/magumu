@@ -3,6 +3,7 @@
 //! JSON 先检查所有对象的重复键，再反序列化并验证预算、能力和装配契约
 use crate::{Error, Permission, Result};
 mod components;
+mod compression_timeout;
 #[cfg(test)]
 mod declaration_tests;
 /// 各 Agent 子系统的独立配置声明，不依赖应用聚合 Config。

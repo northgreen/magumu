@@ -23,7 +23,7 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
     let root = Definition::typed::<Config>("application").unwrap();
     let root = root.schema.into_json().unwrap();
     let fields = owner["properties"].as_object().unwrap();
-    assert_eq!(fields.len(), 20);
+    assert_eq!(fields.len(), 21);
     assert!(fields.contains_key("thinking"));
     assert!(fields.contains_key("subagents"));
     assert!(fields.contains_key("external_agents"));
@@ -32,6 +32,7 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
     assert!(fields.contains_key("permissions"));
     assert!(fields.contains_key("resources"));
     assert!(fields.contains_key("summary"));
+    assert!(fields.contains_key("compression_timeout_ms"));
     assert!(fields.contains_key("historian"));
     for (name, schema) in fields {
         assert_eq!(&root["properties"][name], schema, "{name}");
@@ -63,6 +64,7 @@ fn owner_serde_and_schema_defaults_match_demo_and_root() {
         assert_eq!(value.max_agents, demo.max_agents);
         assert_eq!(value.max_per_model, demo.max_per_model);
         assert_eq!(value.max_steps, demo.max_steps);
+        assert_eq!(value.compression_timeout_ms, Some(30_000));
         assert_eq!(value.context_limit, demo.context_limit);
         assert_eq!(value.output_reserve, demo.output_reserve);
         assert!(value.tool_retention.is_empty());
@@ -78,6 +80,10 @@ fn owner_serde_and_schema_defaults_match_demo_and_root() {
         demo.max_per_model
     );
     assert_eq!(schema["properties"]["max_steps"]["default"], demo.max_steps);
+    assert_eq!(
+        schema["properties"]["compression_timeout_ms"]["default"],
+        30_000
+    );
 }
 
 #[test]
@@ -164,5 +170,97 @@ fn flattened_root_keeps_duplicate_unknown_and_skip_rejection() {
             serde_json::from_value::<Config>(document).is_err(),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn compression_timeout_null_is_unlimited_across_config_boundaries() {
+    let mut document = agent_document();
+    document["compression_timeout_ms"] = Value::Null;
+    let definition = Definition::typed::<AgentSettings>("agent")
+        .unwrap()
+        .compile()
+        .unwrap();
+    let owner: AgentSettings = definition.decode(document.clone()).unwrap();
+    let root = Config::parse(&document.to_string()).unwrap();
+    assert_eq!(owner.compression_timeout_ms, None);
+    assert_eq!(root.compression_timeout_ms, None);
+    owner.validate().unwrap();
+    let encoded = serde_json::to_value(owner).unwrap();
+    assert!(encoded["compression_timeout_ms"].is_null());
+}
+
+#[test]
+fn compression_timeout_integer_notation_matches_schema_and_parser() {
+    let definition = Definition::typed::<AgentSettings>("agent")
+        .unwrap()
+        .compile()
+        .unwrap();
+    for text in ["30000.0", "3e4"] {
+        let mut document = agent_document();
+        document["compression_timeout_ms"] = serde_json::from_str(text).unwrap();
+        definition.validate(&document).unwrap();
+        let root = Config::parse(&document.to_string()).unwrap();
+        let owner: AgentSettings = serde_json::from_value(document).unwrap();
+        assert_eq!(root.compression_timeout_ms, Some(30_000));
+        assert_eq!(owner.compression_timeout_ms, Some(30_000));
+    }
+}
+
+#[test]
+fn compression_timeout_invalid_inputs_match_schema_and_parser() {
+    let definition = Definition::typed::<AgentSettings>("agent")
+        .unwrap()
+        .compile()
+        .unwrap();
+    for value in [
+        json!(0),
+        json!(-1),
+        json!(1.5),
+        json!("30000"),
+        json!(true),
+        json!([]),
+        json!({}),
+        serde_json::from_str::<Value>("18446744073709551616").unwrap(),
+    ] {
+        let mut document = agent_document();
+        document["compression_timeout_ms"] = value;
+        assert!(definition.validate(&document).is_err(), "{document}");
+        assert!(Config::parse(&document.to_string()).is_err());
+        assert!(serde_json::from_value::<AgentSettings>(document).is_err());
+    }
+    let mut settings = AgentSettings::demo();
+    settings.compression_timeout_ms = Some(0);
+    assert!(matches!(
+        settings.validate(),
+        Err(crate::Error::Configuration(_))
+    ));
+}
+
+proptest::proptest! {
+    #[test]
+    fn compression_timeout_platform_boundary(ms in proptest::num::u64::ANY) {
+        let mut document = agent_document();
+        document["compression_timeout_ms"] = json!(ms);
+        let definition = Definition::typed::<AgentSettings>("agent")
+            .unwrap()
+            .compile()
+            .unwrap();
+        let valid = super::compression_timeout::validate(Some(ms)).is_ok();
+        let schema_accepts = definition.validate(&document).is_ok();
+        proptest::prop_assert_eq!(schema_accepts, valid);
+        let parsed = Config::parse(&document.to_string());
+        proptest::prop_assert_eq!(parsed.is_ok(), valid);
+        let owner = serde_json::from_value::<AgentSettings>(document);
+        proptest::prop_assert_eq!(owner.is_ok(), valid);
+        if valid {
+            proptest::prop_assert_eq!(
+                parsed.unwrap().compression_timeout_ms,
+                Some(ms)
+            );
+            proptest::prop_assert!(std::time::Instant::now()
+                .checked_add(std::time::Duration::from_millis(ms))
+                .is_some());
+        }
     }
 }

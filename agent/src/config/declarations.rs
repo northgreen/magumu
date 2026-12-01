@@ -20,6 +20,13 @@ pub struct AgentSettings {
     /// 前台压缩独立模型、显式fallback和thinking；None继承当前Run模型。
     #[serde(default)]
     pub summary: magumu_knowledge::TaskModel,
+    /// 自动压缩每个候选的生成时限，默认 30000 毫秒。
+    /// 正整数毫秒；null 无限等待，父取消仍等待真实排空。
+    /// Provider 阶段时限独立生效；显式 Historian 沿用自身等待机制。
+    #[serde(default = "compression_timeout::default_limit")]
+    #[serde(deserialize_with = "compression_timeout::parse")]
+    #[schemars(schema_with = "compression_timeout::schema")]
+    pub compression_timeout_ms: Option<u64>,
     /// 用户工具权限策略，默认空表；agent运行状态可覆盖。
     /// 精确tool、四种effect和类型化字段条件；null表示省略condition。
     #[serde(default)]
@@ -109,6 +116,7 @@ impl AgentSettings {
     /// 校验 Agent 自有预算、角色、Provider、检索与纯转换工具。
     /// 不读取文件、不检查主题或外部组件、不发模型请求。
     pub fn validate(&self) -> Result<()> {
+        compression_timeout::validate(self.compression_timeout_ms)?;
         for (name, agent) in &self.external_agents {
             if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
                 return Err(Error::Configuration("外部Agent名称无效".into()));
@@ -210,6 +218,7 @@ impl AgentSettings {
             external_agents: BTreeMap::new(),
             resources: Default::default(),
             summary: Default::default(),
+            compression_timeout_ms: compression_timeout::default_limit(),
             historian: Default::default(),
             roles: demo_roles(),
             capabilities: vec![],

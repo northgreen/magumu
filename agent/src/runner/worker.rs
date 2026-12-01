@@ -15,22 +15,25 @@ use tracing::Instrument;
 
 type Generation = (String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>);
 
-/// 单个摘要候选的最长生成时间；超时只结束该候选，显式回退仍可继续。
-const COMPRESSION_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// 等待一个摘要候选；超时只取消该候选并等待其清理，父取消仍向上传播。
 async fn await_candidate<T>(
     work: impl std::future::Future<Output = Result<T>>,
     cancel: &tokio_util::sync::CancellationToken,
     candidate_cancel: &tokio_util::sync::CancellationToken,
-    timeout: Duration,
+    timeout: Option<Duration>,
 ) -> Result<T> {
     tokio::pin!(work);
+    let deadline = async {
+        match timeout {
+            Some(limit) => tokio::time::sleep(limit).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
     let completed = tokio::select! {
         biased;
         _ = cancel.cancelled() => None,
         result = &mut work => Some(result),
-        _ = tokio::time::sleep(timeout) => None,
+        _ = deadline => None,
     };
     if let Some(result) = completed {
         return result;
@@ -43,16 +46,17 @@ async fn await_candidate<T>(
     }
     match late {
         Ok(value) => Ok(value),
-        Err(error @ Error::PartialEffects(_)) => Err(error),
+        Err(error) if !matches!(error, Error::Cancelled) && !retry_task_model(&error) => Err(error),
         Err(_) => {
+            let timeout = timeout.expect("only a finite deadline can expire");
             tracing::warn!(
                 event = "compression_attempt_timeout",
-                timeout_secs = timeout.as_secs(),
+                timeout_ms = timeout.as_millis(),
                 "摘要候选超时"
             );
             Err(Error::Model(format!(
-                "上下文压缩超过{}秒",
-                timeout.as_secs()
+                "上下文压缩超过{}毫秒",
+                timeout.as_millis()
             )))
         }
     }
@@ -229,17 +233,12 @@ impl Worker {
         &self,
         input: crate::components::context::Compression,
         cancel: tokio_util::sync::CancellationToken,
+        timeout: Option<Duration>,
     ) -> Result<Option<Summary>> {
         let candidate_cancel = cancel.child_token();
         let application = self.client.application();
         let work = compress(&application, input, candidate_cancel.clone());
-        await_candidate(
-            work,
-            &cancel,
-            &candidate_cancel,
-            COMPRESSION_ATTEMPT_TIMEOUT,
-        )
-        .await
+        await_candidate(work, &cancel, &candidate_cancel, timeout).await
     }
     async fn compress_routed(
         &self,
@@ -255,7 +254,10 @@ impl Worker {
                 builder: builder.clone(),
                 model: model.clone(),
             };
-            match self.compress_candidate(input, cancel.clone()).await {
+            match self
+                .compress_candidate(input, cancel.clone(), prepared.compression_timeout)
+                .await
+            {
                 Ok(value) => return Ok(value),
                 Err(error) if retry_task_model(&error) => {
                     first_error.get_or_insert(error);
@@ -914,15 +916,32 @@ mod answer_tests {
 mod compression_timeout_tests {
     use super::*;
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
+    async fn timeout_preserves_protocol_error_after_real_drain() {
+        let parent = tokio_util::sync::CancellationToken::new();
+        let child = parent.child_token();
+        let started = tokio::time::Instant::now();
+        let work = async {
+            child.cancelled().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Err::<(), _>(Error::Protocol("drained protocol failure".into()))
+        };
+        let result = await_candidate(work, &parent, &child, Some(Duration::from_millis(7))).await;
+        assert!(matches!(result, Err(Error::Protocol(text))
+            if text == "drained protocol failure"));
+        assert!(started.elapsed() >= Duration::from_millis(2007));
+        assert!(!parent.is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn timed_out_candidate_is_cancelled_and_retryable() {
         let parent = tokio_util::sync::CancellationToken::new();
         let child = parent.child_token();
         let work = async {
             child.cancelled().await;
-            Err(Error::Cancelled)
+            Err::<(), _>(Error::Cancelled)
         };
-        let error = await_candidate(work, &parent, &child, Duration::from_millis(10))
+        let error = await_candidate(work, &parent, &child, Some(Duration::from_millis(10)))
             .await
             .unwrap_err();
         assert!(matches!(error, Error::Model(_)));
@@ -936,11 +955,110 @@ mod compression_timeout_tests {
         parent.cancel();
         let work = async {
             child.cancelled().await;
-            Err(Error::Cancelled)
+            Err::<(), _>(Error::Cancelled)
         };
         assert!(matches!(
-            await_candidate(work, &parent, &child, Duration::from_secs(30)).await,
+            await_candidate(work, &parent, &child, None).await,
             Err(Error::Cancelled)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unlimited_candidate_survives_old_deadline() {
+        let parent = tokio_util::sync::CancellationToken::new();
+        let child = parent.child_token();
+        let started = tokio::time::Instant::now();
+        let work = async {
+            tokio::time::sleep(Duration::from_secs(61)).await;
+            Ok(42)
+        };
+        assert_eq!(
+            await_candidate(work, &parent, &child, None).await.unwrap(),
+            42
+        );
+        assert!(started.elapsed() >= Duration::from_secs(61));
+        assert!(!child.is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_keeps_late_success_after_real_drain() {
+        let parent = tokio_util::sync::CancellationToken::new();
+        let child = parent.child_token();
+        let started = tokio::time::Instant::now();
+        let work = async {
+            child.cancelled().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(42)
+        };
+        let result = await_candidate(work, &parent, &child, Some(Duration::from_millis(7))).await;
+        assert_eq!(result.unwrap(), 42);
+        assert!(started.elapsed() >= Duration::from_millis(2007));
+        assert!(!parent.is_cancelled());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_preserves_partial_effects_after_real_drain() {
+        let parent = tokio_util::sync::CancellationToken::new();
+        let child = parent.child_token();
+        let work = async {
+            child.cancelled().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Err::<(), _>(Error::PartialEffects("drained".into()))
+        };
+        let result = await_candidate(work, &parent, &child, Some(Duration::from_millis(7))).await;
+        assert!(matches!(result, Err(Error::PartialEffects(text))
+            if text == "drained"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unlimited_parent_cancel_waits_for_real_drain() {
+        let parent = tokio_util::sync::CancellationToken::new();
+        let child = parent.child_token();
+        let drained = std::cell::Cell::new(false);
+        let started = tokio::time::Instant::now();
+        let trigger = async {
+            tokio::time::sleep(Duration::from_secs(31)).await;
+            parent.cancel();
+        };
+        let work = async {
+            child.cancelled().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            drained.set(true);
+            Ok(())
+        };
+        let (result, ()) = tokio::join!(await_candidate(work, &parent, &child, None), trigger);
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(drained.get());
+        assert!(started.elapsed() >= Duration::from_secs(33));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn finite_deadlines_use_exact_milliseconds(ms in 1u64..120_000) {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .start_paused(true)
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let parent = tokio_util::sync::CancellationToken::new();
+                let child = parent.child_token();
+                let started = tokio::time::Instant::now();
+                let work = async {
+                    child.cancelled().await;
+                    Err::<(), _>(Error::Cancelled)
+                };
+                let limit = Duration::from_millis(ms);
+                let result = await_candidate(
+                    work,
+                    &parent,
+                    &child,
+                    Some(limit),
+                ).await;
+                assert!(matches!(result, Err(Error::Model(_))));
+                assert_eq!(started.elapsed(), limit);
+                assert!(!parent.is_cancelled());
+            });
+        }
     }
 }

@@ -136,6 +136,7 @@ pub(crate) struct Prepared {
     pub(super) selection: crate::capability::Selection,
     pub(super) summary_models: Vec<(String, ContextBuilder, Option<usize>)>,
     pub(super) summary_thinking: Option<magumu_knowledge::Thinking>,
+    pub(super) compression_timeout: Option<std::time::Duration>,
     pub(super) context_usage: Option<ContextUsage>,
     pub(super) workspace: crate::protocol::PathValue,
     pub(super) instructions: Option<crate::instructions::InstructionInventory>,
@@ -868,6 +869,10 @@ impl Engine {
             selection,
             summary_models,
             summary_thinking,
+            compression_timeout: self
+                .config
+                .compression_timeout_ms
+                .map(std::time::Duration::from_millis),
             context_usage: None,
             workspace: a.workspace.clone().into(),
             instructions: None,

@@ -29,6 +29,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 nix = { version = "0.30", features = ["signal", "process", "fs", "feature"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 # 仅测试显式装配进程实现；正式宿主仍通过外置目录取得 VCS 能力。
 magumu_vcs_provider = { path = "../vcs-provider" }
 proptest = "1"

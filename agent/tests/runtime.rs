@@ -17,6 +17,8 @@ fn models(events: Vec<Result<Vec<ModelEvent>>>) -> Models {
 struct RecordingModel {
     scripted: ScriptedModel,
     requests: Rc<RefCell<Vec<ModelRequest>>>,
+    compression_delay: Option<Duration>,
+    compression_cancelled: Rc<std::cell::Cell<bool>>,
 }
 impl Model for RecordingModel {
     fn generate(
@@ -25,8 +27,18 @@ impl Model for RecordingModel {
         events: tokio::sync::mpsc::Sender<ModelEvent>,
         cancel: tokio_util::sync::CancellationToken,
     ) -> LocalFuture<Result<()>> {
+        let first = self.requests.borrow().is_empty();
         self.requests.borrow_mut().push(request.clone());
-        self.scripted.generate(request, events, cancel)
+        let work = self.scripted.generate(request, events, cancel.clone());
+        let delay = self.compression_delay.filter(|_| first);
+        let cancelled = self.compression_cancelled.clone();
+        Box::pin(async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+                cancelled.set(cancel.is_cancelled());
+            }
+            work.await
+        })
     }
 }
 async fn agent(client: &Client, root: &std::path::Path, role: &str) -> Id {
@@ -177,8 +189,30 @@ impl Tool for SmallRead {
 }
 
 async fn optional_compression_scenario(with_tool: bool) {
+    compression_timing_scenario(with_tool, None).await;
+}
+
+#[tokio::test]
+async fn compression_timeout_frozen_configuration_reaches_real_worker() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            compression_timing_scenario(false, Some(Some(1))).await;
+            compression_timing_scenario(false, Some(None)).await;
+        })
+        .await;
+}
+
+async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64>>) {
     let root = tempfile::tempdir().unwrap();
     let mut config = Config::demo();
+    if let Some(timeout) = timeout {
+        config.compression_timeout_ms = timeout;
+    }
+    let expected_error = if timeout == Some(Some(1)) {
+        "上下文压缩超过1毫秒"
+    } else {
+        "summary temporarily unavailable"
+    };
     config.context_limit = if with_tool {
         16000
     } else {
@@ -273,7 +307,10 @@ async fn optional_compression_scenario(with_tool: bool) {
     let model = RecordingModel {
         requests: requests.clone(),
         scripted: ScriptedModel(RefCell::new(script)),
+        compression_delay: timeout.map(|_| Duration::from_millis(35)),
+        compression_cancelled: Default::default(),
     };
+    let compression_cancelled = model.compression_cancelled.clone();
     let path = root.path().join("journal.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
     let client = start(
@@ -318,13 +355,12 @@ async fn optional_compression_scenario(with_tool: bool) {
             .collect::<Vec<_>>()
     );
     assert!(
-        s.notices
-            .iter()
-            .any(|n| n.contains("summary temporarily unavailable")),
+        s.notices.iter().any(|n| n.contains(expected_error)),
         "压缩失败应保留具体错误：{:?}",
         s.notices
     );
     assert!(s.sessions[&2].summaries.is_empty());
+    assert_eq!(compression_cancelled.get(), timeout == Some(Some(1)));
     assert_eq!(&s.sessions[&2].messages[..original.len()], &original);
     {
         let requests = requests.borrow();
@@ -361,7 +397,7 @@ async fn optional_compression_scenario(with_tool: bool) {
         restored
             .notices
             .iter()
-            .any(|notice| { notice.contains("summary temporarily unavailable") })
+            .any(|notice| notice.contains(expected_error))
     );
     assert!(restored.sessions[&2].summaries.is_empty());
     assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);

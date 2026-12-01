@@ -29,6 +29,7 @@
   ],
   "providers": [],
   "summary": {},
+  "compression_timeout_ms": 30000,
   "historian": {},
   "components": [],
   "max_agents": 4,
