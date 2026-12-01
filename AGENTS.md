@@ -101,3 +101,5 @@ Provider按实际发布的Adapter名称唯一解析major，同名多major明确�
 组件目标、机器发布物、ABI与contract保留协议版本。providers定义连接策略和
 Model预算；样例与测试同步迁移。模型测试只用本地回环服务器，密钥只引用
 环境变量，日志默认位于项目之外的用户状态目录
+
+agent的目的是为了让agent一直跑下去而不是处处设置障碍
