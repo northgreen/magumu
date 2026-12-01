@@ -1,5 +1,10 @@
 use magumu_agent::*;
-use std::{collections::BTreeMap, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+    time::Duration,
+};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -30,7 +35,31 @@ fn setup() -> (Client, Rc<Notify>) {
             "wait".into(),
             Rc::new(WaitModel(started.clone())) as Rc<dyn Model>,
         ),
-        ("demo".into(), Rc::new(DemoModel) as Rc<dyn Model>),
+        (
+            "complete".into(),
+            Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
+                Ok(vec![
+                    ModelEvent::Call(ToolCall {
+                        id: "complete-first-task".into(),
+                        name: "task_complete".into(),
+                        arguments: serde_json::json!({
+                            "summary": "执行完成，等待人工验收"
+                        }),
+                    }),
+                    ModelEvent::Finished,
+                ]),
+                Ok(vec![
+                    ModelEvent::Call(ToolCall {
+                        id: "complete-second-task".into(),
+                        name: "task_complete".into(),
+                        arguments: serde_json::json!({
+                            "summary": "执行完成，等待人工验收"
+                        }),
+                    }),
+                    ModelEvent::Finished,
+                ]),
+            ])))) as Rc<dyn Model>,
+        ),
     ]);
     (
         start(
@@ -87,7 +116,7 @@ async fn pause_resume_handoff_and_late_interactions_preserve_one_owner() {
             let dir = tempfile::tempdir().unwrap();
             let (client, started) = setup();
             let a = add(&client, "A", "reviewer", "wait", dir.path()).await;
-            let b = add(&client, "B", "reviewer", "demo", dir.path()).await;
+            let b = add(&client, "B", "reviewer", "complete", dir.path()).await;
             let t = task(&client, "investigate", None, vec![]).await;
             client
                 .command(Command::Assign {
@@ -197,8 +226,8 @@ async fn dependency_review_gate_mailbox_and_delegation_authority() {
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
             let (client, _) = setup();
-            let a = add(&client, "reader", "reviewer", "demo", dir.path()).await;
-            let b = add(&client, "writer", "implementer", "demo", dir.path()).await;
+            let a = add(&client, "reader", "reviewer", "complete", dir.path()).await;
+            let b = add(&client, "writer", "implementer", "complete", dir.path()).await;
             let parent = task(&client, "review", None, vec![]).await;
             client
                 .command(Command::Assign {

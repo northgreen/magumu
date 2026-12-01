@@ -49,19 +49,25 @@ async fn readonly_parallel_tools_overlap_and_finish_with_paired_results() {
                 .unwrap();
             let mut config = Config::demo();
             config.roles[1].tools.push("test.parallel".into());
-            let model = ScriptedModel(RefCell::new(VecDeque::from([Ok(vec![
-                ModelEvent::Call(ToolCall {
-                    id: "a".into(),
-                    name: "test.parallel".into(),
-                    arguments: json!({}),
-                }),
-                ModelEvent::Call(ToolCall {
-                    id: "b".into(),
-                    name: "test.parallel".into(),
-                    arguments: json!({}),
-                }),
-                ModelEvent::Finished,
-            ])])));
+            let model = ScriptedModel(RefCell::new(VecDeque::from([
+                Ok(vec![
+                    ModelEvent::Call(ToolCall {
+                        id: "a".into(),
+                        name: "test.parallel".into(),
+                        arguments: json!({}),
+                    }),
+                    ModelEvent::Call(ToolCall {
+                        id: "b".into(),
+                        name: "test.parallel".into(),
+                        arguments: json!({}),
+                    }),
+                    ModelEvent::Finished,
+                ]),
+                Ok(vec![
+                    ModelEvent::Text("parallel tools completed".into()),
+                    ModelEvent::Finished,
+                ]),
+            ])));
             let client = start(
                 config,
                 BTreeMap::from([("test".into(), Rc::new(model) as Rc<dyn Model>)]),
@@ -81,19 +87,10 @@ async fn readonly_parallel_tools_overlap_and_finish_with_paired_results() {
                 .await
                 .unwrap();
             let t = client
-                .command(Command::CreateTask {
-                    title: "parallel".into(),
-                    acceptance: "".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task: t,
+                .command(Command::SendMessage {
                     agent: a,
-                    revision: 0,
+                    text: "parallel".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -101,7 +98,7 @@ async fn readonly_parallel_tools_overlap_and_finish_with_paired_results() {
                 let mut events = client.subscribe();
                 loop {
                     let s = client.snapshot().await.unwrap();
-                    if s.tasks[&t].state == TaskState::AwaitingReview {
+                    if s.turns[&t].execution.state == TaskState::Completed {
                         assert_eq!(s.tools.len(), 2);
                         assert!(s.tools.iter().all(|t| t.state == "completed"));
                         break;
