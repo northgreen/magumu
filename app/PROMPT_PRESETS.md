@@ -24,7 +24,15 @@
 /prompt:review "agent/src" "权限与清理"
 ```
 
-使用带 YAML 元数据的 Markdown，正文与参数声明分开：
+共支持 15 种扩展名：内置 `md/markdown/mdown/mkdn/org`；官方发布物的
+可选 Reader 提供 `textile/rdoc/creole/wiki/mediawiki/rst/asciidoc/adoc/asc/pod`，
+由 `documents.optional_formats` 控制，默认开启。
+Markdown 及其别名使用 YAML 文档头；Org 使用顶部关键字或属性，其他格式使用
+原生属性、字段或注释，详见[格式说明](../document-formats/README.md)。
+各格式均要求 `name`、`description`，可选 `parameters` 声明参数。
+读取时剥离元数据头，保留原格式正文，再按下述规则替换参数。
+
+Markdown 示例：
 
 ```markdown
 ---

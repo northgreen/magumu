@@ -4,8 +4,9 @@ Skills 是按需读取的指导资料，不授予工具、文件、进程或管�
 
 ## 发现与信任
 
-默认发现标准配置目录下的 `skills/**/SKILL.md`，以及经 CLI
-`--trust-project` 批准的当前工作树 `.magumu/skills/**/SKILL.md`
+默认发现标准配置目录下的 `skills/**/SKILL.扩展名`，以及经 CLI
+`--trust-project` 批准的当前工作树 `.magumu/skills/**/SKILL.扩展名`，
+可用扩展名见[文件格式](#文件格式)
 标准配置目录遵循 [配置来源规则](CONFIGURATION.md)，例如 Linux 的
 `$XDG_CONFIG_HOME/magumu`
 
@@ -55,7 +56,7 @@ disable-model-invocation: false
 
 每个文件最多 2MiB，frontmatter 最多 16KiB，每次发现最多 4096 个目录项，
 最终最多 256 个胜出技能；超限或非法文件让本次加载失败，不发布部分目录
-发现阶段只解码 frontmatter，正文的 UTF-8 校验在显式展开时进行
+发现阶段只解析各格式的元数据，正文在显式展开时读取与校验
 
 ## 命令与请求
 
@@ -66,14 +67,15 @@ disable-model-invocation: false
 - `/skill:NAME args`：Pi 风格入口，与 `use` 共用同一展开实现
 
 两种入口仅消费分隔位置的一个空白，其余参数字节、引号、缩进和尾部空白保留
-正文移除 frontmatter，附带技能名称、规范来源路径和相对路径基准
-这段内容与参数进入用户历史及 Journal，沿用正常任务创建、自动分配、取消和恢复
+正文移除对应格式的元数据头，保留原始正文，附带技能名称、规范来源路径和相对路径基准
+这段内容与参数提交为普通用户消息，创建会话轮次（Turn），进入用户历史及 Journal，
+沿用普通轮次的排队、取消和恢复；显式 Task 由独立任务入口创建
 正文里的 `@路径` 保持字面数据，选中的图片附件仍沿用普通用户提交路径
 
 列表、show 和候选接受都不会创建 Run、请求模型或执行工具
 命令语法与参数补全共用 `CommandSyntax`；补全只返回元数据，接受时复核代次
 重载撤回旧别名，旧请求无法命中同名新注册；正文展开也复核目录代次、
-实时信任、规范路径与当前 frontmatter，变更会明确拒绝并要求重新加载
+实时信任、规范路径与当前元数据，变更会明确拒绝并要求重新加载
 
 模型的 system 稳定前缀只包含可调用项的 name、description、location，
 没有技能正文及重载计数；相同元数据或仅正文变化保留 Prompt Cache 前缀，
@@ -94,11 +96,13 @@ MAGUMU_BIN=/absolute/path/magumu python3 app/tests/pty_skills.py
 PTY 测试使用隔离 HOME、合成技能、本地 HTTP 模型及实际 Journal 重启，
 检查元数据请求、按需读取、两种显式使用、零请求补全、只读角色权限、
 正文变更的前缀稳定性、元数据变更及旧别名撤回，不访问付费服务
-# 文件格式
 
-官方发布物的可选Reader还支持textile/rdoc/creole/wiki/mediawiki/rst/
-asciidoc/adoc/asc/pod；文件名为`SKILL.扩展名`。
-元数据采用各格式的原生属性、字段或注释写法，见`document-formats/README.md`。
+## 文件格式
+
+共支持 15 种扩展名：内置 `md/markdown/mdown/mkdn/org`；官方发布物的
+可选 Reader 提供 `textile/rdoc/creole/wiki/mediawiki/rst/asciidoc/adoc/asc/pod`。
+文件名为 `SKILL.扩展名`；可选格式由 `documents.optional_formats` 控制，默认开启。
+元数据采用各格式的原生属性、字段或注释写法，见[格式说明](../document-formats/README.md)。
 
 技能文件名支持`SKILL.md`、`SKILL.markdown`、`SKILL.mdown`、`SKILL.mkdn`
 与`SKILL.org`；Markdown别名共用YAML文档头。Org使用文件顶部元数据：

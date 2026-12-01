@@ -128,9 +128,11 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
-- `agent.error/v5`包含PermissionRejected的脱敏类型化权限分类、
+- `agent.error/v6`包含PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
-  SourceChanged携带expected/actual。旧v3名义身份明确拒绝
+  SourceChanged携带expected/actual；显式任务错误包含TaskBudgetExceeded、
+  TaskCompletionRejected与TaskCompletionUnavailable，分别携带dimension、reason与model。
+  旧v3名义身份明确拒绝
 - `agent.tool_spec/v2`包含可空default_policy；authorization_request/v2引用完整工具声明
 - `agent.approval_policy/v2`与approval_settings/v2保留旧规则并增加字段规则、revision与audit；approval_source/v2保留字段策略来源
 - `agent.retry_policy/v3`携带有序rules及failover，`agent.retry_rule/v1`保留独立条件及可选次数/退避
@@ -158,7 +160,7 @@ Role v3 和拒绝来源 v2 由完整 DTO 闭包传播到 Command、Snapshot、Ta
 角色与规则在 Rust、Lua 和晚编译 C ABI fixture 中走真实组件调用验证。
 `agent.events/v2`只传Event的sequence/kind，保持原字段和版本。
 ProviderExhausted保存全部attempt分类、状态与阶段时限，ThinkingUnsupported
-保留目标模型和等级；两者属于Error v5的类型化业务错误。
+保留目标模型和等级；两者属于Error v6的类型化业务错误。
 
 旧DTO须同步重编译，Journal缺失新增可选字段按空值恢复。
 Message.recorded_at_ms为宿主接受原始消息时的UTC毫秒；构造器与投影保持未知。

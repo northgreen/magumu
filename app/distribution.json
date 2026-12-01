@@ -76,7 +76,7 @@
     }
   ],
   "documents": [
-    "README.md", "app/*.md", "tui/*.md",
+    "README.org", "app/*.md", "tui/*.md",
     "language-lua/README.md", "tool-presenter/README.md",
     "document-formats/README.md"
   ],
