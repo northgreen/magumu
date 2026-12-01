@@ -280,6 +280,9 @@ async fn nested_child_limits_and_parent_permissions_are_intersected() {
                 ]);
                 let mut config = Config::demo();
                 config.subagents.max_depth = max_depth;
+                for role in &mut config.roles {
+                    role.tools.retain(|tool| tool == "subagent");
+                }
                 let client = start(
                     config,
                     models,
@@ -333,7 +336,21 @@ async fn nested_child_limits_and_parent_permissions_are_intersected() {
                 })
                 .await
                 .unwrap();
-                assert_eq!(state.subagents.len(), max_depth);
+                assert_eq!(
+                    state.subagents.len(),
+                    max_depth,
+                    "tool replies: {:?}",
+                    parent
+                        .borrow()
+                        .iter()
+                        .flat_map(|request| {
+                            request
+                                .messages
+                                .iter()
+                                .filter(|message| message.role == "tool")
+                        })
+                        .collect::<Vec<_>>(),
+                );
                 assert_eq!(state.agents.len(), 1);
                 assert_eq!(state.tasks.len(), 1);
                 assert_eq!(state.tasks[&task].state, TaskState::AwaitingReview);

@@ -68,6 +68,7 @@ pub(crate) fn spec() -> ToolSpec {
         name: "subagent".into(),
         description: "在当前 Run 内执行独立子任务并等待结果；显式选择角色、模型与父工具子集，受父权限、费用与嵌套限制。".into(),
         input: json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
             "properties": {
                 "role": {"type": "string"},
