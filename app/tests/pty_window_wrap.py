@@ -127,6 +127,15 @@ def main():
                 if ready:
                     stream.feed(os.read(master, 65536))
 
+            def drain_current_geometry():
+                """缩放前排空已输出的旧尺寸帧，全部字节继续参与溢出检查。"""
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    if not select.select([master], [], [], 0.1)[0]:
+                        return
+                    stream.feed(os.read(master, 65536))
+                raise AssertionError(("PTY did not become idle", visible()))
+
             def rows(left=0, right=None):
                 return [
                     "".join(
@@ -199,7 +208,14 @@ def main():
                 until(has_both, "adjacent shared conversation")
                 assert_panes()
                 release.set()
+                # 模型收尾会重绘状态行；先观察真实终态，再切换VT的列数。
+                until(
+                    lambda: visible().count("本轮执行已完成") == 2,
+                    "completed before resize",
+                )
                 for columns in [80, 81, 120, 121]:
+                    drain_current_geometry()
+                    assert_panes()
                     screen.resize(lines=100, columns=columns)
                     fcntl.ioctl(
                         slave,
