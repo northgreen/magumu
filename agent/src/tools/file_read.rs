@@ -19,6 +19,10 @@ const MAX_BYTES: usize = 65536;
 const MAX_CHARS: usize = 16384;
 const SEEK_BUDGET: u64 = 32 * 1024 * 1024;
 
+#[cfg(test)]
+#[path = "file_read_tests.rs"]
+mod tests;
+
 /// 所有坐标为1-based行号和0-based字节偏移，游标可直接回传。
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -119,6 +123,7 @@ pub(super) async fn read(
     ctx: ToolContext,
     args: Value,
     store: crate::AttachmentStore,
+    index: Rc<RefCell<super::file_read_index::LineIndex>>,
 ) -> Result<crate::ToolOutput> {
     let options = parse(args)?;
     let path =
@@ -138,7 +143,7 @@ pub(super) async fn read(
         return image(ctx, options, &path, store).await;
     }
     let stamp = version(&initial);
-    let position = locate(&ctx, &mut file, &initial, &options, &stamp).await?;
+    let position = locate(&ctx, &mut file, &initial, &options, (&path, &stamp), &index).await?;
     let output = page(&ctx, &mut file, &initial, &options, position).await?;
     let current = version(&file.metadata().await?);
     if current != stamp || version(&tokio::fs::metadata(&path).await?) != stamp {
@@ -194,7 +199,8 @@ async fn locate(
     file: &mut tokio::fs::File,
     meta: &Metadata,
     args: &ReadArgs,
-    stamp: &str,
+    (path, stamp): (&Path, &str),
+    index: &RefCell<super::file_read_index::LineIndex>,
 ) -> Result<Cursor> {
     check_cancel(ctx)?;
     if let Some(cursor) = &args.cursor {
@@ -209,18 +215,49 @@ async fn locate(
         }
         return Ok(cursor.clone());
     }
-    file.rewind().await?;
-    let mut cursor = Cursor {
+    let target = args.start_line.unwrap_or(1);
+    let (line, byte) = index.borrow_mut().nearest(path, stamp, target);
+    let cursor = Cursor {
         version: stamp.into(),
-        byte: 0,
-        line: 1,
+        byte,
+        line,
         line_byte: 0,
         end_line: args.end_line,
     };
-    let mut buffer = [0; 8192];
-    while cursor.line < args.start_line.unwrap_or(1) {
-        check_cancel(ctx)?;
-        let count = file.read(&mut buffer).await?;
+    if target == line {
+        return Ok(cursor);
+    }
+    // 整段定位交给既有阻塞池，避免每8KiB跨线程往返；等待真实任务排空。
+    let source = file.try_clone().await?.into_std().await;
+    let cancel = ctx.cancel.clone();
+    #[cfg(test)]
+    tests::scan_job();
+    let cursor = tokio::task::spawn_blocking(move || scan(source, cursor, target, cancel))
+        .await
+        .map_err(|_| Error::Io("文件定位任务失败".into()))??;
+    check_cancel(ctx)?;
+    index
+        .borrow_mut()
+        .remember(path, stamp, cursor.line, cursor.byte);
+    Ok(cursor)
+}
+
+fn scan(
+    mut file: std::fs::File,
+    mut cursor: Cursor,
+    target: u64,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<Cursor> {
+    use std::io::{Read, Seek};
+    file.seek(std::io::SeekFrom::Start(cursor.byte))?;
+    let mut buffer = [0; 65536];
+    while cursor.line < target {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        #[cfg(test)]
+        tests::scan_read();
+        let count = file.read(&mut buffer)?;
         if count == 0 {
             return Err(Error::InvalidArguments("起始行超出文件".into()));
         }
@@ -229,7 +266,7 @@ async fn locate(
             if *byte == b'\n' {
                 cursor.line += 1;
             }
-            if cursor.line == args.start_line.unwrap_or(1) {
+            if cursor.line == target {
                 break;
             }
         }
@@ -238,7 +275,6 @@ async fn locate(
                 "定位超过32MiB预算；使用已有next游标".into(),
             ));
         }
-        tokio::task::yield_now().await;
     }
     Ok(cursor)
 }

@@ -4,6 +4,7 @@
 use crate::{Error, Id, LocalFuture, Permission, Result, ToolSpec};
 mod builtin;
 mod file_read;
+mod file_read_index;
 mod file_search;
 use builtin::Builtin;
 use serde_json::{Value, json};
@@ -349,9 +350,6 @@ impl Tools {
         if context.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        if !self.available(spec) {
-            return Err(Error::ToolUnavailable(spec.name.clone()));
-        }
         let service = self.ensure(spec).await?;
         let registry = self.clone();
         let current = spec.clone();
@@ -443,7 +441,7 @@ impl Tools {
                     permission,
                     parallel: name != "fs.patch" && name != "process.exec",
                 },
-                Builtin(name, store.clone(), self.application.clone()),
+                Builtin(name, store.clone(), self.application.clone(), Rc::default()),
             )?);
         }
         Ok(registrations)

@@ -7,6 +7,7 @@ pub(super) struct Builtin(
     pub(super) &'static str,
     pub(super) crate::AttachmentStore,
     pub(super) Rc<RefCell<Option<crate::Application>>>,
+    pub(super) Rc<RefCell<super::file_read_index::LineIndex>>,
 );
 impl Tool for Builtin {
     fn execute_content(
@@ -18,15 +19,21 @@ impl Tool for Builtin {
             let execution = self.execute(ctx, args);
             return Box::pin(async move { execution.await.map(Into::into) });
         }
-        Box::pin(super::file_read::read(ctx, args, self.1.clone()))
+        Box::pin(super::file_read::read(
+            ctx,
+            args,
+            self.1.clone(),
+            self.3.clone(),
+        ))
     }
     fn execute(&self, ctx: ToolContext, args: Value) -> LocalFuture<Result<Value>> {
         let name = self.0;
         let application = self.2.borrow().clone();
         let store = self.1.clone();
+        let index = self.3.clone();
         Box::pin(async move {
             if name == "fs.read" {
-                return super::file_read::read(ctx, args, store)
+                return super::file_read::read(ctx, args, store, index)
                     .await
                     .map(|output| output.value);
             }

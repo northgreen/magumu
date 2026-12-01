@@ -3,6 +3,9 @@ use magumu_agent::*;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+#[path = "file_pages/cache.rs"]
+mod cache;
+
 struct Harness {
     root: tempfile::TempDir,
     app: Application,
