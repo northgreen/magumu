@@ -1,8 +1,6 @@
 //! 主题组件向宿主注册配色，注册回执随调用组件退役撤销
 use crate::scene::highlight::Theme;
-use composition_compat::{
-    GuestContext, Result, TypedEffect, component_interface,
-};
+use composition_compat::{GuestContext, Result, TypedEffect, component_interface};
 use std::rc::Rc;
 
 /// 旧目录的精确接口身份，供已有组件契约兼容
@@ -42,7 +40,8 @@ impl ThemeRegistry {
         Self { appearance }
     }
 }
-#[component_interface(namespace = "ui", name = "theme_registry", version = 1, portable)]
+// 注册入口由宿主实现，使用真实调用者租约及受管撤销回执。
+#[component_interface(namespace = "ui", name = "theme_registry", version = 1)]
 impl ThemeRegistry {
     /// 验证调用者及配色，返回撤销本次注册的受管回执
     pub async fn register(
@@ -59,4 +58,28 @@ impl ThemeRegistry {
     pub fn list(&self) -> Result<Vec<String>> {
         Ok(self.appearance.list())
     }
+}
+
+/// 用原调用域读取扩展主题，返回前排空短作用域和模块代码租约。
+pub(crate) async fn resolve(
+    application: &composition_host::Application,
+    parent: &GuestContext,
+    name: &str,
+) -> Result<Theme> {
+    let scope = application
+        .scope_in(parent, "ui.theme.catalog", vec![INTERFACE.into()])
+        .await?;
+    let result = async {
+        let object = scope.require(INTERFACE).await?;
+        let client = ThemeCatalogClient::new(object, scope.context())?;
+        client
+            .theme(name.into())
+            .await?
+            .map_err(|error| composition_compat::Error::Script(error.to_string()))
+    }
+    .await;
+    let closed = scope.close().await;
+    let theme = result?;
+    closed?;
+    Ok(theme)
 }

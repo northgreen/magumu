@@ -23,6 +23,8 @@
 - document.rs/document/：语义Document、块、行、样式的稳定协议。统一native校验、控制字符清理和预算，不接受终端Widget或Frame。sizing.rs直接计数，不为长度验证创建整文档JSON
 - buffer.rs/window.rs/surface.rs：Buffer Document/Config、Window Viewport/FloatPlacement/Split、Surface Batch直接传DTO；update/edit保持真实文本。每个操作先核对Authority和绑定，关闭视图不删除Buffer
 - appearance.rs/appearance/source.rs/theme_provider.rs：Declaration、Theme与快照均为DTO。高亮声明只含name/purpose，独立主题决定颜色和链接；受限theme_control不能经普通清单授予。计算池编译后核对expected revision/提供者代次再原子发布
+- theme_catalog.rs：只读目录使用portable契约；宿主主题注册入口使用
+  GuestContext及TypedEffect管理真实调用者租约和撤销，目录读取排空短Scope
 - tool_presenters.rs/tool_presenters/：Registration/Request/Document/ToolSpec直接传值，Request.version=2；mode为Compact/Detail。绑定只describe，不授予execute。RAW完整记录只在最终详情预览格式化。真实ToolPresenter、Request/Mode、Document协议和着色实现唯一位于../../../tool-presenter，TUI重导出同一生成Client；NativeDocument/结构及样式校验仍由宿主扩展trait负责。../../../tool-presenter-module仅提供完整Component工厂薄入口，不依赖TUI
 - data_tree.rs/action_data.rs/shape_data.rs：动态参数为严格JSON数据子集，直接递归映射Data/Value，不做文本或Serde DTO中转；固定字段保持名义Record/Variant。Schema显式逐分支映射，禁止能力伪装
 - terminal.rs/providers.rs/workspace.rs：方法形状未变化，保留v1；Terminal持有与恢复终端，draw只读准备好的Ui
