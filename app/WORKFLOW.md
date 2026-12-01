@@ -2,7 +2,7 @@
 
 本指南说明当前 TUI 已接通的操作、配置入口与执行边界。
 先用一个小型只读任务确认模型、角色和工作区，再开启写入或并行任务。
-安装与 `make install` 入口见[项目说明](../README.md)；
+安装与 `make install` 入口见[项目说明](../README.org)；
 可选模块的构建与安装以各模块指南为准。
 
 ## 角色、模型与思考等级
@@ -63,9 +63,9 @@ Provider 目标按其模型声明顺序展开。启动校验拒绝未知或重�
 
 ## 发送、插话与两级 Esc
 
-在输入框按 Enter 发送，Alt+Enter 换行。空闲时普通正文创建任务；
-当前 agent 正在执行时，普通正文进入有序插话队列。
-也可显式提交：
+在输入框按 Enter 发送，Alt+Enter 换行。普通正文通过 `SendMessage`
+创建独立 `ConversationTurn`；忙碌时新轮次独立排队，等待前序执行排空。
+仅 `/interject` 将文字送入当前 Run：
 
 ```text
 /interject 请先核对现有测试，再继续修改
@@ -73,7 +73,7 @@ Provider 目标按其模型声明顺序展开。启动校验拒绝未知或重�
 
 当前工具组结果全部配对后，下一次准备上下文时依次交付，每条交付一次。
 每个 agent 最多保留 128 条待发插话，每条为非空文字且至多 2 MiB。
-插话只接受文字，草稿图片附件保留到后续新任务提交。
+插话只接受文字，草稿图片附件保留到后续普通消息或显式任务提交。
 停止优先于插话；尚未交付的插话继续保留，供后续执行接收。
 
 运行级 Esc 使用两级停止：
@@ -87,12 +87,50 @@ Provider 目标按其模型声明顺序展开。启动校验拒绝未知或重�
 第二级仍等待真实调用排空；同步 C 等无法抢占的调用持有代码租约直到返回。
 取消会保留已有部分回复和工具结果，已发生的外部副作用须另行检查。
 
+## 显式任务、预算与验收
+
+需要目标、验收标准与预算时，使用 `/task`：
+
+```text
+/task --max-model-requests 8 --max-tool-calls 20 -- 核对权限流程|给出验证结果
+```
+
+预算选项位于 `--` 之前，值为正整数；其后正文按原样保存，
+首个 `|` 分隔目标与验收标准。省略验收标准时采用“由可信用户验收执行结果”。
+
+| 命令选项 | TaskBudget 字段 | 含义 |
+|---|---|---|
+| `--max-model-requests` | `max_model_requests` | 实际模型请求次数 |
+| `--max-input-tokens` | `max_input_tokens` | 累计输入准入上限 |
+| `--max-output-tokens` | `max_output_tokens` | 累计输出预留上限 |
+| `--max-tool-calls` | `max_tool_calls` | 工具调用次数 |
+
+请求次数省略时，仅在 `max_steps` 为 `Some` 时补入该默认值；
+`max_steps=null` 表示持续执行，请求次数保持无限额。显式任务预算仍逐项生效，
+其余维度省略时保持无限额。
+模型请求、重试、故障转移、上下文生成及内部子域生成均计入显式父任务预算。
+输入和输出按持久预留准入，失败或取消仍保留预留；工具计数包含失败调用
+与 `task_complete`。超限返回带具体维度的 `TaskBudgetExceeded`。
+当前预算覆盖上述四个维度，活动时长预算尚未提供。
+
+显式 Task 的模型须单独调用 `task_complete`，参数仅含非空 `summary`
+（最多 8192 字符）。宿主从真实 Run 和 lease 确定任务，检查点确认完成事实；
+Worker 收到真实回执并排空工具、Scope 和子域后，任务进入 `AwaitingReview`。
+可信用户另行执行 `Accept` 后才进入 `Completed`；自然语言完成声明仅作为正文。
+完成工具只提供摘要提交，当前协议未提供 `status=failed` 参数。
+
+模型声明 `tools=false` 或 agent 使用外部 backend 时，显式 Task 在付费生成前
+返回 `TaskCompletionUnavailable`。外部 backend 的显式任务完成通道尚未接通；
+普通对话继续按各自执行后端运行。
+
 ## 内部子任务与全局 agents
 
 `/agent` 创建可单独选择、分配任务和长期保留的全局 agent。
 模型工具 `subagent` 创建当前父 Run 拥有的临时执行域：
-独立主体、Session、Task、Run 和上下文，结果返回父调用，
-全局 agents 目录保持原样。通过以下命令查看内部域与排空状态：
+独立主体、Session、Execution、Run 和上下文，结果返回父调用。
+内部执行保存在 `Snapshot.internal_executions`，全局 agents 目录保持原样；
+`Snapshot.tasks` 仅保存显式 Task，普通轮次保存在 `Snapshot.turns`。
+通过以下命令查看内部域与排空状态：
 
 ```text
 /subagents
@@ -118,7 +156,7 @@ Provider 目标按其模型声明顺序展开。启动校验拒绝未知或重�
 /clear
 ```
 
-仅在当前 agent 没有活动任务、排队任务且真实 Run 已排空时执行；
+仅在当前 agent 的活动执行及轮次、任务队列清空，且真实 Run 已排空时执行；
 条件未满足返回 `InvalidTransition`。它切换到新的 Session，
 重建会话物化状态与缓存身份，清理旧插话并取消旧会话的 historian 工作。
 
@@ -152,7 +190,10 @@ which-key 在合法前缀或 Hydra 出现后延迟显示下一键，默认开启
 最大 48 列、12 行。右下角浮层保持输入焦点；关闭提示仍保留原按键匹配行为。
 `/which-key` 无参数或使用 `toggle` 切换当前进程的提示开关。
 
-用 `--keys PATH` 加载独立严格 JSON。以下为完整的偏好覆盖示例：
+独立 Keymap 使用无版本 JSONC，支持行块注释和尾随逗号。
+平台配置目录自动选择唯一的 `keys.jsonc` 或 `keys.json`，双文件报歧义；
+缺失采用内置默认值。`--keys PATH` 优先，显式文件缺失时报错。
+以下为完整的偏好覆盖示例：
 
 ```json
 {
@@ -224,7 +265,7 @@ which-key 在合法前缀或 Hydra 出现后延迟显示下一键，默认开启
 /prompt:review "agent/src" "权限与清理"
 ```
 
-`/prompt use` 和别名展开后直接走用户任务提交入口。
+`/prompt use` 和别名展开后走普通用户消息入口，创建独立会话轮次。
 需要先审阅、修改再发送时，将准备好的正文放入草稿，再使用 `/editor draft`。
 修改磁盘预设模板后用 `/prompt reload` 刷新目录；`/editor role` 只修改角色层。
 参数、文件格式、冲突与代次规则统一见[提示词预设](PROMPT_PRESETS.md)。
@@ -250,15 +291,19 @@ which-key 在合法前缀或 Hydra 出现后延迟显示下一键，默认开启
 /language zh-CN
 ```
 
-语言切换只改变当前进程的界面显示：模型 system、工具正文、历史、角色提示词、
-预设模板和原始诊断保持原文，按键匹配及命令语法保持原样。
+语言切换更新界面及后续请求尾部 runtime 数据中的有效语言；稳定 system、
+工具正文、历史、角色提示词、预设模板和原始诊断保持原文，
+按键匹配及命令语法保持原样。
 启动语言由 `localization.language` 配置，资源覆盖与回退见
 [界面语言](LOCALIZATION.md)。
 
 ## 配置校验与可选能力
 
-应用与独立 Keymap 使用严格 JSON；未知字段、重复键、错误类型及非法范围
-在加载时拒绝。字段与中文说明以同一配置声明导出的 Schema 为准：
+应用与独立 Keymap 使用无版本 JSONC，支持行块注释和尾随逗号；
+每层嵌套对象先严格拒绝重复键，再校验未知字段、错误类型、非法 null 与范围。
+根 `version` 和 `Provider.adapter_version` 也会被拒绝。
+标准配置采用同目录 `config.jsonc` 或 `config.json` 唯一候选，双文件报歧义。
+字段与中文说明以同一配置声明导出的 Schema 为准：
 
 ```sh
 magumu config schema --out /tmp/magumu-config.schema.json

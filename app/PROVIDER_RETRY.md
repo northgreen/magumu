@@ -6,7 +6,7 @@
 
 ## 配置
 
-以下是单个 Provider 的 `retry` 字段，可放入现有严格 JSON 配置：
+以下是单个 Provider 的 `retry` 字段，可放入现有无版本 JSONC 用户配置：
 
 ```json
 {
@@ -110,7 +110,8 @@ Rust 正则有效性和跨字段退避关系由 `magumu config check --config �
 当前 Adapter/Model 门面为 v5，观察者为 v4，Error DTO 为 v3，RetryPolicy DTO
 为 v2，RetryRule DTO 为 v1。ModelRequest/v3 与 ModelEvent/v3 保持原字段。
 已有外部原生/Lua 发布物须按当前公开契约同步重建；旧指纹在调用前被拒绝。
-用户配置仍是严格无版本 JSON，省略 rules 使用空规则表，旧开发格式无兼容解释。
+用户配置采用无版本 JSONC，支持行块注释和尾随逗号，严格拒绝嵌套重复键与
+未知字段；省略 rules 使用空规则表，旧开发格式按未知字段拒绝。
 
 ## 本地验收
 

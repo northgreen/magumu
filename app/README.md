@@ -6,7 +6,7 @@
 
 - [交互工作流](WORKFLOW.md)：角色、模型与思考等级、插话、两级 Esc、
   内部子任务、清理会话、Keymap、外部编辑器和预设。
-- [配置与 Schema](CONFIGURATION.md)：严格 JSON、分层与来源校验。
+- [配置与 Schema](CONFIGURATION.md)：无版本 JSONC、分层与严格来源校验。
 - [VCS 工作区](../agent/VCS.md)：Git/JJ 提供者、授权与回收边界。
 - [能力组](../agent/CAPABILITIES.md)与[工具权限](../agent/PERMISSIONS.md)。
 - [提示词预设](PROMPT_PRESETS.md)与[界面语言](LOCALIZATION.md)。
@@ -19,7 +19,7 @@
 消息覆盖、交互显示范围和模型原文边界见[界面语言](LOCALIZATION.md)
 
 独立网络审计默认保存脱敏生命周期元数据到用户状态目录`network-audit/`，
-与`--no-log`分离。严格JSON配置字段`network_audit`支持`mode`（默认
+与`--no-log`分离。用户JSONC配置字段`network_audit`支持`mode`（默认
 `best_effort`，可选`required`）、`max_records`（默认1024，1..4096）与
 `retention_ms`（默认86400000，1..604800000）。required模式在开始记录
 保存失败时拒绝发送请求；best_effort继续业务并累计可查询缺口。
@@ -162,7 +162,8 @@ cargo run -p magumu -- --memory --headless --prompt "检查当前工作区"
 
 全局与可信项目的自动分层、标准系统目录、AGENTS.md/APPEND_SYSTEM.md、来源查询与原子指令重载见[配置与项目指令](CONFIGURATION.md)
 
-配置使用严格无版本 JSON；模型预算在 Provider 内的 Model 定义中指定。
+用户配置使用无版本 JSONC，支持行块注释和尾随逗号，严格拒绝嵌套重复键、
+未知字段与非法 null；模型预算在 Provider 内的 Model 定义中指定。
 未知字段、重复键、重复角色/Provider/模型或工具、缺失提示词和非法限额均报错。
 字段类型、默认值及约束以[配置 Schema](CONFIGURATION.md#schema与编辑器文档)
 为准。

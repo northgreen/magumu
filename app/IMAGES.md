@@ -1,7 +1,7 @@
 # 图片与 Responses
 
 Provider 的 `adapter` 可选择 `openai-responses`，`endpoint` 必须是完整的
-生成地址，例如 `https://api.openai.com/v1/responses`。应用配置是严格无版本JSON，
+生成地址，例如 `https://api.openai.com/v1/responses`。应用配置使用无版本 JSONC，
 Adapter协议major由发布物解析；根配置禁止`version`
 
 ```json
@@ -32,7 +32,7 @@ Windows PowerShell 的 STA/Forms 后端。两者只输出 PNG 字节，缺工具
 同一个编辑 Buffer 的多个窗口共享附件草稿；不同 agent 的输入草稿独立。
 失焦与关闭某个窗口不会提交图片，Esc 取消在途读取并保留已加入草稿的图片。
 Ctrl+C 清空非空草稿（包括图片），无草稿时继续沿用取消当前 Run 的行为。
-只有提交普通 prompt 或 `/task` 后，引用才转移到任务和消息历史。
+提交普通正文后，引用转移到会话轮次和消息历史；`/task` 提交则绑定显式任务。
 未提交的草稿是进程内状态，退出应用不保存；历史导航不伪造图片恢复。
 输入区显示图片类型、尺寸、字节数以及受终端能力约束的图片预览。
 提交后的用户消息、`fs.read`工具卡片与F5详情都复用同一个`ImageRef`

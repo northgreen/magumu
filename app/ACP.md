@@ -59,7 +59,8 @@ magumu --config /用户配置.json --workspace /可信项目 --external-agent ex
 ```
 
 `--external-agent`显式创建完整执行主体；也可由可信Client提交
-`CreateExternalAgent`。普通TUI正文派发任务，文字和带remote_reported标记的
+`CreateExternalAgent`。普通 TUI 正文创建 ConversationTurn，忙碌时独立排队；
+文字和带 remote_reported 标记的
 工具卡片沿原界面显示。远端文字保留在原会话，Journal恢复不会自动重放Prompt
 
 每次Run建立受管子进程和新ACP会话，把本Agent先前正文作为显式用户层历史数据
@@ -71,8 +72,10 @@ guidance传送，不能宣称已经替换外部system；宿主内部权限仍由
 
 ## 信任及边界
 
-- 配置为严格无版本JSON，未知字段、重复键、相对program及非法env映射拒绝
-- 项目配置沿宿主信任入口加载；装配不会启动服务器，显式选择或分配任务才启动
+- 用户配置使用无版本 JSONC，未知字段、重复键、相对 program 及非法 env 映射拒绝
+- 外部 backend 的显式 Task 在付费生成前返回 TaskCompletionUnavailable；
+  当前完成通道仅支持宿主本地模型工具循环
+- 项目配置沿宿主信任入口加载；装配保持静态，普通轮次调度后才启动外部执行
 - program+argv直接执行，env_clear后只转交env中明确引用的变量，无隐式HOME、
   PATH或宿主模型密钥继承。外部程序需要的运行环境必须由用户显式声明
 - 外部权限统一使用`acp.bridge`，字段包含provider、kind、raw_input；默认拒绝。

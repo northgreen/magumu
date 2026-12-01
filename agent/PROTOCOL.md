@@ -4,11 +4,40 @@
 配置、HTTP/SSE、Journal JSONL及授权正则匹配的原参数JSON保持各自边界。
 
 普通消息使用 `Command::SendMessage { agent, text, blocks }`；返回独立会话轮次
-ID。`agent.command/v7`、`agent.snapshot/v5`、`agent.run/v2` 与
+ID；忙碌时独立排队，仅 Interject 向当前 Run 交付插话。
+`agent.command/v7`、`agent.snapshot/v5`、`agent.run/v2` 与
 `agent.task/v3` 显式携带新字段；`agent.execution/v1` 保存共享执行事实，
 `agent.conversation_turn/v1` 保存会话代次，`agent.execution_subject/v1`
 区分 ConversationTurn、Task、Subagent。轮次具有真实 Run、租约和 Journal，
-`Snapshot.tasks` 的条目仅来自显式任务入口。
+`Snapshot.tasks` 的条目仅来自显式任务入口。普通轮次保存在 `Snapshot.turns`，
+内部子域执行保存在 `Snapshot.internal_executions`。
+
+## 显式 Task 预算与完成
+
+`StartTask` 接收 agent、title、acceptance、budget 和 blocks。
+`TaskBudget` 的 `max_model_requests`、`max_input_tokens`、
+`max_output_tokens`、`max_tool_calls` 为可选正整数；`max_steps` 为 Option，
+仅在其为 Some 且请求次数省略时补入默认值。`max_steps=null` 表示持续执行，
+请求次数保持无限额，显式任务预算仍逐项生效。
+`Task` 持久保存 budget、usage 及可空 completion。
+`agent.task_budget/v1`、`agent.task_usage/v1`、`agent.task_completion/v1`
+分别承载预算、累计准入预留和完成事实。
+
+实际请求准入涵盖重试、故障转移、上下文生成及显式父任务的内部子域生成。
+输入和输出采用持久预留，失败与取消保留预留；工具计数包含失败调用及完成调用。
+`TaskBudgetExceeded` 携带 `TaskBudgetDimension`，维度为 ModelRequests、
+InputTokens、OutputTokens、ToolCalls。当前预算尚未包含活动时长。
+
+`task_complete` 的输入 Schema 仅接受非空 `summary`（最多 8192 字符），
+必须单独成批调用。真实 caller、当前 Run、Task 与 lease 由宿主绑定；
+检查点确认完成事实后交付真实回执，工具、Scope 和子域排空后才进入
+`AwaitingReview`。可信 `Accept` 另行转为 `Completed`，自然语言声明保留为正文。
+当前完成工具仅支持摘要参数，尚无 `status=failed`。
+
+`TaskCompletionRejected` 携带 NotExplicitTask、Stale、AlreadyCompleted、
+Cancelled 或 MixedBatch。模型声明 `tools=false` 或使用外部 backend 的显式
+Task 在付费生成前返回 `TaskCompletionUnavailable`；外部完成通道尚未实现。
+普通轮次沿自然结束路径进入 Completed。
 
 ## 方法与接口
 
@@ -90,7 +119,7 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 
 - `agent.command/v7`包含精确候选批准ApproveCapability、撤销RevokeCapability，
   以及ReplacePermissions和其他可信用户管理命令
-- `agent.snapshot/v4`携带动态能力批准和展示用tool_selections，
+- `agent.snapshot/v5`携带动态能力批准和展示用tool_selections，
   保留默认模型来源和requested/resolved/reason选择记录
 - `agent.role/v3`保留tools/capabilities并携带独立permissions规则数组；
   规则复用agent.permission_rule/v1，字段与正则语义见PERMISSIONS.md
@@ -111,17 +140,19 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `knowledge.maintenance_config/v3`携带task_models；`knowledge.job_request/v2`
   携带thinking；`knowledge.task_model/v1`与`knowledge.task_models/v1`描述路由
 - 模型事件v3包含UsageDetails及Replay，事件与取消协议保持原版本
-- `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v3支持附件和交接权限域
+- `agent.message/v3`融合blocks、replay和recorded_at_ms；Task/v3通过 Execution
+  保存附件和交接权限域，并携带 budget、usage、completion
 - `agent.request_record/v5`保存usage、context_usage、冻结指令来源、工具选择来源链，
   以及thinking、parent_request和完整failure链
 - `agent.model_config/v4`携带prompt_file、已解析身份、预算、input_modalities、tools和
   thinking_levels；未知模态只允许文字
 - `agent.model_usage/v2`的input包含缓存，output包含reasoning；各细项为可空绝对快照
 
-Command v6 同时包含 SetThinking、Interject、StopCurrent、ClearSession 和
-SetSupervisor。Snapshot v4 同时保存 thinking、agent_thinking、run_sessions、
-subagents、supervisors 和 interjections，禁止按单功能裁剪固定字段。
-Coordinator/Engine v4 使用同一完整 DTO 闭包；Rust、Lua 与原生模块同步重编译。
+Command v7 同时包含 SendMessage、StartTask、SetThinking、Interject、StopCurrent、
+ClearSession 和 SetSupervisor。Snapshot v5 同时保存 turns、internal_executions、
+thinking、agent_thinking、run_sessions、subagents、supervisors 和 interjections，
+禁止按单功能裁剪固定字段。
+Coordinator/Engine v5 使用同一完整 DTO 闭包；Rust、Lua 与原生模块同步重编译。
 Role v3 和拒绝来源 v2 由完整 DTO 闭包传播到 Command、Snapshot、Task、Error；
 提供者与消费者从同一声明生成新指纹，旧 Role v2 身份明确拒绝。
 角色与规则在 Rust、Lua 和晚编译 C ABI fixture 中走真实组件调用验证。

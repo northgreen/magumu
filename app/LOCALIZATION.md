@@ -4,7 +4,7 @@ magumu 的界面语言默认是中文，支持 `zh-CN` 与 `en-US`
 
 在输入框提交 `/language en-US` 或 `/language zh-CN` 切换，
 `/language` 查询当前语言及资源修订。切换更新当前进程的显示快照与后续交互请求的语言槽位，
-启动默认值由严格 JSON 配置决定：
+启动默认值由严格字段校验的无版本 JSONC 用户配置决定：
 
 ```json
 {

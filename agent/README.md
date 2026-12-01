@@ -43,7 +43,7 @@ let agent = client.command(Command::CreateAgent {
     model: "provider/main".into(),
     workspace: working_directory,
 }).await?;
-// 其他命令：CreateTask、Assign、Pause、Resume、Cancel、Handoff、Accept、Rework、Send
+// 普通消息使用 SendMessage；显式任务使用 StartTask 或 CreateTask 后 Assign
 client.shutdown().await?;
 ```
 
@@ -51,19 +51,43 @@ client.shutdown().await?;
 
 组件扩展使用[结构化协议](PROTOCOL.md)，直接传递有类型的请求、图片块、
 结果、事件和错误。各接口契约以协议文档为准。
-用户配置使用严格无版本 JSON，Adapter 按实际发布名称唯一解析 major，
-歧义明确报错；Journal 使用 JSONL。
+用户配置使用无版本 JSONC，支持行块注释和尾随逗号，嵌套对象严格拒绝重复键。
+未知字段、非法 null、根 version 和 Provider.adapter_version 在加载时拒绝。
+Adapter 按实际发布名称唯一解析 major，歧义明确报错；Journal 使用 JSONL。
 
 ## agent、任务与执行
 
-- 角色定义系统提示词、精确工具白名单，以及读、写、执行和管理权限
+- 角色定义职责提示词与工具选择，`Role.permissions` 默认空表，独立约束已选能力
 - agent 实例选择角色、模型、规范化工作区及独立会话
+- 普通正文经 `SendMessage` 创建 `ConversationTurn`，忙碌时独立排队
 - 任务包含目标、验收说明、可选父任务与依赖、执行者、修订号和执行权租约
 - Run 记录一次尝试、模型请求的提示词和工具快照、文本、用量及终态结果
 
-每个 agent 同时执行一个前台任务。不同 agent 在全局和单模型限额内并行。规范化工作区根路径存在重叠时，只要任一角色可写，就互斥执行；只读角色可以共享目录树
+`Snapshot.turns` 保存普通轮次，`Snapshot.tasks` 仅保存显式 Task，
+`Snapshot.internal_executions` 保存内部子域。`Run.subject` 区分三种执行主体。
+普通轮次自然结束为 `Completed`，`/interject` 才向当前 Run 交付插话。
 
-任务由 Unassigned（未分配）进入 Queued/Blocked（排队/阻塞）、Running（执行中），最后进入 AwaitingReview（待验收）。必须显式验收才完成；返工产生新的尝试。暂停、取消和交接请求等待在途工作返回；旧 Run 停止后才转移执行权。旧交互不能应用到后续租约
+每个 agent 同时执行一个前台主体。不同 agent 在全局和单模型限额内并行。
+规范化工作区根路径重叠且任一角色可写时互斥，只读角色可以共享目录树。
+
+显式任务由 Unassigned 进入 Queued/Blocked、Running。模型单独调用
+`task_complete`，参数仅含非空 `summary`（最多 8192 字符）；宿主依据真实
+Run 与 lease 绑定完成事实。检查点确认、真实回执交付及工具、Scope、子域排空后
+才进入 AwaitingReview。可信用户另行 `Accept` 后进入 Completed，返工创建新尝试。
+自然语言完成声明仅作为正文，完成参数尚无 `status=failed`。
+
+`/task` 的四个预算选项对应 `TaskBudget.max_model_requests`、`max_input_tokens`、
+`max_output_tokens`、`max_tool_calls`，均为正整数。请求次数省略时，仅在
+`max_steps` 为 `Some` 时补入默认值；`max_steps=null` 表示持续执行，请求次数
+保持无限额。显式任务预算仍逐项生效，其余维度省略时保持无限额。
+实际请求包含重试、故障转移、上下文生成
+和内部子域生成；输入与输出采用持久预留，失败及取消保留预留。工具计数包含
+完成调用与失败调用。超限返回带维度的 `TaskBudgetExceeded`，活动时长预算尚未提供。
+
+模型声明 `tools=false` 或使用外部 backend 时，显式 Task 在付费生成前返回
+`TaskCompletionUnavailable`；外部 backend 的显式完成通道尚未实现。
+语法与操作见[运行控制](../app/RUN_CONTROL.md)。暂停、取消和交接等待在途工作排空；
+旧 Run 停止后才转移执行权，旧交互仅对原租约有效。
 
 暂停以合作式方式结束当前尝试。恢复时利用已记录对话和工具结果开启新尝试，不恢复任意挂起的原生调用栈，也不自动重放工具。后提交的显式取消会覆盖待处理的暂停或交接意图
 
@@ -175,6 +199,13 @@ stamp返回操作结果，不承诺即时省token。队列保存在Journal；默
 宿主可以预设 `RecoveryState.project` 作为稳定项目域；默认新会话按规范化workspace生成worktree域。此域不是授权凭据，共享项目知识的范围由独立知识组件决定。`PromptInstructions` 接收已验证的指令快照，按宿主→全局→项目→角色→APPEND拼装，可将 `assemble()` 结果传入 `Projection.system`，文件发现和Config由宿主负责
 
 ## 模型适配器
+
+公共运行规范由内嵌 `agent/prompts/runtime.md` 提供，所有交互角色共享；
+角色模板只描述职责，覆盖角色正文时公共层继续保留。
+当前时间、规范工作区、有效语言、实际模型和 Provider 身份进入请求尾部 runtime
+数据段，稳定 system 与 M0/M1 前缀沿用冻结内容。模型模板按真实远端模型 ID
+精确选择，Provider 名称与本地别名独立于模板选择。
+来源、覆盖与尾部时刻规则见[模型提示词](../app/MODEL_PROMPTS.md)。
 
 `HttpModel` 支持 OpenAI 兼容 **Chat Completions SSE**：分片 UTF-8、工具参数增量、usage、协议错误及取消。在线传输时，工具名无冲突映射为供应商允许的名称
 

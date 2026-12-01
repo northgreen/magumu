@@ -34,9 +34,41 @@ Responses 的 opaque 状态绑定 Adapter、Provider、endpoint 和远端模型�
 可移植正文、工具调用及结果。返回原模型时可继续使用其同域历史。
 Journal 原文与原信封始终完整保存。
 
+## 会话轮次、显式任务与完成
+
+普通正文由 `SendMessage` 创建 `ConversationTurn`，忙碌时独立排队，
+前序执行排空后启动。轮次自然结束为 `Completed`，保存在 `Snapshot.turns`。
+`Snapshot.tasks` 仅保存显式 Task；内部子域使用 `internal_executions`。
+
+`/task [预算选项] -- 目标|验收标准` 创建显式 Task。选项与字段分别为：
+
+| 选项 | TaskBudget 字段 |
+|---|---|
+| `--max-model-requests` | `max_model_requests` |
+| `--max-input-tokens` | `max_input_tokens` |
+| `--max-output-tokens` | `max_output_tokens` |
+| `--max-tool-calls` | `max_tool_calls` |
+
+值须为正整数。请求次数省略时，仅在 `max_steps` 为 `Some` 时补入默认值；
+`max_steps=null` 表示持续执行，请求次数保持无限额。显式任务预算仍逐项生效，
+其余维度省略时保持无限额。
+实际请求次数包含重试、故障转移、上下文生成与内部子域生成；输入与输出按
+持久预留准入，失败和取消保留预留。工具计数包含完成调用与失败调用。
+超限返回 `TaskBudgetExceeded` 及具体维度。当前尚未提供活动时长预算。
+
+显式 Task 须通过单独的 `task_complete` 调用提交完成，参数仅含非空 `summary`
+（最多 8192 字符）。宿主按真实 Run、执行者和 lease 绑定完成事实，
+检查点确认后返回回执；真实回执交付且工具、Scope、子域排空后才进入
+`AwaitingReview`。可信用户另行 `Accept` 才进入 `Completed`。
+自然语言完成声明保留为正文；当前完成参数仅支持摘要，尚无 `status=failed`。
+
+模型声明 `tools=false` 或 agent 使用外部 backend 时，显式 Task 在付费生成前
+返回 `TaskCompletionUnavailable`。外部 backend 完成通道尚未实现；
+普通会话仍可使用外部执行后端。预算与完成入口示例见[工作流](WORKFLOW.md)。
+
 ## 插话与停止
 
-运行中发送的正文进入独立有序插话队列；当前工具组全部结果配对后，
+`/interject` 进入独立有序插话队列；当前工具组全部结果配对后，
 下一次准备上下文时按顺序交付一次。停止优先于插话，待发插话继续保留。
 
 运行级首次 Esc 温和停止：活动工具组先收尾，随后停止；仅模型生成时取消模型。
@@ -46,9 +78,9 @@ Journal 原文与原信封始终完整保存。
 ## 内部 subagent
 
 `subagent` 工具显式选择 `role`、`model`、`tools`、`prompt`，可指定收紧的
-`max_steps`。省略或null继承父上限，父级无限时可指定有限正整数。
-子任务拥有独立主体、Session、Task、Run、上下文和资源作用域，
-仅保存在内部子域，整个运行期间全局 agent 目录保持原样。
+`max_steps`。省略或 `null` 继承父上限，父级无限时可指定有限正整数。
+子域拥有独立主体、Session、Execution、Run、上下文和资源作用域，
+执行保存在 `Snapshot.internal_executions`，全局 agent 目录保持原样。
 
 工具能力取父冻结工具与所选角色的交集，并受父字段权限和实时授权约束。
 可信主管身份无法获得该工具。并发、费用、嵌套、工作区写锁均复用宿主约束；
@@ -57,7 +89,7 @@ Journal 原文与原信封始终完整保存。
 
 ## 新会话
 
-空闲时 `/clear` 切换到新 Session；活动或排队任务会明确拒绝。
+空闲时 `/clear` 切换到新 Session；活动执行或排队轮次、任务会明确拒绝。
 角色、模型、thinking、权限与长期知识保留，草稿及草稿附件保留。
 旧 Session 原文和工具结果归档可授权查询，运行与会话绑定继续保存。
 新会话重建物化状态并更换缓存身份；待发旧插话清除，旧 Run 事件按代次隔离。
