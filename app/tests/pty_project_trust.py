@@ -23,7 +23,8 @@ BINARY = Path(os.environ.get("MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
 
 
 def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
-           mutate=False, revoke=False, ordinary_write=False):
+            mutate=False, revoke=False, ordinary_write=False,
+            startup_timeout=15):
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 110, 0, 0))
@@ -44,7 +45,7 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
     output = bytearray()
 
     def until(text):
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + startup_timeout
         while time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
                 output.extend(os.read(master, 65536))

@@ -150,6 +150,8 @@ def main():
         print(f'{state}: {module["role"]}', file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="magumu-dev-") as temporary:
         stage = Path(temporary)
+        print(f"正在装配所选构件，临时装配：{stage}", file=sys.stderr,
+              flush=True)
         inventory.assemble(ROOT, artifact, stage, stage, selected)
         # 未选模块的启动清单从临时副本中移除，随后重建完整性清单。
         for manifest in distribution["module_manifests"]:

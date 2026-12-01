@@ -50,6 +50,7 @@ def main():
                 wrapper,
                 project,
                 environment,
+                startup_timeout=60,
                 extra=(
                     "--restrict-project",
                     "--config",
