@@ -49,7 +49,7 @@ Task 在付费生成前返回 `TaskCompletionUnavailable`；外部完成通道�
 | `agent.model_<别名十六进制>/v6` | `generate(ModelRequest, ModelObserver)` | `Result<(), Error>` |
 | 同上、`api.model_client/v6` | `tokens(TokenInput)` | `u64` |
 | `agent.model_observer/v4` | `push(ModelEvent)`、`admit_retry()`、`cancelled()` | `Result<(), Error>`、`Result<(), Error>`、`()` |
-| `api.adapter_<API type十六进制>/v7` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
+| `api.adapter_<API type十六进制>/v8` | `describe()`、`open(OpenRequest)` | `Descriptor`、`Result<ObjectRef<ApiModelService>, Error>` |
 | `agent.tool_<工具名十六进制>_<代次>/v3` | `execute(Invocation, ToolObserver)` | `Result<ToolOutput, Error>` |
 | `agent.tool_observer/v2` | `authorize()`、`progress(String)`、`cancelled()` | `Result<(), Error>`、`()`、`()` |
 | `agent.tools/v2` | `snapshot()`、`register(ToolSpec)` | `Vec<ToolSpec>`、`Result<(), Error>` |
@@ -70,12 +70,14 @@ Task 在付费生成前返回 `TaskCompletionUnavailable`；外部完成通道�
 `api.model_client/v6`的generate与普通模型同形。
 
 动态Adapter通过`contract(name, version)`声明主版本；内置工厂及Provider与
-ComponentTarget::Adapter的缺省版本为6。语言Backend和未改Shape的
+ComponentTarget::Adapter的缺省版本为8。语言Backend和未改Shape的
 `agent.cancellation/v1`保持独立版本。
 
 显式发现设置为`agent.discovery_settings/v1`，由Provider和OpenRequest携带。
-可选`api.discovery_<API type十六进制>/v1`的describe返回认证与分页声明，
-discover接Request/CancellationService并返回`Result<Candidates, Error>`。
+可选`api.discovery_<API type十六进制>/v2`的describe返回认证与分页声明，
+discover接DiscoveryRequest v2/CancellationService并返回`Result<Candidates, Error>`。
+`agent.discovery_request/v2`携带provider、provider_endpoint、settings、
+api_key_env、api_key与timeouts；Description及Candidates保持v1。
 同组件实际导出该接口才表示支持；发现共享Provider配额和重试。
 候选没有生成预算，发现结果须显式配置后才发布为模型。
 
@@ -128,7 +130,7 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
 - `agent.agent/v2`新增backend；None表示本地模型/工具循环
 - `agent.execution/v2`与`agent.execution_observer/v2`连接完整Agent提供者，
   回调权限由真实Run对应的Policy复核，远端工具明确标记remote_reported
-- `agent.error/v6`包含PermissionRejected的脱敏类型化权限分类、
+- `agent.error/v7`包含Credential(reason: CredentialFailure)及PermissionRejected的脱敏类型化权限分类、
   结构化ModelHttp.code及NoAvailableModel；FileAccess携带path和FileFailure，
   SourceChanged携带expected/actual；显式任务错误包含TaskBudgetExceeded、
   TaskCompletionRejected与TaskCompletionUnavailable，分别携带dimension、reason与model。
@@ -148,6 +150,12 @@ DTO版本与方法主版本独立，字段与变体精确匹配；未知、缺�
   以及thinking、parent_request和完整failure链
 - `agent.model_config/v4`携带prompt_file、已解析身份、预算、input_modalities、tools和
   thinking_levels；未知模态只允许文字
+- `agent.provider_config/v4`携带可空api_key，与api_key_env互斥；
+  `agent.adapter_open/v4`通过provider字段传递完整来源声明
+- `agent.credential_source/v1`为Literal(String)或Command(CredentialCommand)，
+  `agent.credential_command/v1`携带argv与timeout_ms；
+  `agent.credential_failure/v1`为固定无载荷分类：RegistryFull、
+  MissingEnvironment、InvalidValue、Spawn、Exit、OutputLimit、Timeout、Read
 - `agent.model_usage/v2`的input包含缓存，output包含reasoning；各细项为可空绝对快照
 
 Command v7 同时包含 SendMessage、StartTask、SetThinking、Interject、StopCurrent、
@@ -160,7 +168,7 @@ Role v3 和拒绝来源 v2 由完整 DTO 闭包传播到 Command、Snapshot、Ta
 角色与规则在 Rust、Lua 和晚编译 C ABI fixture 中走真实组件调用验证。
 `agent.events/v2`只传Event的sequence/kind，保持原字段和版本。
 ProviderExhausted保存全部attempt分类、状态与阶段时限，ThinkingUnsupported
-保留目标模型和等级；两者属于Error v6的类型化业务错误。
+保留目标模型和等级；两者属于Error v7的类型化业务错误。
 
 旧DTO须同步重编译，Journal缺失新增可选字段按空值恢复。
 Message.recorded_at_ms为宿主接受原始消息时的UTC毫秒；构造器与投影保持未知。
@@ -197,6 +205,23 @@ summary独立于最终正文，Debug隐藏内容；Worker按实际请求目标�
 错误保留Conflict.expected/actual、ModelTimeout.phase/timeout_ms、
 ModelHttp.status/code/message/retry_after_ms、CommandFailed的输出和truncated、
 PartialEffects.message。模型End保留reason/raw_reason，异常或取消保持失败。
+
+凭据来源声明仅在首次真实HTTP发送前求值；启动、open、token计数与配置查询
+保持纯检查。进程内以Provider名称、Provider.endpoint和完整来源声明共享成功值，
+覆盖Chat、Responses、语义与发现；并发首次获取串行，环境值成功后同样冻结。
+获取失败允许后续重取，成功缓存仅驻留内存，重启后由真实请求重新获取。
+用户直接填写的api_key仍属于源配置内容。发现磁盘缓存仅摘要绑定静态来源，
+候选校验拒绝反射已登记秘密的ID。
+
+命令argv为1..128项，timeout_ms省略默认10000，合法范围1..300000毫秒；
+stdout最多16KiB，移除尾部CR/LF后须为非空可见ASCII Bearer值。
+取消返回Error::Cancelled，其他获取错误保留CredentialFailure固定分类，
+原始OS错误、argv与命令输出留在私有边界。Authorization头设置sensitive，
+已登记值按最长优先在错误与文本日志出口脱敏。
+秘密表上限256项/1MiB，来源表上限256项/2MiB；满额返回RegistryFull，
+保留旧值保护迟到日志，已有来源及重复秘密继续复用；新值登记失败阻止HTTP发送。
+长期运行达到上限后须重启。格式与可信命令边界见
+[Provider凭据说明](../app/PROVIDERS.md#凭据来源与首次请求)。
 
 Provider只在首事件前重试。HTTP状态和供应商code分别保留类型，规则AND匹配、
 依次首条命中；401/403、权限、配置、协议、取消和回收失败保留硬边界。

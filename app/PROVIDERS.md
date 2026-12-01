@@ -40,37 +40,62 @@ Adapter装配和HTTP错误保持原错误
 
 Provider名称与模型本地名称只能包含ASCII字母、数字、点、下划线和横线，组合后的provider/model完整身份最长128字节。Provider名称全局唯一，模型name在Provider内唯一；不把进程内句柄写入业务Journal。运行时载入的Provider下次启动仍需放入配置，缺失模型会明确报错，不做旧别名映射
 
-## 停用、可用模型与凭据恢复
+## 凭据来源与首次请求
 
-`api_key_env`只保存变量名，名称须非空且没有空白、`=`或NUL。
-声明的变量在当前进程中缺失、非Unicode、为空或仅空白时，
-只停用对应Provider，保留其配置与模型定义；停用项不会创建模型客户端。
-省略或设为null允许无鉴权服务，认证方式仍由Adapter正式能力声明约束。
-未知Adapter、非法Schema、参数、重复身份及元数据继承错误仍明确报错，
-缺少凭据不会跳过这些静态校验。
+凭据支持以下三种声明，`api_key`与`api_key_env`互斥：
 
-`/provider list`与`/components`显示配置目录、来源及状态：
-`Available`表示模型已装配，`MissingCredential`携带缺失变量名，
-`ActivationFailed`携带恢复候选的错误分类；可用状态并非远端鉴权成功证明。
-模型选择和补全只使用实时发布目录，停用模型仍可在管理清单查看。
-选择顺序为指定模型、`default_model`、配置声明顺序中的首个可用模型；
-回退保留原配置字段，记录实际选择及来源，并使用实际模型的预算与能力。
-HTTP错误、401/403和配额失败沿原重试语义返回，在途请求保持原Provider。
+| 字段 | 格式 | 含义 |
+|---|---|---|
+| `api_key_env` | `"PRIMARY_API_KEY"` | 当前进程环境变量名 |
+| `api_key` | `"user-supplied-bearer-value"` | 用户直接提供的Bearer值 |
+| `api_key` | `{"argv":["credential-helper","token"],"timeout_ms":10000}` | 受信命令的stdout |
 
-全部停用时仍可进入UI并管理配置；新任务返回明确的`NoAvailableModel`，
-任务标记失败且没有Run或HTTP请求。恢复模型后可重新派发失败任务。
-`config check`、Schema和文档导出为离线静态校验，无需真实凭据，
-校验成功只表示配置有效。
+两字段均省略或为null时允许匿名HTTP。`api_key_env`名称须非空，
+且排除空白、`=`和NUL。Bearer值须为1..16384字节的可见ASCII（`!`至`~`）。
+命令对象仅接受`argv`与`timeout_ms`：argv共1..128项，首项为非全空白程序名，
+全部参数均须排除NUL；时限为1..300000整数毫秒，省略默认10000。
+stdout原始输出最多16KiB，末尾CR/LF会移除，再校验Bearer值。
+未知字段、来源冲突、错误类型和非法值均由静态配置校验拒绝。
+三种来源的完整示例见[凭据配置示例](config.credentials.example.json)。
 
-`/provider reload 名称`仅为停用实例重新读取**当前进程环境**并尝试装配。
-候选先通过Adapter与Schema校验，恢复失败保留现有有效实例及其身份；
-诊断仅展示变量名、配置来源和错误分类。此命令既不读取shell配置文件，
-也不会获得父shell在进程启动后设置的新变量；这类更新需要重启magumu。
+首次真实HTTP发送前才读取环境变量或执行命令；启动、Adapter.open、token计数、
+配置查询、Schema导出及发现describe/cache load/source查询仅检查声明。
+Provider装配统一发布Ready，缺失环境变量在真实请求返回类型化凭据错误。
+`Available`只表示服务已装配；远端认证结果由实际HTTP确定。
+`MissingCredential`保留为Readiness/v1兼容变体，惰性来源装配沿Ready路径。
+模型选择仍按指定模型、`default_model`、实际发布目录首项执行。
 
-已经运行的Client冻结创建时的凭据；对活跃Provider执行reload会提示重启，
-没有实施密钥热轮换，也不会宣称新密钥已生效。在途请求继续原实例。
-运行时`/provider load Provider.json`保留缺凭据配置供查看与后续恢复，
-新增配置只在当前进程有效，持久使用须写回配置文件。
+同Provider名称、Provider.endpoint和完整来源声明在进程内共享成功缓存，
+覆盖Chat Completions、Responses、embedding、rerank、发现分页及HTTP重试。
+语义与发现的实际请求地址可以各自配置，缓存隔离仍使用Provider连接地址。
+并发首次获取串行执行，成功后环境变量与命令值均冻结；获取失败允许后续请求重取。
+缓存仅驻留内存，重启后由下一次真实请求重新获取，运行期间没有周期刷新。
+直接值原本由用户写入源配置；运行期缓存机制仅保留内存副本。
+活跃Provider的`/provider reload 名称`提示重启；凭据轮换通过重启生效。
+父shell后续修改环境变量也需通过重启传入新进程。
+运行时`/provider load Provider.json`只影响当前进程，持久声明须由用户写回配置。
+
+### 命令信任、错误与资源上限
+
+凭据命令按独立program/args执行，stdin和stderr接到空设备，stdout有界读取。
+命令拥有应用进程的执行权限，须来自用户明确批准的可信配置；自动项目来源沿用
+[配置信任边界](CONFIGURATION.md#选择配置)。argv采用原样参数传递，
+需要shell语法时须显式选择shell程序。取消和时限触发后先终止进程树并等待回收，
+再返回`Cancelled`或`Credential(Timeout)`；命令时限覆盖执行与输出管道等待。
+
+凭据失败使用`Error::Credential(CredentialFailure)`：
+`MissingEnvironment`表示变量缺失或非Unicode，`InvalidValue`表示获取值非法，
+`Spawn`、`Exit`、`Read`分别表示启动、退出或读取失败，
+`OutputLimit`表示stdout超限，`Timeout`表示命令超时，`RegistryFull`表示登记满额。
+原始OS错误、argv及stdout/stderr留在私有边界；Debug隐藏直接值与argv。
+Authorization头标为sensitive；已登记值按最长优先脱敏，覆盖HTTP错误、
+诊断文件和网络审计文本出口，发现候选拒绝反射已登记凭据的模型ID。
+
+进程内秘密表最多256项、总值字节最多1MiB；来源表最多256项，
+连接与来源声明总字节最多2MiB。匿名来源使用独立轻量状态。
+达到任一上限返回`Credential(RegistryFull)`，保留旧秘密与旧来源至进程结束，
+以保护迟到日志；已有来源及重复秘密仍可复用。新值登记失败会阻止其HTTP发送。
+长期运行中切换大量来源达到上限后须重启，重新获取从下一次真实请求开始。
 
 ## 三层职责
 
@@ -188,7 +213,9 @@ retry默认max_attempts=1，即重试0次。次数包含首次，最多10次；�
 
 放入配置components后，宿主先装配Adapter，再校验和装配Provider，最后启动agent。无界面运行不依赖TUI。原生模块使用backend=native以及动态库路径，不传递Rust ABI
 
-运行中也可先`/component load Adapter清单.json`，再`/provider load Provider.json`；后一个文件是上例providers数组中的单个对象，没有额外根包装。新增Provider不会覆盖同名配置，也不会自动切换agent；随后用`/model Provider/Model`选择。运行时密钥引用先登记到宿主脱敏器，再交给Adapter，密钥值不写配置或日志
+运行中也可先`/component load Adapter清单.json`，再`/provider load Provider.json`；后一个文件是上例providers数组中的单个对象，没有额外根包装。新增Provider不会覆盖同名配置，也不会自动切换agent；随后用`/model Provider/Model`选择。
+运行时直接值登记到共享脱敏表，环境与命令值在真实请求获取成功后登记；
+日志出口使用同一脱敏表，源配置中的直接值由用户自行提供。
 
 `/component reload 名称`替换Adapter，`/component unload 名称`退役。候选Adapter先在短作用域中验证describe/open和现有模型的参数/客户端契约，成功后才撤下旧实现；预验证不发起模型生成。已开始请求受原代次租约监管，不跨代次重试或重放。卸载后原模型不可调用，不偷偷切到其他实现
 
@@ -203,7 +230,7 @@ API type名称编码为`api.adapter_<UTF-8十六进制>/v<主版本>`，契约�
   配置段与字段必须有description；默认值和示例通过同一套配置门禁。
   capabilities包含input（当前统一消息需要text）、tools布尔值、
   token_count（Conservative或Exact）和authentication鉴权方式数组。
-  不支持工具的Adapter会拒绝工具请求；没有鉴权能力时不能配置api_key_env
+   不支持工具的Adapter会拒绝工具请求；没有鉴权能力时须省略api_key_env与api_key
 
 内置Chat Completions的Schema直接进入应用导出包。
 外置Adapter可在代码旁的配置发布物中提供adapter_options_schema和
@@ -211,12 +238,13 @@ model_parameters_schema，让离线JSONLS也能查看专属字段。
 两者必须成对提供，并与实际describe结果完全一致；发布前预检拒绝不一致的候选。
 详见[配置注册与导出](CONFIGURATION.md)
 - open(OpenRequest) → `Result<api.model_client/v6对象, Error>`：
-  请求含provider和model字段；只创建受管客户端，不执行生成
+   请求为OpenRequest v4，含ProviderConfig v4和model字段；仅创建受管客户端，
+   凭据获取留到真实HTTP发送
 - 客户端generate(ModelRequest, observer) → `Result<(), Error>`，保留业务错误分支及完整字段
 - 客户端tokens(TokenInput) → u64：输入为Text、Messages或Tools；不能计算时使用保守估算，不伪称精确tokenizer
 - observer的push(ModelEvent) → `Result<(), Error>`发布事件，cancelled()等待取消；admit_retry()为额外尝试执行用途侧费用准入，保持非事件控制能力。请求结束必须释放事件发送权，不依赖Lua GC
 
-以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data。内置Adapter与Adapter目标协议major为5；Provider按发布服务解析，用户文件没有版本字段。原生模块使用MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
+以上均省略桥接层composition_compat::Result。固定类型直接传Record/Variant，开放Schema/参数使用Data。内置Adapter与Adapter目标协议major为8；Provider按发布服务解析，用户文件没有版本字段。原生模块使用MessagePack ABI v2；详见[Agent协议](../agent/PROTOCOL.md)和[原生wire](../compat-native/WIRE.md)
 
 ModelEvent包含Text、Call、Usage、UsageDetails、End和Finished；Usage保留给已有模型实现，UsageDetails是带缓存分项的绝对快照。API type负责转换供应商协议，Provider层只消费统一事件与结构化错误。HTTP可重试错误用ModelHttp携带status/code/message/retry_after_ms，传输错误使用ModelTransport携带phase，超时用ModelTimeout携带阶段与毫秒值。普通Model或Protocol错误不会因transport_errors开启而误重试
 

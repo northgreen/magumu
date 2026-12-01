@@ -4,20 +4,32 @@
 
 安装统一通过derive(Component)/install：inject字段一次声明服务依赖，input字段接收宿主配置/共享资源。复杂Provider/Coordinator/Tool使用具名Assembly及初始化/导出函数；运行时模型/工具描述挂载前固定。不能重新手写依赖列表和require_object来重复字段声明。普通Observer/Answer等调用级对象不安装成core组件；短调用Scope仍归原Run，不因宏迁移长寿命化
 
-- model.rs：每模型别名对应一个自描述core服务；v5 generate接ModelRequest/v3，
+- model.rs：每模型别名对应一个自描述core服务；v6 generate接ModelRequest/v3，
   thinking为可空knowledge.thinking/v1。观察者v4的admit_retry保留逐次费用准入，原生实现只留在提供者内。
   tokens接TokenInput并返回精确无符号计数，组件边界没有JSON文本封包
 - adapter.rs：开放API type的describe/open契约及Chat Completions/Responses组件。
-  内置Adapter和公共api.model_client均为v5，open只创建受管客户端；配置Schema
+  内置Adapter为v8，公共api.model_client为v6，open接OpenRequest/v4，
+  仅创建受管客户端；配置Schema
   与运行时共用登记表，同Provider连接池和观察/取消桥保持共享
 
 内置安装及应用离线Catalog共用adapter::builtin_registry，包含Chat Completions和Responses。第三方API type保留开放引用，专属options/parameters仅由对应发布物声明
 - providers.rs：Provider装配、跨模型信号量、逐attempt子作用域、结构化错误重试与首事件锁存；事件发布后禁止重放，退避不持并发许可。模型服务硬依赖Adapter代次，重激活只绑定配置，不运行生成。非法装配回收已建模型，不残留半套服务
 
-providers::prepare先解析实际Adapter并校验配置、Schema和重试策略；全部
-配置通过后才判定readiness。声明凭据缺失、非Unicode或全空白只停用
-对应Provider，未声明凭据的本地服务正常装配；可用模型目录仅含已发布服务。
-Readiness/v1仅携带变量名，普通组件无法从状态读取密钥。
+providers::prepare先解析实际Adapter并校验配置、Schema和重试策略；
+readiness统一Ready，MissingCredential仅保留Readiness/v1兼容身份。
+ProviderConfig/v4的api_key接直接字符串或argv对象，与api_key_env互斥；
+来源省略允许匿名。真实HTTP发送前才获取环境值或命令输出，
+启动、open、token计数和配置查询仅检查声明。
+同Provider名称、Provider.endpoint和完整来源声明在进程内共享成功值，
+覆盖Chat/Responses、语义与发现；首次并发串行，成功环境值也冻结。
+失败允许后续重取，成功缓存重启清空；直接值本身仍由用户写入源配置。
+受信命令argv最多128项、stdout最多16KiB，timeout_ms默认10000，
+合法范围1..300000；取消先唤醒局部token并等待命令回收，再排空Scope。
+Error/v7携带CredentialFailure固定分类，Authorization头标记sensitive，
+已登记值在错误、诊断与审计出口按最长优先脱敏。
+秘密表256项/1MiB、来源表256项/2MiB；满额返回RegistryFull，保留旧值，
+已有来源及重复秘密继续复用；长期运行达到上限须重启。
+完整字段及信任边界见[Provider说明](../../../app/PROVIDERS.md#凭据来源与首次请求)。
 
 每次attempt的observer.cancelled必须等待本地取消token，完成后显式唤醒，再关闭attempt Scope。原请求取消观察位于父作用域，不能直接用attempt调用方身份无限转发等待，否则该等待会反过来阻止attempt清理。活跃取消测试同时检查HTTP连接EOF和根关闭端点归零
 - model_budget.rs：配额属于应用，不能在原生Model适配器中单独限流而漏掉外部服务；每次短ModelScope获得配额回执并在请求结束释放，压缩与生成共用；根关闭也唤醒模型观察者和背压发送

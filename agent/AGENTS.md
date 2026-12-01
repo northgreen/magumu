@@ -7,11 +7,12 @@
 - `config/components.rs`的assembly按整树导出校验，允许无导出根/中间节点但拒绝整图无导出；主接口标签取整图首个导出，外层requires/entry仍不得重复声明装配依赖。component_config覆盖严格JSON往返及拒绝路径
 - `types.rs`：独立 Agent/Session/Task/Run 身份、任务修订与执行租约、命令事件快照契约
 - `protocol/`：业务表示到固定ComponentValue DTO的显式字段映射。
-  模型接口为v6，Adapter为v7，模型观察者为v4，Error为v5；ModelRequest为v3，
+  模型接口为v6，Adapter为v8，模型观察者为v4，Error为v7；ModelRequest为v3，
   Context为v5，Projection为v3，PromptInstructions为v3，
   Compression与HistorianWork为v2；工具执行/模型事件为v3，
   Command为v7，Snapshot为v4，Role为v3、Agent为v2，RequestRecord为v5，
-  ModelConfig为v4、Provider/OpenRequest为v3，Coordinator/Engine为v5。
+  ModelConfig为v4、Provider/OpenRequest为v4，Coordinator/Engine为v5。
+  DiscoveryRequest与api.discovery_<hex>为v2，Description/Candidates保持v1。
   事件观察接口agent.events/v2只传序号和事件种类，
   保持原形。其余契约见PROTOCOL.md。
   开放JSON字段仅显式转Data；类型化map拒绝重复键；PathValue无损或明确拒绝
@@ -142,6 +143,18 @@ RequestRecord.tools以Arc切片共享已冻结工具Schema，Actor/Journal快照
 诊断事件使用 tracing，不在库内安装全局 subscriber 或写终端。Run future 及 spawn_local 的模型/摘要任务通过 Instrument 传播 span，事件带稳定 agent/task/run 身份和阶段。日志不包含提示词、消息、工具参数/正文或原始错误字符串；使用 Error::kind() 和 HTTP 状态，未知模型工具名不原样记日志。宿主负责日志文件、级别、脱敏和刷新
 
 ## 不变量
+
+Provider凭据仅在首次真实HTTP发送前获取；启动、open、计数及配置查询
+仅校验声明。api_key为直接值或argv命令，与api_key_env互斥，省略允许匿名。
+同Provider名称、连接地址和完整来源声明在进程内跨Chat/Responses、语义与发现
+共享成功值，并发首次串行；环境成功值也冻结，失败允许后续重取。
+成功缓存仅驻留内存，重启后重新获取；用户源配置可显式包含直接值。
+命令须来自可信配置，argv最多128项、stdout最多16KiB、时限默认10000毫秒，
+合法范围1..300000；取消先回收命令再返回Cancelled，获取错误使用CredentialFailure。
+秘密表256项/1MiB、来源表256项/2MiB，满额返回RegistryFull并保留旧值，
+已有来源仍可复用；长期运行达到上限须重启。已登记值在错误、诊断和审计出口
+按最长优先脱敏。字段、分类与信任规则见
+[Provider凭据说明](../app/PROVIDERS.md#凭据来源与首次请求)。
 
 权限域统一从Snapshot::execution读取普通轮次、显式任务和内部子域。
 父级沿Task.parent或子域parent_run解析，冻结ceiling、交接域和实时角色

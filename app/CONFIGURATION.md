@@ -111,6 +111,27 @@ cargo run -p magumu -- --memory --no-log
 无模型时仍可打开配置引导；生成操作返回 `NoAvailableModel`，不会产生模拟回答。
 模型目录操作见[模型目录](MODELS.md)，字段导出见[Schema与编辑器文档](#schema与编辑器文档)
 
+## Provider凭据来源
+
+Provider的`api_key_env`与`api_key`互斥。前者为环境变量名，后者支持直接字符串
+或`{"argv":["credential-helper","token"],"timeout_ms":10000}`。
+两字段均省略或为null允许匿名HTTP。命令对象拒绝未知字段；argv为1..128项，
+首项程序名须含非空白字符，所有参数排除NUL。timeout_ms接受1..300000整数毫秒，
+省略默认10000；stdout原始输出最多16KiB，移除末尾CR/LF后须为非空可见ASCII。
+直接字符串同样按1..16384字节可见ASCII校验。
+
+首次真实HTTP请求才读取环境变量或执行命令，启动、计数与配置查询保持纯检查。
+同Provider名称、连接地址和完整来源声明在进程内跨生成、语义与发现共享成功值，
+环境值成功后也冻结。运行期缓存仅驻留内存，重启后下一次真实请求重新获取；
+直接字符串本身属于用户提供的源配置。
+
+凭据命令拥有应用进程权限，须由用户明确批准可信配置来源；项目来源仍须
+`--trust-project`授权。argv按独立参数传递，隐式shell展开关闭。
+秘密表256项/1MiB、来源表256项/2MiB，满额返回`Credential(RegistryFull)`
+并保留旧值以保护迟到日志，已有来源仍可复用；长期运行达到上限须重启。
+完整错误分类、取消回收和脱敏边界见[Provider说明](PROVIDERS.md#凭据来源与首次请求)，
+完整配置见[凭据示例](config.credentials.example.json)。
+
 ## 默认角色与内置提示词
 
 `default_role`引用`roles[].name`的精确名称，例如`"default_role": "reviewer"`。
