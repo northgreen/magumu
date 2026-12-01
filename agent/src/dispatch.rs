@@ -574,8 +574,16 @@ impl Engine {
                     ));
                 }
                 self.check_approval_revision()?;
-                self.snapshot.roles.insert(role.name.clone(), role);
-                self.refresh_approval_policy()?;
+                let name = role.name.clone();
+                let previous = self.snapshot.roles.insert(name.clone(), role);
+                if let Err(error) = self.refresh_approval_policy() {
+                    if let Some(previous) = previous {
+                        self.snapshot.roles.insert(name, previous);
+                    } else {
+                        self.snapshot.roles.remove(&name);
+                    }
+                    return Err(error);
+                }
                 self.publish(EventKind::Changed);
                 Ok(0)
             }

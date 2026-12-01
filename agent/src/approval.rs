@@ -282,18 +282,21 @@ impl crate::coordinator::Engine {
             .source(&self.snapshot.approval, agent, tool, args)
     }
     pub(crate) fn refresh_approval_policy(&mut self) -> Result<()> {
-        self.snapshot.approval.revision = self
+        let revision = self
             .snapshot
             .approval
             .revision
             .checked_add(1)
             .ok_or_else(|| Error::InvalidTransition("权限修订耗尽".into()))?;
-        self.permission_matcher = crate::permission::PolicyMatcher::compile(
+        let permission_matcher = crate::permission::PolicyMatcher::compile(
             &self.snapshot.approval,
             &self.config.permissions,
         )?;
-        self.approval_matcher =
+        let approval_matcher =
             ApprovalMatcher::compile(&self.snapshot.approval, &self.snapshot.agents)?;
+        self.snapshot.approval.revision = revision;
+        self.permission_matcher = permission_matcher;
+        self.approval_matcher = approval_matcher;
         self.publish(EventKind::Changed);
         // 已挂起的人工批准也可由新策略唤醒，但普通问题绝不能被自动回答
         let waiting = self
@@ -302,49 +305,63 @@ impl crate::coordinator::Engine {
             .map(|(id, (spec, call))| (*id, spec.clone(), call.clone()))
             .collect::<Vec<_>>();
         for (id, spec, call) in waiting {
-            let Some(interaction) = self.snapshot.interactions.get(&id) else {
-                continue;
-            };
-            let run = interaction.run;
-            if interaction.expired
-                || interaction.answer.is_some()
-                || self
-                    .answers
-                    .get(&id)
-                    .is_none_or(|sender| sender.is_closed())
-                || self.check_tool_authority(run, &spec).is_err()
-            {
-                continue;
-            }
-            let decision = self.permission_decision(run, &spec, &call)?;
-            if let crate::permission::Decision::Deny(denial) = decision {
-                if let Some(sender) = self.answers.remove(&id) {
-                    self.confirm(sender, Err(Error::PermissionRejected(denial)));
-                }
-                self.waiting_approvals.remove(&id);
-                self.snapshot.interactions.get_mut(&id).unwrap().answer = Some("deny".into());
-                continue;
-            }
-            if let crate::permission::Decision::Allow { source, rule } = decision {
-                self.answer(id, "allow".into())?;
-                self.record_auto_grant(
-                    run,
-                    &call.id,
-                    &spec.name,
-                    ApprovalSource::Policy {
-                        source,
-                        rule,
-                        revision: self.snapshot.approval.revision,
-                    },
-                );
-                continue;
-            }
-            if let Some(source) = self.automatic_permission_source(run, &spec, &call)? {
-                self.answer(id, "allow".into())?;
-                self.record_auto_grant(run, &call.id, &spec.name, source);
+            if let Err(error) = self.refresh_pending_approval(id, &spec, &call) {
+                // 新策略已发布：参数匹配失败属于本次调用，结束该等待。
+                self.reject_pending_approval(id, error);
             }
         }
         self.publish(EventKind::Changed);
+        Ok(())
+    }
+
+    fn reject_pending_approval(&mut self, id: Id, error: Error) {
+        if let Some(sender) = self.answers.remove(&id) {
+            self.confirm(sender, Err(error));
+        }
+        self.waiting_approvals.remove(&id);
+        if let Some(interaction) = self.snapshot.interactions.get_mut(&id) {
+            interaction.answer = Some("deny".into());
+        }
+    }
+
+    fn refresh_pending_approval(&mut self, id: Id, spec: &ToolSpec, call: &ToolCall) -> Result<()> {
+        let Some(interaction) = self.snapshot.interactions.get(&id) else {
+            return Ok(());
+        };
+        let run = interaction.run;
+        if interaction.expired
+            || interaction.answer.is_some()
+            || self
+                .answers
+                .get(&id)
+                .is_none_or(|sender| sender.is_closed())
+        {
+            return Ok(());
+        }
+        self.check_tool_authority(run, spec)?;
+        let decision = self.permission_decision(run, spec, call)?;
+        if let crate::permission::Decision::Deny(denial) = decision {
+            self.reject_pending_approval(id, Error::PermissionRejected(denial));
+            return Ok(());
+        }
+        if let crate::permission::Decision::Allow { source, rule } = decision {
+            self.answer(id, "allow".into())?;
+            self.record_auto_grant(
+                run,
+                &call.id,
+                &spec.name,
+                ApprovalSource::Policy {
+                    source,
+                    rule,
+                    revision: self.snapshot.approval.revision,
+                },
+            );
+            return Ok(());
+        }
+        if let Some(source) = self.automatic_permission_source(run, spec, call)? {
+            self.answer(id, "allow".into())?;
+            self.record_auto_grant(run, &call.id, &spec.name, source);
+        }
         Ok(())
     }
     pub(crate) fn record_auto_grant(
