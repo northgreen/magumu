@@ -282,13 +282,16 @@ async fn pending_knowledge_write_rechecks_live_role_before_mutation() {
                 let mut role = client.snapshot().await.unwrap().roles["implementer"].clone();
                 role.write = false;
                 client.command(Command::UpdateRole(role)).await.unwrap();
-                client
+                let late_approval = client
                     .command(Command::Answer {
                         interaction,
                         answer: "allow".into(),
                     })
-                    .await
-                    .unwrap();
+                    .await;
+                assert!(matches!(
+                    late_approval,
+                    Err(Error::InvalidTransition(reason)) if reason == "interaction expired"
+                ));
                 let rejected = complete(&client, task).await;
                 assert!(rejected.tools.iter().any(|execution| {
                     execution.name == name
@@ -481,6 +484,11 @@ async fn production_visibility(first_get: bool) {
             let mut search_config = config();
             // 回收保护随预算计算；小预算让旧结果退出保护而不制造巨量Journal。
             search_config.context_limit = 50_000;
+            // 本场景只测知识消费和回收；固定目录避免无关工具 Schema
+            // 将 padding 推过硬预算，提前触发 BudgetPressure 重建。
+            search_config.roles[0].tools = ["ctx_search", "ctx_memory", "ctx_reduce"]
+                .map(str::to_owned)
+                .into();
             let client = boot(
                 search_config.clone(),
                 &url,
@@ -541,7 +549,13 @@ async fn production_visibility(first_get: bool) {
             assert_eq!(
                 recovered["result"]["entries"],
                 json!([]),
-                "缓存窗口内未回收的记录仍在可见集合，不能重复返回"
+                "缓存窗口内未回收的记录仍在可见集合，不能重复返回；物化={:?}，回收={:?}",
+                snapshot.sessions[&50]
+                    .recovery
+                    .materialized
+                    .as_ref()
+                    .map(|view| view.reason),
+                snapshot.sessions[&50].recovery.stats,
             );
             let session = &snapshot.sessions[&50];
             for message in [5, 9, 11] {
