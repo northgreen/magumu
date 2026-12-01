@@ -105,6 +105,9 @@ fn fixed_host_roundtrips_role_rules_through_real_c_abi() {
             assert!(library.try_close().is_ok());
             assert_eq!(app.executor().live_endpoints(), 0);
         }));
+    let directory = fixture.directory().to_owned();
+    drop(fixture);
+    assert!(!directory.exists());
 }
 
 async fn exercise(app: &Application) {

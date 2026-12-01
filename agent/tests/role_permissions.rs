@@ -156,7 +156,7 @@ fn check_strict_role(unknown: String, name: String) {
 
 #[test]
 fn schema_publishes_role_rule_defaults_and_checked_examples() {
-    let schema = magumu_agent::config::declarations::agent_schema();
+    let schema = magumu_agent::declarations::agent_schema();
     let role = &schema["definitions"]["Role"];
     assert_eq!(role["properties"]["permissions"]["default"], json!([]));
     assert_eq!(role["additionalProperties"], false);
