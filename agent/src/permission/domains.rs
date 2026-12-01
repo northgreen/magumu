@@ -60,11 +60,26 @@ impl Engine {
                 }
             }
             if let Some(role) = &task.ceiling {
-                // 委派时冻结的是父角色；自动确认也沿父任务主体查询。
-                let owner = parent
-                    .and_then(|id| self.snapshot.execution(id))
-                    .and_then(|task| task.assigned)
-                    .unwrap_or(agent);
+                // 冻结父角色的确认沿委派父任务或内部子域的真实父 Run 查询。
+                let owner = if let Some(parent) = parent {
+                    self.snapshot
+                        .execution(parent)
+                        .and_then(|task| task.assigned)
+                        .unwrap_or(agent)
+                } else if let Some(domain) = task
+                    .attempts
+                    .iter()
+                    .rev()
+                    .find_map(|run| self.snapshot.subagents.get(run))
+                {
+                    self.snapshot
+                        .runs
+                        .get(&domain.parent_run)
+                        .ok_or(Error::Cancelled)?
+                        .agent
+                } else {
+                    agent
+                };
                 domains.push(Domain {
                     agent: owner,
                     role,

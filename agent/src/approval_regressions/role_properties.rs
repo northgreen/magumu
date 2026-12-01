@@ -119,3 +119,92 @@ async fn scenario(
     engine.client.snapshot().await.unwrap();
     engine.client.application().shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn internal_ceiling_confirmation_uses_parent_run_owner() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for parent_yolo in [false, true] {
+                for child_yolo in [false, true] {
+                    for parent_confirm in [false, true] {
+                        internal_ceiling_scenario(parent_yolo, child_yolo, parent_confirm).await;
+                    }
+                }
+            }
+        })
+        .await;
+}
+
+async fn internal_ceiling_scenario(parent_yolo: bool, child_yolo: bool, parent_confirm: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let (mut engine, spec, _registrations) = fixture(root.path());
+    let mut frozen = engine.snapshot.roles["implementer"].clone();
+    frozen.permissions.clear();
+    frozen.confirm_write = true;
+    let mut child_role = frozen.clone();
+    child_role.name = "child".into();
+    child_role.confirm_write = false;
+    engine.snapshot.roles.insert("child".into(), child_role);
+    let parent = engine.snapshot.roles.get_mut("implementer").unwrap();
+    parent.permissions.clear();
+    parent.confirm_write = parent_confirm;
+
+    let mut child = engine.snapshot.agents[&1].clone();
+    child.id = 5;
+    child.role = "child".into();
+    child.current = Some(6);
+    let mut execution = engine.snapshot.tasks[&2].execution.clone();
+    execution.id = 6;
+    execution.assigned = Some(5);
+    execution.attempts = vec![7];
+    execution.ceiling = Some(frozen);
+    engine.snapshot.internal_executions.insert(6, execution);
+    let mut run = engine.snapshot.runs[&3].clone();
+    run.id = 7;
+    run.agent = 5;
+    run.task = 6;
+    run.subject = ExecutionSubject::Subagent(6);
+    engine.snapshot.runs.insert(7, run);
+    engine.snapshot.subagents.insert(
+        7,
+        crate::subagent::Domain {
+            max_steps: 4,
+            parent_run: 3,
+            run: 7,
+            task: 6,
+            agent: child,
+            depth: 1,
+            drained: false,
+        },
+    );
+    engine.set_yolo(ApprovalScope::Workspace, false).unwrap();
+    engine
+        .set_yolo(ApprovalScope::Agent(1), parent_yolo)
+        .unwrap();
+    engine
+        .snapshot
+        .approval
+        .settings_mut(&ApprovalScope::Agent(5))
+        .yolo = Some(child_yolo);
+
+    assert!(matches!(
+        engine
+            .permission_decision(7, &spec, &call("internal"))
+            .unwrap(),
+        Decision::Ask
+    ));
+    let source = engine
+        .automatic_permission_source(7, &spec, &call("internal"))
+        .unwrap();
+    assert_eq!(source.is_some(), parent_yolo);
+    if let Some(source) = source {
+        assert!(matches!(
+            source,
+            ApprovalSource::Yolo {
+                scope: ApprovalScope::Agent(1)
+            }
+        ));
+    }
+    engine.client.snapshot().await.unwrap();
+    engine.client.application().shutdown().await.unwrap();
+}
