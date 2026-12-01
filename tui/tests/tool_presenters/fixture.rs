@@ -102,27 +102,21 @@ impl Fixture {
             .unwrap()
     }
     pub async fn run_task(&self) {
-        let task = self
+        let turn = self
             .client
-            .command(Command::CreateTask {
-                title: "display".into(),
-                acceptance: "raw preserved".into(),
-                parent: None,
-                dependencies: vec![],
-            })
-            .await
-            .unwrap();
-        self.client
-            .command(Command::Assign {
-                task,
+            .command(Command::SendMessage {
                 agent: self.agent,
-                revision: 0,
+                text: "display\nraw preserved".into(),
+                blocks: vec![],
             })
             .await
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(5), wait_for_completed_run(&self.client))
-            .await
-            .expect("工具任务必须完成");
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_for_completed_run(&self.client, turn),
+        )
+        .await
+        .expect("工具任务必须完成");
         self.assert_original_result().await;
     }
     pub async fn assert_original_result(&self) {
@@ -215,13 +209,15 @@ fn visible_text(snapshot: DesktopSnapshot) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-async fn wait_for_completed_run(client: &Client) {
+async fn wait_for_completed_run(client: &Client, turn: Id) {
     loop {
         let snapshot = client.snapshot().await.unwrap();
+        assert_ne!(snapshot.turns[&turn].execution.state, TaskState::Failed);
         if snapshot
             .runs
             .values()
             .any(|run| run.state == RunState::Completed)
+            && snapshot.turns[&turn].execution.state == TaskState::Completed
         {
             return;
         }

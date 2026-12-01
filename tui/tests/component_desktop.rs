@@ -140,7 +140,7 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
         )
         .unwrap();
         let root = tempfile::tempdir().unwrap();
-        client
+        let agent = client
             .command(Command::CreateAgent {
                 name: "ui".into(),
                 role: "reviewer".into(),
@@ -309,15 +309,27 @@ async fn lua_panel_replacement_preserves_buffer_draft_and_tiled_windows_and_recl
         assert!(client.snapshot().await.unwrap().runs.is_empty());
         independent.close().await.unwrap();
         desktop.close().await.unwrap();
-        client
-            .command(Command::CreateTask {
-                title: "UI关闭后仍可调度".into(),
-                acceptance: "backend alive".into(),
-                parent: None,
-                dependencies: vec![],
+        let turn = client
+            .command(Command::SendMessage {
+                agent,
+                text: "UI关闭后仍可调度\nbackend alive".into(),
+                blocks: vec![],
             })
             .await
             .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let snapshot = client.snapshot().await.unwrap();
+                let state = &snapshot.turns[&turn].execution.state;
+                assert_ne!(state, &TaskState::Failed);
+                if state == &TaskState::Completed {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("UI关闭后后端消息轮次必须完成");
         client.shutdown().await.unwrap();
         application.shutdown().await.unwrap();
     }

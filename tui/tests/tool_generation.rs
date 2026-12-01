@@ -36,27 +36,22 @@ fn spec() -> ToolSpec {
     }
 }
 async fn execute(client: &Client, agent: Id, expected: usize) {
-    let task = client
-        .command(Command::CreateTask {
-            title: format!("generation {expected}"),
-            acceptance: "original data".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: format!("generation {expected}\noriginal data"),
+            blocks: vec![],
         })
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if snapshot.tools.len() == expected && snapshot.agents[&agent].current.is_none() {
+            assert_ne!(snapshot.turns[&turn].execution.state, TaskState::Failed);
+            if snapshot.tools.len() == expected
+                && snapshot.agents[&agent].current.is_none()
+                && snapshot.turns[&turn].execution.state == TaskState::Completed
+            {
                 break;
             }
             tokio::task::yield_now().await;

@@ -131,7 +131,7 @@ async fn check_registered_theme() {
     assert!(!manager.list().await.unwrap().contains(&name));
     let retired = manager.snapshot().await.unwrap();
     assert!(retired.revision > selected.revision);
-    assert_eq!(retired.settings.theme, "provider");
+    assert_eq!(retired.settings.theme, "mocha");
     assert!(matches!(
         manager.select(retired.revision, name).await.unwrap(),
         Err(magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. })

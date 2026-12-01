@@ -82,20 +82,11 @@ async fn check_requests() {
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "保留用户历史".into(),
-            acceptance: String::new(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "保留用户历史".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -103,10 +94,10 @@ async fn check_requests() {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let state = client.snapshot().await.unwrap();
-            if state.tasks[&task].state == TaskState::AwaitingReview {
+            if state.turns[&turn].execution.state == TaskState::Completed {
                 break;
             }
-            assert_ne!(state.tasks[&task].state, TaskState::Failed);
+            assert_ne!(state.turns[&turn].execution.state, TaskState::Failed);
             events.recv().await.unwrap();
         }
     })
@@ -157,7 +148,22 @@ async fn check_requests() {
     }
     let chinese = requests.recv().await.unwrap();
     let english = requests.recv().await.unwrap();
-    assert_eq!(chinese, english, "整个实际HTTP请求必须相同");
+    let mut stable_chinese = chinese.clone();
+    let mut stable_english = english.clone();
+    for request in [&mut stable_chinese, &mut stable_english] {
+        let tail = request["messages"].as_array_mut().unwrap().pop().unwrap();
+        let body = tail["content"].as_str().unwrap();
+        assert_eq!(tail["role"], "user");
+        assert!(body.contains("[runtime context"), "{body}");
+        // 此夹具使用原生 ContextService；应用装饰器负责注入 UI 语言。
+        assert!(body.contains("有效语言：\"zh-CN\""), "{body}");
+        assert!(body.ends_with("[/runtime context]\n"), "{body}");
+    }
+    assert_eq!(
+        stable_chinese, stable_english,
+        "稳定 system/tools/history/thinking 必须相同"
+    );
+    assert_eq!(english["reasoning_effort"], "high");
     assert_eq!(chinese["reasoning_effort"], "high");
     assert!(!chinese["tools"].as_array().unwrap().is_empty());
     let messages = chinese["messages"].as_array().unwrap();
