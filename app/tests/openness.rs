@@ -434,6 +434,8 @@ async fn journal_inflight_import_failure_unfreezes_old_policy_and_preserves_acto
 }
 
 async fn check_gated_journal_with_deadline(fail_import: bool) {
+    // 首次编译和构建锁等待属于夹具准备，业务期限只覆盖真实切换与回收。
+    let _language = test_language::library_path();
     tokio::task::LocalSet::new()
         .run_until(tokio::time::timeout(
             std::time::Duration::from_secs(30),
