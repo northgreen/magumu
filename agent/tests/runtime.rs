@@ -173,7 +173,7 @@ async fn history_read_recovers_an_original_message_by_projection_reference() {
             t.state == TaskState::Completed || t.state == TaskState::Failed
         })
         .await;
-        assert_eq!(s.turns[&t].state, TaskState::Completed);
+        assert_eq!(s.turns[&t].execution.state, TaskState::Completed);
         let text = s.tools[0].output.as_ref().unwrap()["text"]
             .as_str()
             .unwrap();
@@ -346,20 +346,21 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
     })
     .await;
     assert_eq!(
-        s.turns[&t].state,
+        s.turns[&t].execution.state,
         TaskState::Completed,
         "task error: {:?}; notices: {:?}",
-        s.turns[&t].error,
+        s.turns[&t].execution.error,
         s.notices
     );
     assert!(
         s.turns[&t]
+            .execution
             .result
             .as_ref()
             .unwrap()
             .contains("FINAL_REPLY_AFTER_SUMMARY_FAILURE"),
         "回复={:?}；请求(工具数,消息字节)={:?}",
-        s.turns[&t].result,
+        s.turns[&t].execution.result,
         requests
             .borrow()
             .iter()
@@ -420,7 +421,10 @@ async fn compression_timing_scenario(with_tool: bool, timeout: Option<Option<u64
     );
     assert!(restored.sessions[&2].summaries.is_empty());
     assert_eq!(&restored.sessions[&2].messages[..original.len()], &original);
-    assert_eq!(restored.turns[&t].result, s.turns[&t].result);
+    assert_eq!(
+        restored.turns[&t].execution.result,
+        s.turns[&t].execution.result,
+    );
 }
 #[tokio::test]
 async fn empty_model_generation_fails_explicitly_instead_of_completing_silently() {
@@ -440,7 +444,10 @@ async fn empty_model_generation_fails_explicitly_instead_of_completing_silently(
         let t = send_message(&client, a, "hello").await;
         let s = wait(&client, t, |t| t.state == TaskState::Failed).await;
         assert!(
-            matches!(s.turns[&t].error,Some(Error::Protocol(ref text)) if text.contains("未返回文本"))
+            matches!(
+                s.turns[&t].execution.error,
+                Some(Error::Protocol(ref text)) if text.contains("未返回文本"),
+            )
         );
         client.shutdown().await.unwrap();
     }

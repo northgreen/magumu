@@ -561,7 +561,7 @@ mod tests {
                     id: 2,
                     agent: 1,
                     task: 3,
-                    subject: magumu_agent::ExecutionSubject::Task(3),
+                    subject: magumu_agent::ExecutionSubject::ConversationTurn(3),
                     lease: 1,
                     state: magumu_agent::RunState::Completed,
                     prompt: String::new(),
@@ -598,7 +598,7 @@ mod tests {
                 .chars()
                 .filter(|c| !c.is_whitespace())
                 .collect::<String>();
-            assert!(visible.contains("本轮执行已完成"));
+            assert!(visible.contains("本轮会话已完成"));
             assert!(ui.desktop.windows().any(|w| w.viewport.scroll > 0));
         }
     }
