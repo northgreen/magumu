@@ -145,22 +145,27 @@ async fn exercise(app: &Application) {
         .unwrap();
     assert_eq!(magumu_agent::Error::from_value(output).unwrap(), error);
     let task = Task {
-        id: 19,
-        blocks: vec![],
-        title: "冻结交接域".into(),
+        budget: Default::default(),
+        usage: Default::default(),
+        completion: None,
         acceptance: "恢复后保留来源拒绝".into(),
-        assigned: Some(2),
         parent: None,
         dependencies: vec![],
-        state: TaskState::Running,
-        revision: 4,
-        lease: 2,
-        attempts: vec![11],
-        result: None,
-        error: None,
-        authority: None,
-        ceiling: Some(role.clone()),
-        handoff_ceilings: [(11, role)].into(),
+        execution: magumu_agent::Execution {
+            id: 19,
+            blocks: vec![],
+            title: "冻结交接域".into(),
+            assigned: Some(2),
+            state: TaskState::Running,
+            revision: 4,
+            lease: 2,
+            attempts: vec![11],
+            result: None,
+            error: None,
+            authority: None,
+            ceiling: Some(role.clone()),
+            handoff_ceilings: [(11, role)].into(),
+        },
     };
     let output = scope
         .call(&object, "task", vec![task.clone().into_value().unwrap()])
