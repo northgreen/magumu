@@ -25,6 +25,7 @@ async fn core_scenario() {
     desktop
         .configure_terminal(Settings {
             enabled: true,
+            argv: isolated_test_shell(),
             ..Default::default()
         })
         .await
@@ -76,7 +77,9 @@ async fn core_scenario() {
         assert!(Instant::now() < deadline);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 35)).unwrap();
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 35))
+            .unwrap();
     terminal
         .draw(|frame| crate::render(frame, &state.borrow()))
         .unwrap();
@@ -182,7 +185,10 @@ fn shell_input_resize_interrupt_and_process_cleanup() {
     let directory = tempfile::tempdir().unwrap();
     let child_file = directory.path().join("child");
     session
-        .write(format!("sleep 60 & echo $! > '{}'\r", child_file.display()).into_bytes())
+        .write(
+            format!("sleep 60 & echo $! > '{}'\r", child_file.display())
+                .into_bytes(),
+        )
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !child_file.exists() {
@@ -253,7 +259,9 @@ fn parsed_input_modes_and_clipboard_are_isolated() {
         b"\x1b[200~hello\x1b[201~"
     );
     let mouse = crossterm::event::MouseEvent {
-        kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+        kind: crossterm::event::MouseEventKind::Down(
+            crossterm::event::MouseButton::Left,
+        ),
         column: 4,
         row: 3,
         modifiers: crossterm::event::KeyModifiers::NONE,

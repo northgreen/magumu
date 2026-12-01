@@ -25,6 +25,7 @@ async fn fixture() -> (Application, Client, DesktopSession) {
     desktop
         .configure_terminal(Settings {
             enabled: true,
+            argv: isolated_test_shell(),
             ..Default::default()
         })
         .await
@@ -57,6 +58,34 @@ async fn open(desktop: &DesktopSession) -> (WindowId, BufferId, i32) {
 }
 fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
+}
+
+#[tokio::test]
+async fn terminal_capture_preserves_global_quit() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let (app, client, desktop) = fixture().await;
+                let (_, _, pid) = open(&desktop).await;
+                let reply = desktop
+                    .dispatch(InputAction::Key(
+                        crossterm::event::KeyEvent::new(
+                            crossterm::event::KeyCode::Char('d'),
+                            crossterm::event::KeyModifiers::CONTROL,
+                        ),
+                    ))
+                    .await
+                    .unwrap();
+                assert!(reply.quitting);
+                desktop.close().await.unwrap();
+                assert!(!alive(pid));
+                client.shutdown().await.unwrap();
+                app.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
 }
 #[test]
 fn device_query_backpressure_is_bounded_and_interruptible() {
@@ -95,7 +124,13 @@ fn device_query_backpressure_is_bounded_and_interruptible() {
     );
     let (changes, _) = tokio::sync::watch::channel(0);
     let session = pty::Session::spawn(
-        &["python3".into(), "-c".into(), script],
+        &[
+            "/usr/bin/python3".into(),
+            "-I".into(),
+            "-S".into(),
+            "-c".into(),
+            script,
+        ],
         24,
         80,
         10,
@@ -189,6 +224,7 @@ async fn lifecycle() {
     desktop
         .configure_terminal(Settings {
             enabled: true,
+            argv: isolated_test_shell(),
             ..Default::default()
         })
         .await

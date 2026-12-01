@@ -349,6 +349,7 @@ mod tests {
                             .configure_terminal(
                                 crate::embedded_terminal::Settings {
                                     enabled: true,
+                                    argv: crate::embedded_terminal::isolated_test_shell(),
                                     ..Default::default()
                                 },
                             )

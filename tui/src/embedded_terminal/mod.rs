@@ -115,3 +115,18 @@ pub(crate) async fn reconcile_closed(
 mod close_tests;
 #[cfg(all(test, unix))]
 mod tests;
+
+/// 测试客体清空继承环境，使用无用户启动配置的临时HOME路径。
+#[cfg(all(test, unix))]
+pub(crate) fn isolated_test_shell() -> Vec<String> {
+    let home = tempfile::tempdir().unwrap();
+    vec![
+        "/usr/bin/env".into(),
+        "-i".into(),
+        "PATH=/usr/bin:/bin".into(),
+        format!("HOME={}", home.path().display()),
+        "TERM=xterm-256color".into(),
+        "/bin/sh".into(),
+        "-i".into(),
+    ]
+}
