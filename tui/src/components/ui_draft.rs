@@ -110,7 +110,8 @@ impl Draft {
         staged.translation = ui.translation.clone();
         staged.locale_revision = ui.locale_revision;
         staged.action_directory = ui.action_directory.clone();
-        staged.keymap_directory = Rc::new(RefCell::new(ui.keymap_directory.borrow().clone()));
+        staged.keymap_directory =
+            Rc::new(RefCell::new(ui.keymap_directory.borrow().clone()));
         staged.keymaps = ui.keymaps.clone();
         staged.commands = ui.commands.clone();
         staged.saved_views = ui.saved_views.clone();
@@ -191,22 +192,29 @@ impl Draft {
     }
     fn validate(&self, live: &Ui) -> composition_core::Result<()> {
         if topology(live) != self.baseline
-            || live.keymap_directory.borrow().generation != self.keymap_generation
+            || live.keymap_directory.borrow().generation
+                != self.keymap_generation
         {
             return Err(composition_core::Error::TargetChanged);
         }
         for (id, expected) in self.buffers.borrow().iter() {
-            let actual = live.desktop.buffer(*id).map(|buffer| ExpectedBuffer {
-                revision: buffer.revision,
-                owner: buffer.content.provider,
-            });
+            let actual =
+                live.desktop.buffer(*id).map(|buffer| ExpectedBuffer {
+                    revision: buffer.revision,
+                    owner: buffer.content.provider,
+                });
             if actual != *expected {
-                if actual.map(|entry| entry.owner) != expected.map(|entry| entry.owner) {
+                if actual.map(|entry| entry.owner)
+                    != expected.map(|entry| entry.owner)
+                {
                     return Err(composition_core::Error::TargetChanged);
                 }
                 let expected = expected.map_or(0, |entry| entry.revision);
                 let actual = actual.map_or(0, |entry| entry.revision);
-                return Err(composition_core::Error::RevisionConflict { expected, actual });
+                return Err(composition_core::Error::RevisionConflict {
+                    expected,
+                    actual,
+                });
             }
         }
         let staged = self.state.borrow();
@@ -230,7 +238,8 @@ impl Draft {
         live.desktop.adopt_candidate(&mut staged.desktop, &ids);
         // 只导入候选绑定贡献；用户配置、业务状态和持久编辑历史仍由原权威持有。
         for key in self.keys.borrow().iter() {
-            if let Some(entry) = staged.keymap_directory.borrow().local.get(key) {
+            if let Some(entry) = staged.keymap_directory.borrow().local.get(key)
+            {
                 live.keymap_directory
                     .borrow_mut()
                     .local
@@ -271,7 +280,8 @@ fn validate_cache_changes<K: Ord, V: PartialEq>(
     for key in baseline.keys().chain(staged.keys()) {
         let before = baseline.get(key);
         let after = staged.get(key);
-        if before != after && live.get(key) != before && live.get(key) != after {
+        if before != after && live.get(key) != before && live.get(key) != after
+        {
             return Err(composition_core::Error::TargetChanged);
         }
     }
@@ -302,6 +312,100 @@ fn import_cache_changes<K: Ord + Clone, V: PartialEq + Clone>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn staged_terminal_close_import_is_reaped_through_core() {
+        use crate::components::{DesktopSession, desktop::InputAction};
+        use magumu_agent::{
+            Application, Config, DemoModel, Journal, Model, Snapshot, Tools,
+            start_in_application,
+        };
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(15),
+                    async {
+                        let app = Application::new();
+                        let client = start_in_application(
+                            app.clone(),
+                            Config::demo(),
+                            BTreeMap::from([(
+                                "demo".into(),
+                                Rc::new(DemoModel) as Rc<dyn Model>,
+                            )]),
+                            Tools::in_application(app.clone()),
+                            Journal::memory(),
+                            Snapshot::default(),
+                        )
+                        .unwrap();
+                        let desktop = DesktopSession::mount(
+                            &client,
+                            crate::Bindings::default(),
+                        )
+                        .await
+                        .unwrap();
+                        desktop
+                            .configure_terminal(
+                                crate::embedded_terminal::Settings {
+                                    enabled: true,
+                                    ..Default::default()
+                                },
+                            )
+                            .await
+                            .unwrap();
+                        desktop
+                            .dispatch(InputAction::Invoke {
+                                action: "ui.terminal.open".into(),
+                                args: serde_json::Value::Null,
+                            })
+                            .await
+                            .unwrap();
+                        let live = desktop.state();
+                        let window = live.borrow().desktop.focused().unwrap();
+                        let buffer = live
+                            .borrow()
+                            .desktop
+                            .window(window)
+                            .unwrap()
+                            .buffer;
+                        let pid = live
+                            .borrow()
+                            .desktop
+                            .buffer(buffer)
+                            .unwrap()
+                            .title
+                            .split_whitespace()
+                            .last()
+                            .unwrap()
+                            .parse::<i32>()
+                            .unwrap();
+                        let draft = pending(&live);
+                        draft.state.borrow_mut().close_window(window).unwrap();
+                        assert!(live.borrow().desktop.window(window).is_some());
+                        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+
+                        draft.validate(&live.borrow()).unwrap();
+                        draft.import(&mut live.borrow_mut());
+                        assert!(live.borrow().desktop.window(window).is_none());
+                        desktop
+                            .dispatch(InputAction::Prepare {
+                                width: 120,
+                                height: 40,
+                            })
+                            .await
+                            .unwrap();
+                        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+                        desktop.close().await.unwrap();
+                        client.shutdown().await.unwrap();
+                        app.shutdown().await.unwrap();
+                    },
+                )
+                .await
+                .unwrap();
+            })
+            .await;
+    }
 
     fn pending(live: &Rc<RefCell<Ui>>) -> Rc<Draft> {
         let publication = composition_core::View::default()
@@ -395,7 +499,8 @@ mod tests {
     }
 
     #[test]
-    fn cache_delta_imports_candidate_insert_update_delete_and_preserves_live_changes() {
+    fn cache_delta_imports_candidate_insert_update_delete_and_preserves_live_changes()
+     {
         let baseline = BTreeMap::from([(1, 10), (2, 20), (3, 30), (4, 40)]);
         let staged = BTreeMap::from([(1, 11), (3, 30), (4, 40), (5, 50)]);
         let mut live = BTreeMap::from([(1, 10), (2, 20), (3, 31), (6, 60)]);
@@ -470,17 +575,20 @@ mod tests {
                     .query
                     .is_empty()
             );
-            assert_eq!(live.borrow().desktop.buffer(buffer).unwrap().revision, 0);
+            assert_eq!(
+                live.borrow().desktop.buffer(buffer).unwrap().revision,
+                0
+            );
         }
     }
 
     #[test]
     fn late_attach_uses_initial_revision_and_import_releases_copied_buffers() {
         let live = Rc::new(RefCell::new(Ui::empty(Default::default())));
-        let id = live
-            .borrow_mut()
-            .desktop
-            .create_buffer("extension", crate::workspace::AppBuffer::extension());
+        let id = live.borrow_mut().desktop.create_buffer(
+            "extension",
+            crate::workspace::AppBuffer::extension(),
+        );
         let publication = composition_core::View::default()
             .stage_publication(vec![])
             .publication()

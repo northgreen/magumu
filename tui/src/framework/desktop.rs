@@ -106,6 +106,9 @@ impl<B> Desktop<B> {
         self.windows = std::mem::take(&mut candidate.windows);
         self.tabs = std::mem::take(&mut candidate.tabs);
         self.active = candidate.active;
+        // 候选关闭只在发布后生效，资源所有者随后经 core 排空末视图。
+        self.closed_buffer_views
+            .extend(std::mem::take(&mut candidate.closed_buffer_views));
         self.invalidated.extend(self.windows.keys().copied());
     }
     fn id(&mut self) -> u64 {
