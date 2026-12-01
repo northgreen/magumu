@@ -82,19 +82,7 @@ async fn scenario(invalid: Option<&str>) {
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTaskWithContent {
-            title: "临时附件图片".into(),
-            acceptance: "独立 SDK Agent 收到原图片".into(),
-            parent: None,
-            dependencies: vec![],
-            blocks: vec![ContentBlock::Image {
-                image: image.clone(),
-            }],
-        })
-        .await
-        .unwrap();
-    // 命令先接受有效引用，再模拟真实存储损坏；Run 必须保留业务错误。
+    // 保留有效引用描述，模拟存储损坏；Run 读取字节须保留业务错误。
     let path = root.path().join("private-attachments").join(&image.digest);
     match invalid {
         Some("缺失") => std::fs::remove_file(&path).unwrap(),
@@ -115,17 +103,22 @@ async fn scenario(invalid: Option<&str>) {
         Some(_) => unreachable!(),
     }
     let mut events = client.subscribe();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "临时附件图片".into(),
+            blocks: vec![ContentBlock::Image {
+                image: image.clone(),
+            }],
         })
         .await
         .unwrap();
     let snapshot = loop {
         let snapshot = client.snapshot().await.unwrap();
-        if snapshot.agents[&agent].current.is_none() {
+        if matches!(
+            snapshot.execution(turn).unwrap().state,
+            TaskState::Completed | TaskState::Failed | TaskState::Cancelled
+        ) {
             break snapshot;
         }
         events.recv().await.unwrap();
@@ -134,9 +127,14 @@ async fn scenario(invalid: Option<&str>) {
     client.shutdown().await.unwrap();
     application.shutdown().await.unwrap();
     assert_eq!(application.executor().live_endpoints(), 0);
+    assert_eq!(snapshot.runs.len(), 1);
     let run = snapshot.runs.values().next().unwrap();
+    assert_eq!(run.subject, ExecutionSubject::ConversationTurn(turn));
+    assert_eq!(snapshot.execution(turn).unwrap().attempts, vec![run.id]);
+    assert!(snapshot.tasks.is_empty());
+    assert!(snapshot.agents[&agent].current.is_none());
     if let Some(reason) = invalid {
-        assert_eq!(snapshot.tasks[&task].state, TaskState::Failed);
+        assert_eq!(snapshot.execution(turn).unwrap().state, TaskState::Failed);
         assert!(matches!(
             &run.error,
             Some(Error::InvalidArguments(message)) if message.contains(reason)
@@ -146,8 +144,8 @@ async fn scenario(invalid: Option<&str>) {
         return;
     }
     assert_eq!(
-        snapshot.tasks[&task].state,
-        TaskState::AwaitingReview,
+        snapshot.execution(turn).unwrap().state,
+        TaskState::Completed,
         "runs={:?}",
         snapshot.runs,
     );

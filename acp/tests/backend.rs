@@ -1,4 +1,4 @@
-//! 独立stdio假Agent经真实执行后端进入Task/Run；模型目录为空。
+//! 独立stdio假Agent经真实执行后端进入会话Turn/Run；模型目录为空。
 #![cfg(unix)]
 mod common;
 use magumu_agent::*;
@@ -11,6 +11,77 @@ async fn external_agent_runs_without_models_and_denies_unknown_permissions() {
             tokio::time::timeout(Duration::from_secs(30), scenario("normal", false))
                 .await
                 .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn explicit_external_task_is_rejected_before_process_starts() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                let root = tempfile::tempdir().unwrap();
+                let application = Application::new();
+                application.start().await.unwrap();
+                let client = start_in_application(
+                    application.clone(),
+                    Config::demo(),
+                    BTreeMap::new(),
+                    Tools::in_application(application.clone()),
+                    Journal::memory(),
+                    Snapshot::default(),
+                )
+                .unwrap();
+                client.snapshot().await.unwrap();
+                magumu_acp::backend::install_with_module(
+                    &application,
+                    &BTreeMap::from([(
+                        "task-rejected".into(),
+                        external::ExternalAgent {
+                            program: "/usr/bin/python3".into(),
+                            args: vec![
+                                format!("{}/tests/fake_agent.py", env!("CARGO_MANIFEST_DIR")),
+                                root.path().to_str().unwrap().into(),
+                                "normal".into(),
+                            ],
+                            env: BTreeMap::new(),
+                        },
+                    )]),
+                    common::module(),
+                )
+                .await
+                .unwrap();
+                let agent = client
+                    .command(Command::CreateExternalAgent {
+                        name: "external-task".into(),
+                        role: "implementer".into(),
+                        backend: "task-rejected".into(),
+                        workspace: root.path().into(),
+                    })
+                    .await
+                    .unwrap();
+                let result = client
+                    .command(Command::StartTask {
+                        agent,
+                        title: "explicit external task".into(),
+                        acceptance: "host task completion".into(),
+                        budget: TaskBudget::default(),
+                        blocks: vec![],
+                    })
+                    .await;
+                let snapshot = client.snapshot().await.unwrap();
+                client.shutdown().await.unwrap();
+                application.shutdown().await.unwrap();
+                assert!(matches!(result, Err(Error::TaskCompletionUnavailable(_))));
+                assert!(snapshot.tasks.is_empty());
+                assert!(snapshot.turns.is_empty());
+                assert!(snapshot.runs.is_empty());
+                assert!(snapshot.resources.is_empty());
+                assert!(!root.path().join("remote-pid").exists());
+                assert_eq!(application.executor().live_endpoints(), 0);
+            })
+            .await
+            .unwrap();
         })
         .await;
 }
@@ -59,13 +130,13 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
                 })
                 .await
                 .unwrap();
-            let before = external_clear_task(&client, agent, "OLD_REMOTE_ONLY").await;
+            let before = external_clear_turn(&client, agent, "OLD_REMOTE_ONLY").await;
             let old = before.agents[&agent].session;
             let new = client
                 .command(Command::ClearSession { agent })
                 .await
                 .unwrap();
-            let after = external_clear_task(&client, agent, "NEW_REMOTE_ONLY").await;
+            let after = external_clear_turn(&client, agent, "NEW_REMOTE_ONLY").await;
             let requests = std::fs::read_to_string(root.path().join("remote-prompts")).unwrap();
             let requests = requests.lines().collect::<Vec<_>>();
             assert_eq!(requests.len(), 2);
@@ -85,35 +156,35 @@ async fn external_clear_replaces_context_and_preserves_archived_history() {
         .await;
 }
 
-async fn external_clear_task(client: &Client, agent: Id, title: &str) -> Snapshot {
-    let task = client
-        .command(Command::CreateTask {
-            title: title.into(),
-            acceptance: "fresh external context".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+async fn external_clear_turn(client: &Client, agent: Id, text: &str) -> Snapshot {
+    let mut events = client.subscribe();
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: text.into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(15), async {
-        let mut events = client.subscribe();
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if snapshot.agents[&agent].current.is_none() {
+            let execution = snapshot.execution(turn).unwrap();
+            if matches!(
+                execution.state,
+                TaskState::Completed | TaskState::Failed | TaskState::Cancelled
+            ) {
                 assert_eq!(
-                    snapshot.tasks[&task].state,
-                    TaskState::AwaitingReview,
+                    execution.state,
+                    TaskState::Completed,
                     "runs={:?}",
                     snapshot.runs
                 );
+                assert_eq!(execution.attempts.len(), 1, "runs={:?}", snapshot.runs);
+                let run = &snapshot.runs[&execution.attempts[0]];
+                assert_eq!(run.subject, ExecutionSubject::ConversationTurn(turn));
+                assert!(snapshot.tasks.is_empty());
+                assert!(snapshot.agents[&agent].current.is_none());
                 break snapshot;
             }
             events.recv().await.unwrap();
@@ -310,31 +381,23 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     } else {
         vec![]
     };
-    let task = client
-        .command(Command::CreateTaskWithContent {
-            title: "external real task".into(),
-            acceptance: "remote reported".into(),
-            parent: None,
-            dependencies: vec![],
-            blocks,
-        })
-        .await
-        .unwrap();
     let mut events = client.subscribe();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "external real task".into(),
+            blocks,
         })
         .await
         .unwrap();
     let mut cancelled = false;
     let snapshot = loop {
         let snapshot = client.snapshot().await.unwrap();
-        let execution = &snapshot.tasks[&task];
+        let execution = snapshot.execution(turn).unwrap();
         if cancel && !cancelled && execution.state == TaskState::AwaitingInput {
             let run = snapshot.runs.values().next().unwrap();
+            assert_eq!(run.subject, ExecutionSubject::ConversationTurn(turn));
+            assert_eq!(execution.attempts, vec![run.id]);
             assert!(run.requests.is_empty());
             assert_eq!(run.tools.len(), 1);
             assert_eq!(run.tools[0].name, "acp.bridge");
@@ -378,7 +441,7 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
         }
         if matches!(
             execution.state,
-            TaskState::AwaitingReview | TaskState::Failed | TaskState::Cancelled
+            TaskState::Completed | TaskState::Failed | TaskState::Cancelled
         ) {
             break snapshot;
         }
@@ -386,22 +449,28 @@ async fn scenario_process(mode: &str, cancel: bool, official: bool) {
     };
     assert_eq!(snapshot.runs.len(), 1);
     let run = snapshot.runs.values().next().unwrap();
+    assert_eq!(run.subject, ExecutionSubject::ConversationTurn(turn));
+    assert_eq!(snapshot.execution(turn).unwrap().attempts, vec![run.id]);
+    assert!(snapshot.tasks.is_empty());
     assert!(
         run.requests.is_empty(),
         "ACP must not fabricate Model.generate"
     );
     if !matches!(mode, "normal" | "allow" | "deny" | "revoke") {
-        assert_eq!(snapshot.tasks[&task].state, TaskState::Failed);
+        assert_eq!(snapshot.execution(turn).unwrap().state, TaskState::Failed);
     } else if cancel && mode == "normal" {
         assert_eq!(
-            snapshot.tasks[&task].state,
+            snapshot.execution(turn).unwrap().state,
             TaskState::Cancelled,
             "audit={:?}, interactions={:?}",
             snapshot.approval.audit,
             snapshot.interactions
         );
     } else {
-        assert_eq!(snapshot.tasks[&task].state, TaskState::AwaitingReview);
+        assert_eq!(
+            snapshot.execution(turn).unwrap().state,
+            TaskState::Completed
+        );
         assert!(run.text.contains(if official {
             "official-finished"
         } else {
