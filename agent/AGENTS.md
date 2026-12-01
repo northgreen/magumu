@@ -137,6 +137,10 @@ RequestRecord.tools以Arc切片共享已冻结工具Schema，Actor/Journal快照
 
 ## 不变量
 
+权限域统一从Snapshot::execution读取普通轮次、显式任务和内部子域。
+父级沿Task.parent或子域parent_run解析，冻结ceiling、交接域和实时角色
+逐域求交；普通轮次工具回归须断言成功结果及真实读取正文。
+
 max_steps省略默认Some(32)，null为None无限循环；Worker按可选剩余次数
 执行且保持取消边界。新任务默认请求预算继承该值，已有持久预算保持原值；
 子域省略/null继承父上限，显式正整数只能收紧，协议携带可选上限。

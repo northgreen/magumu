@@ -89,6 +89,14 @@ async fn scenario(text: String, rounds: usize) {
                 .count(),
             1
         );
+        let tool = snapshot
+            .tools
+            .iter()
+            .find(|tool| tool.run == run.id)
+            .unwrap();
+        assert!(tool.error.is_none(), "{:?}", tool.error);
+        let output = tool.output.as_ref().expect("工具须返回实际读取结果");
+        assert_eq!(output["text"], text);
     }
     client.shutdown().await.unwrap();
     let (_, recovered) = Journal::open(&path).unwrap();

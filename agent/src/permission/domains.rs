@@ -13,6 +13,22 @@ struct Domain<'a> {
 }
 
 impl Engine {
+    /// 显式任务沿委派父链，内部子域沿真实父Run，普通轮次在本域结束。
+    fn permission_parent(&self, execution: Id) -> Option<Id> {
+        self.snapshot
+            .tasks
+            .get(&execution)
+            .and_then(|task| task.parent)
+            .or_else(|| {
+                self.snapshot
+                    .subagents
+                    .values()
+                    .find(|domain| domain.task == execution)
+                    .and_then(|domain| self.snapshot.runs.get(&domain.parent_run))
+                    .map(|run| run.task)
+            })
+    }
+
     fn permission_domains(&self, agent: Id, task: Id) -> Result<Vec<Domain<'_>>> {
         let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
         let mut domains = vec![Domain {
@@ -23,7 +39,8 @@ impl Engine {
         }];
         let mut current = Some(task);
         while let Some(id) = current {
-            let task = self.snapshot.tasks.get(&id).ok_or(Error::Cancelled)?;
+            let task = self.snapshot.execution(id).ok_or(Error::Cancelled)?;
+            let parent = self.permission_parent(id);
             for (run, role) in &task.handoff_ceilings {
                 let owner = self.snapshot.runs.get(run).ok_or(Error::Cancelled)?.agent;
                 domains.push(Domain {
@@ -44,9 +61,8 @@ impl Engine {
             }
             if let Some(role) = &task.ceiling {
                 // 委派时冻结的是父角色；自动确认也沿父任务主体查询。
-                let owner = task
-                    .parent
-                    .and_then(|id| self.snapshot.tasks.get(&id))
+                let owner = parent
+                    .and_then(|id| self.snapshot.execution(id))
                     .and_then(|task| task.assigned)
                     .unwrap_or(agent);
                 domains.push(Domain {
@@ -76,7 +92,7 @@ impl Engine {
                     )),
                 });
             }
-            current = task.parent;
+            current = parent;
         }
         Ok(domains)
     }
