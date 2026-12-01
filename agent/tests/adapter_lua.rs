@@ -95,6 +95,8 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
         config.providers = vec![first.clone(), second];
         for role in &mut config.roles {
             role.tools.clear();
+            // 本夹具只验证Adapter协议，为固定公共规则保留原8192模型预算。
+            role.system_prompt = "只读审查".into();
         }
         let client = start_in_application(
             app.clone(),
@@ -221,7 +223,14 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
                     );
                     break;
                 }
-                assert_ne!(snapshot.turns[&task].execution.state, TaskState::Failed);
+                assert_ne!(
+                    snapshot.turns[&task].execution.state,
+                    TaskState::Failed,
+                    "Lua Adapter Turn失败：error={:?}; runs={:?}; notices={:?}",
+                    snapshot.turns[&task].execution.error,
+                    snapshot.runs,
+                    snapshot.notices,
+                );
                 tokio::task::yield_now().await;
             }
         })

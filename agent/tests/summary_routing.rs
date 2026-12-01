@@ -58,7 +58,7 @@ async fn response(socket: &mut tokio::net::TcpStream, status: u16) {
         .unwrap();
 }
 
-fn seed(root: &std::path::Path) -> Snapshot {
+fn seed(root: &std::path::Path, history: Vec<Message>) -> Snapshot {
     let mut snapshot = Snapshot {
         next_id: 2,
         ..Default::default()
@@ -83,9 +83,7 @@ fn seed(root: &std::path::Path) -> Snapshot {
         2,
         Session {
             id: 2,
-            messages: (0..7)
-                .map(|_| Message::text("assistant", "history ".repeat(115)))
-                .collect(),
+            messages: history,
             summaries: vec![],
             context_tokens: 0,
             context_revision: 0,
@@ -95,11 +93,41 @@ fn seed(root: &std::path::Path) -> Snapshot {
     snapshot
 }
 
+fn in_budget_history(config: &Config, root: &std::path::Path) -> Vec<Message> {
+    let budget = config.context_limit - config.output_reserve - 512;
+    let mut system = PromptInstructions::for_role(&config.roles[1]);
+    let mut runtime = runtime_prompt::RuntimePrompt::at(std::time::SystemTime::now());
+    runtime.workspace = root.display().to_string();
+    runtime.provider = "p".into();
+    runtime.model = Some("foreground".into());
+    system.bind_runtime(runtime);
+    let mut messages = vec![
+        Message::text("system", system.assemble()),
+        Message::text("user", "<session-history>\n\n</session-history>"),
+        Message::text("user", HISTORY_SINCE_EMPTY),
+        runtime_context_message(&system.render_runtime(
+            "Agent reader role reviewer\nConversationTurn 3 lease 0\n\
+             Current Run ID: 4\nIncoming messages:\n",
+        )),
+    ];
+    messages.extend((0..7).map(|_| Message::text("assistant", "")));
+    let fixed = serde_json::to_vec(&messages).unwrap().len() + 2;
+    let history_bytes = (budget * 9 / 10)
+        .checked_sub(fixed)
+        .expect("固定提示词须为完整历史留下空间");
+    let repeats = history_bytes / 7 / "history ".len();
+    assert!(repeats > 0);
+    (0..7)
+        .map(|_| Message::text("assistant", "history ".repeat(repeats)))
+        .collect()
+}
+
 async fn boot(root: &std::path::Path, url: &str) -> (Client, Vec<Message>, std::path::PathBuf) {
     let mut config = Config::demo();
     config.context_limit = 10000;
     config.output_reserve = 1024;
     config.roles[1].tools.clear();
+    config.roles[1].system_prompt = "只读审查".into();
     config.agent.summary = magumu_knowledge::TaskModel {
         model: Some("p/summary".into()),
         fallback: Some(vec!["p/backup".into()]),
@@ -158,11 +186,30 @@ async fn boot(root: &std::path::Path, url: &str) -> (Client, Vec<Message>, std::
             (format!("p/{name}"), Rc::new(model) as Rc<dyn Model>)
         })
         .collect::<BTreeMap<_, _>>();
-    let snapshot = seed(root);
+    let snapshot = seed(root, in_budget_history(&config, root));
     let original = snapshot.sessions[&2].messages.clone();
     let path = root.join("journal.jsonl");
     let (journal, _) = Journal::open(&path).unwrap();
     let client = start(config, models, Tools::default(), journal, snapshot).unwrap();
+    let report = client
+        .inspect_context(ContextInspectionRequest {
+            agent: 1,
+            draft: Some("continue".into()),
+        })
+        .await
+        .unwrap();
+    assert!(report.problem.is_none(), "{:?}", report.problem);
+    let tokens = report.tokens.unwrap();
+    assert!(tokens > report.input_budget * 4 / 5);
+    assert!(tokens <= report.input_budget);
+    let raw = report
+        .request
+        .unwrap()
+        .messages
+        .into_iter()
+        .filter(|message| message.role == "assistant")
+        .collect::<Vec<_>>();
+    assert_eq!(raw, original, "前置条件：完整原文可放入硬预算");
     (client, original, path)
 }
 
@@ -194,7 +241,9 @@ async fn until(client: &Client, check: impl Fn(&Snapshot) -> bool) -> Snapshot {
         Err(error) => {
             let snapshot = client.snapshot().await.unwrap();
             panic!(
-                "{error}: notices={:?}, layers={}",
+                "{error}: turns={:?}, runs={:?}, notices={:?}, layers={}",
+                snapshot.turns,
+                snapshot.runs,
                 snapshot.notices,
                 snapshot.sessions[&2].recovery.compartments.len()
             );
@@ -286,6 +335,15 @@ async fn summary_failure(status: u16, fallback_status: Option<u16>) {
                     let (mut socket, _) = listener.accept().await.unwrap();
                     let body = request(&mut socket).await;
                     assert_eq!(body["model"], model);
+                    assert_eq!(
+                        body["max_tokens"],
+                        match model {
+                            "summary" => 512,
+                            "backup" => 256,
+                            "foreground" => 1024,
+                            _ => unreachable!(),
+                        }
+                    );
                     if model == "foreground" {
                         assert_eq!(
                             body["messages"]
@@ -304,8 +362,18 @@ async fn summary_failure(status: u16, fallback_status: Option<u16>) {
             let id = turn(&client).await;
             let snapshot = until(&client, |s| {
                 s.turns[&id].execution.state == TaskState::Completed
+                    || s.turns[&id].execution.state == TaskState::Failed
             })
             .await;
+            assert_eq!(
+                snapshot.turns[&id].execution.state,
+                TaskState::Completed,
+                "turn error={:?}; runs={:?}; notices={:?}",
+                snapshot.turns[&id].execution.error,
+                snapshot.runs,
+                snapshot.notices,
+            );
+            assert_eq!(&snapshot.sessions[&2].messages[..original.len()], &original);
             assert!(snapshot.sessions[&2].summaries.is_empty());
             assert!(snapshot.notices.iter().any(|notice| {
                 notice.contains(&status.to_string()) && notice.contains("SUMMARY_ORIGINAL_ERROR")
