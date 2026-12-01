@@ -73,6 +73,73 @@ async fn check_commands() {
     host.close().await.unwrap();
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn registered_theme_is_selected_and_revoked_with_its_owner() {
+    let _serial = super::fixture::SERIAL.lock().await;
+    tokio::task::LocalSet::new()
+        .run_until(check_registered_theme())
+        .await;
+}
+
+async fn check_registered_theme() {
+    use magumu_tui::components::theme_catalog::{REGISTRY, ThemeRegistryClient};
+
+    let fixture = Fixture::mount().await;
+    let host = fixture
+        .app
+        .scope_root("theme.host", vec![MANAGEMENT.into()])
+        .await
+        .unwrap();
+    let manager =
+        ThemeManagerClient::new(host.require(MANAGEMENT).await.unwrap(), host.context()).unwrap();
+    let owner = fixture
+        .app
+        .scope_root("theme.registration", vec![REGISTRY.into()])
+        .await
+        .unwrap();
+    let registry =
+        ThemeRegistryClient::new(owner.require(REGISTRY).await.unwrap(), owner.context()).unwrap();
+    let identity = tempfile::tempdir().unwrap();
+    let name = format!(
+        "registered-{}",
+        identity.path().file_name().unwrap().to_str().unwrap()
+    );
+    let before = manager.snapshot().await.unwrap();
+    let mut definition = before.theme;
+    definition
+        .palette
+        .insert("registration_probe".into(), "#123456".into());
+
+    registry
+        .register(name.clone(), definition.clone())
+        .await
+        .unwrap();
+    assert!(manager.list().await.unwrap().contains(&name));
+    assert!(
+        manager
+            .select(before.revision, name.clone())
+            .await
+            .unwrap()
+            .is_ok()
+    );
+    let selected = manager.snapshot().await.unwrap();
+    assert_eq!(selected.settings.theme, name);
+    assert_eq!(selected.theme, definition);
+
+    owner.close().await.unwrap();
+    assert!(!manager.list().await.unwrap().contains(&name));
+    let retired = manager.snapshot().await.unwrap();
+    assert!(retired.revision > selected.revision);
+    assert_eq!(retired.settings.theme, "provider");
+    assert!(matches!(
+        manager.select(retired.revision, name).await.unwrap(),
+        Err(magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. })
+    ));
+    host.close().await.unwrap();
+    fixture.close().await;
+}
+
 async fn submit(fixture: &Fixture, text: &str) {
     fixture
         .desktop

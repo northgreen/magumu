@@ -75,6 +75,9 @@ impl Appearance {
             let base = super::super::theme_provider::builtin_theme("mocha").map_err(foreign)?;
             let (theme, resolved) = self.compile_candidate(expected, base, &settings).await?;
             let mut state = self.state.borrow_mut();
+            if state.registered.get(name).map(|entry| entry.token) != Some(token) {
+                return Ok(());
+            }
             // 编译期间发生选择时重新观察，避免覆盖较新的用户提交
             if state.resolved.revision != expected {
                 continue;
@@ -85,8 +88,13 @@ impl Appearance {
             state.resolved = resolved;
             state.applied_source = None;
             state.applied_provider_revision = None;
+            state.source = None;
+            state.provider_revision = None;
+            state.suppressed_source = None;
+            state.versioned_source = false;
             state.source_error = None;
             drop(state);
+            self.source_changed();
             self.notify();
             return Ok(());
         }
