@@ -281,6 +281,29 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
     if event.modifiers.contains(KeyModifiers::SHIFT) {
         return false;
     }
+    let pending = ui
+        .desktop
+        .windows()
+        .filter(|view| view.output_selection.dragging)
+        .map(|view| view.id)
+        .collect::<Vec<_>>();
+    let hit = ui.desktop.hit_test(ui.last_area, event.column, event.row);
+    if matches!(event.kind, MouseEventKind::Down(MouseButton::Left)) {
+        for window in &pending {
+            ui.desktop.output_selection_mut(*window).unwrap().dragging = false;
+        }
+    } else if matches!(
+        event.kind,
+        MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+    ) && pending.first().is_some_and(|window| Some(*window) != hit)
+    {
+        if matches!(event.kind, MouseEventKind::Up(MouseButton::Left)) {
+            for window in pending {
+                ui.desktop.output_selection_mut(window).unwrap().dragging = false;
+            }
+        }
+        return true;
+    }
     let Some(window) = ui.desktop.hit_test(ui.last_area, event.column, event.row) else {
         return false;
     };
@@ -303,28 +326,54 @@ pub(crate) fn mouse(ui: &mut Ui, event: crossterm::event::MouseEvent) -> bool {
             .flatten()
     })
     .flatten();
-    let Some(point) = point else { return false };
+    let Some(point) = point else {
+        if matches!(event.kind, MouseEventKind::Up(MouseButton::Left)) && dragging {
+            ui.desktop.output_selection_mut(window).unwrap().dragging = false;
+            return true;
+        }
+        return false;
+    };
     let result = match event.kind {
         MouseEventKind::Down(MouseButton::Left) => {
             // 普通点击仍选择原工具记录；文本选区不能截断F5详情身份。
-            let result = ui.click(event.column, event.row).and_then(|()| {
+            let result = ui.click(event.column, event.row).map(|()| {
                 let tool_message = ui
                     .selected_tools
                     .contains_key(&window)
                     .then(|| ui.message.clone());
-                begin(ui, window, point, OutputMode::Visual)?;
+                let selection = ui.desktop.output_selection_mut(window).unwrap();
+                selection.clear();
+                selection.anchor = point;
+                selection.head = point;
                 if let Some(message) = tool_message {
                     ui.message = message;
                 }
-                Ok(())
             });
             ui.desktop.output_selection_mut(window).unwrap().dragging = true;
             result
         }
-        MouseEventKind::Drag(MouseButton::Left) if dragging => extend(ui, window, point),
+        MouseEventKind::Drag(MouseButton::Left) if dragging => {
+            let selection = &ui.desktop.window(window).unwrap().output_selection;
+            let anchor = selection.anchor;
+            if selection.mode == OutputMode::Browse {
+                if point == anchor {
+                    return true;
+                }
+                if let Err(error) = begin(ui, window, anchor, OutputMode::Visual) {
+                    ui.message = error.to_string();
+                    return true;
+                }
+                ui.desktop.output_selection_mut(window).unwrap().dragging = true;
+            }
+            extend(ui, window, point)
+        }
         MouseEventKind::Up(MouseButton::Left) if dragging => {
             ui.desktop.output_selection_mut(window).unwrap().dragging = false;
-            extend(ui, window, point)
+            if ui.desktop.window(window).unwrap().output_selection.mode == OutputMode::Browse {
+                Ok(())
+            } else {
+                extend(ui, window, point)
+            }
         }
         _ => return false,
     };

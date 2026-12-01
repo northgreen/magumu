@@ -186,22 +186,7 @@ impl Ui {
         if old.buffer == buffer {
             return Ok(());
         }
-        self.saved_views.insert((window, old.buffer), old.viewport);
         self.desktop.bind(window, buffer).map_err(framework_error)?;
-        let view = self
-            .saved_views
-            .get(&(window, buffer))
-            .cloned()
-            .unwrap_or_else(|| Viewport {
-                cursor: self
-                    .desktop
-                    .buffer(buffer)
-                    .and_then(|b| b.content.pane.as_ref())
-                    .map(|p| p.editor.cursor)
-                    .unwrap_or(0),
-                ..Default::default()
-            });
-        *self.desktop.viewport_mut(window).unwrap() = view;
         Ok(())
     }
     pub(crate) fn initialize_workspace(&mut self) {
@@ -251,6 +236,17 @@ impl Ui {
                 View::Components => self.shared_buffers[&(BufferKind::Runtime as u8)],
             };
             let main = self.desktop.add_tiled(tab, main_buffer, true).unwrap();
+            if matches!(view, View::Agents | View::Inbox) {
+                self.desktop
+                    .set_buffer_tabs(
+                        main,
+                        Some(vec![
+                            self.agent_buffers[&agent].conversation,
+                            self.shared_buffers[&(BufferKind::Inbox as u8)],
+                        ]),
+                    )
+                    .unwrap();
+            }
             let input = self
                 .desktop
                 .add_tiled(tab, self.agent_buffers[&agent].editor, true)

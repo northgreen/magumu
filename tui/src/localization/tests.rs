@@ -199,11 +199,11 @@ fn every_builtin_command_has_a_complete_english_description() {
 }
 
 #[test]
-fn english_palette_search_and_submission_share_the_same_target_projection() {
+fn g4_window_english_palette_search_and_submission_share_target() {
     let mut ui = crate::Ui::new(magumu_agent::Snapshot::default());
     ui.translation.language = Locale::English;
     crate::actions::execute(&mut ui, "ui.detail.palette", &serde_json::Value::Null).unwrap();
-    for character in "Toggle bottom-right".chars() {
+    for character in "ui.which_key.toggle".chars() {
         crate::key_action(
             &mut ui,
             crossterm::event::KeyEvent::new(
@@ -218,8 +218,8 @@ fn english_palette_search_and_submission_share_the_same_target_projection() {
     let buffer = ui.desktop.window(window).unwrap().buffer;
     let projection = crate::render::project_buffer(&ui, buffer);
     assert_eq!(projection.items.len(), 1);
-    assert!(projection.items[0].text.starts_with("/which-key"));
+    assert!(projection.items[0].text.contains("ui.which_key.toggle"));
     crate::key_action(&mut ui, crate::keymap::parse_key("Enter").unwrap()).unwrap();
-    assert_eq!(ui.pane().editor.text, "/which-key ");
+    assert!(ui.which_key.enabled_override.is_some());
     assert!(ui.snapshot.runs.is_empty());
 }

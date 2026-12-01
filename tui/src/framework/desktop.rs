@@ -135,7 +135,12 @@ impl<B> Desktop<B> {
     }
     /// 删除并归还内容；仍被窗口引用返回BufferInUse，未知身份返回UnknownBuffer
     pub fn remove_buffer(&mut self, id: BufferId) -> FrameworkResult<B> {
-        if self.windows.values().any(|w| w.buffer == id) {
+        if self.windows.values().any(|w| {
+            w.buffer == id
+                || w.buffer_tabs
+                    .as_ref()
+                    .is_some_and(|tabs| tabs.contains(&id))
+        }) {
             return Err(FrameworkError::BufferInUse);
         }
         self.buffers
@@ -225,6 +230,8 @@ impl<B> Desktop<B> {
                 id,
                 tab,
                 buffer,
+                buffer_tabs: None,
+                buffer_views: BTreeMap::new(),
                 mode,
                 viewport: Viewport::default(),
                 output_selection: OutputSelection::default(),
@@ -289,10 +296,73 @@ impl<B> Desktop<B> {
             .windows
             .get_mut(&window)
             .ok_or(FrameworkError::UnknownWindow)?;
+        if w.buffer == buffer {
+            w.output_selection.clear();
+            return Ok(());
+        }
+        if let Some(tabs) = &mut w.buffer_tabs
+            && !tabs.contains(&buffer)
+        {
+            tabs.push(buffer);
+        }
+        w.buffer_views
+            .insert(w.buffer, (w.viewport.clone(), w.output_selection.clone()));
         w.buffer = buffer;
-        w.viewport = Viewport::default();
-        w.output_selection.clear();
+        let (viewport, selection) = w.buffer_views.get(&buffer).cloned().unwrap_or_default();
+        w.viewport = viewport;
+        w.output_selection = selection;
         Ok(())
+    }
+    /// 声明真实内容引用；关闭页签条时释放后台视图状态。
+    pub fn set_buffer_tabs(
+        &mut self,
+        window: WindowId,
+        tabs: Option<Vec<BufferId>>,
+    ) -> FrameworkResult<()> {
+        if tabs
+            .as_ref()
+            .is_some_and(|tabs| tabs.iter().any(|id| !self.buffers.contains_key(id)))
+        {
+            return Err(FrameworkError::UnknownBuffer);
+        }
+        let view = self
+            .windows
+            .get_mut(&window)
+            .ok_or(FrameworkError::UnknownWindow)?;
+        view.buffer_tabs = tabs.map(|mut tabs| {
+            tabs.dedup();
+            if !tabs.contains(&view.buffer) {
+                tabs.insert(0, view.buffer);
+            }
+            tabs
+        });
+        if view.buffer_tabs.is_none() {
+            view.buffer_views.clear();
+        }
+        self.invalidated.insert(window);
+        Ok(())
+    }
+    /// 计算相邻内容引用，绑定仍走统一bind生命周期。
+    pub fn adjacent_buffer(&self, window: WindowId, delta: isize) -> FrameworkResult<BufferId> {
+        let view = self.window(window).ok_or(FrameworkError::UnknownWindow)?;
+        let Some(tabs) = &view.buffer_tabs else {
+            return Ok(view.buffer);
+        };
+        let index = tabs.iter().position(|id| *id == view.buffer).unwrap_or(0);
+        let next = (index as isize + delta).rem_euclid(tabs.len() as isize);
+        Ok(tabs[next as usize])
+    }
+    /// 共享内容编辑后重定位所有隐藏页签的窗口局部光标。
+    pub(crate) fn rebase_saved_cursors(
+        &mut self,
+        buffer: BufferId,
+        rebase: impl Fn(usize) -> usize,
+    ) {
+        for window in self.windows.values_mut() {
+            if let Some((view, _)) = window.buffer_views.get_mut(&buffer) {
+                view.cursor = rebase(view.cursor);
+            }
+        }
     }
     /// 设置最小列/行数；未知窗口返回UnknownWindow，实际布局仍受屏幕大小限制
     pub fn set_minimum(&mut self, id: WindowId, width: u16, height: u16) -> FrameworkResult<()> {
@@ -360,6 +430,8 @@ impl<B> Desktop<B> {
         let copy = self.windows.get_mut(&new).unwrap();
         copy.title = w.title;
         copy.options = w.options;
+        copy.buffer_tabs = w.buffer_tabs;
+        copy.buffer_views = w.buffer_views;
         copy.min_width = w.min_width;
         copy.min_height = w.min_height;
         let replacement = Tile::split(axis, size, Tile::Window(id), Tile::Window(new));

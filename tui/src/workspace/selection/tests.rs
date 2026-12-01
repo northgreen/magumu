@@ -146,7 +146,7 @@ fn window_selection_is_independent_and_retirement_rebinding_invalidate() {
     );
 }
 #[test]
-fn mouse_wide_halves_share_source_and_highlight_cells() {
+fn g4_window_mouse_wide_halves_share_source_and_highlight_cells() {
     use crossterm::event::*;
     let (mut ui, window) = fixture(10, &["中👩‍💻a"]);
     ui.appearance = None;
@@ -169,6 +169,31 @@ fn mouse_wide_halves_share_source_and_highlight_cells() {
     assert!(!ui.desktop.window(window).unwrap().output_selection.dragging);
     execute(&mut ui, "output.clear").unwrap();
     assert!(!valid(&ui, window));
+}
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(16))]
+    #[test]
+    fn g4_window_single_click_and_zero_drag_stay_in_browse(column in 1u16..20) {
+        use crossterm::event::*;
+        let (mut ui, window) = fixture(24, &["abcdefghijklmnopqrstuvwx"]);
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            assert!(mouse(&mut ui, MouseEvent {
+                kind,
+                column,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            }));
+            assert_eq!(
+                ui.desktop.window(window).unwrap().output_selection.mode,
+                OutputMode::Browse,
+            );
+        }
+        assert!(!ui.desktop.window(window).unwrap().output_selection.dragging);
+    }
 }
 #[test]
 fn deletion_rejects_old_source_and_blank_lists_stay_safe() {

@@ -117,6 +117,9 @@ pub struct Window {
     pub tab: TabId,
     /// 当前展示的共享内容
     pub buffer: BufferId,
+    /// 可选内容页签；身份引用由本窗口持有，与布局Tab分别管理。
+    pub buffer_tabs: Option<Vec<BufferId>>,
+    pub(crate) buffer_views: std::collections::BTreeMap<BufferId, (Viewport, OutputSelection)>,
     /// 本窗口的滚动、编辑光标和选择
     pub viewport: Viewport,
     /// 只读正文的源锚点选区；独立于编辑与列表选择。
@@ -172,7 +175,14 @@ impl Default for WindowOptions {
 impl Window {
     /// 所有排版、命中和光标共用的正文矩形，单位为终端单元格。
     pub fn content_rect(&self, area: Rect) -> Rect {
-        self.options.content_rect(area)
+        let content = self.options.content_rect(area);
+        let tabs = u16::from(self.buffer_tabs.is_some()).min(content.height);
+        Rect::new(
+            content.x,
+            content.y + tabs,
+            content.width,
+            content.height - tabs,
+        )
     }
 }
 impl WindowOptions {

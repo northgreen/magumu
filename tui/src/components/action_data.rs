@@ -8,9 +8,11 @@ use composition_compat::{ComponentValue, Result, Shape, Value};
 use std::collections::BTreeMap;
 
 #[derive(ComponentValue)]
-#[component_value(name = "ui.action.descriptor", version = 2)]
+#[component_value(name = "ui.action.descriptor", version = 3)]
 struct DescriptorData {
     id: String,
+    name: String,
+    scope: String,
     description: String,
     version: u32,
     parameters: ShapeData,
@@ -23,6 +25,8 @@ impl ComponentValue for Descriptor {
     fn into_value(self) -> Result<Value> {
         DescriptorData {
             id: self.id,
+            name: self.name,
+            scope: self.scope,
             description: self.description,
             version: self.version,
             parameters: self.parameters.into(),
@@ -34,6 +38,8 @@ impl ComponentValue for Descriptor {
         let value = DescriptorData::from_value(value)?;
         Ok(Self {
             id: value.id,
+            name: value.name,
+            scope: value.scope,
             description: value.description,
             version: value.version,
             parameters: value.parameters.into(),

@@ -213,7 +213,7 @@ fn commit_result(ui: &mut crate::Ui, result: Result<InputReply>, input_generatio
             if ui.input_state.generation() == input_generation {
                 ui.input_state.cancel();
             }
-            ui.message = error.to_string();
+            crate::command_panel::notify_action_failure(ui, &error);
         }
     }
 }

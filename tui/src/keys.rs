@@ -99,6 +99,15 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
             None
         }
         Resolution::Target(Target::Action(mut action, args)) => {
+            if action == "palette.submit" && crate::command_panel::is_panel(ui) {
+                return match crate::command_panel::selected(ui) {
+                    Ok(plan) => Some(plan),
+                    Err(error) => {
+                        crate::command_panel::notify_action_failure(ui, &error);
+                        None
+                    }
+                };
+            }
             if action == "candidate.submit" {
                 let pane = ui.pane();
                 if !pane.completion.intercept_enter(&pane.editor) {

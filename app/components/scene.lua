@@ -56,8 +56,9 @@ return function(ctx)
             return '已点击原节点 #4 · revision ' .. tostring(node.revision)
         end,
     })
-    ctx:require('ui.actions/v2'):register(record('ui.action.descriptor/v2', {
-        id = 'example.scene.inspect', description = '查看节点点击来源', version = 1,
+ctx:require('ui.actions/v3'):register(record('ui.action.descriptor/v3', {
+  id = 'example.scene.inspect', name = '检查场景节点', scope = 'window',
+  description = '查看节点点击来源', version = 1,
         parameters = ctx:variant('ui.schema.shape/v2', 'String', {}), types = {},
     }), handler)
     local click = record('ui.scene.action/v2', {

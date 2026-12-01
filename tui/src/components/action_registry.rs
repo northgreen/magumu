@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
 };
 /// 动作目录的稳定接口身份；不由Keymap定义反向推导
-pub const INTERFACE: &str = "ui.actions/v2";
+pub const INTERFACE: &str = "ui.actions/v3";
 pub use super::scene_actions::NodeEvent;
 pub(crate) fn reference(id: &str) -> (&str, u32) {
     id.rsplit_once('@')
@@ -23,6 +23,12 @@ pub(crate) fn reference(id: &str) -> (&str, u32) {
 pub struct Descriptor {
     /// 带命名空间的动作身份，不含@版本后缀
     pub id: String,
+    /// 面向用户的可读名称；调用仍使用稳定id。
+    #[serde(default)]
+    pub name: String,
+    /// 可用范围：global、window或agent。
+    #[serde(default = "default_scope")]
+    pub scope: String,
     /// 面向用户的用途说明
     pub description: String,
     /// 非零公开版本；与注册owner代次分开核对
@@ -32,6 +38,9 @@ pub struct Descriptor {
     /// parameters引用的名义类型定义
     #[serde(default)]
     pub types: BTreeMap<String, Shape>,
+}
+fn default_scope() -> String {
+    "window".into()
 }
 impl Descriptor {
     /// 这是用户动作参数的动态校验模型，不是另一个对外服务或手写调用分派
@@ -138,7 +147,7 @@ struct ActionRegistry {
     #[input]
     executor: LocalExecutor,
 }
-#[component_interface(namespace = "ui", name = "actions", version = 2)]
+#[component_interface(namespace = "ui", name = "actions", version = 3)]
 impl ActionRegistry {
     pub fn snapshot(&self) -> composition_compat::Result<Vec<Descriptor>> {
         let mut descriptors = self
@@ -156,6 +165,8 @@ impl ActionRegistry {
                 .iter()
                 .map(|command| Descriptor {
                     id: format!("command:{}", command.name),
+                    name: command.name.clone(),
+                    scope: "agent".into(),
                     description: command.description.clone(),
                     version: 1,
                     parameters: Shape::Dynamic,
@@ -167,9 +178,12 @@ impl ActionRegistry {
     pub fn register(
         &self,
         caller: GuestContext,
-        descriptor: Descriptor,
+        mut descriptor: Descriptor,
         handler: ObjectRef<RegisteredAction>,
     ) -> composition_compat::Result<TypedEffect<()>> {
+        if descriptor.name.is_empty() {
+            descriptor.name = crate::command_panel::action_name(&descriptor.id);
+        }
         validate_descriptor(&self.directory, &descriptor, &caller)?;
         descriptor.argument_contract().validate()?;
         let id = descriptor.id.clone();
@@ -214,6 +228,9 @@ fn validate_descriptor(
     caller: &GuestContext,
 ) -> composition_compat::Result<()> {
     if descriptor.id.is_empty()
+        || descriptor.name.trim().is_empty()
+        || descriptor.name.len() > 256
+        || !matches!(descriptor.scope.as_str(), "global" | "window" | "agent")
         || descriptor.description.trim().is_empty()
         || !descriptor.id.contains('.')
         || !descriptor

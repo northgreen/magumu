@@ -137,6 +137,8 @@ fn dynamic_arguments_are_data_and_cannot_smuggle_nominal_values() {
 fn schema_is_a_structured_recursive_protocol_and_keeps_exact_shapes() {
     let descriptor = Descriptor {
         id: "example.inspect".into(),
+        name: "检查".into(),
+        scope: "global".into(),
         description: "精确Schema".into(),
         version: 3,
         parameters: Shape::Record(BTreeMap::from([(

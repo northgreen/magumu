@@ -119,6 +119,7 @@ impl Ui {
                     view.cursor = rebase(view.cursor);
                 }
             }
+            self.desktop.rebase_saved_cursors(buffer, rebase);
             let _ = self.desktop.update_buffer(buffer, |_| {});
         }
         self.save_cursor();

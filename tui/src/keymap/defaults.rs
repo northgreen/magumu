@@ -24,6 +24,9 @@ pub fn defaults() -> Config {
         ("F7", "ui.detail.summary"),
         ("F8", "ui.detail.prompt"),
         ("F9", "ui.detail.palette"),
+        ("Alt+x", "ui.command.panel"),
+        ("Alt+Right", "ui.buffer.next"),
+        ("Alt+Left", "ui.buffer.previous"),
     ]);
     for (key, action) in [
         ("v", "ui.window.vsplit"),
@@ -55,6 +58,7 @@ pub fn defaults() -> Config {
         ("PageDown", "ui.scroll.page_down"),
         ("i", "ui.focus_editor"),
         ("/", "ui.command.start"),
+        (":", "ui.command.panel"),
     ]);
     let mut edit = bindings(&[
         ("Enter", "edit.submit"),
@@ -176,6 +180,7 @@ pub fn defaults() -> Config {
                 extends: vec![],
                 bindings: bindings(&[
                     ("Enter", "palette.submit"),
+                    ("Tab", "palette.complete"),
                     ("Backspace", "palette.backspace"),
                     ("Up", "palette.up"),
                     ("Down", "palette.down"),

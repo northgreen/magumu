@@ -91,6 +91,8 @@ async fn register_probe(
                     )?;
                     let descriptor = action_registry::Descriptor {
                         id: "example.slow".into(),
+                        name: "受控慢动作".into(),
+                        scope: "global".into(),
                         description: "受控慢动作".into(),
                         version: 1,
                         parameters: Shape::String,

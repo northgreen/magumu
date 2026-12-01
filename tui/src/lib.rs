@@ -5,6 +5,7 @@
 mod actions;
 mod approval_commands;
 mod bindings;
+mod command_panel;
 pub mod command_syntax;
 mod commands;
 mod context_status;

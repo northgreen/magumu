@@ -59,6 +59,9 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "ui.select.up",
         "ui.select.down",
         "ui.command.start",
+        "ui.command.panel",
+        "ui.buffer.next",
+        "ui.buffer.previous",
         "agent.task.accept",
         "agent.task.pause",
         "agent.task.resume",
@@ -96,6 +99,7 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
         "palette.up",
         "palette.down",
         "palette.submit",
+        "palette.complete",
         "buffers.insert",
         "buffers.backspace",
         "buffers.open",
@@ -104,6 +108,19 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
     .into_iter()
     .map(|id| crate::components::action_registry::Descriptor {
         id: id.into(),
+        name: crate::command_panel::action_name(id),
+        scope: if id.starts_with("agent.")
+            || id.starts_with("edit.")
+            || id.starts_with("ui.agent.")
+            || matches!(id, "ui.command.start" | "ui.focus_editor")
+        {
+            "agent"
+        } else if id.starts_with("ui.") {
+            "global"
+        } else {
+            "window"
+        }
+        .into(),
         description: if id == "ui.tool.details" {
             "查看指定Run与调用ID的工具详情"
         } else {
@@ -122,6 +139,16 @@ pub(crate) fn descriptors() -> Vec<crate::components::action_registry::Descripto
                 ),
                 ("call".into(), composition_compat::Shape::String),
             ]))
+        } else if id == "ui.scroll" {
+            composition_compat::Shape::Record(std::collections::BTreeMap::from([(
+                "lines".into(),
+                composition_compat::Shape::Integer {
+                    signed: true,
+                    bits: 64,
+                },
+            )]))
+        } else if id.starts_with("ui.") && id != "ui.window.split" {
+            composition_compat::Shape::Null
         } else {
             composition_compat::Shape::Dynamic
         },
@@ -155,6 +182,7 @@ pub(crate) fn execute(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result
     };
     let result = run(ui, id, args);
     if let Err(error) = &result {
+        crate::command_panel::notify_action_failure(ui, error);
         tracing::warn!(
             event = "tui_action_rejected",
             error_kind = error.kind(),
@@ -335,6 +363,11 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         "ui.tab.new" => ui.new_tab()?,
         "ui.tab.next" => ui.cycle_tab(1)?,
         "ui.tab.previous" => ui.cycle_tab(-1)?,
+        "ui.buffer.next" => ui.cycle_buffer_tab(1)?,
+        "ui.buffer.previous" => ui.cycle_buffer_tab(-1)?,
+        "ui.command.panel" => {
+            ui.open_detail(BufferKind::Palette, true)?;
+        }
         "ui.focus_editor" => ui.focus_editor()?,
         "ui.view.agents" => ui.select_view(View::Agents)?,
         "ui.view.tasks" => ui.select_view(View::Tasks)?,
@@ -545,76 +578,11 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
                 _ => return Err(Error::Unknown(format!("未知动作：{id}"))),
             }
         }
-        id if id.starts_with("palette.") => palette(ui, id, args)?,
+        id if id.starts_with("palette.") => {
+            crate::command_panel::action(ui, id, args)?;
+        }
         id if id.starts_with("buffers.") => crate::workspace::buffers::action(ui, id, args)?,
         _ => return Err(Error::Unknown(format!("未知动作：{id}"))),
     }
     Ok(Outcome::Done(command))
-}
-fn palette(ui: &mut Ui, action: &str, args: &serde_json::Value) -> Result<()> {
-    let window = ui
-        .desktop
-        .focused()
-        .ok_or_else(|| Error::InvalidTransition("没有窗口".into()))?;
-    let buffer = ui.desktop.window(window).unwrap().buffer;
-    let query = ui
-        .desktop
-        .buffer(buffer)
-        .unwrap()
-        .content
-        .query
-        .to_lowercase();
-    let names = ui
-        .commands
-        .iter()
-        .filter(|spec| {
-            format!(
-                "{} {}",
-                spec.name,
-                ui.translation
-                    .command_description(&spec.name, &spec.description),
-            )
-            .to_lowercase()
-            .contains(&query)
-        })
-        .map(|spec| spec.name.clone())
-        .collect::<Vec<_>>();
-    match action {
-        "palette.insert" => {
-            ui.desktop
-                .buffer_mut(buffer)
-                .unwrap()
-                .content
-                .query
-                .push_str(args.get("text").and_then(|v| v.as_str()).unwrap_or(""));
-            ui.desktop.viewport_mut(window).unwrap().selection = 0;
-        }
-        "palette.backspace" => {
-            ui.desktop.buffer_mut(buffer).unwrap().content.query.pop();
-            ui.desktop.viewport_mut(window).unwrap().selection = 0;
-        }
-        "palette.up" | "palette.down" => {
-            if !names.is_empty() {
-                let view = ui.desktop.viewport_mut(window).unwrap();
-                view.selection = (view.selection as isize
-                    + if action.ends_with("up") { -1 } else { 1 })
-                .rem_euclid(names.len() as isize) as usize;
-            }
-        }
-        "palette.submit" => {
-            if let Some(name) =
-                names.get(ui.viewport().selection.min(names.len().saturating_sub(1)))
-            {
-                let name = name.clone();
-                ui.close_focused()?;
-                ui.focus_editor()?;
-                let before = ui.edit_before();
-                ui.pane().editor.text = format!("{name} ");
-                ui.pane().editor.cursor = ui.pane().editor.text.len();
-                ui.edit_after(before);
-            }
-        }
-        _ => return Err(Error::Unknown(action.into())),
-    }
-    Ok(())
 }

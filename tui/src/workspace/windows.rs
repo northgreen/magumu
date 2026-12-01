@@ -1,6 +1,21 @@
 //! UI窗口和Tab操作，不向agent提交任务；关闭视图只清理局部缓存并保留Buffer
 use super::*;
 impl Ui {
+    /// 在当前窗口切换内容引用，视口沿窗口绑定路径保存和恢复。
+    pub(crate) fn cycle_buffer_tab(&mut self, delta: isize) -> Result<()> {
+        self.save_cursor();
+        let window = self
+            .desktop
+            .focused()
+            .ok_or_else(|| Error::InvalidTransition("没有焦点窗口".into()))?;
+        let buffer = self
+            .desktop
+            .adjacent_buffer(window, delta)
+            .map_err(framework_error)?;
+        self.bind_window(window, buffer)?;
+        self.sync_focus();
+        Ok(())
+    }
     /// 在当前Tab打开详情浮窗；工具详情固定原Run/call，不随后来同名工具改变
     pub fn open_detail(&mut self, kind: BufferKind, modal: bool) -> Result<WindowId> {
         self.open_detail_for(kind, modal, None)
@@ -22,6 +37,7 @@ impl Ui {
                 | BufferKind::Inbox
                 | BufferKind::Runtime
                 | BufferKind::Buffers
+                | BufferKind::Palette
         ) {
             None
         } else {
@@ -85,7 +101,19 @@ impl Ui {
                 tab,
                 buffer,
                 FloatPlacement {
-                    modal,
+                    modal: modal || kind == BufferKind::Palette,
+                    align: if kind == BufferKind::Palette {
+                        Align::TopLeft
+                    } else {
+                        Align::Center
+                    },
+                    offset_y: if kind == BufferKind::Palette { 2 } else { 0 },
+                    offset_x: if kind == BufferKind::Palette {
+                        (self.last_area.width / 10) as i16
+                    } else {
+                        0
+                    },
+                    height: Dimension::Percent(50),
                     ..Default::default()
                 },
                 true,
@@ -95,6 +123,7 @@ impl Ui {
             .set_window_options(
                 id,
                 crate::framework::WindowOptions {
+                    border: kind != BufferKind::Palette,
                     backdrop: crate::framework::Backdrop::Dim,
                     ..Default::default()
                 },

@@ -8,6 +8,33 @@ fn setup() -> (Desktop<String>, BufferId, TabId, WindowId) {
     let window = desktop.add_tiled(tab, buffer, true).unwrap();
     (desktop, buffer, tab, window)
 }
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(16))]
+    #[test]
+    fn g4_window_buffer_tabs_keep_real_references_and_window_positions(
+        scroll in 0u16..1000,
+        cursor in 0usize..1000,
+        title in "[a-z]{1,12}",
+    ) {
+        let (mut desktop, first, _, window) = setup();
+        let second = desktop.create_buffer(title, String::new());
+        desktop.set_buffer_tabs(window, Some(vec![first, second])).unwrap();
+        desktop.viewport_mut(window).unwrap().scroll = scroll;
+        desktop.viewport_mut(window).unwrap().cursor = cursor;
+        desktop.output_selection_mut(window).unwrap().mode = OutputMode::Visual;
+        desktop.bind(window, second).unwrap();
+        assert_eq!(desktop.window(window).unwrap().viewport.scroll, 0);
+        assert_eq!(desktop.remove_buffer(first), Err(FrameworkError::BufferInUse));
+        desktop.bind(window, first).unwrap();
+        let view = desktop.window(window).unwrap();
+        assert_eq!(view.viewport.scroll, scroll);
+        assert_eq!(view.viewport.cursor, cursor);
+        assert_eq!(view.output_selection.mode, OutputMode::Visual);
+        desktop.close_window(window).unwrap();
+        assert!(desktop.remove_buffer(first).is_ok());
+        assert!(desktop.remove_buffer(second).is_ok());
+    }
+}
 
 #[test]
 fn visual_options_are_view_local_and_do_not_create_modal_authority() {

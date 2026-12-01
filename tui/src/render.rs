@@ -362,6 +362,21 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
             backdrop::dim(frame.buffer_mut(), area, theme(ui).style("ui.backdrop"));
         }
         if placement.floating {
+            let panel = ui
+                .desktop
+                .window(placement.window)
+                .and_then(|view| ui.desktop.buffer(view.buffer))
+                .is_some_and(|buffer| buffer.content.kind == BufferKind::Palette);
+            if panel {
+                let shadow = Rect::new(
+                    placement.area.x.saturating_add(1),
+                    placement.area.y.saturating_add(1),
+                    placement.area.width,
+                    placement.area.height,
+                )
+                .intersection(area);
+                backdrop::dim(frame.buffer_mut(), shadow, theme(ui).style("ui.backdrop"));
+            }
             frame.render_widget(Clear, placement.area);
         }
         render_window(frame, ui, placement.window, placement.area);
@@ -413,26 +428,12 @@ pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content
     }
     if buffer.kind == BufferKind::Palette {
         let query = buffer.query.to_lowercase();
-        let items = ui
-            .commands
-            .iter()
-            .filter(|command| {
-                format!(
-                    "{} {}",
-                    command.name,
-                    ui.translation
-                        .command_description(&command.name, &command.description,)
-                )
-                .to_lowercase()
-                .contains(&query)
-            })
+        let items = crate::command_panel::candidates(ui, &query)
+            .into_iter()
             .map(|command| {
                 content::ContentItem::new(format!(
-                    "{} {}\n{}",
-                    command.name,
-                    command.usage,
-                    ui.translation
-                        .command_description(&command.name, &command.description,)
+                    "{} · {}\n{}\n参数：{:?} · Tab补全 · :: JSON参数",
+                    command.name, command.id, command.description, command.parameters,
                 ))
             })
             .collect();
@@ -518,6 +519,24 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
     };
     let inner = window.content_rect(area);
     frame.render_widget(block.clone(), area);
+    if let Some(tabs) = &window.buffer_tabs {
+        let row = window.options.content_rect(area);
+        let labels = tabs
+            .iter()
+            .filter_map(|id| {
+                let buffer = ui.desktop.buffer(*id)?;
+                Some(format!(
+                    "{}{} ",
+                    if *id == window.buffer { "● " } else { "○ " },
+                    buffer.title,
+                ))
+            })
+            .collect::<String>();
+        frame.render_widget(
+            Paragraph::new(labels).style(theme(ui).style("ui.surface")),
+            Rect::new(row.x, row.y, row.width, row.height.min(1)),
+        );
+    }
     if matches!(kind, BufferKind::Header | BufferKind::Status) && buffer.content.scene.is_none() {
         chrome::draw(frame, ui, inner, kind, &buffer.content.lines);
         return;
