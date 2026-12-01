@@ -135,7 +135,7 @@ def main():
             until(lambda: snapshot().get("approval", {}).get("workspace", {}).get("yolo"))
             os.write(master, b"tool-interrupt-test\r")
             until(lambda: any(t["state"] == "running" for t in snapshot().get("tools", [])))
-            os.write(master, b"ordered-interjection\r")
+            os.write(master, b"/interject ordered-interjection\r")
             until(lambda: len(REQUESTS) == 2 and idle())
             messages = REQUESTS[1]["messages"]
             positions = [i for i, m in enumerate(messages)

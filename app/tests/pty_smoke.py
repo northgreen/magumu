@@ -150,16 +150,19 @@ def run(panic=False):
                 "slash command suggestions",
             )
             assert not snapshot().get("tasks"), "suggestions submitted a task"
+            assert not snapshot().get("turns"), "suggestions submitted a turn"
             send("\r")
             for _ in range(3):
                 pump()
             assert not snapshot().get(
                 "tasks"
             ), "candidate acceptance executed a task"
+            assert not snapshot().get("turns"), "candidate executed a turn"
             output.clear()
             send("local/demo\r")
             until(lambda: b"Confirmed" in output, "completed model command")
             assert not snapshot().get("tasks"), "model command became a task"
+            assert not snapshot().get("turns"), "model command became a turn"
             send("/agent Auditor reviewer\r")
             until(
                 lambda: len(snapshot().get("agents", {})) == 2, "second agent"
@@ -184,8 +187,9 @@ def run(panic=False):
             assert (
                 len(snapshot().get("tasks", {})) == 0
             ), "paste accidentally submitted"
+            assert not snapshot().get("turns"), "paste submitted a turn"
             send("\x03")  # clear draft, not quit
-            send("inspect workspace\r")
+            send("/task -- inspect workspace\r")
             until(
                 lambda: any(
                     t["state"] == "AwaitingReview"
@@ -198,6 +202,7 @@ def run(panic=False):
             send("\x1b2")  # Alt+2：任务
             until(lambda: b"TASKS" in output, "task view")
             task = next(iter(snapshot()["tasks"].values()))
+            assert task["title"] == "inspect workspace", task
             # 版本化操作必须基于真正显示的新结果，不能用已落盘的后台状态代替可见状态
             until(
                 lambda: any(
@@ -236,7 +241,7 @@ def run(panic=False):
                     "local cancellation fixture"
                 )
             send("\x1b1")  # Alt+1：agent
-            send("cancel this run\r")
+            send("/task -- cancel this run\r")
             until(
                 lambda: any(
                     t["state"] == "Running"

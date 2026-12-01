@@ -18,10 +18,25 @@ def scripted_model(directory):
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            tools = {
+                tool["function"]["name"]: tool["function"]["name"]
+                for tool in request.get("tools", [])
+            }
+
+            def tool_name(name):
+                return tools.get(name) or tools.get("t_" + name.encode().hex())
+
             last = next(
                 message
                 for message in reversed(request["messages"])
                 if not message.get("content", "").startswith("Runtime context (")
+            )
+            observed_list = last["role"] == "tool" and any(
+                call.get("id") == last.get("tool_call_id")
+                and call.get("function", {}).get("name")
+                in {"fs.list", "t_" + "fs.list".encode().hex()}
+                for message in request["messages"]
+                for call in message.get("tool_calls", [])
             )
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -41,7 +56,7 @@ def scripted_model(directory):
                                     "index": 0,
                                     "id": "fixture-list",
                                     "function": {
-                                        "name": request["tools"][0]["function"]["name"],
+                                        "name": tool_name("fs.list"),
                                         "arguments": '{"path":"."}',
                                     },
                                 }
@@ -53,6 +68,25 @@ def scripted_model(directory):
                     for word in text.split(" "):
                         event({"content": word + " "})
                         time.sleep(0.012)
+                    completion = tool_name("task_complete")
+                    if observed_list and completion:
+                        event(
+                            {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "fixture-complete",
+                                        "type": "function",
+                                        "function": {
+                                            "name": completion,
+                                            "arguments": json.dumps(
+                                                {"summary": "Observed fs.list"}
+                                            ),
+                                        },
+                                    }
+                                ]
+                            }
+                        )
                 self.wfile.write(b"data: [DONE]\n\n")
             except (BrokenPipeError, ConnectionResetError):
                 # 被取消的真实流由宿主收尾，夹具仅回收连接。

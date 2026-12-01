@@ -82,7 +82,7 @@ proptest! {
         let global = choice.directories.config.join("config.jsonc");
         let newline = if crlf { "\r\n" } else { "\n" };
         let prefix = format!("{{/*中😀*/{newline}\"max_steps\": ");
-        write(&global, &format!("{prefix}null,}}"));
+        write(&global, &format!("{prefix}\"invalid\",}}"));
         write(&choice.project.join(".magumu/config.jsonc"),
             &format!("{{\"max_steps\":{steps},}}"));
         let error = load_config(&choice).unwrap_err();

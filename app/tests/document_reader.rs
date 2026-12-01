@@ -200,7 +200,8 @@ async fn ffi_official_artifact_reads_and_retires() {
 }
 fn artifact(root: &Path, source: &Path) -> magumu::distribution::ModuleArtifact {
     use sha2::{Digest, Sha256};
-    let path = root.join("reader.so");
+    fs::create_dir(root.join("modules")).unwrap();
+    let path = root.join("modules/reader.so");
     fs::copy(source, &path).unwrap();
     fs::write(root.join("host"), "explicit trusted test host").unwrap();
     let bytes = fs::read(&path).unwrap();
@@ -214,7 +215,7 @@ fn artifact(root: &Path, source: &Path) -> magumu::distribution::ModuleArtifact 
     let manifest = serde_json::json!({
         "format": 1,
         "files": {
-            "reader.so": {
+            "modules/reader.so": {
                 "sha256": format!("{:x}", Sha256::digest(bytes)),
                 "size": path.metadata().unwrap().len(),
                 "mode": mode,
@@ -223,7 +224,7 @@ fn artifact(root: &Path, source: &Path) -> magumu::distribution::ModuleArtifact 
         "modules": [{
             "name": "reader",
             "role": "document-reader",
-            "path": "reader.so",
+            "path": "modules/reader.so",
             "interface": {
                 "namespace": "composition",
                 "name": "component_module",
