@@ -1,5 +1,5 @@
 //! 官方 Component 工厂的单一宿主准备边界；只返回拥有型声明。
-use super::probes::{read_syntax, read_vcs};
+use super::probes::{read_documents, read_syntax, read_vcs};
 use super::{Error, ModuleArtifact};
 use composition_compat::{Value, assembly::AssemblyDefinition};
 use composition_host::{Application, Scope};
@@ -8,7 +8,10 @@ use magumu_tui::components::theme_catalog::{INPUTS, INTERFACE, ThemeCatalogClien
 pub(super) async fn verify_artifact(artifact: &ModuleArtifact) -> Result<(), Error> {
     if matches!(
         artifact.name(),
-        "magumu_theme_module" | "magumu_syntax_module" | "magumu_vcs_module"
+        "magumu_theme_module"
+            | "magumu_syntax_module"
+            | "magumu_vcs_module"
+            | "magumu_document_formats_module"
     ) {
         return verify_theme_factory(artifact).await;
     }
@@ -21,6 +24,7 @@ fn component_inputs(name: &str) -> Value {
     let identity = match name {
         "magumu_syntax_module" => magumu_tool_presenter::syntax::INPUTS,
         "magumu_vcs_module" => "vcs.process_provider.inputs/v1",
+        "magumu_document_formats_module" => "documents.formats.inputs/v1",
         _ => INPUTS,
     };
     Value::Record {
@@ -71,6 +75,7 @@ fn check_component_export(definition: &AssemblyDefinition, module: &str) -> Resu
     let expected = match module {
         "magumu_syntax_module" => magumu_tool_presenter::syntax::Syntax::contract(),
         "magumu_vcs_module" => magumu_agent::vcs::Directory::contract(),
+        "magumu_document_formats_module" => magumu_document_reader::DocumentReader::contract(),
         _ => ThemeCatalog::contract(),
     };
     let mismatch = || {
@@ -136,6 +141,7 @@ async fn mount_theme(
     let result = match name {
         "magumu_syntax_module" => read_syntax(application).await,
         "magumu_vcs_module" => read_vcs(application).await,
+        "magumu_document_formats_module" => read_documents(application).await,
         _ => read_themes(application, name).await,
     };
     let retired = installed.retire().await.map_err(Error::Abi);

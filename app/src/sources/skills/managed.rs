@@ -11,11 +11,8 @@ impl SkillCatalog {
         project_settings: bool,
         reader: Option<Reader>,
     ) -> SourceResult<Self> {
-        let mut catalog = Self::open_scoped(global, project, settings, project_settings)?;
-        catalog.reader = reader;
-        if catalog.reader.is_some() {
-            catalog.reload_async().await?;
-        }
+        let catalog = Self::empty(global, project, settings, project_settings, reader)?;
+        catalog.reload_async().await?;
         Ok(catalog)
     }
     /// 全部元数据读取完成才推进代次；撤权或其他重载打断当前候选。
@@ -78,7 +75,7 @@ impl SkillCatalog {
                     document::metadata(&path, &root)?
                 } else {
                     let (prefix, canonical) = super::super::files::read_prefix(&path, &root)?;
-                    let output = reader.read(&path, prefix, Kind::Skill, true).await?;
+                    let output = reader.read(&canonical, prefix, Kind::Skill, true).await?;
                     let metadata = output
                         .metadata
                         .ok_or_else(|| SourceError::new(SourceErrorKind::InvalidReader, &path))?;

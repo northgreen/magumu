@@ -9,11 +9,17 @@ impl Catalog {
         project: ProjectScope,
         reader: Option<Reader>,
     ) -> SourceResult<Self> {
-        let mut catalog = Self::open(global, project)?;
-        catalog.reader = reader;
-        if catalog.reader.is_some() {
-            catalog.reload_async().await?;
-        }
+        let catalog = Self {
+            global,
+            reader,
+            current: Rc::new(RefCell::new(Published {
+                snapshot: Snapshot::default(),
+                global: Snapshot::default(),
+                trusted: project.trusted,
+            })),
+            project,
+        };
+        catalog.reload_async().await?;
         Ok(catalog)
     }
     /// 两份候选全成功后发布，跨await代次变化拒绝覆盖。
@@ -71,7 +77,7 @@ impl Catalog {
                     (parse(&header, &canonical)?.0, canonical)
                 } else {
                     let (header, canonical) = super::super::files::read_prefix(&path, &root)?;
-                    let output = reader.read(&path, header, Kind::Preset, true).await?;
+                    let output = reader.read(&canonical, header, Kind::Preset, true).await?;
                     (
                         from_reader(output.metadata.ok_or_else(|| invalid(&path))?, &canonical)?,
                         canonical,

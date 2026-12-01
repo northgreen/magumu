@@ -42,7 +42,6 @@ proptest! {
         };
         // 无效正文UTF-8证明发现仅读头；显式展开时才触发编码校验。
         let mut bytes = header.as_bytes().to_vec();
-        if extension == "org" { bytes.push(b'\n'); }
         bytes.extend_from_slice(&[0xff]);
         fs::write(&path, bytes).unwrap();
         let scope = ProjectScope::discover(&project, &project, true).unwrap();

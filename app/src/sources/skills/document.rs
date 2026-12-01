@@ -63,7 +63,33 @@ pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, Pat
     }
     let mut reader = BufReader::new(std::io::Read::take(file, HEADER_LIMIT as u64 + 1));
     let mut header = String::new();
+    let org = super::super::formats::org(&canonical);
+    let mut drawer = false;
+    if org
+        && reader
+            .fill_buf()
+            .map_err(|e| io_failure(path, e))?
+            .starts_with(&[0xef, 0xbb, 0xbf])
+    {
+        reader.consume(3);
+    }
     loop {
+        // 只窥探候选前缀；Org正文首行也允许无空行，发现时绝不整行读入正文。
+        if org && !drawer {
+            let next = reader.fill_buf().map_err(|e| io_failure(path, e))?;
+            let spaces = next
+                .iter()
+                .take_while(|b| matches!(**b, b' ' | b'\t'))
+                .count();
+            let next = &next[spaces..];
+            if !next.starts_with(b"#+")
+                && !next
+                    .get(..12)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(b":PROPERTIES:"))
+            {
+                break;
+            }
+        }
         let mut line = String::new();
         let count = reader
             .read_line(&mut line)
@@ -75,6 +101,14 @@ pub(crate) fn frontmatter(path: &Path, root: &Path) -> SourceResult<(String, Pat
             return Err(invalid(path));
         }
         header.push_str(&line);
+        if org {
+            if line.trim().eq_ignore_ascii_case(":PROPERTIES:") {
+                drawer = true;
+            }
+            if line.trim().eq_ignore_ascii_case(":END:") {
+                drawer = false;
+            }
+        }
         if header.len() > HEADER_LIMIT {
             return Err(SourceError::new(SourceErrorKind::TooLarge, path));
         }

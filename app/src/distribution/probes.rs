@@ -2,6 +2,60 @@
 use super::{Error, component::probe_failure};
 use composition_host::Application;
 
+/// 发现真实目录并逐格式通过固定DTO读取Unicode指令，失败仍关闭调用Scope。
+pub(super) async fn read_documents(application: &Application) -> Result<(), Error> {
+    use composition_compat::ExportObject;
+    use magumu_document_reader::{DocumentReader, DocumentReaderClient, Input, Kind};
+    let interface = DocumentReader::interface_id().key();
+    let scope = application
+        .scope_root("official.documents.check", vec![interface.clone()])
+        .await
+        .map_err(Error::Abi)?;
+    let result = async {
+        let client = DocumentReaderClient::new(
+            scope.require(&interface).await.map_err(Error::Abi)?,
+            scope.context(),
+        )
+        .map_err(Error::Abi)?;
+        let description = client.describe().await.map_err(Error::Abi)?;
+        if description.extensions.is_empty() {
+            return Err(probe_failure(
+                "magumu_document_formats_module",
+                "Reader目录为空",
+            ));
+        }
+        for format in description.extensions {
+            let text = format!("原文λé {format}\r\n@literal\n");
+            let output = client
+                .read(Input {
+                    format,
+                    text: text.clone(),
+                    kind: Kind::Instruction,
+                    metadata_only: false,
+                })
+                .await
+                .map_err(Error::Abi)?
+                .map_err(|failure| {
+                    probe_failure("magumu_document_formats_module", format!("{failure:?}"))
+                })?;
+            if output.body != text
+                || output.metadata.is_some()
+                || output.implementation != description.implementation
+            {
+                return Err(probe_failure(
+                    "magumu_document_formats_module",
+                    "Reader原文或身份错误",
+                ));
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let closed = scope.close().await.map_err(Error::Abi);
+    result?;
+    closed
+}
+
 pub(super) async fn read_syntax(application: &Application) -> Result<(), Error> {
     use magumu_tool_presenter::syntax::{INTERFACE, Request, SyntaxClient};
     let scope = application

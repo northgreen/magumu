@@ -77,6 +77,14 @@ Org技能元数据取文件顶部#+NAME/#+DESCRIPTION、#+PROPERTY或property dr
 字段名忽略大小写并将下划线规范为连字符；重复字段拒绝，布尔值仅true/false。
 发现阶段只取16KiB内的文档头，显式展开才读取完整正文。
 
+技能及预设异步初始化先创建空目录，再经同一Reader发布首个完整代次；
+同步发现与异步发现共用设置校验。官方安装校验通过真实组件工厂逐格式读取
+Unicode指令并关闭Scope。格式专项验收入口为document_reader、
+document_reader_lua、document_reader_security、document_presets和
+document_skill_http；固定产物FFI用MAGUMU_TEST_DOCUMENT_MODULE显式开启。
+document_formats_cli.py验证隔离安装与卸载，pty_document_formats.py通过
+--binary选择已安装宿主；两者均使用临时用户目录与本地模型服务。
+
 自动配置为内置默认→全局config.jsonc或config.json→可信项目.magumu/同名候选；
 同目录双文件报歧义。--config优先于MAGUMU_CONFIG，显式模式仅一个外部配置。
 用户配置和Keymap共用composition_config::ParsedDocument；接受行块注释和尾随

@@ -101,6 +101,18 @@ impl SkillCatalog {
         settings: Settings,
         project_settings: bool,
     ) -> SourceResult<Self> {
+        let catalog = Self::empty(global, project, settings, project_settings, None)?;
+        catalog.reload()?;
+        Ok(catalog)
+    }
+    /// 构建空目录，由调用方选择同步或受管发现后发布首个完整快照。
+    fn empty(
+        global: PathBuf,
+        project: ProjectScope,
+        settings: Settings,
+        project_settings: bool,
+        reader: Option<super::reader::Reader>,
+    ) -> SourceResult<Self> {
         if settings.paths.len() > 32
             || settings
                 .paths
@@ -109,12 +121,12 @@ impl SkillCatalog {
         {
             return Err(SourceError::new(SourceErrorKind::InvalidConfig, &global));
         }
-        let catalog = Self {
+        Ok(Self {
             global,
             project: project.clone(),
             extra: settings.paths,
             project_settings,
-            reader: None,
+            reader,
             current: Rc::new(RefCell::new(Published {
                 snapshot: Rc::new(Snapshot {
                     generation: 0,
@@ -128,9 +140,7 @@ impl SkillCatalog {
                 }),
                 trusted: project.trusted,
             })),
-        };
-        catalog.reload()?;
-        Ok(catalog)
+        })
     }
     /// 查询只克隆 Rc，读取磁盘仅发生于 reload/use。
     pub fn snapshot(&self) -> Rc<Snapshot> {

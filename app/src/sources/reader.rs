@@ -33,6 +33,15 @@ impl Reader {
         let artifact = installation
             .module("magumu_document_formats_module")
             .map_err(configuration)?;
+        Self::install_artifact(application, &artifact)
+            .await
+            .map(Some)
+    }
+    /// 装配调用方明确选择的可信发布物，复用生产冻结映像及完整工厂校验链。
+    pub async fn install_artifact(
+        application: &Application,
+        artifact: &crate::distribution::ModuleArtifact,
+    ) -> magumu_agent::Result<Self> {
         let inputs = Value::Record {
             type_name: "documents.formats.inputs/v1".into(),
             fields: Default::default(),
@@ -41,7 +50,7 @@ impl Reader {
         let (definition, library) =
             unsafe { artifact.open_definition(application, inputs.clone()).await }
                 .map_err(configuration)?;
-        if definition.requires.len() != 0
+        if !definition.requires.is_empty()
             || !definition.children.is_empty()
             || definition.provides != vec![DocumentReader::contract()]
         {
@@ -68,7 +77,7 @@ impl Reader {
         let mut reader = Self::connect(application).await.map_err(configuration)?;
         reader.installed = Some(installed);
         reader.library = Some(library);
-        Ok(Some(reader))
+        Ok(reader)
     }
     /// 连接已经由core装配的同源、Lua或FFI Reader；不拥有第二套运行时。
     pub async fn connect(application: &Application) -> composition_compat::Result<Self> {
@@ -108,7 +117,7 @@ impl Reader {
     }
     /// 显式退役官方实例并排空原生请求；旧目录后续读取返回ReaderUnavailable。
     pub async fn retire(&self) -> composition_compat::Result<()> {
-        self._scope.close().await?;
+        self._scope.clone().close().await?;
         if let Some(installed) = &self.installed {
             installed.retire().await?;
         }

@@ -40,7 +40,7 @@ pub struct Metadata {
     /// 按调用位置排序的参数声明。
     pub parameters: Vec<Parameter>,
 }
-#[derive(Clone, Debug, ComponentValue)]
+#[derive(Clone, Debug, Default, ComponentValue)]
 #[component_value(name = "app.prompt_snapshot", version = 1)]
 /// 一次冻结的可见预设目录；调用必须携带相同 generation。
 pub struct Snapshot {

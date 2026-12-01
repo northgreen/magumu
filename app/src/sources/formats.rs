@@ -15,9 +15,6 @@ pub(crate) fn supported(path: &Path) -> bool {
 }
 
 /// 同目录同名的多个格式明确拒绝，避免无意重复注入。
-pub(crate) fn select(directory: &Path, stem: &str) -> SourceResult<PathBuf> {
-    select_with(directory, stem, BUILTIN)
-}
 pub(crate) fn select_with(
     directory: &Path,
     stem: &str,
