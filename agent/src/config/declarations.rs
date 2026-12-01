@@ -47,8 +47,12 @@ pub struct AgentSettings {
     /// 启动角色；最终合成必须至少一个，权限仍由 Role::validate 检查。
     #[schemars(length(min = 1))]
     #[schemars(with = "Vec<super::roles::RawRole>")]
-    #[serde(serialize_with = "super::roles::serialize_resolved")]
     pub roles: Vec<Role>,
+    /// 配置所有者持有的原始稀疏声明与有效值基线；磁盘字段保持 roles。
+    /// 直接修改 roles 后可调用 sync_role_declarations 重算后代。
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub role_declarations: super::roles::RoleDeclarations,
     /// 用户工具组：显式 tool/capability 成员，拒绝未知引用、环和深度超限。
     /// 配置来自可信宿主，初始组已获批准；动态组件只可提交待批准候选。
     #[serde(default)]
@@ -233,6 +237,7 @@ impl AgentSettings {
             compression_timeout_ms: compression_timeout::default_limit(),
             historian: Default::default(),
             roles: demo_roles(),
+            role_declarations: Default::default(),
             capabilities: vec![],
             external_capabilities: vec![],
             default_role: None,
@@ -260,7 +265,14 @@ impl serde::Serialize for AgentSettings {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        Self::serialize(self, serializer)
+        use serde::ser::Error as _;
+        let mut document =
+            Self::serialize(self, serde_json::value::Serializer).map_err(S::Error::custom)?;
+        document["roles"] = self
+            .role_declarations
+            .document(&self.roles)
+            .map_err(S::Error::custom)?;
+        document.serialize(serializer)
     }
 }
 impl<'de> serde::Deserialize<'de> for AgentSettings {
@@ -269,11 +281,13 @@ impl<'de> serde::Deserialize<'de> for AgentSettings {
     ) -> std::result::Result<Self, D::Error> {
         use serde::de::Error as _;
         let mut document = super::document::deserialize(deserializer)?;
-        super::roles::resolve_document(&mut document).map_err(D::Error::custom)?;
+        let role_declarations =
+            super::roles::resolve_document(&mut document).map_err(D::Error::custom)?;
         let metadata =
             crate::model_catalog::resolve_document(&mut document).map_err(D::Error::custom)?;
         let mut settings = Self::deserialize(document).map_err(D::Error::custom)?;
         settings.model_metadata = metadata;
+        settings.role_declarations = role_declarations;
         Ok(settings)
     }
 }

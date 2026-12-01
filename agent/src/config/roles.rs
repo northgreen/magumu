@@ -1,5 +1,7 @@
 //! 启动边界的角色继承；运行时只消费已解析的 Role。
 use super::*;
+mod declarations;
+pub use declarations::RoleDeclarations;
 
 /// 内置根身份，保留给基本 agent 设施。
 pub const ROOT_ROLE: &str = "Object";
@@ -283,9 +285,9 @@ fn apply(role: &mut Role, raw: &RawRole) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn resolve_document(document: &mut serde_json::Value) -> Result<()> {
+pub(super) fn resolve_document(document: &mut serde_json::Value) -> Result<RoleDeclarations> {
     let Some(roles) = document.get_mut("roles") else {
-        return Ok(());
+        return Ok(RoleDeclarations::default());
     };
     let values = roles
         .as_array()
@@ -301,24 +303,8 @@ pub(super) fn resolve_document(document: &mut serde_json::Value) -> Result<()> {
     let raw: Vec<RawRole> = serde_json::from_value(roles.clone())
         .map_err(|error| Error::Configuration(error.to_string()))?;
     let effective: Vec<Role> = resolve(&raw)?.into_iter().map(|r| r.role).collect();
+    let declarations = RoleDeclarations::capture(values.clone(), effective.clone());
     *roles =
         serde_json::to_value(effective).map_err(|error| Error::Configuration(error.to_string()))?;
-    Ok(())
-}
-
-pub(super) fn serialize_resolved<S: serde::Serializer>(
-    roles: &[Role],
-    serializer: S,
-) -> std::result::Result<S::Ok, S::Error> {
-    use serde::ser::Error as _;
-    let mut values = serde_json::to_value(roles).map_err(S::Error::custom)?;
-    for role in values.as_array_mut().expect("角色数组") {
-        let object = role.as_object_mut().expect("角色对象");
-        object.retain(|_, value| !value.is_null());
-        if object.get("system_prompt_file").is_some() {
-            object.remove("system_prompt");
-        }
-        object.insert("mode".into(), "replace".into());
-    }
-    values.serialize(serializer)
+    Ok(declarations)
 }

@@ -10,6 +10,84 @@ fn config(roles: Value) -> magumu_agent::Result<Config> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]
+    fn saved_sparse_graph_propagates_parent_edits_and_preserves_overrides(
+        name in "[a-z]{1,12}", enabled in any::<bool>(),
+    ) {
+        let parent = format!("parent-{name}");
+        let roles = json!([
+            {"name": &parent, "system_prompt": &name,
+                "write": !enabled, "tools": ["fs.read"],
+                "permissions": [
+                    {"id": "same", "tool": "fs.read", "effect": "allow"},
+                    {"id": "keep", "tool": "fs.list", "effect": "allow"}
+                ]},
+            {"name": format!("child-{name}"), "extends": &parent,
+                "mode": "merge", "permissions": [
+                    {"id": "same", "tool": "fs.read", "effect": "deny"}
+                ]},
+            {"name": format!("override-{name}"), "extends": &parent,
+                "write": false, "tools": []}
+        ]);
+        let parsed = config(roles.clone()).unwrap();
+        let mut saved = serde_json::to_value(&parsed).unwrap();
+        prop_assert_eq!(&saved["roles"], &roles);
+        saved["roles"][0]["write"] = json!(enabled);
+        saved["roles"][0]["tools"] = json!(["fs.list"]);
+        saved["roles"][0]["system_prompt"] = json!(format!("new-{name}"));
+        saved["roles"][0]["permissions"][1]["effect"] = json!("deny");
+        let reloaded = Config::parse(&saved.to_string()).unwrap();
+        prop_assert_eq!(reloaded.roles[1].write, enabled);
+        prop_assert_eq!(&reloaded.roles[1].system_prompt,
+            &format!("new-{name}"));
+        prop_assert!(reloaded.roles[1].tools.contains(&"fs.list".into()));
+        prop_assert!(!reloaded.roles[1].tools.contains(&"fs.read".into()));
+        for rule in &reloaded.roles[1].permissions {
+            prop_assert_eq!(&rule.effect, &magumu_agent::permission::Effect::Deny);
+        }
+        prop_assert!(!reloaded.roles[2].write);
+        prop_assert!(reloaded.roles[2].tools.is_empty());
+    }
+
+    #[test]
+    fn direct_parent_edits_sync_and_save_preserve_child_graph(
+        name in "[a-z]{1,12}",
+    ) {
+        let parent = format!("parent-{name}");
+        let mut parsed = config(json!([
+            {"name": &parent, "tools": ["fs.read"]},
+            {"name": format!("child-{name}"), "extends": &parent},
+            {"name": format!("override-{name}"), "extends": &parent,
+                "write": false, "tools": []}
+        ])).unwrap();
+        parsed.agent.roles[0].write = true;
+        parsed.agent.roles[0].tools.push("fs.list".into());
+        let saved = serde_json::to_value(&parsed).unwrap();
+        prop_assert_eq!(&saved["roles"][1]["extends"], &json!(&parent));
+        prop_assert!(saved["roles"][1].get("mode").is_none());
+        prop_assert_eq!(&saved["roles"][0]["mode"], &json!("replace"));
+        let reloaded = Config::parse(&saved.to_string()).unwrap();
+        parsed.agent.sync_role_declarations().unwrap();
+        prop_assert_eq!(&parsed.roles, &reloaded.roles);
+        prop_assert!(parsed.roles[1].write);
+        prop_assert!(parsed.roles[1].tools.contains(&"fs.list".into()));
+        prop_assert!(!parsed.roles[2].write);
+        prop_assert!(parsed.roles[2].tools.is_empty());
+        prop_assert_eq!(serde_json::to_value(&parsed).unwrap(), saved);
+    }
+
+    #[test]
+    fn loaded_prompt_keeps_file_source_sparse(
+        name in "[a-z]{1,12}",
+    ) {
+        let roles = json!([
+            {"name": &name, "system_prompt_file": format!("{name}.md")}
+        ]);
+        let mut parsed = config(roles.clone()).unwrap();
+        parsed.agent.roles[0].system_prompt = format!("loaded-{name}");
+        prop_assert_eq!(&serde_json::to_value(&parsed).unwrap()["roles"], &roles);
+    }
+
+    #[test]
     fn inheritance_preserves_unmentioned_rule_identity_and_order(
         name in "[a-z]{1,12}", write in any::<bool>(),
     ) {
@@ -55,7 +133,8 @@ proptest! {
             {"name": format!("replace-{name}"), "extends": &parent,
                 "mode": "replace", "system_prompt": name}
         ]);
-        let resolved = config(roles).unwrap();
+        let resolved = config(roles.clone()).unwrap();
+        prop_assert_eq!(&serde_json::to_value(&resolved).unwrap()["roles"], &roles);
         prop_assert!(resolved.roles[1].write);
         prop_assert!(resolved.roles[1].tools.contains(&"fs.read".into()));
         prop_assert!(!resolved.roles[2].write);

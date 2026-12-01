@@ -58,7 +58,7 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
             &serde_json::json!({
                 "providers": [],
                 "roles": [
-                    {"name": "base", "tools": ["fs.read", "fs.patch"]},
+                    {"name": "base", "tools": ["fs.patch"]},
                     {"name": "implementer", "extends": "base",
                         "disabled_tools": ["fs.patch"]}
                 ]
@@ -66,6 +66,10 @@ async fn scenario(text: String, rounds: usize, inherited: bool) {
             .to_string(),
         )
         .unwrap();
+        // 保存声明后修改父级，重载须将新读取能力传递给子角色。
+        let mut saved = serde_json::to_value(&config).unwrap();
+        saved["roles"][0]["tools"] = serde_json::json!(["fs.read", "fs.patch"]);
+        config = Config::parse(&saved.to_string()).unwrap();
     }
     // 固定两次生成的身份测试使用独立窗口，摘要另由上下文测试覆盖。
     config.agent.context_limit = 1_000_000;
