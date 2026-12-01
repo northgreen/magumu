@@ -50,7 +50,14 @@ async fn scenario(answer: &str) {
             }),
             ModelEvent::Finished,
         ]),
-        Ok(vec![ModelEvent::Text("done".into()), ModelEvent::Finished]),
+        Ok(vec![
+            ModelEvent::Call(ToolCall {
+                id: "resource-complete".into(),
+                name: "task_complete".into(),
+                arguments: json!({"summary": "done"}),
+            }),
+            ModelEvent::Finished,
+        ]),
     ]))));
     let mut config = Config::demo();
     config.agent.resources.filesystem_floor_bytes = NonZeroU64::new(u64::MAX).unwrap();

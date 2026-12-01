@@ -152,20 +152,11 @@ async fn run_transfer() {
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "local transfer".into(),
-            acceptance: "HTTP".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "local transfer".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -181,11 +172,11 @@ async fn run_transfer() {
     let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+            if snapshot.turns[&turn].execution.state == TaskState::Completed {
                 break snapshot;
             }
             assert_ne!(
-                snapshot.tasks[&task].state,
+                snapshot.turns[&turn].execution.state,
                 TaskState::Failed,
                 "{:?}",
                 snapshot.runs

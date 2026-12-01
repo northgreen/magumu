@@ -237,20 +237,11 @@ async fn scenario(failover: bool) {
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "count once".into(),
-            acceptance: "count once".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "count once".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -259,11 +250,11 @@ async fn scenario(failover: bool) {
         loop {
             let state = client.snapshot().await.unwrap();
             let expected = if failover {
-                TaskState::AwaitingReview
+                TaskState::Completed
             } else {
                 TaskState::Failed
             };
-            if state.tasks[&task].state == expected {
+            if state.turns[&turn].execution.state == expected {
                 break state;
             }
             events.recv().await.unwrap();
@@ -274,10 +265,10 @@ async fn scenario(failover: bool) {
     assert_eq!(
         count.get(),
         1,
-        "task error: {:?}",
-        snapshot.tasks[&task].error
+        "turn error: {:?}",
+        snapshot.turns[&turn].execution.error
     );
-    assert_eq!(snapshot.tasks[&task].attempts.len(), 1);
+    assert_eq!(snapshot.turns[&turn].execution.attempts.len(), 1);
     assert_eq!(snapshot.tools.len(), 1);
     assert_eq!(snapshot.tools[0].output.as_ref().unwrap()["count"], 1);
     server.await.unwrap();

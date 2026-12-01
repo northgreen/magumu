@@ -379,35 +379,26 @@ async fn enabled_http_historian_consumes_projection_and_restarts_without_duplica
                     .iter()
                     .all(|request| request["tools"].as_array().is_none_or(Vec::is_empty))
             );
-            let task = client
-                .command(Command::CreateTask {
-                    title: "观察实际上下文".into(),
-                    acceptance: "真实HTTP".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+            let turn = client
+                .command(Command::SendMessage {
                     agent: 1,
-                    revision: 0,
+                    text: "观察实际上下文".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
             let finished = until(&client, |snapshot| {
                 matches!(
-                    snapshot.tasks[&task].state,
-                    TaskState::AwaitingReview | TaskState::Failed | TaskState::AwaitingInput
+                    snapshot.turns[&turn].execution.state,
+                    TaskState::Completed | TaskState::Failed | TaskState::AwaitingInput
                 )
             })
             .await;
             assert_eq!(
-                finished.tasks[&task].state,
-                TaskState::AwaitingReview,
+                finished.turns[&turn].execution.state,
+                TaskState::Completed,
                 "{:?}",
-                finished.tasks[&task].error
+                finished.turns[&turn].execution.error
             );
             let actual = requests.borrow().last().unwrap().clone();
             assert!(
@@ -501,35 +492,25 @@ async fn background_and_foreground_share_one_real_http_slot_and_shutdown_cancels
             .unwrap();
             seed_paid_jobs(&runtime);
             started.notified().await;
-            let task = client
-                .command(Command::CreateTask {
-                    title: "并发前台".into(),
-                    acceptance: "共享槽".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+            let turn = client
+                .command(Command::SendMessage {
                     agent: 1,
-                    revision: 0,
+                    text: "并发前台".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(120)).await;
             assert_eq!(count.get(), 1);
             // 先取消前台排队，再释放维护，确保被取消的前台不会发送HTTP。
-            let snapshot = client.snapshot().await.unwrap();
             client
-                .command(Command::Cancel {
-                    task,
-                    revision: snapshot.tasks[&task].revision,
-                    cascade: false,
-                })
+                .command(Command::CancelCurrent { agent: 1 })
                 .await
                 .unwrap();
+            until(&client, |snapshot| {
+                snapshot.turns[&turn].execution.state == TaskState::Cancelled
+            })
+            .await;
             release.notify_one();
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 while count.get() < 2 {

@@ -164,28 +164,21 @@ impl Model for RecordingModel {
         })
     }
 }
-async fn run_task(client: &Client, agent: u64) -> Snapshot {
-    let task = client
-        .command(Command::CreateTask {
-            title: "cache".into(),
-            acceptance: "usage preserved".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
-            task,
+async fn run_turn(client: &Client, agent: u64) -> Snapshot {
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "cache".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let state = client.snapshot().await.unwrap();
-            if !state.tasks[&task].attempts.is_empty() && state.agents[&agent].current.is_none() {
+            let execution = &state.turns[&turn].execution;
+            assert_ne!(execution.state, TaskState::Failed, "{:?}", execution.error);
+            if execution.state == TaskState::Completed && state.agents[&agent].current.is_none() {
                 return state;
             }
             tokio::task::yield_now().await;
@@ -228,8 +221,8 @@ async fn recovery_scenario() {
         })
         .await
         .unwrap();
-    run_task(&client, agent).await;
-    let state = run_task(&client, agent).await;
+    run_turn(&client, agent).await;
+    let state = run_turn(&client, agent).await;
     assert!(keys.borrow()[0].is_some());
     assert_eq!(keys.borrow()[0], keys.borrow()[1], "不同Run保持同会话身份");
     for run in state.runs.values() {
@@ -246,7 +239,7 @@ async fn recovery_scenario() {
         state.runs.values().next().unwrap().requests[0].usage
     );
     let client = start(Config::demo(), models, Tools::default(), journal, snapshot).unwrap();
-    run_task(&client, agent).await;
+    run_turn(&client, agent).await;
     assert_eq!(keys.borrow()[0], keys.borrow()[2], "恢复不能生成新的缓存键");
     {
         let requests = requests.borrow();
@@ -310,13 +303,13 @@ async fn clear_rotates_real_http_cache_and_keeps_original_history_queryable() {
             name: "clear".into(), role: "reviewer".into(), model: "clear/fixture".into(),
             workspace: root.path().into(),
         }).await.unwrap();
-        let before = run_task(&client, agent).await;
+        let before = run_turn(&client, agent).await;
         archived_run.set(*before.runs.keys().next().unwrap());
         let old = before.agents[&agent].session;
         let new = client.command(Command::ClearSession { agent }).await.unwrap();
         assert_ne!(old, new);
-        run_task(&client, agent).await;
-        let after = run_task(&client, agent).await;
+        run_turn(&client, agent).await;
+        let after = run_turn(&client, agent).await;
         let requests = tokio::time::timeout(Duration::from_secs(10), server).await.unwrap().unwrap();
         assert_ne!(requests[0]["prompt_cache_key"], requests[1]["prompt_cache_key"]);
         assert!(!requests[1]["messages"].to_string().contains("ARCHIVED_OLD_SENTINEL"));

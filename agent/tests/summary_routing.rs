@@ -166,25 +166,15 @@ async fn boot(root: &std::path::Path, url: &str) -> (Client, Vec<Message>, std::
     (client, original, path)
 }
 
-async fn task(client: &Client) -> Id {
-    let id = client
-        .command(Command::CreateTask {
-            title: "continue".into(),
-            acceptance: "local HTTP".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
+async fn turn(client: &Client) -> Id {
     client
-        .command(Command::Assign {
-            task: id,
+        .command(Command::SendMessage {
             agent: 1,
-            revision: 0,
+            text: "continue".into(),
+            blocks: vec![],
         })
         .await
-        .unwrap();
-    id
+        .unwrap()
 }
 
 async fn until(client: &Client, check: impl Fn(&Snapshot) -> bool) -> Snapshot {
@@ -237,13 +227,13 @@ async fn summary_http_fallback_and_historian_are_independent_of_foreground() {
                 }
             });
             let (client, original, path) = boot(root.path(), &url).await;
-            let id = task(&client).await;
+            let id = turn(&client).await;
             let snapshot = until(&client, |s| {
-                s.tasks[&id].state == TaskState::AwaitingReview
-                    || s.tasks[&id].state == TaskState::Failed
+                s.turns[&id].execution.state == TaskState::Completed
+                    || s.turns[&id].execution.state == TaskState::Failed
             })
             .await;
-            assert_eq!(snapshot.tasks[&id].state, TaskState::AwaitingReview);
+            assert_eq!(snapshot.turns[&id].execution.state, TaskState::Completed);
             assert_eq!(snapshot.sessions[&2].summaries.len(), 1);
             client
                 .command(Command::Compress { agent: 1 })
@@ -311,9 +301,11 @@ async fn summary_failure(status: u16, fallback_status: Option<u16>) {
                 }
             });
             let (client, original, path) = boot(root.path(), &url).await;
-            let id = task(&client).await;
-            let snapshot =
-                until(&client, |s| s.tasks[&id].state == TaskState::AwaitingReview).await;
+            let id = turn(&client).await;
+            let snapshot = until(&client, |s| {
+                s.turns[&id].execution.state == TaskState::Completed
+            })
+            .await;
             assert!(snapshot.sessions[&2].summaries.is_empty());
             assert!(snapshot.notices.iter().any(|notice| {
                 notice.contains(&status.to_string()) && notice.contains("SUMMARY_ORIGINAL_ERROR")
@@ -343,19 +335,17 @@ async fn cancelling_summary_closes_http_and_never_calls_fallback() {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/chat", listener.local_addr().unwrap());
             let (client, original, _) = boot(root.path(), &url).await;
-            let id = task(&client).await;
+            let id = turn(&client).await;
             let (mut socket, _) = listener.accept().await.unwrap();
             assert_eq!(request(&mut socket).await["model"], "summary");
-            let revision = client.snapshot().await.unwrap().tasks[&id].revision;
             client
-                .command(Command::Cancel {
-                    task: id,
-                    revision,
-                    cascade: false,
-                })
+                .command(Command::CancelCurrent { agent: 1 })
                 .await
                 .unwrap();
-            let snapshot = until(&client, |s| s.tasks[&id].state == TaskState::Cancelled).await;
+            let snapshot = until(&client, |s| {
+                s.turns[&id].execution.state == TaskState::Cancelled
+            })
+            .await;
             assert_eq!(&snapshot.sessions[&2].messages[..7], &original);
             assert!(snapshot.sessions[&2].summaries.is_empty());
             let mut byte = [0];

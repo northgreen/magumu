@@ -201,28 +201,18 @@ pub(crate) async fn scenario_with_config(
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTaskWithContent {
-            title: "先读工具图片再续写".into(),
-            acceptance: "视觉结果".into(),
-            parent: None,
-            dependencies: vec![],
+    let turn = client
+        .command(Command::SendMessage {
+            agent,
+            text: "先读工具图片再续写".into(),
             blocks: vec![ContentBlock::Image {
                 image: image.clone(),
             }],
         })
         .await
         .unwrap();
-    client
-        .command(Command::Assign {
-            task,
-            agent,
-            revision: 0,
-        })
-        .await
-        .unwrap();
-    let snapshot = wait(&client, task).await;
-    assert_eq!(snapshot.tasks[&task].state, TaskState::AwaitingReview);
+    let snapshot = wait(&client, turn).await;
+    assert_eq!(snapshot.turns[&turn].execution.state, TaskState::Completed);
     let session = &snapshot.sessions[&snapshot.agents[&agent].session];
     assert!(session.messages.iter().any(|m| {
         m.role == "tool"
@@ -255,12 +245,12 @@ pub(crate) async fn scenario_with_config(
     assert!(!std::fs::read_to_string(history).unwrap().contains("base64"));
     drop(journal);
 }
-async fn wait(client: &Client, task: Id) -> Snapshot {
+async fn wait(client: &Client, turn: Id) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            match snapshot.tasks[&task].state {
-                TaskState::AwaitingReview | TaskState::Failed => return snapshot,
+            match snapshot.turns[&turn].execution.state {
+                TaskState::Completed | TaskState::Failed => return snapshot,
                 _ => tokio::time::sleep(Duration::from_millis(10)).await,
             }
         }

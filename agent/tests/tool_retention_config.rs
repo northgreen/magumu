@@ -1,4 +1,4 @@
-//! version2配置的保留策略也是严格schema，动态工具名无需提前注册。
+//! 无版本配置的保留策略也是严格schema，动态工具名无需提前注册。
 use magumu_agent::{Config, Error};
 use serde_json::{Value, json};
 
@@ -71,9 +71,11 @@ fn user_example_declares_the_packaged_retention_schema() {
     // package.sh直接复制此单一来源；测试不能依赖被忽略的dist构建产物。
     let mut document =
         Config::parse_document(include_str!("../../app/config.example.json")).unwrap();
-    // 编辑器元数据由应用来源边界认领，agent只校验自身启动DTO。
+    // 应用来源边界认领编辑器元数据和文档设置，agent校验自身启动DTO。
     assert_eq!(document["$schema"], "schema/application.schema.json");
     document.as_object_mut().unwrap().remove("$schema");
+    assert_eq!(document["documents"], json!({"optional_formats": true}));
+    document.as_object_mut().unwrap().remove("documents");
     let config = Config::parse(&document.to_string()).unwrap();
     assert_eq!(config.tool_retention["fs.read"], 2);
     assert_eq!(config.tool_retention["ctx_expand"], 1);

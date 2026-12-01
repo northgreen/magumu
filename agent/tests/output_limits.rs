@@ -141,20 +141,11 @@ async fn uncapped_request_and_truncated_response_reach_real_agent_without_false_
                 })
                 .await
                 .unwrap();
-            let task = client
-                .command(Command::CreateTask {
-                    title: "reply".into(),
-                    acceptance: "complete reply".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+            let turn = client
+                .command(Command::SendMessage {
                     agent,
-                    revision: 0,
+                    text: "reply".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -162,8 +153,8 @@ async fn uncapped_request_and_truncated_response_reach_real_agent_without_false_
                 loop {
                     let s = client.snapshot().await.unwrap();
                     if matches!(
-                        s.tasks[&task].state,
-                        TaskState::Failed | TaskState::AwaitingReview
+                        s.turns[&turn].execution.state,
+                        TaskState::Failed | TaskState::Completed
                     ) {
                         return s;
                     }

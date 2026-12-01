@@ -222,7 +222,7 @@ fn configuration(base: &str) -> Config {
     // 配置经真正的严格磁盘格式解析入口，不只验证程序内构造。
     Config::parse(&serde_json::to_string(&config).unwrap()).unwrap()
 }
-async fn until_complete(client: &Client, task: Id) -> u32 {
+async fn until_complete(client: &Client, turn: Id) -> u32 {
     let mut responses = 0;
     loop {
         let snapshot =
@@ -231,14 +231,14 @@ async fn until_complete(client: &Client, task: Id) -> u32 {
                 .expect("在途语义HTTP不能阻塞Actor")
                 .unwrap();
         responses += 1;
-        if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+        if snapshot.turns[&turn].execution.state == TaskState::Completed {
             return responses;
         }
         assert_ne!(
-            snapshot.tasks[&task].state,
+            snapshot.turns[&turn].execution.state,
             TaskState::Failed,
             "{:?}",
-            snapshot.tasks[&task].error
+            snapshot.turns[&turn].execution.error
         );
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
@@ -302,26 +302,17 @@ async fn check_application() {
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "record and retrieve".into(),
-            acceptance: "semantic evidence".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            task,
-            revision: 0,
+            text: "record and retrieve".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
 
     // 缓存窗口只排队；明确刷新后再检索，不能假定ctx_reduce立刻回收。
-    until_complete(&client, task).await;
+    until_complete(&client, turn).await;
     let queued = client.snapshot().await.unwrap();
     let queued_session = &queued.sessions[&queued.agents[&agent].session];
     assert!(!queued_session.recovery.hidden(3));
@@ -342,20 +333,11 @@ async fn check_application() {
     assert_eq!(digest(&state.messages), raw_digest);
     assert!(state.recovery.materialized.is_none());
     assert_eq!(seen.get(), before_flush, "flush本身不能发起模型或语义请求");
-    let task = client
-        .command(Command::CreateTask {
-            title: "retrieve after flush".into(),
-            acceptance: "semantic evidence".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            task,
-            revision: 0,
+            text: "retrieve after flush".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -363,7 +345,7 @@ async fn check_application() {
     // 断言：实际聊天请求携带语义证据；在途embedding时Actor仍响应输入。
     let responses = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        until_complete(&client, task),
+        until_complete(&client, turn),
     )
     .await
     .unwrap();
