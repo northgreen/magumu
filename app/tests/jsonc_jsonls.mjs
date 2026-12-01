@@ -94,6 +94,10 @@ try {
 	);
 	const app = join(config, "config.jsonc");
 	const keys = join(config, "keys.jsonc");
+	const unlimited = `{/*持续执行*/"max_steps":null,${required}}`;
+	writeFileSync(app, unlimited);
+	await editor(appSchema, unlimited, "max_steps", true);
+	check(["config", "check", "--config", app], true);
 	for (let sample = 0; sample < 8; sample++) {
 		const value = randomInt(1, 1000);
 		const text = `{/*中😀*/\r\n"max_steps":${value},//尾注释\r\n${required},}`;
@@ -108,7 +112,7 @@ try {
 		check(startup, true);
 	}
 	for (const [text, field] of [
-		['{/*中*/\r\n"max_steps":null,}', "max_steps"],
+		['{/*中*/\r\n"max_steps":-1,}', "max_steps"],
 		['{"max_steps":1,"max_steps":2,}', "max_steps"],
 		['{"unknown":1,}', "unknown"],
 		['{"version":1,}', "version"],

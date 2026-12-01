@@ -381,7 +381,10 @@ def budget(terminal, requests, release):
     )
     terminal.settled(requests, 1)
     failed = task(terminal)
-    assert failed["error"] == {"TaskBudgetExceeded": "ModelRequests"}, failed
+    assert failed["error"] == {
+        "kind": "TaskBudgetExceeded",
+        "detail": "ModelRequests",
+    }, failed
     assert failed["usage"]["model_requests"] == 1, failed
     assert failed["budget"]["max_model_requests"] == 1, failed
     assert failed["completion"] is None, failed
