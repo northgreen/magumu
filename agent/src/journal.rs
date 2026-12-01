@@ -264,6 +264,15 @@ mod tests {
     }
     #[test]
     fn checkpoint_retains_original_business_history_and_recovery_pauses_queues() {
+        recover_task_budget(false);
+    }
+
+    #[test]
+    fn checkpoint_recovers_task_with_omitted_budget() {
+        recover_task_budget(true);
+    }
+
+    fn recover_task_budget(omit_budget: bool) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
         let (mut journal, mut snapshot) = Journal::open(&path).unwrap();
@@ -307,12 +316,23 @@ mod tests {
         journal.append(&snapshot).unwrap();
         journal.checkpoint(&snapshot).unwrap();
         drop(journal);
+        if omit_budget {
+            let mut value = serde_json::to_value(&snapshot).unwrap();
+            value["tasks"]["2"].as_object_mut().unwrap().remove("budget");
+            // 复现存档缺失字段，经真实Journal读取边界恢复。
+            std::fs::write(&path, format!("{value}\n")).unwrap();
+        }
         let (_, restored) = Journal::open(&path).unwrap();
         assert_eq!(
             restored.sessions[&1].messages[0].content,
             "never lose this constraint"
         );
         assert_eq!(restored.tasks[&2].state, crate::TaskState::Paused);
+        let budget = &restored.tasks[&2].budget;
+        assert_eq!(budget.max_model_requests, (!omit_budget).then_some(32));
+        assert_eq!(budget.max_input_tokens, None);
+        assert_eq!(budget.max_output_tokens, None);
+        assert_eq!(budget.max_tool_calls, None);
         assert!(!path.with_extension("checkpoint.tmp").exists());
     }
 }

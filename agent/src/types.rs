@@ -140,7 +140,8 @@ pub struct Execution {
 /// 可修订、可交接并要求人工验收的显式业务任务。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Task {
-    /// 创建时冻结的硬预算，交接和恢复沿用同一份。
+    /// 创建时冻结的硬预算；存档省略时各维度均无上限。
+    #[serde(default)]
     pub budget: TaskBudget,
     /// 已持久准入费用。
     #[serde(default)]
