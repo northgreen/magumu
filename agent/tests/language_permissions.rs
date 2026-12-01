@@ -87,20 +87,11 @@ async fn preparation_revocation() {
         })
         .await
         .unwrap();
-    let task = client
-        .command(Command::CreateTask {
-            title: "prepare race".into(),
-            acceptance: "no stale grant".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
+    let turn = client
+        .command(Command::SendMessage {
             agent,
-            task,
-            revision: 0,
+            text: "prepare race".into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -141,7 +132,7 @@ async fn preparation_revocation() {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+            if snapshot.turns[&turn].execution.state == TaskState::Completed {
                 assert!(!snapshot.catalog.iter().any(|tool| tool.name == "lua.greet"));
                 assert!(snapshot.lua_tools.is_empty());
                 assert!(snapshot.tools.iter().any(|tool| matches!(

@@ -131,19 +131,10 @@ async fn revocation_during_projection_rejects_candidate_before_model_generation(
                         .await
                         .unwrap();
                     let task = client
-                        .command(Command::CreateTask {
-                            title: "撤组".into(),
-                            acceptance: "拒绝旧投影".into(),
-                            parent: None,
-                            dependencies: vec![],
-                        })
-                        .await
-                        .unwrap();
-                    client
-                        .command(Command::Assign {
-                            task,
+                        .command(Command::SendMessage {
                             agent,
-                            revision: 0,
+                            text: "撤组".into(),
+                            blocks: vec![],
                         })
                         .await
                         .unwrap();
@@ -167,18 +158,18 @@ async fn revocation_during_projection_rejects_candidate_before_model_generation(
                     let snapshot = loop {
                         let snapshot = client.snapshot().await.unwrap();
                         if matches!(
-                            snapshot.tasks[&task].state,
-                            TaskState::AwaitingReview | TaskState::Failed
+                            snapshot.turns[&task].execution.state,
+                            TaskState::Completed | TaskState::Failed
                         ) {
                             break snapshot;
                         }
                         events.recv().await.unwrap();
                     };
                     assert_eq!(
-                        snapshot.tasks[&task].state,
-                        TaskState::AwaitingReview,
+                        snapshot.turns[&task].execution.state,
+                        TaskState::Completed,
                         "{:?}",
-                        snapshot.tasks[&task].error
+                        snapshot.turns[&task].execution.error
                     );
                     assert!(calls.get() >= 2);
                     let selected = &snapshot.runs.values().next().unwrap().requests[0].selection;

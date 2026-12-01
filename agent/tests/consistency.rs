@@ -210,19 +210,10 @@ async fn old_tool_snapshot_never_retargets_a_same_named_replacement() {
                 .await
                 .unwrap();
             let t = client
-                .command(Command::CreateTask {
-                    title: "test".into(),
-                    acceptance: "".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task: t,
+                .command(Command::SendMessage {
                     agent: a,
-                    revision: 0,
+                    text: "test".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -234,7 +225,7 @@ async fn old_tool_snapshot_never_retargets_a_same_named_replacement() {
             tokio::time::timeout(Duration::from_secs(3), async {
                 loop {
                     let s = client.snapshot().await.unwrap();
-                    if s.tasks[&t].state == TaskState::AwaitingReview {
+                    if s.turns[&t].execution.state == TaskState::Completed {
                         assert!(matches!(s.tools[0].error, Some(Error::ToolUnavailable(_))));
                         assert_ne!(
                             s.runs.values().next().unwrap().requests[0]

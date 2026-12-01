@@ -162,19 +162,10 @@ async fn group_read_executes_and_readonly_role_rejects_write_over_real_http() {
                     .await
                     .unwrap();
                 let task = client
-                    .command(Command::CreateTask {
-                        title: "实际读取".into(),
-                        acceptance: "写入失败".into(),
-                        parent: None,
-                        dependencies: vec![],
-                    })
-                    .await
-                    .unwrap();
-                client
-                    .command(Command::Assign {
-                        task,
+                    .command(Command::SendMessage {
                         agent,
-                        revision: 0,
+                        text: "实际读取".into(),
+                        blocks: vec![],
                     })
                     .await
                     .unwrap();
@@ -182,18 +173,18 @@ async fn group_read_executes_and_readonly_role_rejects_write_over_real_http() {
                 let snapshot = loop {
                     let snapshot = client.snapshot().await.unwrap();
                     if matches!(
-                        snapshot.tasks[&task].state,
-                        TaskState::AwaitingReview | TaskState::Failed
+                        snapshot.turns[&task].execution.state,
+                        TaskState::Completed | TaskState::Failed
                     ) {
                         break snapshot;
                     }
                     events.recv().await.unwrap();
                 };
                 assert_eq!(
-                    snapshot.tasks[&task].state,
-                    TaskState::AwaitingReview,
+                    snapshot.turns[&task].execution.state,
+                    TaskState::Completed,
                     "{:?}",
-                    snapshot.tasks[&task].error
+                    snapshot.turns[&task].execution.error
                 );
                 server.await.unwrap();
                 assert_eq!(

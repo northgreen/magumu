@@ -59,20 +59,11 @@ async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boun
                 })
                 .await
                 .unwrap();
-            let t = client
-                .command(Command::CreateTask {
-                    title: "load and use tool".into(),
-                    acceptance: "observable result".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task: t,
+            let turn = client
+                .command(Command::SendMessage {
                     agent: a,
-                    revision: 0,
+                    text: "load and use tool".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -93,7 +84,7 @@ async fn agent_registers_lua_tool_with_approval_and_uses_it_at_next_request_boun
                             .await
                             .unwrap();
                     }
-                    if s.tasks[&t].state == TaskState::AwaitingReview {
+                    if s.turns[&turn].execution.state == TaskState::Completed {
                         let r = s.runs.values().next().unwrap();
                         assert!(!r.requests[0].tools.iter().any(|s| s.name == "lua.greet"));
                         assert!(

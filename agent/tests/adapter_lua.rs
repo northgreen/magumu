@@ -202,26 +202,17 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
             .await
             .unwrap();
         let task = client
-            .command(Command::CreateTask {
-                title: "real Lua Adapter".into(),
-                acceptance: "actual agent loop".into(),
-                parent: None,
-                dependencies: vec![],
-            })
-            .await
-            .unwrap();
-        client
-            .command(Command::Assign {
+            .command(Command::SendMessage {
                 agent,
-                task,
-                revision: 0,
+                text: "real Lua Adapter".into(),
+                blocks: vec![],
             })
             .await
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {
                 let snapshot = client.snapshot().await.unwrap();
-                if snapshot.tasks[&task].state == TaskState::AwaitingReview {
+                if snapshot.turns[&task].execution.state == TaskState::Completed {
                     assert!(
                         snapshot
                             .runs
@@ -230,7 +221,7 @@ async fn one_lua_api_type_serves_two_providers_and_rejects_unapproved_parameters
                     );
                     break;
                 }
-                assert_ne!(snapshot.tasks[&task].state, TaskState::Failed);
+                assert_ne!(snapshot.turns[&task].execution.state, TaskState::Failed);
                 tokio::task::yield_now().await;
             }
         })

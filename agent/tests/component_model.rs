@@ -41,25 +41,20 @@ async fn application_shutdown_cancels_an_approval_wait_before_retiring_the_coord
             .await
             .unwrap();
         let task = client
-            .command(Command::CreateTask {
-                title: "needs approval".into(),
-                acceptance: "cancel safely".into(),
-                parent: None,
-                dependencies: vec![],
-            })
-            .await
-            .unwrap();
-        client
-            .command(Command::Assign {
-                task,
+            .command(Command::SendMessage {
                 agent,
-                revision: 0,
+                text: "needs approval".into(),
+                blocks: vec![],
             })
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                if client.snapshot().await.unwrap().tasks[&task].state == TaskState::AwaitingInput {
+                if client.snapshot().await.unwrap().turns[&task]
+                    .execution
+                    .state
+                    == TaskState::AwaitingInput
+                {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -146,19 +141,10 @@ async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinato
             .unwrap();
         for title in ["第一条消息", "第二条消息"] {
             let task = client
-                .command(Command::CreateTask {
-                    title: title.into(),
-                    acceptance: "收到Lua模型回复".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+                .command(Command::SendMessage {
                     agent,
-                    revision: 0,
+                    text: title.into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -166,8 +152,8 @@ async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinato
                 loop {
                     let snapshot = client.snapshot().await.unwrap();
                     if matches!(
-                        snapshot.tasks[&task].state,
-                        TaskState::AwaitingReview | TaskState::Failed
+                        snapshot.turns[&task].execution.state,
+                        TaskState::Completed | TaskState::Failed
                     ) {
                         break snapshot;
                     }
@@ -184,12 +170,12 @@ async fn ordinary_agent_uses_a_lua_model_component_and_keeps_the_same_coordinato
                 ),
             };
             assert_eq!(
-                snapshot.tasks[&task].state,
-                TaskState::AwaitingReview,
+                snapshot.turns[&task].execution.state,
+                TaskState::Completed,
                 "{:?}",
-                snapshot.tasks[&task].error
+                snapshot.turns[&task].execution.error
             );
-            let run = *snapshot.tasks[&task].attempts.last().unwrap();
+            let run = *snapshot.turns[&task].execution.attempts.last().unwrap();
             assert_eq!(snapshot.runs[&run].text, "来自Lua模型组件的真实回复");
         }
         assert_eq!(client.snapshot().await.unwrap().agents.len(), 1);

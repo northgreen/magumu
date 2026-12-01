@@ -208,19 +208,10 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                         .unwrap()
                 };
                 let task = client
-                    .command(Command::CreateTask {
-                        title: "queued patch".into(),
-                        acceptance: "no writes after revocation".into(),
-                        parent: None,
-                        dependencies: vec![],
-                    })
-                    .await
-                    .unwrap();
-                client
-                    .command(Command::Assign {
-                        task,
+                    .command(Command::SendMessage {
                         agent,
-                        revision: 0,
+                        text: "queued patch".into(),
+                        blocks: vec![],
                     })
                     .await
                     .unwrap();
@@ -269,7 +260,7 @@ async fn revoking_automatic_approval_while_waiting_for_workspace_lock_prevents_f
                 }
                 scope.close().await.unwrap();
                 let snapshot = wait(&client, |s| {
-                    s.tasks[&task].state == TaskState::AwaitingReview
+                    s.turns[&task].execution.state == TaskState::Completed
                 })
                 .await;
                 assert_eq!(

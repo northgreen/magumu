@@ -128,19 +128,10 @@ async fn preinstalled_owner_consumes_recovery_once_before_coordinator_start() {
                     .await
                     .unwrap();
                 let task = client
-                    .command(Command::CreateTask {
-                        title: "后继owner拒绝".into(),
-                        acceptance: "文件保持原文".into(),
-                        parent: None,
-                        dependencies: vec![],
-                    })
-                    .await
-                    .unwrap();
-                client
-                    .command(Command::Assign {
-                        task,
+                    .command(Command::SendMessage {
                         agent,
-                        revision: 0,
+                        text: "后继owner拒绝".into(),
+                        blocks: vec![],
                     })
                     .await
                     .unwrap();
@@ -148,14 +139,14 @@ async fn preinstalled_owner_consumes_recovery_once_before_coordinator_start() {
                 let snapshot = loop {
                     let snapshot = client.snapshot().await.unwrap();
                     if matches!(
-                        snapshot.tasks[&task].state,
-                        TaskState::AwaitingReview | TaskState::Failed
+                        snapshot.turns[&task].execution.state,
+                        TaskState::Completed | TaskState::Failed
                     ) {
                         break snapshot;
                     }
                     events.recv().await.unwrap();
                 };
-                assert_eq!(snapshot.tasks[&task].state, TaskState::AwaitingReview);
+                assert_eq!(snapshot.turns[&task].execution.state, TaskState::Completed);
                 assert!(snapshot.tools[0].error.is_some());
                 assert_eq!(
                     std::fs::read_to_string(root.path().join("file")).unwrap(),
