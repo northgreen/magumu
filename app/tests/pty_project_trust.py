@@ -23,7 +23,7 @@ BINARY = Path(os.environ.get("MAGUMU_BIN", COMMON.parent / "target/debug/magumu"
 
 
 def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
-           mutate=False, revoke=False):
+           mutate=False, revoke=False, ordinary_write=False):
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 26, 110, 0, 0))
@@ -33,7 +33,8 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
     child = subprocess.Popen(
-        [str(binary), "--workspace", str(root), "--memory", "--no-log", *extra],
+        [str(binary), "--workspace", str(root),
+         *([] if "--journal" in extra else ["--memory"]), "--no-log", *extra],
         stdin=slave,
         stdout=slave,
         stderr=slave,
@@ -77,6 +78,14 @@ def launch(binary, root, env, choice=None, expected="项目：受限", extra=(),
                 child.wait(timeout=15)
                 assert child.returncode != 0, output[-3000:]
             else:
+                if ordinary_write:
+                    (root / "new-code.rs").write_text("fn main() {}\n")
+                    (root / "runtime-state").mkdir()
+                    deadline = time.monotonic() + 1.6
+                    while time.monotonic() < deadline:
+                        if select.select([master], [], [], 0.1)[0]:
+                            output.extend(os.read(master, 65536))
+                        assert child.poll() is None, output[-3000:]
                 os.write(master, b"\x04")
                 child.wait(timeout=15)
                 assert child.returncode == 0, output[-3000:]
@@ -129,10 +138,16 @@ def main():
         launch(binary, root, env, "3")
         (root / ".magumu/config.json").unlink()
         launch(binary, root, env, "1", "项目：仅本次信任", mutate=True)
+        (root / ".magumu/runtime-change.json").unlink()
+        journal = root / "local-journal.jsonl"
+        launch(binary, root, env, expected="项目：仅本次信任", extra=(
+            "--trust-project", "--journal", str(journal),
+        ), ordinary_write=True)
+        assert journal.is_file(), "工作区内 Journal 未创建"
         print(
             "PASS: 3 choices / restart / incremental review / revocation / "
             "failed assembly / live invalidation / two-process revocation / visible status / "
-            "terminal restoration; zero model requests"
+            "workspace Journal / ordinary source writes / terminal restoration; zero model requests"
         )
 
 

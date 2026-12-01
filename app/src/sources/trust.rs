@@ -19,11 +19,67 @@ struct Baseline {
     sources: BTreeMap<PathBuf, String>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct DirectoryIdentity {
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(not(unix))]
+    created: std::time::SystemTime,
+}
+
+impl DirectoryIdentity {
+    fn from_metadata(metadata: &fs::Metadata) -> Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Ok(Self {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(Self {
+                created: metadata.created()?,
+            })
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Watch {
+    Absent,
+    Content(String),
+    Directory(DirectoryIdentity),
+}
+
+impl Watch {
+    fn capture(path: &Path, identity_only_directory: bool) -> Result<Self> {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self::Absent),
+            Err(error) => return Err(error.into()),
+        };
+        if identity_only_directory && metadata.is_dir() {
+            return Ok(Self::Directory(DirectoryIdentity::from_metadata(
+                &metadata,
+            )?));
+        }
+        Ok(Self::Content(metadata_stamp(path)?))
+    }
+
+    fn unchanged(&self, path: &Path) -> Result<bool> {
+        Ok(*self == Self::capture(path, matches!(self, Self::Directory(_)))?)
+    }
+}
+
 /// 当前审批快照；任何内容变化均需重新确认。
 #[derive(Clone)]
 pub struct Review {
     baseline: Baseline,
-    watched: BTreeMap<PathBuf, String>,
+    watched: BTreeMap<PathBuf, Watch>,
     path: PathBuf,
     epoch: Vec<u8>,
     record_identity: Option<String>,
@@ -127,7 +183,7 @@ impl Review {
             self.verify_lease()?;
         }
         for (path, expected) in &self.watched {
-            if metadata_stamp(path)? != *expected {
+            if !expected.unchanged(path)? {
                 return Err(Error::Configuration(
                     "项目身份或来源在审查后发生变化；请重新启动审查".into(),
                 ));
@@ -211,15 +267,19 @@ fn record_identity(path: &Path) -> Result<Option<String>> {
 
 fn read_limited(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData,
-            "信任状态文件超出读取预算"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "信任状态文件超出读取预算",
+        ));
     }
     Ok(bytes)
 }
 
-fn capture(project: &ProjectScope) -> Result<(Baseline, BTreeMap<PathBuf, String>)> {
+fn capture(project: &ProjectScope) -> Result<(Baseline, BTreeMap<PathBuf, Watch>)> {
     let mut scan = Scan::default();
     scan.collect(&project.root.join(".magumu"), &project.root, 0)?;
     for name in ["config.jsonc", "config.json"] {
@@ -227,10 +287,7 @@ fn capture(project: &ProjectScope) -> Result<(Baseline, BTreeMap<PathBuf, String
         if path.is_file() {
             let text = scan.text(&path)?;
             if let Ok(document) = composition_config::ParsedDocument::parse(&text) {
-                scan.references(
-                    document.value(),
-                    path.parent().expect("config parent"),
-                )?;
+                scan.references(document.value(), path.parent().expect("config parent"))?;
             }
         }
     }
@@ -245,11 +302,11 @@ fn capture(project: &ProjectScope) -> Result<(Baseline, BTreeMap<PathBuf, String
     }
     let mut identity = file_identity(&project.root)?;
     identity.push_str(&file_identity(&project.workspace)?);
-    scan.watch(&project.root)?;
-    scan.watch(&project.workspace)?;
+    scan.watch_identity(&project.root)?;
+    scan.watch_identity(&project.workspace)?;
     for name in [".git", ".jj"] {
         let path = project.root.join(name);
-        scan.watch(&path)?;
+        scan.watch_identity(&path)?;
         if path.exists() {
             identity.push_str(&file_identity(&path)?);
             if path.is_file() {
@@ -257,12 +314,15 @@ fn capture(project: &ProjectScope) -> Result<(Baseline, BTreeMap<PathBuf, String
             }
         }
     }
-    Ok((Baseline {
-        root: project.root.clone(),
-        workspace: project.workspace.clone(),
-        identity,
-        sources: scan.sources,
-    }, scan.watched))
+    Ok((
+        Baseline {
+            root: project.root.clone(),
+            workspace: project.workspace.clone(),
+            identity,
+            sources: scan.sources,
+        },
+        scan.watched,
+    ))
 }
 
 /// 首审总读取 128 MiB、1024 文件、4096 元数据项、128 外部引用。
@@ -270,7 +330,7 @@ fn capture(project: &ProjectScope) -> Result<(Baseline, BTreeMap<PathBuf, String
 #[derive(Default)]
 struct Scan {
     sources: BTreeMap<PathBuf, String>,
-    watched: BTreeMap<PathBuf, String>,
+    watched: BTreeMap<PathBuf, Watch>,
     bytes: u64,
     files: usize,
     references: usize,
@@ -286,14 +346,28 @@ fn budget_error() -> Error {
 
 impl Scan {
     fn watch(&mut self, path: &Path) -> Result<()> {
-        if self.watched.len() >= 4096 { return Err(budget_error()); }
-        self.watched.insert(path.to_owned(), metadata_stamp(path)?);
+        if self.watched.len() >= 4096 {
+            return Err(budget_error());
+        }
+        self.watched
+            .insert(path.to_owned(), Watch::capture(path, false)?);
+        Ok(())
+    }
+
+    fn watch_identity(&mut self, path: &Path) -> Result<()> {
+        if self.watched.len() >= 4096 {
+            return Err(budget_error());
+        }
+        self.watched
+            .insert(path.to_owned(), Watch::capture(path, true)?);
         Ok(())
     }
 
     fn charge(&mut self, bytes: u64) -> Result<()> {
         self.bytes = self.bytes.checked_add(bytes).ok_or_else(budget_error)?;
-        if self.bytes > SCAN_BYTES { return Err(budget_error()); }
+        if self.bytes > SCAN_BYTES {
+            return Err(budget_error());
+        }
         Ok(())
     }
 
@@ -302,7 +376,9 @@ impl Scan {
         HASH_READS.with(|count| count.set(count.get() + 1));
         self.files += 1;
         let length = fs::metadata(path)?.len();
-        if self.files > 1024 || length > limit { return Err(budget_error()); }
+        if self.files > 1024 || length > limit {
+            return Err(budget_error());
+        }
         if length > SCAN_BYTES.saturating_sub(self.bytes) {
             return Err(budget_error());
         }
@@ -312,7 +388,9 @@ impl Scan {
         let mut buffer = [0u8; 65536];
         loop {
             let count = file.read(&mut buffer)?;
-            if count == 0 { break; }
+            if count == 0 {
+                break;
+            }
             self.charge(count as u64)?;
             digest.update(&buffer[..count]);
         }
@@ -324,16 +402,24 @@ impl Scan {
 
     fn text(&mut self, path: &Path) -> Result<String> {
         let length = fs::metadata(path)?.len();
-        if length > super::FILE_LIMIT as u64 { return Err(budget_error()); }
+        if length > super::FILE_LIMIT as u64 {
+            return Err(budget_error());
+        }
         self.charge(length)?;
         let mut bytes = Vec::new();
-        fs::File::open(path)?.take(length + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > length { return Err(budget_error()); }
+        fs::File::open(path)?
+            .take(length + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > length {
+            return Err(budget_error());
+        }
         String::from_utf8(bytes).map_err(|error| Error::Configuration(error.to_string()))
     }
 
     fn collect(&mut self, path: &Path, root: &Path, depth: usize) -> Result<()> {
-        if depth > 24 { return Err(budget_error()); }
+        if depth > 24 {
+            return Err(budget_error());
+        }
         self.watch(path)?;
         let metadata = match fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
@@ -342,7 +428,8 @@ impl Scan {
         };
         if metadata.file_type().is_symlink() {
             return Err(Error::Configuration(format!(
-                "审查来源须为项目内实体文件：{}", path.display(),
+                "审查来源须为项目内实体文件：{}",
+                path.display(),
             )));
         }
         if metadata.is_dir() {
@@ -351,7 +438,8 @@ impl Scan {
             }
         } else if metadata.is_file() {
             let digest = self.hash(path, super::FILE_LIMIT as u64)?;
-            self.sources.insert(path.strip_prefix(root).unwrap_or(path).to_owned(), digest);
+            self.sources
+                .insert(path.strip_prefix(root).unwrap_or(path).to_owned(), digest);
         } else {
             return Err(Error::Configuration("审查来源须为普通文件或目录".into()));
         }
@@ -367,6 +455,62 @@ thread_local! {
 #[cfg(test)]
 mod budget_tests {
     use super::*;
+
+    #[test]
+    fn ordinary_workspace_writes_preserve_trust_but_configuration_addition_revokes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("project");
+        let workspace = root.join("worktree");
+        fs::create_dir_all(&workspace).unwrap();
+        for name in [".git", ".jj"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
+        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        fs::write(root.join("new.rs"), "fn main() {}\n").unwrap();
+        fs::write(workspace.join("journal.jsonl"), "{}\n").unwrap();
+        fs::create_dir(workspace.join("state")).unwrap();
+        fs::write(root.join(".git/index"), "index update").unwrap();
+        fs::write(root.join(".jj/op"), "operation update").unwrap();
+        review.verify(&project).unwrap();
+        fs::create_dir(root.join(".magumu")).unwrap();
+        fs::write(root.join(".magumu/config.json"), "{}").unwrap();
+        assert!(review.verify(&project).is_err());
+    }
+
+    #[test]
+    fn directory_entity_replacement_revokes_identity_watch() {
+        for name in ["project", "worktree", ".git", ".jj"] {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().join("project");
+            let workspace = root.join("worktree");
+            fs::create_dir_all(&workspace).unwrap();
+            fs::create_dir(root.join(".git")).unwrap();
+            fs::create_dir(root.join(".jj")).unwrap();
+            let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
+            let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+            let target = if name == "project" {
+                root.clone()
+            } else {
+                root.join(name)
+            };
+            fs::rename(&target, temporary.path().join("retired")).unwrap();
+            fs::create_dir(&target).unwrap();
+            assert!(review.verify(&project).is_err(), "replaced {name}");
+        }
+    }
+
+    #[test]
+    fn worktree_pointer_content_changes_revoke_trust() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("project");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join(".git"), "gitdir: ../first\n").unwrap();
+        let project = ProjectScope::discover(&root, &root, false).unwrap();
+        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        fs::write(root.join(".git"), "gitdir: ../other\n").unwrap();
+        assert!(review.verify(&project).is_err());
+    }
 
     #[test]
     fn cumulative_budget_fails_before_additional_reads() {
@@ -403,15 +547,30 @@ fn metadata_stamp(path: &Path) -> Result<String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok("missing".into()),
         Err(error) => return Err(error.into()),
     };
-    #[cfg(unix)] {
+    #[cfg(unix)]
+    {
         use std::os::unix::fs::MetadataExt;
-        Ok(format!("{}:{}:{}:{}:{}:{}:{}:{}", metadata.dev(), metadata.ino(),
-            metadata.len(), metadata.mtime(), metadata.mtime_nsec(), metadata.ctime(),
-            metadata.ctime_nsec(), metadata.mode()))
+        Ok(format!(
+            "{}:{}:{}:{}:{}:{}:{}:{}",
+            metadata.dev(),
+            metadata.ino(),
+            metadata.len(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+            metadata.mode()
+        ))
     }
-    #[cfg(not(unix))] {
-        Ok(format!("{:?}:{:?}:{}:{:?}", metadata.created()?, metadata.modified()?,
-            metadata.len(), metadata.file_type()))
+    #[cfg(not(unix))]
+    {
+        Ok(format!(
+            "{:?}:{:?}:{}:{:?}",
+            metadata.created()?,
+            metadata.modified()?,
+            metadata.len(),
+            metadata.file_type()
+        ))
     }
 }
 
@@ -439,17 +598,29 @@ impl Scan {
             ("/components", "path", true),
             ("/roles", "system_prompt_file", false),
         ] {
-            for entry in value.pointer(pointer).and_then(|v| v.as_array())
-                .into_iter().flatten() {
+            for entry in value
+                .pointer(pointer)
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
                 if let Some(name) = entry.get(field).and_then(|v| v.as_str()) {
                     self.reference_file(&base.join(name), manifest)?;
                 }
             }
         }
-        for provider in value.get("providers").and_then(|v| v.as_array())
-            .into_iter().flatten() {
-            for model in provider.get("models").and_then(|v| v.as_array())
-                .into_iter().flatten() {
+        for provider in value
+            .get("providers")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            for model in provider
+                .get("models")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
                 if let Some(name) = model.get("prompt_file").and_then(|v| v.as_str()) {
                     self.reference_file(&base.join(name), false)?;
                 }
@@ -460,21 +631,32 @@ impl Scan {
 
     fn reference_file(&mut self, input: &Path, manifest: bool) -> Result<()> {
         self.references += 1;
-        if self.references > 128 { return Err(budget_error()); }
+        if self.references > 128 {
+            return Err(budget_error());
+        }
         self.watch(input)?;
-        if !input.try_exists()? { return Ok(()); }
+        if !input.try_exists()? {
+            return Ok(());
+        }
         let path = input.canonicalize()?;
-        if self.sources.contains_key(&path) { return Ok(()); }
+        if self.sources.contains_key(&path) {
+            return Ok(());
+        }
         if !path.is_file() {
             return Err(Error::Configuration(format!(
-                "引用来源须为普通文件：{}", path.display(),
+                "引用来源须为普通文件：{}",
+                path.display(),
             )));
         }
         self.watch(&path)?;
         let digest = self.hash(&path, SCAN_BYTES)?;
         self.sources.insert(path.clone(), digest);
-        if manifest && matches!(path.extension().and_then(|v| v.to_str()),
-            Some("json" | "jsonc")) {
+        if manifest
+            && matches!(
+                path.extension().and_then(|v| v.to_str()),
+                Some("json" | "jsonc")
+            )
+        {
             let text = self.text(&path)?;
             let document = composition_config::ParsedDocument::parse(&text)
                 .map_err(|e| Error::Configuration(e.to_string()))?;
