@@ -166,26 +166,19 @@ async fn component_end_metadata_is_saved_in_history_and_request_without_finished
                 .await
                 .unwrap();
             let task = client
-                .command(Command::CreateTask {
-                    title: "finish".into(),
-                    acceptance: "preserved terminal reason".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
-                    task,
+                .command(Command::SendMessage {
                     agent,
-                    revision: 0,
+                    text: "finish".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
             let state = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     let s = client.snapshot().await.unwrap();
-                    if s.agents[&agent].current.is_none() && !s.tasks[&task].attempts.is_empty() {
+                    if s.agents[&agent].current.is_none()
+                        && !s.execution(task).unwrap().attempts.is_empty()
+                    {
                         return s;
                     }
                     tokio::task::yield_now().await;
@@ -194,6 +187,8 @@ async fn component_end_metadata_is_saved_in_history_and_request_without_finished
             .await
             .unwrap();
             let run = state.runs.values().next().unwrap();
+            assert!(state.tasks.is_empty());
+            assert_eq!(run.subject, ExecutionSubject::ConversationTurn(task));
             assert_eq!(run.requests.last().unwrap().finish, Some(finish.clone()));
             let session = &state.sessions[&state.agents[&agent].session];
             let message = session.messages.last().unwrap();

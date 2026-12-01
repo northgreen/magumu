@@ -169,10 +169,11 @@ async fn exercise(library: Option<&NativeLibrary>) {
         .await
         .unwrap();
     let completed = wait(&client, |snapshot| {
-        snapshot.tasks[&task].state == TaskState::AwaitingReview
+        snapshot.turns[&task].execution.state == TaskState::Completed
     })
     .await;
-    let run = completed.tasks[&task].attempts[0];
+    let run = completed.execution(task).unwrap().attempts[0];
+    assert!(completed.tasks.is_empty());
     assert!(completed.runs[&run].text.contains("permission:true"));
     assert!(
         completed.runs[&run].requests.is_empty(),
@@ -190,10 +191,10 @@ async fn exercise(library: Option<&NativeLibrary>) {
     client.command(Command::UpdateRole(role)).await.unwrap();
     let denied = assign(&client, agent, "denied").await;
     let completed = wait(&client, |snapshot| {
-        snapshot.tasks[&denied].state == TaskState::AwaitingReview
+        snapshot.turns[&denied].execution.state == TaskState::Completed
     })
     .await;
-    let denied_run = completed.tasks[&denied].attempts[0];
+    let denied_run = completed.execution(denied).unwrap().attempts[0];
     assert!(
         completed.runs[&denied_run]
             .text
@@ -203,7 +204,9 @@ async fn exercise(library: Option<&NativeLibrary>) {
 
     let cancelled = assign(&client, agent, "wait-cancel").await;
     wait(&client, |snapshot| {
-        snapshot.tasks[&cancelled]
+        snapshot
+            .execution(cancelled)
+            .unwrap()
             .attempts
             .first()
             .is_some_and(|run| snapshot.runs[run].text.contains("wait-cancel"))
@@ -218,13 +221,17 @@ async fn exercise(library: Option<&NativeLibrary>) {
     })
     .await;
     assert_eq!(
-        client.snapshot().await.unwrap().tasks[&cancelled].state,
+        client.snapshot().await.unwrap().turns[&cancelled]
+            .execution
+            .state,
         TaskState::Cancelled
     );
 
     let closing = assign(&client, agent, "wait-cancel").await;
     wait(&client, |snapshot| {
-        snapshot.tasks[&closing]
+        snapshot
+            .execution(closing)
+            .unwrap()
             .attempts
             .first()
             .is_some_and(|run| snapshot.runs[run].text.contains("wait-cancel"))
@@ -241,25 +248,14 @@ async fn exercise(library: Option<&NativeLibrary>) {
     assert_eq!(app.executor().live_endpoints(), 0);
 }
 async fn assign(client: &Client, agent: u64, title: &str) -> u64 {
-    let task = client
-        .command(Command::CreateTask {
-            title: title.into(),
-            acceptance: "真实回调".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    let revision = client.snapshot().await.unwrap().tasks[&task].revision;
     client
-        .command(Command::Assign {
-            task,
+        .command(Command::SendMessage {
             agent,
-            revision,
+            text: title.into(),
+            blocks: vec![],
         })
         .await
-        .unwrap();
-    task
+        .unwrap()
 }
 async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
     let result = tokio::time::timeout(Duration::from_secs(10), async {
@@ -283,8 +279,8 @@ async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapsho
                 .map(|run| (run.id, &run.state, &run.error, &run.text))
                 .collect::<Vec<_>>();
             panic!(
-                "真实状态超时: runs={runs:?}; tasks={:?}; interactions={:?}",
-                snapshot.tasks, snapshot.interactions
+                "真实状态超时: runs={runs:?}; turns={:?}; interactions={:?}",
+                snapshot.turns, snapshot.interactions
             );
         }
     }

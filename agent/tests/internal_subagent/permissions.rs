@@ -77,20 +77,11 @@ async fn parent_confirmation_survives_child_opt_out() {
                 })
                 .await
                 .unwrap();
-            let task = client
-                .command(Command::CreateTask {
-                    title: "parent confirmation".into(),
-                    acceptance: "write waits".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
             client
-                .command(Command::Assign {
+                .command(Command::SendMessage {
                     agent,
-                    task,
-                    revision: 0,
+                    text: "parent confirmation".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();

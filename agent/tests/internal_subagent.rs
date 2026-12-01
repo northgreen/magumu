@@ -18,6 +18,10 @@ impl Model for Parent {
         _: CancellationToken,
     ) -> LocalFuture<Result<()>> {
         let first = self.0.borrow().is_empty();
+        let explicit_task = request
+            .tools
+            .iter()
+            .any(|tool| tool.name == "task_complete");
         let arguments = self.1.clone();
         self.0.borrow_mut().push(request);
         Box::pin(async move {
@@ -26,6 +30,12 @@ impl Model for Parent {
                     id: "internal-child".into(),
                     name: "subagent".into(),
                     arguments,
+                })
+            } else if explicit_task {
+                ModelEvent::Call(ToolCall {
+                    id: "parent-complete".into(),
+                    name: "task_complete".into(),
+                    arguments: json!({"summary": "PARENT_COMPLETE"}),
                 })
             } else {
                 ModelEvent::Text("PARENT_COMPLETE".into())
@@ -138,19 +148,10 @@ async fn scenario(supervisor: bool, cancel_child: bool) {
                     .unwrap();
             }
             let task = client
-                .command(Command::CreateTask {
-                    title: "PARENT_PRIVATE_INPUT".into(),
-                    acceptance: "test".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
+                .command(Command::SendMessage {
                     agent,
-                    task,
-                    revision: 0,
+                    text: "PARENT_PRIVATE_INPUT".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -176,16 +177,17 @@ async fn scenario(supervisor: bool, cancel_child: bool) {
             .await
             .unwrap();
             assert_eq!(
-                state.tasks[&task].state,
+                state.turns[&task].execution.state,
                 if cancel_child {
                     TaskState::Cancelled
                 } else {
-                    TaskState::AwaitingReview
+                    TaskState::Completed
                 },
                 "{:?}",
                 state.notices
             );
             assert_eq!(state.agents.len(), 1);
+            assert!(state.tasks.is_empty());
             if supervisor {
                 assert!(state.subagents.is_empty());
                 assert!(
@@ -333,6 +335,9 @@ async fn nested_child_limits_and_parent_permissions_are_intersected() {
                 .unwrap();
                 assert_eq!(state.subagents.len(), max_depth);
                 assert_eq!(state.agents.len(), 1);
+                assert_eq!(state.tasks.len(), 1);
+                assert_eq!(state.tasks[&task].state, TaskState::AwaitingReview);
+                assert!(state.tasks[&task].completion.is_some());
                 assert!(
                     state
                         .subagents
@@ -368,7 +373,7 @@ async fn nested_child_limits_and_parent_permissions_are_intersected() {
                     client
                         .command(Command::Resume {
                             task: child_task,
-                            revision: state.tasks[&child_task].revision,
+                            revision: state.execution(child_task).unwrap().revision,
                         })
                         .await,
                     Err(Error::InvalidTransition(_))
@@ -462,10 +467,11 @@ async fn child_cannot_bypass_parent_field_rule_through_own_identity() {
                 }]}
             })).unwrap()],
         }).await.unwrap();
-        let task = client.command(Command::CreateTask {
-            title: "spawn isolated probe".into(), acceptance: "deny".into(), parent: None, dependencies: vec![],
+        client.command(Command::SendMessage {
+            agent,
+            text: "spawn isolated probe".into(),
+            blocks: vec![],
         }).await.unwrap();
-        client.command(Command::Assign { agent, task, revision: 0 }).await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), async {
             let mut events = client.subscribe();
             while client.snapshot().await.unwrap().agents[&agent].current.is_some() {
@@ -597,19 +603,10 @@ async fn parallel_children_share_write_lock_and_parent_double_stop_drains_waiter
                 .await
                 .unwrap();
             let task = client
-                .command(Command::CreateTask {
-                    title: "parallel child writes".into(),
-                    acceptance: "drain lock queue".into(),
-                    parent: None,
-                    dependencies: vec![],
-                })
-                .await
-                .unwrap();
-            client
-                .command(Command::Assign {
+                .command(Command::SendMessage {
                     agent,
-                    task,
-                    revision: 0,
+                    text: "parallel child writes".into(),
+                    blocks: vec![],
                 })
                 .await
                 .unwrap();
@@ -658,7 +655,8 @@ async fn parallel_children_share_write_lock_and_parent_double_stop_drains_waiter
                     .values()
                     .all(|domain| domain.drained && state.resources[&domain.run].released)
             );
-            assert_eq!(state.tasks[&task].state, TaskState::Cancelled);
+            assert_eq!(state.turns[&task].execution.state, TaskState::Cancelled);
+            assert!(state.tasks.is_empty());
             let app = client.application();
             client.shutdown().await.unwrap();
             assert_eq!(app.executor().live_endpoints(), 0);

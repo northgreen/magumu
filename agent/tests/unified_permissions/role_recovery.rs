@@ -1,6 +1,17 @@
 //! 真实 Journal 恢复后，父角色放宽仍保留已冻结的字段拒绝。
 use super::*;
 
+fn complete() -> Vec<ModelEvent> {
+    vec![
+        ModelEvent::Call(ToolCall {
+            id: "complete-explicit-task".into(),
+            name: "task_complete".into(),
+            arguments: json!({"summary": "冻结权限验收完成"}),
+        }),
+        ModelEvent::Finished,
+    ]
+}
+
 #[tokio::test]
 async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
     tokio::task::LocalSet::new()
@@ -17,14 +28,35 @@ async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
             let (journal, snapshot) = Journal::open(&path).unwrap();
             let client = start(
                 config.clone(),
-                BTreeMap::from([("test".into(), Rc::new(DemoModel) as Rc<dyn Model>)]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
+                        Ok(complete()),
+                    ])))) as Rc<dyn Model>,
+                )]),
                 Tools::default(),
                 journal,
                 snapshot,
             )
             .unwrap();
             let parent = create(&client, dir.path()).await;
-            let parent_task = run(&client, parent).await;
+            let parent_task = client
+                .command(Command::CreateTask {
+                    title: "父级冻结权限".into(),
+                    acceptance: "保留委派上限".into(),
+                    parent: None,
+                    dependencies: vec![],
+                })
+                .await
+                .unwrap();
+            client
+                .command(Command::Assign {
+                    task: parent_task,
+                    agent: parent,
+                    revision: 0,
+                })
+                .await
+                .unwrap();
             wait(&client, |s| {
                 s.tasks[&parent_task].state == TaskState::AwaitingReview
             })
@@ -51,7 +83,13 @@ async fn restored_ceiling_keeps_role_denial_after_live_parent_relaxes() {
             let _registrations = tools.builtins().unwrap();
             let client = start(
                 config,
-                BTreeMap::from([("test".into(), scripted(patch()))]),
+                BTreeMap::from([(
+                    "test".into(),
+                    Rc::new(ScriptedModel(RefCell::new(VecDeque::from([
+                        Ok(vec![ModelEvent::Call(patch()), ModelEvent::Finished]),
+                        Ok(complete()),
+                    ])))) as Rc<dyn Model>,
+                )]),
                 tools,
                 journal,
                 snapshot,

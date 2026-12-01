@@ -32,24 +32,14 @@ async fn create(client: &Client, root: &std::path::Path) -> Id {
         .unwrap()
 }
 async fn run(client: &Client, agent: Id) -> Id {
-    let task = client
-        .command(Command::CreateTask {
-            title: "权限运行验证".into(),
-            acceptance: "拒绝无副作用".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
     client
-        .command(Command::Assign {
-            task,
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "权限运行验证".into(),
+            blocks: vec![],
         })
         .await
-        .unwrap();
-    task
+        .unwrap()
 }
 async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -60,8 +50,7 @@ async fn wait(client: &Client, predicate: impl Fn(&Snapshot) -> bool) -> Snapsho
                 return snapshot;
             }
             if let Some(task) = snapshot
-                .tasks
-                .values()
+                .executions()
                 .find(|task| task.state == TaskState::Failed)
             {
                 panic!("权限验收任务提前失败：{:?}", task.error);
@@ -140,7 +129,7 @@ async fn tool_default_denies_before_effect_and_user_override_allows_once() {
             let agent = create(&client, dir.path()).await;
             let first = run(&client, agent).await;
             let denied = wait(&client, |s| {
-                s.tasks[&first].state == TaskState::AwaitingReview
+                s.turns[&first].execution.state == TaskState::Completed
             })
             .await;
             assert_eq!(effects.get(), 0);
@@ -162,7 +151,7 @@ async fn tool_default_denies_before_effect_and_user_override_allows_once() {
                 .unwrap();
             let second = run(&client, agent).await;
             wait(&client, |s| {
-                s.tasks[&second].state == TaskState::AwaitingReview
+                s.turns[&second].execution.state == TaskState::Completed
             })
             .await;
             assert_eq!(effects.get(), 1);
@@ -271,11 +260,12 @@ async fn every_builtin_and_special_entry_is_reviewed_even_with_yolo() {
                 .unwrap();
             let task = run(&client, agent).await;
             let snapshot = wait(&client, |s| {
-                s.tasks[&task].state == TaskState::AwaitingReview
+                s.turns[&task].execution.state == TaskState::Completed
             })
             .await;
             assert_eq!(snapshot.agents.len(), 1);
-            assert_eq!(snapshot.tasks.len(), 1);
+            assert!(snapshot.tasks.is_empty());
+            assert_eq!(snapshot.turns.len(), 1);
             assert!(snapshot.lua_tools.is_empty());
             assert!(snapshot.interactions.is_empty());
             for name in expected {
@@ -324,7 +314,7 @@ async fn pending_approval_revocation_is_typed_and_durable() {
             let agent = create(&client, dir.path()).await;
             let task = run(&client, agent).await;
             wait(&client, |s| {
-                s.tasks[&task].state == TaskState::AwaitingInput
+                s.turns[&task].execution.state == TaskState::AwaitingInput
             })
             .await;
             client
@@ -335,7 +325,7 @@ async fn pending_approval_revocation_is_typed_and_durable() {
                 .await
                 .unwrap();
             let snapshot = wait(&client, |s| {
-                s.tasks[&task].state == TaskState::AwaitingReview
+                s.turns[&task].execution.state == TaskState::Completed
             })
             .await;
             assert_eq!(
@@ -375,7 +365,7 @@ async fn pending_approval_revocation_is_typed_and_durable() {
             .unwrap();
             let next = run(&reopened, agent).await;
             let state = wait(&reopened, |s| {
-                s.tasks[&next].state == TaskState::AwaitingReview
+                s.turns[&next].execution.state == TaskState::Completed
             })
             .await;
             assert_eq!(state.approval.revision, revision);
@@ -430,7 +420,7 @@ async fn read_and_trusted_ctx_are_audited_and_agent_scope_overrides_user_rules()
                 .unwrap();
             let task = run(&client, agent).await;
             let snapshot = wait(&client, |s| {
-                s.tasks[&task].state == TaskState::AwaitingReview
+                s.turns[&task].execution.state == TaskState::Completed
             })
             .await;
             assert!(

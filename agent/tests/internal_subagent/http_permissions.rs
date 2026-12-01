@@ -294,19 +294,10 @@ async fn scenario(mode: &str) {
             .unwrap();
     }
     let task = client
-        .command(Command::CreateTask {
-            title: mode.into(),
-            acceptance: "ancestor gate".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
-    client
-        .command(Command::Assign {
+        .command(Command::SendMessage {
             agent,
-            task,
-            revision: 0,
+            text: mode.into(),
+            blocks: vec![],
         })
         .await
         .unwrap();
@@ -420,8 +411,8 @@ async fn scenario(mode: &str) {
     }
     let state = super::permissions::wait_for(&client, |s| s.agents[&agent].current.is_none()).await;
     assert_eq!(
-        state.tasks[&task].state,
-        TaskState::AwaitingReview,
+        state.turns[&task].execution.state,
+        TaskState::Completed,
         "{mode}"
     );
     let denied = matches!(

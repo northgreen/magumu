@@ -97,24 +97,14 @@ async fn create(client: &Client, root: &std::path::Path) -> Id {
         .unwrap()
 }
 async fn submit(client: &Client, agent: Id) -> Id {
-    let task = client
-        .command(Command::CreateTask {
-            title: "original".into(),
-            acceptance: "fixture".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
     client
-        .command(Command::Assign {
-            task,
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: "original".into(),
+            blocks: vec![],
         })
         .await
-        .unwrap();
-    task
+        .unwrap()
 }
 async fn tools_scenario(stop: bool, force: bool) {
     let root = tempfile::tempdir().unwrap();
@@ -192,6 +182,7 @@ async fn tools_scenario(stop: bool, force: bool) {
         release.notify_waiters();
     }
     let snapshot = idle(&client, agent).await;
+    assert!(snapshot.tasks.is_empty());
     assert_eq!(snapshot.tools.len(), 2);
     let session = &snapshot.sessions[&snapshot.agents[&agent].session];
     assert_eq!(
@@ -200,7 +191,7 @@ async fn tools_scenario(stop: bool, force: bool) {
     );
     if stop {
         assert_eq!(requests.borrow().len(), 1);
-        assert_eq!(snapshot.tasks[&task].state, TaskState::Cancelled);
+        assert_eq!(snapshot.turns[&task].execution.state, TaskState::Cancelled);
         assert!(
             snapshot
                 .interjections
@@ -208,6 +199,7 @@ async fn tools_scenario(stop: bool, force: bool) {
                 .all(|q| q.run.is_none() && !q.delivered)
         );
     } else {
+        assert_eq!(snapshot.turns[&task].execution.state, TaskState::Completed);
         let requests = requests.borrow();
         assert_eq!(requests.len(), 2);
         let messages = &requests[1].messages;

@@ -161,19 +161,10 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
             let mut tasks = Vec::new();
             for &agent in &agents {
                 let task = client
-                    .command(Command::CreateTask {
-                        title: "同时调用".into(),
-                        acceptance: "只允许一个agent产生副作用".into(),
-                        parent: None,
-                        dependencies: vec![],
-                    })
-                    .await
-                    .unwrap();
-                client
-                    .command(Command::Assign {
-                        task,
+                    .command(Command::SendMessage {
                         agent,
-                        revision: 0,
+                        text: "同时调用".into(),
+                        blocks: vec![],
                     })
                     .await
                     .unwrap();
@@ -185,7 +176,7 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
                     let snapshot = client.snapshot().await.unwrap();
                     if tasks
                         .iter()
-                        .all(|task| snapshot.tasks[task].state == TaskState::AwaitingReview)
+                        .all(|task| snapshot.turns[task].execution.state == TaskState::Completed)
                     {
                         break snapshot;
                     }
@@ -195,6 +186,8 @@ async fn concurrent_agents_do_not_share_a_local_field_denial() {
             .await
             .unwrap();
             assert_eq!(started.get(), 2);
+            assert!(state.tasks.is_empty());
+            assert_eq!(state.turns.len(), 2);
             assert_eq!(*effects.borrow(), vec![agents[1]]);
             assert!(state.approval.audit.iter().any(|audit| {
                 audit.agent == agents[0] && audit.source == "agent" && audit.decision == "deny"
