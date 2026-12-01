@@ -243,7 +243,8 @@ async fn run() -> Result<()> {
         }
     }
     warn_legacy_state(&directories);
-    let directory = if no_log {
+    // 来源清单是只读检查入口，保持状态目录与诊断文件未创建。
+    let directory = if no_log || instruction_sources {
         None
     } else {
         Some(match log_directory {

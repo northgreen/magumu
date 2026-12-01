@@ -42,7 +42,11 @@ fn source_cli_is_redacted_and_project_trust_is_explicit() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("InvalidConfig"));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.starts_with("Configuration("), "{error}");
+    assert!(error.contains("pointer=/typo"), "{error}");
+    assert!(error.contains("/additionalProperties"), "{error}");
+    assert!(error.contains("config.json:1:9"), "{error}");
 }
 #[test]
 fn cli_config_wins_environment_and_explicit_files_skip_bad_implicit_files() {
