@@ -96,7 +96,7 @@ fn automatic_layers_replace_arrays_and_track_winners() {
     }"#,
     );
     let loaded = load_config(&selection).unwrap();
-    assert_eq!(loaded.config.max_steps, 7);
+    assert_eq!(loaded.config.max_steps, Some(7));
     assert_eq!(loaded.config.roles.len(), 1);
     assert_eq!(loaded.config.roles[0].name, "local");
     assert!(loaded.config.roles[0].tools.is_empty());
@@ -202,7 +202,7 @@ fn explicit_cli_then_environment_each_select_one_file() {
     let explicit = temp.path().join("explicit/config.json");
     write(&explicit, &config.to_string());
     selection.environment = Some(explicit.clone());
-    assert_eq!(load_config(&selection).unwrap().config.max_steps, 13);
+    assert_eq!(load_config(&selection).unwrap().config.max_steps, Some(13));
     selection.explicit = Some(temp.path().join("missing.json"));
     assert_eq!(
         load_config(&selection).unwrap_err().kind,
@@ -229,7 +229,7 @@ fn untrusted_project_is_never_read_or_allowed_to_grant_trust() {
         "{\"trusted\":true, invalid",
     );
     let loaded = load_config(&selection).unwrap();
-    assert_eq!(loaded.config.max_steps, 32);
+    assert_eq!(loaded.config.max_steps, Some(32));
     assert_eq!(loaded.sources.last().unwrap().status, "untrusted");
     selection.project_trusted = true;
     assert_eq!(

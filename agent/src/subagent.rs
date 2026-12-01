@@ -48,7 +48,7 @@ impl Settings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Domain {
     /// 当前域的模型轮次数上限；子域只能收紧。
-    pub max_steps: usize,
+    pub max_steps: Option<usize>,
     /// 拥有该域的精确父 Run。
     pub parent_run: Id,
     /// 独立子 Run。
@@ -73,7 +73,7 @@ pub(crate) fn spec() -> ToolSpec {
                 "role": {"type": "string"},
                 "model": {"type": "string"},
                 "tools": {"type": "array", "items": {"type": "string"}},
-                "max_steps": {"type": "integer", "minimum": 1},
+                "max_steps": {"type": ["integer", "null"], "minimum": 1},
                 "prompt": {"type": "string", "minLength": 1}
             },
             "required": ["role", "model", "tools", "prompt"],
@@ -144,7 +144,7 @@ struct Candidate {
     tools: Vec<String>,
     prompt: String,
     depth: usize,
-    max_steps: usize,
+    max_steps: Option<usize>,
 }
 
 impl Engine {
@@ -250,14 +250,16 @@ impl Engine {
             .get(&parent_run)
             .map_or(self.config.max_steps, |domain| domain.max_steps);
         let max_steps = match call.arguments.get("max_steps") {
-            None => ceiling,
-            Some(value) => value
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .filter(|n| *n > 0 && *n <= ceiling)
-                .ok_or_else(|| {
-                    Error::InvalidArguments("子任务 max_steps 须为正整数且沿父级收紧".into())
-                })?,
+            None | Some(serde_json::Value::Null) => ceiling,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n > 0 && ceiling.is_none_or(|limit| *n <= limit))
+                    .ok_or_else(|| {
+                        Error::InvalidArguments("子任务 max_steps 须为正整数且沿父级收紧".into())
+                    })?,
+            ),
         };
         let prompt = call.arguments["prompt"]
             .as_str()

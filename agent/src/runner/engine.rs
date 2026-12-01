@@ -173,7 +173,7 @@ pub(crate) struct Worker {
     pub task: Id,
     pub client: Client,
     pub tools: Tools,
-    pub max_steps: usize,
+    pub max_steps: Option<usize>,
     pub cancel: CancellationToken,
     pub stop: CancellationToken,
 }

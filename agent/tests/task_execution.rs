@@ -10,6 +10,52 @@ use std::{
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(6))]
     #[test]
+    fn unlimited_steps_pass_old_ceiling_and_preserve_task_budget(
+        natural in 33usize..37,
+    ) {
+        local(async move {
+            let script = (0..natural).map(|index| Ok(vec![
+                ModelEvent::Text(format!("进度 {index}")),
+                ModelEvent::Finished,
+            ])).chain(std::iter::once(Ok(vec![
+                ModelEvent::Call(complete("done")),
+                ModelEvent::Finished,
+            ]))).collect::<VecDeque<_>>();
+            for limit in [None, Some(2)] {
+                let mut config = Config::demo();
+                config.max_steps = None;
+                let (client, _root, agent) =
+                    fixture_config(config, script.clone()).await;
+                let task = client.command(Command::StartTask {
+                    agent,
+                    title: "无限轮次".into(),
+                    acceptance: "验证预算和完成".into(),
+                    budget: TaskBudget {
+                        max_model_requests: limit,
+                        ..Default::default()
+                    },
+                    blocks: vec![],
+                }).await.unwrap();
+                let snapshot = wait(&client, task).await;
+                let task = &snapshot.tasks[&task];
+                assert_eq!(task.budget.max_model_requests, limit);
+                if let Some(limit) = limit {
+                    assert_eq!(task.state, TaskState::Failed);
+                    assert_eq!(task.usage.model_requests, limit);
+                    assert_eq!(task.error, Some(Error::TaskBudgetExceeded(
+                        TaskBudgetDimension::ModelRequests,
+                    )));
+                } else {
+                    assert_eq!(task.state, TaskState::AwaitingReview);
+                    assert_eq!(task.usage.model_requests, (natural + 1) as u64);
+                    assert!(task.completion.is_some());
+                }
+                client.shutdown().await.unwrap();
+            }
+        });
+    }
+
+    #[test]
     fn task_continues_until_bound_completion(natural in 1usize..4) {
         local(async move {
             let mut script = VecDeque::new();
@@ -92,10 +138,23 @@ fn local(future: impl std::future::Future<Output = ()>) {
         .block_on(tokio::task::LocalSet::new().run_until(future));
 }
 async fn fixture(script: VecDeque<Result<Vec<ModelEvent>>>) -> (Client, tempfile::TempDir, Id) {
-    let root = tempfile::tempdir().unwrap();
+    fixture_config(Config::demo(), script).await
+}
+
+async fn fixture_config(
+    config: Config,
+    script: VecDeque<Result<Vec<ModelEvent>>>,
+) -> (Client, tempfile::TempDir, Id) {
     let model: Rc<dyn Model> = Rc::new(ScriptedModel(RefCell::new(script)));
+    fixture_model(config, model).await
+}
+
+async fn fixture_model(
+    mut config: Config,
+    model: Rc<dyn Model>,
+) -> (Client, tempfile::TempDir, Id) {
+    let root = tempfile::tempdir().unwrap();
     let tools = Tools::default();
-    let mut config = Config::demo();
     config.agent.context_limit = 1_000_000;
     let client = start(
         config,
@@ -116,9 +175,83 @@ async fn fixture(script: VecDeque<Result<Vec<ModelEvent>>>) -> (Client, tempfile
         .unwrap();
     (client, root, agent)
 }
+
+/// 观察真实模型取消并确认future完成清理。
+struct CancellableModel {
+    entered: Rc<tokio::sync::Notify>,
+    drained: Rc<std::cell::Cell<bool>>,
+}
+
+impl Model for CancellableModel {
+    fn generate(
+        &self,
+        _: ModelRequest,
+        events: tokio::sync::mpsc::Sender<ModelEvent>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> LocalFuture<Result<()>> {
+        let entered = self.entered.clone();
+        let drained = self.drained.clone();
+        Box::pin(async move {
+            events
+                .send(ModelEvent::Text("等待取消".into()))
+                .await
+                .map_err(|_| Error::Interrupted)?;
+            entered.notify_one();
+            cancel.cancelled().await;
+            drained.set(true);
+            Err(Error::Cancelled)
+        })
+    }
+}
+
+#[tokio::test]
+async fn unlimited_steps_still_cancel_and_drain_real_model() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut config = Config::demo();
+            config.max_steps = None;
+            let entered = Rc::new(tokio::sync::Notify::new());
+            let drained = Rc::new(std::cell::Cell::new(false));
+            let (client, _root, agent) = fixture_model(
+                config,
+                Rc::new(CancellableModel {
+                    entered: entered.clone(),
+                    drained: drained.clone(),
+                }),
+            )
+            .await;
+            let task = client
+                .command(Command::StartTask {
+                    agent,
+                    title: "取消无限执行".into(),
+                    acceptance: "等待真实回收".into(),
+                    budget: TaskBudget::default(),
+                    blocks: vec![],
+                })
+                .await
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), entered.notified())
+                .await
+                .unwrap();
+            let revision = client.snapshot().await.unwrap().tasks[&task].revision;
+            client
+                .command(Command::Cancel {
+                    task,
+                    revision,
+                    cascade: true,
+                })
+                .await
+                .unwrap();
+            let snapshot = wait(&client, task).await;
+            assert_eq!(snapshot.tasks[&task].state, TaskState::Cancelled);
+            assert!(drained.get());
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}
 async fn wait(client: &Client, task: Id) -> Snapshot {
     let mut events = client.subscribe();
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
             if snapshot.tasks[&task].state.terminal()
@@ -133,6 +266,23 @@ async fn wait(client: &Client, task: Id) -> Snapshot {
             events.recv().await.unwrap();
         }
     })
-    .await
-    .unwrap()
+    .await;
+    match result {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            let snapshot = client.snapshot().await.unwrap();
+            let task = &snapshot.tasks[&task];
+            panic!(
+                "{error}: state={:?}, usage={:?}, error={:?}, active={:?}",
+                task.state,
+                task.usage,
+                task.error,
+                snapshot
+                    .agents
+                    .values()
+                    .map(|agent| agent.current)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
 }

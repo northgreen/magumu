@@ -58,13 +58,13 @@ proptest! {
             \"system_prompt\":\"r\"}}],\"providers\":[],}}"));
         write(&choice.project.join(".magumu/config.jsonc"), "invalid");
         write(&choice.project.join(".magumu/keys.jsonc"), "invalid");
-        prop_assert_eq!(load_config(&choice).unwrap().config.max_steps, steps);
+        prop_assert_eq!(load_config(&choice).unwrap().config.max_steps, Some(steps));
         prop_assert!(load_keymap(None, &choice.directories).is_ok());
         write(&plain, "{}");
         let error = load_config(&choice).unwrap_err();
         prop_assert!(error.to_string().contains("ambiguous config.jsonc"));
         choice.explicit = Some(global.clone());
-        prop_assert_eq!(load_config(&choice).unwrap().config.max_steps, steps);
+        prop_assert_eq!(load_config(&choice).unwrap().config.max_steps, Some(steps));
         choice.explicit = None;
         fs::remove_file(plain).unwrap();
         choice.project_trusted = true;

@@ -15,7 +15,7 @@ proptest! {
         let json = value.to_string();
         let jsonc = format!("/*中😀*/{},//尾\r\n}}", &json[..json.len()-1]);
         let parsed = Config::parse(&jsonc).unwrap();
-        prop_assert_eq!(parsed.max_steps, steps);
+        prop_assert_eq!(parsed.max_steps, Some(steps));
         prop_assert_eq!(serde_json::to_value(parsed).unwrap(), value);
         prop_assert!(Config::parse_document(&jsonc).is_err());
         prop_assert!(Config::parse_document(&json).is_ok());

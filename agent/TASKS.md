@@ -14,7 +14,8 @@ Run 的数字调度索引 `task` 仅用于解析所属执行记录，消费者�
 
 任务的 `budget` 在接受创建时冻结，包含四项可选正整数：
 
-- `max_model_requests`：默认采用当前 `max_steps`，内置默认值 32
+- `max_model_requests`：默认采用当前 `max_steps`，内置默认值 32；
+  `max_steps: null`使新任务的默认请求次数无限，显式正整数预算优先
 - `max_input_tokens`：累计输入 token 准入上限
 - `max_output_tokens`：累计输出 token 预留上限
 - `max_tool_calls`：模型提交的工具调用上限，包含完成及失败调用

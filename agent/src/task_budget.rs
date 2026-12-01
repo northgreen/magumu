@@ -32,9 +32,11 @@ pub struct TaskBudget {
     pub max_tool_calls: Option<u64>,
 }
 impl TaskBudget {
-    /// 只在可信创建边缘补入有限默认请求次数。
-    pub(crate) fn freeze(mut self, max_steps: usize) -> Result<Self> {
-        self.max_model_requests.get_or_insert(max_steps as u64);
+    /// 创建时冻结默认请求次数；无限轮次保持无上限，显式预算优先。
+    pub(crate) fn freeze(mut self, max_steps: Option<usize>) -> Result<Self> {
+        self.max_model_requests = self
+            .max_model_requests
+            .or(max_steps.map(|steps| steps as u64));
         if [
             self.max_model_requests,
             self.max_input_tokens,

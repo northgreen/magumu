@@ -166,9 +166,11 @@ impl Engine {
                 .snapshot
                 .tasks
                 .get(&task)
-                .and_then(|task| task.budget.max_model_requests)
-                .and_then(|steps| usize::try_from(steps).ok())
-                .unwrap_or(self.config.max_steps),
+                .map_or(self.config.max_steps, |task| {
+                    task.budget
+                        .max_model_requests
+                        .and_then(|steps| usize::try_from(steps).ok())
+                }),
             cancel,
             stop,
         };

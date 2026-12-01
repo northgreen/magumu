@@ -131,7 +131,7 @@ wire_struct!(interjection, Interjection, "agent.interjection", version = 2, {
 use crate::subagent::Domain;
 wire_struct!(subagent_domain, Domain, "agent.subagent_domain", {
     parent_run: Id, run: Id, task: Id, agent: Agent, depth: usize, drained: bool,
-    max_steps: usize,
+    max_steps: Option<usize>,
 });
 wire_struct!(snapshot, Snapshot, "agent.snapshot", version = 5, {
     internal_executions: BTreeMap<Id, Execution>,

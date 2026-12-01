@@ -137,6 +137,10 @@ RequestRecord.tools以Arc切片共享已冻结工具Schema，Actor/Journal快照
 
 ## 不变量
 
+max_steps省略默认Some(32)，null为None无限循环；Worker按可选剩余次数
+执行且保持取消边界。新任务默认请求预算继承该值，已有持久预算保持原值；
+子域省略/null继承父上限，显式正整数只能收紧，协议携带可选上限。
+
 普通正文通过 `Command::SendMessage` 创建 `ConversationTurn`，由原 Scheduler
 消费 Agent 队列并启动 Worker。`Snapshot.turns` 独立保存轮次事实，`tasks`
 只由显式任务入口创建。`Execution` 是两种主体共用的输入、归属和租约记录；

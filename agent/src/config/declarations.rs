@@ -84,10 +84,10 @@ pub struct AgentSettings {
     #[serde(default = "parallel")]
     #[schemars(range(min = 1))]
     pub max_per_model: usize,
-    /// 每个 Run 的最大模型循环步数；修改需要重启。
+    /// 每个 Run 的最大模型循环步数；省略为32，null无限，修改需要重启。
     #[serde(default = "steps")]
     #[schemars(range(min = 1))]
-    pub max_steps: usize,
+    pub max_steps: Option<usize>,
     /// 内部子 Run 并发与嵌套限制，复用父级权限及核心预算服务。
     #[serde(default)]
     pub subagents: crate::subagent::Settings,
@@ -135,7 +135,7 @@ impl AgentSettings {
         self.subagents.validate()?;
         if self.max_agents == 0
             || self.max_per_model == 0
-            || self.max_steps == 0
+            || self.max_steps == Some(0)
             || self
                 .output_reserve
                 .checked_add(1024)
@@ -284,8 +284,8 @@ fn budget() -> usize {
 fn output() -> usize {
     4096
 }
-fn steps() -> usize {
-    32
+fn steps() -> Option<usize> {
+    Some(32)
 }
 
 fn demo_roles() -> Vec<Role> {

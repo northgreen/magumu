@@ -46,7 +46,8 @@ Journal 原文与原信封始终完整保存。
 ## 内部 subagent
 
 `subagent` 工具显式选择 `role`、`model`、`tools`、`prompt`，可指定收紧的
-`max_steps`。子任务拥有独立主体、Session、Task、Run、上下文和资源作用域，
+`max_steps`。省略或null继承父上限，父级无限时可指定有限正整数。
+子任务拥有独立主体、Session、Task、Run、上下文和资源作用域，
 仅保存在内部子域，整个运行期间全局 agent 目录保持原样。
 
 工具能力取父冻结工具与所选角色的交集，并受父字段权限和实时授权约束。

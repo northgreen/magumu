@@ -50,6 +50,22 @@ fn owner_schema_and_flattened_root_share_every_field_annotation() {
 }
 
 #[test]
+fn unlimited_max_steps_matches_schema_and_root() {
+    let definition = Definition::typed::<AgentSettings>("agent")
+        .unwrap()
+        .compile()
+        .unwrap();
+    let mut document = agent_document();
+    document["max_steps"] = Value::Null;
+    let owner: AgentSettings = definition.decode(document.clone()).unwrap();
+    owner.validate().unwrap();
+    assert_eq!(owner.max_steps, None);
+    let root = Config::parse(&document.to_string()).unwrap();
+    assert_eq!(root.max_steps, None);
+    assert!(serde_json::to_value(root).unwrap()["max_steps"].is_null());
+}
+
+#[test]
 fn owner_serde_and_schema_defaults_match_demo_and_root() {
     let definition = Definition::typed::<AgentSettings>("agent")
         .unwrap()
@@ -79,7 +95,10 @@ fn owner_serde_and_schema_defaults_match_demo_and_root() {
         schema["properties"]["max_per_model"]["default"],
         demo.max_per_model
     );
-    assert_eq!(schema["properties"]["max_steps"]["default"], demo.max_steps);
+    assert_eq!(
+        schema["properties"]["max_steps"]["default"],
+        json!(demo.max_steps)
+    );
     assert_eq!(
         schema["properties"]["compression_timeout_ms"]["default"],
         30_000

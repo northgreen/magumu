@@ -394,7 +394,10 @@ impl Worker {
             return super::external::run(self).await;
         }
         let mut seen_calls = std::collections::BTreeSet::new();
-        for _ in 0..self.max_steps {
+        let mut remaining = self.max_steps;
+        // None持续执行，有限配额逐轮扣减；取消仍在每轮边界检查。
+        while remaining.is_none_or(|steps| steps > 0) {
+            remaining = remaining.map(|steps| steps - 1);
             crate::resources::boundary(self).await?;
             if self.cancel.is_cancelled() || self.stop.is_cancelled() {
                 return Err(Error::Cancelled);

@@ -3,7 +3,7 @@ use super::*;
 
 fn task(id: Id, state: TaskState) -> Task {
     Task {
-        budget: crate::TaskBudget::default().freeze(32).unwrap(),
+        budget: crate::TaskBudget::default().freeze(Some(32)).unwrap(),
         usage: crate::TaskUsage::default(),
         completion: None,
         acceptance: "scope".into(),
