@@ -260,20 +260,11 @@ async fn exercise() {
         };
         assert!(expanded.ends_with(body));
         assert!(expanded.contains("@literal  λ"));
-        let task = client
-            .command(Command::CreateTask {
-                title: expanded.clone(),
-                acceptance: "User acceptance required".into(),
-                parent: None,
-                dependencies: vec![],
-            })
-            .await
-            .unwrap();
-        client
-            .command(Command::Assign {
-                task,
+        let turn = client
+            .command(Command::SendMessage {
                 agent,
-                revision: 0,
+                text: expanded.clone(),
+                blocks: vec![],
             })
             .await
             .unwrap();
@@ -297,14 +288,32 @@ async fn exercise() {
                 .any(|m| m["role"] == "user"
                     && m["content"].as_str().is_some_and(|s| s.contains(&expanded)))
         );
+        assert_eq!(
+            request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|message| {
+                    message["role"] == "user"
+                        && message["content"].as_str() == Some(expanded.as_str())
+                })
+                .unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .as_bytes(),
+            expanded.as_bytes()
+        );
         let mut events = client.subscribe();
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let snapshot = client.snapshot().await.unwrap();
-                match snapshot.tasks[&task].state {
-                    TaskState::AwaitingReview => break,
+                match snapshot.turns[&turn].execution.state {
+                    TaskState::Completed => break,
                     TaskState::Failed => {
-                        panic!("HTTP task failed: {:?}", snapshot.tasks[&task].error)
+                        panic!(
+                            "HTTP turn failed: {:?}",
+                            snapshot.turns[&turn].execution.error
+                        )
                     }
                     _ => {
                         events.recv().await.unwrap();

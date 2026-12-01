@@ -54,34 +54,26 @@ async fn respond(stream: &mut TcpStream) {
     stream.write_all(headers.as_bytes()).await.unwrap();
     stream.write_all(body.as_bytes()).await.unwrap();
 }
-async fn assign(client: &Client, agent: Id, title: &str) -> Id {
-    let task = client
-        .command(Command::CreateTask {
-            title: title.into(),
-            acceptance: "TASK_ACCEPTANCE_DATA".into(),
-            parent: None,
-            dependencies: vec![],
-        })
-        .await
-        .unwrap();
+async fn send_message(client: &Client, agent: Id, text: &str) -> Id {
     client
-        .command(Command::Assign {
-            task,
+        .command(Command::SendMessage {
             agent,
-            revision: 0,
+            text: text.into(),
+            blocks: vec![],
         })
         .await
-        .unwrap();
-    task
+        .unwrap()
 }
-async fn completed(client: &Client, task: Id) -> Snapshot {
+async fn completed(client: &Client, turn: Id) -> Snapshot {
     let mut events = client.subscribe();
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let snapshot = client.snapshot().await.unwrap();
-            match snapshot.tasks[&task].state {
-                TaskState::AwaitingReview => return snapshot,
-                TaskState::Failed => panic!("task failed: {:?}", snapshot.tasks[&task].error),
+            match snapshot.turns[&turn].execution.state {
+                TaskState::Completed => return snapshot,
+                TaskState::Failed => {
+                    panic!("turn failed: {:?}", snapshot.turns[&turn].execution.error)
+                }
                 _ => {
                     events.recv().await.unwrap();
                 }
@@ -222,7 +214,7 @@ async fn default_request() {
         .unwrap()
         .request
         .unwrap();
-    let task = assign(&client, agent, "默认角色的运行数据").await;
+    let turn = send_message(&client, agent, "默认角色的运行数据").await;
     let request = tokio::time::timeout(Duration::from_secs(15), received)
         .await
         .unwrap()
@@ -240,7 +232,7 @@ async fn default_request() {
         assert!(runtime.contains(value));
     }
     assert!(runtime.contains(project.to_str().unwrap()));
-    completed(&client, task).await;
+    completed(&client, turn).await;
     server.await.unwrap();
     client.shutdown().await.unwrap();
     app.shutdown().await.unwrap();
@@ -409,7 +401,7 @@ async fn actual_requests(file_role: bool) {
         .await
         .unwrap();
     let preview_system = &preview.request.as_ref().unwrap().messages[0].content;
-    let first_task = assign(&client, agent, "TASK_DATA_ONLY").await;
+    let first_turn = send_message(&client, agent, "TASK_DATA_ONLY").await;
     // 触发并断言：首请求停在服务端，核对 system/role/task 的实际线上位置。
     let first = tokio::time::timeout(Duration::from_secs(15), requests.recv())
         .await
@@ -457,12 +449,19 @@ async fn actual_requests(file_role: bool) {
     assert!(!old_system.contains("[ctx_expand 能力指导]"));
     assert!(!old_system.contains("TASK_DATA_ONLY"));
     assert!(!old_system.contains("GLOBAL_APPEND_SHADOWED"));
-    assert!(
-        first["messages"].as_array().unwrap().last().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("TASK_DATA_ONLY")
-    );
+    let user = first["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| {
+            message["role"] == "user"
+                && message["content"].as_str() == Some("TASK_DATA_ONLY")
+        })
+        .unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(user.contains("TASK_DATA_ONLY"));
+    assert_eq!(user.as_bytes(), b"TASK_DATA_ONLY");
     let scope = app
         .scope(
             "source_test",
@@ -487,11 +486,11 @@ async fn actual_requests(file_role: bool) {
         2
     );
     release.send(()).unwrap();
-    let old_snapshot = completed(&client, first_task).await;
+    let old_snapshot = completed(&client, first_turn).await;
     let old_run = old_snapshot
         .runs
         .values()
-        .find(|run| run.task == first_task)
+        .find(|run| run.subject == ExecutionSubject::ConversationTurn(first_turn))
         .unwrap();
     assert_eq!(old_run.requests[0].system_prompt, old_system);
     let provenance = old_run.requests[0].instructions.as_ref().unwrap();
@@ -524,7 +523,7 @@ async fn actual_requests(file_role: bool) {
             .iter()
             .any(|source| source.path.ends_with("AGENTS.md"))
     );
-    let second_task = assign(&client, agent, "SECOND_DATA").await;
+    let second_turn = send_message(&client, agent, "SECOND_DATA").await;
     let second = requests.recv().await.unwrap();
     let new_system = second["messages"][0]["content"]
         .as_str()
@@ -534,11 +533,11 @@ async fn actual_requests(file_role: bool) {
     assert_eq!(new_system.matches(RUNTIME_RULES).count(), 1);
     assert!(!new_system.contains("GLOBAL_OLD"));
     assert!(!new_system.contains("instruction snapshot generation="));
-    let second_snapshot = completed(&client, second_task).await;
+    let second_snapshot = completed(&client, second_turn).await;
     let second_record = &second_snapshot
         .runs
         .values()
-        .find(|run| run.task == second_task)
+        .find(|run| run.subject == ExecutionSubject::ConversationTurn(second_turn))
         .unwrap()
         .requests[0];
     assert_eq!(second_record.instructions.as_ref().unwrap().generation, 2);
@@ -604,7 +603,7 @@ async fn actual_requests(file_role: bool) {
             .kind,
         SourceErrorKind::InvalidEncoding
     );
-    let third_task = assign(&client, agent, "THIRD_DATA").await;
+    let third_turn = send_message(&client, agent, "THIRD_DATA").await;
     let third = requests.recv().await.unwrap();
     assert!(
         third["messages"].as_array().unwrap().last().unwrap()["content"]
@@ -616,11 +615,11 @@ async fn actual_requests(file_role: bool) {
         third["messages"][0]["content"].as_str().unwrap(),
         new_system
     );
-    let final_snapshot = completed(&client, third_task).await;
+    let final_snapshot = completed(&client, third_turn).await;
     let third_record = &final_snapshot
         .runs
         .values()
-        .find(|run| run.task == third_task)
+        .find(|run| run.subject == ExecutionSubject::ConversationTurn(third_turn))
         .unwrap()
         .requests[0];
     assert_eq!(
@@ -638,7 +637,7 @@ async fn actual_requests(file_role: bool) {
         final_snapshot
             .runs
             .values()
-            .find(|r| r.task == first_task)
+            .find(|r| r.subject == ExecutionSubject::ConversationTurn(first_turn))
             .unwrap()
             .requests[0]
             .system_prompt,
@@ -653,7 +652,7 @@ async fn actual_requests(file_role: bool) {
             })
             .await
             .unwrap();
-        let task = assign(&client, agent, "MIRROR_DATA").await;
+        let turn = send_message(&client, agent, "MIRROR_DATA").await;
         let mirrored = requests.recv().await.unwrap();
         assert_eq!(
             mirrored["messages"][0]["content"].as_str().unwrap(),
@@ -665,7 +664,7 @@ async fn actual_requests(file_role: bool) {
                 .unwrap()
                 .contains("mirror")
         );
-        completed(&client, task).await;
+        completed(&client, turn).await;
         client
             .command(Command::ChangeModel {
                 agent,
@@ -687,7 +686,7 @@ async fn actual_requests(file_role: bool) {
         })
         .await
         .unwrap();
-    let fourth_task = assign(&client, other_agent, "OTHER_TASK_DATA").await;
+    let fourth_turn = send_message(&client, other_agent, "OTHER_TASK_DATA").await;
     let fourth = requests.recv().await.unwrap();
     let other_system = fourth["messages"][0]["content"].as_str().unwrap();
     assert!(other_system.contains("GLOBAL_NEW"));
@@ -703,7 +702,7 @@ async fn actual_requests(file_role: bool) {
         "GLOBAL_MODEL_SHADOWED"
     }));
     assert!(!other_system.contains("PROJECT_MODEL_LAYER"));
-    completed(&client, fourth_task).await;
+    completed(&client, fourth_turn).await;
     // 回收：先关闭短 Scope，再等待应用组件和本地服务全部退出。
     scope.close().await.unwrap();
     locale_scope.close().await.unwrap();
@@ -740,13 +739,13 @@ async fn actual_requests(file_role: bool) {
         restored,
     )
     .unwrap();
-    let restored_task = assign(&restored_client, agent, "RESTORED_DATA").await;
+    let restored_turn = send_message(&restored_client, agent, "RESTORED_DATA").await;
     let restored_request = requests.recv().await.unwrap();
     let restored_system = restored_request["messages"][0]["content"].as_str().unwrap();
     assert_eq!(restored_system.matches(RUNTIME_RULES).count(), 1);
     assert!(restored_system.contains("ROLE_SECTION"));
     assert!(restored_system.contains(expected_model_layer));
-    let restored_snapshot = completed(&restored_client, restored_task).await;
+    let restored_snapshot = completed(&restored_client, restored_turn).await;
     assert_eq!(
         restored_snapshot.runs[&old_run.id].requests[0].system_prompt,
         old_system
@@ -782,7 +781,7 @@ async fn verify_skill_revocation(
         .unwrap()
         .unwrap_err();
     assert_eq!(denied.kind, SourceErrorKind::OutsideTrustedRoot);
-    let task = assign(client, agent, "AFTER_SKILL_TRUST_REVOCATION").await;
+    let turn = send_message(client, agent, "AFTER_SKILL_TRUST_REVOCATION").await;
     let request = requests.recv().await.unwrap();
     let system = request["messages"][0]["content"].as_str().unwrap();
     assert!(system.contains("GLOBAL_SKILL_METADATA"));
@@ -793,7 +792,7 @@ async fn verify_skill_revocation(
             .get("tools")
             .is_none_or(|tools| tools.as_array().is_some_and(Vec::is_empty))
     );
-    completed(client, task).await;
+    completed(client, turn).await;
 }
 
 /// 同一生产适配器必须同时保留投影、旧原文恢复、字面检索和指令来源。
