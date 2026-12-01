@@ -5,6 +5,8 @@ use crate::document::DocumentLine;
 pub const INTERFACE: &str = "ui.syntax/v1";
 /// 官方组件的空名义输入身份。
 pub const INPUTS: &str = "ui.official_syntax.inputs/v1";
+/// 单块源码的 UTF-8 字节上限；超限正文由宿主完整呈现为纯文本。
+pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
 
 /// 一次冻结的代码着色请求，正文始终完整保留。
 #[derive(Clone, composition_compat::ComponentValue, composition_compat::PortableValue)]
@@ -18,9 +20,9 @@ pub struct Request {
     pub live: bool,
 }
 impl Request {
-    /// 只约束传输和语言身份；实现自身保留原 64KiB 高亮预算。
+    /// 在组件准入边界约束源码解析预算和语言身份。
     pub fn validate(&self) -> composition_compat::Result<()> {
-        if self.source.len() > 8 * 1024 * 1024 || self.language.len() > 128 {
+        if self.source.len() > MAX_SOURCE_BYTES || self.language.len() > 128 {
             return Err(composition_compat::Error::InvalidOperation(
                 "语法请求超过预算".into(),
             ));

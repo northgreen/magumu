@@ -125,7 +125,7 @@ pub(crate) fn code_with(engine: &RefCell<Engine>, source: &str, name: &str) -> V
         return plain();
     };
     // 一次代码块最多64KiB；超出只降级着色，不能裁掉源码或阻塞输入线程长时间解析
-    if source.len() > 65_536 {
+    if source.len() > magumu_tool_presenter::syntax::MAX_SOURCE_BYTES {
         return plain();
     }
     {

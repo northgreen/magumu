@@ -114,7 +114,7 @@ pub(crate) async fn prepare(
     parent: &composition_compat::GuestContext,
     sources: &[super::Source],
 ) -> magumu_agent::Result<(String, Snapshot)> {
-    use magumu_tool_presenter::syntax::{INTERFACE, Request, SyntaxClient};
+    use magumu_tool_presenter::syntax::{INTERFACE, MAX_SOURCE_BYTES, Request, SyntaxClient};
     let provider = application.provider(INTERFACE).await.map_err(foreign)?;
     let owners: Vec<_> = sources
         .iter()
@@ -142,6 +142,10 @@ pub(crate) async fn prepare(
             .await
             .map_err(foreign)?;
         for (source, language, live) in requests {
+            // 解析预算外的单块留给完整纯文本回退，避免跨 ABI 传输超限正文。
+            if source.len() > MAX_SOURCE_BYTES {
+                continue;
+            }
             let key = (source.clone(), language.clone(), live);
             if let Some(lines) = cached(&owners, &identity, &key) {
                 results.insert(key, lines);
@@ -209,4 +213,124 @@ fn fences(sources: Vec<(String, bool)>) -> Vec<(String, String, bool)> {
 }
 fn foreign(error: impl std::fmt::Display) -> magumu_agent::Error {
     magumu_agent::Error::Protocol(format!("语法组件：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use magumu_tool_presenter::syntax::{INTERFACE, MAX_SOURCE_BYTES, Request};
+
+    fn chinese_source(bytes: usize) -> String {
+        let mut source = String::from("fn main() {}\n");
+        let line = "// 中文源文\n";
+        source.push_str(&line.repeat((bytes - source.len() - 1) / line.len()));
+        source.push_str(&" ".repeat(bytes - source.len() - 1));
+        source.push('\n');
+        assert_eq!(source.len(), bytes);
+        source
+    }
+
+    #[test]
+    fn syntax_admission_uses_utf8_bytes_inclusively() {
+        for bytes in [MAX_SOURCE_BYTES - 1, MAX_SOURCE_BYTES, MAX_SOURCE_BYTES + 1] {
+            let request = Request {
+                source: chinese_source(bytes),
+                language: "rust".into(),
+                live: false,
+            };
+            assert!(request.source.chars().count() < bytes);
+            if bytes <= MAX_SOURCE_BYTES {
+                request.validate().unwrap();
+            } else {
+                assert!(matches!(
+                    request.validate(),
+                    Err(composition_compat::Error::InvalidOperation(_))
+                ));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn prepare_skips_oversized_fences_and_preserves_full_source_mapping() {
+        tokio::task::LocalSet::new()
+            .run_until(check_prepare_source_budget())
+            .await;
+    }
+
+    async fn check_prepare_source_budget() {
+        let application = composition_host::Application::new();
+        application.start().await.unwrap();
+        // 正式实现会拒绝超限请求；prepare 必须在调用客户端前完成分流。
+        application
+            .install::<magumu_syntax_engine::Syntax>(magumu_syntax_engine::SyntaxInputs {})
+            .await
+            .unwrap();
+        let root = application
+            .scope_root("syntax-budget-test", vec![INTERFACE.into()])
+            .await
+            .unwrap();
+        for bytes in [
+            MAX_SOURCE_BYTES - 1,
+            MAX_SOURCE_BYTES,
+            MAX_SOURCE_BYTES + 1,
+            composition_native::codec::MAX_STRING_BYTES + 1,
+        ] {
+            for live in [false, true] {
+                let source = chinese_source(bytes);
+                let text = format!("```rust\n{source}{}", if live { "" } else { "```\n" });
+                let owner = super::super::new_owner();
+                let sources = [
+                    super::super::Source {
+                        owner,
+                        text: text.clone(),
+                        live,
+                        run: None,
+                    },
+                    super::super::Source {
+                        owner,
+                        text: "```rust\nfn small() {}\n```\n".into(),
+                        live: false,
+                        run: None,
+                    },
+                ];
+                let (_, snapshot) = prepare(&application, &root.context(), &sources)
+                    .await
+                    .unwrap();
+                assert!(snapshot.contains_key(&("fn small() {}\n".into(), "rust".into(), false)));
+                let highlighted = snapshot.get(&(source.clone(), "rust".into(), live));
+                assert_eq!(highlighted.is_some(), bytes <= MAX_SOURCE_BYTES);
+                if let Some(lines) = highlighted {
+                    assert!(lines.iter().flat_map(|line| &line.spans).any(|span| {
+                        span.style
+                            .groups
+                            .iter()
+                            .any(|group| group == "syntax.keyword")
+                    }));
+                }
+                assert_source_mapping(snapshot, &text, &source, live);
+                release_owner(owner);
+            }
+        }
+        root.close().await.unwrap();
+        application.shutdown().await.unwrap();
+    }
+
+    fn assert_source_mapping(snapshot: Snapshot, text: &str, source: &str, live: bool) {
+        let blocks = with_snapshot(snapshot, || super::super::render_mode(text, live));
+        let lines: Vec<_> = blocks
+            .iter()
+            .flat_map(|block| block.source_lines())
+            .filter(|line| line.raw_source.is_some())
+            .collect();
+        assert_eq!(lines.len(), source.lines().count());
+        let mut offset = "```rust\n".len();
+        for (line, expected) in lines.iter().zip(source.lines()) {
+            let raw = line.raw_source.as_ref().unwrap();
+            assert_eq!(line.to_string(), expected);
+            assert_eq!(raw.range, offset..offset + expected.len());
+            assert_eq!(&raw.text[raw.range.clone()], expected);
+            offset += expected.len() + 1;
+        }
+        assert_eq!(offset, "```rust\n".len() + source.len());
+    }
 }
