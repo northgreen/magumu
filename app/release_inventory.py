@@ -248,9 +248,10 @@ def library_name(name):
     return "lib" + name + ".so"
 
 
-def assemble(root, artifacts, generated, stage):
+def assemble(root, artifacts, generated, stage, specification=None):
     """从唯一发布规格装配二进制、模块与资源。"""
-    specification = read_json(root / "app/distribution.json")
+    if specification is None:
+        specification = read_json(root / "app/distribution.json")
     suffix = ".exe" if sys.platform == "win32" else ""
     for name in specification["binaries"]:
         copy_resource(artifacts / (name + suffix), stage / (name + suffix))

@@ -30,6 +30,12 @@ impl Reader {
             Err(crate::distribution::Error::NotInstalled(_)) => return Ok(None),
             Err(error) => return Err(configuration(error)),
         };
+        if !installation
+            .module_names()
+            .any(|name| name == "magumu_document_formats_module")
+        {
+            return Ok(None);
+        }
         let artifact = installation
             .module("magumu_document_formats_module")
             .map_err(configuration)?;

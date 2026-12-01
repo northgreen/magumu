@@ -23,6 +23,8 @@ mod keys;
 pub mod localization;
 /// 统一提醒与平台投递状态。
 pub mod notifications;
+/// 安全启动时的项目来源审批界面。
+pub mod project_trust;
 mod vim;
 mod which_key;
 pub use keys::key_action;

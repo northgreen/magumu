@@ -157,6 +157,9 @@ impl Manager {
         let Some(installation) = installation()? else {
             return Ok(false);
         };
+        if !installation.module_names().any(|name| name == module) {
+            return Ok(false);
+        }
         let artifact = installation
             .module(module)
             .map_err(|error| Error::Configuration(error.to_string()))?;

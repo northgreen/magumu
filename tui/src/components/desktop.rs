@@ -182,6 +182,10 @@ impl DesktopSession {
     ) {
         self.state.borrow_mut().image_store = Some(store);
     }
+    /// 在首帧前注入可信宿主的项目来源状态。
+    pub fn configure_project_trust(&self, status: String) {
+        self.state.borrow_mut().project_trust = status;
+    }
     /// 可信宿主在挂载终端前提交显示预算；普通Surface没有原图读取能力。
     pub fn configure_images(
         &self,

@@ -161,6 +161,8 @@ pub struct Ui {
     >,
     /// 状态提示，不代表命令已提交成功
     pub message: String,
+    /// 宿主冻结的项目来源信任状态，持续显示在顶栏。
+    pub(crate) project_trust: String,
     /// UI退出请求标记
     pub quitting: bool,
     /// 宿主是否启用自动任务分配
@@ -646,6 +648,7 @@ impl Ui {
             default_role: None,
             auto_assign: false,
             context_status: None,
+            project_trust: String::new(),
             vcs_status: crate::components::vcs_status::Cache::default(),
             embedded_terminal: Default::default(),
         }

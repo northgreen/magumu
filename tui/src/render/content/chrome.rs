@@ -42,7 +42,7 @@ fn header(ui: &Ui) -> Vec<Line<'static>> {
     vec![
         row(
             vec![
-                span(" MAGUMU ".into(), "ui.mode"),
+                span(format!(" MAGUMU {} ", ui.project_trust), "ui.mode"),
                 span(
                     format!(
                         " {} ",

@@ -77,6 +77,8 @@ async fn run() -> Result<()> {
     let mut discovery_cache = None;
     let mut config_path = None;
     let mut trust_project = false;
+    let mut restrict_project = false;
+    let mut review_project = false;
     let mut trust_components = Vec::new();
     let mut requested_model = None;
     let mut config_sources = false;
@@ -113,6 +115,8 @@ async fn run() -> Result<()> {
                 })?))
             }
             "--trust-project" => trust_project = true,
+            "--restrict-project" => restrict_project = true,
+            "--review-project" => review_project = true,
             "--model" => {
                 let value = args
                     .next()
@@ -185,6 +189,7 @@ async fn run() -> Result<()> {
                     "--acp-stdio：ACP v1独占stdio，无TUI；cwd限制到workspace\n",
                     "--external-agent 名称：明确启动受信外部stdio Agent\n",
                     "[--prompt TEXT] [--trust-project]\n",
+                    "--review-project：重新审查；--restrict-project：撤销并保持受限\n",
                     "--trust-component 清单.json：明确持久批准full_product权限\n",
                     "来源：--config-sources · --instruction-sources（查询后退出）\n",
                     "配置：显式 --config > MAGUMU_CONFIG；否则全局与可信项目分层\n",
@@ -214,7 +219,47 @@ async fn run() -> Result<()> {
     if config_path.is_none() && std::env::var_os("MAGUMU_CONFIG").is_none() {
         sources::migration::require_migration(&directories.config)?;
     }
-    let project = ProjectScope::discover(&workspace, &workspace, trust_project)?;
+    let mut project = ProjectScope::discover(&workspace, &workspace, false)?;
+    let review = sources::trust::Review::inspect(&project, &directories.state)?;
+    if restrict_project && trust_project {
+        return Err(Error::Configuration(
+            "--restrict-project 与 --trust-project 互斥".into(),
+        ));
+    }
+    let decision = if restrict_project {
+        review.revoke()?;
+        magumu_tui::project_trust::Decision::Restricted
+    } else if trust_project {
+        magumu_tui::project_trust::Decision::Once
+    } else if review.remembered && !review_project {
+        magumu_tui::project_trust::Decision::Remember
+    } else if headless
+        || acp_stdio
+        || model_command.is_some()
+        || config_sources
+        || instruction_sources
+    {
+        magumu_tui::project_trust::Decision::Restricted
+    } else {
+        magumu_tui::project_trust::confirm(
+            &project.workspace.display().to_string(),
+            &review.changes,
+        )?
+    };
+    trust_project = decision != magumu_tui::project_trust::Decision::Restricted;
+    if review_project && !trust_project {
+        review.revoke()?;
+    }
+    project.trusted = trust_project;
+    if trust_project {
+        review.verify(&project)?;
+    }
+    let trust_status = match decision {
+        magumu_tui::project_trust::Decision::Once => "项目：仅本次信任",
+        magumu_tui::project_trust::Decision::Remember => "项目：已审查 worktree",
+        magumu_tui::project_trust::Decision::Restricted => "项目：受限",
+    };
+    eprintln!("{trust_status} · {}", project.workspace.display());
     if trust_project {
         sources::migration::require_migration(&project.root.join(".magumu"))?;
     }
@@ -227,6 +272,9 @@ async fn run() -> Result<()> {
     };
     let compilation = composition_config::CompilationScope::enter();
     let loaded = sources::load_config(&selection)?;
+    if trust_project {
+        review.verify(&project)?;
+    }
     // 与编辑器导出使用同一Schema；任何业务组件、日志或维护任务启动前完成。
     configuration::discovery::catalog(&loaded.document)?
         .compile()?
@@ -604,6 +652,7 @@ async fn run() -> Result<()> {
                     ui.configure_images(images)?;
                     ui.configure_terminal(terminal).await?;
                     ui.configure_localization(localization.language, localized_resources)?;
+                    ui.configure_project_trust(trust_status.into());
                     let started = std::time::Instant::now();
                     let parent = ui.owner_context();
                     manager.set_ui(parent.clone());
@@ -656,8 +705,15 @@ async fn run() -> Result<()> {
         }
         .await;
         outcome.and(background.shutdown().await)
-    }
-    .await;
+    };
+    let result = if trust_project {
+        tokio::select! {
+            result = result => result,
+            error = review.changed(&project) => Err(error),
+        }
+    } else {
+        result.await
+    };
     // MCP 的长请求先排空，再冻结 Application 的依赖图。
     let lsp_cleanup = match lsp_runtime {
         Some(runtime) => runtime.close().await,
@@ -681,6 +737,9 @@ async fn run() -> Result<()> {
         ),
     }
     drop(diagnostics);
+    if result.is_ok() && decision == magumu_tui::project_trust::Decision::Remember {
+        review.remember(&project)?;
+    }
     result
 }
 fn warn_legacy_state(directories: &UserDirectories) {
