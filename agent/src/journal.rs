@@ -318,7 +318,10 @@ mod tests {
         drop(journal);
         if omit_budget {
             let mut value = serde_json::to_value(&snapshot).unwrap();
-            value["tasks"]["2"].as_object_mut().unwrap().remove("budget");
+            value["tasks"]["2"]
+                .as_object_mut()
+                .unwrap()
+                .remove("budget");
             // 复现存档缺失字段，经真实Journal读取边界恢复。
             std::fs::write(&path, format!("{value}\n")).unwrap();
         }

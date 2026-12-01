@@ -454,8 +454,7 @@ async fn actual_requests(file_role: bool) {
         .unwrap()
         .iter()
         .find(|message| {
-            message["role"] == "user"
-                && message["content"].as_str() == Some("TASK_DATA_ONLY")
+            message["role"] == "user" && message["content"].as_str() == Some("TASK_DATA_ONLY")
         })
         .unwrap()["content"]
         .as_str()

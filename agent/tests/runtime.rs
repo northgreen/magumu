@@ -527,12 +527,10 @@ async fn empty_model_generation_fails_explicitly_instead_of_completing_silently(
         let a = agent(&client, root.path(), "reviewer").await;
         let t = send_message(&client, a, "hello").await;
         let s = wait(&client, t, |t| t.state == TaskState::Failed).await;
-        assert!(
-            matches!(
-                s.turns[&t].execution.error,
-                Some(Error::Protocol(ref text)) if text.contains("未返回文本"),
-            )
-        );
+        assert!(matches!(
+            s.turns[&t].execution.error,
+            Some(Error::Protocol(ref text)) if text.contains("未返回文本"),
+        ));
         client.shutdown().await.unwrap();
     }
 }
