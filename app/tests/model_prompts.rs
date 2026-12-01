@@ -1,6 +1,7 @@
 //! 模型层路径、优先级与信任边界；所有文件均位于临时目录。
 use composition_compat::ComponentValue;
 use magumu::sources::{model_prompts::ModelPrompts, *};
+use magumu_agent::RUNTIME_RULES;
 use magumu_agent::runtime_prompt::model_filename;
 use proptest::prelude::*;
 use std::{fs, path::Path};
@@ -99,7 +100,7 @@ fn override_is_relative_to_its_source_and_only_replaces_model_layer() {
     let body = prompt.assemble();
     assert!(body.contains("explicit model layer"));
     assert!(body.contains("role layer"));
-    assert!(body.contains("# 公共运行规范"));
+    assert!(body.contains(RUNTIME_RULES));
     assert!(!body.contains("[模型专属规则：gpt-4.1]"));
 }
 
@@ -139,6 +140,31 @@ fn unknown_model_and_null_use_automatic_selection() {
         .select(temp.path(), "p/alias", &declared.models[0].model)
         .unwrap();
     assert!(known.section.unwrap().source.starts_with("embedded:"));
+}
+
+#[test]
+fn prompt_file_schema_and_parser_share_strict_nullable_string_boundary() {
+    use magumu::configuration::discovery;
+    use serde_json::json;
+    let mut document = serde_json::to_value(magumu_agent::Config::demo()).unwrap();
+    document["providers"] = json!([{
+        "name": "p",
+        "adapter": "openai-chat-completions",
+        "endpoint": "http://127.0.0.1:9",
+        "models": [{"model": "gpt-4.1", "context_length": 32000}]
+    }]);
+    let catalog = discovery::catalog(&document).unwrap().compile().unwrap();
+    assert!(catalog.validate(&document).is_ok());
+    for value in [json!(null), json!("model-prompts/model.md")] {
+        document["providers"][0]["models"][0]["prompt_file"] = value;
+        catalog.validate(&document).unwrap();
+        magumu_agent::Config::parse(&document.to_string()).unwrap();
+    }
+    for value in [json!(""), json!(42), json!([]), json!({}), json!(true)] {
+        document["providers"][0]["models"][0]["prompt_file"] = value;
+        assert!(catalog.validate(&document).is_err());
+        assert!(magumu_agent::Config::parse(&document.to_string()).is_err());
+    }
 }
 
 #[cfg(unix)]

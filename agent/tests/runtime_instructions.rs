@@ -17,7 +17,7 @@ fn all_roles_share_identical_embedded_runtime_and_keep_their_authority() {
         let system = prompt.assemble();
         assert_eq!(prompt.host.len(), 1);
         assert_eq!(prompt.host[0].text, RUNTIME_RULES);
-        assert_eq!(system.matches("# 公共运行规范").count(), 1);
+        assert_eq!(system.matches(RUNTIME_RULES).count(), 1);
         assert!(system.starts_with(RUNTIME_RULES));
         assert!(system.contains(&role.system_prompt));
         assert!(!system.contains("generation="));

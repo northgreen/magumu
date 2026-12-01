@@ -135,6 +135,118 @@ async fn file_role_override_and_restored_journal_receive_one_shared_runtime() {
         .await;
 }
 
+/// 默认角色逐字沿用编译内嵌正文；角色与模型层只增补各自规则。
+#[tokio::test(flavor = "current_thread")]
+async fn default_role_keeps_entire_embedded_runtime_in_real_request() {
+    tokio::task::LocalSet::new()
+        .run_until(default_request())
+        .await;
+}
+
+async fn default_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let global = temp.path().join("global");
+    fs::create_dir_all(project.join(".git")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, received) = oneshot::channel();
+    let server = tokio::task::spawn_local(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        sender.send(read_request(&mut stream).await).unwrap();
+        respond(&mut stream).await;
+    });
+    let mut config = Config::demo();
+    config.agent.runtime_time = Some(std::time::UNIX_EPOCH);
+    config.providers = serde_json::from_value(serde_json::json!([{
+        "name": "default-provider",
+        "adapter": "openai-chat-completions",
+        "endpoint": endpoint,
+        "models": [{
+            "name": "coding",
+            "model": "gpt-4.1",
+            "context_length": 128000,
+            "output_reserve": 1024
+        }]
+    }]))
+    .unwrap();
+    let role = config.roles[0].clone();
+    let mut snapshot = ConfigSnapshot::demo();
+    snapshot.config = config.clone();
+    let store = InstructionStore::open(InstructionLoader {
+        global: global.clone(),
+        project: ProjectScope::discover(&project, &project, true).unwrap(),
+    })
+    .unwrap();
+    let app = Application::new();
+    app.start().await.unwrap();
+    install_prompt_host(&app, &global, &project, store, &snapshot).await;
+    let tools = Tools::in_application(app.clone());
+    let _registrations = tools.builtins().unwrap();
+    let http = HttpModel::new(&HttpModelSettings {
+        name: "default-provider/coding".into(),
+        endpoint,
+        model: "gpt-4.1".into(),
+        api_key_env: None,
+        timeouts: ModelTimeouts::default(),
+    })
+    .unwrap();
+    let models: Models = BTreeMap::from([(
+        "default-provider/coding".into(),
+        Rc::new(http) as Rc<dyn Model>,
+    )]);
+    let client = start_in_application(
+        app.clone(),
+        config,
+        models,
+        tools,
+        Journal::memory(),
+        Snapshot::default(),
+    )
+    .unwrap();
+    let agent = client
+        .command(Command::CreateAgent {
+            name: "default-role".into(),
+            role: role.name.clone(),
+            model: "default-provider/coding".into(),
+            workspace: project.clone(),
+        })
+        .await
+        .unwrap();
+    let preview = client
+        .inspect_context(ContextInspectionRequest {
+            agent,
+            draft: Some("默认角色的运行数据".into()),
+        })
+        .await
+        .unwrap()
+        .request
+        .unwrap();
+    let task = assign(&client, agent, "默认角色的运行数据").await;
+    let request = tokio::time::timeout(Duration::from_secs(15), received)
+        .await
+        .unwrap()
+        .unwrap();
+    let body = request["messages"][0]["content"].as_str().unwrap();
+    assert_eq!(body, preview.messages[0].content);
+    assert!(body.starts_with(RUNTIME_RULES));
+    assert_eq!(body.matches(RUNTIME_RULES).count(), 1);
+    assert!(body.contains(&role.system_prompt));
+    assert!(body.contains("[模型专属规则：gpt-4.1]"));
+    let runtime = request["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    for value in ["GMT", "en-US", "gpt-4.1", "default-provider"] {
+        assert!(runtime.contains(value));
+    }
+    assert!(runtime.contains(project.to_str().unwrap()));
+    completed(&client, task).await;
+    server.await.unwrap();
+    client.shutdown().await.unwrap();
+    app.shutdown().await.unwrap();
+    assert_eq!(app.executor().live_endpoints(), 0);
+}
+
 async fn actual_requests(file_role: bool) {
     // 准备：隔离目录、可信工作树、可阻塞首个请求的本地 SSE 服务和同一 Application。
     let temp = tempfile::tempdir().unwrap();
@@ -314,7 +426,7 @@ async fn actual_requests(file_role: bool) {
     assert!(old_system.contains("PROJECT_SKILL_METADATA"));
     assert!(!old_system.contains("SKILL_PRIVATE_BODY"));
     let fragments = [
-        "# 公共运行规范",
+        RUNTIME_RULES,
         "GLOBAL_OLD",
         "PROJECT_RULE",
         "ROLE_SECTION",
@@ -322,7 +434,7 @@ async fn actual_requests(file_role: bool) {
     ];
     let positions = fragments.map(|f| old_system.find(f).unwrap());
     assert!(positions.windows(2).all(|p| p[0] < p[1]));
-    assert_eq!(old_system.matches("# 公共运行规范").count(), 1);
+    assert_eq!(old_system.matches(RUNTIME_RULES).count(), 1);
     assert!(!old_system.contains("[history.read 能力指导]"));
     assert!(!old_system.contains("[ctx_expand 能力指导]"));
     assert!(!old_system.contains("TASK_DATA_ONLY"));
@@ -401,7 +513,7 @@ async fn actual_requests(file_role: bool) {
         .unwrap()
         .to_owned();
     assert!(new_system.contains("GLOBAL_NEW"));
-    assert_eq!(new_system.matches("# 公共运行规范").count(), 1);
+    assert_eq!(new_system.matches(RUNTIME_RULES).count(), 1);
     assert!(!new_system.contains("GLOBAL_OLD"));
     assert!(!new_system.contains("instruction snapshot generation="));
     let second_snapshot = completed(&client, second_task).await;
@@ -613,7 +725,7 @@ async fn actual_requests(file_role: bool) {
     let restored_task = assign(&restored_client, agent, "RESTORED_DATA").await;
     let restored_request = requests.recv().await.unwrap();
     let restored_system = restored_request["messages"][0]["content"].as_str().unwrap();
-    assert_eq!(restored_system.matches("# 公共运行规范").count(), 1);
+    assert_eq!(restored_system.matches(RUNTIME_RULES).count(), 1);
     assert!(restored_system.contains("ROLE_SECTION"));
     assert!(restored_system.contains(expected_model_layer));
     let restored_snapshot = completed(&restored_client, restored_task).await;
