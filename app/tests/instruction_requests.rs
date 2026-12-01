@@ -342,8 +342,26 @@ async fn actual_requests(file_role: bool) {
     } else {
         "PROJECT_MODEL_LAYER"
     };
-    let mut source_config = ConfigSnapshot::demo();
-    source_config.config = config.clone();
+    let source_config = if file_role {
+        let mut snapshot = load_config(&ConfigSelection {
+            explicit: Some(temp.path().join("model-override-config.json")),
+            environment: None,
+            directories: UserDirectories {
+                config: global.clone(),
+                state: temp.path().join("state"),
+                cache: temp.path().join("cache"),
+            },
+            project: project.clone(),
+            project_trusted: true,
+        })
+        .unwrap();
+        snapshot.config.agent.runtime_time = config.agent.runtime_time;
+        snapshot
+    } else {
+        let mut snapshot = ConfigSnapshot::demo();
+        snapshot.config = config.clone();
+        snapshot
+    };
     write(
         &project.join(".magumu/model-prompts/local-test.md"),
         "PROJECT_MODEL_LAYER",
@@ -828,7 +846,7 @@ async fn verify_recovery_adapter(app: &Application, workspace: &Path) {
             system: "ROLE_SECTION".into(),
             live: "TASK_DATA_ONLY".into(),
             tools: vec![],
-            model: "loopback".into(),
+            model: "loopback/main".into(),
         })
         .await
         .unwrap()

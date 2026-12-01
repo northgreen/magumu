@@ -161,8 +161,8 @@ mod tests {
         #[test]
         fn filenames_are_injective(a in ".{1,32}", b in ".{1,32}") {
             prop_assert_eq!(model_filename(&a) == model_filename(&b), a == b);
-            prop_assert_eq!(model_filename(&a).to_ascii_lowercase()
-                == model_filename(&b).to_ascii_lowercase(), a == b);
+            prop_assert_eq!(model_filename(&a)
+                .eq_ignore_ascii_case(&model_filename(&b)), a == b);
         }
     }
 
