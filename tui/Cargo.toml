@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+composition_config.workspace = true
 schemars.workspace = true
 magumu_tool_presenter = { path = "../tool-presenter" }
 magumu_agent.workspace = true

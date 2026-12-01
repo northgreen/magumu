@@ -2390,6 +2390,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "composition_compat",
+ "composition_config",
  "composition_host",
  "composition_lua",
  "composition_native",
