@@ -78,16 +78,23 @@ fn command_timeout() -> u64 {
 pub fn source_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "anyOf": [
-            {"type": "null"},
+            {"type": "null", "description": "未指定直接值或命令来源。"},
             {"type": "string", "minLength": 1, "maxLength": 16384,
+             "description": "用户显式填写的Bearer凭据，运行期日志统一脱敏。",
              "pattern": "^[!-~]+$"},
             {"type": "object", "additionalProperties": false,
-             "required": ["argv"], "properties": {
+              "description": "首次真实请求时执行的有界凭据命令。",
+              "required": ["argv"], "properties": {
                 "argv": {"type": "array", "minItems": 1, "maxItems": 128,
+                    "description": "首项为程序，其余为独立参数；不隐式使用shell。",
                     "prefixItems": [{"type": "string", "pattern": "\\S",
+                        "description": "非空白程序路径或可执行名称。",
                         "not": {"pattern": "\\u0000"}}],
-                    "items": {"type": "string", "not": {"pattern": "\\u0000"}}},
+                    "items": {"type": "string",
+                        "description": "原样传递且不含NUL的独立参数。",
+                        "not": {"pattern": "\\u0000"}}},
                 "timeout_ms": {"type": "integer", "minimum": 1,
+                    "description": "命令及输出读取的总时限，单位毫秒。",
                     "maximum": 300000, "default": 10000}
              }}
         ]
@@ -122,19 +129,24 @@ fn failure(reason: CredentialFailure) -> Error {
 }
 
 /// 静态校验只消费来源声明；获取发生于真实发送路径。
-pub fn validate(env: Option<&str>, source: Option<&CredentialSource>) -> Result<()> {
+pub fn validate(
+    env: Option<&str>,
+    source: Option<&CredentialSource>,
+) -> Result<()> {
     if env.is_some() && source.is_some() {
         return Err(Error::Configuration("api_key 与 api_key_env 互斥".into()));
     }
     if env.is_some_and(|name| {
-        name.is_empty() || name.contains(['=', '\0']) || name.chars().any(char::is_whitespace)
+        name.is_empty()
+            || name.contains(['=', '\0'])
+            || name.chars().any(char::is_whitespace)
     }) {
         return Err(Error::Configuration("api_key_env 名称无效".into()));
     }
     match source {
-        Some(CredentialSource::Literal(value)) if !valid_value(value) => Err(Error::Configuration(
-            "api_key 须为有效的非空 Bearer 值".into(),
-        )),
+        Some(CredentialSource::Literal(value)) if !valid_value(value) => Err(
+            Error::Configuration("api_key 须为有效的非空 Bearer 值".into()),
+        ),
         Some(CredentialSource::Command(command))
             if command.argv.is_empty()
                 || command.argv.len() > 128
@@ -185,7 +197,10 @@ impl Credentials {
     ) -> Result<Self> {
         registry::shared(provider, endpoint, env, source)
     }
-    pub(crate) fn new(env: Option<String>, source: Option<CredentialSource>) -> Result<Self> {
+    pub(crate) fn new(
+        env: Option<String>,
+        source: Option<CredentialSource>,
+    ) -> Result<Self> {
         validate(env.as_deref(), source.as_ref())?;
         Ok(Self {
             env,
@@ -193,7 +208,10 @@ impl Credentials {
             value: Arc::new(Mutex::new(None)),
         })
     }
-    pub(crate) async fn get(&self, cancel: &CancellationToken) -> Result<Option<String>> {
+    pub(crate) async fn get(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>> {
         let mut cached = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(Error::Cancelled),
@@ -203,9 +221,11 @@ impl Credentials {
             return Ok(value.clone());
         }
         let value = match (&self.env, &self.source) {
-            (Some(name), _) => Some(
-                std::env::var(name).map_err(|_| failure(CredentialFailure::MissingEnvironment))?,
-            ),
+            (Some(name), _) => {
+                Some(std::env::var(name).map_err(|_| {
+                    failure(CredentialFailure::MissingEnvironment)
+                })?)
+            }
             (_, Some(CredentialSource::Literal(value))) => Some(value.clone()),
             (_, Some(CredentialSource::Command(command))) => {
                 Some(command::acquire(command, cancel).await?)
