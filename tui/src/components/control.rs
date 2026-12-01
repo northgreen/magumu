@@ -265,6 +265,14 @@ impl Control {
         input: InputAction,
     ) -> composition_compat::Result<magumu_agent::Result<InputReply>> {
         // 滚轮不改草稿、命令或正文，避开目录查询及完整内容准备通知。
+        match crate::embedded_terminal::dispatch(&self.state, input.clone()).await {
+            Ok(true) => {
+                super::desktop::touch(&self.changes);
+                return Ok(Ok(reply(&self.state.borrow(), None)));
+            }
+            Err(error) => return Ok(Err(error)),
+            Ok(false) => {}
+        }
         // 独立视口唤醒保留其他组件同时发出的完整内容通知。
         if let InputAction::Mouse(event) = &input
             && matches!(
@@ -370,6 +378,9 @@ impl Control {
                 }
             }
             super::desktop::touch(&self.changes);
+        }
+        if let Err(error) = crate::embedded_terminal::reconcile_closed(&self.state).await {
+            return Ok(Err(error));
         }
         Ok(output)
     }

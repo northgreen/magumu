@@ -1,0 +1,110 @@
+//! Optional guest terminal. PTY resources belong to the core-managed component.
+mod input;
+mod paint;
+#[cfg(unix)]
+mod pty;
+#[cfg(not(unix))]
+#[path = "unsupported.rs"]
+mod pty;
+mod replies;
+mod service;
+use serde::{Deserialize, Serialize};
+pub(crate) use service::{TerminalServiceClient, install};
+
+/// Interactive shell settings; enabling this explicitly grants local process execution.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// 启用受管交互终端；默认关闭。
+    pub enabled: bool,
+    /// 显式程序和参数，省略时使用 SHELL 或 /bin/sh。
+    pub argv: Vec<String>,
+    /// 每个终端的最大回滚行数。
+    #[schemars(range(max = 10000))]
+    pub scrollback: usize,
+    /// 并发终端会话上限。
+    #[schemars(range(min = 1, max = 16))]
+    pub max_sessions: usize,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            argv: vec![],
+            scrollback: 2000,
+            max_sessions: 4,
+        }
+    }
+}
+impl Settings {
+    pub fn validate(&self) -> magumu_agent::Result<()> {
+        if self.scrollback > 10000
+            || !(1..=16).contains(&self.max_sessions)
+            || self.argv.iter().any(|a| a.contains('\0'))
+            || self.argv.first().is_some_and(|p| p.trim().is_empty())
+        {
+            return Err(magumu_agent::Error::Configuration(
+                "invalid terminal limits or argv".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+/// Owned native presentation cache. Geometry and scroll offsets remain in Window.
+#[derive(Default)]
+pub(crate) struct View {
+    pub client: Option<TerminalServiceClient>,
+    pub screens: std::collections::BTreeMap<crate::framework::BufferId, vt100::Screen>,
+    pub capture: bool,
+}
+pub(crate) fn focused(ui: &crate::Ui) -> Option<crate::framework::BufferId> {
+    let window = ui.desktop.window(ui.desktop.focused()?)?;
+    (ui.desktop.buffer(window.buffer)?.content.kind == crate::BufferKind::Terminal)
+        .then_some(window.buffer)
+}
+pub(crate) async fn dispatch(
+    ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
+    action: crate::components::desktop::InputAction,
+) -> magumu_agent::Result<bool> {
+    let client = ui.borrow().embedded_terminal.client.clone();
+    let Some(client) = client else {
+        return Ok(false);
+    };
+    client
+        .event(action)
+        .await
+        .map_err(|e| magumu_agent::Error::Protocol(e.to_string()))?
+}
+pub(crate) async fn action(
+    ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
+    action: &str,
+) -> magumu_agent::Result<()> {
+    let client = ui
+        .borrow()
+        .embedded_terminal
+        .client
+        .clone()
+        .ok_or_else(|| magumu_agent::Error::InvalidTransition("terminal disabled".into()))?;
+    client
+        .action(action.to_owned())
+        .await
+        .map_err(|e| magumu_agent::Error::Protocol(e.to_string()))?
+}
+pub(crate) use paint::draw;
+/// Await last-view process cleanup through the installed core capability.
+pub(crate) async fn reconcile_closed(
+    ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
+) -> magumu_agent::Result<()> {
+    let client = ui.borrow().embedded_terminal.client.clone();
+    let Some(client) = client else {
+        return Ok(());
+    };
+    client
+        .reap_closed()
+        .await
+        .map_err(|e| magumu_agent::Error::Protocol(e.to_string()))?
+}
+#[cfg(all(test, unix))]
+mod close_tests;
+#[cfg(all(test, unix))]
+mod tests;

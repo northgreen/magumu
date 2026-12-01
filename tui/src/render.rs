@@ -402,7 +402,7 @@ fn refresh_buffers(ui: &mut Ui) {
         if matches!(kind, BufferKind::Editor | BufferKind::Candidates) {
             continue;
         }
-        if kind == BufferKind::Extension {
+        if matches!(kind, BufferKind::Extension | BufferKind::Terminal) {
             continue;
         }
         let mut projection = project_buffer(ui, id);
@@ -537,6 +537,10 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
             Paragraph::new(labels).style(theme(ui).style("ui.surface")),
             Rect::new(row.x, row.y, row.width, row.height.min(1)),
         );
+    }
+    if kind == BufferKind::Terminal {
+        crate::embedded_terminal::draw(frame, ui, id, inner);
+        return;
     }
     if matches!(kind, BufferKind::Header | BufferKind::Status) && buffer.content.scene.is_none() {
         chrome::draw(frame, ui, inner, kind, &buffer.content.lines);

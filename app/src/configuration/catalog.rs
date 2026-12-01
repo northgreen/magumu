@@ -54,6 +54,11 @@ impl Catalog {
         };
         catalog.mount(envelope, None)?;
         catalog.mount(
+            Definition::typed::<magumu_tui::embedded_terminal::Settings>("terminal")
+                .map_err(configuration_error)?,
+            Some("terminal"),
+        )?;
+        catalog.mount(
             Definition::typed::<magumu_document_reader::Settings>("documents")
                 .map_err(configuration_error)?,
             Some("documents"),

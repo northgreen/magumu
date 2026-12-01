@@ -10,6 +10,12 @@ fn bindings(pairs: &[(&str, &str)]) -> Vec<Binding> {
 pub fn defaults() -> Config {
     let mut global = bindings(&[
         ("Ctrl+d", "ui.quit"),
+        ("Ctrl+]", "ui.terminal.escape"),
+        // Crossterm decodes the legacy Ctrl+] byte (0x1d) as Ctrl+5.
+        ("Ctrl+5", "ui.terminal.escape"),
+        ("Alt+t", "ui.terminal.open"),
+        ("Alt+Enter", "ui.terminal.enter"),
+        ("Ctrl+Shift+w", "ui.terminal.close"),
         ("Alt+m", "ui.mouse.toggle"),
         ("Ctrl+c", "ui.cancel"),
         ("Esc", "ui.escape"),

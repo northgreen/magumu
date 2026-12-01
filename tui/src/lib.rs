@@ -13,6 +13,7 @@ pub use context_status::{ContextOrigin, ContextPart, ContextStatus};
 /// TUI 自有主题和键位声明，不初始化界面。
 pub mod configuration;
 mod editor;
+pub mod embedded_terminal;
 pub mod external_editor;
 mod images;
 mod interaction_messages;

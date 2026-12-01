@@ -245,6 +245,7 @@ pub fn startup_document(document: &Value) -> Value {
         object.remove("external_editor");
         object.remove("clipboard");
         object.remove("images");
+        object.remove("terminal");
         object.remove("localization");
         object.remove("mcp");
     }

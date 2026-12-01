@@ -111,6 +111,7 @@ impl<B> Desktop<B> {
             self.close_window(child)?;
         }
         self.windows.remove(&id);
+        self.closed_buffer_views.insert(w.buffer);
         let t = self.tabs.get_mut(&w.tab).unwrap();
         t.layout = t.layout.take().and_then(|node| node.remove(id));
         t.floats.retain(|f| *f != id);

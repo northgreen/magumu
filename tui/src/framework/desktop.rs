@@ -11,6 +11,7 @@ pub struct Desktop<B> {
     pub(super) tabs: BTreeMap<TabId, Tab>,
     pub(super) active: Option<TabId>,
     invalidated: BTreeSet<WindowId>,
+    pub(super) closed_buffer_views: BTreeSet<BufferId>,
 }
 impl<B> Default for Desktop<B> {
     fn default() -> Self {
@@ -21,10 +22,37 @@ impl<B> Default for Desktop<B> {
             tabs: BTreeMap::new(),
             active: None,
             invalidated: BTreeSet::new(),
+            closed_buffer_views: BTreeSet::new(),
         }
     }
 }
 impl<B> Desktop<B> {
+    /// 取走真实关闭视图的内容身份；bind和切换展示保持此集合原样。
+    pub fn take_closed_buffer_views(&mut self) -> BTreeSet<BufferId> {
+        std::mem::take(&mut self.closed_buffer_views)
+    }
+    /// 查询仍由窗口引用的内容，供资源所有者判断最后视图关闭。
+    pub fn has_buffer_view(&self, buffer: BufferId) -> bool {
+        self.windows.values().any(|window| window.buffer == buffer)
+    }
+    /// 显式关闭内容的全部窗口引用；业务资源由调用者自行排空。
+    pub fn release_buffer_views(&mut self, buffer: BufferId) -> FrameworkResult<()> {
+        let windows = self
+            .windows
+            .values()
+            .filter(|w| w.buffer == buffer)
+            .map(|w| w.id)
+            .collect::<Vec<_>>();
+        let mut failure = None;
+        for window in windows {
+            if self.windows.contains_key(&window)
+                && let Err(error) = self.close_window(window)
+            {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
     pub(crate) fn identity_cursor(&self) -> u64 {
         self.next
     }
@@ -201,7 +229,9 @@ impl<B> Desktop<B> {
             .map(|w| w.id)
             .collect::<Vec<_>>();
         for id in ids {
-            self.windows.remove(&id);
+            if let Some(window) = self.windows.remove(&id) {
+                self.closed_buffer_views.insert(window.buffer);
+            }
         }
         self.tabs.remove(&id);
         if self.active == Some(id) {

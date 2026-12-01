@@ -89,6 +89,11 @@ impl WindowService {
             .borrow_mut()
             .close_window(self.window)
             .map_err(error)?;
+        if !self.authority.state.is_staged() {
+            crate::embedded_terminal::reconcile_closed(self.authority.state.raw())
+                .await
+                .map_err(error)?;
+        }
         self.authority.touch();
         Ok(())
     }

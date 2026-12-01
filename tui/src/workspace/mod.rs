@@ -62,6 +62,8 @@ pub enum BufferKind {
     Buffers,
     /// 外部组件拥有的扩展内容
     Extension,
+    /// 真实PTY屏幕；会话归终端组件，视口归Window
+    Terminal,
 }
 impl BufferKind {
     /// 映射到四种默认业务视图；详情、编辑和扩展内容返回None

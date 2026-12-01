@@ -249,6 +249,11 @@ async fn invoke_with_target(
     target: Option<super::scene_actions::Target>,
 ) -> Result<InputReply> {
     let (action, version) = super::action_registry::reference(action);
+    if action.starts_with("ui.terminal.") {
+        crate::actions::validate(action, &args)?;
+        crate::embedded_terminal::action(state, action).await?;
+        return Ok(reply(&state.borrow(), None));
+    }
     if action == "ui.mouse.toggle" {
         crate::actions::validate(action, &args)?;
         super::clipboard::terminal::toggle(app, root, state).await?;

@@ -13,6 +13,10 @@ pub(crate) fn descriptors()
     // 动作清单由提供者声明，不从任何键位定义反推
     [
         "ui.quit",
+        "ui.terminal.open",
+        "ui.terminal.close",
+        "ui.terminal.enter",
+        "ui.terminal.escape",
         "ui.mouse.toggle",
         "ui.which_key.toggle",
         "keymap.insert",

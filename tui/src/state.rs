@@ -42,6 +42,7 @@ impl Pane {
 /// 单写者界面状态，业务副本、用户布局和派生缓存不互相充当权威
 pub struct Ui {
     pub(crate) notifications: crate::notifications::Notifications,
+    pub(crate) embedded_terminal: crate::embedded_terminal::View,
     pub(crate) viewport_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) vcs_status: crate::components::vcs_status::Cache,
     pub(crate) stop_press: Option<(Id, std::time::Instant)>,
@@ -588,6 +589,7 @@ impl Ui {
             auto_assign: false,
             context_status: None,
             vcs_status: crate::components::vcs_status::Cache::default(),
+            embedded_terminal: Default::default(),
         }
     }
     pub(crate) fn set_commands(&mut self, commands: Vec<crate::commands::SlashCommand>) {

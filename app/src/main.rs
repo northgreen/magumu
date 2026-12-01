@@ -358,6 +358,7 @@ async fn run() -> Result<()> {
         let external_configurations = config.external_agents.clone();
         let theme = config.theme.clone();
         let images = configuration.images().await?;
+        let terminal = configuration.terminal().await?;
         // 必须先登记脱敏，再允许 Provider 创建传输或候选工厂输出诊断
         diagnostics.protect_model_credentials(&config)?;
         let mut models: Models = BTreeMap::new();
@@ -601,6 +602,7 @@ async fn run() -> Result<()> {
                 magumu_tui::run_with_setup(client.clone(), bindings, move |ui| async move {
                     ui.configure_default_role(default_role)?;
                     ui.configure_images(images)?;
+                    ui.configure_terminal(terminal).await?;
                     ui.configure_localization(localization.language, localized_resources)?;
                     let started = std::time::Instant::now();
                     let parent = ui.owner_context();

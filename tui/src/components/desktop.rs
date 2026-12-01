@@ -68,6 +68,15 @@ pub struct InputReply {
 /// Desktop唯一可变状态位于原生服务中；终端只持只读绘制视图
 #[derive(Clone)]
 pub struct DesktopSession {
+    terminal_changes: tokio::sync::watch::Sender<u64>,
+    embedded: Rc<
+        RefCell<
+            Option<(
+                composition_host::Scope,
+                composition_host::InstalledComponent,
+            )>,
+        >,
+    >,
     changed: tokio::sync::watch::Receiver<u64>,
     state: Rc<RefCell<Ui>>,
     services: Rc<RefCell<DesktopServices>>,
@@ -100,6 +109,32 @@ struct DesktopServices {
     ),
 }
 impl DesktopSession {
+    /// 显式装配或退役交互终端；禁用时同步回收全部PTY及内部进程。
+    pub async fn configure_terminal(
+        &self,
+        settings: crate::embedded_terminal::Settings,
+    ) -> Result<()> {
+        settings.validate()?;
+        let previous = self.embedded.borrow_mut().take();
+        if let Some((scope, service)) = previous {
+            scope.close().await.map_err(bridge)?;
+            service.retire().await.map_err(bridge)?;
+        }
+        if settings.enabled {
+            let changes = self.terminal_changes.clone();
+            let installed = crate::embedded_terminal::install(
+                &self.application(),
+                &self.root.context(),
+                self.state.clone(),
+                changes,
+                settings,
+            )
+            .await
+            .map_err(bridge)?;
+            *self.embedded.borrow_mut() = Some(installed);
+        }
+        Ok(())
+    }
     /// 应用显式语言和已获准读取的资源，不变更模型规则或业务历史。
     pub fn configure_localization(
         &self,
@@ -312,6 +347,8 @@ impl DesktopSession {
         let control =
             super::control::ControlClient::new(control, scope.context()).map_err(bridge)?;
         Ok(Self {
+            terminal_changes: changes.clone(),
+            embedded: Rc::new(RefCell::new(None)),
             changed,
             state,
             services: Rc::new(RefCell::new(DesktopServices {
@@ -486,6 +523,7 @@ impl DesktopSession {
     pub async fn close(self) -> Result<()> {
         let notifications = std::mem::take(&mut self.state.borrow_mut().notifications);
         notifications.shutdown().await;
+        self.configure_terminal(Default::default()).await?;
         super::argument_completion::drain(&self.state).await?;
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;

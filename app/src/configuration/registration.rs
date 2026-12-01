@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 启动装配持有的三个独立 Reader；普通组件不接收这个组合根对象。
 pub struct InstalledConfiguration {
+    terminal: ConfigRef<magumu_tui::embedded_terminal::Settings>,
     external_editor: ConfigRef<magumu_tui::external_editor::Settings>,
     _scope: Scope,
     agent: ConfigRef<magumu_agent::declarations::AgentSettings>,
@@ -27,6 +28,11 @@ pub struct InstalledConfiguration {
     documents: ConfigRef<magumu_document_reader::Settings>,
 }
 impl InstalledConfiguration {
+    pub async fn terminal(&self) -> Result<magumu_tui::embedded_terminal::Settings> {
+        let settings = self.terminal.read().await.map_err(bridge)?.value;
+        settings.validate()?;
+        Ok(settings)
+    }
     /// 按文档来源所有者的声明读取开关，零文件正文加载。
     pub async fn documents(&self) -> Result<magumu_document_reader::Settings> {
         Ok(self.documents.read().await.map_err(bridge)?.value)
@@ -102,6 +108,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let control = controller(&scope).await?;
     let catalog = Catalog::builtin()?;
     for id in [
+        "terminal",
         "external_editor",
         "agent",
         "theme",
@@ -138,6 +145,9 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
                 None if id == "images" => {
                     serde_json::to_value(magumu_tui::configuration::ImageSettings::default())?
                 }
+                None if id == "terminal" => {
+                    serde_json::to_value(magumu_tui::embedded_terminal::Settings::default())?
+                }
                 None if id == "localization" => {
                     serde_json::to_value(magumu_i18n::Settings::default())?
                 }
@@ -168,6 +178,7 @@ pub async fn install(app: &Application, document: &Json) -> Result<InstalledConf
     let mcp = resolve(&control, &scope, "mcp").await?;
     let network_audit = resolve(&control, &scope, "network_audit").await?;
     Ok(InstalledConfiguration {
+        terminal: resolve(&control, &scope, "terminal").await?,
         external_editor,
         _scope: scope,
         agent,
