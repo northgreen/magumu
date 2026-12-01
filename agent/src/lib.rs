@@ -41,6 +41,8 @@ pub mod model_selection;
 mod model_timeouts;
 /// 可靠、独立的网络请求生命周期审计。
 pub mod network_audit;
+/// 面向落盘文件的受管语言服务器与 agent 工具。
+pub mod lsp;
 mod prompt_cache;
 mod retry_failure;
 pub mod thinking;
@@ -94,6 +96,8 @@ pub(crate) fn now_ms() -> u64 {
 pub enum Error {
     /// 凭据获取失败；固定分类隔离 argv、stdout、stderr 和密钥。
     Credential(credentials::CredentialFailure),
+    /// LSP 连接、文档版本或服务器生命周期失败。
+    Lsp(lsp::Failure),
     /// 当前模型或完整外部后端没有宿主任务完成能力。
     TaskCompletionUnavailable(String),
     /// 显式任务硬预算已耗尽；保留准确维度。
@@ -261,6 +265,7 @@ impl Error {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Credential(_) => "Credential",
+            Self::Lsp(_) => "Lsp",
             Self::TaskCompletionUnavailable(_) => "TaskCompletionUnavailable",
             Self::TaskBudgetExceeded(_) => "TaskBudgetExceeded",
             Self::TaskCompletionRejected(_) => "TaskCompletionRejected",

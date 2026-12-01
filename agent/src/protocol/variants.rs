@@ -50,10 +50,11 @@ wire_enum!(timeout_phase, ModelTimeoutPhase, "agent.model_timeout_phase",
     units [Connect, ResponseHeaders, ResponseBody], tuples [], records []);
 wire_enum!(token_counting, TokenCounting, "agent.token_counting",
     units [Conservative, Exact], tuples [], records []);
-wire_enum!(error, Error, "agent.error", version = 7,
+wire_enum!(error, Error, "agent.error", version = 8,
 units [ContextBudgetExceeded, Cancelled, Interrupted, NoAvailableModel,
     NetworkAuditBeforeSend, NetworkAuditAfterSend],
 tuples [Credential(reason: crate::credentials::CredentialFailure),
+    Lsp(reason: crate::lsp::Failure),
     TaskCompletionUnavailable(model: String),
     TaskBudgetExceeded(dimension: TaskBudgetDimension),
     TaskCompletionRejected(reason: TaskCompletionRejection),

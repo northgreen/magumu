@@ -14,6 +14,7 @@ identity_field!(crate::resources::ResourceError);
 identity_field!(crate::resources::Status);
 identity_field!(magumu_knowledge::Thinking);
 identity_field!(crate::ContextUsage);
+identity_field!(crate::lsp::Failure);
 
 impl ProtocolField for serde_json::Value {
     type Wire = Data;

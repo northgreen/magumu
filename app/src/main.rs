@@ -275,6 +275,7 @@ async fn run() -> Result<()> {
     );
     let application = Application::new();
     let mut mcp_runtime = None;
+    let mut lsp_runtime = None;
     // 从这里起即使装配或前台运行失败，也必须走下面的 Application 关闭路径
     let result = async {
         application
@@ -431,6 +432,9 @@ async fn run() -> Result<()> {
             (Journal::memory(), Snapshot::default())
         };
         let _registrations = tools.builtins()?;
+        lsp_runtime = Some(magumu_agent::lsp::install(
+            &application, &tools, config.lsp.clone(), trust_project,
+        )?);
         let mcp_settings = configuration.mcp().await?;
         // 无安装目录且未配置服务器时，源码运行无需可选 MCP 实现。
         let mcp_available = match magumu::distribution::Installation::current() {
@@ -653,6 +657,10 @@ async fn run() -> Result<()> {
     }
     .await;
     // MCP 的长请求先排空，再冻结 Application 的依赖图。
+    let lsp_cleanup = match lsp_runtime {
+        Some(runtime) => runtime.close().await,
+        None => Ok(()),
+    };
     let mcp_cleanup = match mcp_runtime {
         Some(runtime) => runtime.close().await,
         None => Ok(()),
@@ -661,7 +669,7 @@ async fn run() -> Result<()> {
         .shutdown()
         .await
         .map_err(|e| Error::Protocol(e.to_string()));
-    let result = result.and(mcp_cleanup).and(cleanup);
+    let result = result.and(lsp_cleanup).and(mcp_cleanup).and(cleanup);
     match &result {
         Ok(()) => tracing::info!(event = "app_stopped", "应用正常退出"),
         Err(error) => tracing::error!(

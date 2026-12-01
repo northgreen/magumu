@@ -142,6 +142,9 @@ impl Role {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// 默认关闭的落盘文件 LSP；启动需要宿主项目信任批准。
+    #[serde(default)]
+    pub lsp: crate::lsp::Settings,
     /// 独立网络审计；默认仅脱敏元数据，关闭日志仍保持审计。
     #[serde(default)]
     pub network_audit: crate::network_audit::Settings,
@@ -195,6 +198,12 @@ impl<'de> serde::Deserialize<'de> for Config {
             .transpose()
             .map_err(D::Error::custom)?
             .unwrap_or_default();
+        let lsp = object
+            .remove("lsp")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(D::Error::custom)?
+            .unwrap_or_default();
         let knowledge = match object.remove("knowledge") {
             Some(value) => serde_json::from_value(value).map_err(D::Error::custom)?,
             None => magumu_knowledge::MaintenanceConfig::default(),
@@ -206,6 +215,7 @@ impl<'de> serde::Deserialize<'de> for Config {
             return Err(D::Error::custom(format!("unknown field `{key}`")));
         }
         Ok(Self {
+            lsp,
             network_audit,
             agent,
             theme,
@@ -351,6 +361,7 @@ impl Config {
     ///
     /// 无网络和模型请求；任一约束失败返回 Configuration，不隐式纠正配置
     pub fn validate(&self) -> Result<()> {
+        self.lsp.validate()?;
         self.network_audit.validate()?;
         self.agent.validate()?;
         self.theme.validate()?;
@@ -384,6 +395,7 @@ impl Config {
     /// 返回离线演示默认角色及限制；Provider 为空，不调用真实服务
     pub fn demo() -> Self {
         Self {
+            lsp: Default::default(),
             network_audit: Default::default(),
             agent: declarations::AgentSettings::demo(),
             theme: theme::ThemeConfig::default(),

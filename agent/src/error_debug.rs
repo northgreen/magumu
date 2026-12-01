@@ -7,6 +7,7 @@ impl fmt::Debug for Error {
             Self::Credential(reason) => {
                 f.debug_tuple(self.kind()).field(reason).finish()
             }
+            Self::Lsp(reason) => f.debug_tuple("Lsp").field(reason).finish(),
             Self::TaskCompletionUnavailable(model) => {
                 f.debug_tuple(self.kind()).field(model).finish()
             }
