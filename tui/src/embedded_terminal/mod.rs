@@ -54,12 +54,14 @@ impl Settings {
 #[derive(Default)]
 pub(crate) struct View {
     pub client: Option<TerminalServiceClient>,
-    pub screens: std::collections::BTreeMap<crate::framework::BufferId, vt100::Screen>,
+    pub screens:
+        std::collections::BTreeMap<crate::framework::BufferId, vt100::Screen>,
     pub capture: bool,
 }
 pub(crate) fn focused(ui: &crate::Ui) -> Option<crate::framework::BufferId> {
     let window = ui.desktop.window(ui.desktop.focused()?)?;
-    (ui.desktop.buffer(window.buffer)?.content.kind == crate::BufferKind::Terminal)
+    (ui.desktop.buffer(window.buffer)?.content.kind
+        == crate::BufferKind::Terminal)
         .then_some(window.buffer)
 }
 pub(crate) async fn dispatch(
@@ -79,12 +81,16 @@ pub(crate) async fn action(
     ui: &std::rc::Rc<std::cell::RefCell<crate::Ui>>,
     action: &str,
 ) -> magumu_agent::Result<()> {
-    let client = ui
-        .borrow()
-        .embedded_terminal
-        .client
-        .clone()
-        .ok_or_else(|| magumu_agent::Error::InvalidTransition("terminal disabled".into()))?;
+    let client =
+        ui.borrow()
+            .embedded_terminal
+            .client
+            .clone()
+            .ok_or_else(|| {
+                magumu_agent::Error::InvalidTransition(
+                    "terminal disabled".into(),
+                )
+            })?;
     client
         .action(action.to_owned())
         .await
@@ -97,6 +103,7 @@ pub(crate) async fn reconcile_closed(
 ) -> magumu_agent::Result<()> {
     let client = ui.borrow().embedded_terminal.client.clone();
     let Some(client) = client else {
+        ui.borrow_mut().desktop.take_closed_buffer_views();
         return Ok(());
     };
     client

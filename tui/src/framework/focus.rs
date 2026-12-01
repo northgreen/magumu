@@ -26,7 +26,8 @@ impl<B> Desktop<B> {
         self.active.is_some_and(|tab| self.eligible_in(tab, id))
     }
     fn eligible_in(&self, tab: TabId, id: WindowId) -> bool {
-        self.windows.get(&id).is_some_and(|w| w.focusable) && self.pointer_eligible_in(tab, id)
+        self.windows.get(&id).is_some_and(|w| w.focusable)
+            && self.pointer_eligible_in(tab, id)
     }
     fn pointer_eligible_in(&self, tab: TabId, id: WindowId) -> bool {
         let Some(w) = self.windows.get(&id) else {
@@ -47,7 +48,8 @@ impl<B> Desktop<B> {
     }
     /// 聚焦并提升同层浮窗；拒绝未知、不可聚焦、非活动页或模态下方窗口
     pub fn focus(&mut self, id: WindowId) -> FrameworkResult<()> {
-        let window = self.windows.get(&id).ok_or(FrameworkError::UnknownWindow)?;
+        let window =
+            self.windows.get(&id).ok_or(FrameworkError::UnknownWindow)?;
         if !window.focusable {
             return Err(FrameworkError::NotFocusable);
         }
@@ -59,7 +61,9 @@ impl<B> Desktop<B> {
         }
         let tab = self.windows[&id].tab;
         let previous = self.tabs[&tab].focus;
-        if previous != Some(id) && matches!(self.windows[&id].mode, WindowMode::Floating(_)) {
+        if previous != Some(id)
+            && matches!(self.windows[&id].mode, WindowMode::Floating(_))
+        {
             self.windows.get_mut(&id).unwrap().return_focus = previous;
         }
         self.tabs.get_mut(&tab).unwrap().focus = Some(id);
@@ -89,7 +93,10 @@ impl<B> Desktop<B> {
             .iter()
             .position(|id| Some(*id) == self.focused())
             .unwrap_or(0);
-        self.focus(ids[(index as isize + delta).rem_euclid(ids.len() as isize) as usize])
+        self.focus(
+            ids[(index as isize + delta).rem_euclid(ids.len() as isize)
+                as usize],
+        )
     }
     /// 连带关闭锚定子浮窗并恢复该页合法焦点；保留Buffer，未知窗口返回UnknownWindow
     pub fn close_window(&mut self, id: WindowId) -> FrameworkResult<()> {
@@ -112,6 +119,8 @@ impl<B> Desktop<B> {
         }
         self.windows.remove(&id);
         self.closed_buffer_views.insert(w.buffer);
+        self.closed_buffer_views
+            .extend(w.buffer_tabs.iter().flatten().copied());
         let t = self.tabs.get_mut(&w.tab).unwrap();
         t.layout = t.layout.take().and_then(|node| node.remove(id));
         t.floats.retain(|f| *f != id);
@@ -137,7 +146,12 @@ impl<B> Desktop<B> {
         }
         Ok(())
     }
-    fn float_rect(&self, id: WindowId, bounds: Rect, rects: &BTreeMap<WindowId, Rect>) -> Rect {
+    fn float_rect(
+        &self,
+        id: WindowId,
+        bounds: Rect,
+        rects: &BTreeMap<WindowId, Rect>,
+    ) -> Rect {
         let w = &self.windows[&id];
         let WindowMode::Floating(p) = &w.mode else {
             return rects.get(&id).copied().unwrap_or_default();
@@ -192,7 +206,9 @@ impl<B> Desktop<B> {
     /// 返回布局实际占用的共享分割线；与arrange使用同一分割计算。
     pub fn separators(&self, area: Rect) -> Vec<Rect> {
         let mut lines = vec![];
-        if let Some(layout) = self.active.and_then(|id| self.tabs[&id].layout.as_ref()) {
+        if let Some(layout) =
+            self.active.and_then(|id| self.tabs[&id].layout.as_ref())
+        {
             layout.arrange(
                 area,
                 &|id| {
@@ -213,9 +229,9 @@ impl<B> Desktop<B> {
             .rev()
             .find(|p| {
                 p.area.contains((x, y).into())
-                    && self
-                        .active
-                        .is_some_and(|tab| self.pointer_eligible_in(tab, p.window))
+                    && self.active.is_some_and(|tab| {
+                        self.pointer_eligible_in(tab, p.window)
+                    })
             })
             .map(|p| p.window)
     }

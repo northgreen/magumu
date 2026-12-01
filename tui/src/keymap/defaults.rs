@@ -15,7 +15,7 @@ pub fn defaults() -> Config {
         ("Ctrl+5", "ui.terminal.escape"),
         ("Alt+t", "ui.terminal.open"),
         ("Alt+Enter", "ui.terminal.enter"),
-        ("Ctrl+Shift+w", "ui.terminal.close"),
+        ("Alt+Delete", "ui.terminal.close"),
         ("Alt+m", "ui.mouse.toggle"),
         ("Ctrl+c", "ui.cancel"),
         ("Esc", "ui.escape"),

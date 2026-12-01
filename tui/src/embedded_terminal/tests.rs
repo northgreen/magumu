@@ -98,8 +98,8 @@ async fn core_scenario() {
     assert!(!state.borrow().embedded_terminal.capture);
     desktop
         .dispatch(InputAction::Key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char('w'),
-            crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT,
+            crossterm::event::KeyCode::Delete,
+            crossterm::event::KeyModifiers::ALT,
         )))
         .await
         .unwrap();

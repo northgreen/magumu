@@ -79,7 +79,9 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         }
         hidden_charge = hidden_charge.saturating_add(layout.cache_charge());
         hidden_layouts += 1;
-        buffers.contains(&key.0) && hidden_layouts <= 16 && hidden_charge <= 128 * 1024 * 1024
+        buffers.contains(&key.0)
+            && hidden_layouts <= 16
+            && hidden_charge <= 128 * 1024 * 1024
     });
     ui.document_failures
         .retain(|key, _| layout_keys.contains(key));
@@ -89,9 +91,9 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         .keys()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
-    ui.block_layouts
-        .borrow_mut()
-        .retain(|(buffer, width), _| retained.iter().any(|(id, w, _)| id == buffer && w == width));
+    ui.block_layouts.borrow_mut().retain(|(buffer, width), _| {
+        retained.iter().any(|(id, w, _)| id == buffer && w == width)
+    });
     for placement in placements {
         let Some(window) = ui.desktop.window(placement.window) else {
             continue;
@@ -121,18 +123,27 @@ fn prepare_document_frames(ui: &mut Ui, area: Rect) {
         if ui
             .document_frames
             .get(&placement.window)
-            .is_some_and(|cache| cache.key == key && cache.owner == content.provider)
+            .is_some_and(|cache| {
+                cache.key == key && cache.owner == content.provider
+            })
         {
             continue;
         }
         let layouts = ui.wrap_cache.borrow();
-        let Some(layout) = layouts.get(&(window.buffer, inner.width.max(1), view.selection)) else {
+        let Some(layout) =
+            layouts.get(&(window.buffer, inner.width.max(1), view.selection))
+        else {
             continue;
         };
-        let theme = theme(ui).with_focus(ui.desktop.focused() == Some(placement.window));
-        let mut cells = layout.paint(inner, view.scroll as usize, view.horizontal, &theme);
+        let theme = theme(ui)
+            .with_focus(ui.desktop.focused() == Some(placement.window));
+        let mut cells =
+            layout.paint(inner, view.scroll as usize, view.horizontal, &theme);
         if let Some(previous) = ui.document_frames.get(&placement.window) {
-            crate::scene::paint::preserve_wide_transitions(&previous.cells, &mut cells);
+            crate::scene::paint::preserve_wide_transitions(
+                &previous.cells,
+                &mut cells,
+            );
         }
         ui.document_frames.insert(
             placement.window,
@@ -170,14 +181,19 @@ pub(crate) fn finish_prepare(ui: &mut Ui, area: Rect) {
         .retain(|id, _| ui.desktop.window(*id).is_some());
     for placement in ui.desktop.arrange(area) {
         if placement.area.width > 0 && placement.area.height > 0 {
-            let viewport = prepared_viewport(ui, placement.window, placement.area);
+            let viewport =
+                prepared_viewport(ui, placement.window, placement.area);
             *ui.desktop.viewport_mut(placement.window).unwrap() = viewport;
             let window = ui.desktop.window(placement.window).unwrap();
             let buffer = window.buffer;
             let width = window.content_rect(placement.area).width.max(1);
             let page = window.viewport.selection;
             if ui.desktop.buffer(buffer).unwrap().content.pane.is_none() {
-                let max = paragraph_scroll_limit(ui, placement.window, placement.area);
+                let max = paragraph_scroll_limit(
+                    ui,
+                    placement.window,
+                    placement.area,
+                );
                 ui.scroll_bounds
                     .insert(placement.window, (buffer, width, page, max));
             }
@@ -206,17 +222,24 @@ pub(crate) fn tool_at(
     }
     let width = inner.width.max(1);
     let wrapped = ui.wrap_cache.borrow();
-    let wrapped = wrapped.get(&(window.buffer, width, window.viewport.selection))?;
+    let wrapped =
+        wrapped.get(&(window.buffer, width, window.viewport.selection))?;
     let layouts = ui.block_layouts.borrow();
     let layout = layouts.get(&(window.buffer, width))?;
     if !wrapped.current(buffer.revision) || !layout.current(buffer.revision) {
         return None;
     }
     layout.tool_at_line(
-        wrapped.logical_line(window.viewport.scroll as usize + (y - inner.y) as usize),
+        wrapped.logical_line(
+            window.viewport.scroll as usize + (y - inner.y) as usize,
+        ),
     )
 }
-fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Viewport {
+fn prepared_viewport(
+    ui: &Ui,
+    id: WindowId,
+    area: Rect,
+) -> crate::framework::Viewport {
     let window = ui.desktop.window(id).unwrap();
     let buffer = &ui.desktop.buffer(window.buffer).unwrap().content;
     let mut view = window.viewport.clone();
@@ -238,20 +261,24 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
     if (buffer.kind == BufferKind::Extension && !buffer.items.is_empty())
         || matches!(
             buffer.kind,
-            BufferKind::Agents | BufferKind::Tasks | BufferKind::Palette | BufferKind::Buffers
+            BufferKind::Agents
+                | BufferKind::Tasks
+                | BufferKind::Palette
+                | BufferKind::Buffers
         )
     {
-        view.selection = view.selection.min(buffer.items.len().saturating_sub(1));
+        view.selection =
+            view.selection.min(buffer.items.len().saturating_sub(1));
         let width = inner.width.max(1);
         let height = usize::from(inner.height);
         let logical = buffer.items[..view.selection]
             .iter()
             .map(|item| item.text.split('\n').count())
             .sum();
-        if let Some(layout) = ui
-            .wrap_cache
-            .borrow()
-            .get(&(window.buffer, width, view.selection))
+        if let Some(layout) =
+            ui.wrap_cache
+                .borrow()
+                .get(&(window.buffer, width, view.selection))
         {
             let start = layout.screen_line(logical);
             let end = layout.screen_line(
@@ -265,7 +292,8 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
             if start < scroll || end.saturating_sub(start) > height {
                 view.scroll = start.min(u16::MAX as usize) as u16;
             } else if end > scroll.saturating_add(height) {
-                view.scroll = end.saturating_sub(height).min(u16::MAX as usize) as u16;
+                view.scroll =
+                    end.saturating_sub(height).min(u16::MAX as usize) as u16;
             }
         }
         return view;
@@ -277,7 +305,10 @@ fn prepared_viewport(ui: &Ui, id: WindowId, area: Rect) -> crate::framework::Vie
         view.scroll = max;
     } else {
         view.scroll = view.scroll.min(max);
-        if buffer.kind == BufferKind::Conversation && view.scroll == max && !moving {
+        if buffer.kind == BufferKind::Conversation
+            && view.scroll == max
+            && !moving
+        {
             view.follow = true;
         }
     }
@@ -303,7 +334,9 @@ pub(crate) fn scroll_limit(ui: &Ui, id: WindowId) -> Option<u16> {
         ui.scroll_bounds
             .get(&id)
             .filter(|(buffer, w, page, _)| {
-                *buffer == window.buffer && *w == width && *page == window.viewport.selection
+                *buffer == window.buffer
+                    && *w == width
+                    && *page == window.viewport.selection
             })
             .map_or(0, |(_, _, _, max)| *max),
     )
@@ -349,24 +382,29 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
     );
     let dim_before = placements.iter().rposition(|placement| {
         placement.floating
-            && ui
-                .desktop
-                .window(placement.window)
-                .is_some_and(|window| window.options.backdrop == crate::framework::Backdrop::Dim)
+            && ui.desktop.window(placement.window).is_some_and(|window| {
+                window.options.backdrop == crate::framework::Backdrop::Dim
+            })
     });
     for (index, placement) in placements.into_iter().enumerate() {
         if placement.area.width == 0 || placement.area.height == 0 {
             continue;
         }
         if dim_before == Some(index) {
-            backdrop::dim(frame.buffer_mut(), area, theme(ui).style("ui.backdrop"));
+            backdrop::dim(
+                frame.buffer_mut(),
+                area,
+                theme(ui).style("ui.backdrop"),
+            );
         }
         if placement.floating {
             let panel = ui
                 .desktop
                 .window(placement.window)
                 .and_then(|view| ui.desktop.buffer(view.buffer))
-                .is_some_and(|buffer| buffer.content.kind == BufferKind::Palette);
+                .is_some_and(|buffer| {
+                    buffer.content.kind == BufferKind::Palette
+                });
             if panel {
                 let shadow = Rect::new(
                     placement.area.x.saturating_add(1),
@@ -375,7 +413,11 @@ pub fn render(frame: &mut Frame, ui: &Ui) {
                     placement.area.height,
                 )
                 .intersection(area);
-                backdrop::dim(frame.buffer_mut(), shadow, theme(ui).style("ui.backdrop"));
+                backdrop::dim(
+                    frame.buffer_mut(),
+                    shadow,
+                    theme(ui).style("ui.backdrop"),
+                );
             }
             frame.render_widget(Clear, placement.area);
         }
@@ -406,7 +448,11 @@ fn refresh_buffers(ui: &mut Ui) {
             continue;
         }
         let mut projection = project_buffer(ui, id);
-        crate::workspace::buffers::preserve_selection(ui, id, &mut projection.items);
+        crate::workspace::buffers::preserve_selection(
+            ui,
+            id,
+            &mut projection.items,
+        );
         let buffer = ui.desktop.buffer_mut(id).unwrap();
         buffer.content.blocks = projection.blocks;
         buffer.content.lines = projection.lines;
@@ -415,7 +461,10 @@ fn refresh_buffers(ui: &mut Ui) {
         buffer.revision = ui.snapshot.sequence;
     }
 }
-pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content::Projection {
+pub(crate) fn project_buffer(
+    ui: &Ui,
+    id: crate::framework::BufferId,
+) -> content::Projection {
     let buffer = &ui.desktop.buffer(id).unwrap().content;
     if matches!(
         buffer.kind,
@@ -434,13 +483,18 @@ pub(crate) fn project_buffer(ui: &Ui, id: crate::framework::BufferId) -> content
             .map(|command| {
                 content::ContentItem::new(format!(
                     "{} · {}\n{}\n参数：{:?} · Tab补全 · :: JSON参数",
-                    command.name, command.id, command.description, command.parameters,
+                    command.name,
+                    command.id,
+                    command.description,
+                    command.parameters,
                 ))
             })
             .collect();
         content::Projection {
             blocks: vec![],
-            lines: styled_text(&ui.translation.fields("palette-filter", [("query", query)])),
+            lines: styled_text(
+                &ui.translation.fields("palette-filter", [("query", query)]),
+            ),
             items,
             pages: vec![],
         }
@@ -472,22 +526,31 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
             )
         ),
         BufferKind::Editor => agent
-            .map(|a| format!(" {} · {} · {} ", a.name, a.model, a.workspace.display()))
+            .map(|a| {
+                format!(
+                    " {} · {} · {} ",
+                    a.name,
+                    a.model,
+                    a.workspace.display()
+                )
+            })
             .unwrap_or_else(|| ui.translation.label("window-input")),
         BufferKind::Agents => ui.translation.label("window-agents"),
         BufferKind::Tasks => ui.translation.label("window-tasks"),
         BufferKind::Inbox => ui.translation.label("window-inbox"),
         BufferKind::Runtime => ui.translation.label("window-runtime"),
-        BufferKind::Palette => ui
-            .translation
-            .fields("window-palette", [("query", buffer.content.query.clone())]),
+        BufferKind::Palette => ui.translation.fields(
+            "window-palette",
+            [("query", buffer.content.query.clone())],
+        ),
         BufferKind::Tools => ui.translation.label("window-tools"),
         BufferKind::Diff => ui.translation.label("window-diff"),
         BufferKind::Summary => ui.translation.label("window-summary"),
         BufferKind::Prompt => ui.translation.label("window-prompt"),
-        BufferKind::Buffers => ui
-            .translation
-            .fields("window-buffers", [("query", buffer.content.query.clone())]),
+        BufferKind::Buffers => ui.translation.fields(
+            "window-buffers",
+            [("query", buffer.content.query.clone())],
+        ),
         _ => buffer.title.clone(),
     };
     if kind == BufferKind::Candidates {
@@ -542,7 +605,9 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         crate::embedded_terminal::draw(frame, ui, id, inner);
         return;
     }
-    if matches!(kind, BufferKind::Header | BufferKind::Status) && buffer.content.scene.is_none() {
+    if matches!(kind, BufferKind::Header | BufferKind::Status)
+        && buffer.content.scene.is_none()
+    {
         chrome::draw(frame, ui, inner, kind, &buffer.content.lines);
         return;
     }
@@ -589,8 +654,13 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 image.bytes
             ));
         }
-        let selected =
-            crate::vim::paint::selected(ui, id, &editor, width, theme(ui).style("ui.mode"));
+        let selected = crate::vim::paint::selected(
+            ui,
+            id,
+            &editor,
+            width,
+            theme(ui).style("ui.mode"),
+        );
         let paragraph = if let Some(mut selected) = selected {
             let wrapped = editor.wrapped_lines(width).join("\n");
             let suffix = input.strip_prefix(&wrapped).unwrap_or("");
@@ -636,20 +706,28 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
                 focused,
             )
     {
-        crate::scene::paint::copy_cells(&cache.cells, frame.buffer_mut(), inner);
+        crate::scene::paint::copy_cells(
+            &cache.cells,
+            frame.buffer_mut(),
+            inner,
+        );
         crate::workspace::selection::paint(ui, id, frame.buffer_mut());
         return;
     }
     // 等待后台新内容时仍保留原单元格；绘制路径不能重新排版或复制全部历史
-    if let Some(layout) =
-        ui.wrap_cache
-            .borrow()
-            .get(&(window.buffer, inner.width.max(1), view.selection))
-    {
+    if let Some(layout) = ui.wrap_cache.borrow().get(&(
+        window.buffer,
+        inner.width.max(1),
+        view.selection,
+    )) {
         let theme = theme(ui).with_focus(focused);
-        let mut cells = layout.paint(inner, view.scroll as usize, view.horizontal, &theme);
+        let mut cells =
+            layout.paint(inner, view.scroll as usize, view.horizontal, &theme);
         if let Some(previous) = ui.document_frames.get(&id) {
-            crate::scene::paint::preserve_wide_transitions(&previous.cells, &mut cells);
+            crate::scene::paint::preserve_wide_transitions(
+                &previous.cells,
+                &mut cells,
+            );
         }
         crate::scene::paint::copy_cells(&cells, frame.buffer_mut(), inner);
         crate::workspace::selection::paint(ui, id, frame.buffer_mut());
@@ -659,7 +737,11 @@ fn render_window(frame: &mut Frame, ui: &Ui, id: WindowId, area: Rect) {
         && cache.key.0 == window.buffer
         && cache.owner == buffer.content.provider
     {
-        crate::scene::paint::copy_cells(&cache.cells, frame.buffer_mut(), inner);
+        crate::scene::paint::copy_cells(
+            &cache.cells,
+            frame.buffer_mut(),
+            inner,
+        );
         crate::workspace::selection::paint(ui, id, frame.buffer_mut());
     }
 }
@@ -690,22 +772,30 @@ pub(crate) fn document_lines(
                 } else {
                     "  "
                 };
-                lines.push(Line::styled(format!("{prefix}{text}"), style.clone()));
+                lines.push(Line::styled(
+                    format!("{prefix}{text}"),
+                    style.clone(),
+                ));
             }
         }
         return std::borrow::Cow::Owned(lines);
     }
     if !content.pages.is_empty() {
-        return std::borrow::Cow::Borrowed(&content.pages[selection.min(content.pages.len() - 1)]);
+        return std::borrow::Cow::Borrowed(
+            &content.pages[selection.min(content.pages.len() - 1)],
+        );
     }
     std::borrow::Cow::Borrowed(&content.lines)
 }
-pub(crate) fn theme(ui: &Ui) -> std::sync::Arc<crate::scene::highlight::ResolvedTheme> {
+pub(crate) fn theme(
+    ui: &Ui,
+) -> std::sync::Arc<crate::scene::highlight::ResolvedTheme> {
     if let Some(appearance) = &ui.appearance {
         return appearance.theme();
     }
-    static DEFAULT: std::sync::OnceLock<std::sync::Arc<crate::scene::highlight::ResolvedTheme>> =
-        std::sync::OnceLock::new();
+    static DEFAULT: std::sync::OnceLock<
+        std::sync::Arc<crate::scene::highlight::ResolvedTheme>,
+    > = std::sync::OnceLock::new();
     DEFAULT
         .get_or_init(|| {
             std::sync::Arc::new(
@@ -770,7 +860,8 @@ mod stable_frame_tests {
     use super::*;
     #[test]
     fn cleaning_fast_path_preserves_exact_control_character_mapping() {
-        for text in ["中文 clean \n\t", "", "\u{85}\u{1b}[31m正文\0", "👩‍💻"] {
+        for text in ["中文 clean \n\t", "", "\u{85}\u{1b}[31m正文\0", "👩‍💻"]
+        {
             let expected = text
                 .chars()
                 .map(|c| {
@@ -785,7 +876,8 @@ mod stable_frame_tests {
         }
     }
     #[test]
-    fn pending_revision_reuses_successful_cells_without_repainting_old_layout() {
+    fn pending_revision_reuses_successful_cells_without_repainting_old_layout()
+    {
         let mut ui = Ui::new(magumu_agent::Snapshot::default());
         ui.select_view(crate::View::Tasks).unwrap();
         let area = Rect::new(0, 0, 120, 40);
@@ -794,7 +886,8 @@ mod stable_frame_tests {
             .desktop
             .windows()
             .find(|window| {
-                ui.desktop.buffer(window.buffer).unwrap().content.kind == BufferKind::Tasks
+                ui.desktop.buffer(window.buffer).unwrap().content.kind
+                    == BufferKind::Tasks
             })
             .unwrap()
             .id;
@@ -804,7 +897,8 @@ mod stable_frame_tests {
         cache.cells[position].set_symbol("F");
         ui.desktop.buffer_mut(buffer).unwrap().revision += 1;
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40))
+                .unwrap();
         terminal.draw(|frame| render(frame, &ui)).unwrap();
         assert_eq!(terminal.backend().buffer()[position].symbol(), "F");
         // 新成功批次才替换旧帧，原布局和新正文语义保持一致。

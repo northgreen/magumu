@@ -63,9 +63,35 @@ fn device_query_backpressure_is_bounded_and_interruptible() {
     use std::{sync::atomic::Ordering, time::Instant};
     let directory = tempfile::tempdir().unwrap();
     let interrupted = directory.path().join("interrupt");
+    let handshake = directory.path().join("handshake");
+    let ready = directory.path().join("ready");
     let script = format!(
-        "import os,signal,termios\na=termios.tcgetattr(0)\na[3]&=~termios.ECHO\ntermios.tcsetattr(0,termios.TCSANOW,a)\ndef stop(*args):\n open({:?},'w').write('interrupted')\n os._exit(0)\nsignal.signal(signal.SIGINT,stop)\nwhile True: os.write(1,b'\\x1b[6n'*4096)\n",
-        interrupted.to_str().unwrap()
+        concat!(
+            "import os,signal,termios,tty,select,time\n",
+            "tty.setraw(0)\n",
+            "a=termios.tcgetattr(0)\n",
+            "a[0]&=~(termios.IXON|termios.IXOFF)\n",
+            "a[3]|=termios.ISIG\n",
+            "a[3]&=~(termios.ECHO|termios.ICANON)\n",
+            "termios.tcsetattr(0,termios.TCSANOW,a)\n",
+            "def stop(*args):\n",
+            " open({:?},'w').write('interrupted')\n",
+            " os._exit(0)\n",
+            "signal.signal(signal.SIGINT,stop)\n",
+            "os.write(1,b'\\x1b[6n')\n",
+            "response=b''\n",
+            "deadline=time.monotonic()+2\n",
+            "while not response.endswith(b'R'):\n",
+            " if time.monotonic()>deadline: raise Exception('DSR handshake timeout')\n",
+            " if select.select([0],[],[],0.1)[0]:\n",
+            "  response+=os.read(0,128)\n",
+            "open({:?},'wb').write(response)\n",
+            "open({:?},'w').write('raw,noncanonical,ISIG,echo_off,flow_off')\n",
+            "while True: os.write(1,b'\\x1b[6n'*4096)\n"
+        ),
+        interrupted.to_str().unwrap(),
+        handshake.to_str().unwrap(),
+        ready.to_str().unwrap()
     );
     let (changes, _) = tokio::sync::watch::channel(0);
     let session = pty::Session::spawn(
@@ -80,12 +106,22 @@ fn device_query_backpressure_is_bounded_and_interruptible() {
     while session.stats.read_pauses.load(Ordering::Relaxed) == 0 {
         assert!(
             Instant::now() < deadline,
-            "query flood did not exercise backpressure"
+            "query flood did not exercise backpressure: ready={}, handshake={:?}, peak={}, pauses={}",
+            ready.exists(),
+            std::fs::read(&handshake).ok(),
+            session.stats.peak_pending.load(Ordering::Relaxed),
+            session.stats.read_pauses.load(Ordering::Relaxed),
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(std::fs::read(&handshake).unwrap(), b"\x1b[1;1R");
+    assert_eq!(
+        std::fs::read_to_string(&ready).unwrap(),
+        "raw,noncanonical,ISIG,echo_off,flow_off"
+    );
     let peak = session.stats.peak_pending.load(Ordering::Relaxed);
     assert!(peak <= 266_240, "pending bytes {peak}");
+    assert!(peak > 262_144, "must exercise high-water gate: {peak}");
     std::thread::sleep(Duration::from_millis(100));
     assert!(session.stats.peak_pending.load(Ordering::Relaxed) <= 266_240);
     session.write(vec![3]).unwrap();

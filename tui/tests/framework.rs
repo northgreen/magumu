@@ -11,6 +11,59 @@ fn setup() -> (Desktop<String>, BufferId, TabId, WindowId) {
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(16))]
     #[test]
+    fn terminal_window_tabs_release_all_references_without_closing_other_content(
+        title in "[a-z中]{1,16}", scroll in 0u16..1000,
+    ) {
+        let (mut desktop, first, tab, first_window) = setup();
+        let terminal = desktop.create_buffer(title, String::new());
+        desktop.set_buffer_tabs(first_window, Some(vec![first, terminal]))
+            .unwrap();
+        desktop.viewport_mut(first_window).unwrap().scroll = scroll;
+        let second = desktop.add_tiled(tab, terminal, true).unwrap();
+        desktop.set_buffer_tabs(second, Some(vec![terminal, first])).unwrap();
+        assert!(desktop.has_buffer_view(terminal));
+
+        desktop.release_buffer_views(terminal).unwrap();
+        assert!(!desktop.has_buffer_view(terminal));
+        assert_eq!(desktop.window(first_window).unwrap().viewport.scroll, scroll);
+        assert_eq!(desktop.window(second).unwrap().buffer, first);
+        assert!(desktop.take_closed_buffer_views().contains(&terminal));
+        assert!(desktop.remove_buffer(terminal).is_ok());
+    }
+
+    #[test]
+    fn terminal_window_tabs_close_records_hidden_references(
+        title in "[a-z中]{1,16}", close_tab in proptest::bool::ANY,
+    ) {
+        let (mut desktop, first, tab, window) = setup();
+        let terminal = desktop.create_buffer(title, String::new());
+        desktop.set_buffer_tabs(window, Some(vec![first, terminal])).unwrap();
+        if close_tab {
+            desktop.close_tab(tab).unwrap();
+        } else {
+            desktop.close_window(window).unwrap();
+        }
+        assert!(desktop.take_closed_buffer_views().contains(&terminal));
+        assert!(!desktop.has_buffer_view(terminal));
+        assert!(desktop.remove_buffer(terminal).is_ok());
+    }
+
+    #[test]
+    fn terminal_window_tabs_remove_hidden_reference_notifies_owner(
+        title in "[a-z中]{1,16}",
+    ) {
+        let (mut desktop, first, _, window) = setup();
+        let terminal = desktop.create_buffer(title, String::new());
+        desktop.set_buffer_tabs(window, Some(vec![first, terminal])).unwrap();
+        desktop.set_buffer_tabs(window, Some(vec![first])).unwrap();
+        assert!(desktop.take_closed_buffer_views().contains(&terminal));
+        assert!(!desktop.has_buffer_view(terminal));
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(16))]
+    #[test]
     fn g4_window_buffer_tabs_keep_real_references_and_window_positions(
         scroll in 0u16..1000,
         cursor in 0usize..1000,
@@ -169,7 +222,8 @@ fn docking_restores_original_slot_when_remaining_layout_is_unchanged() {
     assert_eq!(desktop.tab(tab).unwrap().layout, layout);
 }
 #[test]
-fn nonfocusable_overlays_receive_pointer_hits_without_stealing_keyboard_focus() {
+fn nonfocusable_overlays_receive_pointer_hits_without_stealing_keyboard_focus()
+{
     let (mut d, b, t, w) = setup();
     let overlay = d
         .open_float(t, b, FloatPlacement::default(), false)
@@ -308,7 +362,10 @@ fn anchored_floats_reposition_and_close_with_their_parent() {
             .into_iter()
             .find(|p| p.window == float)
             .unwrap();
-        assert!(p.area.right() <= bounds.right() && p.area.bottom() <= bounds.bottom());
+        assert!(
+            p.area.right() <= bounds.right()
+                && p.area.bottom() <= bounds.bottom()
+        );
     }
     assert_eq!(
         d.set_float(

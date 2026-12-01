@@ -119,13 +119,17 @@ impl Session {
     }
     pub fn write(&self, bytes: Vec<u8>) -> std::io::Result<()> {
         if bytes == [3] {
-            // Interrupt bypasses queued device replies. The PTY line discipline
-            // retains authority over raw-mode bytes versus foreground SIGINT.
+            // Honor the guest's ISIG/VINTR mode before queued device replies.
+            // A saturated tty may accept a byte while its line discipline is
+            // throttled; signal the foreground job directly in signal mode.
+            if self.interrupt_foreground()? {
+                return Ok(());
+            }
             let mut master = &self.master;
             match master.write(&bytes) {
                 Ok(1) => return Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    return self.interrupt_foreground();
+                    return Err(std::io::Error::other("terminal raw input backpressure"));
                 }
                 Err(error) => return Err(error),
                 _ => return Err(std::io::Error::other("terminal interrupt write failed")),
@@ -160,20 +164,20 @@ impl Session {
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
-    fn interrupt_foreground(&self) -> std::io::Result<()> {
+    fn interrupt_foreground(&self) -> std::io::Result<bool> {
         let mut attributes = std::mem::MaybeUninit::<libc::termios>::uninit();
         if unsafe { libc::tcgetattr(self.master.as_raw_fd(), attributes.as_mut_ptr()) } < 0 {
             return Err(std::io::Error::last_os_error());
         }
         let attributes = unsafe { attributes.assume_init() };
         if attributes.c_lflag & libc::ISIG == 0 || attributes.c_cc[libc::VINTR] != 3 {
-            return Err(std::io::Error::other("terminal raw input backpressure"));
+            return Ok(false);
         }
         let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         if group <= 0 || unsafe { libc::kill(-group, libc::SIGINT) } < 0 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(())
+        Ok(true)
     }
 }
 impl Drop for Session {

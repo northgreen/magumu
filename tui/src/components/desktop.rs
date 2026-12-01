@@ -153,14 +153,19 @@ impl DesktopSession {
         self.state.borrow_mut().sync_localization()
     }
 
-    pub(crate) fn take_editor_request(&self) -> Option<crate::external_editor::Request> {
+    pub(crate) fn take_editor_request(
+        &self,
+    ) -> Option<crate::external_editor::Request> {
         self.state.borrow_mut().editor_request.take()
     }
     /// 最近一次外部编辑器失败；保留类型和原始诊断，译文仅作显示外壳。
     pub fn editor_failure(&self) -> Option<crate::external_editor::Failure> {
         self.state.borrow().editor_failure.clone()
     }
-    pub(crate) fn report_editor_failure(&self, failure: crate::external_editor::Failure) {
+    pub(crate) fn report_editor_failure(
+        &self,
+        failure: crate::external_editor::Failure,
+    ) {
         self.state.borrow_mut().report_editor_failure(failure);
     }
     pub(crate) fn apply_external_editor(
@@ -171,11 +176,17 @@ impl DesktopSession {
         self.state.borrow_mut().apply_external_draft(target, text)
     }
     /// 可信宿主注入独立附件根；不会将Store读能力授予普通组件。
-    pub fn configure_attachment_store(&self, store: magumu_agent::AttachmentStore) {
+    pub fn configure_attachment_store(
+        &self,
+        store: magumu_agent::AttachmentStore,
+    ) {
         self.state.borrow_mut().image_store = Some(store);
     }
     /// 可信宿主在挂载终端前提交显示预算；普通Surface没有原图读取能力。
-    pub fn configure_images(&self, settings: crate::configuration::ImageSettings) -> Result<()> {
+    pub fn configure_images(
+        &self,
+        settings: crate::configuration::ImageSettings,
+    ) -> Result<()> {
         settings.validate()?;
         self.state.borrow_mut().image_settings = settings;
         Ok(())
@@ -185,7 +196,9 @@ impl DesktopSession {
     pub fn configure_default_role(&self, role: String) -> Result<()> {
         let mut state = self.state.borrow_mut();
         if !state.snapshot.roles.contains_key(&role) {
-            return Err(Error::InvalidArguments(format!("unknown role {role}")));
+            return Err(Error::InvalidArguments(format!(
+                "unknown role {role}"
+            )));
         }
         state.default_role = Some(role);
         Ok(())
@@ -193,7 +206,8 @@ impl DesktopSession {
     /// 观察当前缓存容量与共享索引规模，不触发内容解析或完整快照传输。
     pub fn cache_usage(&self) -> CacheUsage {
         let state = self.state.borrow();
-        let (entries, bytes, budget) = crate::render::markdown::usage(state.diagram_cache_owner);
+        let (entries, bytes, budget) =
+            crate::render::markdown::usage(state.diagram_cache_owner);
         let (messages, blocks) = crate::render::content::history_usage(&state);
         let wrapped_partitions = state.wrap_cache.borrow().len();
         CacheUsage {
@@ -230,16 +244,23 @@ impl DesktopSession {
             .await
             .map_err(bridge)?;
         let state = Rc::new(RefCell::new(Ui::empty(snapshot)));
-        let localization =
-            crate::localization::install(&application, &root.context(), changes.clone())
-                .await
-                .map_err(bridge)?;
+        let localization = crate::localization::install(
+            &application,
+            &root.context(),
+            changes.clone(),
+        )
+        .await
+        .map_err(bridge)?;
         state.borrow_mut().localization = Some(localization);
         crate::startup_stage("desktop.localization", started);
         state.borrow_mut().editor_settings = bindings.external_editor.clone();
-        let appearance = super::appearance::install(&application, &root.context(), changes.clone())
-            .await
-            .map_err(bridge)?;
+        let appearance = super::appearance::install(
+            &application,
+            &root.context(),
+            changes.clone(),
+        )
+        .await
+        .map_err(bridge)?;
         super::theme_provider::install_default(&application, &root.context())
             .await
             .map_err(bridge)?;
@@ -267,11 +288,18 @@ impl DesktopSession {
         )
         .await
         .map_err(bridge)?;
-        super::content::install(&application, &root.context(), state.clone()).await?;
+        super::content::install(&application, &root.context(), state.clone())
+            .await?;
         crate::startup_stage("desktop.content", started);
-        super::command_registry::install(&application, &root.context(), changes.clone()).await?;
+        super::command_registry::install(
+            &application,
+            &root.context(),
+            changes.clone(),
+        )
+        .await?;
         super::builtin_commands::install(&application, &root.context()).await?;
-        crate::localization::commands::install(&application, &root.context()).await?;
+        crate::localization::commands::install(&application, &root.context())
+            .await?;
         crate::diagram::install_commands(
             &application,
             &root.context(),
@@ -282,9 +310,14 @@ impl DesktopSession {
         .map_err(bridge)?;
         super::workspace::install(&application, &root.context()).await?;
         crate::startup_stage("desktop.commands", started);
-        super::clipboard::install(&application, &root.context(), bindings.clipboard.clone())
+        super::clipboard::install(
+            &application,
+            &root.context(),
+            bindings.clipboard.clone(),
+        )
+        .await?;
+        super::editor::install(&application, &root.context(), state.clone())
             .await?;
-        super::editor::install(&application, &root.context(), state.clone()).await?;
         let native_editor = application
             .provider(super::editor::INTERFACE)
             .await
@@ -308,9 +341,15 @@ impl DesktopSession {
             .configure_keymap(bindings.compiled()?.config)?;
         crate::startup_stage("desktop.providers", started);
         let action_directory = state.borrow().action_directory.clone();
-        super::action_registry::install(&application, &root.context(), action_directory).await?;
+        super::action_registry::install(
+            &application,
+            &root.context(),
+            action_directory,
+        )
+        .await?;
         let keymap_directory = state.borrow().keymap_directory.clone();
-        super::keymap::install(&application, &root.context(), keymap_directory).await?;
+        super::keymap::install(&application, &root.context(), keymap_directory)
+            .await?;
         super::tool_presenters::install(
             &application,
             &root.context(),
@@ -338,14 +377,16 @@ impl DesktopSession {
             .map_err(bridge)?;
         let input = scope.require(INPUT).await.map_err(bridge)?;
         let input =
-            super::input::InputServiceClient::new(input, scope.context()).map_err(bridge)?;
+            super::input::InputServiceClient::new(input, scope.context())
+                .map_err(bridge)?;
         let control = scope
             .require(super::control::INTERFACE)
             .await
             .map_err(bridge)?;
         let control_object = control.clone();
         let control =
-            super::control::ControlClient::new(control, scope.context()).map_err(bridge)?;
+            super::control::ControlClient::new(control, scope.context())
+                .map_err(bridge)?;
         Ok(Self {
             terminal_changes: changes.clone(),
             embedded: Rc::new(RefCell::new(None)),
@@ -375,7 +416,8 @@ impl DesktopSession {
         let input = self.services.borrow().input.clone();
         match input.dispatch(action.clone()).await {
             Err(composition_compat::Error::Core(
-                composition_core::Error::StaleActivation | composition_core::Error::TargetChanged,
+                composition_core::Error::StaleActivation
+                | composition_core::Error::TargetChanged,
             )) => {
                 self.refresh_services().await?;
                 let input = self.services.borrow().input.clone();
@@ -431,8 +473,11 @@ impl DesktopSession {
             .require(super::control::INTERFACE)
             .await
             .map_err(bridge)?;
-        let control = super::control::ControlClient::new(control_object.clone(), scope.context())
-            .map_err(bridge)?;
+        let control = super::control::ControlClient::new(
+            control_object.clone(),
+            scope.context(),
+        )
+        .map_err(bridge)?;
         let old = self.services.replace(DesktopServices {
             scope,
             input,
@@ -474,7 +519,11 @@ impl DesktopSession {
         self.state.borrow_mut().poll_notifications()
     }
     /// 将宿主命令失败投影到统一提醒，原错误仍由调用者返回。
-    pub fn notify_action_failure(&self, action: &str, error: &magumu_agent::Error) {
+    pub fn notify_action_failure(
+        &self,
+        action: &str,
+        error: &magumu_agent::Error,
+    ) {
         self.state.borrow_mut().notify_action_failure(action, error);
         self.state
             .borrow()
@@ -492,12 +541,15 @@ impl DesktopSession {
     }
     pub(crate) fn input_timer_active(&self) -> bool {
         let state = self.state.borrow();
-        state.keymaps.expiry_timer_active(&state.input_state) || state.which_key_timer_active()
+        state.keymaps.expiry_timer_active(&state.input_state)
+            || state.which_key_timer_active()
     }
     pub(crate) fn scroll_active(&self) -> bool {
         !self.state.borrow().scroll_motions.is_empty()
     }
-    pub(crate) fn subscribe_viewport(&self) -> tokio::sync::watch::Receiver<u64> {
+    pub(crate) fn subscribe_viewport(
+        &self,
+    ) -> tokio::sync::watch::Receiver<u64> {
         self.state.borrow().viewport_changes.subscribe()
     }
     pub(crate) fn wheel_viewport_only(&self, x: u16, y: u16) -> bool {
@@ -521,14 +573,17 @@ impl DesktopSession {
     }
     /// 依次关闭服务Scope和UI根Scope，排空其受管资源；不关闭共享agent运行时
     pub async fn close(self) -> Result<()> {
-        let notifications = std::mem::take(&mut self.state.borrow_mut().notifications);
+        let notifications =
+            std::mem::take(&mut self.state.borrow_mut().notifications);
         notifications.shutdown().await;
         self.configure_terminal(Default::default()).await?;
         super::argument_completion::drain(&self.state).await?;
         let scope = self.services.borrow().scope.clone();
         scope.close().await.map_err(bridge)?;
         let result = self.root.close().await.map_err(bridge);
-        crate::render::markdown::release_owner(self.state.borrow().diagram_cache_owner);
+        crate::render::markdown::release_owner(
+            self.state.borrow().diagram_cache_owner,
+        );
         result
     }
     pub(crate) fn state(&self) -> Rc<RefCell<Ui>> {
@@ -556,15 +611,21 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
             }
             let action = match ui.keymaps.input(&ui.active_mode()) {
                 crate::keymap::InputBehavior::Text => Some("edit.insert"),
-                crate::keymap::InputBehavior::Palette => Some(match ui.active_mode().as_str() {
-                    "keymap" => "keymap.insert",
-                    "buffers" => "buffers.insert",
-                    _ => "palette.insert",
-                }),
+                crate::keymap::InputBehavior::Palette => {
+                    Some(match ui.active_mode().as_str() {
+                        "keymap" => "keymap.insert",
+                        "buffers" => "buffers.insert",
+                        _ => "palette.insert",
+                    })
+                }
                 crate::keymap::InputBehavior::Ignore => None,
             };
             if let Some(action) = action {
-                let _ = crate::actions::execute(ui, action, &serde_json::json!({"text":text}))?;
+                let _ = crate::actions::execute(
+                    ui,
+                    action,
+                    &serde_json::json!({"text":text}),
+                )?;
             } else {
                 ui.message = "当前Mode不接受文本粘贴".into();
             }
@@ -576,13 +637,21 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
                 .modifiers
                 .contains(crossterm::event::KeyModifiers::SHIFT) => {}
             _ if crate::workspace::selection::mouse(ui, event) => {}
-            MouseEventKind::Down(MouseButton::Left) => ui.click(event.column, event.row)?,
-            MouseEventKind::ScrollUp => ui.scroll_at(event.column, event.row, -3),
-            MouseEventKind::ScrollDown => ui.scroll_at(event.column, event.row, 3),
+            MouseEventKind::Down(MouseButton::Left) => {
+                ui.click(event.column, event.row)?
+            }
+            MouseEventKind::ScrollUp => {
+                ui.scroll_at(event.column, event.row, -3)
+            }
+            MouseEventKind::ScrollDown => {
+                ui.scroll_at(event.column, event.row, 3)
+            }
             _ => {}
         },
         InputAction::Snapshot(snapshot) => ui.update(*snapshot),
-        InputAction::TextDeltas(events) => super::stream_events::apply(ui, events)?,
+        InputAction::TextDeltas(events) => {
+            super::stream_events::apply(ui, events)?
+        }
         InputAction::Prepare { width, height } => {
             ui.poll_notifications();
             crate::render::prepare(ui, Rect::new(0, 0, width, height))
@@ -595,7 +664,9 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
         InputAction::Invoke { action, args } => {
             match crate::actions::execute(ui, &action, &args)? {
                 crate::actions::Outcome::Done(value) => command = value,
-                crate::actions::Outcome::Submit(text) => command = ui.command(text)?,
+                crate::actions::Outcome::Submit(text) => {
+                    command = ui.command(text)?
+                }
                 crate::actions::Outcome::Complete => {}
                 crate::actions::Outcome::AcceptCandidate => {
                     return Err(magumu_agent::Error::InvalidTransition(
@@ -608,7 +679,10 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
     let auto_assign = if ui.auto_assign
         && matches!(
             command,
-            Some(Command::CreateTask { .. } | Command::CreateTaskWithContent { .. })
+            Some(
+                Command::CreateTask { .. }
+                    | Command::CreateTaskWithContent { .. }
+            )
         ) {
         ui.agent().map(|agent| agent.id)
     } else {
