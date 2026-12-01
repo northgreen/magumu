@@ -305,10 +305,14 @@ impl<B> Desktop<B> {
         {
             tabs.push(buffer);
         }
+        // 按键捕获只属于当前展示期；源选区范围可跨内容切换保留。
+        let mut selection = w.output_selection.clone();
+        selection.dragging = false;
         w.buffer_views
-            .insert(w.buffer, (w.viewport.clone(), w.output_selection.clone()));
+            .insert(w.buffer, (w.viewport.clone(), selection));
         w.buffer = buffer;
-        let (viewport, selection) = w.buffer_views.get(&buffer).cloned().unwrap_or_default();
+        let (viewport, mut selection) = w.buffer_views.get(&buffer).cloned().unwrap_or_default();
+        selection.dragging = false;
         w.viewport = viewport;
         w.output_selection = selection;
         Ok(())
@@ -330,7 +334,8 @@ impl<B> Desktop<B> {
             .get_mut(&window)
             .ok_or(FrameworkError::UnknownWindow)?;
         view.buffer_tabs = tabs.map(|mut tabs| {
-            tabs.dedup();
+            let mut seen = BTreeSet::new();
+            tabs.retain(|id| seen.insert(*id));
             if !tabs.contains(&view.buffer) {
                 tabs.insert(0, view.buffer);
             }

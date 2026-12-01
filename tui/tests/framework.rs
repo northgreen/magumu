@@ -36,6 +36,90 @@ proptest::proptest! {
     }
 }
 
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+    #[test]
+    fn g4_window_followup_binding_preserves_range_and_releases_drag(
+        line in 0usize..1000,
+        byte in 0usize..1000,
+        extent in 1usize..1000,
+        linewise in proptest::bool::ANY,
+        scroll in 0u16..1000,
+    ) {
+        let (mut desktop, first, _, window) = setup();
+        let second = desktop.create_buffer("other", String::new());
+        let mut selected = OutputSelection {
+            mode: if linewise {
+                OutputMode::VisualLine
+            } else {
+                OutputMode::Visual
+            },
+            anchor: SourcePoint { line, byte },
+            head: SourcePoint { line, byte: byte + extent },
+            buffer: Some(first),
+            dragging: true,
+            ..Default::default()
+        };
+        *desktop.output_selection_mut(window).unwrap() = selected.clone();
+        desktop.viewport_mut(window).unwrap().scroll = scroll;
+
+        desktop.bind(window, second).unwrap();
+        assert!(!desktop.window(window).unwrap().output_selection.dragging);
+        // 释放事件发生在另一个内容展示期间，原窗口只保存稳定源范围。
+        desktop.output_selection_mut(window).unwrap().dragging = false;
+        desktop.bind(window, first).unwrap();
+
+        selected.dragging = false;
+        let restored = desktop.window(window).unwrap();
+        assert_eq!(restored.output_selection, selected);
+        assert_eq!(restored.viewport.scroll, scroll);
+        desktop.bind(window, second).unwrap();
+        desktop.bind(window, first).unwrap();
+        assert_eq!(desktop.window(window).unwrap().output_selection, selected);
+    }
+
+    #[test]
+    fn g4_window_followup_tabs_deduplicate_stably_and_cycle_every_reference(
+        prefix in proptest::collection::vec(0usize..3, 0..32),
+    ) {
+        let (mut desktop, first, _, window) = setup();
+        let second = desktop.create_buffer("second", String::new());
+        let third = desktop.create_buffer("third", String::new());
+        let buffers = [first, second, third];
+        let mut declared = prefix
+            .into_iter()
+            .map(|index| buffers[index])
+            .collect::<Vec<_>>();
+        declared.extend([first, second, first, third]);
+        let mut expected = Vec::new();
+        for buffer in &declared {
+            if !expected.contains(buffer) {
+                expected.push(*buffer);
+            }
+        }
+
+        desktop.set_buffer_tabs(window, Some(declared)).unwrap();
+        assert_eq!(
+            desktop.window(window).unwrap().buffer_tabs,
+            Some(expected.clone()),
+        );
+        let initial = expected.iter().position(|id| *id == first).unwrap();
+        for step in 1..=expected.len() {
+            let next = desktop.adjacent_buffer(window, 1).unwrap();
+            assert_eq!(next, expected[(initial + step) % expected.len()]);
+            desktop.bind(window, next).unwrap();
+        }
+        assert_eq!(desktop.window(window).unwrap().buffer, first);
+        for step in 1..=expected.len() {
+            let previous = desktop.adjacent_buffer(window, -1).unwrap();
+            let index = (initial + expected.len() - step) % expected.len();
+            assert_eq!(previous, expected[index]);
+            desktop.bind(window, previous).unwrap();
+        }
+        assert_eq!(desktop.window(window).unwrap().buffer, first);
+    }
+}
+
 #[test]
 fn visual_options_are_view_local_and_do_not_create_modal_authority() {
     let (mut desktop, buffer, tab, first) = setup();
