@@ -3,10 +3,14 @@ use crate::{BufferKind, Ui, View, framework};
 use magumu_agent::{Command, Error, Result};
 #[derive(Debug)]
 pub(crate) enum Outcome {
-    Done(Option<Command>),
+    Done(Option<Box<Command>>),
     Submit(String),
     Complete,
     AcceptCandidate,
+}
+#[test]
+fn action_outcome_keeps_large_commands_off_the_input_stack() {
+    assert!(std::mem::size_of::<Outcome>() <= 4 * std::mem::size_of::<usize>());
 }
 pub(crate) fn descriptors()
 -> Vec<crate::components::action_registry::Descriptor> {
@@ -647,5 +651,5 @@ fn run(ui: &mut Ui, id: &str, args: &serde_json::Value) -> Result<Outcome> {
         }
         _ => return Err(Error::Unknown(format!("未知动作：{id}"))),
     }
-    Ok(Outcome::Done(command))
+    Ok(Outcome::Done(command.map(Box::new)))
 }

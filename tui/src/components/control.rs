@@ -265,7 +265,9 @@ impl Control {
         input: InputAction,
     ) -> composition_compat::Result<magumu_agent::Result<InputReply>> {
         // 滚轮不改草稿、命令或正文，避开目录查询及完整内容准备通知。
-        match crate::embedded_terminal::dispatch(&self.state, input.clone()).await {
+        match crate::embedded_terminal::dispatch(&self.state, input.clone())
+            .await
+        {
             Ok(true) => {
                 super::desktop::touch(&self.changes);
                 return Ok(Ok(reply(&self.state.borrow(), None)));
@@ -379,7 +381,9 @@ impl Control {
             }
             super::desktop::touch(&self.changes);
         }
-        if let Err(error) = crate::embedded_terminal::reconcile_closed(&self.state).await {
+        if let Err(error) =
+            crate::embedded_terminal::reconcile_closed(&self.state).await
+        {
             return Ok(Err(error));
         }
         Ok(output)
@@ -504,9 +508,10 @@ impl Control {
                         .await
                     }
                 }
-                crate::actions::Outcome::Done(command) => {
-                    Ok(reply(&self.state.borrow(), command))
-                }
+                crate::actions::Outcome::Done(command) => Ok(reply(
+                    &self.state.borrow(),
+                    command.map(|command| *command),
+                )),
                 _ => Err(Error::InvalidTransition("无效提交动作".into())),
             };
         }

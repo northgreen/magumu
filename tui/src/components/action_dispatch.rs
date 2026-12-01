@@ -462,7 +462,7 @@ async fn invoke_builtin(
         crate::actions::execute(&mut state.borrow_mut(), action, &args);
     match result {
         Ok(crate::actions::Outcome::Done(command)) => {
-            Ok(reply(&state.borrow(), command))
+            Ok(reply(&state.borrow(), command.map(|command| *command)))
         }
         Ok(crate::actions::Outcome::Submit(text)) => {
             execute_text(app, root, state, text).await

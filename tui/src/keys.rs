@@ -9,7 +9,10 @@ use crate::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use magumu_agent::{Command, Result};
-pub(crate) fn resolve(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Value)> {
+pub(crate) fn resolve(
+    ui: &mut Ui,
+    key: KeyEvent,
+) -> Option<(String, serde_json::Value)> {
     crate::components::argument_completion::invalidate(ui);
     crate::commands::entities::refresh(ui);
     ui.sync_actions();
@@ -26,7 +29,10 @@ pub(crate) fn resolve(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json:
     }
     plan
 }
-pub(crate) fn safety(ui: &Ui, key: KeyEvent) -> Option<(String, serde_json::Value)> {
+pub(crate) fn safety(
+    ui: &Ui,
+    key: KeyEvent,
+) -> Option<(String, serde_json::Value)> {
     // 安全入口也取自同一全局定义，先于瞬态前缀，不允许插件遮蔽
     let stroke = crate::keymap::key_name(key);
     if let Some(binding) = ui.keymaps.config.global.iter().find(|binding| {
@@ -41,7 +47,10 @@ pub(crate) fn safety(ui: &Ui, key: KeyEvent) -> Option<(String, serde_json::Valu
     }
     None
 }
-fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Value)> {
+fn resolve_context(
+    ui: &mut Ui,
+    key: KeyEvent,
+) -> Option<(String, serde_json::Value)> {
     let window = ui.desktop.focused()?;
     let view = ui.desktop.window(window)?;
     let buffer = view.buffer;
@@ -68,15 +77,15 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
             )
         });
     let output_active = !ui.focused_editable()
-        && ui
-            .desktop
-            .window(window)
-            .is_some_and(|view| view.output_selection.mode != crate::framework::OutputMode::Browse);
+        && ui.desktop.window(window).is_some_and(|view| {
+            view.output_selection.mode != crate::framework::OutputMode::Browse
+        });
     let transient = if output_active {
         Some("output_visual".into())
     } else if kind == BufferKind::Editor {
         let pane = ui.pane();
-        (!pane.completion.candidates(&pane.editor).is_empty()).then(|| "candidates".into())
+        (!pane.completion.candidates(&pane.editor).is_empty())
+            .then(|| "candidates".into())
     } else {
         None
     };
@@ -99,7 +108,8 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
             None
         }
         Resolution::Target(Target::Action(mut action, args)) => {
-            if action == "palette.submit" && crate::command_panel::is_panel(ui) {
+            if action == "palette.submit" && crate::command_panel::is_panel(ui)
+            {
                 return match crate::command_panel::selected(ui) {
                     Ok(plan) => Some(plan),
                     Err(error) => {
@@ -115,8 +125,10 @@ fn resolve_context(ui: &mut Ui, key: KeyEvent) -> Option<(String, serde_json::Va
                 }
             }
             if crate::vim::route(ui, key, Some(&action)) {
-                let key =
-                    crate::components::editor::semantic_event(&action, &args, key).unwrap_or(key);
+                let key = crate::components::editor::semantic_event(
+                    &action, &args, key,
+                )
+                .unwrap_or(key);
                 return Some((
                     "edit.vim".into(),
                     serde_json::json!({"key": crate::keymap::key_name(key)}),
@@ -187,12 +199,14 @@ pub fn key_action(ui: &mut Ui, key: KeyEvent) -> Result<Option<Command>> {
         return Ok(None);
     };
     match crate::actions::execute(ui, &action, &args)? {
-        Outcome::Done(command) => Ok(command),
+        Outcome::Done(command) => Ok(command.map(|command| *command)),
         Outcome::Submit(text) => ui.command(text),
         Outcome::Complete => Ok(None),
-        Outcome::AcceptCandidate => Err(magumu_agent::Error::InvalidTransition(
-            "异步候选需通过DesktopSession接受".into(),
-        )),
+        Outcome::AcceptCandidate => {
+            Err(magumu_agent::Error::InvalidTransition(
+                "异步候选需通过DesktopSession接受".into(),
+            ))
+        }
     }
 }
 
@@ -306,9 +320,14 @@ mod run_control_tests {
     fn escalation_settings_have_strict_boundaries() {
         for value in ["0", "10001", "-1", "1.5", "true"] {
             assert!(
-                crate::Bindings::parse(&format!("{{\"stop_escalation_ms\":{value}}}")).is_err()
+                crate::Bindings::parse(&format!(
+                    "{{\"stop_escalation_ms\":{value}}}"
+                ))
+                .is_err()
             );
         }
-        assert!(crate::Bindings::parse("{\"stop_escalation_ms\":1000}").is_ok());
+        assert!(
+            crate::Bindings::parse("{\"stop_escalation_ms\":1000}").is_ok()
+        );
     }
 }

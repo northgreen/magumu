@@ -667,7 +667,9 @@ pub(crate) fn dispatch(ui: &mut Ui, action: InputAction) -> Result<InputReply> {
         }
         InputAction::Invoke { action, args } => {
             match crate::actions::execute(ui, &action, &args)? {
-                crate::actions::Outcome::Done(value) => command = value,
+                crate::actions::Outcome::Done(value) => {
+                    command = value.map(|value| *value);
+                }
                 crate::actions::Outcome::Submit(text) => {
                     command = ui.command(text)?
                 }
