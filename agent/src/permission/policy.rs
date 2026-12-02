@@ -137,7 +137,7 @@ impl crate::coordinator::Engine {
         }
         let owner = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let subject = self.snapshot.subject(owner.agent).ok_or(Error::Cancelled)?;
-        if self.snapshot.roles[&subject.role].confirm_write {
+        if self.role_of(&subject.role)?.confirm_write {
             return Ok(true);
         }
         let mut current = Some(owner.task);
@@ -155,7 +155,7 @@ impl crate::coordinator::Engine {
             }
             if let Some(agent) = task.assigned {
                 let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
-                if self.snapshot.roles[&subject.role].confirm_write {
+                if self.role_of(&subject.role)?.confirm_write {
                     return Ok(true);
                 }
             }
@@ -363,7 +363,7 @@ impl crate::coordinator::Engine {
         }
         let mut current = run;
         while let Some(domain) = self.snapshot.subagents.get(&current) {
-            let parent = &self.snapshot.runs[&domain.parent_run];
+            let parent = self.run_of(domain.parent_run)?;
             let (id, agent, task) = (parent.id, parent.agent, parent.task);
             let inherited = self.review_permission((agent, task, id), &root, spec, call)?;
             if matches!(inherited, Decision::Deny(_)) {

@@ -33,7 +33,7 @@ impl Engine {
         let subject = self.snapshot.subject(agent).ok_or(Error::Cancelled)?;
         let mut domains = vec![Domain {
             agent,
-            role: &self.snapshot.roles[&subject.role],
+            role: self.role_of(&subject.role)?,
             frozen: false,
             context: None,
         }];
@@ -53,7 +53,7 @@ impl Engine {
                     let subject = self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
                     domains.push(Domain {
                         agent: owner,
-                        role: &self.snapshot.roles[&subject.role],
+                        role: self.role_of(&subject.role)?,
                         frozen: false,
                         context: Some((task.id, Some(*run))),
                     });
@@ -89,9 +89,10 @@ impl Engine {
             }
             if let Some(owner) = task.assigned.filter(|id| *id != agent) {
                 let subject = self.snapshot.subject(owner).ok_or(Error::Cancelled)?;
+                let role = self.role_of(&subject.role)?;
                 domains.push(Domain {
                     agent: owner,
-                    role: &self.snapshot.roles[&subject.role],
+                    role,
                     frozen: false,
                     context: Some((
                         task.id,

@@ -16,7 +16,9 @@ impl Engine {
             if self.controls.len() >= self.config.max_agents {
                 break;
             }
-            let agent = &self.snapshot.agents[&id];
+            let Some(agent) = self.snapshot.agents.get(&id) else {
+                continue;
+            };
             if agent.current.is_some() || !agent.enabled {
                 continue;
             }
@@ -26,17 +28,33 @@ impl Engine {
                 };
                 matches!(execution.state, TaskState::Queued | TaskState::Blocked)
                     && self.snapshot.tasks.get(id).is_none_or(|task| {
-                        task.dependencies
-                            .iter()
-                            .all(|dep| self.snapshot.tasks[dep].state == TaskState::Completed)
+                        // 依赖缺失按未完成处理：任务继续阻塞等待人工
+                        // 澄清，调度器不因悬空依赖而崩溃。
+                        task.dependencies.iter().all(|dep| {
+                            self.snapshot
+                                .tasks
+                                .get(dep)
+                                .is_some_and(|dep| dep.state == TaskState::Completed)
+                        })
                     })
             });
             let Some(task) = task else {
                 continue;
             };
             // 有新任务才解析身份，再按真实身份核对任务级并发。
-            let _ = self.resolve_agent_model(id);
-            let agent = &self.snapshot.agents[&id];
+            // 解析失败不阻止调度：真正的模型错误由 Run 自己上报，
+            // 这里只记录原因，避免悄悄按过期身份计算并发。
+            if let Err(error) = self.resolve_agent_model(id) {
+                tracing::debug!(
+                    event = "schedule_model_unresolved",
+                    agent = id,
+                    %error,
+                    "调度前未能解析模型身份，按现有记录继续"
+                );
+            }
+            let Some(agent) = self.snapshot.agents.get(&id) else {
+                continue;
+            };
             if self
                 .snapshot
                 .agents
@@ -49,11 +67,13 @@ impl Engine {
             {
                 continue;
             }
-            // 写角色在整个 Run 期间独占规范根，父子路径也不能与其他写入并发。
-            let write = self.snapshot.roles[&agent.role].write;
+            // 写角色在整个 Run 期间独占规范根，父子路径也不能与其他
+            // 写入并发。角色缺失按“可能写入”处理，宁可少调度一次。
+            let writes = |role: &str| self.snapshot.roles.get(role).is_none_or(|role| role.write);
+            let write = writes(&agent.role);
             if self.snapshot.agents.values().any(|other| {
                 other.current.is_some()
-                    && (write || self.snapshot.roles[&other.role].write)
+                    && (write || writes(&other.role))
                     && (agent.workspace.starts_with(&other.workspace)
                         || other.workspace.starts_with(&agent.workspace))
             }) {
@@ -85,33 +105,47 @@ impl Engine {
             }
         });
         if let Err(error) = ready {
-            let owner = self.snapshot.agents.get_mut(&agent).unwrap();
-            owner.queue.retain(|id| *id != task);
-            let task = self.snapshot.execution_mut(task).unwrap();
-            task.state = TaskState::Failed;
-            task.error = Some(error);
-            task.revision += 1;
+            if let Some(owner) = self.snapshot.agents.get_mut(&agent) {
+                owner.queue.retain(|id| *id != task);
+            }
+            if let Some(task) = self.snapshot.execution_mut(task) {
+                task.state = TaskState::Failed;
+                task.error = Some(error);
+                task.revision += 1;
+            }
             self.publish(EventKind::Changed);
             return;
         }
         let id = self.id();
-        let a = self.snapshot.agents[&agent].clone();
+        let Some(a) = self.snapshot.agents.get(&agent).cloned() else {
+            return;
+        };
         self.snapshot.run_sessions.insert(id, a.session);
-        let role = self.snapshot.roles[&a.role].clone();
-        let subject = self.snapshot.execution_subject(task).unwrap();
-        let t = self.snapshot.execution_mut(task).unwrap();
+        let Some(role) = self.snapshot.roles.get(&a.role).cloned() else {
+            return;
+        };
+        let Some(subject) = self.snapshot.execution_subject(task) else {
+            return;
+        };
+        let Some(t) = self.snapshot.execution_mut(task) else {
+            return;
+        };
         t.state = TaskState::Running;
         t.revision += 1;
         t.attempts.push(id);
         let (lease, title) = (t.lease, t.title.clone());
         let mut message = Message::text("user", title);
         message.blocks = t.blocks.clone();
-        let session = self.snapshot.sessions.get_mut(&a.session).unwrap();
+        let Some(session) = self.snapshot.sessions.get_mut(&a.session) else {
+            return;
+        };
         message.run = Some(id);
         message.recorded_at_ms = Some(crate::now_ms());
         session.messages.push(message);
         session.context_revision += 1;
-        let owner = self.snapshot.agents.get_mut(&agent).unwrap();
+        let Some(owner) = self.snapshot.agents.get_mut(&agent) else {
+            return;
+        };
         owner.current = Some(task);
         owner.queue.retain(|t| *t != task);
         self.snapshot.runs.insert(
@@ -151,12 +185,12 @@ impl Engine {
         let worker = crate::runner::Worker {
             lease,
             subject,
-            resource_project: self.snapshot.sessions[&a.session]
-                .recovery
-                .project
-                .id
-                .clone(),
-            resource_lease: self.snapshot.runs[&id].lease,
+            resource_project: self
+                .snapshot
+                .sessions
+                .get(&a.session)
+                .map_or_else(String::new, |session| session.recovery.project.id.clone()),
+            resource_lease: lease,
             run: id,
             agent: a,
             task,

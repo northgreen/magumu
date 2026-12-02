@@ -25,14 +25,22 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
     let prepared = prepared.await.map_err(|_| Error::Interrupted)??;
     let snapshot = worker.client.snapshot().await?;
     let task = snapshot.execution(worker.task).ok_or(Error::Cancelled)?;
-    let agent = &snapshot.agents[&worker.agent.id];
+    let agent = snapshot
+        .agents
+        .get(&worker.agent.id)
+        .ok_or(Error::Cancelled)?;
+    let session = snapshot
+        .sessions
+        .get(&agent.session)
+        .ok_or(Error::Cancelled)?
+        .clone();
     let application = worker.client.application();
     let guidance = crate::components::context::guidance(
         &application,
         crate::components::context::Projection {
             role: Some(agent.role.clone()),
             workspace: agent.workspace.clone().into(),
-            session: snapshot.sessions[&agent.session].clone(),
+            session,
             builder: prepared.builder,
             system: prepared.system,
             live: prepared.live,
@@ -65,7 +73,10 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
         lease: worker.resource_lease,
         workspace: agent.workspace.clone().into(),
         prompt: task.title.clone(),
-        history: snapshot.sessions[&agent.session]
+        history: snapshot
+            .sessions
+            .get(&agent.session)
+            .ok_or(Error::Cancelled)?
             .messages
             .iter()
             .filter(|message| message.run != Some(worker.run))
@@ -89,7 +100,12 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
     let cleanup = scope.close().await.map_err(foreign);
     let result = result.and(cleanup);
     let snapshot = worker.client.snapshot().await?;
-    let text = snapshot.runs[&worker.run].text.clone();
+    let text = snapshot
+        .runs
+        .get(&worker.run)
+        .ok_or(Error::Cancelled)?
+        .text
+        .clone();
     let mut message = Message::text("assistant", text);
     message.run = Some(worker.run);
     worker
@@ -104,9 +120,12 @@ pub(super) async fn run(worker: &Worker) -> Result<()> {
 impl crate::coordinator::Engine {
     /// 只冻结显式选中的bridge，不调用模型Prepare或分配第二个Run。
     pub(super) fn prepare_external(&mut self, run: Id) -> Result<Preparation> {
-        let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
-        let agent = &self.snapshot.agents[&execution.agent];
-        let task = self.snapshot.execution(execution.task).unwrap();
+        let execution = self.run_of(run)?;
+        let agent = self.agent_of(execution.agent)?;
+        let task = self
+            .snapshot
+            .execution(execution.task)
+            .ok_or(Error::Cancelled)?;
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
         if agent.backend.is_none()
             || task.lease != execution.lease
@@ -115,9 +134,7 @@ impl crate::coordinator::Engine {
         {
             return Err(Error::Cancelled);
         }
-        let mut selection = self
-            .capabilities
-            .resolve(&self.snapshot.roles[&agent.role])?;
+        let mut selection = self.capabilities.resolve(self.role_of(&agent.role)?)?;
         selection.tools.retain(|tool| tool.name == "acp.bridge");
         let bridge = selection
             .contains("acp.bridge")

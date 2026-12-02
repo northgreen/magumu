@@ -25,60 +25,6 @@ pub(crate) struct InspectionSeed {
     pub durable: bool,
 }
 
-#[cfg(test)]
-mod prompt_snapshot_tests {
-
-    #[tokio::test]
-    async fn role_updates_keep_published_body_and_new_roles_get_a_snapshot() {
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                let root = tempfile::tempdir().unwrap();
-                let (mut engine, _, _registrations) =
-                    crate::approval::regressions::fixture(root.path());
-                let mut agent = engine.snapshot.agents[&1].clone();
-                let before = engine.context_system(&agent, &agent.model, &[]);
-                engine
-                    .update_role_prompt(&agent.role, "replacement".into())
-                    .unwrap();
-                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
-                assert_eq!(
-                    engine.snapshot.roles[&agent.role].system_prompt,
-                    "replacement"
-                );
-
-                let mut role = engine.snapshot.roles[&agent.role].clone();
-                role.name = "added".into();
-                engine.update_inherited_role(role).unwrap();
-                agent.role = "added".into();
-                assert!(
-                    engine
-                        .context_system(&agent, &agent.model, &[])
-                        .assemble()
-                        .contains("replacement")
-                );
-                engine.client.application().shutdown().await.unwrap();
-            })
-            .await;
-    }
-
-    #[tokio::test]
-    async fn request_prompt_uses_frozen_startup_date() {
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                let root = tempfile::tempdir().unwrap();
-                let (mut engine, _, _registrations) =
-                    crate::approval::regressions::fixture(root.path());
-                let agent = engine.snapshot.agents[&1].clone();
-                let before = engine.context_system(&agent, &agent.model, &[]);
-                engine.config.runtime_time =
-                    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(172_800));
-                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
-                assert_eq!(before.runtime.unwrap().time, "1970-01-01");
-                engine.client.application().shutdown().await.unwrap();
-            })
-            .await;
-    }
-}
 impl Engine {
     /// 每次 Prepare 按实际目标绑定，超时转移不能沿用 agent 默认模型身份。
     pub(super) fn context_system(
@@ -273,7 +219,7 @@ impl Engine {
             live: self.context_runtime(agent, task, run),
             tools,
             agent: agent.clone(),
-            session: self.snapshot.sessions[&agent.session].clone(),
+            session: self.session_of(agent.session)?.clone(),
             task: task.map(|task| task.id),
             lease: execution.map(|task| task.lease),
             run,
@@ -286,5 +232,80 @@ impl Engine {
                 && self.checkpoints.is_empty()
                 && self.confirmations.is_empty(),
         })
+    }
+}
+
+#[cfg(test)]
+mod prompt_snapshot_tests {
+
+    #[tokio::test]
+    async fn role_updates_keep_published_body_and_new_roles_get_a_snapshot() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut engine, _, _registrations) =
+                    crate::approval::regressions::fixture(root.path());
+                let mut agent = engine
+                    .snapshot
+                    .agents
+                    .get(&1)
+                    .expect("fixture agent")
+                    .clone();
+                let before = engine.context_system(&agent, &agent.model, &[]);
+                engine
+                    .update_role_prompt(&agent.role, "replacement".into())
+                    .unwrap();
+                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
+                assert_eq!(
+                    engine
+                        .snapshot
+                        .roles
+                        .get(&agent.role)
+                        .expect("fixture role")
+                        .system_prompt,
+                    "replacement"
+                );
+
+                let mut role = engine
+                    .snapshot
+                    .roles
+                    .get(&agent.role)
+                    .expect("fixture role")
+                    .clone();
+                role.name = "added".into();
+                engine.update_inherited_role(role).unwrap();
+                agent.role = "added".into();
+                assert!(
+                    engine
+                        .context_system(&agent, &agent.model, &[])
+                        .assemble()
+                        .contains("replacement")
+                );
+                engine.client.application().shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn request_prompt_uses_frozen_startup_date() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut engine, _, _registrations) =
+                    crate::approval::regressions::fixture(root.path());
+                let agent = engine
+                    .snapshot
+                    .agents
+                    .get(&1)
+                    .expect("fixture agent")
+                    .clone();
+                let before = engine.context_system(&agent, &agent.model, &[]);
+                engine.config.runtime_time =
+                    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(172_800));
+                assert_eq!(engine.context_system(&agent, &agent.model, &[]), before);
+                assert_eq!(before.runtime.unwrap().time, "1970-01-01");
+                engine.client.application().shutdown().await.unwrap();
+            })
+            .await;
     }
 }

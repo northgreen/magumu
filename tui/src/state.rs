@@ -868,7 +868,9 @@ impl Ui {
                 {
                     continue;
                 }
-                let run = &self.snapshot.runs[&domain.run];
+                let Some(run) = self.snapshot.runs.get(&domain.run) else {
+                    continue;
+                };
                 rows.push(format!(
                     "{} / {} / {} / {} · {:?} · {} · {}\n{}",
                     domain.parent_run,

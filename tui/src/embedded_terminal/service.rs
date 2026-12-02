@@ -1,12 +1,7 @@
 //! All guest input and process lifecycle calls run under a core component lease.
 use super::{Settings, pty::Session};
-use crate::{
-    AppBuffer, BufferKind, Ui, components::desktop::InputAction,
-    framework::BufferId,
-};
-use composition_compat::{
-    Effect, GuestContext, LocalExecutor, Value, component_interface,
-};
+use crate::{AppBuffer, BufferKind, Ui, components::desktop::InputAction, framework::BufferId};
+use composition_compat::{Effect, GuestContext, LocalExecutor, Value, component_interface};
 use magumu_agent::{Error, Result};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 type Sessions = Rc<RefCell<BTreeMap<BufferId, Session>>>;
@@ -24,10 +19,7 @@ pub(crate) struct TerminalService {
 }
 #[component_interface(namespace = "ui", name = "guest_terminal", version = 1)]
 impl TerminalService {
-    pub async fn action(
-        &self,
-        action: String,
-    ) -> composition_compat::Result<Result<()>> {
+    pub async fn action(&self, action: String) -> composition_compat::Result<Result<()>> {
         let result = match action.as_str() {
             "ui.terminal.open" => self.open(),
             "ui.terminal.close" => self.close().await,
@@ -44,10 +36,7 @@ impl TerminalService {
         self.changes.send_modify(|v| *v = v.wrapping_add(1));
         Ok(result)
     }
-    pub async fn event(
-        &self,
-        event: InputAction,
-    ) -> composition_compat::Result<Result<bool>> {
+    pub async fn event(&self, event: InputAction) -> composition_compat::Result<Result<bool>> {
         if let Err(error) = self.reap_closed_sessions().await {
             return Ok(Err(error));
         }
@@ -104,9 +93,8 @@ impl TerminalService {
         Ok(())
     }
     async fn close(&self) -> Result<()> {
-        let id = super::focused(&self.state.borrow()).ok_or_else(|| {
-            Error::InvalidTransition("focus a terminal first".into())
-        })?;
+        let id = super::focused(&self.state.borrow())
+            .ok_or_else(|| Error::InvalidTransition("focus a terminal first".into()))?;
         let session = self.sessions.borrow_mut().remove(&id);
         // Remove resources before fallible view manipulation, then await actual reap.
         let views = detach_views(&mut self.state.borrow_mut(), id);
@@ -156,9 +144,9 @@ impl TerminalService {
         };
         let window = ui.desktop.focused().unwrap();
         let sessions = self.sessions.borrow();
-        let session = sessions.get(&id).ok_or_else(|| {
-            Error::InvalidTransition("terminal session closed".into())
-        })?;
+        let session = sessions
+            .get(&id)
+            .ok_or_else(|| Error::InvalidTransition("terminal session closed".into()))?;
         let parser = session.screen.lock().unwrap();
         let screen = parser.screen();
         let bytes = match event {
@@ -166,14 +154,12 @@ impl TerminalService {
                 let stroke = crate::keymap::key_name(key);
                 // 宿主退出始终保留；Ctrl+C等其余输入继续交给客体。
                 if ui.keymaps.config.global.iter().any(|binding| {
-                    binding.keys == [stroke.clone()]
-                        && binding.action.as_deref() == Some("ui.quit")
+                    binding.keys == [stroke.clone()] && binding.action.as_deref() == Some("ui.quit")
                 }) {
                     return Ok(false);
                 }
                 let escape = ui.keymaps.config.global.iter().any(|b| {
-                    b.keys == [stroke.clone()]
-                        && b.action.as_deref() == Some("ui.terminal.escape")
+                    b.keys == [stroke.clone()] && b.action.as_deref() == Some("ui.terminal.escape")
                 });
                 if escape {
                     ui.embedded_terminal.capture = false;
@@ -205,21 +191,15 @@ impl TerminalService {
                 if !rect.contains((mouse.column, mouse.row).into()) {
                     return Ok(false);
                 }
-                let encoded = super::input::mouse(
-                    mouse,
-                    mouse.column - rect.x,
-                    mouse.row - rect.y,
-                    screen,
-                );
+                let encoded =
+                    super::input::mouse(mouse, mouse.column - rect.x, mouse.row - rect.y, screen);
                 if encoded.is_none() {
                     use crossterm::event::MouseEventKind;
-                    let max =
-                        self.settings.scrollback.min(u16::MAX as usize) as u16;
+                    let max = self.settings.scrollback.min(u16::MAX as usize) as u16;
                     let viewport = ui.desktop.viewport_mut(window).unwrap();
                     match mouse.kind {
                         MouseEventKind::ScrollUp => {
-                            viewport.scroll =
-                                viewport.scroll.saturating_add(3).min(max)
+                            viewport.scroll = viewport.scroll.saturating_add(3).min(max)
                         }
                         MouseEventKind::ScrollDown => {
                             viewport.scroll = viewport.scroll.saturating_sub(3)
@@ -255,18 +235,13 @@ impl TerminalService {
             if rect.width == 0 || rect.height == 0 {
                 continue;
             }
-            if !sizes.contains_key(&window.buffer) || Some(window.id) == focused
-            {
-                sizes.insert(
-                    window.buffer,
-                    (rect.height.min(300), rect.width.min(500)),
-                );
+            if !sizes.contains_key(&window.buffer) || Some(window.id) == focused {
+                sizes.insert(window.buffer, (rect.height.min(300), rect.width.min(500)));
             }
         }
         for (id, session) in sessions.iter() {
             if let Some(&(rows, cols)) = sizes.get(id)
-                && session.screen.lock().unwrap().screen().size()
-                    != (rows, cols)
+                && session.screen.lock().unwrap().screen().size() != (rows, cols)
             {
                 session.resize(rows, cols).map_err(io_error)?;
             }
@@ -290,24 +265,12 @@ async fn activate(
             Ok(Effect::new(
                 Value::Null,
                 Box::new(move |_| {
+                    let sessions = sessions.clone();
+                    let state = state.clone();
                     Box::pin(async move {
-                        let resources =
-                            std::mem::take(&mut *sessions.borrow_mut());
-                        {
-                            let mut ui = state.borrow_mut();
-                            for id in resources.keys() {
-                                let _ = detach_views(&mut ui, *id);
-                            }
-                            ui.embedded_terminal = Default::default();
-                            ui.message = "正在关闭终端并回收内部进程…".into();
-                        }
-                        shutdown_sessions(resources.into_values().collect())
-                            .await
-                            .map_err(|error| {
-                                composition_compat::Error::InvalidOperation(
-                                    error.to_string(),
-                                )
-                            })?;
+                        cleanup_terminal(sessions, state).await.map_err(|error| {
+                            composition_compat::Error::InvalidOperation(error.to_string())
+                        })?;
                         Ok(())
                     })
                 }),
@@ -358,6 +321,22 @@ fn io_error(e: std::io::Error) -> Error {
 fn ui_error(e: crate::framework::FrameworkError) -> Error {
     Error::InvalidTransition(format!("terminal window: {e}"))
 }
+async fn cleanup_terminal(sessions: Sessions, state: Rc<RefCell<Ui>>) -> Result<()> {
+    let resources = std::mem::take(&mut *sessions.borrow_mut());
+    let mut first_error = None;
+    {
+        let mut ui = state.borrow_mut();
+        for id in resources.keys() {
+            if let Err(error) = detach_views(&mut ui, *id) {
+                first_error.get_or_insert(error);
+            }
+        }
+        ui.embedded_terminal = Default::default();
+        ui.message = "正在关闭终端并回收内部进程…".into();
+    }
+    let shutdown = shutdown_sessions(resources.into_values().collect()).await;
+    first_error.map_or(shutdown, Err)
+}
 fn detach_views(ui: &mut Ui, id: BufferId) -> Result<()> {
     let released = ui.desktop.release_buffer_views(id).map_err(ui_error);
     let removed = if ui.desktop.buffer(id).is_some() {
@@ -374,9 +353,5 @@ async fn shutdown_sessions(sessions: Vec<Session>) -> Result<()> {
     }
     tokio::task::spawn_blocking(move || drop(sessions))
         .await
-        .map_err(|error| {
-            Error::InvalidTransition(format!(
-                "terminal cleanup worker: {error}"
-            ))
-        })
+        .map_err(|error| Error::InvalidTransition(format!("terminal cleanup worker: {error}")))
 }

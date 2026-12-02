@@ -24,7 +24,7 @@ impl Engine {
         } else {
             principal(agent, task)
         };
-        let session = &self.snapshot.sessions[&agent.session];
+        let session = self.session_of(agent.session)?;
         let scope = note_scope(agent, session);
         let fallback = fallback_source(runtime, session)?;
         let output = execute(runtime, &principal, &scope, fallback, name, args)?;

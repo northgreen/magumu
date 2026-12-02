@@ -19,7 +19,7 @@ impl Engine {
             return Err(Error::InvalidArguments("空检索".into()));
         }
         let selected = selected_sources(&args);
-        let scope = super::tools::note_scope(agent, &self.snapshot.sessions[&agent.session]);
+        let scope = super::tools::note_scope(agent, self.session_of(agent.session)?);
         let dates = crate::context_query::DateRange::parse(&args)?;
         let mut selection = search_selection(&selected, scope);
         selection.from_ms = dates.from;

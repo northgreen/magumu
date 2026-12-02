@@ -49,7 +49,7 @@ impl Engine {
         if args.get("arguments").is_some() && args.get("tool").is_none() {
             return Err(Error::InvalidArguments("arguments需要tool".into()));
         }
-        let role = &self.snapshot.roles[&agent.role];
+        let role = self.role_of(&agent.role)?;
         let names = args["tool"]
             .as_str()
             .map(|name| vec![name.to_owned()])
@@ -76,7 +76,7 @@ impl Engine {
         name: &str,
         arguments: Option<&Value>,
     ) -> Result<Value> {
-        let role = &self.snapshot.roles[&agent.role];
+        let role = self.role_of(&agent.role)?;
         if !self.capabilities.resolve(role)?.contains(name) {
             return Ok(json!({"tool": name, "status": "role_whitelist"}));
         }

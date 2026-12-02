@@ -134,7 +134,7 @@ impl Engine {
         output: Option<usize>,
         retry: bool,
     ) -> Result<Option<usize>> {
-        let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
         if control.cancel.is_cancelled() || control.stop.is_cancelled() {
             return Err(Error::Cancelled);
@@ -144,7 +144,7 @@ impl Engine {
         while let Some(domain) = self.snapshot.subagents.get(&owner) {
             owner = domain.parent_run;
         }
-        let root = &self.snapshot.runs[&owner];
+        let root = self.snapshot.runs.get(&owner).ok_or(Error::Cancelled)?;
         if !matches!(root.subject, ExecutionSubject::Task(_)) {
             return Ok(output);
         }
@@ -159,7 +159,6 @@ impl Engine {
         {
             return Err(Error::Cancelled);
         }
-        let _ = execution;
         let budget = &task.budget;
         let usage = &task.usage;
         let requests = add(
@@ -221,7 +220,7 @@ impl Engine {
         while let Some(domain) = self.snapshot.subagents.get(&owner) {
             owner = domain.parent_run;
         }
-        let root = &self.snapshot.runs[&owner];
+        let root = self.snapshot.runs.get(&owner).ok_or(Error::Cancelled)?;
         if !matches!(root.subject, ExecutionSubject::Task(_)) {
             return Ok(());
         }

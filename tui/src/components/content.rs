@@ -540,7 +540,11 @@ fn read(state: &Ui, request: Read) -> Result<ReadReply> {
                 .agents
                 .get(&agent)
                 .ok_or_else(|| Error::Unknown("agent".into()))?;
-            let session = &state.snapshot.sessions[&agent.session];
+            let session = state
+                .snapshot
+                .sessions
+                .get(&agent.session)
+                .ok_or_else(|| Error::Unknown("session".into()))?;
             Ok(ReadReply::Messages(
                 session
                     .messages

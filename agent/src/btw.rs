@@ -4,9 +4,7 @@ use crate::*;
 use serde_json::json;
 
 /// core协调器承载的可选支线能力；修改启动配置后生效。
-#[derive(
-    Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 #[schemars(rename = "BtwSettings")]
 pub struct Settings {
@@ -24,10 +22,7 @@ fn special_read(spec: &ToolSpec) -> bool {
     spec.permission == Permission::Read
         && matches!(
             spec.name.as_str(),
-            "history.read"
-                | "history.search"
-                | "tools.list"
-                | "tools.capabilities"
+            "history.read" | "history.search" | "tools.list" | "tools.capabilities"
         )
 }
 
@@ -50,14 +45,9 @@ pub(crate) fn feedback_spec() -> ToolSpec {
 
 impl Engine {
     pub(crate) fn verified_btw_read(&self, spec: &ToolSpec) -> bool {
-        self.tools.verified_read(spec)
-            || (spec.generation == 0 && special_read(spec))
+        self.tools.verified_read(spec) || (spec.generation == 0 && special_read(spec))
     }
-    pub(crate) fn check_btw_tool(
-        &self,
-        run: Id,
-        spec: &ToolSpec,
-    ) -> Result<()> {
+    pub(crate) fn check_btw_tool(&self, run: Id, spec: &ToolSpec) -> Result<()> {
         self.check_btw_sources(run)?;
         let Some(domain) = self
             .snapshot
@@ -68,9 +58,7 @@ impl Engine {
             return Ok(());
         };
         if !self.verified_btw_read(spec) && *spec != feedback_spec() {
-            return Err(Error::PermissionDenied(
-                "btw 仅授予核验读取工具".into(),
-            ));
+            return Err(Error::PermissionDenied("btw 仅授予核验读取工具".into()));
         }
         let parent = self
             .controls
@@ -97,13 +85,13 @@ impl Engine {
             .subagents
             .get(&run)
             .filter(|domain| domain.read_only)
-            .ok_or_else(|| {
-                Error::PermissionDenied("btw.parent 仅属于隔离旁路".into())
-            })?;
-        let parent = &self.snapshot.runs[&domain.parent_run];
-        let owner = self.snapshot.subject(parent.agent).unwrap();
-        let (agent, session, child) =
-            (owner.id, owner.session, domain.agent.id);
+            .ok_or_else(|| Error::PermissionDenied("btw.parent 仅属于隔离旁路".into()))?;
+        let parent = self.run_of(domain.parent_run)?;
+        let owner = self
+            .snapshot
+            .subject(parent.agent)
+            .ok_or(Error::Cancelled)?;
+        let (agent, session, child) = (owner.id, owner.session, domain.agent.id);
         let state = format!("{:?}", parent.state);
         let messages = self.btw_recent_messages(session)?;
         if let Some(text) = call.arguments["feedback"]

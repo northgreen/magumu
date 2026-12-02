@@ -89,7 +89,7 @@ impl crate::coordinator::Engine {
             .get(&id)
             .ok_or_else(|| Error::Unknown("context agent".into()))?
             .clone();
-        let role = &self.snapshot.roles[&agent.role];
+        let role = self.role_of(&agent.role)?;
         if !self.capabilities.resolve(role)?.contains(tool.name()) {
             return Err(Error::PermissionDenied("ctx不在角色白名单".into()));
         }
@@ -98,7 +98,10 @@ impl crate::coordinator::Engine {
         } else {
             crate::runner::context_specs()
         };
-        let spec = specs.iter().find(|spec| spec.name == tool.name()).unwrap();
+        let spec = specs
+            .iter()
+            .find(|spec| spec.name == tool.name())
+            .ok_or_else(|| Error::Unknown(tool.name().into()))?;
         crate::schema::validate(&spec.input, &arguments)?;
         let modifies = matches!(tool, ContextTool::Memory | ContextTool::Note)
             && !matches!(arguments["action"].as_str(), Some("get" | "read" | "list"));

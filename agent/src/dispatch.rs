@@ -53,37 +53,39 @@ impl Engine {
     /// 子任务的工具上限不超过父任务执行者当前解析出的工具集。
     ///
     /// 父任务自身已有上限时继续求交，委派因此只能收窄不能放宽。
-    fn inherited_authority(&self, parent: Id, owner: Id) -> Vec<String> {
-        let role = &self.snapshot.roles[&self.snapshot.agents[&owner].role];
-        let inherited = self.snapshot.tasks[&parent].authority.as_ref();
-        self.capabilities
+    fn inherited_authority(&self, parent: Id, owner: Id) -> Result<Vec<String>> {
+        let agent = self.agent_of(owner)?;
+        let role = self.role_of(&agent.role)?;
+        let inherited = self.task_of(parent)?.authority.as_ref();
+        Ok(self
+            .capabilities
             .resolve(role)
             .map(|selection| selection.names())
             .unwrap_or_default()
             .iter()
             .filter(|name| inherited.is_none_or(|v| v.contains(name)))
             .cloned()
-            .collect()
+            .collect())
     }
 
     /// 委派时冻结父任务执行者的角色能力，作为子任务的权限天花板。
     ///
     /// 能力声明被清空、工具名展开为具体集合，后续提权无法绕过这里。
-    fn inherited_ceiling(&self, parent: Id, owner: Id) -> Role {
-        let owner_role = &self.snapshot.agents[&owner].role;
-        let mut role = self.snapshot.roles[owner_role].clone();
+    fn inherited_ceiling(&self, parent: Id, owner: Id) -> Result<Role> {
+        let agent = self.agent_of(owner)?;
+        let mut role = self.role_of(&agent.role)?.clone();
         role.tools = self
             .capabilities
             .resolve(&role)
             .map(|selection| selection.names())
             .unwrap_or_default();
         role.capabilities.clear();
-        if let Some(parent) = &self.snapshot.tasks[&parent].ceiling {
+        if let Some(parent) = &self.task_of(parent)?.ceiling {
             role.write &= parent.write;
             role.execute &= parent.execute;
             role.manage &= parent.manage;
         }
-        role
+        Ok(role)
     }
 
     /// 把草稿写入快照并返回新任务 ID，**不发布**任何事件。
@@ -115,12 +117,16 @@ impl Engine {
             Some(budget) => budget,
             None => TaskBudget::default().freeze(self.config.max_steps)?,
         };
-        // parent 已在上面确认存在，下面两处索引因此不会缺键。
-        let delegated = parent
-            .and_then(|p| self.snapshot.tasks[&p].assigned.map(|a| (p, a)));
-        let authority =
-            delegated.map(|(p, a)| self.inherited_authority(p, a));
-        let ceiling = delegated.map(|(p, a)| self.inherited_ceiling(p, a));
+        let delegated = parent.and_then(|p| {
+            let task = self.snapshot.tasks.get(&p)?;
+            task.assigned.map(|agent| (p, agent))
+        });
+        let authority = delegated
+            .map(|(p, a)| self.inherited_authority(p, a))
+            .transpose()?;
+        let ceiling = delegated
+            .map(|(p, a)| self.inherited_ceiling(p, a))
+            .transpose()?;
         let id = self.id();
         self.snapshot.tasks.insert(
             id,
@@ -530,16 +536,17 @@ impl Engine {
                     ));
                 }
                 self.check_agent(agent, task)?;
-                if let Some(run) = self.snapshot.tasks[&task]
+                if let Some(run) = self
+                    .task_of(task)?
                     .attempts
                     .last()
                     .copied()
                     .filter(|r| self.controls.contains_key(r))
                 {
-                    let control = self.controls.get_mut(&run).unwrap();
+                    let control = self.controls.get_mut(&run).ok_or(Error::Cancelled)?;
                     control.handoff = Some(agent);
                     control.cancel.cancel();
-                    let t = self.snapshot.tasks.get_mut(&task).unwrap();
+                    let t = self.snapshot.tasks.get_mut(&task).ok_or(Error::Cancelled)?;
                     t.state = TaskState::Cancelling;
                     t.revision += 1;
                 } else {
@@ -552,7 +559,7 @@ impl Engine {
                 if self.check_revision(task, revision)?.state != TaskState::AwaitingReview {
                     return Err(Error::InvalidTransition("task not awaiting review".into()));
                 }
-                let t = self.snapshot.tasks.get_mut(&task).unwrap();
+                let t = self.snapshot.tasks.get_mut(&task).ok_or(Error::Cancelled)?;
                 t.state = TaskState::Completed;
                 t.revision += 1;
                 self.publish(EventKind::Changed);
@@ -723,7 +730,7 @@ impl Engine {
                 if self.historians.contains_key(&session) {
                     return Err(Error::InvalidTransition("Historian already running".into()));
                 }
-                let mut source = self.snapshot.sessions[&session].clone();
+                let mut source = self.session_of(session)?.clone();
                 synchronize(&mut source).map_err(|error| Error::Protocol(format!("{error:?}")))?;
                 let models = self
                     .config

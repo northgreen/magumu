@@ -13,7 +13,7 @@ pub(crate) struct Bridge {
 }
 enum Action {
     Cancel(Id, oneshot::Sender<Result<()>>),
-    Command(Command, oneshot::Sender<Result<Id>>),
+    Command(Box<Command>, oneshot::Sender<Result<Id>>),
     Snapshot(oneshot::Sender<Result<Snapshot>>),
     Durable(oneshot::Sender<Result<Snapshot>>),
     Image(Vec<u8>, oneshot::Sender<Result<ImageRef>>),
@@ -36,7 +36,7 @@ impl Bridge {
                         let _ = reply.send(flatten(session.cancel_current(id).await));
                     }
                     Action::Command(command, reply) => {
-                        let _ = reply.send(flatten(session.command(command).await));
+                        let _ = reply.send(flatten(session.command(*command).await));
                     }
                     Action::Snapshot(reply) => {
                         let _ = reply.send(flatten(session.snapshot(None).await));
@@ -62,7 +62,7 @@ impl Bridge {
     pub(crate) async fn command(&self, command: Command) -> Result<Id> {
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send(Action::Command(command, tx))
+            .send(Action::Command(Box::new(command), tx))
             .await
             .map_err(closed)?;
         rx.await.map_err(closed)?

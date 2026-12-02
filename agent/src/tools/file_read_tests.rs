@@ -22,7 +22,7 @@ fn cpu_ticks() -> u64 {
             .1
             .split_whitespace()
             .collect();
-        return fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
+        fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
     }
     #[cfg(not(target_os = "linux"))]
     0

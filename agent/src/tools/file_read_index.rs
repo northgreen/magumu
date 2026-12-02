@@ -12,57 +12,6 @@ pub(super) struct LineIndex {
     sources: VecDeque<Source>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(24))]
-        #[test]
-        fn bounded_positions_keep_predecessors_and_invalidate_identity(
-            points in prop::collection::vec(2u64..100_000, 1..400),
-            target in 1u64..100_000,
-            stamp in "[a-z]{8,20}",
-        ) {
-            let root = tempfile::tempdir().unwrap();
-            let path = root.path().join("source");
-            let mut index = LineIndex::default();
-            for line in points {
-                index.remember(&path, &stamp, line, line * 8);
-            }
-            let (line, byte) = index.nearest(&path, &stamp, target);
-            prop_assert!(line <= target);
-            prop_assert!(line == 1 || byte == line * 8);
-            prop_assert!(index.sources[0].positions.len() <= POSITIONS);
-            let changed = format!("{stamp}-changed");
-            prop_assert_eq!(index.nearest(&path, &changed, target), (1, 0));
-            prop_assert!(index.sources.is_empty());
-        }
-    }
-
-    #[test]
-    fn sources_evict_oldest_and_release_with_the_owner() {
-        let root = tempfile::tempdir().unwrap();
-        let mut index = LineIndex::default();
-        let stamp = root.path().to_string_lossy();
-        for source in 0..SOURCES + 3 {
-            index.remember(
-                &root.path().join(source.to_string()),
-                &stamp,
-                2,
-                source as u64 + 1,
-            );
-        }
-        assert_eq!(index.sources.len(), SOURCES);
-        assert_eq!(index.nearest(&root.path().join("0"), &stamp, 2), (1, 0));
-        let owner = std::rc::Rc::new(index);
-        let weak = std::rc::Rc::downgrade(&owner);
-        drop(owner);
-        assert!(weak.upgrade().is_none());
-    }
-}
-
 struct Source {
     path: PathBuf,
     version: String,
@@ -116,5 +65,56 @@ impl LineIndex {
                 positions.remove(0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+        #[test]
+        fn bounded_positions_keep_predecessors_and_invalidate_identity(
+            points in prop::collection::vec(2u64..100_000, 1..400),
+            target in 1u64..100_000,
+            stamp in "[a-z]{8,20}",
+        ) {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("source");
+            let mut index = LineIndex::default();
+            for line in points {
+                index.remember(&path, &stamp, line, line * 8);
+            }
+            let (line, byte) = index.nearest(&path, &stamp, target);
+            prop_assert!(line <= target);
+            prop_assert!(line == 1 || byte == line * 8);
+            prop_assert!(index.sources[0].positions.len() <= POSITIONS);
+            let changed = format!("{stamp}-changed");
+            prop_assert_eq!(index.nearest(&path, &changed, target), (1, 0));
+            prop_assert!(index.sources.is_empty());
+        }
+    }
+
+    #[test]
+    fn sources_evict_oldest_and_release_with_the_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let mut index = LineIndex::default();
+        let stamp = root.path().to_string_lossy();
+        for source in 0..SOURCES + 3 {
+            index.remember(
+                &root.path().join(source.to_string()),
+                &stamp,
+                2,
+                source as u64 + 1,
+            );
+        }
+        assert_eq!(index.sources.len(), SOURCES);
+        assert_eq!(index.nearest(&root.path().join("0"), &stamp, 2), (1, 0));
+        let owner = std::rc::Rc::new(index);
+        let weak = std::rc::Rc::downgrade(&owner);
+        drop(owner);
+        assert!(weak.upgrade().is_none());
     }
 }

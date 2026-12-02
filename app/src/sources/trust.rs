@@ -447,100 +447,6 @@ impl Scan {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    static HASH_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-mod budget_tests {
-    use super::*;
-
-    #[test]
-    fn ordinary_workspace_writes_preserve_trust_but_configuration_addition_revokes() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().join("project");
-        let workspace = root.join("worktree");
-        fs::create_dir_all(&workspace).unwrap();
-        for name in [".git", ".jj"] {
-            fs::create_dir(root.join(name)).unwrap();
-        }
-        let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
-        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
-        fs::write(root.join("new.rs"), "fn main() {}\n").unwrap();
-        fs::write(workspace.join("journal.jsonl"), "{}\n").unwrap();
-        fs::create_dir(workspace.join("state")).unwrap();
-        fs::write(root.join(".git/index"), "index update").unwrap();
-        fs::write(root.join(".jj/op"), "operation update").unwrap();
-        review.verify(&project).unwrap();
-        fs::create_dir(root.join(".magumu")).unwrap();
-        fs::write(root.join(".magumu/config.json"), "{}").unwrap();
-        assert!(review.verify(&project).is_err());
-    }
-
-    #[test]
-    fn directory_entity_replacement_revokes_identity_watch() {
-        for name in ["project", "worktree", ".git", ".jj"] {
-            let temporary = tempfile::tempdir().unwrap();
-            let root = temporary.path().join("project");
-            let workspace = root.join("worktree");
-            fs::create_dir_all(&workspace).unwrap();
-            fs::create_dir(root.join(".git")).unwrap();
-            fs::create_dir(root.join(".jj")).unwrap();
-            let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
-            let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
-            let target = if name == "project" {
-                root.clone()
-            } else {
-                root.join(name)
-            };
-            fs::rename(&target, temporary.path().join("retired")).unwrap();
-            fs::create_dir(&target).unwrap();
-            assert!(review.verify(&project).is_err(), "replaced {name}");
-        }
-    }
-
-    #[test]
-    fn worktree_pointer_content_changes_revoke_trust() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().join("project");
-        fs::create_dir(&root).unwrap();
-        fs::write(root.join(".git"), "gitdir: ../first\n").unwrap();
-        let project = ProjectScope::discover(&root, &root, false).unwrap();
-        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
-        fs::write(root.join(".git"), "gitdir: ../other\n").unwrap();
-        assert!(review.verify(&project).is_err());
-    }
-
-    #[test]
-    fn cumulative_budget_fails_before_additional_reads() {
-        let mut scan = Scan::default();
-        scan.charge(SCAN_BYTES - 1).unwrap();
-        let error = scan.charge(2).unwrap_err();
-        assert!(matches!(error, Error::Configuration(message)
-            if message.contains("总预算")));
-    }
-
-    #[test]
-    fn metadata_monitor_reuses_hash_and_revokes_on_change() {
-        let temporary = tempfile::tempdir().unwrap();
-        let root = temporary.path().join("project");
-        fs::create_dir_all(root.join(".magumu")).unwrap();
-        let source = root.join("AGENTS.md");
-        fs::write(&source, temporary.path().as_os_str().as_encoded_bytes()).unwrap();
-        let project = ProjectScope::discover(&root, &root, false).unwrap();
-        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
-        let reads = HASH_READS.with(|count| count.get());
-        assert!(reads > 0);
-        review.verify(&project).unwrap();
-        review.verify(&project).unwrap();
-        assert_eq!(reads, HASH_READS.with(|count| count.get()));
-        fs::write(source, "changed").unwrap();
-        assert!(review.verify(&project).is_err());
-        assert_eq!(reads, HASH_READS.with(|count| count.get()));
-    }
-}
-
 fn metadata_stamp(path: &Path) -> Result<String> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -666,5 +572,99 @@ impl Scan {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static HASH_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_workspace_writes_preserve_trust_but_configuration_addition_revokes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("project");
+        let workspace = root.join("worktree");
+        fs::create_dir_all(&workspace).unwrap();
+        for name in [".git", ".jj"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
+        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        fs::write(root.join("new.rs"), "fn main() {}\n").unwrap();
+        fs::write(workspace.join("journal.jsonl"), "{}\n").unwrap();
+        fs::create_dir(workspace.join("state")).unwrap();
+        fs::write(root.join(".git/index"), "index update").unwrap();
+        fs::write(root.join(".jj/op"), "operation update").unwrap();
+        review.verify(&project).unwrap();
+        fs::create_dir(root.join(".magumu")).unwrap();
+        fs::write(root.join(".magumu/config.json"), "{}").unwrap();
+        assert!(review.verify(&project).is_err());
+    }
+
+    #[test]
+    fn directory_entity_replacement_revokes_identity_watch() {
+        for name in ["project", "worktree", ".git", ".jj"] {
+            let temporary = tempfile::tempdir().unwrap();
+            let root = temporary.path().join("project");
+            let workspace = root.join("worktree");
+            fs::create_dir_all(&workspace).unwrap();
+            fs::create_dir(root.join(".git")).unwrap();
+            fs::create_dir(root.join(".jj")).unwrap();
+            let project = ProjectScope::discover(&workspace, &workspace, false).unwrap();
+            let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+            let target = if name == "project" {
+                root.clone()
+            } else {
+                root.join(name)
+            };
+            fs::rename(&target, temporary.path().join("retired")).unwrap();
+            fs::create_dir(&target).unwrap();
+            assert!(review.verify(&project).is_err(), "replaced {name}");
+        }
+    }
+
+    #[test]
+    fn worktree_pointer_content_changes_revoke_trust() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("project");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join(".git"), "gitdir: ../first\n").unwrap();
+        let project = ProjectScope::discover(&root, &root, false).unwrap();
+        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        fs::write(root.join(".git"), "gitdir: ../other\n").unwrap();
+        assert!(review.verify(&project).is_err());
+    }
+
+    #[test]
+    fn cumulative_budget_fails_before_additional_reads() {
+        let mut scan = Scan::default();
+        scan.charge(SCAN_BYTES - 1).unwrap();
+        let error = scan.charge(2).unwrap_err();
+        assert!(matches!(error, Error::Configuration(message)
+            if message.contains("总预算")));
+    }
+
+    #[test]
+    fn metadata_monitor_reuses_hash_and_revokes_on_change() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("project");
+        fs::create_dir_all(root.join(".magumu")).unwrap();
+        let source = root.join("AGENTS.md");
+        fs::write(&source, temporary.path().as_os_str().as_encoded_bytes()).unwrap();
+        let project = ProjectScope::discover(&root, &root, false).unwrap();
+        let review = Review::inspect(&project, &temporary.path().join("state")).unwrap();
+        let reads = HASH_READS.with(|count| count.get());
+        assert!(reads > 0);
+        review.verify(&project).unwrap();
+        review.verify(&project).unwrap();
+        assert_eq!(reads, HASH_READS.with(|count| count.get()));
+        fs::write(source, "changed").unwrap();
+        assert!(review.verify(&project).is_err());
+        assert_eq!(reads, HASH_READS.with(|count| count.get()));
     }
 }

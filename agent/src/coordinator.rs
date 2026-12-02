@@ -970,7 +970,10 @@ impl Engine {
                         .get(run)
                         .and_then(|run| self.snapshot.subject(run.agent))
                         .is_none_or(|subject| {
-                            !self.role_allows(&self.snapshot.roles[&subject.role], name, permission)
+                            self.snapshot
+                                .roles
+                                .get(&subject.role)
+                                .is_none_or(|role| !self.role_allows(role, name, permission))
                         })
                 })
             {
@@ -980,7 +983,12 @@ impl Engine {
                 if name == "subagent" && self.snapshot.supervisors.contains(&agent) {
                     return false;
                 }
-                let role = &self.snapshot.roles[&self.snapshot.subject(agent).unwrap().role];
+                let Some(subject) = self.snapshot.subject(agent) else {
+                    return false;
+                };
+                let Some(role) = self.snapshot.roles.get(&subject.role) else {
+                    return false;
+                };
                 if !self.role_allows(role, name, permission) {
                     return false;
                 }
@@ -1024,6 +1032,38 @@ impl Engine {
         });
     }
 
+    /// 解析角色定义。
+    ///
+    /// 角色名来自快照里的 Agent 记录，正常情况下必然已登记。角色缺
+    /// 失说明快照与配置不一致，这里显式报错而不是让索引崩溃：单写
+    /// 者一旦 panic，整个协调器连同所有在跑的 Agent 都会一起终止。
+    pub(crate) fn role_of(&self, name: &str) -> Result<&Role> {
+        self.snapshot
+            .roles
+            .get(name)
+            .ok_or_else(|| Error::Unknown(format!("role {name}")))
+    }
+
+    /// 解析执行记录；Run 已消失意味着该调用已失效，按取消处理。
+    pub(crate) fn run_of(&self, run: Id) -> Result<&Run> {
+        self.snapshot.runs.get(&run).ok_or(Error::Cancelled)
+    }
+
+    /// 解析 Agent 记录；Agent 已消失同样意味着调用已失效。
+    pub(crate) fn agent_of(&self, agent: Id) -> Result<&Agent> {
+        self.snapshot.agents.get(&agent).ok_or(Error::Cancelled)
+    }
+
+    /// 解析会话记录；会话已消失意味着请求已失效。
+    pub(crate) fn session_of(&self, session: Id) -> Result<&Session> {
+        self.snapshot.sessions.get(&session).ok_or(Error::Cancelled)
+    }
+
+    /// 解析显式任务记录；任务已消失意味着请求已失效。
+    pub(crate) fn task_of(&self, task: Id) -> Result<&Task> {
+        self.snapshot.tasks.get(&task).ok_or(Error::Cancelled)
+    }
+
     pub(crate) fn check_revision(&self, id: Id, revision: u64) -> Result<&Task> {
         let task = self
             .snapshot
@@ -1051,22 +1091,18 @@ impl Engine {
             .get(&agent)
             .ok_or_else(|| Error::Unknown("agent".into()))?;
         let execution = self.snapshot.execution(task).ok_or(Error::Cancelled)?;
-        if let Some(ceiling) = &execution.ceiling {
-            let role = &self.snapshot.roles[&a.role];
-            if (role.write && !ceiling.write)
+        let role = self.role_of(&a.role)?;
+        if let Some(ceiling) = &execution.ceiling
+            && ((role.write && !ceiling.write)
                 || (role.execute && !ceiling.execute)
-                || (role.manage && !ceiling.manage)
-            {
-                return Err(Error::PermissionDenied(
-                    "delegation cannot widen execution permissions".into(),
-                ));
-            }
+                || (role.manage && !ceiling.manage))
+        {
+            return Err(Error::PermissionDenied(
+                "delegation cannot widen execution permissions".into(),
+            ));
         }
         if let Some(authority) = &execution.authority
-            && self.snapshot.roles[&a.role]
-                .tools
-                .iter()
-                .any(|t| !authority.contains(t))
+            && role.tools.iter().any(|t| !authority.contains(t))
         {
             return Err(Error::PermissionDenied(
                 "delegation cannot widen tool authority".into(),

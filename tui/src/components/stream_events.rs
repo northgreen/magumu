@@ -74,11 +74,15 @@ pub(super) fn apply(ui: &mut Ui, events: Vec<Event>) -> Result<()> {
         }
         match event.kind {
             EventKind::TextDelta { run, text } => {
+                let Some(agent) = ui.snapshot.runs.get(&run).map(|run| run.agent) else {
+                    continue;
+                };
                 if !text.is_empty() {
-                    let agent = ui.snapshot.runs[&run].agent;
                     ui.notify_stream_message(agent, run);
                 }
-                let run = ui.snapshot.runs.get_mut(&run).unwrap();
+                let Some(run) = ui.snapshot.runs.get_mut(&run) else {
+                    continue;
+                };
                 if !text.is_empty() {
                     run.text.push_str(&text);
                     affected.insert(run.agent);

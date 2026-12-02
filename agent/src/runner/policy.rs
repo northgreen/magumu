@@ -17,26 +17,27 @@ impl Engine {
         self.check_btw_sources(run)?;
         self.check_btw_tool(run, spec)?;
         if *spec == crate::btw::feedback_spec()
-            && self.snapshot.subagents.get(&run)
+            && self
+                .snapshot
+                .subagents
+                .get(&run)
                 .is_some_and(|domain| domain.read_only)
         {
             return Ok(());
         }
         if spec.name == "task_complete" {
             self.check_task_completion(run)?;
-            if *spec != crate::task_completion::spec()
-                || !self.snapshot.runs[&run].tools.contains(spec)
-            {
+            if *spec != crate::task_completion::spec() || !self.run_of(run)?.tools.contains(spec) {
                 return Err(Error::TaskCompletionRejected(
                     TaskCompletionRejection::Stale,
                 ));
             }
             return Ok(());
         }
-        let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
-        let a = self.snapshot.subject(r.agent).unwrap();
-        let t = self.snapshot.execution(r.task).unwrap();
-        let role = &self.snapshot.roles[&a.role];
+        let r = self.run_of(run)?;
+        let a = self.snapshot.subject(r.agent).ok_or(Error::Cancelled)?;
+        let t = self.snapshot.execution(r.task).ok_or(Error::Cancelled)?;
+        let role = self.role_of(&a.role)?;
         let live = self.capabilities.resolve(role)?;
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
         if control.stop.is_cancelled() {
@@ -121,7 +122,9 @@ impl Engine {
                 "agent.handoff requires an explicit Task".into(),
             ));
         };
-        self.snapshot.tasks.get(&task)
+        self.snapshot
+            .tasks
+            .get(&task)
             .filter(|task| task.id == run.task)
             .ok_or(Error::Cancelled)
     }
@@ -205,14 +208,18 @@ impl Engine {
         if approved && !policy_allowed && !self.auto_grants.contains_key(&(run, call.id.clone())) {
             self.audit_permission_approval(run, &call.id, "human", None);
         }
-        let r = self.snapshot.runs[&run].clone();
-        let a = self.snapshot.subject(r.agent).unwrap().clone();
+        let r = self.run_of(run)?.clone();
+        let a = self
+            .snapshot
+            .subject(r.agent)
+            .ok_or(Error::Cancelled)?
+            .clone();
         let t = self
             .snapshot
             .execution(r.task)
             .ok_or(Error::Cancelled)?
             .clone();
-        let role = &self.snapshot.roles[&a.role];
+        let role = self.role_of(&a.role)?;
         match spec.name.as_str() {
             "task_complete" => {
                 // 公共授权 API 只授权，完成提交由 Worker 私有 Scope 能力执行。
@@ -237,7 +244,7 @@ impl Engine {
                     .agents
                     .get(&target)
                     .ok_or_else(|| Error::Unknown("agent".into()))?;
-                let target_role = &self.snapshot.roles[&target_agent.role];
+                let target_role = self.role_of(&target_agent.role)?;
                 if self
                     .capabilities
                     .resolve(target_role)?
@@ -275,7 +282,9 @@ impl Engine {
                     revision: t.revision,
                 });
                 if result.is_err() {
-                    let ceilings = &mut self.snapshot.tasks
+                    let ceilings = &mut self
+                        .snapshot
+                        .tasks
                         .get_mut(&t.id)
                         .ok_or(Error::Cancelled)?
                         .handoff_ceilings;
@@ -520,7 +529,7 @@ impl Engine {
         Ok(result)
     }
     pub(crate) fn interaction(&mut self, run: Id, kind: InteractionKind) -> Result<Authorization> {
-        let r = self.snapshot.runs[&run].clone();
+        let r = self.run_of(run)?.clone();
         let id = self.id();
         let (tx, rx) = oneshot::channel();
         let question = matches!(kind, InteractionKind::Question { .. });

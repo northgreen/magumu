@@ -102,7 +102,7 @@ impl Engine {
         summary: String,
     ) -> Result<TaskCompletion> {
         self.check_task_completion(run)?;
-        let execution = &self.snapshot.runs[&run];
+        let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
         if execution.agent != agent || execution.task != task || execution.lease != lease {
             return Err(Error::TaskCompletionRejected(
                 TaskCompletionRejection::Stale,

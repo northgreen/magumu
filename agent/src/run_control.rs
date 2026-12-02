@@ -230,13 +230,13 @@ impl Engine {
     fn stop_run_tree(&mut self, run: Id, force: bool) -> Result<bool> {
         let control = self.controls.get(&run).ok_or(Error::Cancelled)?;
         control.stop.cancel();
-        let agent = self.snapshot.runs[&run].agent;
+        let agent = self.run_of(run)?.agent;
         let session = self
             .snapshot
             .subject(agent)
             .ok_or(Error::Cancelled)?
             .session;
-        let messages = &self.snapshot.sessions[&session].messages;
+        let messages = &self.session_of(session)?.messages;
         let calls = messages
             .iter()
             .filter(|m| m.run == Some(run))
@@ -287,8 +287,7 @@ impl Engine {
         let session = self.snapshot.subject(execution.agent).unwrap().session;
         let state = self.snapshot.sessions.get_mut(&session).unwrap();
         for item in &mut self.snapshot.interjections {
-            if item.run != Some(run) || item.session != session
-                || item.delivered || item.withdrawn
+            if item.run != Some(run) || item.session != session || item.delivered || item.withdrawn
             {
                 continue;
             }

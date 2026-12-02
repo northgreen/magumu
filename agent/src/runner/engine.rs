@@ -430,17 +430,20 @@ impl Engine {
                             actual: 1,
                         });
                     }
-                    let task = self.snapshot.execution(r.task).unwrap();
+                    let task = self.snapshot.execution(r.task).ok_or(Error::Cancelled)?;
                     if task.lease != r.lease || task.assigned != Some(r.agent) {
                         return Err(Error::Cancelled);
                     }
                     if !self.snapshot.subagents.contains_key(&run) {
                         self.check_agent(r.agent, r.task)?;
                     }
-                    let agent = self.snapshot.subject(r.agent).unwrap().clone();
-                    let mut live = self
-                        .capabilities
-                        .resolve(&self.snapshot.roles[&agent.role])?;
+                    let agent = self
+                        .snapshot
+                        .subject(r.agent)
+                        .ok_or(Error::Cancelled)?
+                        .clone();
+                    let role = self.role_of(&agent.role)?;
+                    let mut live = self.capabilities.resolve(role)?;
                     let mut visible = self.context_tools(&agent, Some(task), catalog)?;
                     visible.retain(|spec| {
                         self.controls[&run]
@@ -456,7 +459,7 @@ impl Engine {
                             actual: 1,
                         });
                     }
-                    let session = &self.snapshot.sessions[&agent.session];
+                    let session = self.session_of(agent.session)?;
                     if session.context_revision != revision || agent.revision != binding_revision {
                         return Err(Error::Conflict {
                             expected: revision,
@@ -592,7 +595,23 @@ impl Engine {
                 self.confirm(reply, result);
             }
             WorkerEvent::ToolDone { run, call, result } => {
-                let agent = self.snapshot.runs[&run].agent;
+                // Run 记录随取消或恢复消失时，这条迟到的完成事实已无
+                // 归属可写，直接丢弃而不是让单写者崩溃。
+                let Some(execution) = self.snapshot.runs.get(&run) else {
+                    return;
+                };
+                let (agent, task) = (execution.agent, execution.task);
+                let generation = execution
+                    .tools
+                    .iter()
+                    .find(|tool| tool.name == call.name)
+                    .map_or(0, |tool| tool.generation);
+                let tool = execution
+                    .tools
+                    .iter()
+                    .find(|spec| spec.name == call.name)
+                    .map(|spec| spec.name.clone())
+                    .unwrap_or_else(|| "<unregistered>".into());
                 let progress = self
                     .snapshot
                     .tools
@@ -608,19 +627,13 @@ impl Engine {
                     .map(|t| t.started_ms)
                     .unwrap_or_else(crate::now_ms);
                 let elapsed_ms = crate::now_ms().saturating_sub(started_ms);
-                let tool = self.snapshot.runs[&run]
-                    .tools
-                    .iter()
-                    .find(|spec| spec.name == call.name)
-                    .map(|spec| spec.name.as_str())
-                    .unwrap_or("<unregistered>");
                 match &result {
                     Ok(_) => {
                         tracing::info!(
                             event = "tool_completed",
                             run,
                             agent,
-                            task = self.snapshot.runs[&run].task,
+                            task,
                             tool,
                             elapsed_ms,
                             "工具完成"
@@ -631,7 +644,7 @@ impl Engine {
                             event = "tool_failed",
                             run,
                             agent,
-                            task = self.snapshot.runs[&run].task,
+                            task,
                             tool,
                             elapsed_ms,
                             error_kind = error.kind(),
@@ -641,11 +654,7 @@ impl Engine {
                 }
                 let execution = ToolExecution {
                     tool_session: Some(self.client.application().instance_id().into()),
-                    tool_generation: self.snapshot.runs[&run]
-                        .tools
-                        .iter()
-                        .find(|tool| tool.name == call.name)
-                        .map_or(0, |tool| tool.generation),
+                    tool_generation: generation,
                     approval: self.auto_grants.remove(&(run, call.id.clone())),
                     id: call.id,
                     run,
@@ -688,15 +697,20 @@ impl Engine {
             } => {
                 match result {
                     Ok(Some(summary)) => {
-                        let s = &self.snapshot.sessions[&session];
+                        let Some(s) = self.snapshot.sessions.get(&session) else {
+                            self.snapshot.notices.push("摘要对应的会话已消失".into());
+                            self.publish(EventKind::Changed);
+                            return;
+                        };
                         if s.context_revision == revision
                             && self
                                 .controls
                                 .get(&run)
                                 .is_some_and(|control| !control.cancel.is_cancelled())
                             && self.snapshot.runs.get(&run).is_some_and(|execution| {
-                                self.snapshot.execution(execution.task).unwrap().lease
-                                    == execution.lease
+                                self.snapshot
+                                    .execution(execution.task)
+                                    .is_some_and(|task| task.lease == execution.lease)
                             })
                             && s.recovery.historian_generation == generation
                             && summary.start <= summary.end
@@ -726,8 +740,12 @@ impl Engine {
                                 .chain(self.snapshot.subagents.values().map(|d| &d.agent))
                                 .find(|a| a.session == session)
                                 .is_some_and(|a| {
-                                    let role = &self.snapshot.roles[&a.role];
-                                    let model = &self.models[&a.model];
+                                    let Some(role) = self.snapshot.roles.get(&a.role) else {
+                                        return false;
+                                    };
+                                    let Some(model) = self.models.get(&a.model) else {
+                                        return false;
+                                    };
                                     let visible = self
                                         .tools
                                         .snapshot()
@@ -791,8 +809,12 @@ impl Engine {
     ) -> Result<Prepared> {
         self.deliver_interjections(run)?;
         self.prepare_recovery(run)?;
-        let r = &self.snapshot.runs[&run];
-        let a = self.snapshot.subject(r.agent).unwrap().clone();
+        let r = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        let a = self
+            .snapshot
+            .subject(r.agent)
+            .ok_or(Error::Cancelled)?
+            .clone();
         let model_name = model.as_deref().unwrap_or(&a.model);
         if matches!(r.subject, ExecutionSubject::Task(_)) {
             self.task_model_ready(a.id, Some(model_name))?;
@@ -802,11 +824,11 @@ impl Engine {
         if let Some(thinking) = &thinking {
             self.validate_thinking(model_name, thinking)?;
         }
-        let task = self.snapshot.execution(r.task).unwrap();
+        let task = self.snapshot.execution(r.task).ok_or(Error::Cancelled)?;
         if task.lease != r.lease || self.controls[&run].cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let role = self.snapshot.roles[&a.role].clone();
+        let role = self.role_of(&a.role)?.clone();
         if !self.models.contains_key(model_name) {
             return Err(Error::Unknown(model_name.into()));
         }
@@ -823,7 +845,7 @@ impl Engine {
             .retain(|selected| tools.iter().any(|spec| spec.name == selected.name));
         let system = self.context_system(&a, model_name, &tools);
         let live = self.context_runtime(&a, self.snapshot.tasks.get(&r.task), Some(run));
-        let mut session = self.snapshot.sessions[&a.session].clone();
+        let mut session = self.session_of(a.session)?.clone();
         session.recovery.tool_selection = selection.clone();
         let builder = self.builder(model_name);
         let output_limit = self.context_output_limit(model_name);
@@ -998,7 +1020,7 @@ impl Engine {
         );
         self.builder(&agent.model).build(
             &candidate,
-            &self.snapshot.roles[&agent.role].system_prompt,
+            &self.role_of(&agent.role)?.system_prompt,
             "",
             &[],
             self.models[&agent.model].as_ref(),
@@ -1011,7 +1033,12 @@ impl Engine {
     fn prepare_recovery(&mut self, run: Id) -> Result<()> {
         self.refresh_btw_sources(run)?;
         let execution = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
-        if self.snapshot.execution(execution.task).unwrap().lease != execution.lease
+        if self
+            .snapshot
+            .execution(execution.task)
+            .ok_or(Error::Cancelled)?
+            .lease
+            != execution.lease
             || self
                 .controls
                 .get(&run)
@@ -1021,8 +1048,8 @@ impl Engine {
         }
         let agent = self
             .snapshot
-            .subject(self.snapshot.runs[&run].agent)
-            .unwrap();
+            .subject(self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?.agent)
+            .ok_or(Error::Cancelled)?;
         let session = agent.session;
         let project = ProjectIdentity::session_workspace(&agent.workspace);
         let protection = self.projection_protection(&agent.model)?;
@@ -1181,36 +1208,43 @@ impl Engine {
             self.waiting_approvals.remove(&i.id);
         }
         if let Some(next) = control.handoff {
-            let previous = self.snapshot.tasks[&task]
-                .result
-                .clone()
+            let previous = self
+                .snapshot
+                .tasks
+                .get(&task)
+                .and_then(|task| task.result.clone())
                 .unwrap_or_default();
-            let session = self.snapshot.agents[&next].session;
-            let evidence = format!(
-                "Handoff evidence from agent {agent}, run {run}:\n\
-                         {previous}\n\
-                         Inspect original artifacts before assuming tool completion."
-            );
-            let mut message = Message::text("user", evidence);
-            message.recorded_at_ms = Some(crate::now_ms());
-            self.snapshot
-                .sessions
-                .get_mut(&session)
-                .unwrap()
-                .messages
-                .push(message);
-            self.assign_internal(task, next);
+            if let Some(session) = self.snapshot.agents.get(&next).map(|agent| agent.session) {
+                let evidence = format!(
+                    "Handoff evidence from agent {agent}, run {run}:\n\
+                             {previous}\n\
+                             Inspect original artifacts before assuming tool completion."
+                );
+                let mut message = Message::text("user", evidence);
+                message.recorded_at_ms = Some(crate::now_ms());
+                if let Some(session) = self.snapshot.sessions.get_mut(&session) {
+                    session.messages.push(message);
+                }
+                self.assign_internal(task, next);
+            } else {
+                self.snapshot
+                    .notices
+                    .push(format!("交接目标 agent {next} 已消失"));
+            }
         }
         if let Some(domain) = self.snapshot.subagents.get(&run) {
             let parent = domain.parent_run;
             if let Some(answer) = self.child_answers.remove(&run) {
-                let execution = &self.snapshot.runs[&run];
-                let value = crate::components::policy::Answer::Subagent {
-                    run,
-                    result: execution.text.clone(),
-                    error: execution.error.clone(),
-                };
-                let _ = answer.send(Ok(value));
+                if let Some(execution) = self.snapshot.runs.get(&run) {
+                    let value = crate::components::policy::Answer::Subagent {
+                        run,
+                        result: execution.text.clone(),
+                        error: execution.error.clone(),
+                    };
+                    let _ = answer.send(Ok(value));
+                } else {
+                    let _ = answer.send(Err(Error::Cancelled));
+                }
             }
             let completed = self
                 .controls

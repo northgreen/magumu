@@ -76,12 +76,21 @@ impl Engine {
                     .find(|session| session.messages.iter().any(|m| m.run == Some(run)))
                     .map(|session| session.id)
             })
-            .unwrap_or(self.snapshot.subject(source.agent).unwrap().session);
+            .unwrap_or(
+                self.snapshot
+                    .subject(source.agent)
+                    .ok_or(Error::Cancelled)?
+                    .session,
+            );
         // 同轮追加的工具消息尚未经过下一次Prepare，也必须先登记稳定身份。
         // synchronize保留已有来源和墓碑，原文变更仍显式拒绝。
-        synchronize(self.snapshot.sessions.get_mut(&session_id).unwrap())
-            .map_err(history_recovery_error)?;
-        let session = &self.snapshot.sessions[&session_id];
+        let pending = self
+            .snapshot
+            .sessions
+            .get_mut(&session_id)
+            .ok_or(Error::Cancelled)?;
+        synchronize(pending).map_err(history_recovery_error)?;
+        let session = self.session_of(session_id)?;
         if let Some(call) = args["call"].as_str() {
             if args.get("message").is_some()
                 || args.get("message_start").is_some()
