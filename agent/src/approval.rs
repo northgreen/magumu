@@ -1,7 +1,7 @@
 //! 自动批准只替代人工确认；角色、任务租约和工具代次仍由实时授权检查
 #[cfg(test)]
 #[path = "approval_regressions.rs"]
-mod regressions;
+pub(crate) mod regressions;
 #[cfg(test)]
 #[path = "approval_tests.rs"]
 mod tests;

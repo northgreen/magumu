@@ -11,6 +11,9 @@ use tokio::sync::oneshot;
 impl Engine {
     /// 等批准、等锁和异步准备之后均需复核，拒绝排队期间已撤权或已被替换的调用
     pub(crate) fn check_tool_authority(&self, run: Id, spec: &ToolSpec) -> Result<()> {
+        if spec.name == "agent.handoff" {
+            self.handoff_task(run)?;
+        }
         self.check_btw_sources(run)?;
         self.check_btw_tool(run, spec)?;
         if *spec == crate::btw::feedback_spec()
@@ -108,6 +111,19 @@ impl Engine {
             ));
         }
         Ok(())
+    }
+
+    /// 交接只改变显式Task的执行者；普通Turn与内部子执行保留原归属。
+    fn handoff_task(&self, run: Id) -> Result<&Task> {
+        let run = self.snapshot.runs.get(&run).ok_or(Error::Cancelled)?;
+        let ExecutionSubject::Task(task) = run.subject else {
+            return Err(Error::InvalidTransition(
+                "agent.handoff requires an explicit Task".into(),
+            ));
+        };
+        self.snapshot.tasks.get(&task)
+            .filter(|task| task.id == run.task)
+            .ok_or(Error::Cancelled)
     }
     pub(super) fn authorize(
         &mut self,
@@ -250,7 +266,7 @@ impl Engine {
                     .snapshot
                     .tasks
                     .get_mut(&t.id)
-                    .unwrap()
+                    .ok_or(Error::Cancelled)?
                     .handoff_ceilings
                     .insert(run, ceiling);
                 let result = self.command_internal(Command::Handoff {
@@ -259,8 +275,10 @@ impl Engine {
                     revision: t.revision,
                 });
                 if result.is_err() {
-                    let ceilings =
-                        &mut self.snapshot.tasks.get_mut(&t.id).unwrap().handoff_ceilings;
+                    let ceilings = &mut self.snapshot.tasks
+                        .get_mut(&t.id)
+                        .ok_or(Error::Cancelled)?
+                        .handoff_ceilings;
                     if let Some(previous) = previous {
                         ceilings.insert(run, previous);
                     } else {

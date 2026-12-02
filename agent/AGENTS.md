@@ -176,6 +176,10 @@ FIFO插话；原Scheduler消费Agent队列启动Worker。Snapshot.turns独立保
 `Run.subject` 明确区分 ConversationTurn、Task 和内部 Subagent。
 普通轮次自然结束为 Completed，显式任务继续保留 AwaitingReview 人工验收层。
 
+agent.handoff仅向显式Task发布；Turn、内部子执行及空闲检视隐藏此工具。
+执行入口再次核对Run.subject，其他主体返回InvalidTransition并保留拒绝审计；
+交接失败回滚只处理仍存在的Task，避免把普通执行ID当作Task索引。
+
 组件提供能力，agent 消费能力，任务拥有执行权，Run 表示单次尝试。任务取消不等于组件退役
 
 只有协调器修改业务状态。预期任务修订号拒绝过期 UI 或 agent 命令。交接等旧 Run 结束后才增加租约并分配新执行者。shutdown 等待已接受执行收尾

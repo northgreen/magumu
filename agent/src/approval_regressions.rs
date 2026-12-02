@@ -1,6 +1,8 @@
 //! 固定调度顺序复现权限预算与自动批准来源丢失，避免依赖运行时抢占。
 #[path = "approval_regressions/role_properties.rs"]
 mod role_properties;
+#[path = "approval_regressions/handoff.rs"]
+mod handoff;
 use crate::coordinator::{Control, Engine};
 use crate::permission::*;
 use crate::runner::{Authorization, WorkerEvent};
@@ -10,7 +12,7 @@ use std::collections::BTreeMap;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
+pub(crate) fn fixture(root: &std::path::Path) -> (Engine, ToolSpec, Vec<Registration>) {
     let config = Config::demo();
     let tools = Tools::default();
     let registrations = tools.builtins().unwrap();

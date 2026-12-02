@@ -3,6 +3,10 @@ use super::policy::special_specs;
 use crate::coordinator::Engine;
 use crate::*;
 
+#[cfg(test)]
+#[path = "handoff_tests.rs"]
+mod handoff_tests;
+
 /// 仅进程内的可信输入，含知识读取句柄；不能放进公共检视结果跨ABI传递。
 pub(crate) struct InspectionSeed {
     pub thinking: Option<magumu_knowledge::Thinking>,
@@ -72,6 +76,12 @@ impl Engine {
             .ok_or_else(|| Error::Unknown("role".into()))?;
         let mut all = catalog;
         all.extend(special_specs());
+        let explicit_task = task.is_some_and(|task| {
+            matches!(
+                self.snapshot.execution_subject(task.id),
+                Some(ExecutionSubject::Task(_))
+            )
+        });
         let selection = self.capabilities.resolve(role)?;
         let mut tools = selection
             .tools
@@ -79,6 +89,7 @@ impl Engine {
             .filter_map(|selected| all.iter().find(|spec| spec.name == selected.name))
             .filter(|spec| {
                 !(spec.name == "subagent" && self.snapshot.supervisors.contains(&agent.id))
+                    && (spec.name != "agent.handoff" || explicit_task)
                     && role.allows(&selection, &spec.name, &spec.permission)
                     && task.is_none_or(|task| {
                         self.task_allows(task.id, &spec.name, &spec.permission)
@@ -93,12 +104,7 @@ impl Engine {
             })
             .cloned()
             .collect::<Vec<_>>();
-        if task.is_some_and(|task| {
-            matches!(
-                self.snapshot.execution_subject(task.id),
-                Some(ExecutionSubject::Task(_))
-            )
-        }) {
+        if explicit_task {
             tools.push(crate::task_completion::spec());
         }
         if self.snapshot.subagents.values().any(|domain| {
