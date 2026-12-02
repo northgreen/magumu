@@ -89,6 +89,8 @@ async fn reload_scenario() {
         inventory::ProviderState::Available
     );
     // 同一隔离进程、同一线程边界；此时仍未生成或启动 DNS/阻塞任务。
+    // SAFETY: the variable is test-owned and no concurrent reader exists at
+    // this point in the isolated test process.
     unsafe { std::env::remove_var(VARIABLE) };
     assert!(manager.reload_provider(&provider.name).await.is_err());
     let retained = app.provider(&interface).await.unwrap().unwrap();

@@ -142,6 +142,8 @@ fn exited(pid: u32) -> std::io::Result<bool> {
     let mut information =
         std::mem::MaybeUninit::<nix::libc::siginfo_t>::zeroed();
     // WNOWAIT仅观察本工具的子进程，所有权与实际reap仍由Tokio Child持有。
+    // SAFETY: information points to writable zeroed siginfo storage and
+    // waitid initializes it on success; pid names this tool's child.
     let result = unsafe {
         nix::libc::waitid(
             nix::libc::P_PID,
@@ -154,6 +156,8 @@ fn exited(pid: u32) -> std::io::Result<bool> {
         return Err(std::io::Error::last_os_error());
     }
     // waitid成功已初始化siginfo；无已退出子进程时si_pid为零。
+    // SAFETY: waitid returned success above, so the whole siginfo is
+    // initialized before assume_init reads it.
     Ok(unsafe { information.assume_init().si_pid() } != 0)
 }
 #[cfg(not(target_os = "linux"))]

@@ -338,6 +338,8 @@ mod file_tests {
         let path = directory.path().join("schema.fifo");
         let name = CString::new(path.as_os_str().as_bytes()).unwrap();
         // 路径只位于独占临时目录，命名管道用于复现open先于metadata的阻塞。
+        // SAFETY: the NUL-terminated path is owned by this test and mkfifo
+        // only reads it to create a test-local FIFO.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         let source = path.clone();
         let (sender, receiver) = std::sync::mpsc::channel();

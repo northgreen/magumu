@@ -24,7 +24,11 @@ mod unix {
                 return Err(io::Error::last_os_error());
             }
             let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+            // SAFETY: raw is the live duplicate owned by fd; F_GETFL only
+            // reads descriptor flags.
             let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+            // SAFETY: the duplicate is live; F_SETFL only changes shared
+            // open-file-description flags.
             if flags < 0
                 || unsafe {
                     libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK)
@@ -46,6 +50,8 @@ mod unix {
     }
     impl Drop for Fd {
         fn drop(&mut self) {
+            // SAFETY: self.fd owns a live descriptor; restoring its original
+            // flags does not outlive the OwnedFd.
             unsafe {
                 libc::fcntl(self.fd.as_raw_fd(), libc::F_SETFL, self.flags);
             }
@@ -61,6 +67,8 @@ mod unix {
                 let mut ready = std::task::ready!(self.fd.poll_read_ready(cx))?;
                 let bytes = output.initialize_unfilled();
                 match ready.try_io(|fd| {
+                    // SAFETY: fd is the live AsyncFd-owned descriptor and
+                    // bytes is a writable initialized buffer for this call.
                     let count = unsafe {
                         libc::read(
                             fd.as_raw_fd(),
@@ -93,6 +101,8 @@ mod unix {
                 let mut ready =
                     std::task::ready!(self.fd.poll_write_ready(cx))?;
                 match ready.try_io(|fd| {
+                    // SAFETY: fd is the live AsyncFd-owned descriptor and
+                    // bytes points to initialized readable bytes for this call.
                     let count = unsafe {
                         libc::write(
                             fd.as_raw_fd(),
@@ -189,6 +199,8 @@ mod tests {
                 endpoint.close().await.unwrap();
                 drop(endpoint);
                 assert_eq!(
+                    // SAFETY: read is a live test-owned pipe descriptor;
+                    // F_GETFL only reads flags.
                     unsafe { libc::fcntl(read.as_raw_fd(), libc::F_GETFL) },
                     flags
                 );

@@ -98,10 +98,13 @@ async fn credentials_environment_is_lazy_and_frozen_after_success() {
     );
     let value = key(&root);
     // 独立随机变量仅由本测试写入，获取发生在同一个测试任务。
+    // SAFETY: the variable name is unique to this test and no other thread
+    // reads or writes it in this isolated test process.
     unsafe {
         std::env::set_var(&variable, &value);
     }
     assert_eq!(credentials.get(&cancel).await.unwrap(), Some(value.clone()));
+    // SAFETY: same test-owned variable and thread boundary as the set above.
     unsafe {
         std::env::remove_var(&variable);
     }

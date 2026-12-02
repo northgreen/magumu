@@ -57,10 +57,14 @@ impl Session {
         {
             return Err(std::io::Error::last_os_error());
         }
+        // SAFETY: openpty returned two fresh descriptors; each is owned
+        // exactly once by the File that takes it.
         let master = unsafe { File::from_raw_fd(master) };
         let slave = unsafe { File::from_raw_fd(slave) };
         // Parent descriptors must never leak into later component subprocesses.
         for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+            // SAFETY: both descriptors are live and owned by the Files above;
+            // F_SETFD only updates descriptor flags.
             if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -73,6 +77,8 @@ impl Session {
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave));
+        // SAFETY: pre_exec runs after fork before exec; the closure only calls
+        // async-signal-safe libc functions and allocates nothing.
         unsafe {
             command.pre_exec(|| {
                 if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0
@@ -103,7 +109,12 @@ impl Session {
             worker: None,
         };
         let io = session.master.try_clone()?;
+        // SAFETY: io is a live descriptor. F_GETFL/F_SETFL only access
+        // descriptor flags; O_NONBLOCK belongs to the shared open file
+        // description, so it also affects session.master.
         let flags = unsafe { libc::fcntl(io.as_raw_fd(), libc::F_GETFL) };
+        // SAFETY: io remains live for this call; F_SETFL only updates the
+        // shared open file description flags.
         if flags < 0
             || unsafe {
                 libc::fcntl(
@@ -172,6 +183,8 @@ impl Session {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
+        // SAFETY: master is a live pty descriptor and size is initialized;
+        // TIOCSWINSZ only reads that winsize.
         if unsafe {
             libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size)
         } < 0
@@ -190,19 +203,26 @@ impl Session {
     }
     fn interrupt_foreground(&self) -> std::io::Result<bool> {
         let mut attributes = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: master is live and attributes points to writable storage
+        // large enough for termios.
         if unsafe {
             libc::tcgetattr(self.master.as_raw_fd(), attributes.as_mut_ptr())
         } < 0
         {
             return Err(std::io::Error::last_os_error());
         }
+        // SAFETY: tcgetattr succeeded and initialized the whole termios.
         let attributes = unsafe { attributes.assume_init() };
         if attributes.c_lflag & libc::ISIG == 0
             || attributes.c_cc[libc::VINTR] != 3
         {
             return Ok(false);
         }
+        // SAFETY: master is live; tcgetpgrp reads the foreground group and
+        // takes no pointer.
         let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        // SAFETY: a positive group is the foreground pgrp; the negative pid
+        // selects exactly that process group for SIGINT.
         if group <= 0 || unsafe { libc::kill(-group, libc::SIGINT) } < 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -255,6 +275,7 @@ fn transport(
                 | if pending.is_empty() { 0 } else { libc::POLLOUT },
             revents: 0,
         };
+        // SAFETY: fd is one initialized pollfd; poll may update revents only.
         if unsafe { libc::poll(&mut fd, 1, 20) } < 0 {
             break;
         }
@@ -295,6 +316,8 @@ pub(super) struct Stats {
     pub read_pauses: AtomicUsize,
 }
 fn terminate_session(pid: u32) {
+    // SAFETY: pid is the live child process handle owned by this session;
+    // SIGSTOP only suspends that process.
     unsafe {
         libc::kill(pid as i32, libc::SIGSTOP);
     }
@@ -319,10 +342,14 @@ fn terminate_session(pid: u32) {
             let before = owned.len();
             for &(member, parent) in &processes {
                 // Also includes jobs that deliberately detach into another session.
+                // SAFETY: member is a parsed live pid from /proc; getsid takes
+                // no pointer and kill only targets that pid.
                 if owned.contains(&parent)
                     || unsafe { libc::getsid(member) } == pid as i32
                 {
                     owned.insert(member);
+                    // SAFETY: member is live in this scan; SIGSTOP only
+                    // suspends that member while the tree is frozen.
                     unsafe {
                         libc::kill(member, libc::SIGSTOP);
                     }
@@ -333,11 +360,15 @@ fn terminate_session(pid: u32) {
             }
         }
         for member in owned {
+            // SAFETY: member was observed in this scan and is targeted by
+            // numeric pid only; SIGKILL has no pointer arguments.
             unsafe {
                 libc::kill(member, libc::SIGKILL);
             }
         }
     }
+    // SAFETY: pid is the session child and its process group; negative pid
+    // selects the group. Both calls take only integer arguments.
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
         libc::kill(pid as i32, libc::SIGKILL);

@@ -121,6 +121,8 @@ fn writes_report_actual_bytes_and_keep_original_peer_alive() {
     assert_eq!(&bytes, b"ACP-output");
     close(&worker);
     let mut flags = 0;
+    // SAFETY: peer is a live test-owned pipe handle and flags points to
+    // writable storage; the call only reads handle information.
     assert_ne!(
         unsafe { GetHandleInformation(peer.as_raw_handle(), &mut flags) },
         0
@@ -128,9 +130,13 @@ fn writes_report_actual_bytes_and_keep_original_peer_alive() {
 }
 #[test]
 fn standard_duplicates_preserve_process_standard_handles() {
+    // SAFETY: GetStdHandle takes only a standard-device selector and returns
+    // the process standard handle (possibly null), without dereferencing.
     let original = unsafe { GetStdHandle((-11_i32) as u32) };
     let worker = Worker::standard(false).unwrap();
     close(&worker);
     let mut flags = 0;
+    // SAFETY: the standard handle is process-owned and flags points to
+    // writable storage; GetHandleInformation only reads handle metadata.
     assert_ne!(unsafe { GetHandleInformation(original, &mut flags) }, 0);
 }

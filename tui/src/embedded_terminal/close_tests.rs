@@ -57,6 +57,7 @@ async fn open(desktop: &DesktopSession) -> (WindowId, BufferId, i32) {
     (window, id, pid)
 }
 fn alive(pid: i32) -> bool {
+    // SAFETY: pid is the test child; signal 0 only probes existence.
     unsafe { libc::kill(pid, 0) == 0 }
 }
 

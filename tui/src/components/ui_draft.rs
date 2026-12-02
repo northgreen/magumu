@@ -410,6 +410,8 @@ mod tests {
                         let draft = pending(&live);
                         draft.state.borrow_mut().close_window(window).unwrap();
                         assert!(live.borrow().desktop.window(window).is_some());
+                        // SAFETY: pid is the test child process parsed above;
+                        // signal 0 only probes its existence.
                         assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
 
                         draft.validate(&live.borrow()).unwrap();
@@ -422,6 +424,8 @@ mod tests {
                             })
                             .await
                             .unwrap();
+                        // SAFETY: same test child pid; signal 0 only reports
+                        // whether the process still exists.
                         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
                         desktop.close().await.unwrap();
                         client.shutdown().await.unwrap();

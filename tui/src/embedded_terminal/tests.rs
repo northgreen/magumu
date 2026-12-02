@@ -107,6 +107,7 @@ async fn core_scenario() {
         .await
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
+    // SAFETY: pid is the test child; signal 0 only probes existence.
     while unsafe { libc::kill(pid, 0) } == 0 {
         assert!(
             Instant::now() < deadline,
@@ -119,6 +120,7 @@ async fn core_scenario() {
         .configure_terminal(Settings::default())
         .await
         .unwrap();
+    // SAFETY: same test child pid; signal 0 only probes existence.
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     desktop.close().await.unwrap();
     client.shutdown().await.unwrap();
@@ -201,6 +203,7 @@ fn shell_input_resize_interrupt_and_process_cleanup() {
         .parse()
         .unwrap();
     drop(session);
+    // SAFETY: pid is the test child; signal 0 only probes existence.
     assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {

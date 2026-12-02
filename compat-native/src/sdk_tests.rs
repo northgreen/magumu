@@ -610,8 +610,12 @@ fn response_encoding_failure_keeps_registered_inverse() {
         _: *const u8,
         _: usize,
     ) {
+        // SAFETY: the test passes a pointer to its own usize via the ABI
+        // user slot; the callback is only invoked with that same pointer.
         unsafe { *user.cast::<usize>() += 1 };
     }
+    // SAFETY: module and writes are live test-owned values; bytes is a
+    // valid slice and count_writer has the ABI signature step expects.
     let code = unsafe {
         step(
             (&mut module as *mut Module).cast(),
