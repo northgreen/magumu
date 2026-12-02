@@ -38,6 +38,35 @@ pub struct NativeLibrary {
     contract: Rc<Contract>,
     sessions: Rc<RefCell<Vec<Weak<Session>>>>,
 }
+
+/// 退役映像的弱观察句柄；实际代码保活仍归在途Session及对象租约。
+#[derive(Clone)]
+pub struct WeakNativeLibrary {
+    code: WeakCode,
+    contract: Rc<Contract>,
+    sessions: Rc<RefCell<Vec<Weak<Session>>>>,
+}
+
+#[derive(Clone)]
+enum WeakCode {
+    Local(Weak<LocalCode>),
+    Isolated(Weak<worker::Client>),
+}
+
+impl WeakNativeLibrary {
+    /// 仅在真实代码租约仍存在时取得观察快照，查询结束即释放本次观察。
+    pub fn upgrade(&self) -> Option<NativeLibrary> {
+        let code = match &self.code {
+            WeakCode::Local(code) => Code::Local(code.upgrade()?),
+            WeakCode::Isolated(code) => Code::Isolated(code.upgrade()?),
+        };
+        Some(NativeLibrary {
+            code,
+            contract: self.contract.clone(),
+            sessions: self.sessions.clone(),
+        })
+    }
+}
 #[derive(Clone)]
 enum Code {
     Local(Rc<LocalCode>),
@@ -372,6 +401,18 @@ unsafe extern "C" fn copy_output(user: *mut c_void, bytes: *const u8, length: us
         .extend_from_slice(unsafe { std::slice::from_raw_parts(bytes, length) });
 }
 impl NativeLibrary {
+    /// 创建仅观察的弱句柄，避免管理清单延长已退役代码的生命期。
+    pub fn downgrade(&self) -> WeakNativeLibrary {
+        WeakNativeLibrary {
+            code: match &self.code {
+                Code::Local(code) => WeakCode::Local(Rc::downgrade(code)),
+                Code::Isolated(code) => WeakCode::Isolated(Rc::downgrade(code)),
+            },
+            contract: self.contract.clone(),
+            sessions: self.sessions.clone(),
+        }
+    }
+
     /// 从模块专属线程加载、探测并保持不可变代码映像。
     ///
     /// 实例经object_async创建。同步C调用期间宿主可响应取消，执行线程

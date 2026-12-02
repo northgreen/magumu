@@ -11,5 +11,5 @@ mod shared;
 pub mod typed;
 pub use composition_compat::native_interface;
 mod wire;
-pub use loader::NativeLibrary;
+pub use loader::{NativeLibrary, WeakNativeLibrary};
 pub use wire::{Capability, Wire};

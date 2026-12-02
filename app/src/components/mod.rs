@@ -71,7 +71,7 @@ pub struct Manager {
     application: Application,
     tools: Tools,
     records: RefCell<BTreeMap<String, Record>>,
-    retained: RefCell<Vec<(String, composition_native::NativeLibrary)>>,
+    retained: RefCell<Vec<(String, composition_native::WeakNativeLibrary)>>,
     ui: RefCell<Option<GuestContext>>,
     operations: tokio::sync::Mutex<()>,
 }
@@ -583,11 +583,12 @@ impl Manager {
         {
             self.retained
                 .borrow_mut()
-                .push((record.prepared.config.name, library));
+                .push((record.prepared.config.name, library.downgrade()));
         }
         self.retained
             .borrow_mut()
-            .retain(|(_, library)| library.live_instances() != 0);
+            .retain(|(_, library)| library.upgrade()
+                .is_some_and(|code| code.live_instances() != 0));
     }
     /// 以实际内核快照返回受管项和存活代码租约；不解析不透明 FiberId
     /// 状态查询失败返回 Protocol，已从内核移出的项显示 Removed/无 epoch
@@ -601,13 +602,15 @@ impl Manager {
             .values()
             .filter_map(|record| record.prepared.library.clone())
             .collect::<Vec<_>>();
-        libraries.extend(self.retained.borrow().iter().map(|(_, code)| code.clone()));
+        libraries.extend(self.retained.borrow().iter()
+            .filter_map(|(_, code)| code.upgrade()));
         for library in libraries {
             library.drain().await.map_err(bridge)?;
         }
         self.retained
             .borrow_mut()
-            .retain(|(_, library)| library.live_instances() != 0);
+            .retain(|(_, library)| library.upgrade()
+                .is_some_and(|code| code.live_instances() != 0));
         let modules = self
             .records
             .borrow()
@@ -635,10 +638,10 @@ impl Manager {
             .retained
             .borrow()
             .iter()
-            .map(|(name, library)| inventory::RetainedCode {
+            .filter_map(|(name, library)| Some(inventory::RetainedCode {
                 name: name.clone(),
-                native_instances: library.live_instances(),
-            })
+                native_instances: library.upgrade()?.live_instances(),
+            }))
             .collect::<Vec<_>>();
         Ok(inventory::Inventory {
             providers: self.provider_inventory.borrow().values().cloned().collect(),

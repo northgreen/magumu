@@ -2,6 +2,10 @@
 
 composition_native 通过稳定 C ABI 连接宿主与独立编译的可信 Rust 模块；不依赖双方 Rust ABI 一致
 
+NativeLibrary::downgrade提供WeakNativeLibrary观察句柄；管理清单保存弱引用，
+真实代码租约由Session、对象及逆操作持有。最后租约释放即可卸载映像，
+查询清单只在观察或排空期间临时upgrade；故障自持有仍保留代码。
+
 - abi.rs：版本2函数表、composition_module_v2入口、临时字节writer及不透明实例；旧v1入口仅用于加载时明确拒绝，不调用
 - wire.rs：严格Serde协议，显式字符串标签、值、能力、请求和响应；Bytes只用MessagePack bin
 - codec.rs及codec/：MessagePack [2,payload]，固定92 02前缀；先校验长度/深度/节点/UTF-8/有限浮点/重复键及尾随，再构建值树；输出budget在进入子容器/复制blob前检查限制，不能只在递归序列化后检查深度。限制和完整编码见WIRE.md
