@@ -223,8 +223,11 @@ impl ContextBuilder {
         let originals = messages.clone();
         // 新读取的结果必须先交给模型消费，不能与旧历史一起压成空引用
         let fresh_start = latest_tool_batch(&session.messages);
+        let budget = self.budget()?;
+        // 等价于floor(budget * 4 / 5)，大预算同样保持整数精度。
+        let soft_limit = budget - budget.div_ceil(5);
         for limit in [2048, 512, 0] {
-            if tokens <= self.budget()? * 4 / 5 {
+            if tokens <= soft_limit {
                 break;
             }
             for ((message, source), index) in
@@ -610,6 +613,33 @@ mod counting_tests {
     use super::*;
     use crate::LocalFuture;
     use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn large_provisional_budget_keeps_projection_finite(
+            limit in (usize::MAX / 4 + 1024)..usize::MAX,
+            text in ".{1,32}",
+        ) {
+            let builder = ContextBuilder {
+                limit,
+                output_reserve: 0,
+                margin: 0,
+            };
+            let session = Session {
+                id: 1,
+                messages: vec![Message::text("user", text.clone())],
+                summaries: vec![],
+                context_tokens: 0,
+                context_revision: 0,
+                recovery: RecoveryState::default(),
+            };
+            let (messages, tokens) = builder
+                .build(&session, "", "", &[], &crate::DemoModel)
+                .unwrap();
+            prop_assert!(tokens < limit);
+            prop_assert!(messages.iter().any(|message| message.content == text));
+        }
+    }
 
     struct Calibrated(usize);
     impl Model for Calibrated {
