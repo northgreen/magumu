@@ -39,7 +39,16 @@ impl ResponsesModel {
     ) -> Result<()> {
         let body = self.body(&request)?;
         let mut log = crate::model_diagnostics::StreamLog::new();
-        let response = self.0.post(&body, &mut log, &meter, cancel).await?;
+        let response = self
+            .0
+            .post(
+                &body,
+                request.cache_key.as_deref(),
+                &mut log,
+                &meter,
+                cancel,
+            )
+            .await?;
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),

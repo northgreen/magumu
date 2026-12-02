@@ -97,7 +97,12 @@
 - `attachments.rs`与`clipboard.rs`：ImageRef/ContentBlock/ToolOutput类型化附件；默认用户状态根，可由宿主注入。HTTP边缘才base64，静态PNG/JPEG/WebP解码受字节/尺寸/像素/分配约束，256MiB/4096项存储上限。显式GC要求调用方提供全部历史与草稿引用；缺失/损坏明确失败，不自动删未加载历史。Linux剪贴板先查询MIME并有界回收子进程，macOS以Swift/AppKit、Windows以PowerShell STA/Forms显式读取PNG；两者未实机验证
 - ModelConfig.input_modalities未知时只允许文字；内置Adapter支持图片不等于模型支持，目录分支的ResolvedModel须将有效模态传至OpenRequest.model。CreateTaskWithContent只接受显式用户附件，Scheduler将块保留到用户消息，read的ToolOutput经Worker写入tool消息再传下一轮；图片按瓦片保守计入预算
 - ModelConfig.output_limit省略/null默认模型max_output_tokens，能力也未声明时才不发max_tokens；output_reserve独立计算输入预算，默认已声明模型最大输出或4096。ModelEvent.End(ModelFinish)保存reason(stop/length/tool_use/content_filter/error/aborted)和有限长raw_reason，经Worker写入Run.requests[].finish与Message.finish，历史恢复与UI保留原因；日志只固定分类。异常结束保留部分正文、不执行工具、不保存截断摘要。旧Finished与仅[DONE]端点按有无工具推断正常原因，raw_reason为空
-- `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、头值或模型正文。reqwest的decode=true不等同于压缩错误
+- `model_diagnostics.rs`：HTTP响应阶段/流进度/协议终态诊断；source链最多8层，
+  错误只输出固定分类与io::ErrorKind，绝不输出原始错误、URL、原始头值或模型正文。
+  Chat/Responses每HTTP请求（含重试）生成独立UUID的X-Client-Request-Id；
+  响应白名单仅诊断：x-request-id最多128字符ASCII字母数字及-_.，
+  Retry-After十进制秒数≤86400，x-ratelimit额度为非负u64、reset≤24h；
+  非法值忽略，保持现有重试策略。reqwest的decode=true不等同于压缩错误
 - `network_audit/`：独立network.audit/v1与有界元数据存储，公开Client复用宿主Application。
   ModelRequest.audit显式跨core传递身份；Worker绑定真实业务身份，Provider逐attempt追加重试决定。
   required开始保存失败须在HTTP发送前返回NetworkAuditBeforeSend；契约及覆盖边界见NETWORK_AUDIT.md。
@@ -105,6 +110,18 @@
   默认short；未知代理不自动发送专有键或usage选项。缓存不参与权限和预算，
   不隐式预热。UsageDetails为绝对快照，Coordinator逐请求替换后更新Run总量，
   未报告read/write为None；用途与Provider/远端模型隔离，不记录缓存键。
+  routing_headers默认false；仅启用且ModelRequest.cache_key存在时，将同一稳定
+  project/session/purpose哈希同时用于session-id/thread-id；用途隔离，跨轮与
+  重试稳定，采用哈希而非Session数字或随机值，缺少scope则省略。
+  key_mode独立控制body缓存键，中转透传及cached_tokens才是实际命中核验依据。
+  `prompt_cache/responses.rs`的可选responses仅供Responses使用，默认未启用：
+  mode为implicit/explicit，ttl为30m/12h，本地断点字段policy为none/stable_prefix。
+  explicit必须stable_prefix且存在开头连续system/developer input_text前缀，
+  仅在最后文本块增加原生prompt_cache_breakpoint，其余原文、工具与推理序保持。
+  与retention none/long或anthropic_control true冲突提前拒绝；显式null与未知字段拒绝。
+  保留store:false与原域encrypted_content重放，维持conversation、previous_response_id、
+  service_tier及x-codex-turn-state现有边界。2026官方指南的30m/12h缓存写费分别为
+  普通输入价1.25x/2.5x，实际按模型价格；配置与[官方引用](../app/PROVIDERS.md#prompt-cache)同步。
 - `model_timeouts.rs`：模型timeouts严格配置，connect_ms/response_headers_ms/read_idle_ms分别默认30s/180s/180s，显式null禁用该项，禁止0与不可表示时限；不设置请求总超时，逐块空闲等待重置计时。超时使用ModelTimeout+明确阶段，不把它降成含糊的Model字符串
 - `components/model_budget.rs`：独立于实现语言的实际请求配额，普通生成、压缩和独立客户端共用每模型信号量，排队可取消
 - `components/provider_budget.rs`：生产聊天与语义能力共用Provider槽。每次permit的取消观察者归短作用域，先唤醒再close，不能让父调用无限wait阻止子Scope排空

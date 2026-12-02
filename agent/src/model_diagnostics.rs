@@ -3,7 +3,11 @@ use std::{
     error::Error as _,
     time::{Duration, Instant},
 };
+#[path = "model_response_metadata.rs"]
+mod response_metadata;
+
 pub(crate) struct StreamLog {
+    client_request_id: Option<String>,
     started: Instant,
     last_progress: Instant,
     last_bytes: u64,
@@ -22,6 +26,7 @@ pub(crate) struct StreamLog {
 impl StreamLog {
     pub fn new() -> Self {
         Self {
+            client_request_id: None,
             started: Instant::now(),
             last_progress: Instant::now(),
             last_bytes: 0,
@@ -37,6 +42,14 @@ impl StreamLog {
             encoding: "unknown",
             content_length: None,
         }
+    }
+    pub fn request(&mut self, request_id: String) {
+        self.client_request_id = Some(request_id);
+        tracing::debug!(
+            event = "model_request_headers",
+            client_request_id = self.client_request_id.as_deref(),
+            "已生成 HTTP 请求关联标识"
+        );
     }
     pub fn headers(&mut self, response: &reqwest::Response) {
         self.status = Some(response.status().as_u16());
@@ -68,8 +81,20 @@ impl StreamLog {
         self.content_type = content_type;
         self.encoding = encoding;
         self.content_length = response.content_length();
+        let metadata =
+            response_metadata::ResponseMetadata::parse(response.headers());
         tracing::debug!(
             event = "model_response_headers",
+            client_request_id = self.client_request_id.as_deref(),
+            server_request_id = metadata.request_id.as_deref(),
+            retry_after_ms = metadata.retry_after_ms,
+            retry_after_unix_seconds = metadata.retry_after_unix_seconds,
+            ratelimit_remaining_requests = metadata.remaining_requests,
+            ratelimit_limit_requests = metadata.limit_requests,
+            ratelimit_reset_requests_ms = metadata.reset_requests_ms,
+            ratelimit_remaining_tokens = metadata.remaining_tokens,
+            ratelimit_limit_tokens = metadata.limit_tokens,
+            ratelimit_reset_tokens_ms = metadata.reset_tokens_ms,
             http_status = response.status().as_u16(),
             http_version = ?response.version(),
             headers_ms = self.started.elapsed().as_millis() as u64,
@@ -109,6 +134,7 @@ impl StreamLog {
         let elapsed_ms = self.started.elapsed().as_millis() as u64;
         tracing::warn!(
             event = "model_transport_error",
+            client_request_id = self.client_request_id.as_deref(),
             phase,
             timeout = error.is_timeout(),
             connect = error.is_connect(),
@@ -134,6 +160,7 @@ impl StreamLog {
     pub fn deadline(&self, phase: &'static str, timeout_ms: u64) {
         tracing::warn!(
             event = "model_transport_error",
+            client_request_id = self.client_request_id.as_deref(),
             phase,
             timeout = true,
             timeout_ms,
@@ -155,6 +182,7 @@ impl StreamLog {
     pub fn protocol(&self, phase: &'static str, error_kind: &'static str) {
         tracing::warn!(
             event = "model_stream_protocol_error",
+            client_request_id = self.client_request_id.as_deref(),
             phase,
             error_kind,
             http_status = self.status,
@@ -171,6 +199,7 @@ impl Drop for StreamLog {
     fn drop(&mut self) {
         tracing::info!(
             event = "model_stream_stopped",
+            client_request_id = self.client_request_id.as_deref(),
             completed = self.completed,
             http_status = self.status,
             chunks = self.chunks,
@@ -211,32 +240,33 @@ fn causes(error: &reqwest::Error) -> (String, usize) {
             labels.push(format!("io_{:?}", io.kind()));
         } else {
             let text = error.to_string().to_ascii_lowercase();
-            let label = if text.contains("timed out") || text.contains("timeout") {
-                "timeout"
-            } else if text.contains("reset") {
-                "connection_reset"
-            } else if text.contains("incomplete")
-                || text.contains("unexpected eof")
-                || text.contains("before message length")
-                || text.contains("end of file")
-            {
-                "incomplete_body"
-            } else if text.contains("broken pipe") {
-                "broken_pipe"
-            } else if text.contains("chunk") {
-                "chunked_transfer"
-            } else if text.contains("decompress")
-                || text.contains("gzip")
-                || text.contains("brotli")
-            {
-                "decompression"
-            } else if text.contains("tls") || text.contains("certificate") {
-                "tls"
-            } else if text.contains("body") {
-                "body"
-            } else {
-                "unclassified"
-            };
+            let label =
+                if text.contains("timed out") || text.contains("timeout") {
+                    "timeout"
+                } else if text.contains("reset") {
+                    "connection_reset"
+                } else if text.contains("incomplete")
+                    || text.contains("unexpected eof")
+                    || text.contains("before message length")
+                    || text.contains("end of file")
+                {
+                    "incomplete_body"
+                } else if text.contains("broken pipe") {
+                    "broken_pipe"
+                } else if text.contains("chunk") {
+                    "chunked_transfer"
+                } else if text.contains("decompress")
+                    || text.contains("gzip")
+                    || text.contains("brotli")
+                {
+                    "decompression"
+                } else if text.contains("tls") || text.contains("certificate") {
+                    "tls"
+                } else if text.contains("body") {
+                    "body"
+                } else {
+                    "unclassified"
+                };
             labels.push(label.into());
         }
         source = error.source();

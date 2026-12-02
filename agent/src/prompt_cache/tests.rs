@@ -49,6 +49,7 @@ fn none_removes_markers_and_unsupported_long_keeps_short_semantics() {
         long_retention: true,
         anthropic_control: true,
         stream_usage: Some(false),
+        ..Default::default()
     };
     disabled
         .apply(&mut request, "http://localhost/", "p", Some("s"))

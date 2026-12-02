@@ -495,7 +495,15 @@ impl HttpModel {
             &self.provider,
             request.cache_key.as_deref(),
         )?;
-        let response = self.post(&body, &mut diagnostics, &meter, cancel).await?;
+        let response = self
+            .post(
+                &body,
+                request.cache_key.as_deref(),
+                &mut diagnostics,
+                &meter,
+                cancel,
+            )
+            .await?;
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),

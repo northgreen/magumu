@@ -139,6 +139,7 @@ impl AdapterFactory {
         validate(&self.descriptor(), &request.provider)?;
         let cache =
             crate::PromptCacheConfig::from_options(&request.provider.options)?;
+        cache.validate_responses(self.responses)?;
         let images = request
             .model
             .input_modalities
@@ -250,13 +251,14 @@ pub fn openai_descriptor() -> Descriptor {
             token_count: TokenCounting::Conservative,
             authentication: vec!["bearer".into()],
         },
-        options: empty_options_schema(),
+        options: options_schema(false),
         parameters: openai_parameters_schema(),
     }
 }
 /// Responses 独立生成参数；连接策略沿用 Provider 所有权
 pub fn responses_descriptor() -> Descriptor {
     let mut descriptor = openai_descriptor();
+    descriptor.options = options_schema(true);
     descriptor.parameters = serde_json::json!({
         "description": "Responses独立生成参数；不允许覆盖连接或历史。",
         "type": "object",
@@ -278,7 +280,7 @@ pub fn responses_descriptor() -> Descriptor {
     descriptor
 }
 /// 连接与认证由 Provider 字段承载，内置 Adapter 不接受额外连接选项。
-fn empty_options_schema() -> serde_json::Value {
+fn options_schema(responses: bool) -> serde_json::Value {
     let mut cache = serde_json::to_value(
         schemars::generate::SchemaSettings::draft07()
             .into_generator()
@@ -291,8 +293,12 @@ fn empty_options_schema() -> serde_json::Value {
         .remove("definitions")
         .unwrap_or_else(|| serde_json::json!({}));
     cache.as_object_mut().unwrap().remove("$schema");
+    if !responses {
+        // 协议专属选项在目录Schema层即拒绝，和open时的语义校验一致。
+        cache["properties"].as_object_mut().unwrap().remove("responses");
+    }
     serde_json::json!({
-        "description":"Chat Completions专属连接选项；地址、凭据和超时由Provider公共字段控制。",
+        "description":"OpenAI协议连接选项；地址、凭据和超时由Provider公共字段控制。",
         "type": "object",
         "definitions":definitions,
         "properties": {
@@ -349,6 +355,10 @@ pub fn validate(
     configuration_schema("adapter.options", &descriptor.options)?
         .validate(&provider.options)
         .map_err(configuration_error)?;
+    if matches!(provider.adapter.as_str(), OPENAI | RESPONSES) {
+        crate::PromptCacheConfig::from_options(&provider.options)?
+            .validate_responses(provider.adapter == RESPONSES)?;
+    }
     let parameters =
         configuration_schema("adapter.parameters", &descriptor.parameters)?;
     for model in &provider.models {

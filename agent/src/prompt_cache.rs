@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod responses;
+pub use responses::{
+    ResponsesCacheMode, ResponsesCacheOptions, ResponsesCachePolicy, ResponsesCacheTtl,
+};
+
+#[cfg(test)]
+mod responses_tests;
 #[cfg(test)]
 mod tests;
 
@@ -34,10 +41,13 @@ pub enum CacheKeyMode {
     /// 不发送 prompt_cache_key，仍可使用独立的显式断点。
     Disabled,
 }
-/// 内置 Chat Completions Adapter 的严格缓存选项。
+/// 内置 Chat Completions/Responses Adapter 的严格缓存选项。
 #[derive(Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(transform = responses_constraints)]
 pub struct PromptCacheConfig {
+    /// 显式为中转发送稳定session-id/thread-id路由头；默认关闭。
+    pub routing_headers: bool,
     /// 客户端保留策略，默认 short。
     pub retention: CacheRetention,
     /// 缓存键兼容策略，默认 auto。
@@ -48,6 +58,31 @@ pub struct PromptCacheConfig {
     pub anthropic_control: bool,
     /// 显式请求 SSE 用量帧；None 仅在官方端点或已启用键时请求。
     pub stream_usage: Option<bool>,
+    /// 仅用户显式配置时启用原生Responses缓存；省略保留既有行为。
+    #[serde(
+        default,
+        deserialize_with = "present_responses",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "ResponsesCacheOptions")]
+    pub responses: Option<ResponsesCacheOptions>,
+}
+fn present_responses<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<ResponsesCacheOptions>, D::Error> {
+    ResponsesCacheOptions::deserialize(deserializer).map(Some)
+}
+fn responses_constraints(schema: &mut schemars::Schema) {
+    schema.insert(
+        "allOf".into(),
+        json!([{
+            "if": {"required": ["responses"]},
+            "then": {"properties": {
+                "retention": {"enum": ["short"]},
+                "anthropic_control": {"enum": [false]}
+            }}
+        }]),
+    );
 }
 /// 一次请求的绝对用量快照；input 包含已缓存 token，不改变既有预算语义。
 #[derive(
@@ -176,13 +211,15 @@ fn digest(parts: &[&str]) -> String {
 impl PromptCacheConfig {
     /// 仅解析已由 Adapter Schema 验证的选项；未知字段仍由 Serde 拒绝。
     pub(crate) fn from_options(options: &Value) -> Result<Self> {
-        options
+        let config: Self = options
             .get("prompt_cache")
             .map(|value| {
                 serde_json::from_value(value.clone())
                     .map_err(|error| Error::Configuration(format!("无效Prompt Cache配置：{error}")))
             })
-            .unwrap_or_else(|| Ok(Self::default()))
+            .unwrap_or_else(|| Ok(Self::default()))?;
+        config.validate_responses(true)?;
+        Ok(config)
     }
     /// 在完整请求组装后标记缓存；不改变消息顺序、工具参数或授权内容。
     pub(crate) fn apply(
@@ -192,6 +229,7 @@ impl PromptCacheConfig {
         provider: &str,
         scope: Option<&str>,
     ) -> Result<()> {
+        self.apply_responses(body)?;
         let url = reqwest::Url::parse(endpoint)
             .map_err(|_| Error::Configuration("无效模型地址".into()))?;
         let official = url.host_str() == Some("api.openai.com")

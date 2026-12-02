@@ -129,6 +129,7 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
   "prompt_cache": {
     "retention": "short",
     "key_mode": "auto",
+    "routing_headers": false,
     "long_retention": false,
     "anthropic_control": false,
     "stream_usage": true
@@ -138,7 +139,13 @@ parameters由Adapter的参数Schema校验。内置Chat Completions支持temperat
 
 - `retention`：`none / short / long`，默认 `short`，参照 Pi 的缺省策略
 - `key_mode`：`auto` 只自动识别 HTTPS 官方 `api.openai.com:443`；
-  `enabled` 用于已确认支持 `prompt_cache_key` 的代理；`disabled` 不发送该键
+  `enabled` 用于已确认支持 `prompt_cache_key` 的代理；`disabled` 不发送该键。
+  此项独立控制请求体缓存键，与路由头开关分开
+- `routing_headers`：布尔值，默认 `false`。仅启用且 `ModelRequest.cache_key`
+  存在时发送 `session-id` 与 `thread-id`，两者本轮使用同一稳定
+  project/session/purpose 哈希；用途分别隔离，跨轮与重试保持稳定。
+  头值采用哈希而非直接 Session 数字或随机值；缺少 scope 时省略两头。
+  Chat Completions 与 Responses 共用此规则，须确认中转实际透传
 - `long_retention`：代理已确认支持长期保留。官方主机自动支持；
   请求 `long` 而未声明能力时退为短期，诊断记录是否实际启用长期
 - `anthropic_control`：仅用于支持 Anthropic 风格断点的 Chat Completions
@@ -151,6 +158,27 @@ OpenAI 风格长期字段是 `prompt_cache_retention: "24h"`；
 Anthropic 兼容断点是 `ephemeral`，长期使用 `ttl: "1h"`。
 `none` 只关闭客户端缓存标记，不能禁止供应商自身的透明自动缓存。
 上述枚举和布尔字段不接受 null，未知字段和错类型在发布前拒绝。
+
+仅 Responses 可选配置 `prompt_cache.responses`，省略时保持现有行为，
+新策略默认未启用。例如在上述 `prompt_cache` 中增加：
+
+```json
+"responses": {"mode": "explicit", "ttl": "30m", "policy": "stable_prefix"}
+```
+
+`mode` 接受 `implicit / explicit`，`ttl` 接受 `30m / 12h`，
+本地断点策略字段 `policy` 接受 `none / stable_prefix`，不是 `breakpoint`。
+`explicit` 必须配合 `stable_prefix`，
+且请求开头须有连续 system/developer 消息的 `input_text` 前缀；
+在该前缀最后文本块增加原生 `prompt_cache_breakpoint`，其余原文、工具与推理项
+保持原序。`implicit` 使用 `none`。此配置与 `retention: none / long`、
+`anthropic_control: true` 冲突时提前拒绝；显式 null、未知字段及错类型同样拒绝。
+TTL 会改变缓存写入费用：按 [OpenAI 2026 Prompt Caching 指南](https://developers.openai.com/api/docs/guides/prompt-caching)，
+`30m` 为普通输入价的 1.25 倍，`12h` 为 2.5 倍，实际按所选模型价格计算。
+中转须支持并透传原生字段；最终命中须检查响应 `cached_tokens`，配置本身无法保证命中。
+Responses 继续使用 `store: false` 与原域 `encrypted_content` 重放，
+本策略没有新增 `conversation`、`previous_response_id`、`service_tier`
+或 `x-codex-turn-state`。
 
 会话键从持久项目域、Session、用途和 Provider/远端模型生成有界摘要。
 它不包含原始路径、正文或密钥，不使用每次变化的 Run ID；
@@ -176,6 +204,13 @@ DeepSeek 透明前缀缓存仍由服务端决定。
 不启动缓存预热、保活或其他额外付费请求。
 
 ## 超时、配额与重试
+
+Chat Completions 与 Responses 每次 HTTP 请求（含重试）均使用独立 UUID 的
+`X-Client-Request-Id`，与稳定会话路由头分别生成。响应诊断仅接受有界白名单：
+`x-request-id` 为至多128字符的 ASCII 字母、数字或 `-_.` 标识；
+`Retry-After` 为至多86400秒的十进制秒数；`x-ratelimit-*` 的额度数值为
+非负 u64，reset 时长至多24小时。非法值忽略，原始头值沿用日志保护边界；
+这些诊断字段保持现有重试策略，重试所用 `Retry-After` 规则仍见下文。
 
 每项超时可省略使用默认值，也可显式null无限等待：
 
