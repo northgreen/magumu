@@ -19,7 +19,10 @@ from model_fixture import scripted_model
 
 ROOT = Path(__file__).resolve().parents[2]
 BINARY = Path(
-    os.environ.get("MAGUMU_PTY_BINARY", ROOT / "target/debug/magumu")
+    os.environ.get(
+        "MAGUMU_BIN",
+        os.environ.get("MAGUMU_PTY_BINARY", ROOT / "target/debug/magumu"),
+    )
 )
 
 
