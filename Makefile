@@ -7,7 +7,7 @@ PYTHON ?= python3
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 export PREFIX DESTDIR RELEASE DESTINATION MAGUMU_PROFILE
 
-.PHONY: install uninstall package
+.PHONY: install uninstall package check
 
 install:
 	@set -eu; \
@@ -31,3 +31,12 @@ uninstall:
 package:
 	@test -n "$$DESTINATION" || { echo '请设置 DESTINATION' >&2; exit 2; }
 	@sh "$(ROOT)app/package.sh" "$$DESTINATION"
+
+check:
+	python3 "$(ROOT)scripts/check_line_length.py"
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	ast-grep scan \
+		--filter '^rust-component-inline-control-flow$$' \
+		--error=rust-component-inline-control-flow \
+		--report-style short
