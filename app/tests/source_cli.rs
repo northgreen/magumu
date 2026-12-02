@@ -44,10 +44,19 @@ fn source_cli_is_redacted_and_project_trust_is_explicit() {
         .unwrap();
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.starts_with("Configuration("), "{error}");
-    assert!(error.contains("pointer=/typo"), "{error}");
-    assert!(error.contains("/additionalProperties"), "{error}");
-    assert!(error.contains("config.json:1:9"), "{error}");
+    let mut lines = error.lines().filter(|line| !line.is_empty());
+    let workspace = project.canonicalize().unwrap();
+    let trust = format!("项目：仅本次信任 · {}", workspace.display());
+    assert_eq!(lines.next(), Some(trust.as_str()), "{error}");
+    let diagnostic = lines.next().expect("信任反馈后必须保留配置错误");
+    assert!(diagnostic.starts_with("Configuration("), "{error}");
+    assert!(
+        lines.next().is_none(),
+        "配置失败只能输出信任反馈和诊断：{error}"
+    );
+    assert!(diagnostic.contains("pointer=/typo"), "{error}");
+    assert!(diagnostic.contains("/additionalProperties"), "{error}");
+    assert!(diagnostic.contains("config.json:1:9"), "{error}");
 }
 #[test]
 fn cli_config_wins_environment_and_explicit_files_skip_bad_implicit_files() {
