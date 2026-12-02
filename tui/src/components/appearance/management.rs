@@ -26,7 +26,7 @@ pub struct ThemeSettings {
 impl Default for ThemeSettings {
     fn default() -> Self {
         Self {
-            theme: "mocha".into(),
+            theme: "frappe".into(),
             overrides: Theme::default(),
             color_mode: ColorMode::Auto,
         }
@@ -77,20 +77,21 @@ impl Appearance {
     /// 返回当前注册的主题名称及内置默认主题
     pub fn list(&self) -> Vec<String> {
         let state = self.state.borrow();
-        std::iter::once("mocha".to_owned())
+        std::iter::once("frappe".to_owned())
             .chain(state.registered.keys().cloned())
             .collect()
     }
 
     fn known_theme(&self, name: &str) -> bool {
-        matches!(name, "mocha" | "provider") || self.state.borrow().registered.contains_key(name)
+        matches!(name, "frappe" | "provider")
+            || self.state.borrow().registered.contains_key(name)
     }
 
     /// 验证名称和注册代次；失败保留完整旧状态
     pub async fn configure(&self, expected: u64, settings: ThemeSettings) -> Result<u64> {
-        let (base, token) = if settings.theme == "mocha" {
+        let (base, token) = if settings.theme == "frappe" {
             (
-                theme_provider::builtin_theme("mocha").map_err(foreign)?,
+                theme_provider::builtin_theme("frappe").map_err(foreign)?,
                 None,
             )
         } else if settings.theme == "provider" {

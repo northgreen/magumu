@@ -31,14 +31,18 @@ def build_module(terminal, directory, name):
     package = directory / "late-module"
     package.mkdir()
     dependencies = {
+        "composition_compat": ROOT / "compat",
         "composition_native": ROOT / "compat-native",
+        "magumu_agent": ROOT / "agent",
         "magumu_tui": ROOT / "tui",
         "magumu_theme_module": ROOT / "theme-module",
     }
     manifest = (
         f'[package]\nname={json.dumps(name)}\nversion="0.1.0"\nedition="2024"\n'
         '[workspace]\nresolver="3"\n[lib]\ncrate-type=["cdylib"]\npath="lib.rs"\n'
+        f'[[bin]]\nname="{name}_manifest"\npath="manifest.rs"\n'
         "[profile.dev]\ndebug=0\nincremental=false\n[dependencies]\n"
+        'serde_json="1"\n'
     )
     for dependency, path in dependencies.items():
         options = (
@@ -48,12 +52,30 @@ def build_module(terminal, directory, name):
     shutil.copy2(ROOT / "Cargo.lock", package / "Cargo.lock")
     (package / "Cargo.toml").write_text(manifest)
     (package / "lib.rs").write_text(
-        "use std::rc::Rc;\n"
         "fn module() -> composition_native::sdk::Module {\n"
-        " composition_native::sdk::Module::from_shared(Rc::new(\n"
-        "  magumu_tui::components::theme_catalog::ThemeCatalog::new(\n"
-        "   Rc::new(magumu_theme_module::theme))))\n}\n"
+        " composition_native::sdk::Module::from_component::<\n"
+        "  magumu_theme_module::OfficialThemes>()\n}\n"
         "composition_native::export_module!(module);\n"
+    )
+    (package / "manifest.rs").write_text(
+        "use composition_compat::portable::assembly::PortableAssembly;\n"
+        "use magumu_agent::{ComponentConfig, "
+        "ComponentBackend, ComponentTarget};\n"
+        "fn main() {\n"
+        " let prepared = magumu_theme_module::OfficialThemes::prepare_portable(\n"
+        "  magumu_theme_module::OfficialThemesInputs {}).unwrap();\n"
+        " let config = ComponentConfig {\n"
+        '  name: "late-official-themes".into(),\n'
+        "  backend: ComponentBackend::Native, backend_version: 1,\n"
+        "  backend_options: serde_json::json!({}), limits: Default::default(),\n"
+        "  path: std::env::args().nth(1).unwrap().into(),\n"
+        "  target: ComponentTarget::Assembly {\n"
+        "   definition: Box::new(prepared.definition().clone()),\n"
+        "   inputs: prepared.inputs().clone(), ui: true },\n"
+        "  requires: vec![], entry: None,\n"
+        " };\n"
+        ' println!("{}", serde_json::to_string(&config).unwrap());\n'
+        "}\n"
     )
     assert TARGET.resolve() == Path("/home/ictye/Projects/next-agents/target").resolve()
     with (directory / "build.log").open("wb") as output:
@@ -98,13 +120,19 @@ def build_module(terminal, directory, name):
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=10)
     assert process.returncode == 0, (directory / "build.log").read_text()
-    return TARGET / "debug" / f"lib{name}.so"
+    library = TARGET / "debug" / f"lib{name}.so"
+    manifest = subprocess.check_output(
+        [str(TARGET / "debug" / f"{name}_manifest"), str(library)],
+        text=True,
+    )
+    return library, json.loads(manifest)
 
 
 def cleanup_module(name):
     """宿主退出后仅清理本夹具唯一包的产物，保留共享依赖。"""
     for parent, pattern in (
         (TARGET / "debug", f"lib{name}.*"),
+        (TARGET / "debug", f"{name}_manifest*"),
         (TARGET / "debug/deps", f"*{name}*"),
         (TARGET / "debug/.fingerprint", f"{name}-*"),
     ):
@@ -135,7 +163,7 @@ def main():
             config = {
                 "roles": [{"name": "reader", "system_prompt": "local", "tools": []}],
                 "providers": [],
-                "theme": {"theme": "mocha", "color_mode": "truecolor"},
+                "theme": {"theme": "frappe", "color_mode": "truecolor"},
             }
             terminal = terminal_support.Terminal(workspace, config)
             try:
@@ -143,22 +171,11 @@ def main():
                     lambda: "Builder" in terminal.visible(), "固定最小宿主启动"
                 )
                 assert not mapped_images(terminal.process)
-                library = build_module(terminal, directory, name)
+                library, definition = build_module(terminal, directory, name)
                 assert hashlib.sha256(executable.read_bytes()).hexdigest() == digest
                 manifest = directory / "themes.json"
                 manifest.write_text(
-                    json.dumps(
-                        {
-                            "name": "late-official-themes",
-                            "backend": "native",
-                            "path": str(library),
-                            "target": {
-                                "kind": "service",
-                                "interface": "ui.theme_catalog/v1",
-                                "ui": True,
-                            },
-                        }
-                    )
+                    json.dumps(definition)
                 )
                 for _ in range(3):
                     terminal.command(
@@ -173,12 +190,11 @@ def main():
                         lambda baseline=baseline: terminal.color("Builder") != baseline,
                         "扩展主题实际改变 paint",
                     )
-                    terminal.command("/theme select mocha", "主题 mocha")
+                    terminal.command("/component unload late-official-themes", "已退役")
                     terminal.until(
                         lambda baseline=baseline: terminal.color("Builder") == baseline,
                         "宿主最小配色恢复",
                     )
-                    terminal.command("/component unload late-official-themes", "已退役")
                     terminal.until(
                         lambda images=images: (
                             not (mapped_images(terminal.process) & images)

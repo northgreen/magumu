@@ -28,7 +28,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 `theme.json` 独立提供配色，激活时通过已声明的
 `ui.theme_registry/v1` 注册 `example-theme`，配色使用名义 Record。
 加载后用 `/theme select example-theme` 显式选择；卸载会撤销该注册，
-选中的主题退役时回到 Mocha。两者的内容与配色可分别管理，
+选中的主题退役时保留用户覆盖与颜色模式，经编译和CAS复核回到宿主 Frappe。注册回执由宿主随组件生命周期回收，旧回执按原注册 token 匹配。两者的内容与配色可分别管理，
 完整协议见 [Surface 显示树](../../tui/SCENE.md)。
 
 也可以把清单对象放进应用配置的可选`components`数组，默认空数组保持内置装配。配置中的路径相对配置文件；单独加载清单时相对清单文件。API type使用`target: {"kind":"adapter","api_type":"名称","version":3}`声明内部工厂协议，由Provider按名称选择，完整示例见[Provider指南](../PROVIDERS.md)
@@ -60,7 +60,7 @@ agent、TUI和Lua工具使用同一core Runtime、执行器与契约目录。任
 
 原生模块导出composition_module_v2，使用MessagePack ABI v2，契约必须匹配目标，旧模块须重编译。原生UI模块通过entry注册面板与命令。代码映像复制为不超过64MiB的不可变临时文件，随最后代码租约释放，可在原路径重新编译；模块须为自包含库，不能依赖相对原目录的动态库搜索
 
-示例模型、命令、Surface、主题和展示器均使用v2结构化接口，固定DTO通过ctx:record/variant构造，Option与空List显式保留，无符号整数使用ctx:integer。JSON只用于用户清单与通用契约自省，不作为业务请求/响应载体。完整表示见[TUI协议](../../tui/PROTOCOLS.md)
+示例使用结构化接口：主题注册为ui.theme_registry/v1，模型、Surface及展示器等接口版本以各自契约为准。固定DTO通过ctx:record/variant构造，Option与空List显式保留，无符号整数使用ctx:integer。JSON用于用户清单与主动数据编码；通用契约自省返回结构化Contract。完整表示见[TUI协议](../../tui/PROTOCOLS.md)
 
 ## 生命周期与权限
 

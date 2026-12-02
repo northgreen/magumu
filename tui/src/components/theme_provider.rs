@@ -100,7 +100,7 @@ pub(super) async fn install_default(
 }
 
 pub(crate) fn default_theme() -> crate::scene::highlight::Theme {
-    builtin_theme("mocha").expect("内置官方色表必须有效")
+    builtin_theme("frappe").expect("内置官方色表必须有效")
 }
 
 /// 构造完整语义样式；宿主映射与外置主题共用相同赋值规则。

@@ -30,6 +30,8 @@
 | `ui.theme_provider/v2` | snapshot直接返回Theme |
 | `ui.theme_control/v3` | list/snapshot返回描述；select/configure/reload返回Result<u64, ThemeFailure>，可信管理能力 |
 | `ui.theme_provider/v3` | revision返回u64，snapshot返回ProviderSnapshot（revision与Theme） |
+| `ui.theme_registry/v1` | portable注册门面；register(name, Theme)返回CallEffect<()>，list返回frappe与当前有效注册名称 |
+| `ui.theme_definitions/v1` | portable静态模块导出；themes返回Vec<ThemeDefinition>，同时作为官方主题装配身份 |
 | `ui.tool_presenters/v2` | register接Registration、只读工具绑定和展示器能力 |
 | `ui.tool_presenter/v2` | project接Request，直接返回Document |
 | `ui.tool_binding_名称十六进制_代次/v2` | describe直接返回ToolSpec，无execute能力 |
@@ -63,7 +65,7 @@ application命名空间沿用已有管理权限限制，普通扩展无法直接
 
 DTO均声明显式稳定名义身份，例如`ui.document/v2`、`ui.scene.batch/v2`、`ui.input.action/v2`，不依赖Rust模块路径。缺字段、多字段、错误名义身份与未知枚举分支明确拒绝，Serde默认值不会成为组件协议的隐式补字段机制
 
-ThemeSettings/ThemeStatus/ColorMode使用独立稳定v1 DTO身份；新增提供者快照使用ui.theme.provider_snapshot/v3。两代provider并存时优先v3，完整覆盖/刷新/授权规则见[THEMES.md](THEMES.md)。DocumentStyle的foreground/background仅保留空协议槽，任何非空值在文档校验拒绝；原生旧适配不授予外部内容颜色选择能力
+ThemeSettings/ThemeStatus/ColorMode使用独立稳定v1 DTO身份；ThemeDefinition为ui.theme.definition/v1，含name与完整拥有型Theme。ThemeSettings默认frappe；ui.theme_registry/v1与受限ui.theme_control/v3共享Appearance中的注册表，UI列表、补全与选择读取这一权威。ui.theme_definitions/v1承担静态定义导出与装配身份。两代provider快照保留，ProviderSnapshot使用ui.theme.provider_snapshot/v3，provider模式并存时优先v3。完整覆盖/刷新/授权规则见[THEMES.md](THEMES.md)。DocumentStyle的foreground/background仅保留空协议槽，任何非空值在文档校验拒绝；原生旧适配只转换为语义用途组
 
 Crossterm键码、媒体键、修饰键、Press/Repeat/Release和鼠标事件有独立协议枚举。Unicode键以有效码点传递；修饰键与锁定状态使用具名布尔字段，不传第三方位标记布局。框架ID和几何类型有稳定的名义协议；usize在边界按受范围检查的u64转换。编辑器工作区使用agent的无损PathValue
 
@@ -72,6 +74,8 @@ Crossterm键码、媒体键、修饰键、Press/Repeat/Release和鼠标事件有
 Read.section为Agents/Tasks/Inbox/Messages/Run枚举；ReadReply具有对应结构化分支。先分页再转换，单次结果保持8MiB预算。ContentRequest带BufferKind和可选ToolRef，详情绑定固定run/call，不把它们藏在query字符串
 
 ## 生命周期与快路径
+
+主题注册经宿主调用通道取得active_context并pin活跃调用者，完整编译通过后登记独立token，CallEffect撤销回执由宿主绑定调用组件生命周期。官方theme-module初始化注册latte/mocha/macchiato/legacy，frappe/provider为保留名。初始化失败或组件退役回收原回执；撤销按原token匹配。当前注册主题退役时保留overrides和color_mode，编译宿主frappe并复核token/revision，再原子撤销与提交回退；并发版本变化重新观察当前状态。普通选择与configure同样在编译后复核注册token和expected revision，CAS冲突返回RevisionConflict。
 
 ImageImport与Desktop共享代码owner及候选发布屏障，普通组件须显式获得该能力。
 present只接受自身编码字节，没有按引用/路径读取Store的入口；导入在计算池执行，

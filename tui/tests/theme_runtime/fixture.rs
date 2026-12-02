@@ -5,6 +5,7 @@ use magumu_tui::{
 };
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 use std::{collections::BTreeMap, rc::Rc};
+use unicode_width::UnicodeWidthChar;
 // 计数器为进程级原子；本测试二进制中的桌面验收串行，避免互相污染证据
 pub static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -95,9 +96,12 @@ pub fn positions(cells: &Buffer, label: &str) -> Vec<(u16, u16)> {
     let mut positions = vec![];
     for y in 0..cells.area.height {
         for x in 0..cells.area.width {
-            if label.chars().enumerate().all(|(index, ch)| {
-                x + (index as u16) < cells.area.width
-                    && cells[(x + index as u16, y)].symbol() == ch.to_string()
+            let mut column = x;
+            if label.chars().all(|ch| {
+                let matches = column < cells.area.width
+                    && cells[(column, y)].symbol() == ch.to_string();
+                column = column.saturating_add(ch.width().unwrap_or(0) as u16);
+                matches
             }) {
                 positions.push((x, y));
             }

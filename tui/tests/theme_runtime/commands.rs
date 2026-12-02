@@ -83,7 +83,7 @@ async fn registered_theme_is_selected_and_revoked_with_its_owner() {
 }
 
 async fn check_registered_theme() {
-    use magumu_tui::components::theme_catalog::{REGISTRY, ThemeRegistryClient};
+    use magumu_tui::components::theme_registry::{REGISTRY, ThemeRegistryClient};
 
     let fixture = Fixture::mount().await;
     let host = fixture
@@ -115,6 +115,26 @@ async fn check_registered_theme() {
         .register(name.clone(), definition.clone())
         .await
         .unwrap();
+    assert!(
+        registry.register(name.clone(), definition.clone()).await.is_err()
+    );
+    for reserved in ["frappe", "provider", "", "invalid/name"] {
+        assert!(
+            registry.register(reserved.into(), definition.clone())
+                .await.is_err()
+        );
+    }
+    let mut invalid = definition.clone();
+    invalid.groups.insert(
+        "registration.invalid".into(),
+        magumu_tui::scene::highlight::Assignment::Link {
+            group: "registration.missing".into(),
+        },
+    );
+    assert!(
+        registry.register(format!("{name}-bad"), invalid).await.is_err()
+    );
+    assert_eq!(manager.snapshot().await.unwrap().revision, before.revision);
     assert!(manager.list().await.unwrap().contains(&name));
     assert!(
         manager
@@ -126,12 +146,20 @@ async fn check_registered_theme() {
     let selected = manager.snapshot().await.unwrap();
     assert_eq!(selected.settings.theme, name);
     assert_eq!(selected.theme, definition);
+    let mut settings = selected.settings.clone();
+    settings.overrides.palette.insert("blue".into(), "#123456".into());
+    settings.color_mode = magumu_tui::scene::highlight::ColorMode::Mono;
+    manager.configure(selected.revision, settings.clone())
+        .await.unwrap().unwrap();
 
     owner.close().await.unwrap();
     assert!(!manager.list().await.unwrap().contains(&name));
     let retired = manager.snapshot().await.unwrap();
     assert!(retired.revision > selected.revision);
-    assert_eq!(retired.settings.theme, "mocha");
+    assert_eq!(retired.settings.theme, "frappe");
+    assert_eq!(retired.settings.overrides, settings.overrides);
+    assert_eq!(retired.settings.color_mode, settings.color_mode);
+    assert!(registry.register(name.clone(), definition).await.is_err());
     assert!(matches!(
         manager.select(retired.revision, name).await.unwrap(),
         Err(magumu_tui::components::appearance::ThemeFailure::UnknownTheme { .. })
@@ -154,16 +182,16 @@ async fn official_module_registers_and_retires_all_owned_themes() {
                 magumu_tui::components::appearance::install(&app, &owner.context(), changes)
                     .await
                     .unwrap();
-            assert_eq!(appearance.list(), vec!["mocha"]);
+            assert_eq!(appearance.list(), vec!["frappe"]);
             let module = app
                 .install_in::<OfficialThemes>(&owner.context(), OfficialThemesInputs {})
                 .await
                 .unwrap();
             assert_eq!(
                 appearance.list(),
-                vec!["mocha", "frappe", "latte", "legacy", "macchiato"]
+                vec!["frappe", "latte", "legacy", "macchiato", "mocha"]
             );
-            for name in ["latte", "frappe", "macchiato", "legacy"] {
+            for name in ["latte", "frappe", "macchiato", "mocha", "legacy"] {
                 appearance
                     .select(appearance.theme().revision, name)
                     .await
@@ -174,8 +202,8 @@ async fn official_module_registers_and_retires_all_owned_themes() {
                 );
             }
             module.retire().await.unwrap();
-            assert_eq!(appearance.list(), vec!["mocha"]);
-            assert_eq!(appearance.snapshot().settings.theme, "mocha");
+            assert_eq!(appearance.list(), vec!["frappe"]);
+            assert_eq!(appearance.snapshot().settings.theme, "frappe");
             let module = app
                 .install_in::<OfficialThemes>(&owner.context(), OfficialThemesInputs {})
                 .await
@@ -193,7 +221,7 @@ async fn official_module_registers_and_retires_all_owned_themes() {
 fn official_module_declares_the_host_registry() {
     use composition_compat::{ExportObject, portable::assembly::PortableAssembly};
     use magumu_theme_module::{OfficialThemes, OfficialThemesInputs};
-    use magumu_tui::components::theme_catalog::{INPUTS, ThemeRegistry};
+    use magumu_tui::components::theme_registry::{INPUTS, ThemeRegistry};
     let prepared = OfficialThemes::prepare_portable(OfficialThemesInputs {}).unwrap();
     let definition = prepared.definition();
     assert_eq!(definition.requires.len(), 1);

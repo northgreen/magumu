@@ -356,13 +356,14 @@ pub async fn install(
         .declare_contract(super::theme_provider::revisioned_contract())?;
     application
         .interfaces()
-        .declare_contract(super::theme_catalog::ThemeCatalog::contract())?;
+        .declare_contract(super::theme_registry::ThemeDefinitions::contract())?;
     let appearance = Appearance {
         source_dirty: Rc::new(std::cell::Cell::new(true)),
         state: Rc::new(RefCell::new(State::default())),
         changes,
         terminal: crate::scene::highlight::TerminalColors::from_env(),
     };
+    appearance.configure(0, ThemeSettings::default()).await?;
     application
         .install_in::<HighlightsService>(
             parent,
@@ -398,7 +399,7 @@ fn theme_contracts() -> Vec<Contract> {
         theme_contract(),
         control_contract(),
         ThemeManager::contract(),
-        super::theme_catalog::ThemeRegistry::contract(),
+        super::theme_registry::ThemeRegistry::contract(),
     ]
 }
 fn export_theme(
@@ -420,7 +421,7 @@ fn export_theme(
         owner: owner.clone(),
     })
     .export(&executor, owner.clone())?;
-    let registry = Rc::new(super::theme_catalog::ThemeRegistry::new(
+    let registry = Rc::new(super::theme_registry::ThemeRegistry::new(
         instance.appearance.clone(),
     ))
     .export(&executor, owner)?;

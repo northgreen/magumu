@@ -22,7 +22,7 @@ pub struct ThemeConfig {
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            theme: "mocha".into(),
+            theme: "frappe".into(),
             overrides: ThemeOverrides::default(),
             color_mode: ThemeColorMode::Auto,
         }
@@ -39,7 +39,9 @@ impl ThemeConfig {
         {
             return Err(crate::Error::Configuration("主题名称格式非法".into()));
         }
-        if self.overrides.palette.len() > MAX_PALETTE || self.overrides.groups.len() > MAX_GROUPS {
+        if self.overrides.palette.len() > MAX_PALETTE
+            || self.overrides.groups.len() > MAX_GROUPS
+        {
             return Err(crate::Error::Configuration("主题覆盖数量超限".into()));
         }
         Ok(())

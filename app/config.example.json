@@ -4,7 +4,7 @@
   },
   "$schema": "schema/application.schema.json",
   "theme": {
-    "theme": "mocha",
+    "theme": "frappe",
     "color_mode": "auto",
     "overrides": {}
   },

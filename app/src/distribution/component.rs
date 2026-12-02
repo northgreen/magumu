@@ -3,7 +3,9 @@ use super::probes::{read_documents, read_syntax, read_vcs};
 use super::{Error, ModuleArtifact};
 use composition_compat::{Value, assembly::AssemblyDefinition};
 use composition_host::{Application, Scope};
-use magumu_tui::components::theme_catalog::{INPUTS, INTERFACE, ThemeCatalogClient};
+use magumu_tui::components::theme_registry::{
+    INPUTS, REGISTRY, ThemeDefinitions, ThemeRegistry, ThemeRegistryClient,
+};
 
 pub(super) async fn verify_artifact(artifact: &ModuleArtifact) -> Result<(), Error> {
     if matches!(
@@ -65,9 +67,8 @@ async fn verify_theme_factory(artifact: &ModuleArtifact) -> Result<(), Error> {
 
 fn check_component_export(definition: &AssemblyDefinition, module: &str) -> Result<(), Error> {
     use composition_compat::ExportObject;
-    use magumu_tui::components::theme_catalog::ThemeCatalog;
     let expected_requires = if module == "magumu_theme_module" {
-        vec![magumu_tui::components::theme_catalog::ThemeRegistry::contract()]
+        vec![ThemeRegistry::contract()]
     } else {
         vec![]
     };
@@ -90,7 +91,7 @@ fn check_component_export(definition: &AssemblyDefinition, module: &str) -> Resu
         "magumu_syntax_module" => magumu_tool_presenter::syntax::Syntax::contract(),
         "magumu_vcs_module" => magumu_agent::vcs::Directory::contract(),
         "magumu_document_formats_module" => magumu_document_reader::DocumentReader::contract(),
-        _ => ThemeCatalog::contract(),
+        _ => ThemeDefinitions::contract(),
     };
     let mismatch = || {
         Error::Abi(composition_compat::Error::ContractMismatch(
@@ -134,12 +135,18 @@ async fn mount_theme(
     definition: &AssemblyDefinition,
     name: &str,
 ) -> Result<(), Error> {
-    if name == "magumu_theme_module" {
+    let appearance = if name == "magumu_theme_module" {
         let (changes, _) = tokio::sync::watch::channel(0);
-        magumu_tui::components::appearance::install(application, &owner.context(), changes)
+        Some(
+            magumu_tui::components::appearance::install(
+                application, &owner.context(), changes,
+            )
             .await
-            .map_err(Error::Abi)?;
-    }
+            .map_err(Error::Abi)?,
+        )
+    } else {
+        None
+    };
     let object = library
         .object_async(&application.executor(), owner.context())
         .await
@@ -166,25 +173,50 @@ async fn mount_theme(
     };
     let retired = installed.retire().await.map_err(Error::Abi);
     result?;
-    retired
+    retired?;
+    if let Some(appearance) = appearance {
+        if appearance.list() != ["frappe"]
+            || appearance.snapshot().settings.theme != "frappe"
+        {
+            return Err(probe_failure(name, "主题退役未清理注册或回退 frappe"));
+        }
+    }
+    Ok(())
 }
 
 async fn read_themes(application: &Application, module: &str) -> Result<(), Error> {
+    use magumu_tui::components::appearance::{MANAGEMENT, ThemeManagerClient};
     let scope = application
-        .scope_root("official.theme.check", vec![INTERFACE.into()])
+        .scope_root(
+            "official.theme.check",
+            vec![REGISTRY.into(), MANAGEMENT.into()],
+        )
         .await
         .map_err(Error::Abi)?;
     let result: Result<(), Error> = async {
-        let object = scope.require(INTERFACE).await.map_err(Error::Abi)?;
-        let client = ThemeCatalogClient::new(object, scope.context()).map_err(Error::Abi)?;
+        let object = scope.require(REGISTRY).await.map_err(Error::Abi)?;
+        let registry = ThemeRegistryClient::new(object, scope.context())
+            .map_err(Error::Abi)?;
+        let object = scope.require(MANAGEMENT).await.map_err(Error::Abi)?;
+        let manager = ThemeManagerClient::new(object, scope.context())
+            .map_err(Error::Abi)?;
+        let registered = registry.list().await.map_err(Error::Abi)?;
         for name in ["latte", "frappe", "macchiato", "mocha", "legacy"] {
-            let theme = client
-                .theme(name.into())
+            if !registered.iter().any(|entry| entry == name) {
+                return Err(probe_failure(module, format!("主题未注册：{name}")));
+            }
+            let before = manager.snapshot().await.map_err(Error::Abi)?;
+            let revision = manager
+                .select(before.revision, name.into())
                 .await
                 .map_err(Error::Abi)?
                 .map_err(|error| probe_failure(module, error))?;
-            theme
-                .compile(1)
+            let selected = manager.snapshot().await.map_err(Error::Abi)?;
+            if selected.revision != revision || selected.settings.theme != name {
+                return Err(probe_failure(module, "主题激活回执与快照不符"));
+            }
+            selected.theme
+                .compile(revision)
                 .map_err(|error| probe_failure(module, error))?;
         }
         Ok(())

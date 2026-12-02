@@ -1,4 +1,4 @@
-use super::fixture::{Fixture, cell};
+use super::fixture::{Fixture, cell, positions};
 use magumu_tui::{
     components::{
         DesktopSnapshot,
@@ -10,6 +10,7 @@ use magumu_tui::{
     },
 };
 use ratatui::style::Color;
+use std::time::Duration;
 
 #[tokio::test]
 async fn builtin_selection_and_overrides_repaint_cells_without_any_content_work() {
@@ -31,12 +32,29 @@ async fn check_paint_only() {
         .configure(appearance.theme().revision, settings.clone())
         .await
         .unwrap();
-    fixture.frame().await;
-    fixture.frame().await;
+    wait_for_vcs(&fixture).await;
     let baseline = fixture.desktop.inspect().await.unwrap();
     compare_flavors(&fixture, &appearance, &baseline).await;
     compare_modes(&fixture, &appearance, settings).await;
     fixture.close().await;
+}
+async fn wait_for_vcs(fixture: &Fixture) {
+    let mut changes = fixture.desktop.subscribe();
+    // VCS 首次后台采样会改写状态栏正文；先观察终态，再隔离纯配色增量。
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            changes.borrow_and_update();
+            let cells = fixture.frame().await;
+            if !positions(&cells, "无仓库").is_empty()
+                || !positions(&cells, "VCS 查询失败").is_empty()
+            {
+                break;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("主题计数基线前，VCS 首次采样须完成并显示终态");
 }
 async fn compare_flavors(fixture: &Fixture, appearance: &Appearance, baseline: &DesktopSnapshot) {
     for name in ["latte", "frappe", "macchiato", "mocha", "legacy"] {

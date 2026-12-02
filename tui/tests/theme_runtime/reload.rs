@@ -37,7 +37,7 @@ async fn check_reload() {
         .unwrap();
     fixture.app.retire(old.fiber).await.unwrap();
     let source = Rc::new(RefCell::new(
-        theme_provider::builtin_theme("mocha").unwrap(),
+        theme_provider::builtin_theme("frappe").unwrap(),
     ));
     let calls = Rc::new(Cell::new(0));
     let service = Rc::new(MutableV2 {
@@ -125,7 +125,13 @@ async fn check_reloaded(
     let cells = fixture.frame().await;
     assert_eq!(
         cell(&cells, "THEME_HEADING").fg,
-        ratatui::style::Color::Rgb(137, 180, 250)
+        theme_provider::builtin_theme("frappe")
+            .unwrap()
+            .compile(0)
+            .unwrap()
+            .style("diagnostic.info")
+            .fg
+            .unwrap()
     );
     assert_eq!(appearance.snapshot().theme.palette["red"], "#010203");
     let heading = appearance

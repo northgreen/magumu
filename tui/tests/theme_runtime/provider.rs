@@ -35,7 +35,7 @@ async fn check_provider() {
         .unwrap();
     let source = Rc::new(RefCell::new(theme_provider::ProviderSnapshot {
         revision: 1,
-        theme: theme_provider::builtin_theme("mocha").unwrap(),
+        theme: theme_provider::builtin_theme("frappe").unwrap(),
     }));
     let mutable = source.clone();
     let provider = fixture
@@ -100,7 +100,13 @@ async fn update_provider(
     let cells = fixture.frame().await;
     assert_eq!(
         cell(&cells, "THEME_HEADING").fg,
-        ratatui::style::Color::Rgb(243, 139, 168)
+        theme_provider::builtin_theme("frappe")
+            .unwrap()
+            .compile(0)
+            .unwrap()
+            .style("diagnostic.error")
+            .fg
+            .unwrap()
     );
     assert_eq!(appearance.snapshot().provider_revision, Some(2));
 }

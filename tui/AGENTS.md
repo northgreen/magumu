@@ -2,7 +2,7 @@
 
 包名 `magumu_tui`，Ratatui 0.30、Crossterm 0.29。UI与agent在同一LocalSet合作执行；生产动态模块及Lua VM在compat-native专属执行线程，通过拥有型ABI封包调用，宿主能力与core租约留在原LocalSet
 
-主题权威在components/appearance，默认Catppuccin Mocha，四flavor固定官方palette v1.8.0及MIT来源。ThemeSettings是宿主配置可接入的单一结构，app根配置字段不在本crate暗中读取。管理接口ui.theme_control/v3须与v2同样受限；普通内容不接受裸色，详见THEMES.md
+主题权威在components/appearance，宿主内置Catppuccin Frappe作为默认与退役回退。theme_registry.rs定义ui.theme_registry/v1，统一命名主题注册与列表；官方theme-module激活时注册latte/mocha/macchiato/legacy，回执由宿主随组件生命周期回收。ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份，UI选择读取同一注册表。ThemeSettings配置、命令与受限ui.theme_control/v3共用Appearance，提交复核revision及注册token；退役当前主题保留覆盖与颜色模式，经编译和CAS复核回到frappe。provider为保留名，v2/v3实时快照路径保留。官方色表固定palette v1.8.0及MIT来源；完整契约见THEMES.md
 
 固定结构化组件接口直接使用具有显式稳定身份的ComponentValue DTO，
 消费拥有型值。Window、Buffer、公开Desktop因视觉选项及返回能力使用v3；

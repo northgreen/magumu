@@ -12,7 +12,9 @@ Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产
 - 普通组件清单不能要求theme_control，也不能替换高亮目录或主题基础权威
 - 原生可信宿主可明确装配配色提供者；内容组件不会因此获得控制能力
 
-`ui.theme_provider/v2.snapshot()`直接返回Theme，默认Catppuccin Mocha也是独立core组件。Lua/原生主题组件可通过UI服务目标替换它，既不要求Desktop也不要求theme_control。v2按身份变化或显式重载读取；v3增加轻量revision与结构化ProviderSnapshot，监视任务检测同一提供者内部更新。普通按键不轮询provider。错类型、坏链接或退役的迟到结果保留原主题，同一坏代次/revision不逐帧重试。提供者卸载后保留最后有效配色，完整入口和覆盖规则见[主题指南](THEMES.md)
+宿主内置Catppuccin Frappe作为默认与退役回退；命名主题经ui.theme_registry/v1注册，UI列表与选择共用Appearance注册表。官方theme-module激活时注册latte/mocha/macchiato/legacy，ThemeDefinitions的ui.theme_definitions/v1用于静态导出与装配身份。选中注册主题退役时，宿主保留用户覆盖和颜色模式，编译frappe后按注册token与revision复核并提交回退。
+
+保留名provider沿用实时快照路径：ui.theme_provider/v2.snapshot()返回Theme，默认v2提供者使用Frappe；Lua/原生组件可按相同契约提供快照。provider模式下v2按身份变化或显式重载读取，v3以轻量revision与结构化ProviderSnapshot支持同一提供者内部更新。坏候选保留有效画面，同一坏代次/revision采用负缓存；提供者卸载保留最后有效配色，v3卸载时抑制已有默认v2自动接管。完整入口和覆盖规则见[主题指南](THEMES.md)
 
 加载Lua运行时后可直接运行：
 
@@ -21,7 +23,7 @@ Document/Markdown/Tree-sitter/卡片/表格/工具展示是上层适配器，产
 /component load app/components/theme.json
 ```
 
-scene组件只声明example.panel.*并创建布局；theme组件只提供对应配色。两者互不持有对方的修改权限，也不创建模型任务
+scene组件声明example.panel.*并创建布局；theme组件激活时注册example-theme，加载后使用`/theme select example-theme`选择配色。两者分别持有各自能力，执行只涉及界面状态。
 
 ## Surface API
 

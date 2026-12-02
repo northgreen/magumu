@@ -1,19 +1,23 @@
-//! 官方扩展主题实现；与宿主共用固定目录契约与语义映射。
-//!
-//! 完整色表及旧主题仅链接进此独立动态库；不创建 Application 或读取用户目录。
+//! 官方外置主题定义，激活时注册到宿主内置主题系统
 #![deny(missing_docs)]
 mod legacy;
 use composition_compat::portable::{CallContext, CallEffect};
-use magumu_tui::components::theme_catalog::ThemeRegistryClient;
+use magumu_tui::components::theme_registry::{
+    ThemeDefinition, ThemeRegistryClient,
+};
 use magumu_tui::{
     components::theme_provider::{builtin_theme, theme_from_palette},
     scene::highlight::Theme,
 };
 use std::collections::BTreeMap;
 
-/// 与稳定 ComponentModule 工厂共用声明的官方只读主题组件。
+/// 官方主题定义组件，注册回执由宿主随组件退役回收
 #[derive(composition_compat::Component)]
-#[component(portable, initialize = initialize, input_name = "ui.official_themes.inputs")]
+#[component(
+    portable,
+    initialize = initialize,
+    input_name = "ui.official_themes.inputs"
+)]
 pub struct OfficialThemes {
     #[inject]
     registry: ThemeRegistryClient,
@@ -23,13 +27,12 @@ async fn initialize(
     instance: OfficialThemes,
     context: CallContext,
 ) -> composition_compat::Result<CallEffect<OfficialThemes>> {
-    for name in ["latte", "frappe", "macchiato", "legacy"] {
-        let definition =
-            theme(name).map_err(|error| composition_compat::Error::Script(error.to_string()))?;
+    // 在调用前生成全部定义；注册失败时宿主回收先前调用的回执
+    for definition in definitions()? {
         instance
             .registry
             .in_context(context.clone())
-            .register(name.into(), definition)
+            .register(definition.name, definition.theme)
             .await?;
     }
     Ok(CallEffect::read(instance))
@@ -37,15 +40,27 @@ async fn initialize(
 
 #[composition_compat::component_interface(
     namespace = "ui",
-    name = "theme_catalog",
+    name = "theme_definitions",
     version = 1,
     portable
 )]
 impl OfficialThemes {
-    /// 业务委托唯一主题实现，输入与输出保持固定名义契约。
-    pub fn theme(&self, name: String) -> composition_compat::Result<magumu_agent::Result<Theme>> {
-        Ok(theme(&name))
+    /// 返回模块持有的完整主题定义
+    pub fn themes(&self) -> composition_compat::Result<Vec<ThemeDefinition>> {
+        definitions()
     }
+}
+
+fn definitions() -> composition_compat::Result<Vec<ThemeDefinition>> {
+    ["latte", "mocha", "macchiato", "legacy"]
+        .into_iter()
+        .map(|name| {
+            let theme = theme(name).map_err(|error| {
+                composition_compat::Error::Script(error.to_string())
+            })?;
+            Ok(ThemeDefinition { name: name.into(), theme })
+        })
+        .collect()
 }
 
 #[derive(serde::Deserialize)]
@@ -63,24 +78,24 @@ struct Swatch {
     hex: String,
 }
 
-/// 读取固定官方 v1.8.0 主题；额外实现始终留在本模块。
+/// 读取官方 v1.8.0 主题；frappe 由宿主内置定义提供
 pub fn theme(name: &str) -> magumu_agent::Result<Theme> {
     if name == "legacy" {
         return Ok(legacy::theme());
     }
-    if name == "mocha" {
+    if name == "frappe" {
         return builtin_theme(name);
     }
-    let palette: Palette = serde_json::from_str(include_str!("../resources/palette.json"))?;
+    let palette: Palette =
+        serde_json::from_str(include_str!("../resources/palette.json"))?;
     if palette.version != "1.8.0" {
         return Err(magumu_agent::Error::Configuration(
             "官方主题色表版本应为 1.8.0".into(),
         ));
     }
-    let flavor = palette
-        .flavors
-        .get(name)
-        .ok_or_else(|| magumu_agent::Error::Configuration(format!("未知官方主题：{name}")))?;
+    let flavor = palette.flavors.get(name).ok_or_else(|| {
+        magumu_agent::Error::Configuration(format!("未知官方主题：{name}"))
+    })?;
     let colors = flavor
         .colors
         .iter()

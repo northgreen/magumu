@@ -69,7 +69,7 @@ async fn check_race(modern: bool) {
         .unwrap();
     let source = Rc::new(RefCell::new(ProviderSnapshot {
         revision: 1,
-        theme: theme_provider::builtin_theme("mocha").unwrap(),
+        theme: theme_provider::builtin_theme("frappe").unwrap(),
     }));
     let started = Rc::new(Notify::new());
     let release = Rc::new(Notify::new());

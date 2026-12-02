@@ -177,7 +177,7 @@ cargo run -p magumu -- --memory --headless --prompt "检查当前工作区"
 省略为空表，值只接受`0..1024`整数；Prepare与Historian共用策略，整批工具弧保护，
 不扩大硬预算。严格格式和pending/applied语义见[项目知识指南](KNOWLEDGE.md#每工具投影保留策略)
 
-根`theme`字段采用严格结构`{"theme":"mocha","color_mode":"auto","overrides":{}}`，支持四Catppuccin flavor、provider与legacy。全局/可信项目分层保留来源，同名高亮assignment整体替换。颜色能力、palette/groups覆盖、实际命令与重载语义见[主题指南](../tui/THEMES.md)。默认Mocha；Mermaid图表由agent Markdown闭合围栏自动生成，支持mindmap等类型，失败保留明确错误与原文，见[图表指南](../tui/MERMAID.md)
+根`theme`字段采用严格结构`{"theme":"frappe","color_mode":"auto","overrides":{}}`。默认使用宿主内置Frappe；官方theme-module激活后向ui.theme_registry/v1注册latte/mocha/macchiato/legacy，列表、补全与选择共用宿主注册表。主题名称接受1～128字节ASCII字母、数字或`_.-`，实际可用性在运行时校验；保留名provider显式选择v2/v3实时提供者。全局/可信项目分层保留来源，同名高亮assignment整体替换。当前注册主题随组件退役时，宿主保留覆盖与颜色模式，经编译和CAS复核回到frappe。颜色能力、palette/groups覆盖、注册回执与重载语义见[主题指南](../tui/THEMES.md)。Mermaid图表由agent Markdown闭合围栏自动生成，支持mindmap等类型，失败保留明确错误与原文，见[图表指南](../tui/MERMAID.md)
 
 角色在 `system_prompt` 和 `system_prompt_file` 中选择一项。相对提示词路径以配置文件为基准；TUI `/role ROLE.json` 以角色文件为基准。工具列表是精确白名单，write、execute、manage 标志进一步限制能力
 

@@ -116,8 +116,8 @@ impl Manager {
             (
                 "magumu_theme_module",
                 "official-themes",
-                magumu_tui::components::theme_catalog::INPUTS,
-                magumu_tui::components::theme_catalog::ThemeCatalog::contract(),
+                magumu_tui::components::theme_registry::INPUTS,
+                magumu_tui::components::theme_registry::ThemeDefinitions::contract(),
             ),
         ];
         let tasks = entries

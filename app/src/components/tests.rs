@@ -51,7 +51,7 @@ async fn portable_scene_and_independent_theme_examples_use_the_same_surface_cont
             );
             manager.unload("example-theme").await.unwrap();
             assert!(!appearance.list().contains(&"example-theme".into()));
-            assert_eq!(appearance.snapshot().settings.theme, "mocha");
+            assert_eq!(appearance.snapshot().settings.theme, "frappe");
             desktop.close().await.unwrap();
             client.shutdown().await.unwrap();
             application.shutdown().await.unwrap();

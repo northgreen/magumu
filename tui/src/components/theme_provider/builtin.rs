@@ -1,24 +1,21 @@
-//! 宿主最小 Mocha 与共用语义映射；完整扩展色表位于官方模块。
+//! 宿主最小 Frappe 与共用语义映射；完整扩展色表位于官方模块。
 use super::theme_style as style;
 use crate::scene::highlight::{Assignment, Effect, Theme};
 use std::collections::BTreeMap;
 
-/// 旧只读目录的官方名称；实际选择范围由运行时注册表决定。
-pub const BUILTINS: &[&str] = &["mocha", "latte", "frappe", "macchiato", "legacy"];
+/// 宿主内置名称；扩展选择范围由运行时注册表决定。
+pub const BUILTINS: &[&str] = &["frappe"];
 
-/// 读取宿主最小 Mocha；其他合法名称返回明确的外置模块要求。
+/// 读取宿主最小 Frappe；扩展名称须由模块注册。
 pub fn builtin_theme(name: &str) -> magumu_agent::Result<Theme> {
-    if !BUILTINS.contains(&name) {
+    if name != "frappe" {
         return Err(magumu_agent::Error::Configuration(format!(
-            "未知主题：{name}"
+            "OfficialThemeModuleRequired：{name} 须通过 ui.theme_registry/v1 注册",
         )));
     }
-    if name != "mocha" {
-        return Err(magumu_agent::Error::Configuration(format!(
-            "OfficialThemeModuleRequired：{name} 由 ui.theme_catalog/v1 提供",
-        )));
-    }
-    let palette = serde_json::from_str(include_str!("../../../themes/catppuccin/mocha.json"))?;
+    let palette = serde_json::from_str(include_str!(
+        "../../../themes/catppuccin/frappe.json"
+    ))?;
     Ok(theme_from_palette(palette))
 }
 
@@ -181,7 +178,7 @@ mod tests {
 
     #[test]
     fn catppuccin_bars_use_deep_surfaces_and_blue_mode_blocks() {
-        let flavor = "mocha";
+        let flavor = "frappe";
         let theme = builtin_theme(flavor).unwrap();
         for group in ["ui.topbar", "ui.statusbar"] {
             let foreground = if group == "ui.topbar" {

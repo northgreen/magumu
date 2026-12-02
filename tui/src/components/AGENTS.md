@@ -23,8 +23,7 @@
 - document.rs/document/：语义Document、块、行、样式的稳定协议。统一native校验、控制字符清理和预算，不接受终端Widget或Frame。sizing.rs直接计数，不为长度验证创建整文档JSON
 - buffer.rs/window.rs/surface.rs：Buffer Document/Config、Window Viewport/FloatPlacement/Split、Surface Batch直接传DTO；update/edit保持真实文本。每个操作先核对Authority和绑定，关闭视图不删除Buffer
 - appearance.rs/appearance/source.rs/theme_provider.rs：Declaration、Theme与快照均为DTO。高亮声明只含name/purpose，独立主题决定颜色和链接；受限theme_control不能经普通清单授予。计算池编译后核对expected revision/提供者代次再原子发布
-- theme_catalog.rs：只读目录使用portable契约；宿主主题注册入口使用
-  GuestContext及TypedEffect管理真实调用者租约和撤销，目录读取排空短Scope
+- theme_registry.rs：ui.theme_registry/v1为portable主题注册门面，register接名称和完整Theme，返回CallEffect<()>，list读取Appearance中的有效注册名称与宿主frappe。注册从active_context取得真实调用者并pin_live，回执随调用组件生命周期撤销。ThemeDefinitions的ui.theme_definitions/v1用于模块静态定义导出与装配身份，UI列表与选择统一读取注册表
 - tool_presenters.rs/tool_presenters/：Registration/Request/Document/ToolSpec直接传值，Request.version=2；mode为Compact/Detail。绑定只describe，不授予execute。RAW完整记录只在最终详情预览格式化。真实ToolPresenter、Request/Mode、Document协议和着色实现唯一位于../../../tool-presenter，TUI重导出同一生成Client；NativeDocument/结构及样式校验仍由宿主扩展trait负责。../../../tool-presenter-module仅提供完整Component工厂薄入口，不依赖TUI
 - data_tree.rs/action_data.rs/shape_data.rs：动态参数为严格JSON数据子集，直接递归映射Data/Value，不做文本或Serde DTO中转；固定字段保持名义Record/Variant。Schema显式逐分支映射，禁止能力伪装
 - terminal.rs/providers.rs/workspace.rs：方法形状未变化，保留v1；Terminal持有与恢复终端，draw只读准备好的Ui
@@ -82,9 +81,11 @@ NativeSlot携带Markdown准备时的content_generation和Preparation ticket；�
 
 内置Conversation通过document/history.rs按源行范围使用原生槽：通常每批512KiB/1024行，单个较长行独占批次且不超过8MiB。范围借用已类型化原生行计算精确编码成本，不复制行、不反复执行整文档校验；元数据、结构、深度与单行容量仍校验，字符清理由原块统一执行。宿主保留原始块边界、Arc及连续坐标，不把内部范围变成Document.pages；总历史不再作为单个Document受载荷总量限制。外部Document与其他内置内容的总量预算不变。原生槽携带Result，容量等数据错误不应作为core端点执行错误抛出；故障后同一提供者可恢复
 
-主题单一权威为Appearance：provider或内置主题→用户palette/groups overrides→窗口视觉状态，覆盖assignment整体替换后统一编译/降色。ThemeSettings配置/命令/原生控制共享状态；configure先完整编译再CAS提交。v2只在身份变化/显式reload读取；v3监视任务每100ms轮询轻量revision，按BindingId/revision负缓存，全量快照与编译前后均核对身份/revision。坏候选保留旧主题，Status区分最后有效与最近尝试来源；v3卸载不能静默回落到已存在的默认v2。管理v3与v2同样受限，普通内容无权持有
+主题单一权威为Appearance：注册定义、宿主frappe或provider快照→用户palette/groups overrides→窗口视觉状态，覆盖assignment整体替换后统一编译/降色。ThemeSettings默认frappe，配置/命令/原生控制共享状态；configure先完整编译，再复核注册token与expected revision并CAS提交。注册名称为1～128字节ASCII字母、数字或_.-，frappe/provider为保留名，重复名称及超过256个扩展注册被拒绝。退役回执只匹配原token；当前注册主题退役时保留覆盖与颜色模式，编译frappe后复核版本并原子移除注册、提交回退。并发选择改变revision时重新观察，编译错误沿清理结果返回。
 
-换主题/降色/焦点只paint，不改变Buffer/Tree revision、不重跑正文、Markdown、Tree-sitter或布局。Document与Surface使用各窗口focused状态，色彩能力不进入几何键。chrome同内容Prepare不得推进Buffer revision。内置flavor由theme_provider/builtin读取固定官方资源，palette26色不得混入应用派生色
+provider保留v2/v3快照路径：provider模式下v2只在身份变化/显式reload读取；v3监视任务每100ms轮询轻量revision，按BindingId/revision负缓存，全量快照与编译前后均核对身份/revision。坏候选保留旧主题，Status区分最后有效与最近尝试来源；v3卸载保留画面，并抑制已有默认v2自动接管。管理v3与v2同样受限，普通内容无权持有
+
+换主题/降色/焦点只paint，Buffer/Tree revision、正文、Markdown、Tree-sitter和布局缓存保持原状态。Document与Surface使用各窗口focused状态，几何键保持原结构。chrome同内容Prepare保持Buffer revision。theme_provider/builtin只内置frappe；官方theme-module在激活时注册其余三个flavor与legacy，共用theme_from_palette语义映射，官方26色色表与应用派生用途分开维护
 
 每次实际provider快照分配独立source_request令牌，v2/v3都必须在异步边界后复核；不能从共享State取“最新revision”替代本次候选捕获的revision。v2重叠reload与v3迟到旧快照由tests/theme_runtime/race.rs真实挂起/释放调用验证
 
