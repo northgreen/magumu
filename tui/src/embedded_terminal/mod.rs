@@ -37,6 +37,7 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// 校验滚动上限、会话数、argv 空值与 NUL 字符。
     pub fn validate(&self) -> magumu_agent::Result<()> {
         if self.scrollback > 10000
             || !(1..=16).contains(&self.max_sessions)

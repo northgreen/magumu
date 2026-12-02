@@ -26,19 +26,33 @@ use tokio::sync::Mutex;
 )]
 #[component_value(name = "agent.lsp_failure", version = 1)]
 pub enum Failure {
+    /// 服务器进程启动失败。
     Spawn,
+    /// 协议解析或响应结构无效。
     Protocol,
+    /// 服务器进程异常退出。
     Crashed,
+    /// 关闭握手失败。
     Shutdown,
+    /// 调用被取消。
     Cancelled,
+    /// 请求超过配置时限。
     Timeout,
+    /// 服务器已退役。
     Retired,
+    /// 服务器返回远端错误。
     Remote,
+    /// 方法或能力不受支持。
     Unsupported,
+    /// 文本或路径编码无效。
     Encoding,
+    /// URI 不符合协议。
     Uri,
+    /// 文档内容或版本无效。
     Document,
+    /// 结果或资源超过上限。
     Limit,
+    /// 文档版本已过期。
     Stale,
 }
 fn fail(reason: Failure) -> Error {

@@ -14,10 +14,13 @@ use serde_json::{Value, json};
     Serialize,
     schemars::JsonSchema,
 )]
+/// Responses 原生缓存的断点选择方式。
 #[serde(rename_all = "snake_case")]
 pub enum ResponsesCacheMode {
+    /// 服务端自动选择断点。
     #[default]
     Implicit,
+    /// 只使用客户端提供的稳定前缀断点。
     Explicit,
 }
 
@@ -32,10 +35,13 @@ pub enum ResponsesCacheMode {
     Serialize,
     schemars::JsonSchema,
 )]
+/// 供应商缓存的最短保留期限。
 pub enum ResponsesCacheTtl {
+    /// 30 分钟。
     #[default]
     #[serde(rename = "30m")]
     ThirtyMinutes,
+    /// 12 小时。
     #[serde(rename = "12h")]
     TwelveHours,
 }
@@ -51,16 +57,19 @@ pub enum ResponsesCacheTtl {
     Serialize,
     schemars::JsonSchema,
 )]
+/// 客户端断点选择策略。
 #[serde(rename_all = "snake_case")]
 pub enum ResponsesCachePolicy {
+    /// 不添加客户端断点。
     #[default]
     None,
+    /// 在稳定前缀末尾添加断点。
     StablePrefix,
 }
 
 /// 原生 Responses 缓存仅由用户显式开启；代理与模型支持由用户确认。
 /// 2026官方guide列出30m/12h，缓存写费分别为1.25x/2.5x：
-/// https://developers.openai.com/api/docs/guides/prompt-caching
+/// <https://developers.openai.com/api/docs/guides/prompt-caching>
 #[derive(
     Clone, Debug, Default, Deserialize, Serialize, schemars::JsonSchema,
 )]

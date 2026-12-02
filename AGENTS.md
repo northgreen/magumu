@@ -41,6 +41,56 @@
 介绍性的文档比如readme应当由浅入深，逐步引导读者理解这个模块等等
 项目根readme应当大概介绍这个项目
 
+## 从零开始
+
+### 环境
+
+- Rust 1.90 或更新版本
+- C 编译工具链，内置 LuaJIT 需要
+- Python 3，真实 PTY 回归需要
+
+### 第一次运行
+
+```sh
+cargo run -p example
+cargo run -p example --bin lua
+cargo run -p magumu -- --memory
+```
+
+`--memory` 不写入磁盘历史。没有配置模型时，应用会打开配置引导。
+模型、Provider 与凭据见 `app/MODELS.md` 和 `app/PROVIDERS.md`。
+
+### 改一处代码
+
+1. 先读根 `AGENTS.md` 和目标目录的 `AGENTS.md`，确认职责与边界。
+2. 选一个 crate 跑相关测试，例如 `cargo test -p magumu_agent`。
+3. 做最小改动，保持字段、错误类型、取消顺序和断言不变。
+4. 运行 `make check`，再跑改动范围的真实回归。
+5. 用 `jj describe` 写清变更，`jj new` 开始下一项工作。
+
+### 验证分层
+
+- 快速门禁：`make check`，包含行宽报告、rustfmt、严格 Clippy
+  和组件内联控制流规则
+- 定向测试：`cargo test -p <crate>`，按改动范围选择
+- 真实终端：先 `cargo build -p magumu`，再运行
+  `python3 app/tests/pty_smoke.py` 等脚本
+
+全量 `cargo test --workspace` 代价很高。日常验收按改动范围选择，
+提交前至少运行 `make check`。测试数据优先使用属性测试或临时目录；
+固定数据仅在复现真实事故时使用。
+
+### 文档地图
+
+- 用户入口：根 `README.org`
+- 应用与配置：`app/AGENTS.md`、`app/CONFIGURATION.md`
+- agent 运行时：`agent/AGENTS.md`
+- TUI 与窗口框架：`tui/AGENTS.md`、`tui/src/framework/AGENTS.md`
+- 组合内核：`core/AGENTS.md`、`compat/README.md`
+- 动态模块：`compat-native/AGENTS.md`
+- 项目知识：`knowledge/AGENTS.md`
+- ACP：`acp/AGENTS.md`、`acp-module/AGENTS.md`
+
 # 项目组成
 Cargo 工作区使用 Rust 2024，resolver 为 3
 

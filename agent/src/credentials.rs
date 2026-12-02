@@ -116,12 +116,19 @@ pub fn source_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 pub enum CredentialFailure {
     /// 进程凭据/来源登记预算耗尽；保留旧值以保护迟到日志。
     RegistryFull,
+    /// 环境变量来源未设置或为空。
     MissingEnvironment,
+    /// 直接值或环境值不符合凭据格式。
     InvalidValue,
+    /// 凭据命令无法启动。
     Spawn,
+    /// 凭据命令以非零状态退出。
     Exit,
+    /// 凭据命令输出超过 16KiB 上限。
     OutputLimit,
+    /// 凭据命令超过配置时限。
     Timeout,
+    /// 读取凭据命令输出时发生 I/O 错误。
     Read,
 }
 fn failure(reason: CredentialFailure) -> Error {

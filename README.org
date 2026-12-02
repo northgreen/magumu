@@ -1,108 +1,150 @@
 #+title: Magumu
 #+options: toc:nil num:nil
-* 运行
+
+* Magumu 是什么
+
+Magumu 是一个面向真实工作区的多 agent 编码运行时。它把模型、
+工具、权限、持久历史和界面放进同一个可组合的应用，让多个 agent
+可以在独立角色、模型、会话和工作区中并行工作。
+
+主要能力：
+
+- 多 agent 协调：创建、排队、暂停、取消和交接任务
+- 人工验收：结果进入收件箱，确认后才完成任务
+- 受管权限：角色限制模型可见工具和实际执行能力
+- 原始历史：保留原文，用带来源的摘要压缩模型上下文
+- 可组合运行时：Rust、Lua 和原生模块共用同一套组件模型
+- 两种入口：全屏 TUI 与无界面 headless
+
+Magumu 当前在 Linux 上完成主要验证；其他平台保持兼容，尚未
+全部实机验收。
+
+* 五分钟跑起来
+
+** 准备环境
+
+- Rust 1.90 或更新版本
+- C 编译工具链（内置 LuaJIT 需要）
+- Python 3（真实 PTY 回归测试需要）
+
+** 首次启动
 
 #+begin_src sh
-# 无模型时打开配置引导
 cargo run -p magumu -- --memory
+#+end_src
 
-# 使用角色提示词文件及持久化工作区历史
+~--memory~ 不写入磁盘历史。没有配置模型时，应用会打开配置引导；
+真实生成需要显式接入模型。
+
+** 接入模型
+
+#+begin_src sh
 cargo run -p magumu -- --config app/config.example.json
+#+end_src
 
-# 无界面启动（先在配置中接入模型）
+模型、Provider 和凭据的说明见[[file:app/MODELS.md][模型目录]]
+及[[file:app/PROVIDERS.md][Provider 配置]]。
+
+** 无界面运行
+
+#+begin_src sh
 cargo run -p magumu -- --config app/config.example.json --memory \
   --headless --prompt "检查当前工作区"
 #+end_src
 
-模型须显式配置；无模型生成返回 ~NoAvailableModel~ 错误。
-目录导入、配置说明和接入方法见[[file:app/README.md][应用指南]]
-及[[file:app/MODELS.md][模型目录]]。
+* 第一次改代码
 
-运行诊断默认使用平台用户状态目录，Linux 使用
-=~/.local/state/magumu/logs/diagnostic.jsonl= 这一路径（可由 XDG 状态目录覆盖）。
-日志与业务历史分离，按大小轮转；使用
-~--log-dir PATH --log-level debug~ 调整，~--no-log~ 关闭。
-详见[[file:app/README.md][诊断日志说明]]的“运行诊断日志”一节。
+1. 先读根 ~AGENTS.md~ 和目标目录的 ~AGENTS.md~，确认职责与边界。
+2. 选一个 crate 跑相关测试，例如 ~cargo test -p magumu_agent~。
+3. 做最小改动，保持字段、错误类型、取消顺序和断言不变。
+4. 运行 ~make check~，再跑改动范围的真实回归。
+5. 用 ~jj describe~ 写清变更，~jj new~ 开始下一项工作。
 
-* 多 agent 协作
+常用验证命令：
 
-- 创建具有独立角色、模型、会话和工作区的 agent
-- 在 TUI 中创建、分配、排队、暂停、取消和交接任务
-- 验收结果后再完成任务，也可以退回返工
-- 在统一收件箱中处理所有 agent 的授权与提问
-- 按角色同时限制模型可见工具和实际执行权限
-- 保留原始历史，通过带来源引用的摘要压缩模型上下文
-- 运行时注册可信 Lua 工具，解释器留在原工作线程
+#+begin_src sh
+make check
+cargo test -p magumu_agent --test task_publication
+cargo test -p magumu_agent --test task_execution
+#+end_src
 
-Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱，Alt+4 查看运行时，
-Alt+x/F9打开全局Action面板，Browse下也可按冒号。默认不绑定F1～F4。
-输入框Enter发送，忙时按FIFO交付插话；~/inputs~查看，~/withdraw~撤回最新项。
-~/task 目标|验收标准~创建显式任务，活动主Run中~/btw 问题~创建只读支线。
-使用 ~/agent 审查员 reviewer~ 添加只读审查agent。~/quit~或Ctrl+D关闭运行时并恢复终端。
+全量测试代价很高。日常验收按改动范围选择测试，提交前至少跑
+~make check~。PTY 测试需要先构建应用：
 
-界面采用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，独立滚动和光标；
-窗口支持横纵分割、平铺与浮动转换，Tab 可自由组合内容。
+#+begin_src sh
+cargo build -p magumu
+python3 app/tests/pty_smoke.py
+#+end_src
 
-Alt+Left/Right切当前窗口显式buffer页签，视口和选择位置分别保留。
-可选交互终端以 ~terminal.enabled~ 开启，Alt+t打开，Ctrl+]释放输入捕获，
-Alt+Enter重新捕获，Alt+Delete结束进程；详情见[[file:tui/KEYMAP.md][按键指南]]。
+* 架构地图
 
-按 Ctrl+W 后接 v/s 分割、w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、
-n/p 切换 Tab、i 回到输入。关闭视图不删除 Buffer，具体操作见
-[[file:tui/README.md][TUI 指南]]的“窗口与 Tab”一节。
+- [[file:app/README.md][app]]：可执行程序、严格配置、示例与真实 PTY 回归
+- [[file:agent/README.md][agent]]：角色、模型与工具循环、上下文、日志和协调器
+- [[file:tui/README.md][tui]]：Ratatui 全屏客户端与 Buffer/Window/Tab 框架
+- [[file:core/README.md][core]]：组件组合内核，负责装配、作用域和生命周期
+- [[file:host/README.md][host]]：agent 与 TUI 共享的 Application 组合根
+- [[file:compat/README.md][compat]]：语言无关的组件定义、本地执行和值
+- [[file:compat-native/README.md][compat-native]]：稳定 C ABI 动态模块与安全卸载
+- [[file:knowledge/README.md][knowledge]]：SQLite 项目事实、note 与授权检索
+- [[file:acp/README.md][acp]]：官方 SDK 的 stdio 连接与外部执行后端
 
-指南：[[file:agent/README.md][agent 运行时]] ·
-[[file:tui/README.md][TUI]] ·
-[[file:core/README.md][组合内核]] ·
-[[file:compat/README.md][语言兼容层]] ·
-[[file:language-lua/README.md][语言支持组件]]
+每个目录的 ~AGENTS.md~ 说明该目录的边界、约束和验证入口。
+跨目录改动先读相关文件，再决定是否需要更新文档。
 
-语言运行时也可动态加载：宿主不链接 Lua 解释器，先构建
-~composition_language_lua~ 并通过 backend 目标加载，再使用 Lua 组件和工具。
-替换或卸载语言发现入口不重跑现有脚本；只有显式重载业务组件才创建新状态。
+* 日常操作
 
-跨语言组件使用自描述契约、通用对象和自动导出宏，Rust 与 Lua 双向调用
-复用同一套对象模型，业务类型不需要专属绑定。已有原生服务可复用同一个
-Key 槽；[[file:compat-native/README.md][原生动态模块]]通过稳定 C ABI
-在固定宿主中加载新类型，新增 Rust 实现只需编译自己的模块。上下文、View、
-受管子组件、任务和流也可作为通用对象提供。
+- Alt+1 查看 agent，Alt+2 查看任务，Alt+3 打开收件箱
+- Alt+4 查看运行时，Alt+x/F9 打开全局 Action 面板
+- Enter 发送输入；忙时按 FIFO 交付插话
+- ~/inputs~ 查看待交付插话，~/withdraw~ 撤回最新项
+- ~/task 目标|验收标准~ 创建显式任务
+- 活动主 Run 中 ~/btw 问题~ 创建只读支线
+- ~/quit~ 或 Ctrl+D 关闭运行时并恢复终端
 
-agent 与 TUI 的实际调用已接入同一个
-[[file:host/README.md][应用组件宿主]]：模型、上下文、工具、实时权限、工作区、
-Journal、界面内容、编辑器、候选及命令都使用受管服务。新模块在运行时加载，
-app 无需重编译；配置与运行时操作见
-[[file:app/components/README.md][动态组件指南]]。
+窗口使用 Buffer / Window / Tab 框架：同一内容可以多窗口展示，
+窗口支持横纵分割、平铺与浮动转换。按 Ctrl+W 后接 v/s 分割、
+w 切换焦点、f 切换浮动、c 关闭视图、t 新建 Tab、n/p 切换 Tab、
+i 回到输入。完整按键见[[file:tui/KEYMAP.md][按键指南]]。
 
-独立项目知识组件提供 SQLite 事实、意图、primer 及授权检索，后台维护默认关闭。
-该组件需要宿主显式装配，~--memory~ 演示不会自动启动；使用与数据删除边界见
-[[file:knowledge/README.md][项目知识指南]]。
+可选交互终端以 ~terminal.enabled~ 开启。Alt+t 打开终端，
+Ctrl+] 释放输入捕获，Alt+Enter 重新捕获，Alt+Delete 结束进程；
+细节见[[file:tui/README.md][TUI 指南]]。
 
-* 配置与编辑器文档
+* 配置与日志
 
-项目来源在装配前选择仅本次批准、记住当前worktree或保持受限。
+项目来源在装配前选择仅本次批准、记住当前 worktree 或保持受限。
 目录身份与来源变化会要求重新审查；运行期变化沿受管关闭链退出。
-~--review-project~重新审查，~--restrict-project~撤销并保持受限。
-角色默认继承内置Object根，可用extends与merge/replace声明覆盖；
-LSP、凭据来源和只读btw开关见[[file:app/CONFIGURATION.md][配置指南]]。
+~--review-project~ 重新审查，~--restrict-project~ 撤销并保持受限。
 
-* 本地调试装配
+角色默认继承内置 Object 根，可用 extends 与 merge/replace 覆盖。
+LSP、凭据来源和只读 btw 开关见
+[[file:app/CONFIGURATION.md][配置指南]]。
 
-~scripts/dev-run~按发行清单临时装配应用，退出后回收装配目录：
+运行诊断默认写入平台用户状态目录。Linux 路径为
+=~/.local/state/magumu/logs/diagnostic.jsonl=，可由 XDG 状态目录
+覆盖。日志与业务历史分离并按大小轮转；使用
+~--log-dir PATH --log-level debug~ 调整，~--no-log~ 关闭。详见
+[[file:app/README.md][应用指南]]的“运行诊断日志”一节。
+
+* 本地装配与 Schema
+
+~scripts/dev-run~ 按发行清单临时装配应用，退出后回收装配目录：
 
 #+begin_src sh
 scripts/dev-run --list
 scripts/dev-run --all -- --memory
-scripts/dev-run --component mcp --profile dev -- --config app/config.example.json
+scripts/dev-run --component mcp --profile dev -- \
+  --config app/config.example.json
 scripts/dev-run --all --no-build --profile release -- --memory
 #+end_src
 
-~--component~可重复，名称或role以~--list~输出为准；~--all~选择全部发行扩展。
-~--no-build~要求相应profile构件已存在，缺失明确报错；双横线后的参数原样透传。
-脚本使用唯一共享target与构建锁，装配扩展仅提供能力，具体远程服务仍按配置启用。
+~--component~ 可重复，名称或 role 以 ~--list~ 输出为准；~--all~
+选择全部发行扩展。~--no-build~ 要求相应 profile 构件已存在，
+缺失时明确报错；双横线后的参数原样透传。脚本使用唯一共享 target
+与构建锁，装配扩展只提供能力，远程服务仍按配置启用。
 
-* 配置Schema
-
-组件发布的 JSON Schema 同时提供字段约束和中文说明；导出与检查全程在本地完成。
+组件发布的 JSON Schema 同时提供字段约束和中文说明，导出与检查
+全程在本地完成：
 
 #+begin_src sh
 cargo run -p magumu -- config schema --out dist/schema/application.schema.json
@@ -110,14 +152,33 @@ cargo run -p magumu -- config docs --out dist/reference
 cargo run -p magumu -- config check --config app/config.example.json
 #+end_src
 
-关联 JSONLS 后可获得字段补全、悬浮说明和诊断。第三方配置、离线发布物与
-读取授权见[[file:app/CONFIGURATION.md][配置指南]]。按需技能目录、
-~/skill use~ 与 Pi 风格 ~/skill:NAME~ 见
-[[file:app/SKILLS.md][Skills 使用说明]]。显式刷新 ~/v1/models~ 待配置候选见
-[[file:app/MODEL_DISCOVERY.md][模型发现]]。打包脚本同时安装 Schema 和中文参考，
-组件开发入口见[[file:config/README.md][配置基础库]]。
+关联 JSONLS 后可获得字段补全、悬浮说明和诊断。第三方配置、离线
+发布物与读取授权见[[file:app/CONFIGURATION.md][配置指南]]。按需
+技能目录与 ~/skill use~ 见[[file:app/SKILLS.md][Skills 使用说明]]；
+显式刷新 ~/v1/models~ 待配置候选见
+[[file:app/MODEL_DISCOVERY.md][模型发现]]。
 
-* 组件组合示例
+* 动态组件与语言运行时
+
+宿主不链接 Lua 解释器。先构建 ~composition_language_lua~，再通过
+backend 目标加载，然后使用 Lua 组件和工具。替换或卸载语言发现
+入口不重跑现有脚本；只有显式重载业务组件才创建新状态。
+
+跨语言组件使用自描述契约、通用对象和自动导出宏，Rust 与 Lua
+双向调用复用同一套对象模型，业务类型不需要专属绑定。已有原生
+服务可复用同一个 Key 槽；[[file:compat-native/README.md][原生动态模块]]
+通过稳定 C ABI 在固定宿主中加载新类型。
+
+agent 与 TUI 的实际调用接入同一个[[file:host/README.md][应用组件宿主]]：
+模型、上下文、工具、实时权限、工作区、Journal、界面内容、编辑器、
+候选及命令都使用受管服务。新模块可在运行时加载，app 无需重编译；
+配置与运行时操作见[[file:app/components/README.md][动态组件指南]]。
+
+独立项目知识组件提供 SQLite 事实、意图、primer 及授权检索，后台
+维护默认关闭。该组件需要宿主显式装配，~--memory~ 演示不会自动
+启动；使用与数据删除边界见[[file:knowledge/README.md][项目知识指南]]。
+
+* 组合示例
 
 #+begin_src sh
 cargo run -p example
@@ -125,22 +186,23 @@ cargo run -p example --bin components
 cargo run -p example --bin lua
 #+end_src
 
-示例展示选择性监听器清理、类型化组件装配与依赖注入、提供者替换，以及
-Rust → LuaJIT → Rust 的同线程协作，见
+示例展示选择性监听器清理、类型化组件装配与依赖注入、提供者替换，
+以及 Rust → LuaJIT → Rust 的同线程协作，见
 [[file:example/README.md][可运行示例]]。
 
 * 验证
 
 #+begin_src sh
+make check
 cargo test --workspace
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p magumu -p magumu_diagram_worker --bins
 python3 app/tests/pty_smoke.py
 python3 app/tests/pty_approval.py
 #+end_src
 
-测试使用脚本模型、内存服务和本地 HTTP 服务器，不调用付费模型。LuaJIT 从内置
-源码构建，需要本机 C 编译工具链。已验证的工具链支持 Rust 1.90 及以上版本。
+测试使用脚本模型、内存服务和本地 HTTP 服务器，不调用付费模型。
+LuaJIT 从内置源码构建，需要本机 C 编译工具链。已验证的工具链
+支持 Rust 1.90 及以上版本。
 
-组件和工具运行可信代码；宿主权限约束受管能力，外部副作用仍需独立的恢复契约。
+组件和工具运行可信代码；宿主权限约束受管能力，外部副作用仍需
+独立的恢复契约。

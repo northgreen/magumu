@@ -38,7 +38,9 @@ pub enum TokenInput {
     Tools(Vec<ToolSpec>),
     /// 同一冻结请求，供校准前缀与费用准入共用。
     Request {
+        /// 冻结请求中的消息序列。
         messages: Vec<Message>,
+        /// 冻结请求中的工具定义。
         tools: Vec<ToolSpec>,
     },
 }
