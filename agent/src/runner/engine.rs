@@ -887,10 +887,14 @@ impl Engine {
             .map(|t| t.started_ms)
             .unwrap_or_else(crate::now_ms);
         let elapsed_ms = crate::now_ms().saturating_sub(started_ms);
+        let call_hash = super::worker::tool_timing::enabled().then(|| {
+            super::worker::tool_timing::call_hash(agent, run, &call.id)
+        });
         match &result {
             Ok(_) => {
                 tracing::info!(
                     event = "tool_completed",
+                    call_hash = call_hash.as_deref(),
                     run,
                     agent,
                     task,
@@ -902,6 +906,7 @@ impl Engine {
             Err(error) => {
                 tracing::warn!(
                     event = "tool_failed",
+                    call_hash = call_hash.as_deref(),
                     run,
                     agent,
                     task,

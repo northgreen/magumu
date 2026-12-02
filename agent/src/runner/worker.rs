@@ -17,6 +17,9 @@ type Generation = (String, Vec<ToolCall>, ModelFinish, Option<ModelReplay>);
 #[path = "tool_batch.rs"]
 mod tool_batch;
 
+#[path = "tool_timing.rs"]
+pub(super) mod tool_timing;
+
 /// 准备阶段冻结声明；已接受的受管异步操作由执行阶段负责排空。
 enum PreparedTool {
     Execute(ToolSpec),
@@ -764,48 +767,60 @@ impl Worker {
         &self,
         call: ToolCall,
         result: Result<crate::ToolOutput>,
+        timing: &tool_timing::Timing,
     ) -> Result<()> {
         let blocks = result
             .as_ref()
             .map(|output| output.content.clone())
             .unwrap_or_default();
         let result = result.map(|output| output.value);
-        self.send(WorkerEvent::ToolDone {
-            run: self.run,
-            call: call.clone(),
-            result: result.clone(),
-        })
-        .await?;
-        let full = serde_json::to_string(&match &result {
-            Ok(v) => json!({"ok":true,"result":v}),
-            Err(e) => json!({"ok":false,"error":e}),
+        timing
+            .measure(
+                "tool_done_send",
+                self.send(WorkerEvent::ToolDone {
+                    run: self.run,
+                    call: call.clone(),
+                    result: result.clone(),
+                }),
+            )
+            .await?;
+        let content = timing.measure_sync("result_encoding", || {
+            let full = serde_json::to_string(&match &result {
+                Ok(v) => json!({"ok":true,"result":v}),
+                Err(e) => json!({"ok":false,"error":e}),
+            })?;
+            let content = if full.len() > 8192 {
+                serde_json::to_string(&json!({
+                    "ok": result.is_ok(),
+                    "truncated": true,
+                    "artifact": {"run": self.run, "call": call.id},
+                    "preview": full.chars().take(4096).collect::<String>(),
+                    "read_with": "history.read",
+                }))?
+            } else {
+                full
+            };
+            Ok(content)
         })?;
-        let content = if full.len() > 8192 {
-            serde_json::to_string(&json!({
-                "ok": result.is_ok(),
-                "truncated": true,
-                "artifact": {"run": self.run, "call": call.id},
-                "preview": full.chars().take(4096).collect::<String>(),
-                "read_with": "history.read",
-            }))?
-        } else {
-            full
-        };
-        self.send(WorkerEvent::Messages {
-            run: self.run,
-            messages: vec![Message {
-                blocks,
-                replay: None,
-                recorded_at_ms: None,
-                run: Some(self.run),
-                finish: None,
-                role: "tool".into(),
-                content,
-                calls: vec![],
-                call_id: Some(call.id),
-            }],
-        })
-        .await
+        timing
+            .measure(
+                "messages_send",
+                self.send(WorkerEvent::Messages {
+                    run: self.run,
+                    messages: vec![Message {
+                        blocks,
+                        replay: None,
+                        recorded_at_ms: None,
+                        run: Some(self.run),
+                        finish: None,
+                        role: "tool".into(),
+                        content,
+                        calls: vec![],
+                        call_id: Some(call.id),
+                    }],
+                }),
+            )
+            .await
     }
     async fn authorize(
         &self,

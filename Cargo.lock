@@ -2219,6 +2219,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-core",
+ "tracing-subscriber 0.3.23",
  "unicode-segmentation",
 ]
 

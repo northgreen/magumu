@@ -1,4 +1,5 @@
 //! 一条模型回复的批次边界：顺序准备、并发执行、有序回填。
+use super::tool_timing::{Timing, outcome};
 use super::{PreparedTool, Worker};
 use crate::{
     Error, Result, TaskCompletionRejection, ToolCall, ToolOutput, ToolSpec,
@@ -23,35 +24,83 @@ impl Worker {
         let mut outcome = BatchOutcome::default();
         if sequential {
             for call in calls {
-                let prepared =
-                    self.prepare_batch_call(tools, &call, mixed).await;
-                let result =
-                    self.execute_batch_call(prepared, call.clone()).await;
+                let timing = self.call_timing(tools, &call);
+                let prepared = timing
+                    .measure(
+                        "prepare_admission",
+                        self.prepare_batch_call(tools, &call, mixed),
+                    )
+                    .await;
+                let result = timing
+                    .measure(
+                        "execute",
+                        self.execute_batch_call(prepared, call.clone()),
+                    )
+                    .await;
                 outcome.observe(&call, &result);
-                self.record_result(call, result).await?;
+                self.record_batch_result(call, result, timing).await?;
             }
         } else {
             let mut prepared = Vec::with_capacity(calls.len());
             for call in calls {
-                let ready = self.prepare_batch_call(tools, &call, mixed).await;
-                prepared.push((call, ready));
+                let timing = self.call_timing(tools, &call);
+                let ready = timing
+                    .measure(
+                        "prepare_admission",
+                        self.prepare_batch_call(tools, &call, mixed),
+                    )
+                    .await;
+                prepared.push((call, ready, timing));
             }
             // join_all启动每个已准备调用；任何结果失败均不会丢弃其他future。
-            let results = futures_util::future::join_all(
-                prepared.into_iter().map(|(call, ready)| async move {
-                    let result =
-                        self.execute_batch_call(ready, call.clone()).await;
-                    (call, result)
-                }),
-            )
-            .await;
+            let results =
+                futures_util::future::join_all(prepared.into_iter().map(
+                    |(call, ready, timing)| async move {
+                        let result = timing
+                            .measure(
+                                "execute",
+                                self.execute_batch_call(ready, call.clone()),
+                            )
+                            .await;
+                        (call, result, timing)
+                    },
+                ))
+                .await;
             // 全部排空后沿原调用顺序写入，下一请求只能看到完整工具组。
-            for (call, result) in results {
+            for (call, result, timing) in results {
                 outcome.observe(&call, &result);
-                self.record_result(call, result).await?;
+                self.record_batch_result(call, result, timing).await?;
             }
         }
         outcome.finish()
+    }
+
+    fn call_timing(&self, tools: &[ToolSpec], call: &ToolCall) -> Timing {
+        if !super::tool_timing::enabled() {
+            return Timing::disabled();
+        }
+        Timing::new(
+            self.agent.id,
+            self.run,
+            &call.id,
+            tools.iter().find(|spec| spec.name == call.name),
+        )
+    }
+
+    async fn record_batch_result(
+        &self,
+        call: ToolCall,
+        result: Result<ToolOutput>,
+        mut timing: Timing,
+    ) -> Result<()> {
+        let status = outcome(&result);
+        let recorded = self.record_result(call, result, &timing).await;
+        timing.finish(if recorded.is_ok() {
+            status
+        } else {
+            outcome(&recorded)
+        });
+        recorded
     }
 
     async fn prepare_batch_call(
